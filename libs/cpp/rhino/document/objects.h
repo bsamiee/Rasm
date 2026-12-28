@@ -16,33 +16,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct rhino_display_mode_override {
-    uint32_t attributes;
-    rhino_uuid viewport;
-    rhino_uuid mode;
-} rhino_display_mode_override;
-
-typedef enum rhino_decal_edit_kind : uint32_t {
-    rhino_decal_edit_kind_update,
-    rhino_decal_edit_kind_transform,
-    rhino_decal_edit_kind_show,
-    rhino_decal_edit_kind_order,
-    rhino_decal_edit_kind_cull
-} rhino_decal_edit_kind;
-
-typedef union rhino_decal_edit_data {
-    const void* _Nullable decal;
-    rhino_xform transform;
-    bool visible;
-    int32_t position;
-} rhino_decal_edit_data;
-
-typedef struct rhino_decal_edit {
-    rhino_decal_edit_kind kind;
-    uint32_t crc;
-    rhino_decal_edit_data data;
-} rhino_decal_edit;
-
 typedef enum rhino_captive_change_kind : uint32_t { rhino_captive_change_kind_capture, rhino_captive_change_kind_release, rhino_captive_change_kind_show_grips } rhino_captive_change_kind;
 
 typedef struct rhino_captive_change {
@@ -60,23 +33,7 @@ typedef struct rhino_captive {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ATTRIBUTES]
-
-[[gnu::nothrow]] rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_display_modes_read(const void* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_apply_parental_control(void* attributes, const void* parent_attributes, const void* parent_layer, uint32_t control_limits);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_markup_id_set(void* attributes, rhino_uuid markup_id);
-
 // --- [DISPLAY]
-
-[[gnu::nothrow]] rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_object_per_viewport_visible(uint32_t document, uint32_t serial, rhino_uuid viewport, bool* visible);
 

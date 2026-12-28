@@ -145,8 +145,8 @@ public static class UndoRecords {
 
     public static unsafe IO<UndoState> Read(RhinoDoc doc)
         => IO.lift(() => (doc.IsLive && Native.Available
-                ? Native.Value<rhino_undo_stats>(doc.RuntimeSerialNumber, stats => DocumentNative.rhino_undo_stats_read(doc.RuntimeSerialNumber, stats))
-                    .Map(static stats => Some(stats.memory_bytes))
+                ? Native.Value<rhino_undo_records>(doc.RuntimeSerialNumber, records => DocumentNative.rhino_undo_records_read(doc.RuntimeSerialNumber, records))
+                    .Map(static records => Some(records.bytes))
                 : Fin.Succ(Option<ulong>.None))
             .Map(bytes => new UndoState(
                 toSeq(doc.GetUndoRecords()),
@@ -222,8 +222,8 @@ public static class UndoRecords {
                 UndoPurge.Records records => fun(() => doc.ClearUndoRecords(records.PurgeDeletedObjects))(),
                 UndoPurge.Through through => fun(() => doc.ClearUndoRecords(through.Newest.SerialNumber, through.PurgeDeletedObjects))(),
                 UndoPurge.Redo => fun(doc.ClearRedoRecords)(),
-                UndoPurge.Memory memory => Native.Value<rhino_undo_result>(doc.RuntimeSerialNumber, result =>
-                    DocumentNative.rhino_undo_cull(doc.RuntimeSerialNumber, memory.Kept, memory.Budget, result)).Map(static _ => unit),
+                UndoPurge.Memory memory => Native.Value<rhino_undo_records>(doc.RuntimeSerialNumber, records =>
+                    DocumentNative.rhino_undo_records_cull(doc.RuntimeSerialNumber, memory.Kept, memory.Budget, records)).Map(static _ => unit),
             };
             return purged.Map(_ => before - Count());
         })

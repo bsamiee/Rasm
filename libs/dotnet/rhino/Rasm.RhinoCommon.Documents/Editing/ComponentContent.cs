@@ -20,16 +20,10 @@ internal static unsafe class ComponentContent {
     // --- [EQUALITY]
 
     internal static bool Same<T>(T live, T staged) where T : CommonObject {
-        return ReferenceEquals(live, staged) || (live, staged) switch {
-            (ObjectAttributes left, ObjectAttributes right) => Native.Available
-                ? Native.Value<bool>(nameof(ObjectAttributes), same => DocumentNative.rhino_attributes_same((void*)Native.ConstPointer(left), (void*)Native.ConstPointer(right), same), left, right)
-                    .IfFail(_ => AttributeContent.SameManaged(left, right))
-                : AttributeContent.SameManaged(left, right),
+        return ReferenceEquals(live, staged) || Compared(live, staged).IfNone(() => (live, staged) switch {
+            (ObjectAttributes left, ObjectAttributes right) => AttributeContent.Same(left, right),
             (DimensionStyle left, DimensionStyle right) => DimensionStyleSame(left, right),
-            (HatchPattern left, HatchPattern right) => Native.Available
-                ? Native.Value<bool>(nameof(HatchPattern), same => DocumentNative.rhino_hatchpattern_same((void*)Native.ConstPointer(left), (void*)Native.ConstPointer(right), same), left, right)
-                    .IfFail(_ => HatchPatternSameManaged(left, right))
-                : HatchPatternSameManaged(left, right),
+            (HatchPattern left, HatchPattern right) => HatchPatternSame(left, right),
             (Layer left, Layer right) => LayerSame(left, right),
             (Linetype left, Linetype right) => LinetypeSame(left, right),
             (SectionStyle left, SectionStyle right) => SectionStyleSame(left, right),
@@ -44,24 +38,20 @@ internal static unsafe class ComponentContent {
             (ModelComponent left, ModelComponent right) when left.GetType() == right.GetType() =>
                 SameId(left.Id, right.Id) && SameText(left.Name, right.Name) && left.DataCRC(0u) == right.DataCRC(0u) && UserDataSame(left, right),
             _ => false,
-        };
+        });
 
-        static bool DimensionStyleSame(DimensionStyle left, DimensionStyle right) {
-            return SameId(left.Id, right.Id)
+        static Option<bool> Compared(T left, T right)
+            => Native.Available && left is ObjectAttributes or DimensionStyle or HatchPattern or Linetype or SectionStyle
+                ? Native.Value<bool>(left.GetType(), same => DocumentNative.rhino_component_same((void*)Native.ConstPointer(left), (void*)Native.ConstPointer(right), same), left, right).ToOption()
+                : None;
+
+        static bool DimensionStyleSame(DimensionStyle left, DimensionStyle right)
+            => SameId(left.Id, right.Id)
                 && left.ParentId == right.ParentId
                 && SameText(left.Name, right.Name)
-                && (Native.Available
-                    ? (from leftDigest in Native.Value<rhino_sha1>(nameof(DimensionStyle), hash => DocumentNative.rhino_dimstyle_hash_read((void*)Native.ConstPointer(left), hash), left)
-                       from rightDigest in Native.Value<rhino_sha1>(nameof(DimensionStyle), hash => DocumentNative.rhino_dimstyle_hash_read((void*)Native.ConstPointer(right), hash), right)
-                       select SameSha1(leftDigest, rightDigest))
-                        .IfFail(_ => DimensionStyleContentHash(left) == DimensionStyleContentHash(right))
-                    : DimensionStyleContentHash(left) == DimensionStyleContentHash(right))
+                && DimensionStyleContentHash(left) == DimensionStyleContentHash(right)
                 && UserStringsSame(left.UserStringCount, right.UserStringCount, left.GetUserStrings, right.GetUserStrings)
                 && UserDataSame(left, right);
-
-            static bool SameSha1(rhino_sha1 a, rhino_sha1 b)
-                => new ReadOnlySpan<byte>(&a, sizeof(rhino_sha1)).SequenceEqual(new ReadOnlySpan<byte>(&b, sizeof(rhino_sha1)));
-        }
 
         static bool LayerSame(Layer left, Layer right) {
             using SectionStyle? leftSection = left.GetCustomSectionStyle();
@@ -89,7 +79,7 @@ internal static unsafe class ComponentContent {
                 && left.PerViewportIsVisibleInNewDetails == right.PerViewportIsVisibleInNewDetails
                 && leftHasOverrides == rightHasOverrides
                 && (!leftHasOverrides || PerViewportLayerSame(left, right))
-                && ((leftSection is null && rightSection is null) || (leftSection is not null && rightSection is not null && SectionStyleSame(leftSection, rightSection)))
+                && ((leftSection is null && rightSection is null) || (leftSection is not null && rightSection is not null && Same(leftSection, rightSection)))
                 && UserStringsSame(left.UserStringCount, right.UserStringCount, left.GetUserStrings, right.GetUserStrings)
                 && UserDataSame(left, right);
 
@@ -134,7 +124,7 @@ internal static unsafe class ComponentContent {
         }
     }
 
-    private static bool HatchPatternSameManaged(HatchPattern left, HatchPattern right)
+    private static bool HatchPatternSame(HatchPattern left, HatchPattern right)
         => SameId(left.Id, right.Id)
             && SameText(left.Name, right.Name)
             && SameText(left.Description, right.Description)
@@ -155,7 +145,7 @@ internal static unsafe class ComponentContent {
             && UserStringsSame(left.UserStringCount, right.UserStringCount, left.GetUserStrings, right.GetUserStrings)
             && UserDataSame(left, right);
 
-    internal static bool LinetypeSame(Linetype left, Linetype right) {
+    private static bool LinetypeSame(Linetype left, Linetype right) {
         Point2d[] leftTaper = left.GetTaperPoints() ?? [];
         Point2d[] rightTaper = right.GetTaperPoints() ?? [];
         return SameId(left.Id, right.Id)
@@ -189,7 +179,7 @@ internal static unsafe class ComponentContent {
             && rows.Zip(others).ForAll(static pair => SameDouble(pair.First.LocalOffset, pair.Second.LocalOffset)
                 && Same(pair.First.Geometry, pair.Second.Geometry)), static _ => false), static _ => false);
 
-    internal static bool SectionStyleSame(SectionStyle left, SectionStyle right) {
+    private static bool SectionStyleSame(SectionStyle left, SectionStyle right) {
         using Linetype? leftBoundary = left.GetBoundaryLinetype();
         using Linetype? rightBoundary = right.GetBoundaryLinetype();
         return SameId(left.Id, right.Id)
@@ -217,11 +207,8 @@ internal static unsafe class ComponentContent {
     // --- [HASHING]
 
     internal static UInt128 Hash<T>(T value) where T : CommonObject {
-        return value switch {
-            ObjectAttributes attributes => Native.Available
-                ? Native.Value<uint>(nameof(ObjectAttributes), crc => DocumentNative.rhino_attributes_crc((void*)Native.ConstPointer(attributes), 0u, crc), attributes)
-                    .Match(Succ: static crc => ContentKeys.Of(nameof(ObjectAttributes), hash => hash.Integer(crc)), Fail: _ => AttributeContent.HashManaged(attributes))
-                : AttributeContent.HashManaged(attributes),
+        return Digest(value).IfNone(() => value switch {
+            ObjectAttributes attributes => AttributeContent.Hash(attributes),
             DimensionStyle style => DimensionStyleHash(style),
             HatchPattern pattern => HatchPatternHash(pattern),
             Layer layer => LayerHash(layer),
@@ -234,22 +221,20 @@ internal static unsafe class ComponentContent {
             ModelComponent component => ContentKeys.Of(component.GetType().Name,
                 hash => AppendUserData(AppendText(hash.Id(component.Id), component.Name).Integer(component.DataCRC(0u)), component)),
             _ => ContentKeys.Of(value.GetType().Name, hash => AppendUserData(hash.Integer(value.GetHashCode()), value)),
-        };
+        });
+
+        static Option<UInt128> Digest(T component)
+            => Native.Available && component is ObjectAttributes or DimensionStyle or HatchPattern or Linetype or SectionStyle
+                ? Native.Value<rhino_sha1>(component.GetType(), hash => DocumentNative.rhino_component_hash_read((void*)Native.ConstPointer(component), hash), component)
+                    .Map(hash => ContentKeys.Of(component.GetType().Name, new ReadOnlySpan<byte>(&hash, sizeof(rhino_sha1)))).ToOption()
+                : None;
 
         static UInt128 DimensionStyleHash(DimensionStyle style)
-            => Native.Available
-                ? Native.Value<rhino_sha1>(nameof(DimensionStyle), digest => DocumentNative.rhino_dimstyle_hash_read((void*)Native.ConstPointer(style), digest), style)
-                    .Match(
-                        Succ: digest => ContentKeys.Of(nameof(DimensionStyle), hash => {
-                            rhino_sha1 held = digest;
-                            return AppendUserData(
-                                AppendUserStrings(
-                                    AppendText(hash.Id(style.Id).Id(style.ParentId), style.Name).Bytes(new ReadOnlySpan<byte>(&held, sizeof(rhino_sha1))),
-                                    style.UserStringCount, style.GetUserStrings),
-                                style);
-                        }),
-                        Fail: _ => DimensionStyleHashManaged(style))
-                : DimensionStyleHashManaged(style);
+            => ContentKeys.Of(nameof(DimensionStyle), hash => AppendUserData(
+                AppendUserStrings(
+                    AppendText(hash.Id(style.Id).Id(style.ParentId), style.Name).Integer(DimensionStyleContentHash(style)),
+                    style.UserStringCount, style.GetUserStrings),
+                style));
 
         static UInt128 HatchPatternHash(HatchPattern pattern)
             => ContentKeys.Of(nameof(HatchPattern), hash => {
@@ -309,13 +294,6 @@ internal static unsafe class ComponentContent {
                     markup);
             });
     }
-
-    private static UInt128 DimensionStyleHashManaged(DimensionStyle style)
-        => ContentKeys.Of(nameof(DimensionStyle), hash => AppendUserData(
-            AppendUserStrings(
-                AppendText(hash.Id(style.Id).Id(style.ParentId), style.Name).Integer(DimensionStyleContentHash(style)),
-                style.UserStringCount, style.GetUserStrings),
-            style));
 
     private static UInt128 DimensionStyleContentHash(DimensionStyle style)
         => ContentKeys.Of(nameof(DimensionStyle), hash => AppendText(

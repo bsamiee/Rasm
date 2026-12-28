@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/document/components.h"
 #include "rhino/document/objects.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"

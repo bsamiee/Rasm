@@ -12,8 +12,9 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 
-#include "rhino/document/editing.h"
+#include "rhino/document/documents.h"
 #include "rhino/document/history.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"
@@ -36,22 +37,23 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down t
     const auto before = doc.UndoRecordCount();
     REQUIRE(before >= 3);
     constexpr auto widest = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
-    rhino_undo_result result{.remaining_bytes = 1U, .records_removed = 1, .reserved = 0U};
+    rhino_undo_records records{.bytes = 1U, .count = 1U, .culled = 1U};
     SECTION("The floor takes precedence over the budget up to the widest signed count") {
         const auto [floor, kept] = GENERATE_COPY(table<std::uint32_t, std::optional<int>>({{1U, 1}, {2U, 2}, {3U, 3}, {widest, std::nullopt}}));
         CAPTURE(floor);
         const auto remaining = kept.value_or(before);
-        REQUIRE(rhino_undo_cull(serial(), floor, 1U, &result) == rhino_status_done);
+        REQUIRE(rhino_undo_records_cull(serial(), floor, 1U, &records) == rhino_status_done);
         CHECK(doc.UndoRecordCount() == remaining);
-        CHECK(result.records_removed == before - remaining);
-        CHECK(result.remaining_bytes == doc.UndoRecordMemorySize());
+        CHECK(std::cmp_equal(records.culled, before - remaining));
+        CHECK(std::cmp_equal(records.count, remaining));
+        CHECK(records.bytes == doc.UndoRecordMemorySize());
     }
     SECTION("A floor that would narrow to a negative number cannot discard any history") {
         const auto floor = GENERATE_COPY(widest + 1U, std::numeric_limits<std::uint32_t>::max());
         CAPTURE(floor);
-        CHECK(rhino_undo_cull(serial(), floor, 1U, &result) == rhino_status_out_of_range);
-        CHECK(result.records_removed == 0);
-        CHECK(result.remaining_bytes == 0U);
+        CHECK(rhino_undo_records_cull(serial(), floor, 1U, &records) == rhino_status_out_of_range);
+        CHECK(records.culled == 0U);
+        CHECK(records.bytes == 0U);
         CHECK(doc.UndoRecordCount() == before);
     }
 }

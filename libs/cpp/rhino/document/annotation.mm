@@ -27,10 +27,10 @@
 #include <vector>
 
 #include "annotation.hpp"
+#include "components.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
-#include "editing.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -896,54 +896,10 @@ extern "C" rhino_status rhino_dim_angular_display_lines_read(const void* dimensi
         borrowed(display), [dimension, style, scale] { return values::build_from(angular_display, values::as<ON_DimAngular>(dimension), values::as<ON_DimStyle>(style), values::positive(scale)); });
 }
 
-// --- [LINETYPES]
+// --- [HATCHES]
 
-namespace {
-
-auto set_linetype_taper(ON_Linetype& target, std::span<const rhino_point2d> points) -> std::expected<void, values::Rhino_error> {
-    const auto remove = [&target] -> std::expected<void, values::Rhino_error> {
-        target.RemoveTaper();
-        return {};
-    };
-    const auto apply = [&target, points] {
-        return values::simple_array_of(points, [](const rhino_point2d& point) static { return ON_2dPoint{point.x, point.y}; }).and_then([&target](const ON_SimpleArray<ON_2dPoint>& taper) {
-            return values::require(std::ranges::all_of(taper, &ON_2dPoint::IsValid), values::Rhino_error::invalid).and_then([&] {
-                return values::require(target.SetTaper(taper), values::Rhino_error::declined);
-            });
-        });
-    };
-    return points.empty() ? remove() : apply();
-}
-
-auto read_linetype_shapes(const ON_Linetype& target, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<const ON_LinetypeShape*> found;
-    const auto count = static_cast<std::size_t>(std::max(0, target.GetLinetypeShapes(found)));
-    std::vector<rhino_linetype_shape> rows;
-    std::vector<std::unique_ptr<ON_Geometry>> copies;
-    rows.reserve(count);
-    copies.reserve(count);
-    return each(found, [&](const auto& slot) {
-        return values::present(slot, values::Rhino_error::failed).and_then([&](const ON_LinetypeShape& shape) {
-            return values::present(shape.Geometry(), values::Rhino_error::failed)
-                .and_then([](const ON_Geometry& geometry) static { return values::adopt(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, values::Rhino_error::out_of_memory); })
-                .transform([&](std::unique_ptr<ON_Geometry> copy) {
-                    rows.push_back({.local_offset = shape.LocalOffset()});
-                    copies.push_back(std::move(copy));
-                });
-        });
-    }).and_then([&] { return values::deliver(receiver, rows, std::span{copies}); });
-}
-
-}
-
-extern "C" rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count) noexcept {
-    return values::boundary([linetype, points, count] { return values::build_from(set_linetype_taper, as_mutable<ON_Linetype>(linetype), values::elements_of(points, count)); });
-}
-
-extern "C" rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes) noexcept {
-    return values::boundary(
-        [linetype](const rhino_rows& receiver) { return values::as<ON_Linetype>(linetype).and_then([&receiver](const ON_Linetype& target) { return read_linetype_shapes(target, receiver); }); },
-        values::receiver_of(shapes));
+extern "C" rhino_status rhino_hatch_loop_count(const void* hatch, int32_t* count) noexcept {
+    return values::boundary(borrowed(count), [hatch] { return values::as<ON_Hatch>(hatch).transform([](const ON_Hatch& found) static { return static_cast<std::int32_t>(found.LoopCount()); }); });
 }
 
 }

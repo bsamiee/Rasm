@@ -68,10 +68,6 @@ typedef struct rhino_font_metrics {
     uint8_t reserved[7];
 } rhino_font_metrics;
 
-typedef struct rhino_linetype_shape {
-    double local_offset;
-} rhino_linetype_shape;
-
 typedef struct rhino_text_run {
     rhino_text text;
     rhino_text display;
@@ -129,10 +125,6 @@ typedef struct rhino_text_corners {
 
 [[gnu::nothrow]] rhino_status rhino_font_metrics_read(const void* font, rhino_rows metrics);
 
-[[gnu::nothrow]] rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count);
-
-[[gnu::nothrow]] rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes);
-
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const void* annotation, rhino_rows runs);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_write(void* annotation, const rhino_text_run* _Nullable runs, size_t count);
@@ -140,6 +132,8 @@ typedef struct rhino_text_corners {
 [[gnu::nothrow]] rhino_status rhino_dim_angular_display_lines_read(const void* dimension, const void* style, double scale, rhino_angular_display* display);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_text_corners_read(const void* annotation, rhino_text_corners* corners);
+
+[[gnu::nothrow]] rhino_status rhino_hatch_loop_count(const void* hatch, int32_t* count);
 
 #pragma clang assume_nonnull end
 

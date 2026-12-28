@@ -1,25 +1,19 @@
 #include "objects.h"
 
-#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <compare>
 #include <concepts>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -27,7 +21,6 @@
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
-#include "editing.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -92,179 +85,14 @@ auto live_object(unsigned int document, ON_UUID id) -> std::optional<const CRhin
     return borrowed(CRhinoObject::FromId(document, id)).and_then([](const CRhinoObject& object) static { return borrowed(object.IsDeleted() ? nullptr : &object); });
 }
 
-// --- [ATTRIBUTES]
-
-auto is_display_mode(const ON_DisplayMaterialRef& ref) -> bool { return ref.m_display_material_id != ON_DisplayMaterialRef::m_invisible_in_detail_id; }
-
-auto display_modes_of(std::span<const std::reference_wrapper<const ON_3dmObjectAttributes>> attributes) -> std::vector<rhino_display_mode_override> {
-    std::vector<rhino_display_mode_override> overrides;
-    std::ranges::for_each(std::views::indices(attributes.size()), [&](std::size_t index) {
-        overrides.append_range(attributes[index].get().m_dmref | std::views::filter(is_display_mode) | std::views::transform([index](const ON_DisplayMaterialRef& ref) {
-            return rhino_display_mode_override{
-                .attributes = static_cast<std::uint32_t>(index), .viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)
-            };
-        }));
-    });
-    return overrides;
-}
-
-auto erase_display_modes(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport) -> std::expected<void, values::Rhino_error> {
-    auto& refs = attributes.m_dmref;
-    const auto removed = std::ranges::remove_if(refs, [&viewport](const ON_DisplayMaterialRef& ref) { return is_display_mode(ref) && ref.m_viewport_id == viewport; });
-    refs.SetCount(refs.Count() - static_cast<int>(removed.size()));
-    return {};
-}
-
-auto add_display_mode(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport, const ON_UUID& mode) -> std::expected<void, values::Rhino_error> {
-    return values::require(mode != ON_DisplayMaterialRef::m_invisible_in_detail_id, values::Rhino_error::invalid).and_then([&] {
-        ON_DisplayMaterialRef entry;
-        entry.m_viewport_id = viewport;
-        entry.m_display_material_id = mode;
-        return values::require(attributes.AddDisplayMaterialRef(entry) || std::ranges::contains(attributes.m_dmref, entry), values::Rhino_error::declined);
-    });
-}
-
-auto move_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std::int32_t position) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<ON_DECAL_CRC> order;
-    decals.GetDecalCRCs(order);
-    const auto found = std::ranges::find(order, crc);
-    return values::require(found != order.end(), values::Rhino_error::missing)
-        .and_then([&] { return values::require(std::ranges::find(std::next(found), order.end(), crc) == order.end(), values::Rhino_error::mismatched); })
-        .and_then([&] { return values::require(position >= 0 && position < order.Count(), values::Rhino_error::out_of_range); })
-        .and_then([&] {
-            const auto held = std::ranges::distance(order.begin(), found);
-            const auto anchor = position == 0 || position == held ? ON_NIL_DECAL_CRC : order[position > held ? position : position - 1];
-            return values::require(anchor == ON_NIL_DECAL_CRC || std::ranges::count(order, anchor) == 1, values::Rhino_error::mismatched).and_then([&] {
-                return values::require(position == held || decals.MoveDecalAfter(crc, anchor), values::Rhino_error::declined);
-            });
-        });
-}
-
-auto store_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, const ON_Decal& decal) -> std::expected<std::uint32_t, values::Rhino_error> {
-    const auto next = static_cast<std::uint32_t>(decal.DecalCRC());
-    return values::require(decals.UpdateDecal(crc, decal), values::Rhino_error::declined).transform([next] { return next; });
-}
-
-auto modify_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std::invocable<ON_Decal&> auto modify) -> std::expected<std::uint32_t, values::Rhino_error> {
-    const std::unique_ptr<ON_Decal> current{decals.NewDecalForWrite(crc)};
-    return values::present(current.get(), values::Rhino_error::missing).transform([&modify](ON_Decal& held) {
-        std::invoke(modify, held);
-        return static_cast<std::uint32_t>(held.DecalCRC());
-    });
-}
-
-auto edit_decals(ON_3dmObjectAttributes& attributes, const rhino_decal_edit& edit) -> std::expected<std::uint32_t, values::Rhino_error> {
-    ON_DecalObjectAttributesWrapper decals{attributes};
-    const auto edited = values::visit_enumerator(edit.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_update>) {
-                return values::present(static_cast<const ON_Decal*>(edit.data.decal), values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) {
-                    return store_decal(decals, edit.crc, decal);
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_transform>) {
-                return values::check(std::bit_cast<ON_Xform>(edit.data.transform)).and_then([&](const ON_Xform& by) {
-                    return modify_decal(decals, edit.crc, [&by](ON_Decal& decal) { decal.ApplyTransformation(by); });
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_show>) { return modify_decal(decals, edit.crc, [&edit](ON_Decal& decal) { decal.SetIsVisible(edit.data.visible); }); },
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_order>) { return move_decal(decals, edit.crc, edit.data.position).transform([&] { return edit.crc; }); },
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_cull>) {
-                return values::require(decals.CullIdenticalDecals(), values::Rhino_error::declined).transform([] static { return ON_NIL_DECAL_CRC; });
-            }
-        });
-    return edited.transform([&attributes](std::uint32_t crc) {
-        attributes.UserDataChanged(ON_3dmObjectAttributes::UserDataType::Decals);
-        return crc;
-    });
-}
-
-}
-
-extern "C" rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc) noexcept {
-    return values::boundary(borrowed(crc), [=] { return object_numbered(document, serial).transform([seed](const CRhinoObject& found) { return attributes_crc(found.Attributes(), seed); }); });
-}
-
-extern "C" rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc) noexcept {
-    return values::boundary(
-        borrowed(crc),
-        [attributes](
-            const rhino_decal_edit& change) { return as_mutable<ON_3dmObjectAttributes>(attributes).and_then([&change](ON_3dmObjectAttributes& target) { return edit_decals(target, change); }); },
-        borrowed(edit));
-}
-
-extern "C" rhino_status rhino_attributes_display_modes_read(const void* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides) noexcept {
-    return values::boundary(
-        [attributes, count](const rhino_rows& receiver) {
-            return values::bounded_count<std::uint32_t>(count)
-                .and_then([&](std::uint32_t) { return values::elements_of(attributes, count); })
-                .and_then([](std::span<const void* const> held) static { return traverse(held, [](const void* lent) static { return values::as<ON_3dmObjectAttributes>(lent); }); })
-                .transform([&receiver](const std::vector<std::reference_wrapper<const ON_3dmObjectAttributes>>& read) { values::deliver(receiver, display_modes_of(read)); });
-        },
-        values::receiver_of(overrides));
-}
-
-extern "C" rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode) noexcept {
-    return values::boundary([=] {
-        return as_mutable<ON_3dmObjectAttributes>(attributes).and_then([view = std::bit_cast<ON_UUID>(viewport), wanted = std::bit_cast<ON_UUID>(mode)](ON_3dmObjectAttributes& target) {
-            return ON_UuidIsNil(wanted) ? erase_display_modes(target, view) : add_display_mode(target, view, wanted);
-        });
-    });
-}
-
-extern "C" rhino_status rhino_attributes_apply_parental_control(void* attributes, const void* parent_attributes, const void* parent_layer, uint32_t control_limits) noexcept {
-    return values::boundary([=] {
-        return values::build_from(
-            [control_limits](ON_3dmObjectAttributes& target, const ON_3dmObjectAttributes& parent, const ON_Layer& layer) { target.ApplyParentalControl(parent, layer, control_limits); },
-            as_mutable<ON_3dmObjectAttributes>(attributes),
-            values::as<ON_3dmObjectAttributes>(parent_attributes),
-            values::as<ON_Layer>(parent_layer));
-    });
-}
-
-extern "C" rhino_status rhino_attributes_markup_id_set(void* attributes, rhino_uuid markup_id) noexcept {
-    return values::boundary([attributes, markup_id] {
-        return as_mutable<ON_3dmObjectAttributes>(attributes).transform([markup_id](ON_3dmObjectAttributes& target) { target.SetMarkupId(std::bit_cast<ON_UUID>(markup_id)); });
-    });
-}
-
 // --- [DISPLAY]
 
 namespace {
-
-auto sort_groups(CRhinoDoc& doc, std::span<const std::int32_t> order) -> std::expected<void, values::Rhino_error> {
-    auto& table = doc.PageViewGroupTable();
-    auto ranks = std::views::indices(order.size())
-                 | std::views::transform([order](std::size_t position) { return std::pair{order[position], position}; })
-                 | std::ranges::to<ankerl::unordered_dense::map<std::int32_t, std::size_t>>();
-    return values::require(ranks.size() == order.size(), values::Rhino_error::invalid)
-        .and_then([&] { return each(order, [&table](std::int32_t index) { return values::require(table.PageViewGroupFromIndex(index, false) != nullptr, values::Rhino_error::missing); }); })
-        .transform([&] {
-            const auto compare = [](const CRhinoPageViewGroup* left, const CRhinoPageViewGroup* right, void* context) static -> int {
-                const auto key_of = [&held = *static_cast<const ankerl::unordered_dense::map<std::int32_t, std::size_t>*>(context)](const CRhinoPageViewGroup* group) {
-                    const int index = group != nullptr ? group->Index() : -1;
-                    const auto found = held.find(index);
-                    return std::tuple{
-                        found != held.end() ? found->second : held.size(),
-                        group != nullptr && group->m_sort_index >= 0 ? std::int64_t{group->m_sort_index} : std::numeric_limits<std::int64_t>::max(),
-                        index
-                    };
-                };
-                const auto ordering = key_of(left) <=> key_of(right);
-                return static_cast<int>(std::is_gt(ordering)) - static_cast<int>(std::is_lt(ordering));
-            };
-            table.Sort(compare, [](const CRhinoPageViewGroup* group, void*) static -> int { return group == nullptr || group->IsDeleted() ? 1 : 0; }, &ranks);
-        });
-}
 
 auto clipping_plane_at(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoClippingPlaneObject>, values::Rhino_error> {
     return object_at(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoClippingPlaneObject>(found); });
 }
 
-}
-
-extern "C" rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count) noexcept {
-    return values::boundary([document, indices, count] { return values::build_from(sort_groups, document_at(document), values::elements_of(indices, count)); });
 }
 
 extern "C" rhino_status rhino_object_per_viewport_visible(uint32_t document, uint32_t serial, rhino_uuid viewport, bool* visible) noexcept {
