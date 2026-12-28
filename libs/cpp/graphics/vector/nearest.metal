@@ -1,14 +1,15 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
+#include "coverage.hpp"
 #include "drawings.h"
+#include "drawings.hpp"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "nearest.h"
-#include "tiles.h"
+#include "tiles.hpp"
 
 namespace {
 
@@ -71,7 +72,7 @@ struct Traced_outlines {
     auto inside(const uint shape, const float2 one, const float2 other) const -> bool2 {
         const auto united = [&] {
             return fold(
-                Steps<(vector_shape_limit + block - 1U) / block>(blocks()),
+                Steps<(vector_item_limit + block - 1U) / block>(blocks()),
                 bool2(false),
                 [&](const uint at, const bool2 held) {
                     const auto found = filled(block * at, one, other);
@@ -152,6 +153,31 @@ struct Edge_distance {
             return float4(distance, float3(found.direction).xy, metal::abs(distance) < touching ? area(float2(pixel) + origin) : float(distance < 0.0F));
         };
         return found.source != field_none ? beside() : beyond();
+    }
+};
+
+struct Channel_distances {
+    float3 exact;
+    float3 extended;
+
+    auto farthest() const -> float { return metal::sqrt(metal::max3(exact.x, exact.y, exact.z)); }
+
+    auto nearer(const Quadratic_arc arc, const uint channels) const -> Channel_distances {
+        constexpr float tie = 0x1p-17F;
+        const float distance = metal::length_squared(arc.closest(float2(0.0F)).offset);
+        const float2 chord = arc.end - arc.start;
+        const auto tangent = [&](const float2 along) { return metal::any(along != 0.0F) ? along : chord; };
+        const float2 leaving = tangent(arc.control - arc.start);
+        const float2 arriving = tangent(arc.end - arc.control);
+        const float2 sides(wedge(leaving, arc.start), wedge(arriving, arc.end));
+        const float2 lines = safe_div(sides * sides, float2(metal::length_squared(leaving), metal::length_squared(arriving)));
+        const float2 ends(metal::length_squared(arc.start), metal::length_squared(arc.end));
+        const bool2 past = bool2(metal::dot(leaving, arc.start) > 0.0F, metal::dot(arriving, arc.end) < 0.0F) && ends <= distance * (1.0F + tie);
+        const float2 beyond = metal::select(float2(distance), lines, past);
+        const float reach = metal::min(beyond.x, beyond.y);
+        const bool3 closer = distance < exact * (1.0F - tie) || (distance <= exact * (1.0F + tie) && reach > extended);
+        const bool3 taken = bool3(channels & uint3(1U, 2U, 4U)) && closer;
+        return {metal::select(exact, float3(distance), taken), metal::select(extended, float3(reach), taken)};
     }
 };
 
@@ -259,7 +285,7 @@ struct Edge_distance {
         return tree.answer(point, place);
     };
     const uint written = fold(
-        Steps<(vector_shape_limit + block - 1U) / block>(outlines.blocks()),
+        Steps<(vector_item_limit + block - 1U) / block>(outlines.blocks()),
         0U,
         [&](const uint round, const uint held) {
             const uint first = block * (outlines.blocks() - 1U - round);
@@ -289,6 +315,27 @@ struct Edge_distance {
                 .y;
         },
         [&](const uint held) { return held < request.hit_count; });
-    each(Steps<vector_shape_limit>(metal::subsat(request.hit_count, written)),
+    each(Steps<vector_item_limit>(metal::subsat(request.hit_count, written)),
         [&](const uint rest) { own[written + rest] = field_nearest{packed_float3(0.0F), INFINITY, packed_float3(0.0F), 0.0F, 0.0F, 0.0F, 0.0F, field_none, field_none}; });
+}
+
+[[kernel]] void vector_multichannel_distance(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const device uchar* const trees [[buffer(0)]],
+    const device uint* const offsets [[buffer(1)]],
+    constant vector_distance_atlas& atlas [[buffer(2)]]) {
+    const uint3 place = grid_index();
+    const Path_tree tree{reinterpret_cast<const device field_tree*>(trees + offsets[place.z])};
+    const Traced_outlines outline{tree, nullptr, vector_nearest_request{}};
+    const float2 at = shading::sample_position(uint2(place.x, atlas.tile.y - 1U - place.y));
+    int winding = 0;
+    outline.along_ray(at, at, [&](const field_tree_leaf leaf) { winding += Traced_outlines::crossing(leaf, at); });
+    const Channel_distances nearest = tree.walked(
+        Channel_distances{float3(INFINITY), float3(-1.0F)},
+        [&](const device field_tree_node& node) { return tree.apart(node, float3(at, 0.0F)); },
+        [](const Channel_distances held) { return (1.0F + 0x1p-16F) * held.farthest(); },
+        [&](const field_tree_leaf leaf, const uint, const Channel_distances held) { return held.nearer(Traced_outlines::arc(leaf, at), leaf.source); });
+    const float exact = metal::min3(nearest.exact.x, nearest.exact.y, nearest.exact.z);
+    const float4 squared(metal::select(float3(exact), nearest.extended, nearest.extended >= 0.0F), exact);
+    const float4 distance = tree.held->leaf_count > 0U ? (winding == 0 ? 1.0F : -1.0F) * metal::sqrt(squared) : float4(atlas.reach);
+    output.write(metal::clamp(distance, -atlas.reach, atlas.reach), uint2(place.z % atlas.columns, place.z / atlas.columns) * atlas.tile + place.xy);
 }

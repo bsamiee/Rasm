@@ -83,7 +83,7 @@ template <typename Slice>
     const uint2 origin = orient(grid_position() - local);
     const uint2 extent = orient(size);
     const uint last = orient(texture_extent(input)).x - 1U;
-    const uint radius = parameters.radius;
+    const uint radius = uint(parameters.radius);
     const float inverse = 1.0F / (2.0F * float(radius) + 1.0F);
     const uint width = metal::min(extent.x, lanes);
     const uint segments = radius >= width / 2U ? 1U : 1U + (width - 1U) / (2U * radius + 1U);

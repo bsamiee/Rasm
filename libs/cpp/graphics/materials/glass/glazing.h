@@ -14,6 +14,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/ridges.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #endif
@@ -102,16 +104,17 @@ typedef struct ROLE(substance, 1.0F) material_glazing {
         const float pixel = unit.site.footprint();
         const Dual<2> away = 0.5F * heart - unit.edge;
         const Dual<2> crossing = length(0.5F * heart - unit.corner.across.field(), 0.5F * heart - unit.corner.along.field());
-        const Dual<2> soldered = blob > 0.0F ? coverage(crossing - blob) * unit.corner.visibility : Dual<2>();
+        const Dual<2> soldered = blob > 0.0F ? shape_coverage(crossing - blob) * unit.corner.visibility : Dual<2>();
         const Dual<2> risen = blob > 0.0F ? mound<2>(crossing, 0.6F * blob, pixel) * (swell * unit.corner.visibility) : Dual<2>();
-        const Dual<2> top = unit.bed + power_cap(away * (2.0F / width), fullness, false) * crown + risen;
+        const Dual<2> top = unit.bed + crowned(fullness, true)(away * (2.0F / width)) * crown + risen;
         const auto face = phase_mixed(metal.surface(), solder.surface(), soldered.value);
         const Surface_state leaf =
             unit.with<&Surface_state::stock, &Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::constituent, &Surface_state::element, &Surface_state::part>(
                 unit.site, face, top, top, soldered.value > 0.5F ? uint(material_glass_constituent_solder) : uint(material_glass_constituent_came), 0U, 0U);
-        const Dual<2> brushed = smear > 0.0F ? coverage(away - 0.5F * width - smear) : Dual<2>();
+        const Dual<2> brushed = smear > 0.0F ? shape_coverage(away - 0.5F * width - smear) : Dual<2>();
         const Surface_state cemented = piece.replaced(cement.surface(beneath(piece.surface, float3(1.0F))), brushed, material_glass_constituent_filler).raised(brushed * fillet);
-        return covered(cemented, leaf, coverage(blob > 0.0F ? min(away - 0.5F * width, crossing - blob) : away - 0.5F * width)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
+        return covered(cemented, leaf, shape_coverage(blob > 0.0F ? min(away - 0.5F * width, crossing - blob) : away - 0.5F * width))
+            .with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
     };
     return width > 0.0F ? leaded() : piece;
 }
@@ -125,7 +128,8 @@ typedef struct ROLE(substance, 1.0F) material_glazing {
         const Dual<2> from_bar = piece.edge + inset;
         const Dual<2> barred = unit_coverage(from_bar) * unit_coverage(-(from_bar + width));
         const Dual<2> sealed = unit_coverage(-from_bar) * unit_coverage(piece.edge);
-        const Dual<2> breathing = perforation > 0.0F && hole > 0.0F ? coverage(length(from_bar + 0.5F * width, along - metal::rint(along.value / perforation) * perforation) - 0.5F * hole) : Dual<2>();
+        const Dual<2> breathing =
+            perforation > 0.0F && hole > 0.0F ? shape_coverage(length(from_bar + 0.5F * width, along - metal::rint(along.value / perforation) * perforation) - 0.5F * hole) : Dual<2>();
         const auto host = beneath(piece.surface, float3(1.0F));
         const float3 passed = material_constituent::of(piece.surface).transmitted(2.0F * behind).rgb;
         const auto beheld = [&](const metal_surface_properties found) { return behind > 0.0F ? overlaid(found, passed, piece.surface.ior, piece.surface.roughness, 0.0F) : found; };

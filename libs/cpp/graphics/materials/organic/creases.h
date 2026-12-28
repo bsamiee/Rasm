@@ -7,7 +7,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -234,7 +233,7 @@ static inline auto sample_creases(const material_creases& set, const Surface_loc
     };
 
     const auto& lines = set.lines;
-    const Dual<2> pixel = max(at.footprint(metal::float3x3(0.0F)), FLT_MIN);
+    const Dual<2> pixel = max(at.pixel(), FLT_MIN);
     const Fracture_frame frame = crease_frame(lines, at, coarseness, 0.5F * lines.finest);
     const auto met = [&](const Fracture_approach near, const Fracture& found, const Trace& held, const float radius) {
         const Dual<2> open = near.open;
@@ -262,7 +261,7 @@ static inline auto sample_creases(const material_creases& set, const Surface_loc
     const Trace whole = fold(Steps<material_fracture_sheets>(lines.sheets), grown.state, [&](const uint generation, const Trace& held) {
         return sheets(lines, frame, generation, with<&Trace::most>(held, INFINITY), crossed);
     });
-    const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.finest / metal::sqrt(lines.across * lines.along), lines.scaling) : 0.0F;
+    const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.finest / metal::sqrt(lines.spacing * lines.length), lines.scaling) : 0.0F;
     const float lost =
         frame.gathered.value * lines.share * set.steepness * set.steepness * metal::min(safe_div(youngest, lines.finest), 1.0F) * (1.0F - frequency_clamp(safe_div(pixel.value, youngest, 1.0F)));
     return {
@@ -283,7 +282,7 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
 
     const Dual<2> along = plane_axis(at, float2(1.0F, 0.0F));
     const Dual<2> counted = skin.counted + (plane_axis(at, float2(0.0F, 1.0F)) - skin.across) / skin.width;
-    const Dual<2> pixel = max(at.footprint(metal::float3x3(0.0F)), FLT_MIN);
+    const Dual<2> pixel = max(at.pixel(), FLT_MIN);
     const auto axes = rotation(grain.turn);
     const Dual<2> patched = grain.patch * grain.patching > 0.0F
                                 ? wander<3U>(skin.at.point, grain.patch, brownian, 1.0F, pixel.value, branch(grain.seed, material_grain_pattern_sets)).uneven(0, skin.at).standard * grain.patching

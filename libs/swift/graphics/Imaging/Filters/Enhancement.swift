@@ -7,7 +7,7 @@ public import ShadingLayout
 // --- [EDGES] ---------------------------------------------------------------------------
 
 extension Antialias: ImageKernel {
-    public static let function = "antialias"
+    public static let function = "imaging_antialias"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(threshold.isFinite && threshold >= 0 && search <= UInt32(edge_search_limit), .parameters) }
 
@@ -16,20 +16,20 @@ extension Antialias: ImageKernel {
         try ImageGPU.match([source], target, sampling: [protection].compactMap(\.self))
         let signal = try ImageGPU.surface(source, format: .rg16Float)
         return [
-            ImageGPU.kernel("antialias_signal", into: signal, reading: [source], buffers: [.value(self)]),
+            ImageGPU.kernel("imaging_antialias_signal", into: signal, reading: [source], buffers: [.value(self)]),
             ImageGPU.kernel(Self.function, into: target, reading: [source, signal, protection], buffers: [.value(self)])
         ]
     }
 }
 
 extension Edge_matte: SingleImageKernel {
-    public static let function = "edge_matte"
+    public static let function = "imaging_edge_matte"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(reach.isFinite && reach >= 0, .parameters) }
 }
 
 extension Coherent_lines: ImageKernel {
-    public static let function = "coherent_lines"
+    public static let function = "imaging_coherent_lines"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(width.isFinite && width > 0 && threshold.isFinite && [softness, coherence, fill].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
@@ -40,7 +40,7 @@ extension Coherent_lines: ImageKernel {
         try ImageGPU.match([source], target)
         let (tensor, response) = (try ImageGPU.surface(source), try ImageGPU.surface(source))
         return try [ImageGPU.kernel("imaging_structure_tensor", into: tensor, reading: [source])] + ImageConvolution.smooth(smoothing, in: tensor) + [
-            ImageGPU.kernel("line_response", into: response, reading: [source, tensor], buffers: [.value(self)]),
+            ImageGPU.kernel("imaging_line_response", into: response, reading: [source, tensor], buffers: [.value(self)]),
             ImageGPU.kernel(Self.function, into: target, reading: [source, response], buffers: [.value(self)])
         ]
     }
@@ -48,10 +48,10 @@ extension Coherent_lines: ImageKernel {
 
 // --- [TONES] ---------------------------------------------------------------------------
 
-extension Deband: SingleImageKernel {
-    public static let function = "deband"
+extension imaging_debanding: SingleImageKernel {
+    public static let function = "imaging_deband"
 
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require([radius, threshold, dither].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require([deband.radius, deband.threshold, deband.dither, deband.step].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters) }
 }
 
 extension Gain_encode: ImageKernel {

@@ -4,7 +4,7 @@
 
 #include "groups.h"
 
-namespace metal {
+namespace metal::emulation {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ struct Registered_variable {
     auto stated(const graphics::emulation::Bindings& bindings) const -> bool { return kind != Unit_kind::function_constant || (bindings.stated >> slot & 1U) != 0U; }
 
     auto load(const graphics::emulation::Bindings& bindings) const -> void {
-        const auto constant = [&] {
+        const auto value = [&] {
             const bool whole = size == sizeof(bool);
             const bool held = bindings.constants[slot] != 0U;
             __builtin_memcpy(address(), whole ? static_cast<const void*>(&held) : &bindings.constants[slot], size);
@@ -57,13 +57,30 @@ struct Registered_variable {
         };
         switch (kind) {
         case Unit_kind::function_constant:
-            return constant();
+            return value();
         case Unit_kind::buffer:
             return pointer();
         case Unit_kind::thread_position_in_grid:
             return;
         }
     }
+};
+
+struct Registered_value;
+
+constinit const Registered_value* unit_values = nullptr;
+constinit const Registered_value** last_value = &unit_values;
+
+struct Registered_value {
+    void (*evaluate)();
+    const Registered_value* next = nullptr;
+
+    Registered_value(void (*const stated)())
+        : evaluate(stated) {
+        *std::exchange(last_value, &next) = this;
+    }
+
+    Registered_value(Registered_value&&) = delete;
 };
 
 template <typename Visit>
@@ -201,6 +218,8 @@ inline auto quadgroup_index_in_threadgroup() -> vec<uint, 3> { return vec<uint, 
 template <auto Call, Host_name Name, bool Grouped, uint Width = 0U, uint Height = 1U, uint Depth = 1U>
 struct Registered_kernel {
     static auto run(const graphics::emulation::Bindings& bindings, const graphics::emulation::Threads& threads) -> void {
+        Bound_thread& own = bound;
+        own.held = &bindings;
         vec<uint, 3>* position = nullptr;
         each_variable([&](const Registered_variable& variable) {
             variable.load(bindings);
@@ -210,8 +229,9 @@ struct Registered_kernel {
         vec<uint, 3>& stated = position != nullptr ? *position : unread;
         const vec<uint, 3> first = counts_of(threads.first);
         const vec<uint, 3> size = counts_of(threads.size);
-        Bound_thread& own = bound;
-        own.held = &bindings;
+        for (const Registered_value* value = unit_values; value != nullptr; value = value->next) {
+            value->evaluate();
+        }
         for (uint z = 0U; z < size.z; ++z) {
             for (uint y = 0U; y < size.y; ++y) {
                 for (uint x = 0U; x < size.x; ++x) {
@@ -230,11 +250,15 @@ struct Registered_kernel {
 // --- [CONSTANTS]
 
 template <typename T>
-auto is_function_constant_defined(const T& constant) -> bool {
+auto is_function_constant_defined(const T& named) -> bool {
     bool stated = true;
-    metal::each_variable([&](const metal::Registered_variable& variable) {
-        const bool own = variable.kind == metal::Unit_kind::function_constant && variable.address() == static_cast<const void*>(&constant);
-        stated = own && metal::bound.held != nullptr ? variable.stated(*metal::bound.held) : stated;
+    metal::emulation::each_variable([&](const metal::emulation::Registered_variable& variable) {
+        const bool own = variable.kind == metal::emulation::Unit_kind::function_constant && variable.address() == static_cast<const void*>(&named);
+        stated = own && metal::emulation::bound.held != nullptr ? variable.stated(*metal::emulation::bound.held) : stated;
     });
     return stated;
+}
+
+namespace metal {
+using ::is_function_constant_defined;
 }

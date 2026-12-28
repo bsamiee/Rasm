@@ -1,7 +1,7 @@
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "local_tone.h"
@@ -123,7 +123,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant Depth_veil& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float distance = depth.read(position).r;
-    output.write(float4(surface_depth(distance) ? optical_coverage(distance * parameters.density) : 0.0F, 0.0F, 0.0F, 1.0F), position);
+    output.write(float4(is_surface(distance) ? -expm1(-distance * parameters.density) : 0.0F, 0.0F, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void imaging_tone_curves(metal::texture2d<float, metal::access::write> curves [[texture(0)]],
@@ -248,7 +248,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
         const float weight = metal::saturate(color.a) * near.x * near.y / float(reach * reach);
         const float level = toning::level_of(color, tone);
         const auto passed = [&] {
-            const float share = metal::is_null_texture(veil) ? toning::least_transmission(unpremultiply_translucent(color).rgb, light) : 1.0F - metal::saturate(clamped(veil, origin, int2(step)).r);
+            const float share = metal::is_null_texture(veil) ? toning::least_transmission(unpremultiply(color).rgb, light) : 1.0F - metal::saturate(clamped(veil, origin, int2(step)).r);
             return metal::powr(share, tone.haze.veil_power);
         };
         each(quads, [&](const uint slice) {
@@ -357,7 +357,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
         const float curved = metal::is_null_texture(curves) || tone.equalization.amount == 0.0F ? 0.0F : equalized(curves, uv, base, tone.equalization);
         const auto cleared = [&] {
             const float3 light = air_toward(air, uv, tone.haze);
-            const auto given = [&] { return metal::max(1.0F - metal::saturate(veil.read(position).r), toning::least_transmission(unpremultiply_translucent(color).rgb, light)); };
+            const auto given = [&] { return metal::max(1.0F - metal::saturate(veil.read(position).r), toning::least_transmission(unpremultiply(color).rgb, light)); };
             return toning::dehazed(color, metal::is_null_texture(haze) ? given() : passed_light(haze, within(pass.veil), level, pass, 0U), light, tone.haze);
         };
         const float4 clear = tone.haze.strength != 0.0F ? cleared() : color;

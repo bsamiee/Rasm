@@ -16,7 +16,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/reconstruction/motion.h"
+#include "graphics/reconstruction/history.h"
 }
 
 namespace imaging {
@@ -30,8 +30,8 @@ constexpr float meters = 2.0F;
 
 auto shifted(float across, float toward = 0.0F) -> metal_packed_float4x4 { return {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {across, 0, toward, 1}}}; }
 
-auto camera(float across) -> metal_camera_parameters {
-    return {.view_to_world = shifted(across), .lens = {.kind = metal_projection_code_orthographic, .width = side, .height = side, .size = {8.0F, 8.0F}}};
+auto camera(float across) -> shading_camera_pose {
+    return {.view_to_world = shifted(across), .lens = {.kind = shading_camera_projection_orthographic, .width = side, .height = side, .size = {8.0F, 8.0F}}};
 }
 
 }
@@ -87,7 +87,7 @@ TEST_CASE("A mirrored image moves by its own distance behind the glass", "[gpu][
     CAPTURE(mirrors);
     with_image(side, side, [mirrors](const Image& image) {
         const auto seen_from = [](float across) static {
-            return metal_camera_parameters{.view_to_world = shifted(across), .lens = {.kind = metal_projection_code_rectilinear, .width = side, .height = side, .size = {2.0F, 2.0F}}};
+            return shading_camera_pose{.view_to_world = shifted(across), .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {2.0F, 2.0F}}};
         };
         const auto along = [](NSUInteger x, NSUInteger y) static {
             const auto tangent = [](NSUInteger at) static { return (static_cast<float>(at) + 0.5F - 4.0F) / 4.0F; };

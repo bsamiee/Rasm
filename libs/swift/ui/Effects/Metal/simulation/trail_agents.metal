@@ -26,11 +26,7 @@ constexpr constant uint placement_attempts = 8U;
         const auto read = scatter_reader(starts, place, [&](const float2 at) { return half4(half3(half(food.sample(linear, at).r)), 1.0H); });
         const auto sample = [&](const uint attempt, const float4 held) -> float4 {
             const float4 random = unit_draws(index, seed, attempt, 1U);
-            const float octave = metal::min(-metal::log2(metal::max(random.z, FLT_MIN)) * 0.5F, float(elements.levels - 1U));
-            const auto lattice = scatter_lattice(elements, int(octave));
-            const float2 location = (random.xy - 0.5F) * extent / side;
-            const int2 cell = int2(metal::floor((location - lattice.origin) / lattice.cell));
-            const auto element = scatter_element(elements, lattice, cell, 0.0F, read);
+            const auto element = scatter_element(elements, (random.xy - 0.5F) * extent / side, random.z, 0.0F, read);
             const float2 center = element.site * side + 0.5F * extent;
             const float2 offset = bearing(random.w * math_tau) * (metal::fast::sqrt(element.draw.x) * element.size * side);
             const float2 position = center + offset;
@@ -92,12 +88,10 @@ constexpr constant uint placement_attempts = 8U;
     static_cast<void>(agent.w > 0.0F ? advance() : 0U);
 }
 
-[[kernel]] void trail_agents_diffuse(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::write> diffused [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> trail [[texture(2)]],
+[[kernel]] void trail_agents_diffuse(metal::texture2d<float, metal::access::write> diffused [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> trail [[texture(1)]],
     const device uint* const deposits [[buffer(0)]],
     constant float3& decay_diffusion [[buffer(1)]],
-    constant float4& tint [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
     const uint2 size(trail.get_width(), trail.get_height());
@@ -112,5 +106,14 @@ constexpr constant uint placement_attempts = 8U;
     const float diffuse = decay_diffusion.y > 0.0F && radius > 0.0F ? diffused_level() : current;
     const float level = metal::fma(diffuse, decay_diffusion.x, float(deposits[gid.y * size.x + gid.x]) / deposit_units);
     diffused.write(float4(level), gid);
+}
+
+[[kernel]] void trail_agents_ink(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> before [[texture(1)]],
+    metal::texture2d<float, metal::access::read> after [[texture(2)]],
+    constant float& share [[buffer(0)]],
+    constant float4& tint [[buffer(1)]],
+    const uint2 gid [[thread_position_in_grid]]) {
+    const float level = metal::mix(before.read(gid).r, after.read(gid).r, share);
     output.write(premultiply(tint, -expm1(-level)), gid);
 }

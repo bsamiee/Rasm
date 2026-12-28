@@ -31,7 +31,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_rol
     imaging_measurement_role_other MEANING("Picture a difference is taken against, with the extent of the first"),
     imaging_measurement_role_selection MEANING("Share of each pixel that counts, in red, from a picture of any size"),
     imaging_measurement_role_ranks MEANING("Limits of the bands, a texel for each share. Found in the picture where the caller holds none"),
-    imaging_measurement_role_readings MEANING("A row for each reading, with the columns of Measured_column"),
+    imaging_measurement_role_readings MEANING("A row for each reading, with the columns of Measured_column or the one it names"),
     imaging_measurement_role_followed MEANING("The same table, held steady over time")
 } imaging_measurement_role;
 
@@ -106,6 +106,7 @@ typedef struct imaging_measurement {
         "Shares of the pixels of the first reading, by the measure it ranges over, from 0 for the least to 1 for the greatest. The ranks of a band name their places here");
     size_t share_count;
     const Imaging_followed* _Nullable followed MEANING("Null for the readings of this frame alone");
+    uint32_t single MEANING("1 for a table one texel wide, which holds the column each reading names with its weight in alpha. 0 for every column");
 } imaging_measurement;
 #endif
 

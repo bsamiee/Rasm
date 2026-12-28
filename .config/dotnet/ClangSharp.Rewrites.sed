@@ -1,6 +1,7 @@
 /^ *\[DllImport\(/,/;$/s/^( *)public static extern /\1internal static extern /
 s/^( *(public|internal) static )(partial class )/\1unsafe \3/
 s/^( *(public|internal) const )uint ([A-Za-z0-9_]+ = [0-9]{1,9};)$/\1int \3/
+s/ \? 1 : 0 \? / ? /g
 /partial struct _[A-Za-z0-9_]+_e__FixedBuffer$/ {
 N
 N

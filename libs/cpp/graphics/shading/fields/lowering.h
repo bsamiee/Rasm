@@ -6,7 +6,6 @@
 #include "graphics/shading/primitives.h"
 #include "pictures.h"
 #include "preparation.h"
-#include "response.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>

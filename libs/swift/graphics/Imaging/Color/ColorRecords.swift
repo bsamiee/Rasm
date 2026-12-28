@@ -196,29 +196,11 @@ extension Picture_grain {
     }
 }
 
-extension Picture_damage {
-    public init(
-        _ stock: film_stock_code, pixelMicrometers: Float, frameMicrometers: SIMD2<Float>, pitchMicrometers: Float, index: UInt32, origin: metal_grid_origin = .init(), defocus: Float = 0,
-        lamp: SIMD2<Float> = .zero, fading: SIMD3<Float> = .zero, unevenness: (amount: Float, size: Float) = (0, 1), seed: UInt32 = 0
-    ) {
-        self.init(
-            damage: .init(
-                format: .init(pixel: pixelMicrometers, stage: .print), origin: origin, frame: frameMicrometers, pitch: pitchMicrometers, index: index, defocus: defocus, lamp: lamp,
-                fading: .init(fading), unevenness: unevenness.amount, unevenness_size: unevenness.size, seed: .init(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self), populations: 0),
-            stock: stock)
-    }
-}
-
-extension Flicker_stops {
-    public static let standard = Self(
-        depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), seed: .init(seed: 0, draw: 0, stream: Self.self))
-}
-
 // --- [LIGHT] ---------------------------------------------------------------------------
 
 extension Bright_pass_parameters { public static let standard = Self(threshold: 0.65, knee: 0.15) }
 
-extension Edge_source_luma_parameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights)) }
+extension imaging_edge_source { public init(_ measure: imaging_measure) { self.init(measure: measure, light: .init(Gamut.sRGB.luminanceWeights)) } }
 
 extension Lens_focus {
     public init(focalLength: Float, fNumber: Float, sensorHeight: Float, at distance: Float, tilt: SIMD2<Float> = .zero, curvature: Float = 0) {
@@ -232,7 +214,7 @@ extension Defocus_radius {
     }
 }
 
-extension World_position_parameters { public init(camera: metal_camera_parameters) { self.init(camera: camera, axes: .identity) } }
+extension World_position_parameters { public init(camera: shading_camera_pose) { self.init(camera: camera, axes: .identity) } }
 
 // --- [OVERLAYS] ------------------------------------------------------------------------
 

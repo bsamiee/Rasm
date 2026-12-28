@@ -26,7 +26,13 @@ function instantiated(text, form, called) {
 }
 
 function registered(form, called, name) {
-    return "template struct metal::Registered_kernel<[] { " called "(); }, " name ", " (reads[form] ? "true" : "false") ", " (sizes[form] != "" ? sizes[form] : "0") ">;"
+    return "template struct metal::emulation::Registered_kernel<[] { " called "(); }, " name ", " (reads[form] ? "true" : "false") ", " (sizes[form] != "" ? sizes[form] : "0") ">;"
+}
+
+function listed(row) {
+    if (library || !marked) {
+        print row
+    }
 }
 
 function read_kernel(text, templated, form, name) {
@@ -34,7 +40,7 @@ function read_kernel(text, templated, form, name) {
     name = within(text, "host_name")
     if (text ~ /;$/) {
         form = text ~ /decltype\(/ ? substr(within(text, "decltype"), 1, index(within(text, "decltype"), "<") - 1) : form
-        print registered(form, instantiated(text, form), name)
+        listed(registered(form, instantiated(text, form), name))
         return
     }
     sizes[form] = within(text, "required_threads_per_threadgroup")
@@ -45,11 +51,85 @@ function read_kernel(text, templated, form, name) {
     }
 }
 
+function print_constant(text, name, value, at) {
+    if (text ~ /;$/ && text !~ /^[^={]*[&*(]/) {
+        value = index(text, " = ")
+        name = substr(text, 1, value - 1)
+        sub(/^.* /, "", name)
+        if (value && name !~ /\[/ && follows_pass(substr(text, value + 3))) {
+            stated[name] = 1
+            sub(/constant_space /, "static thread_local ", text)
+            held[1] = substr(text, 1, index(text, " = ") - 1) "{}; static metal::emulation::Registered_value registered_" name "{[] { " substr(text, index(text, name " = ")) " }};"
+            for (at = 2; at <= lines; ++at) {
+                held[at] = ""
+            }
+        }
+        sub(/constant_space /, "constexpr ", held[1])
+    }
+    for (at = 1; at <= lines; ++at) {
+        print held[at]
+    }
+}
+
+function follows_pass(text, words, count_of, at) {
+    count_of = split(text, words, /[^A-Za-z0-9_]+/)
+    for (at = 1; at <= count_of; ++at) {
+        if (words[at] in stated) {
+            return 1
+        }
+    }
+    return 0
+}
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+/^constant_space .*\[\[function_constant\(/ {
+    name = substr($0, 1, index($0, " [[") - 1)
+    sub(/^.* /, "", name)
+    stated[name] = 1
+}
+
+/^constant_space / && !/\[\[/ {
+    declaring = 1
+    declaration = ""
+    lines = 0
+    depth = 0
+}
+
+declaring {
+    held[++lines] = $0
+    depth += gsub(/\{/, "&") - gsub(/\}/, "&")
+    sub(/^ +/, "")
+    declaration = declaration (lines > 1 ? " " : "") $0
+    if (/;$/ && depth == 0 || /\{$/ && declaration !~ /=/) {
+        declaring = 0
+        print_constant(declaration)
+    }
+    next
+}
+
 # --- [KERNELS] --------------------------------------------------------------------------
 
 { print }
 
-/^#/ || /^[ \t]*$/ { next }
+/^#/ {
+    marked = 1
+    library = library || /metal_kernels"/
+    next
+}
+
+/^[ \t]*$/ { next }
+
+!open && /^ *template .*;$/ && /\[\[[^]]*kernel[^]]*\]\]/ {
+    total = split($0, statements, ";")
+    for (at_statement = 1; at_statement < total; ++at_statement) {
+        if (statements[at_statement] ~ /\[\[[^]]*kernel/) {
+            read_kernel(statements[at_statement] ";", 0)
+        }
+    }
+    previous = $0
+    next
+}
 
 !open && /\[\[[^]]*kernel[^]]*\]\]/ {
     open = 1
@@ -69,6 +149,6 @@ open {
 
 END {
     for (at = 1; at <= count; ++at) {
-        print plain[at]
+        listed(plain[at])
     }
 }

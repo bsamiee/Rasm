@@ -22,6 +22,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::halved;
 using scheduling::listed;
 using scheduling::Plan;
@@ -63,9 +64,9 @@ auto reference_count(const Local_tone& tone) -> std::uint32_t {
 // --- [REFUSALS]
 
 auto widening(std::span<const Detail_gain> gains) -> std::expected<void, scheduling_refusal> {
-    return std::ranges::fold_left(std::views::indices(gains.size()), std::expected<void, scheduling_refusal>{}, [gains](const auto& held, std::size_t row) {
-        const float least = row == 0U ? std::numeric_limits<float>::min() : gains[row - 1U].width;
-        return held.and_then([&] { return within("gains.width", double{gains[row].width}, double{least}, greatest, static_cast<std::uint32_t>(row) + 1U); });
+    return each_row(gains, [gains](const Detail_gain& gain, std::uint32_t row) {
+        const float least = row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width;
+        return within("gains.width", gain.width, double{least}, greatest, row);
     });
 }
 
@@ -73,7 +74,7 @@ auto tiled(const Tone_equalization& equalization, const scheduling_request& requ
     constexpr auto most = 64U;
     return within("tone.equalization.columns", equalization.columns, 1.0, std::min(request.width, most))
         .and_then([&] { return within("tone.equalization.rows", equalization.rows, 1.0, std::min(request.height, most)); })
-        .and_then([&] { return within("tone.equalization.range", double{equalization.range}, smallest, greatest); });
+        .and_then([&] { return within("tone.equalization.range", equalization.range, smallest, greatest); });
 }
 
 auto carried(const Tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
@@ -84,13 +85,13 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
     return within("width", request.width, 1.0, longest_side)
         .and_then([&] { return within("height", request.height, 1.0, longest_side); })
         .and_then([&] { return within("scene", asks(request.held, local_tone_role_scene) ? 1.0 : 0.0, reads_scene ? 1.0 : 0.0, 1.0); })
-        .and_then([&] { return within("tone.edge", double{tone.edge}, smallest, greatest); })
+        .and_then([&] { return within("tone.edge", tone.edge, smallest, greatest); })
         .and_then([&] {
             const auto darker = double{std::nextafter(tone.darkest, std::numeric_limits<float>::max())};
-            return within("tone.brightest", double{tone.brightest}, darker, double{tone.darkest} + double{tone.edge} * static_cast<double>(local_tone_references - 1U));
+            return within("tone.brightest", tone.brightest, darker, double{tone.darkest} + double{tone.edge} * static_cast<double>(local_tone_references - 1U));
         })
-        .and_then([&] { return within("area", double{settings.area}, 0.0, 1.0); })
-        .and_then([&] { return within("veil", double{settings.veil}, 0.0, 1.0); })
+        .and_then([&] { return within("area", settings.area, 0.0, 1.0); })
+        .and_then([&] { return within("veil", settings.veil, 0.0, 1.0); })
         .and_then([&] { return widening(listed(settings.gains, settings.gain_count)); })
         .and_then([&] { return equalizes(tone) || asks(request.wanted, local_tone_role_curves) ? tiled(tone.equalization, request) : std::expected<void, scheduling_refusal>{}; });
 }

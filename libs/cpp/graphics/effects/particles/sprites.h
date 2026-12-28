@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/effects/volumes/froxels.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
@@ -56,7 +57,8 @@ typedef struct effect_sprites {
     float contact PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance before a surface over which a sprite fades into it. 0 for a sharp cut") USUAL(0.0F, 0.5F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light on a sphere that comes from every side") USUAL(0.1F, 0.6F);
     packed_float3 sun MEANING("Unit direction from a sphere to its light: right, up and toward the eye");
-    metal_depth_view view MEANING("Camera the sprites were placed by, and how the depth already drawn is stored");
+    shading_camera_view view MEANING("Camera the sprites were placed by, and how the depth already drawn is stored");
+    effect_froxels froxels MEANING("How the slices of the volumes the sprites stand in are cut");
 } effect_sprites;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : uint32_t {
@@ -65,6 +67,10 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : u
     effect_sprites_role_scene MEANING("Picture behind the sprites, premultiplied"),
     effect_sprites_role_depth MEANING("Depth already drawn, stored as the view states"),
     effect_sprites_role_pictures MEANING("Array of pictures and outlines that sprites show"),
+    effect_sprites_role_light MEANING("Light of the volumes the sprites stand in, effect_volume_role_light"),
+    effect_sprites_role_transmission MEANING("What passes through them, effect_volume_role_transmission"),
+    effect_sprites_role_froxel_light MEANING("Their light up to each slice, effect_volume_role_froxel_light. Without the slices they lie behind every sprite"),
+    effect_sprites_role_froxel_transmission MEANING("What passes up to each slice, effect_volume_role_froxel_transmission"),
     effect_sprites_role_picture MEANING("The sprites over the scene, premultiplied"),
     effect_sprites_role_nearest MEANING("Meters along the view axis at which the picture turns half opaque, that of the scene where it does not"),
     effect_sprites_role_surface MEANING("Normal of the spheres seen, toward the right, up and the eye, and the meters of sphere the ray crosses"),
@@ -84,7 +90,7 @@ typedef struct effect_sprite_grid {
 } effect_sprite_grid;
 
 static_assert(sizeof(effect_sprite) == 80U && alignof(effect_sprite) == 4U && __builtin_offsetof(effect_sprite, light) == 64U);
-static_assert(sizeof(effect_sprites) == 220U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 44U);
+static_assert(sizeof(effect_sprites) == 212U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 44U);
 static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) == 4U);
 
 // --- [PRESETS]

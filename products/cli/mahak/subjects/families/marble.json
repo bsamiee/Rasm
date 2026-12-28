@@ -62,8 +62,24 @@
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
-    { "name": "substance-cipollino-marble", "title": "Cipollino Marble_Substance", "width": 1.0, "formed": [{ "stage": "material_banded_stone", "base": "cipollino" }] },
-    { "name": "palissandro-bronzo", "title": "Palissandro Bronzo Marble Polished Stone, Brown_13162_Poliigon", "width": 2.5, "formed": [{ "stage": "material_banded_stone", "base": "palissandro" }] },
+    {
+        "name": "substance-cipollino-marble",
+        "title": "Cipollino Marble_Substance",
+        "width": 1.0,
+        "formed": [
+            { "stage": "material_banded_stone", "base": "cipollino" },
+            { "stage": "material_abrasion", "base": "polished" }
+        ]
+    },
+    {
+        "name": "palissandro-bronzo",
+        "title": "Palissandro Bronzo Marble Polished Stone, Brown_13162_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_banded_stone", "base": "palissandro" },
+            { "stage": "material_abrasion", "base": "polished" }
+        ]
+    },
     {
         "name": "substance-pavonazzetto-marble",
         "title": "Pavonazzetto Marble_Substance",
@@ -159,7 +175,7 @@
         "title": "Polished Veined Marble Slab, Gold And Beige_13542_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "onice" },
+            { "stage": "material_banded_stone", "base": "onyx_gold_veined" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },

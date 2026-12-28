@@ -6,13 +6,19 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/blades.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/diffuse.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -423,7 +429,7 @@ inline auto material_venation::sampled(const Surface_location at, const Leaf_pla
         const float steepness = safe_div(metal::sqrt(M_PI_2_F), radius.value * gap.value);
         const Dual<2> mean = min(metal::sqrt(M_PI_F) * radius / gap, 1.0F);
         return diameter.value > 0.0F
-                   ? Leaf_veins{mix(min(diameter / gap, 1.0F), band_coverage(away, radius), seen), (mix(mean, mound(away, radius, pixel), seen) + hidden(away, steepness, seen.value)) * diameter, max(abs(away) - radius, 0.0F)}
+                   ? Leaf_veins{mix(min(diameter / gap, 1.0F), outline_coverage(away, 2.0F * radius), seen), (mix(mean, mound(away, radius, pixel), seen) + hidden(away, steepness, seen.value)) * diameter, max(abs(away) - radius, 0.0F)}
                    : Leaf_veins{};
     };
     const Leaf_veins rib = run(blade.beside, sqrt(1.0F - blade.run) * (midrib * blade.size), INFINITY, INFINITY);
@@ -433,7 +439,7 @@ inline auto material_venation::sampled(const Surface_location at, const Leaf_pla
     const bool looped = looping > 0.0F && course == material_vein_course_side;
     const Dual<2> past = (blade.outward - 1.0F + looping * (1.0F - 2.4F * share * (1.0F - share))) * blade.reach;
     const Dual<2> girth = sqrt(sides.thinning) * (side * sides.rooted);
-    const Leaf_veins branches = run(sides.between.nearest() * sides.gap, looped ? girth * coverage(past) : girth, sides.gap, sides.gap);
+    const Leaf_veins branches = run(sides.between.nearest() * sides.gap, looped ? girth * shape_coverage(past) : girth, sides.gap, sides.gap);
     const Leaf_veins arches = looped ? run(past, 0.5F * side * metal::sqrt(looping), blade.reach, sides.gap) : Leaf_veins{};
     const auto joined = [&] {
         const Dual<2> strayed = undulation(at, float3(rung), branch(seed, 32U)) * (disorder / farthest_deviation);
@@ -499,7 +505,7 @@ static inline auto spread_over(const Leaf_change held, const material_leaf_colon
             Leaf_mark{},
             [&](const Leaf_mark seen, const Boolean_element<2> mark) { return Leaf_mark{max(seen.rim, (1.0F + strayed - length(mark.local)) * mark.radius)}; },
             [&](const Leaf_mark prior, const Leaf_mark drawn, const Boolean_level sieve) {
-                const Dual<2> cover = drawn.rim.value > -INFINITY ? coverage(-drawn.rim, colony.fade) * sieve.seen : Dual<2>();
+                const Dual<2> cover = drawn.rim.value > -INFINITY ? shape_coverage(-drawn.rim, colony.fade) * sieve.seen : Dual<2>();
                 return Leaf_mark{max(prior.rim, drawn.rim), prior.cover + (1.0F - prior.cover) * (cover + sieve.covered())};
             });
         const Dual<2> cover = found.cover * (1.0F - colony.barred * net.veins.cover);
@@ -533,15 +539,21 @@ static inline auto tissue_light(const material_leaf_tissue tissue, const float m
     return Leaf_light::of(taken * palisade, turned * (1.0F - spongy)).over(Leaf_light::of(taken * (1.0F - palisade), turned * spongy));
 }
 
-static inline auto shade_leaf_tissue(const metal_surface_properties surface, const shading::Sheet light) -> metal_surface_properties {
+static inline auto shade_leaf_tissue(const metal_surface_properties surface, const Leaf_light tissue, const uint face) -> metal_surface_properties {
+    const shading::Sheet light = tissue.seen(face);
     const float returned = metal::max3(light.reflected.x, light.reflected.y, light.reflected.z);
     const float passed = metal::max3(light.transmitted.x, light.transmitted.y, light.transmitted.z);
     const float held = metal::min(passed + returned, 1.0F);
-    return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::thin_wall>(surface,
+    return with<&metal_surface_properties::base,
+        &metal_surface_properties::subsurface,
+        &metal_surface_properties::subsurface_radius,
+        &metal_surface_properties::thin_wall,
+        &metal_surface_properties::metamerism>(surface,
         float4(safe_div(light.reflected, float3(returned)) * held, 1.0F),
         float4(safe_div(light.transmitted, float3(passed)) * held, safe_div(passed, passed + returned)),
         float4(surface.subsurface_radius.rgb, 1.0F),
-        1.0F);
+        1.0F,
+        (face > 0U ? tissue.beneath : tissue.above).metamerism());
 }
 
 // --- [BLADE]
@@ -568,18 +580,18 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
             Leaf_mark{},
             [&](const Leaf_mark seen, const Boolean_element<2> mark) { return Leaf_mark{max(seen.rim, (1.0F - length(mark.local)) * mark.radius - spared)}; },
             [](const Leaf_mark prior, const Leaf_mark drawn, const Boolean_level level) {
-                const float share = drawn.rim.value > -INFINITY ? coverage(-drawn.rim).value * level.seen : 0.0F;
+                const float share = drawn.rim.value > -INFINITY ? shape_coverage(-drawn.rim).value * level.seen : 0.0F;
                 return Leaf_mark{max(prior.rim, drawn.rim), prior.cover + (1.0F - prior.cover) * (share + level.covered().value)};
             });
     };
     const Leaf_mark bitten = damage.grazing * damage.bite > 0.0F && blade_edge.value < pixel ? eaten() : Leaf_mark{};
     const Dual<2> chewed = max(edge, min(bitten.rim, net.veins.nearest - 0.25F * damage.bite));
-    const float grazable = coverage(0.25F * damage.bite - net.veins.nearest, pixel).value;
+    const float grazable = shape_coverage(0.25F * damage.bite - net.veins.nearest, pixel).value;
     const float rotten = metal::mix(damage.skeleton, float(unit_draws(net.areole, veins.seed, 6U).x < damage.skeleton), net.fine);
-    const float standing = coverage(blade_edge).value * (1.0F - bitten.cover.value * grazable) * (1.0F - rotten * (1.0F - net.veins.cover.value));
+    const float standing = shape_coverage(blade_edge).value * (1.0F - bitten.cover.value * grazable) * (1.0F - rotten * (1.0F - net.veins.cover.value));
     const auto rounded = [&] {
         const Dual<2> radius = blade.girth * (0.5F * veins.midrib);
-        return Leaf_veins{band_coverage(blade.aside, radius) * coverage(blade.behind), mound(blade.aside, radius, pixel) * coverage(blade.behind, veins.midrib) * radius * 2.0F};
+        return Leaf_veins{outline_coverage(blade.aside, 2.0F * radius) * shape_coverage(blade.behind), mound(blade.aside, radius, pixel) * shape_coverage(blade.behind, veins.midrib) * radius * 2.0F};
     };
     const Leaf_veins stem = outline.stalk * veins.midrib > 0.0F ? rounded() : Leaf_veins{};
     const float occupied = metal::max(standing, stem.cover.value);
@@ -611,7 +623,7 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
         &metal_surface_properties::opacity,
         &metal_surface_properties::thickness,
         &metal_surface_properties::fuzz,
-        &metal_surface_properties::fuzz_roughness>(shade_leaf_tissue(dielectric_surface(), light.seen(beneath)),
+        &metal_surface_properties::fuzz_roughness>(shade_leaf_tissue(dielectric_surface(), light, beneath),
         ior,
         metal::mix(face.roughness, 1.0F, covered),
         occupied,

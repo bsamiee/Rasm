@@ -4,10 +4,9 @@
 #include <metal_stdlib>
 #else
 #include <stdint.h> // IWYU pragma: export
-#if __STDC_HOSTED__ && __has_include(<math.h>)
+#endif
+
 #include "vectors.h" // IWYU pragma: export
-#endif
-#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -30,49 +29,6 @@ typedef metal::texture2d<float, metal::access::read> metal_table_texture;
 typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
 #define DEVICE_POINTER(type) const device type*
 #else
-#if !__STDC_HOSTED__ || !__has_include(<math.h>)
-typedef struct packed_float2 {
-    float x;
-    float y;
-} packed_float2;
-
-typedef struct packed_float4 {
-    float x;
-    float y;
-    float z;
-    float w;
-} packed_float4;
-
-typedef struct simd_float2 {
-    alignas(2U * sizeof(float)) float x;
-    float y;
-} simd_float2;
-
-typedef struct simd_uint2 {
-    alignas(2U * sizeof(uint32_t)) uint32_t x;
-    uint32_t y;
-} simd_uint2;
-
-typedef struct simd_float3 {
-    alignas(4U * sizeof(float)) float x;
-    float y;
-    float z;
-} simd_float3;
-
-typedef struct simd_float4 {
-    alignas(4U * sizeof(float)) float x;
-    float y;
-    float z;
-    float w;
-} simd_float4;
-#endif
-
-typedef struct packed_float3 {
-    float x;
-    float y;
-    float z;
-} packed_float3;
-
 typedef struct metal_table_texture {
     uint64_t handle;
 } metal_table_texture;
@@ -84,30 +40,8 @@ typedef struct metal_table_texture_3d {
 #define DEVICE_POINTER(type) uint64_t
 #endif
 
-typedef packed_float4 metal_packed_quaternion;
-
-typedef struct metal_packed_float3x2 {
-    packed_float2 rows[3];
-} metal_packed_float3x2;
-
-typedef struct metal_packed_float3x3 {
-    packed_float3 c0;
-    packed_float3 c1;
-    packed_float3 c2;
-} metal_packed_float3x3;
-
-typedef struct metal_packed_float4x4 {
-    packed_float4 rows[4];
-} metal_packed_float4x4;
-
-static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
-static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
-static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
 static_assert(sizeof(metal_table_texture) == 8U && alignof(metal_table_texture) == 8U);
 static_assert(sizeof(metal_table_texture_3d) == 8U && alignof(metal_table_texture_3d) == 8U);
-static_assert(sizeof(metal_packed_float3x2) == 24U && alignof(metal_packed_float3x2) == 4U);
-static_assert(sizeof(metal_packed_float3x3) == 36U && alignof(metal_packed_float3x3) == 4U);
-static_assert(sizeof(metal_packed_float4x4) == 64U && alignof(metal_packed_float4x4) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -160,20 +94,6 @@ static inline auto safe_normalize(const T vector, const float minimum_squared = 
 }
 
 static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::precise::fmod(point, period); }
-
-template <typename T, typename Average>
-static inline auto periodic_box_average(const float phase, const float span, const T mean, const T reflection, const Average average) -> T {
-    const float point = metal::fract(phase);
-    const float tail = metal::fract(span);
-    const auto partial = [&] {
-        const float start = point - 0.5F * coordinate_remainder(span, 2.0F);
-        const float first = metal::min(tail, start < 0.0F ? -start : 1.0F - start);
-        const auto weighted = [&](const float at, const float length) { return length > 0.0F ? (length / span) * average(at, length) : T(0.0F); };
-        const T leading = start < 0.0F ? reflection * weighted(-start - first, first) : weighted(start, first);
-        return ((span - tail) / span) * mean + leading + weighted(0.0F, tail - first);
-    };
-    return tail > 0.0F ? partial() : span > 0.0F ? mean : average(point, 0.0F);
-}
 
 template <typename T>
 static inline auto linearstep(const T low, const T high, const T value) -> T {
@@ -301,5 +221,3 @@ static inline auto cone_sample(const metal::float3x3 frame, const float cosine, 
 
 }
 #endif
-
-#include "kernel.h" // IWYU pragma: export

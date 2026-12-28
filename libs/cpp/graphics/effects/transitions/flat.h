@@ -29,7 +29,7 @@ template <typename Pictures>
     const float unit = at.side / metal::min(at.extent.x, at.extent.y);
     const float blur = camera.defocus * middle;
     const float2 opening = blur > 0.0F ? iris_point(camera.iris, at.lens) * blur / meters : float2(0.0F);
-    const float pitch = metal::max(camera.mosaic * middle / unit, 0.0F);
+    const float pitch = metal::max(camera.mosaic * effect_transition_stepped(middle, camera.mosaic_steps) / unit, 0.0F);
     const float2 pixel = at.uv * at.extent;
     const float2 place = pitch > at.pixel.x ? (metal::floor(pixel / pitch) + 0.5F) * pitch / at.extent : at.uv;
     const float width = metal::max3(at.pixel.x, pitch, blur / unit * at.spread * metal::sqrt(M_PI_F));

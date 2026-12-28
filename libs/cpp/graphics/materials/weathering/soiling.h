@@ -72,9 +72,11 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -85,6 +87,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
 
 [[gnu::always_inline]] inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {
     constexpr float kilograms_a_year = 365.2425e-6F;
+    constexpr float mineral = 2650.0F;
     const auto& around = held.surroundings;
     const float pixel = held.site.footprint();
     const auto [slope, convexity] = held.shape(reach);
@@ -97,7 +100,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     const float shadow = depth.value * density * covering;
     const auto speck = [&](const float clear, const Boolean_element<2> place) {
         const auto lying = rotation(math_tau * place.draw.z) * place.local;
-        return clear * (1.0F - coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
+        return clear * (1.0F - shape_coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
     };
     const float bare = boolean_fold<2>(Boolean_model{.share = specks * shadow / M_LN2_F, .size = grain, .least = 0.0F},
         held.site,
@@ -105,11 +108,11 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
         1.0F,
         speck,
         [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen); });
-    const Strand_contact hairs = lint.contact<4U * material_strand_visits>(straight_guide(held.site, 0.0F));
+    const Strand_contact hairs = lint.contact<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period));
     const float open = metal::exp(-shadow * (1.0F - specks)) * bare * hairs.clear;
     const Dual<2> loose = around.loose + depth;
     const float3 matter = safe_div(around.matter * around.loose.value + float3(color) * depth.value, float3(loose.value), around.matter);
-    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent)
+    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent, 1.0F - metal::min(density / mineral, 1.0F))
         .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(
             with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, matter), held.coat + depth + hairs.height, metal::max(held.deposit, 1.0F - open));
 }
@@ -120,7 +123,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     const auto wiped = [&] {
         const Dual<2> beside = abs(path(held.site)).without_unresolved_variance();
         const float streaked = left * uneven(float3(beside.value, 0.0F, 0.0F), streak, brownian, streaking, metal::length(beside.slope), seed);
-        return held.surroundings.loose * coverage(beside - 0.5F * width, margin) * (1.0F - metal::min(streaked, 1.0F));
+        return held.surroundings.loose * shape_coverage(beside - 0.5F * width, margin) * (1.0F - metal::min(streaked, 1.0F));
     };
     return path.stated() && held.surroundings.loose.value > 0.0F ? wiped() : Dual<2>();
 }

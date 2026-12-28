@@ -2,25 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "primitives.h"
-#endif
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct metal_lens_distortion_parameters {
-    float k1;
-    float k2;
-    float p1;
-    float p2;
-    float k3;
-    float fold;
-} metal_lens_distortion_parameters;
-
-static_assert(sizeof(metal_lens_distortion_parameters) == 24U && alignof(metal_lens_distortion_parameters) == 4U);
-
-#ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,62 +53,5 @@ template <typename Sample>
         return metal::mix(other, color, metal::smoothstep(-overlap, overlap, offset));
     };
     return offset < overlap ? joined() : color;
-}
-
-// --- [LENSES]
-
-template <typename Number>
-static inline auto lens_mapped(const metal_lens_distortion_parameters lens, const Number x, const Number y) -> metal::array<Number, 2> {
-    const Number squared = x * x + y * y;
-    const Number scale = 1.0F + squared * (lens.k1 + squared * (lens.k2 + squared * lens.k3)) + 2.0F * (x * lens.p2 + y * lens.p1);
-    return {{x * scale + squared * lens.p2, y * scale + squared * lens.p1}};
-}
-
-static inline auto distorted(const metal_lens_distortion_parameters lens, const float2 point) -> float2 {
-#pragma METAL fp math_mode(safe)
-    const auto mapped = lens_mapped(lens, point.x, point.y);
-    const float2 onto(mapped[0], mapped[1]);
-    return present(onto, metal::length_squared(point) <= lens.fold && present(onto));
-}
-
-static inline auto undistorted(const metal_lens_distortion_parameters lens, const float2 point) -> float2 {
-#pragma METAL fp math_mode(safe)
-    constexpr uint most_trials = 64U;
-    const float reach = metal::precise::length(point);
-    const float tolerance = 2.0F * FLT_EPSILON * metal::max(1.0F, reach);
-    const bool radial = lens.p1 == 0.0F && lens.p2 == 0.0F && metal::isfinite(lens.fold);
-    const auto reachable = [&] { return reach <= lens_mapped(lens, metal::sqrt(lens.fold), 0.0F)[0] + tolerance; };
-
-    struct Inverse {
-        float2 guess;
-        float2 step;
-        float error;
-        float share;
-    };
-
-    const auto evaluate = [&](const float2 guess) {
-        const auto at = placed(guess).at;
-        const auto mapped = lens_mapped(lens, at[0], at[1]);
-        const float2 across = mapped[0].slope;
-        const float2 down = mapped[1].slope;
-        const float2 residual = float2(mapped[0].value, mapped[1].value) - point;
-        const float determinant = across.x * down.y - across.y * down.x;
-        const bool regular = metal::length_squared(guess) <= lens.fold && across.x > 0.0F && determinant > 0.0F;
-        const float2 step = float2(down.y * residual.x - across.y * residual.y, across.x * residual.y - down.x * residual.x) / determinant;
-        return regular ? Inverse{guess, step, metal::precise::length(residual), 1.0F} : Inverse{guess, float2(0.0F), INFINITY, 1.0F};
-    };
-    const auto tried = [&](const uint, const Inverse held) {
-        const Inverse trial = evaluate(metal::fma(-held.step, float2(held.share), held.guess));
-        return trial.error < held.error ? trial : with<&Inverse::share>(held, 0.5F * held.share);
-    };
-    const auto solved = [&] {
-        const float squared = metal::length_squared(point);
-        const Inverse origin{float2(0.0F), -point, reach, 1.0F};
-        const Inverse nearest = evaluate(squared > lens.fold ? point * (metal::sqrt(lens.fold / squared) * (1.0F - FLT_EPSILON)) : point);
-        const auto unsettled = [&](const Inverse held) { return held.error > tolerance && held.share >= FLT_EPSILON && metal::any(held.step != 0.0F) && present(held.step); };
-        const Inverse found = fold(Steps<most_trials>(), nearest.error < origin.error ? nearest : origin, tried, unsettled);
-        return present(found.guess, found.error <= tolerance);
-    };
-    return metal::isfinite(reach) && (!radial || reachable()) ? solved() : float2(NAN);
 }
 #endif

@@ -104,10 +104,11 @@ TEST_CASE("Padding copies every plane from the nearest texel within its reach an
     });
 }
 
-TEST_CASE("Values go on past a chart as the surface does, turned with it and joined from both sides of the seam", "[gpu][relief]") {
+TEST_CASE("Values go on past a chart as the surface does, in this tile or the next, turned or mirrored with it and joined from both sides of the seam", "[gpu][relief]") {
     constexpr auto width = 7UZ;
     constexpr auto height = 2UZ;
-    with_image(width, height, [](const Image& image) static {
+    const float tiles = GENERATE(0.0F, -32.0F);
+    with_image(width, height, [&](const Image& image) {
         struct Planes {
             std::array<std::array<double, 4>, 3> each;
         };
@@ -140,10 +141,11 @@ TEST_CASE("Values go on past a chart as the surface does, turned with it and joi
         };
         const auto covered = [](std::size_t x, std::size_t y) static { return x < 2U || x == 4U || x == 5U || (x == 6U && y == 0U); };
         const auto stored = [&](std::size_t x, std::size_t y) { return facing(x < 2U ? left : right, strength(x, y), name(x, y)); };
-        const auto source = [&](std::size_t index) {
-            return image.plane(width, height, [&, index](std::size_t x, std::size_t y) {
+        const auto source = [&](std::size_t index, bool far = false) {
+            return image.plane(width, height, [&, index, far](std::size_t x, std::size_t y) {
                 const auto held = stored(x, y).each[index];
-                const auto lane = [&](std::size_t channel) { return static_cast<float>(index == 0U && channel == 3U ? static_cast<double>(x) : covered(x, y) ? held[channel] : poison); };
+                const bool elsewhere = !far && tiles != 0.0F && x == 0U;
+                const auto lane = [&](std::size_t channel) { return static_cast<float>(index == 0U && channel == 3U ? static_cast<double>(x) : covered(x, y) && !elsewhere ? held[channel] : poison); };
                 return std::array{lane(0U), lane(1U), lane(2U), lane(3U)};
             });
         };
@@ -157,7 +159,7 @@ TEST_CASE("Values go on past a chart as the surface does, turned with it and joi
 
         // --- [REQUEST]
 
-        imaging_carried_planes carried{.source = first, .output = first};
+        imaging_carried_planes carried{.source = first, .output = first, .beyond = {static_cast<float>(first.x) + tiles, static_cast<float>(first.y)}};
         std::ranges::fill(std::span{carried.lanes}.first(2U), imaging_carried_lane{.turn = imaging_turn_vector_down, .lanes = {0U, 1U}, .scale = 1.0F});
         carried.lanes[3] = {.turn = imaging_turn_kept};
         std::ranges::fill(std::span{carried.lanes}.subspan(4U, 2U), imaging_carried_lane{.turn = imaging_turn_vector_up, .lanes = {0U, 1U}, .scale = 0.5F, .bias = 0.5F});
@@ -167,16 +169,17 @@ TEST_CASE("Values go on past a chart as the surface does, turned with it and joi
         carried.lanes[10] = {.turn = imaging_turn_vector_down, .lanes = {4U, 2U}, .scale = 1.0F};
         const auto continued = [&](std::uint32_t x, std::uint32_t y, packed_float2 texel, packed_float2 across, packed_float2 below) {
             return imaging_continuation{
-                .at = {.x = first.x + x, .y = first.y + y}, .texel = {.x = static_cast<float>(first.x) + texel.x, .y = static_cast<float>(first.y) + texel.y}, .right = across, .down = below
+                .at = {first.x + x, first.y + y}, .texel = {static_cast<float>(first.x) + tiles + texel.x, static_cast<float>(first.y) + texel.y}, .right = across, .down = below
             };
         };
         const std::array reached{
-            continued(2U, 0U, {.x = 0.75F, .y = 0.5F}, {.x = 0.0F, .y = 1.0F}, {.x = -1.0F, .y = 0.0F}),
-            continued(3U, 1U, {.x = 0.1F, .y = 1.5F}, {.x = -2.0F, .y = 0.0F}, {.x = 0.0F, .y = 2.0F}),
-            continued(6U, 0U, {.x = 1.5F, .y = 0.5F}, {.x = 0.0F, .y = -1.0F}, {.x = 1.0F, .y = 0.0F})
+            continued(2U, 0U, {0.75F, 0.5F}, {0.0F, 1.0F}, {-1.0F, 0.0F}),
+            continued(3U, 1U, {0.1F, 1.5F}, {-2.0F, 0.0F}, {0.0F, 2.0F}),
+            continued(6U, 0U, {1.5F, 0.5F}, {0.0F, -1.0F}, {1.0F, 0.0F}),
+            continued(3U, 0U, {1.5F, 0.5F}, {0.0F, 1.0F}, {1.0F, 0.0F})
         };
         constexpr float nowhere = std::numeric_limits<float>::max();
-        const std::array ended{continued(2U, 0U, {.x = nowhere, .y = nowhere}, {}, {}), continued(3U, 1U, {.x = -30.0F, .y = 0.5F}, {.x = 1.0F, .y = 0.0F}, {.x = 0.0F, .y = 1.0F})};
+        const std::array ended{continued(2U, 0U, {nowhere, nowhere}, {}, {}), continued(3U, 1U, {-30.0F, 0.5F}, {1.0F, 0.0F}, {0.0F, 1.0F})};
 
         // --- [EXPECTATIONS]
 
@@ -196,7 +199,8 @@ TEST_CASE("Values go on past a chart as the surface does, turned with it and joi
         const std::array expected{
             at_place(2U, 0U, facing(left - 90.0, std::lerp(strength(0U, 0U), strength(1U, 0U), 0.25), 0.0), left - 90.0, name(0U, 0U), stored(1U, 0U).each[2][2]),
             at_place(3U, 1U, facing(180.0 - left, std::lerp(strength(0U, 1U), strength(4U, 1U), 0.4), 0.0), 180.0 - left, name(0U, 1U), stored(4U, 1U).each[2][2]),
-            at_place(6U, 0U, blended(facing(left + 90.0, strength(1U, 0U), 0.0), stored(6U, 0U), 0.25), left + 90.0, name(1U, 0U), stored(6U, 0U).each[2][2])
+            at_place(6U, 0U, blended(facing(left + 90.0, strength(1U, 0U), 0.0), stored(6U, 0U), 0.25), left + 90.0, name(1U, 0U), stored(6U, 0U).each[2][2]),
+            at_place(3U, 0U, facing(90.0 - left, strength(1U, 0U), 0.0), 90.0 - left, name(1U, 0U), stored(4U, 0U).each[2][2])
         };
 
         const Relief_passes passes{image};
@@ -210,15 +214,21 @@ TEST_CASE("Values go on past a chart as the surface does, turned with it and joi
                     {.index = 8U, .texture = source(0U)},
                     {.index = 9U, .texture = source(1U)},
                     {.index = 10U, .texture = source(2U)},
-                    {.index = 16U, .texture = coverage}},
-                {{.index = 0U, .buffer = checked(image.gpu.upload(sites))}, {.index = 1U, .buffer = image.uniform(carried)}, {.index = 2U, .buffer = checked(image.gpu.upload(rows))}});
+                    {.index = 16U, .texture = coverage},
+                    {.index = 17U, .texture = source(0U, true)},
+                    {.index = 18U, .texture = source(1U, true)},
+                    {.index = 19U, .texture = source(2U, true)}},
+                {{.index = 0U, .buffer = checked(image.gpu.upload(sites))},
+                    {.index = 1U, .buffer = image.uniform(carried)},
+                    {.index = 2U, .buffer = checked(image.gpu.upload(rows))},
+                    {.index = 3U, .buffer = checked(image.gpu.upload(sites))}});
         };
         const std::array steps{pass(reached), pass(ended)};
         const std::array observed{image.read(outputs[0], steps), checked(image.gpu.read_texture<std::array<float, 4>>(outputs[1])), checked(image.gpu.read_texture<std::array<float, 4>>(outputs[2]))};
         std::ranges::for_each(std::views::cartesian_product(expected, std::views::indices(outputs.size()), std::views::indices(4UZ)), [&](const auto& at) {
             const auto& [place, plane, lane] = at;
             const auto found = observed[plane][place.y * width + place.x][lane];
-            CAPTURE(place.x, place.y, plane, lane, found, place.planes.each[plane][lane]);
+            CAPTURE(tiles, place.x, place.y, plane, lane, found, place.planes.each[plane][lane]);
             CHECK(close(found, place.planes.each[plane][lane]));
         });
     });

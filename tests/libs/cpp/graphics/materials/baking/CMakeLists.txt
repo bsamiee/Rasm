@@ -7,6 +7,7 @@ add_metal_suite(
     LIBRARIES
     rasm-materials
     rasm-test-materials
+    rasm-vector
     LISTING
     material_listing
     TIMEOUT 7200

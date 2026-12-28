@@ -190,13 +190,13 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
 public sealed record DepthRange(UnitsNet.Length Zero, UnitsNet.Length One) {
     [Description("Stores meters under a perspective camera too, in place of one over them")] public bool Linear { get; init; }
 
-    internal static DepthRange Of(metal_depth_coding coding)
+    internal static DepthRange Of(shading_camera_depth coding)
         => coding.reciprocal switch {
             0u => new(Meters(coding.offset), Meters(coding.offset + coding.scale)) { Linear = true },
             _ => new(Meters(1d / coding.offset), Meters(1d / (coding.offset + coding.scale))),
         };
 
-    internal metal_depth_coding Parameters(bool parallel) {
+    internal shading_camera_depth Parameters(bool parallel) {
         (double zero, double one) = ((double)Zero.Meters, (double)One.Meters);
         (double first, double last) = parallel || Linear ? (zero, one) : (1d / zero, 1d / one);
         return new() { scale = (float)(last - first), offset = (float)first, empty = zero > one ? 0f : 1f, reciprocal = parallel || Linear ? 0u : 1u };
@@ -219,7 +219,7 @@ public closed record SceneCamera {
 
         private Framed(material_view view) => View = view;
 
-        internal metal_depth_view Applied(metal_depth_view whole)
+        internal shading_camera_view Applied(shading_camera_view whole)
             => whole with { camera = whole.camera with { lens = whole.camera.lens with { size = Share * whole.camera.lens.size } } };
     }
 
@@ -227,13 +227,13 @@ public closed record SceneCamera {
     public sealed record Placed(Camera Camera) : SceneCamera {
         [Description("What a depth plane stores. Omit for one that holds the whole scene")] public Option<DepthRange> Depth { get; init; }
 
-        internal static Fin<Placed> Of(metal_depth_view view, PixelExtent extent)
+        internal static Fin<Placed> Of(shading_camera_view view, PixelExtent extent)
             => ViewWindow.Validated(view.camera.lens.center, view.camera.lens.size).Map(window => new Placed(new Camera(view.camera.view_to_world,
-                view.camera.lens.kind is metal_projection_code.orthographic ? new Projection.Orthographic(extent, window) : new Projection.Rectilinear(extent, window), None)) {
+                view.camera.lens.kind is shading_camera_projection.orthographic ? new Projection.Orthographic(extent, window) : new Projection.Rectilinear(extent, window), None)) {
                 Depth = Some(DepthRange.Of(view.depth)),
             });
 
-        internal metal_depth_view Parameters((Vector3 Least, Vector3 Most) bounds) {
+        internal shading_camera_view Parameters((Vector3 Least, Vector3 Most) bounds) {
             bool parallel = Camera.Lens is Projection.Orthographic;
             return Camera.Metric() with { depth = Depth.IfNone(() => Around(parallel, bounds)).Parameters(parallel) };
         }

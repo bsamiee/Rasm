@@ -96,7 +96,7 @@ struct Relative_colorfulness {
 
 // --- [MEASURES]
 
-[[gnu::always_inline]] static inline auto measured(const imaging_measure measure, const Light_weights light, const float4 color) -> float {
+static inline auto measured(const imaging_measure measure, const Light_weights light, const float4 color) -> float {
     constexpr float least_chroma = 1e-4F;
     const float3 rgb = color.rgb;
     const float2 range = channel_range(rgb);
@@ -138,7 +138,7 @@ struct Relative_colorfulness {
     case imaging_measure_facing:
         return present(light(safe_normalize(rgb)), metal::any(rgb != 0.0F));
     case imaging_measure_distance:
-        return present(rgb.r, surface_depth(rgb.r));
+        return present(rgb.r, is_surface(rgb.r));
     }
 }
 

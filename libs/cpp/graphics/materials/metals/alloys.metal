@@ -1,8 +1,7 @@
 #include "alloys.h"
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_tarnish);
 MATERIAL_STAGE(material_alloy);
-MATERIAL_STAGE(material_metal);

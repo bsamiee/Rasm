@@ -1,7 +1,7 @@
 #include "clouds.h"
 #include "graphics/reconstruction/accumulation.h"
 #include "graphics/shading/fields/evaluation.h"
-#include "graphics/shading/fields/site.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
@@ -16,7 +16,7 @@ constexpr constant float cloud_least_transport = 0.12F;
 namespace {
 
 struct Cloud_view {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     float2 at;
     float2 pitch;
 
@@ -25,15 +25,9 @@ struct Cloud_view {
         return {frame.view.camera, metal::fma(position, pitch, float2(frame.corner)) - float2(frame.view.jitter), pitch};
     }
 
-    auto ray(const float2 offset = float2(0.0F)) const -> Ray { return world_ray(camera, metal::fma(offset, pitch, at)); }
+    auto ray() const -> Ray { return world_ray(camera, at); }
 
-    auto footprint(const Ray sight) const -> float2 {
-        const auto span = [&](const float2 offset) {
-            const Ray adjacent = ray(offset);
-            return float2(metal::length_squared(adjacent.origin - sight.origin), metal::length_squared(adjacent.direction - sight.direction));
-        };
-        return metal::sqrt(metal::max(span(float2(1.0F, 0.0F)), span(float2(0.0F, 1.0F))));
-    }
+    auto footprint(const Ray sight) const -> float2 { return pixel_footprint(camera, sight, at, pitch); }
 };
 
 auto surface_pixel(const uint2 pixel, const uint2 size, const metal::texture2d<float, metal::access::read> depth) -> uint2 {

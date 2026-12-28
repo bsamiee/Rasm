@@ -137,7 +137,7 @@ public import Rendering
         try RenderingError.require(
             radius > 0 && variance > 0 && variance.isFinite && reduction > 0 && color.isFinite && color >= 0 && black.isFinite && black >= 0
                 && [luminance.x, luminance.y, luminance.z].allSatisfy(\.isFinite), .parameters)
-        let record = Imaging_guided(guide: .init(light: .init(luminance), color: color, black: black), tolerance: variance, radius: UInt32(clamping: 1 + (radius - 1) / reduction))
+        let record = Imaging_guided(guide: .init(light: .init(luminance), color: color, black: black), tolerance: variance, radius: Float(1 + (radius - 1) / reduction))
         let grid = (width: 1 + (target.width - 1) / reduction, height: 1 + (target.height - 1) / reduction)
         let isColored = color > 0
         func planes(_ layers: Int) throws(RenderingError) -> any MTLTexture { try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float) }

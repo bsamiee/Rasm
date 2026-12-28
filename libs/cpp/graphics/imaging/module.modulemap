@@ -10,15 +10,15 @@ module ImagingLayout {
     exclude header "analysis/sorting.hpp"
     exclude header "analysis/stripes.hpp"
     exclude header "analysis/structure_tensor.hpp"
+    exclude header "camera/motion_blur.hpp"
+    exclude header "color/blue_noise.hpp"
     exclude header "film/burn.hpp"
     exclude header "filters/blur.hpp"
     exclude header "filters/convolution.hpp"
     exclude header "filters/distance_transform.hpp"
     exclude header "filters/downsampling.hpp"
     exclude header "filters/morphology.hpp"
-    exclude header "masks/selection.hpp"
     exclude header "painting/hatching.hpp"
-    exclude header "print/scanning.hpp"
     exclude header "video/codecs.hpp"
     export *
 }

@@ -18,9 +18,9 @@
                                         { "opening": 0.03, "passing": 1 },
                                         { "opening": 0.016, "passing": 0.5 },
                                         { "opening": 0.007, "passing": 0.15 },
-                                        { "opening": 0.003, "passing": 0.05 }
-                                    ],
-                                    "finest": 0.0015
+                                        { "opening": 0.003, "passing": 0.05 },
+                                        { "opening": 0.0015, "passing": 0.0 }
+                                    ]
                                 }
                             },
                             "parts": [
@@ -67,9 +67,9 @@
                                         { "opening": 0.016, "passing": 1 },
                                         { "opening": 0.0095, "passing": 0.45 },
                                         { "opening": 0.005, "passing": 0.08 },
-                                        { "opening": 0.0025, "passing": 0.03 }
-                                    ],
-                                    "finest": 0.0012
+                                        { "opening": 0.0025, "passing": 0.03 },
+                                        { "opening": 0.0012, "passing": 0.0 }
+                                    ]
                                 }
                             },
                             "parts": [
@@ -82,7 +82,7 @@
                                 {
                                     "kind": { "base": "limestone", "body": { "color": [0.35, 0.29, 0.24], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.525, 0.435, 0.36], "roughness": 0.05, "ior": 1.55 }, "variety": 0.15, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
                                     "share": 0.08,
-                                    "fining": 0.4
+                                    "fining": 0.45
                                 }
                             ]
                         }
@@ -114,9 +114,9 @@
                                         { "opening": 0.075, "passing": 1 },
                                         { "opening": 0.035, "passing": 0.62 },
                                         { "opening": 0.013, "passing": 0.32 },
-                                        { "opening": 0.005, "passing": 0.12 }
-                                    ],
-                                    "finest": 0.002
+                                        { "opening": 0.005, "passing": 0.12 },
+                                        { "opening": 0.002, "passing": 0.0 }
+                                    ]
                                 }
                             },
                             "parts": [
@@ -168,9 +168,9 @@
                                         { "opening": 0.04, "passing": 1 },
                                         { "opening": 0.02, "passing": 0.4 },
                                         { "opening": 0.009, "passing": 0.18 },
-                                        { "opening": 0.004, "passing": 0.08 }
-                                    ],
-                                    "finest": 0.002
+                                        { "opening": 0.004, "passing": 0.08 },
+                                        { "opening": 0.002, "passing": 0.0 }
+                                    ]
                                 }
                             },
                             "parts": [
@@ -182,7 +182,7 @@
                                 {
                                     "kind": { "base": "botticino", "body": { "color": [0.5, 0.44, 0.4], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.75, 0.66, 0.6], "roughness": 0.05, "ior": 1.55 }, "variety": 0.15, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
                                     "share": 0.2,
-                                    "fining": 1.0
+                                    "fining": 0.9
                                 }
                             ]
                         }
@@ -211,9 +211,9 @@
                                         { "opening": 0.02, "passing": 1 },
                                         { "opening": 0.011, "passing": 0.5 },
                                         { "opening": 0.005, "passing": 0.15 },
-                                        { "opening": 0.0025, "passing": 0.05 }
-                                    ],
-                                    "finest": 0.0012
+                                        { "opening": 0.0025, "passing": 0.05 },
+                                        { "opening": 0.0012, "passing": 0.0 }
+                                    ]
                                 }
                             },
                             "parts": [
@@ -250,9 +250,9 @@
                                         { "opening": 0.05, "passing": 1 },
                                         { "opening": 0.03, "passing": 0.3 },
                                         { "opening": 0.014, "passing": 0.05 },
-                                        { "opening": 0.007, "passing": 0.02 }
-                                    ],
-                                    "finest": 0.0035
+                                        { "opening": 0.007, "passing": 0.02 },
+                                        { "opening": 0.0035, "passing": 0.0 }
+                                    ]
                                 }
                             },
                             "parts": [
@@ -288,9 +288,9 @@
                                         { "opening": 0.008, "passing": 1 },
                                         { "opening": 0.005, "passing": 0.55 },
                                         { "opening": 0.0025, "passing": 0.2 },
-                                        { "opening": 0.0012, "passing": 0.06 }
-                                    ],
-                                    "finest": 0.0006
+                                        { "opening": 0.0012, "passing": 0.06 },
+                                        { "opening": 0.0006, "passing": 0.0 }
+                                    ]
                                 }
                             },
                             "parts": [

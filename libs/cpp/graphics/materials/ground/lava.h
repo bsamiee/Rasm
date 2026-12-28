@@ -5,17 +5,17 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/crests.h"
 #include "graphics/materials/structure/detachment.h"
-#include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/shrinkage.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/metals/heat.h"
-#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -26,9 +26,9 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 1.0F) material_lava {
-    material_matrix crust MEANING("Chilled skin, its sand and grit the gas bubbles that broke through");
+    material_matrix crust MEANING("Chilled skin, its spots the gas bubbles that broke through");
     material_rind glass MEANING("Glassy film over that skin, letting go through the years since it went cold, a thickness of 0 for none");
-    material_fracture_walls swell MEANING("Rise and fall of the sheet beneath its ropes");
+    material_roughness swell MEANING("Rise and fall of the sheet beneath its ropes");
     material_crests folds MEANING("Ropes the oldest skin wrinkled into, directed the way the lava ran, closer on a younger and thinner skin");
     material_shrinkage cracks MEANING("Cracks of the cooling skin, their depth following the time it has cooled up to the one stated");
     material_piece toe MEANING("Toe, slab or block of clinker that came to rest over the sheet");
@@ -93,8 +93,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
 
         const float weathered = age * (1.0F + crest.value);
-        const auto body = color.knots.count > 0U ? with<&material_constituent::color>(crust.body, color(weathered).rgb) : crust.body;
-        const auto made = with<&material_matrix::body, &material_matrix::seed>(crust, body, branch(crust.seed, piece.name));
+        const auto made = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(weathered).rgb) : crust, branch(crust.seed, piece.name));
         const auto filmed = [&](const Surface_state skin) {
             const auto film = with<&material_rind::loss>(glass, with<&material_detachment::age>(glass.loss, age));
             const auto colored =
@@ -102,13 +101,13 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
             return film.over(skin.with<&Surface_state::surface>(colored));
         };
         const float depth = metal::min(cracking * metal::sqrt(hours), cracks.depth);
-        const auto shrunk = with<&material_shrinkage::depth, &material_shrinkage::seed>(cracks, depth, branch(cracks.seed, piece.name));
-        const bool cracked = shrunk.active();
-        const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(flow, Dual<2>(), Dual<2>(), 0.0F);
-        const material_fractures network = shrunk.cracks();
-        const Fractured found = cracked ? fractures(network, flow, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
+        const bool cracked = cracks.active(depth);
+        const Surface_state bare =
+            beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::pieces>(flow, Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{});
+        const material_fractures network = cracked ? cracks.cracks(depth, piece.name) : material_fractures{};
+        const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
         const auto skinned = [&](const Surface_state plate) {
-            const Surface_state chilled = made(plate.with<&Surface_state::stock>(with<&Surface_location::curvature>(plate.stock, flow.curvature + found.bend)));
+            const Surface_state chilled = made(plate);
             return glass.thickness > 0.0F ? filmed(chilled) : chilled;
         };
         const Surface_state cooled = cracked ? fractured(network, found, bare, skinned) : skinned(bare);
@@ -122,9 +121,8 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
 
         const Heaped_section shape = toe.section(piece, along, across);
         const auto swelled = [&] {
-            const Dual<2> waves = swell.amplitude * swell.reach > 0.0F ? ::along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
             const float steepness = safe_div(4.0F * toe.thickness, reach.width);
-            return beneath.height + waves + hidden_toes * 0.5F * toes.depth + at.hidden(hidden_toes * steepness * steepness);
+            return beneath.height + swell(at, branch(seed, 2U)) + hidden_toes * 0.5F * toes.depth + at.hidden(hidden_toes * steepness * steepness);
         };
         const auto rested = [&] { return max(beneath.coat * toes.draping + piece.foot + shape.rise, beneath.coat); };
         const Dual<2> height = (spread ? swelled() : rested()) + roped + glowing.height;
@@ -132,7 +130,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Surface_state laid =
             glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::age, &Surface_state::element, &Surface_state::constituent>(
                 at, height, height, spread ? beneath.edge : edge, age, spread ? beneath.element : piece.name, 0U);
-        return spread ? laid : covered(beneath, laid, coverage(edge) * reach.seen(at));
+        return spread ? laid : covered(beneath, laid, shape_coverage(edge) * reach.seen(at));
     };
     return fold(Steps<material_heap_layers + 1>(count + sheets), substrate, flowing);
 }

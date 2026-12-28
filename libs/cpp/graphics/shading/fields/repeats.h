@@ -52,12 +52,12 @@ MEANING("Whole number whose share of a length lies nearest the length over times
 
 static inline float pattern_repeat_count(const float times, const float whole) {
     const float count = (times - whole) * (2.0F * whole + 1.0F) > whole ? whole + 1.0F : whole;
-    return count < 0x1p24F ? count : 0x1p24F;
+    return count < 16777216.0F ? count : 16777216.0F;
 }
 
 MEANING("Largest change that still closes a pattern for an author who allows a stretch. At 1 every pattern closes")
 
-static inline float pattern_most_change(const float stretch) { return stretch < 1.0F ? stretch + 0x1p-14F : 0x1p100F; }
+static inline float pattern_most_change(const float stretch) { return stretch < 1.0F ? stretch + 1.0F / 16384.0F : 1.0e30F; }
 
 // --- [FITTING]
 
@@ -90,12 +90,12 @@ static inline float pattern_line_change(const float ahead, const float aside) {
 }
 
 static inline Pattern_fit pattern_joined(const Pattern_turned lines, const Pattern_reach across, const Pattern_reach down, const uint32_t closes) {
-    const float c = lines.cosine;
-    const float s = lines.sine;
-    const packed_float2 own = {c * across.x + s * across.y, c * down.x + s * down.y};
-    const packed_float2 other = {c * across.y - s * across.x, c * down.y - s * down.x};
-    const float apart = pattern_line_change(c * own.x + s * own.y, c * own.y - s * own.x);
-    const float over = pattern_is_crossed(lines) ? pattern_line_change(c * other.y - s * other.x, c * other.x + s * other.y) : 0.0F;
+    const float cosine = lines.cosine;
+    const float sine = lines.sine;
+    const packed_float2 own = {cosine * across.x + sine * across.y, cosine * down.x + sine * down.y};
+    const packed_float2 other = {cosine * across.y - sine * across.x, cosine * down.y - sine * down.x};
+    const float apart = pattern_line_change(cosine * own.x + sine * own.y, cosine * own.y - sine * own.x);
+    const float over = pattern_is_crossed(lines) ? pattern_line_change(cosine * other.y - sine * other.x, cosine * other.x + sine * other.y) : 0.0F;
     const float change = apart > over ? apart : over;
     const Pattern_fit fit = {across, down, across.x * down.y > across.y * down.x ? change : __FLT_MAX__, closes};
     return fit;
@@ -207,6 +207,20 @@ struct Lattice_repeat {
     auto key(const float2 index, const uint field, const uint stream) const -> uint4 { return pcg(uint4(as_type<uint2>(int2(wrapped(index))), field, stream)); }
 };
 
+MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0")
+
+static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> Pattern_steps {
+    const bool crossed = pitch.x > 0.0F;
+    return {crossed ? float2(pitch.x, 0.0F) : float2(0.0F, pitch.y), crossed ? float2(0.0F, pitch.y) : float2(0.0F), angle};
+}
+
+MEANING("Number of a repeat of so many that stands for the one given, itself where nothing repeats")
+
+static inline auto wrapped_index(const int index, const int count) -> int {
+    const int left = count > 0 ? index % count : index;
+    return left < 0 && count > 0 ? left + count : left;
+}
+
 struct Repeating_lattice {
     metal::float2x2 cell MEANING("Its two steps on the tile");
     metal::float2x2 inverse MEANING("Takes a place on the tile to the times each step is taken");
@@ -215,23 +229,33 @@ struct Repeating_lattice {
     float2 period MEANING("Lengths of the sides it closes, 0 for an open one");
     metal::array<int2, 2> steps MEANING("Times each step is taken from edge to edge, across and down");
 
-    auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
-        const auto crossed = [](const int2 a, const int2 b) { return long(a.x) * long(b.y) - long(a.y) * long(b.x); };
-        const int2 halved(1 << halvings);
-        const int2 across = steps[0] * halved;
-        const int2 down = steps[1] * halved;
+    template <typename Product>
+    static auto homeward(const int2 site, const int2 across, const int2 down) -> int2 {
+        const auto crossed = [](const int2 a, const int2 b) { return Product(a.x) * Product(b.y) - Product(a.y) * Product(b.x); };
         const int2 first = metal::any(across != 0) ? across : int2(down.y, -down.x);
         const int2 second = metal::any(down != 0) ? down : int2(-across.y, across.x);
-        const long area = crossed(first, second);
-        const auto turns = [&](const long share) {
-            const long whole = share / area;
-            const bool past = share != whole * area && (share < 0) != (area < 0);
-            return int(whole) - int(past);
+        const Product area = crossed(first, second);
+        const auto turns = [](const Product share, const Product whole) { return int(share / whole) - int(share % whole != 0 && (share < 0) != (whole < 0)); };
+        const auto rowed = [&] {
+            const int2 row = site - down * turns(crossed(first, site), area);
+            return row - across * turns(Product(row.x) * Product(first.x) + Product(row.y) * Product(first.y), Product(first.x) * Product(first.x) + Product(first.y) * Product(first.y));
         };
-        return area != 0 ? site - across * turns(crossed(site, second)) - down * turns(crossed(first, site)) : site;
+        return area != 0 ? rowed() : site;
+    }
+
+    auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
+        constexpr int narrow = 1 << 15;
+        const int cells = 1 << halvings;
+        const int2 halved(cells, cells);
+        const int2 across = steps[0] * halved;
+        const int2 down = steps[1] * halved;
+        const int2 widest = metal::max3(metal::abs(site), metal::abs(across), metal::abs(down));
+        return metal::max(widest.x, widest.y) < narrow ? homeward<int>(site, across, down) : homeward<long>(site, across, down);
     }
 
     auto rows() const -> int;
+
+    auto columns() const -> int;
 
     auto cells() const -> int2 {
         const int2 across = metal::abs(steps[0]);
@@ -240,16 +264,6 @@ struct Repeating_lattice {
     }
 
     auto homed(const float2 own) const -> float2 { return own - stated * (period * metal::floor(safe_div(laid * own, period) + 0x1p-14F)); }
-};
-
-struct Repeating_lines {
-    metal::float2x2 stated MEANING("Takes a place on the tile to its place in the frame of the lines, x across them and y along them");
-    int count MEANING("Lines that differ before the tile comes round, 0 where they never do");
-
-    auto wrapped(const int line) const -> int {
-        const int left = count > 0 ? line % count : line;
-        return left < 0 && count > 0 ? left + count : left;
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -262,7 +276,13 @@ MEANING("Rows of its first step that differ before the tile comes round, 0 where
 
 inline auto Repeating_lattice::rows() const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y))))); }
 
+MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ")
+
+inline auto Repeating_lattice::columns() const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x))))); }
+
 static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
+
+MEANING("Lattice of two steps as the tile takes it. A second step of 0 makes lines one step apart that never end")
 
 static inline auto repeating(const metal::float2x2 cell, const Pattern_period period, const float angle = 0.0F) -> Repeating_lattice {
     const float2 turn = bearing(angle);
@@ -272,10 +292,11 @@ static inline auto repeating(const metal::float2x2 cell, const Pattern_period pe
     const metal::float2x2 frame = rotation(turn);
     const metal::float2x2 stated = metal::transpose(frame) * reach;
     const metal::float2x2 laid = inverted(reach) * frame;
+    const metal::float2x2 crossed = metal::any(cell[1] != 0.0F) ? cell : metal::float2x2(cell[0], float2(-cell[0].y, cell[0].x));
     const bool2 closed((fit.closes & pattern_side_flags_across) != 0U, (fit.closes & pattern_side_flags_down) != 0U);
     return {
         laid * cell,
-        inverted(cell) * stated,
+        inverted(crossed) * stated,
         stated,
         laid,
         metal::select(float2(0.0F), period.length, closed),
@@ -285,15 +306,6 @@ static inline auto repeating(const metal::float2x2 cell, const Pattern_period pe
 
 static inline auto repeating(const Pattern_steps steps, const Pattern_period period) -> Repeating_lattice {
     return repeating(metal::float2x2(float2(steps.along), float2(steps.up)), period, steps.angle);
-}
-
-static inline auto repeating_lines(const float spacing, const Pattern_period period, const float angle, const uint unit = 1U) -> Repeating_lines {
-    const float2 turn = bearing(angle);
-    const Pattern_steps steps{float2(spacing * float(unit), 0.0F), float2(0.0F), angle};
-    const Pattern_fit fit = pattern_fitted(pattern_turned(steps, turn.x, turn.y), period.length.x, period.length.y, period.stretch);
-    const metal::float2x2 reach(float2(fit.across.x, fit.across.y), float2(fit.down.x, fit.down.y));
-    const uint2 taken(uint(metal::abs(fit.across.along)), uint(metal::abs(fit.down.along)));
-    return {metal::transpose(rotation(turn)) * reach, int(shared_step(taken) * unit)};
 }
 
 #endif

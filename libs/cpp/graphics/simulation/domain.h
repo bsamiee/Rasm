@@ -7,6 +7,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -166,14 +167,17 @@ static inline auto block_mean(const Blocks blocks, const uint3 block, const Read
     return fold(steps, decltype(read(block))(0.0F), [&](const uint at, const auto held) { return held + read(block * blocks.ratio + cell_of(at, taps) * blocks.span / taps); }) / float(steps.count);
 }
 
-static inline auto dithered(const float4 value, const uint4 key) -> float4 {
+static inline auto dithered(const float4 value, const uint4 place, const uint turn) -> float4 {
     const float4 magnitude = metal::max(as_type<float4>(as_type<uint4>(value) & as_type<uint>(INFINITY)), float(HALF_MIN));
-    return float4(half4(value + float(HALF_EPSILON) * magnitude * (unit_draws(pcg(key)) - 0.5F)));
+    const float4 draws = metal::fract(unit_draws(pcg(place)) + golden_sequence(turn));
+    return float4(half4(value + float(HALF_EPSILON) * magnitude * (draws - 0.5F)));
 }
 
 // --- [DERIVATIVES]
 
 static inline auto axis_unit(const uint axis) -> int3 { return int3(axis == 0U, axis == 1U, axis == 2U); }
+
+static inline auto side_step(const uint side) -> int3 { return ((side & 1U) != 0U ? 1 : -1) * axis_unit(side >> 1U); }
 
 template <typename Value>
 [[gnu::always_inline]] static inline auto along_axes(const Value value) -> metal::vec<decltype(value(0U)), 3> {
@@ -224,6 +228,28 @@ static inline auto occupied(const simulation_shape shape, const float3 point, co
     const auto covered = [&](const float distance) { return metal::saturate(0.5F - distance / width); };
     const auto pictured = [&] { return shape.kind == simulation_shape_kind_distance ? covered(metal::max(stored(), rounded(0.0F))) : metal::all(metal::abs(local) <= extent) ? stored() : 0.0F; };
     return shape.kind == simulation_shape_kind_solid ? covered(rounded(shape.radius)) : pictured();
+}
+
+static inline auto resolved_shape(const simulation_shape shape, const Grid grid) -> simulation_shape {
+    const float3 extent(shape.extent);
+    const float3 grown = metal::max(grid.narrowest() - extent, 0.0F);
+    const float3 rounder = metal::select(float3(INFINITY), grown, grid.cells > 1);
+    const float added = metal::any(grid.cells > 1) ? metal::min3(rounder.x, rounder.y, rounder.z) : 0.0F;
+    return shape.kind == simulation_shape_kind_solid ? with<&simulation_shape::extent, &simulation_shape::radius>(shape, packed_float3(extent + grown), shape.radius + added) : shape;
+}
+
+static inline auto shape_content(const simulation_shape shape, const Grid grid, const float blur) -> float {
+    const bool3 deep = grid.cells > 1;
+    const float radius = shape.radius;
+    const float3 core = metal::select(float3(0.0F), metal::max(float3(shape.extent) - radius, 0.0F), deep);
+    const float reach = metal::dot(core, 1.0F);
+    const float faces = metal::dot(core, core.yzx);
+    const float bent = blur * blur / 24.0F;
+    const uint axes = uint(deep.x) + uint(deep.y) + uint(deep.z);
+    const float round = M_PI_F * radius;
+    const float solid = 8.0F * (core.x * core.y * core.z + radius * faces) + 2.0F * round * radius * (reach + 2.0F / 3.0F * radius) + 4.0F * bent * (M_PI_F * reach + 2.0F * round);
+    const float flat = 4.0F * (faces + radius * reach) + round * radius + 2.0F * M_PI_F * bent;
+    return axes == 3U ? solid : axes == 2U ? flat : 2.0F * (reach + radius);
 }
 
 #endif

@@ -1,7 +1,6 @@
 internal import MemberwiseInit
 internal import Rendering
-internal import ShadingLayout
-internal import ViewportLayout
+public import ViewportLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,22 +24,6 @@ public struct ModelPlane: Equatable, Sendable {
     func record(in camera: Camera) -> viewport_plane { viewport_plane(origin: packed_float3(camera.scene(origin)), across: packed_float3(SIMD3<Float>(across)), up: packed_float3(SIMD3<Float>(up))) }
 }
 
-public enum SurfaceAppearance: Equatable, Sendable {
-    case plain
-    case headlit(shade: Float = 0.35)
-
-    var table: viewport_tone_table {
-        let range: SIMD2<Float> =
-            switch self {
-            case .plain: SIMD2(-2, -1)
-            case .headlit(let shade): SIMD2(-shade / max(1 - shade, .ulpOfOne), 1)
-            }
-        return viewport_tone_table(
-            camera: .init(), across: .init(tone: .facing, range: range), down: .init(tone: .depth, range: SIMD2(0, .infinity)), light: packed_float3(x: 0, y: 0, z: 1), turn: 0, material: 1,
-            highlight: 0, shininess: 1, colors: 0)
-    }
-}
-
 public enum SectionRemoval: Equatable, Sendable {
     case beyondAnyPlane
     case beyondEveryPlane
@@ -54,6 +37,9 @@ public enum SectionRemoval: Equatable, Sendable {
 
 @MemberwiseInit(.public) public struct ModelStyle: Equatable, Sendable {
     public var surface: SurfaceAppearance = .headlit()
+    public var isFaceted: Bool = false
+    public var relief: viewport_relief? = nil
+    public var marks: [SurfaceMarks] = []
     public var section: ModelSection = ModelSection()
     public var layers: [SurfaceLayers] = []
 }

@@ -17,8 +17,9 @@
 #include "graphics/materials/following.hpp"
 #include "graphics/materials/library.hpp"
 #include "graphics/materials/slots.h"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/shading/fields/preparation.h"
+#include "steps.hpp"
 #include "windows.hpp"
 
 #pragma clang assume_nonnull begin
@@ -36,7 +37,13 @@ struct Evaluations {
 
     auto open(std::shared_ptr<const Program> stated) -> void;
 
+    auto prepared() const -> bool { return prepared_; }
+
     auto prepare() -> bool;
+
+    auto preparing(Forming_queue& queue, bool waits = false) -> Forming_task;
+
+    auto forget() -> void;
 
     auto resize(std::uint32_t across) -> void;
 
@@ -44,11 +51,14 @@ struct Evaluations {
 
     auto texel_bytes(std::size_t evaluation) const -> std::size_t { return sample_size_ * plan.evaluations[evaluation].results.size(); }
 
-    auto evaluate(const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) -> void;
+    auto evaluating(const scheduling::Kernel& kernel, const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
+        -> scheduling::Pass;
 
     auto needed(std::size_t stage) const -> std::vector<std::size_t>;
 
     auto bind(scheduling::Pass& pass, std::size_t stage) const -> void;
+
+    auto record(std::size_t stage) const -> std::span<const std::byte>;
 
 private:
     struct Chain {

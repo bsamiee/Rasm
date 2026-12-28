@@ -15,7 +15,7 @@
 
 #pragma clang assume_nonnull begin
 
-using data::outcomes::each;
+using data::outcomes::fold;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
@@ -25,11 +25,6 @@ namespace graphics::materials {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto list_at(const Record_bytes& record, const Address& at) -> std::optional<std::size_t> {
-    const auto found = std::ranges::find_if(record.links, [&](const List_link& link) { return link.block == at.list && link.offset == at.offset; });
-    return found != record.links.end() ? std::optional{found->target} : std::nullopt;
-}
 
 auto count_at(const Record_bytes& record, const Address& at) -> std::size_t { return got<std::uint32_t>(record.at({.list = at.list, .offset = at.offset + sizeof(void*)})); }
 
@@ -42,66 +37,34 @@ auto making(std::string_view name) -> const field_type* _Nullable {
 
 // --- [LAYOUT]
 
-struct Layout {
-    const Record_bytes& record;
-    Record_blocks made{};
+auto grown(Record_blocks made, const field_type& type, const field_member& member, const Record_bytes& record, const Part& part) -> std::expected<Record_blocks, Failure> {
+    const auto* const stated = record.at(part.at).data();
+    const auto rows = type.made(stated, nullptr);
+    const Address list{.list = part.at.list, .offset = part.at.offset + member.offset};
+    const auto add = [&] {
+        auto& tree = made.own.emplace_back(rows.bytes);
+        type.made(stated, tree.data());
+        const auto replaced = record.list_at(list);
+        made.blocks[replaced] = replaced != 0U ? std::span<const std::byte>{} : made.blocks[replaced];
+        std::erase_if(made.links, [&](const List_link& link) { return link.block == list.list && link.offset == list.offset; });
+        made.links.push_back({.block = list.list, .offset = list.offset, .target = made.blocks.size()});
+        made.blocks.emplace_back(tree);
+        return std::move(made);
+    };
+    return rows.reason != 0U ? failure(Cause::invalid, std::format("{} cannot be laid out for a shader. Entry {} is refused for reason {}", part.place, rows.entry, rows.reason))
+                             : std::expected<Record_blocks, Failure>{add()};
+}
 
-    auto grow(const field_type& type, const field_member& member, const Address& at, const std::string& place) -> std::expected<void, Failure> {
-        const auto* const stated = record.at(at).data();
-        const auto rows = type.made(stated, nullptr);
-        const Address list{.list = at.list, .offset = at.offset + member.offset};
-        const auto add = [&] {
-            auto& tree = made.own.emplace_back(rows.bytes);
-            type.made(stated, tree.data());
-            std::ranges::for_each(list_at(record, list), [&](std::size_t replaced) { made.blocks[replaced] = {}; });
-            std::erase_if(made.links, [&](const List_link& link) { return link.block == list.list && link.offset == list.offset; });
-            made.links.push_back({.block = list.list, .offset = list.offset, .target = made.blocks.size()});
-            made.blocks.emplace_back(tree);
-            return std::expected<void, Failure>{};
-        };
-        return rows.reason != 0U ? failure(Cause::invalid, std::format("{} cannot be laid out for a shader. Entry {} is refused for reason {}", place, rows.entry, rows.reason)) : add();
-    }
-
-    auto part(const Definition& definition, const Address& at, const std::string& place) -> std::expected<void, Failure> {
-        const auto* const type = making(definition.name);
-        const auto members = viewed(type != nullptr ? type->members : nullptr, type != nullptr ? type->member_count : 0UZ)
-                             | std::views::filter([](const field_member& member) static { return member.kind == field_member_kind_made; });
-        const auto parameter = [&](std::size_t index) -> std::expected<void, Failure> {
-            const auto& own = definition.parameters[index];
-            const auto* const inner = definition.parts[index];
-            const Address first{.list = at.list, .offset = at.offset + own.offset};
-            const auto spot = joined(place, own.name);
-            const auto entries = [&](const Address& from, std::size_t count, bool listed) {
-                return each(std::views::indices(count),
-                    [&](std::size_t entry) { return part(*inner, {.list = from.list, .offset = from.offset + entry * inner->size}, listed ? indexed(spot, entry) : spot); });
-            };
-            const auto guides = [&] {
-                made.guides.append_range(std::views::indices(std::max(own.count, 1U))
-                                         | std::views::transform([&](std::size_t entry) { return Address{.list = first.list, .offset = first.offset + entry * sizeof(material_guide)}; }));
-                return std::expected<void, Failure>{};
-            };
-            switch (own.kind) {
-            case material_parameter_kind_part:
-                return entries(first, std::max(own.count, 1U), own.count > 0U);
-            case material_parameter_kind_rows:
-                return each(list_at(record, first), [&](std::size_t list) { return entries({.list = list}, count_at(record, first), true); });
-            case material_parameter_kind_guide:
-                return guides();
-            case material_parameter_kind_number:
-            case material_parameter_kind_color:
-            case material_parameter_kind_choice:
-            case material_parameter_kind_entry:
-            case material_parameter_kind_surface:
-            case material_parameter_kind_word:
-            case material_parameter_kind_picture:
-            case material_parameter_kind_response:
-                return {};
-            }
-            __builtin_verbose_trap("material_parameter_kind", "the kind is no enumerator");
-        };
-        return each(members, [&](const field_member& member) { return grow(*type, member, at, place); }).and_then([&] { return each(std::views::indices(definition.parameters.size()), parameter); });
-    }
-};
+auto guides_of(const Part& part) -> std::vector<Address> {
+    return part.definition->parameters
+           | std::views::filter([](const material_parameter& held) static { return held.kind == material_parameter_kind_guide; })
+           | std::views::transform([&](const material_parameter& held) {
+                 return std::views::indices(std::max(held.count, 1U))
+                        | std::views::transform([&part, &held](std::size_t entry) { return Address{.list = part.at.list, .offset = part.at.offset + held.offset + entry * sizeof(material_guide)}; });
+             })
+           | std::views::join
+           | std::ranges::to<std::vector>();
+}
 
 }
 
@@ -120,14 +83,13 @@ auto Record_blocks::write(std::span<std::byte> contents, std::uint64_t address) 
         const auto& [block, start] = entry;
         std::ranges::copy(block, contents.subspan(start).begin());
     });
-    std::ranges::for_each(links, [&](const List_link& link) { put(contents.subspan(place({.list = link.block, .offset = link.offset})), address + starts[link.target]); });
+    std::ranges::for_each(links, [&](const List_link& link) {
+        const auto first = blocks[link.target].empty() ? std::uint64_t{} : address + starts[link.target];
+        put(contents.subspan(place({.list = link.block, .offset = link.offset})), first);
+    });
 }
 
 auto settled(const field_graph& fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes {
-    std::ranges::for_each(record.links, [&](const List_link& link) {
-        const void* const first = record.lists[link.target - 1U].data();
-        put(record.at({.list = link.block, .offset = link.offset}), first);
-    });
     const auto lists = record.links | std::views::filter([](const List_link& link) static { return link.block == 0U; }) | std::views::transform([&](const List_link& link) {
         auto& rows = record.lists[link.target - 1U];
         const auto count = count_at(record, {.offset = link.offset});
@@ -148,9 +110,16 @@ auto settled(const field_graph& fields, std::span<const field_control> controls,
 }
 
 auto blocks_of(const Definition& definition, const Record_bytes& record, const std::string& place) -> std::expected<Record_blocks, Failure> {
-    Layout layout{.record = record, .made = {.blocks = {std::span{record.record}}, .links = record.links}};
-    layout.made.blocks.append_range(record.lists | std::views::transform([](const std::vector<std::byte>& list) static { return std::span{list}; }));
-    return layout.part(definition, {}, place).transform([&] { return std::move(layout.made).arranged(); });
+    Record_blocks whole{.blocks = {std::span{record.record}}, .links = record.links};
+    whole.blocks.append_range(record.lists | std::views::transform([](const std::vector<std::byte>& list) static { return std::span{list}; }));
+    const auto parts = parts_of(definition, record, {}, place);
+    whole.guides = parts | std::views::transform(guides_of) | std::views::join | std::ranges::to<std::vector>();
+    return fold(parts, std::move(whole), [&](Record_blocks made, const Part& part) {
+        const auto* const type = making(part.definition->name);
+        const auto members = viewed(type != nullptr ? type->members : nullptr, type != nullptr ? type->member_count : 0UZ)
+                             | std::views::filter([](const field_member& member) static { return member.kind == field_member_kind_made; });
+        return fold(members, std::move(made), [&](Record_blocks held, const field_member& member) { return grown(std::move(held), *type, member, record, part); });
+    }).transform([](Record_blocks made) static { return std::move(made).arranged(); });
 }
 
 }

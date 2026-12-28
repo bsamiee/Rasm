@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "convolution.h"
-#include "edges.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/fourier.h"
@@ -42,35 +41,6 @@ struct Tile_line {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TAPS]
-
-inline auto window_of(const Convolution record) -> Convolution { return record; }
-
-inline auto window_of(const Convolution_edges record) -> Convolution { return record.window; }
-
-template <typename Read>
-[[gnu::always_inline]] inline auto convolved(const Convolution window, const Read read, const device float* weights) -> float4 {
-    return fold(Steps<uint(convolution_tap_limit)>(window.width * window.height), float4(0.0F), [&](const uint tap, const float4 sum) {
-        return metal::fma(read(uint2(tap % window.width, tap / window.width)), float4(weights[tap]), sum);
-    });
-}
-
-template <typename Read>
-[[gnu::always_inline]] inline auto convolved(const Convolution_edges record, const Read read, const device float* weights) -> float4 {
-    struct Responses {
-        float3 sum;
-        float3 held;
-    };
-
-    const uint taps = record.window.width * record.window.height;
-    const auto responded = [&](const uint index, const Responses state) {
-        const uint tap = index % taps;
-        const float3 sum = metal::fma(read(uint2(tap % record.window.width, tap / record.window.width)).rgb, float3(weights[index]), state.sum);
-        return tap + 1U < taps ? Responses{sum, state.held} : Responses{float3(0.0F), edge_folded(state.held, sum, record.response.strongest)};
-    };
-    return edge_resolved(fold(Steps<uint(convolution_tap_limit)>(record.count * taps), Responses{float3(0.0F), float3(0.0F)}, responded).held, record.response);
-}
-
 // --- [TILES]
 
 inline auto tile_step(const Fourier_tiles record) -> uint { return Tile_line::side - 2U * record.support; }
@@ -93,47 +63,20 @@ inline auto spreading_light(const Fourier_tiles record, const float4 color) -> f
 
 // --- [TAPS]
 
-template <typename Record>
-[[kernel]] void convolution(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_correlation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant Record& record [[buffer(0)]],
+    constant Convolution& window [[buffer(0)]],
     const device float* weights [[buffer(2)]],
     const uint2 local [[thread_position_in_threadgroup]],
-    const uint2 size [[threads_per_threadgroup]],
-    const uint lane [[thread_index_in_threadgroup]]) {
-    constexpr uint capacity = uint(convolution_tile_bytes) / sizeof(float4);
-    threadgroup float4 tile[capacity];
+    const uint2 size [[threads_per_threadgroup]]) {
+    threadgroup float4 tile[convolution::tile_texels];
     const uint2 position = grid_position();
-    const Convolution window = window_of(record);
-    const uint2 span = size + uint2(window.width, window.height) - 1U;
-    const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
-    const auto seen = [&](const uint2 origin) {
-        return [&, first = int2(origin) + int2(window.origin_x, window.origin_y)](
-                   const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
-    };
-    const auto shared = [&] {
-        const auto read = seen(position - local);
-        const uint lanes = size.x * size.y;
-        const uint texels = span.x * span.y;
-        each(Steps<capacity>((texels + lanes - 1U - lane) / lanes), [&](const uint turn) {
-            const uint index = lane + turn * lanes;
-            tile[index] = read(uint2(index % span.x, index / span.x));
+    const auto summed = [&](const auto read) {
+        return fold(Steps<uint(convolution_tap_limit)>(window.width * window.height), float4(0.0F), [&](const uint tap, const float4 sum) {
+            return metal::fma(read(uint2(tap % window.width, tap / window.width)), float4(weights[tap]), sum);
         });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return convolved(record, [&](const uint2 tap) { return tile[(local.y + tap.y) * span.x + local.x + tap.x]; }, weights);
     };
-    output.write(ulong(span.x) * span.y <= capacity ? shared() : convolved(record, seen(position), weights), position);
-}
-
-INSTANTIATE("convolution", kernel, convolution, Convolution);
-INSTANTIATE("convolution_edges", kernel, convolution, Convolution_edges);
-
-[[kernel]] void adaptive_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> input [[texture(1)]],
-    constant Adaptive_sharpen_parameters& record [[buffer(0)]]) {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-    const uint2 position = grid_position();
-    output.write(adaptively_sharpened(input.read(position), record, [&](const float2 offset) { return input.sample(linear, float2(position) + 0.5F + offset); }), position);
+    output.write(convolution::windowed(tile, window, input, position, local, size, summed), position);
 }
 
 // --- [RESIDUALS]
@@ -167,7 +110,7 @@ INSTANTIATE("convolution_edges", kernel, convolution, Convolution_edges);
     output.write(pixel.a > 0.0F ? restored() : pixel, position);
 }
 
-[[kernel]] void cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
+[[kernel]] void imaging_cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
     const uint2 position = grid_position();
     const float2 scale = float2(texture_extent(input)) / float2(texture_extent(output));
     output.write(cubic_bspline(input, (float2(position) + 0.5F) * scale, scale != 1.0F), position);

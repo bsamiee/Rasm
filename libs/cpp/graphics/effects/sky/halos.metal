@@ -245,7 +245,7 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
             metal::atomic_fetch_add_explicit(&bins[3U * (cell.y * extent.x + cell.x) + lane], 1U, metal::memory_order_relaxed);
             metal::atomic_fetch_add_explicit(&bins[3U * cells + lane], 1U, metal::memory_order_relaxed);
         };
-        bent&& last.escaped ? counted() : void();
+        (bent && last.escaped) ? counted() : void();
     });
 }
 

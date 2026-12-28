@@ -82,11 +82,11 @@ inline auto band_share(const uint band, const float4 wave) -> float4 {
             };
         });
         const metal::float3x3 seen_rgb = transform(rec709_gamut.from_xyz);
-        const float3 cones = metal::max(rgb_to_lms * (seen_rgb * safe_div(total.white, float3(total.luminance.x))), FLT_EPSILON);
+        const float3 cones = metal::max(rgb_to_cones(seen_rgb * safe_div(total.white, float3(total.luminance.x))), FLT_EPSILON);
         const float3 adapted = metal::mix(float3(1.0F), 1.0F / cones, lamp.adaptation);
         const float3 color = seen_rgb * safe_div(total.seen, float3(ink != nullptr ? total.emitted : total.luminance.x));
         const float2 absorbed = safe_div(total.absorbed, total.luminance);
-        return float4(lms_to_rgb * (adapted * (rgb_to_lms * color)), ink != nullptr ? ink->fluorescence.efficiency * (absorbed.x - absorbed.y) : 0.0F);
+        return float4(cones_to_rgb(adapted * rgb_to_cones(color)), ink != nullptr ? ink->fluorescence.efficiency * (absorbed.x - absorbed.y) : 0.0F);
     };
     output.write(ink == nullptr || ink->fluorescence.efficiency > 0.0F ? integrated() : float4(0.0F), at);
 }

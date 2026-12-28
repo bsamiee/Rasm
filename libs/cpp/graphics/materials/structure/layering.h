@@ -2,6 +2,7 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "roughness.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
@@ -13,7 +14,6 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "relief.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -87,6 +87,27 @@ typedef struct material_seam {
     auto laid(const struct Stratigraphy_sample layers, const uint field) const -> struct Seam_sample;
 #endif
 } material_seam;
+
+typedef struct material_terraces {
+    float steepness PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the broken edge of a layer, 0 for layers worn into one slope") USUAL(0.5F, 4.0F);
+    float curl PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the free edge of a layer lifts") USUAL(0.0F, 0.004F);
+    float curl_reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from its edge over which it lifts") USUAL(0.001F, 0.01F);
+#ifdef __METAL_VERSION__
+    auto cut(const struct Layer layer, const struct Strata_point at, const Dual<2> loss) const -> struct Terrace_sample;
+#endif
+} material_terraces;
+
+typedef struct material_splitting {
+    material_roughness walls MEANING("Shape of the break across the layers, of no amplitude where the body is sawn");
+    float riser PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a layer its broken edge slopes over, 0 for steps cut square") USUAL(0.03F, 0.8F);
+    material_contact contact MEANING("Contacts it parts along");
+#ifdef __METAL_VERSION__
+    auto active() const -> bool { return walls.active(); }
+
+    template <typename Read>
+    auto split(const struct Strata_point sawn, const Surface_location at, const Read read, const uint field, const float3 origin = 0.0F) const -> struct Split_face;
+#endif
+} material_splitting;
 
 typedef struct material_rings {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the joint that let the water in to the first ring, 0 for none") USUAL(0.002F, 0.05F);
@@ -237,6 +258,7 @@ struct Layer_group {
     Dual_vector<4, 3> unseen;
     float4 enrichment;
     float unevenness;
+    float drawn;
     Dual<3> resolved;
     int index;
     uint key;
@@ -256,6 +278,7 @@ struct Layer {
     int index;
     uint key;
     uint beside;
+    float2 drawn MEANING("Meters thick this layer was laid and the one beside it, before either pinches");
     Dual<3> inside;
 
     auto above() const -> Dual<3> { return nearest == index ? contact : -contact; }
@@ -266,12 +289,25 @@ struct Seam_sample {
     Dual<2> depth;
 };
 
+struct Terrace_sample {
+    Dual<2> depth MEANING("Meters gone, every tread leveled over the pixel");
+    Dual<2> broken MEANING("Share of the pixel on broken edges");
+    Dual<2> lift MEANING("Meters the free edge in view stands up");
+    Dual<2> through MEANING("Share of its layer the loss went through, 0 at the top");
+    float light MEANING("Share of the light the edge beside it leaves");
+};
+
 struct Stratigraphy_sample {
     Strata_point point;
     Layer bed;
     Layer lamina;
     Dual_vector<4, 3> grade;
     Dual_vector<4, 3> unseen;
+};
+
+struct Split_face {
+    Strata_point under MEANING("Place in the layer a tread lies on, or in the broken edge between two");
+    Dual<3> relief MEANING("Height of the face over the sawn plane");
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -400,6 +436,7 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
         .unseen = Dual_vector<4, 3>::made([&](const int axis) { return enrichment[axis] - rich[axis] * squared(whole); }),
         .enrichment = enrichment - rich,
         .unevenness = unevenness - loose,
+        .drawn = size,
         .resolved = whole,
         .index = int(first),
         .key = branch(field, as_type<uint>(int(first)))
@@ -412,7 +449,10 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
         const float4 mineral = portioned(held.enrichment, gradings.coherence, step + 1U);
         const float spread = portioned(held.unevenness, sequence.correlation, step + 1U);
         const Dual<3> change = sequence.pinching > 0.0F ? at.drift(sequence.extent * size * metal::exp2(-float(step)), held.key) * sequence.pinching : Dual<3>(0.0F);
-        const Dual<3> share = saturate((change + standard(unit_draws(uint2(held.key)).x)) * (0.5F * gain * deviation(spread)) + 0.5F);
+        const float laid = standard(unit_draws(uint2(held.key)).x);
+        const float swelling = 0.5F * gain * deviation(spread);
+        const float even = metal::saturate(laid * swelling + 0.5F);
+        const Dual<3> share = saturate((change + laid) * swelling + 0.5F);
         const Dual<3> contact = held.base + body * share;
         const Dual<3> offset = depth - contact;
         const bool upper = offset.value >= 0.0F;
@@ -438,6 +478,7 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
             .unseen = Dual_vector<4, 3>::made([&](const int axis) { return held.unseen[axis] - mineral[axis] * visible; }),
             .enrichment = held.enrichment - mineral,
             .unevenness = held.unevenness - spread,
+            .drawn = held.drawn * (upper ? 1.0F - even : even),
             .resolved = resolved,
             .index = 2 * held.index + int(upper),
             .key = branch(held.key, uint(upper))
@@ -476,6 +517,7 @@ static inline auto layer(const material_rhythm sequence, const Layer_grading gra
         .index = own.index,
         .key = own.key,
         .beside = other.key,
+        .drawn = float2(own.drawn, other.drawn),
         .inside = inside
     };
 }
@@ -563,6 +605,42 @@ inline auto material_seam::laid(const Stratigraphy_sample layers, const uint fie
     return thickness > 0.0F && draw.x < occupancy ? covered() : Seam_sample{};
 }
 
+inline auto material_terraces::cut(const Layer layer, const Strata_point at, const Dual<2> loss) const -> Terrace_sample {
+    const auto projected = [&](const Dual<3> axis) { return along(axis, at.pixel[0], at.pixel[1]); };
+    const auto span = [](const Dual<2> axis) { return length(gradient(axis.without_unresolved_variance())); };
+    const Dual<2> place = projected(layer.place);
+    const Dual<2> thickness = projected(layer.span);
+    const Dual<2> stride = M_SQRT1_2_F * length(span(projected(at.along)), span(projected(at.strike)));
+    const Dual<2> grade = stride.value > 0.0F ? span(loss) / stride : Dual<2>();
+    const Dual<2> ramp = steepness > 0.0F ? max(FLT_EPSILON, min(grade / steepness, 1.0F)) : Dual<2>(1.0F);
+    const Dual<2> width = max(span(place), FLT_EPSILON);
+    const Dual<2> left = place.without_unresolved_variance() - 0.5F * width;
+    const Dual<2> start = left - metal::floor(left.value);
+    const Dual<2> end = start + width;
+    const float count = metal::floor(end.value);
+    const Dual<2> tail = min(1.0F - start, ramp);
+    const Dual<2> head = max(end - count - 1.0F + ramp, 0.0F);
+    const Dual<2> run = count > 0.0F ? tail + (count - 1.0F) * ramp + head : min(head, width);
+    const Dual<2> area =
+        count > 0.0F ? tail * (1.0F - 0.5F * tail / ramp) + 0.5F * (count - 1.0F) * (count + ramp) + count * (end - count) + 0.5F * squared(head) / ramp : run * (head - 0.5F * run) / ramp;
+    const Dual<2> broken = saturate(run / width);
+    const float unresolved = broken.value * (1.0F - broken.value) * metal::length_squared(loss.slope) / (ramp.value * ramp.value);
+    const Dual<2> through = place - metal::floor(place.value);
+    const bool lifted = curl * grade.value * curl_reach > 0.0F;
+    const auto curled = [&] { return through * min((1.0F - through) / ramp, 1.0F) * exp((through - 1.0F) * thickness / (grade * curl_reach)) * frequency_clamp(width) * curl; };
+    const auto shadowed = [&] {
+        const float beyond = through.value * thickness.value / grade.value;
+        return 0.5F * (1.0F - beyond * metal::rsqrt(beyond * beyond + curl * curl)) * layer.resolved.value;
+    };
+    return {
+        .depth = loss + thickness * (area / width - start - 0.5F * width) + Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, unresolved),
+        .broken = broken,
+        .lift = lifted ? curled() : Dual<2>(),
+        .through = through,
+        .light = lifted ? 1.0F - shadowed() : 1.0F
+    };
+}
+
 inline auto material_rings::settled(const Dual<2> inward) const -> Dual<2> {
     const auto place = placed(0.0F, 1.0F);
     const Dual<2> soaked = max(inward, 0.0F) / spacing;
@@ -581,6 +659,23 @@ inline auto material_rings::settled(const Dual<2> inward) const -> Dual<2> {
     };
     const Dual<2> deposit = mix(interval(0.5F * width), interval(1.5F * width) / 3.0F, 3.0F * spread.shoulder);
     return saturate(deposit / (power * width));
+}
+
+template <typename Read>
+inline auto material_splitting::split(const Strata_point sawn, const Surface_location at, const Read read, const uint field, const float3 origin) const -> Split_face {
+    constexpr float steepest = 0.35F;
+    constexpr float skin = 0x1p-5F;
+    const float3 outward = at.normal();
+    const Dual<3> rough = walls.volume(at, field, origin);
+    const Stratigraphy_sample met = read(sawn.raised(rough, outward));
+    const Layer layer = contact == material_contact_bed ? met.bed : met.lamina;
+    const float facing = metal::dot(outward, layer.normal);
+    const float run = 1.0F - riser;
+    const Dual<3> step = layer.thickness * layer.resolved * (1.0F / metal::max(metal::abs(facing), steepest));
+    const Dual<3> passed = facing < 0.0F ? 1.0F - layer.place : layer.place;
+    const Dual<3> tread = met.point.place().averaged(wave_form(run, 0.0F, riser), passed) * step * -run;
+    const Dual<3> relief = rough + tread;
+    return {sawn.raised(relief - step * skin, outward), relief};
 }
 
 #endif

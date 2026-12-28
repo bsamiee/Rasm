@@ -27,6 +27,7 @@
 #include "bench/runner.hpp"
 #include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/status.h"
 #include "metal/buffer.hpp"
@@ -41,6 +42,7 @@ using graphics::scheduling::Bound;
 using graphics::scheduling::Executor;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Operation;
+using graphics::scheduling::planner_of;
 using graphics::scheduling::Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -81,7 +83,7 @@ auto summed(std::uint32_t count) -> Work {
     std::vector<std::uint32_t> sums(count + 1UZ);
     std::partial_sum(counts.begin(), counts.begin() + count, sums.begin() + 1);
     return {
-        .planner = reinterpret_cast<scheduling_planner>(scheduling_sum_plan),
+        .planner = planner_of(scheduling_sum_plan),
         .record = scheduling_sum{.capacity = count},
         .given = scheduling_sum_role_values,
         .wanted = scheduling_sum_role_sums,
@@ -94,7 +96,7 @@ auto compacted(std::uint32_t count) -> Work {
     auto flags = drawn((count / 4UZ + 1UZ) * 4UZ, 1U);
     auto places = std::views::indices(count) | std::views::filter([&](std::uint32_t at) { return flags[at] != 0U; }) | std::ranges::to<std::vector>();
     return {
-        .planner = reinterpret_cast<scheduling_planner>(scheduling_sum_plan),
+        .planner = planner_of(scheduling_sum_plan),
         .record = scheduling_sum{.capacity = count},
         .given = scheduling_sum_role_values,
         .wanted = scheduling_sum_role_places,
@@ -108,7 +110,7 @@ auto sorted(std::uint32_t count, std::uint32_t bits) -> Work {
     auto input = words(pairs);
     std::ranges::stable_sort(pairs, {}, &Pair::key);
     return {
-        .planner = reinterpret_cast<scheduling_planner>(scheduling_sort_plan),
+        .planner = planner_of(scheduling_sort_plan),
         .record = scheduling_sort{.capacity = count, .first = 0U, .last = bits, .descending = 0U},
         .given = scheduling_sort_role_pairs,
         .wanted = scheduling_sort_role_sorted,
@@ -123,7 +125,7 @@ auto indexed(std::uint32_t count, std::uint32_t buckets) -> Work {
     std::ranges::sort(pairs, {}, &Pair::key);
     const auto place = [&](std::uint32_t bucket) { return static_cast<std::uint32_t>(std::ranges::distance(pairs.begin(), std::ranges::lower_bound(pairs, bucket, {}, &Pair::key))); };
     return {
-        .planner = reinterpret_cast<scheduling_planner>(scheduling_index_plan),
+        .planner = planner_of(scheduling_index_plan),
         .record = scheduling_index{.capacity = count, .buckets = buckets},
         .given = scheduling_index_role_pairs,
         .wanted = scheduling_index_role_starts,

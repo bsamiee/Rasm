@@ -4,10 +4,15 @@
 
 #include <algorithm>
 #include <array>
-#include <numeric>
+#include <cmath>
+#include <cstdint>
+#include <functional>
 #include <random>
+#include <ranges>
+#include <utility>
+#include <vector>
 
-#include "metal/image.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/imaging/filters/restoration.h"
@@ -18,42 +23,51 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Quieting photon noise keeps the mean light of a flat picture", "[gpu][filters]") {
-    constexpr NSUInteger side = 64;
+    constexpr std::uint32_t side = 64;
     constexpr Noise_profile noise{.shot = 0.01F, .read = 0.0004F};
     const auto photons = GENERATE(5.0, 30.0);
     CAPTURE(photons);
     std::mt19937 draws{1};
     std::poisson_distribution<int> counted{photons};
     std::normal_distribution<float> electronic{0.0F, std::sqrt(noise.read)};
-    with_image(side, side, [&](const Image& image) {
-        const auto source = image.plane(side, side, [&](NSUInteger, NSUInteger) {
-            const auto light = [&] { return (noise.shot * static_cast<float>(counted(draws))) + electronic(draws); };
-            return std::array{light(), light(), light(), 1.0F};
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{side, side};
+        const auto drawn =
+            std::views::repeat(0, 3U * side * side) | std::views::transform([&](int) { return noise.shot * static_cast<float>(counted(draws)) + electronic(draws); }) | std::ranges::to<std::vector>();
+        const auto source = stage.plane([&](std::uint32_t x, std::uint32_t y) {
+            const auto at = 3U * (y * side + x);
+            return std::array{drawn[at], drawn[at + 1U], drawn[at + 2U], 1.0F};
         });
-        const auto kept = [&] { return checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)); };
-        const auto [stable, quiet] = std::array{kept(), kept()};
-        const auto deviations = image.solid({1.0F, 1.0F, 1.0F, 1.0F}, 2, 1);
-        const auto settings = image.uniform(Noise_reduction{.noise = noise, .measured = 0, .luminance = 2, .chroma = 2});
-        const test::metal::Dispatch stabilize{
-            .entry = "imaging_noise_stabilized",
-            .grid = image.extent,
-            .buffers = {{.buffer = settings}},
-            .textures = {{.texture = stable}, {.index = 1, .texture = source}, {.index = 2, .texture = source}}
+        const imaging_noise settings{.reduction = {.noise = noise, .measured = 0U, .luminance = 2.0F, .chroma = 2.0F}, .measurement = {.share = 0.5F, .clipping = 100.0F}, .levels = 1U};
+        const auto actual = stage.picture(imaging_noise_plan, settings, imaging_noise_role_quiet, {{.role = imaging_noise_role_picture, .object = source}});
+        const auto mean = [](const auto& values) { return std::ranges::fold_left(values, 0.0, std::plus{}) / static_cast<double>(std::ranges::size(values)); };
+        const auto green = actual | std::views::transform([](const auto& pixel) static { return static_cast<double>(pixel[1]); }) | std::ranges::to<std::vector>();
+        const auto given = std::views::indices(side * side) | std::views::transform([&](std::uint32_t at) { return static_cast<double>(drawn[3U * at + 1U]); }) | std::ranges::to<std::vector>();
+        CHECK_THAT(mean(green), Catch::Matchers::WithinRel(mean(given), 0.01));
+    }
+}
+
+TEST_CASE("Spots darker and brighter than their surroundings are marked apart, and a step between two areas is not", "[gpu][filters]") {
+    constexpr std::uint32_t side = 48;
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{side, side};
+        const auto within = [](std::uint32_t x, std::uint32_t y, std::uint32_t middle) { return x + 1U >= middle && x <= middle + 1U && y + 1U >= 24U && y <= 25U; };
+        const auto source = stage.plane([&](std::uint32_t x, std::uint32_t y) {
+            const auto level = within(x, y, 10U) ? 0.02F : within(x, y, 38U) ? 6.0F : x < 24U ? 0.25F : 1.0F;
+            return std::array{level, level, level, 1.0F};
+        });
+        const imaging_defects settings{
+            .search = {.light = {.rgb = {0.2126F, 0.7152F, 0.0722F}}, .threshold = 0.5F, .softness = 0.25F, .reach = 6.0F, .isolation = 0.0F, .dark = 1.0F, .bright = 1.0F},
+            .spots = 3.0F,
+            .growth = 0.0F
         };
-        const test::metal::Dispatch filter{
-            .entry = "imaging_noise_filtered",
-            .grid = image.extent,
-            .buffers = {{.buffer = settings}},
-            .textures = {{.texture = quiet}, {.index = 1, .texture = stable}, {.index = 2, .texture = deviations}}
-        };
-        const auto actual = image.pass(
-            {.entry = "imaging_noise_restored", .buffers = {{.buffer = settings}}, .textures = {{.index = 1, .texture = quiet}, {.index = 2, .texture = source}, {.index = 3, .texture = source}}},
-            {stabilize, filter});
-        const auto mean = [](const auto& pixels) {
-            return std::ranges::fold_left(pixels, 0.0, [](double sum, const auto& pixel) { return sum + static_cast<double>(pixel[1]); }) / static_cast<double>(std::ranges::size(pixels));
-        };
-        CHECK_THAT(mean(actual), Catch::Matchers::WithinRel(mean(image.pass("present_copy", {source}, {})), 0.01));
-    });
+        const auto marks = stage.picture(imaging_defects_plan, settings, imaging_defects_role_marks, {{.role = imaging_defects_role_picture, .object = source}});
+        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
+            const auto [x, y] = std::pair{at % side, at / side};
+            CAPTURE(x, y);
+            CHECK(marks[at] == std::array{within(x, y, 10U) ? 1.0F : 0.0F, within(x, y, 38U) ? 1.0F : 0.0F, 0.0F, within(x, y, 10U) || within(x, y, 38U) ? 1.0F : 0.0F});
+        });
+    }
 }
 
 }

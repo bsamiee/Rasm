@@ -1,7 +1,6 @@
 #include "repair.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/motion.h"
@@ -21,7 +21,6 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
-using scheduling::halved;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -55,26 +54,18 @@ auto carried(const Picture_repair& settings, const scheduling_request& request) 
         .and_then([&] { return within("height", request.height, 1.0, longest_side); })
         .and_then([&] { return within("picture", asks(imaging_repair_role_picture) ? 1.0 : 0.0, 1.0, 1.0); })
         .and_then([&] { return within("holes", asks(imaging_repair_role_holes) ? 1.0 : 0.0, 1.0, 1.0); })
-        .and_then([&] { return within("repair.black", double{settings.repair.black}, smallest, greatest); })
+        .and_then([&] { return within("repair.black", settings.repair.black, smallest, greatest); })
         .and_then([&] { return within("repair.donors", settings.repair.donors, 0.0, stated); })
-        .and_then([&] { return within("widest", double{settings.widest}, 0.0, longest_side); })
+        .and_then([&] { return within("widest", settings.widest, 0.0, longest_side); })
         .and_then([&] { return within("rounds", settings.rounds, 1.0, 8.0); })
         .and_then([&] { return within("search.radius", search.radius, 1.0, repair_most_radius); })
-        .and_then([&] { return within("search.along", double{std::hypot(search.along.x, search.along.y)}, settings.searches != 0U ? 0.999 : 0.0, 1.001); });
+        .and_then([&] { return within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001); });
 }
 
 // --- [SPREAD]
 
-auto levels_of(const scheduling_resource& picture) -> std::vector<scheduling_resource> {
-    const auto halvings = static_cast<std::uint32_t>(std::bit_width(std::max(picture.extent[0], picture.extent[1]) - 1U));
-    return std::ranges::fold_left(std::views::indices(halvings), std::vector{picture}, [](std::vector<scheduling_resource> held, std::uint32_t) static {
-        held.push_back(halved(held.back()));
-        return held;
-    });
-}
-
 auto spread_out(Plan& plan, const Donors& donors, Resource picture, Resource holes, const scheduling_resource& content) -> Spread {
-    const auto levels = levels_of(content);
+    const auto levels = halvings(content);
     auto reads = std::vector{picture, holes};
     reads.append_range(donors.images);
     Spread spread{.known = {plan.run({.function = "imaging_repair_differences"}, content, {.resources = std::move(reads), .records = {Record{donors.repair}}})}, .joined = {}};
@@ -89,7 +80,7 @@ auto spread_out(Plan& plan, const Donors& donors, Resource picture, Resource hol
 // --- [PATCHES]
 
 auto found_places(Plan& plan, const Picture_repair& settings, const Spread& spread, const scheduling_resource& content) -> Resource {
-    const auto levels = levels_of(content);
+    const auto levels = halvings(content);
     const auto allowed = plan.supplied(imaging_repair_role_allowed, plane(scheduling_format_any, content.extent[0], content.extent[1]));
     const float side = 2.0F * static_cast<float>(settings.search.radius) + 1.0F;
     const auto fitting =

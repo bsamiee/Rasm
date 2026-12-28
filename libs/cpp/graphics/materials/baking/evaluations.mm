@@ -199,7 +199,8 @@ auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane)
 
 auto Evaluations::guide_for(const material_guide& stated) -> std::expected<std::reference_wrapper<const Guide>, Failure> {
     const auto same = [&](const Guide& held) {
-        return held.field == stated.field && held.lane == stated.lane && std::is_eq(held.extent.x <=> stated.extent.x) && std::is_eq(held.extent.y <=> stated.extent.y);
+        const auto& fields = program_->surfaces.fields;
+        return alike(fields[held.field - 1U], fields[stated.field - 1U]) && held.lane == stated.lane && std::is_eq(held.extent.x <=> stated.extent.x) && std::is_eq(held.extent.y <=> stated.extent.y);
     };
     const auto held = std::ranges::find_if(guides_, same);
     const auto& place = program_->surfaces.fields[stated.field - 1U].place;
@@ -244,6 +245,7 @@ auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
     sample_size_ = program_->library->stride("material_fields", 4U);
     nodes_ = field_nodes(viewed(surfaces.graph.fields, surfaces.graph.field_count), surface_field_types);
     prepared_ = false;
+    plan = {.stages = std::vector<Followed_stage>(surfaces.nodes.size())};
     evaluations_.clear();
     stages_.clear();
     guides_.clear();
@@ -306,6 +308,20 @@ auto Evaluations::prepare() -> bool {
     return !next.empty();
 }
 
+auto Evaluations::preparing(Forming_queue& queue, bool waits) -> Forming_task {
+    return {
+        .run = [this, &queue] { queue.add(std::vector<Forming_task>(prepare() ? 1U : 0U, preparing(queue, true))); },
+        .undone = [this] { forget(); },
+        .lasts = true,
+        .waits = waits,
+    };
+}
+
+auto Evaluations::forget() -> void {
+    prepared_ = false;
+    std::ranges::for_each(shares_, [](Share& held) static { held = {}; });
+}
+
 auto Evaluations::follow() -> void {
     const auto measured = measurements();
     const auto addresses = evaluations_ | std::views::transform([](const Evaluation& held) static { return std::uint64_t{held.samples.gpuAddress}; }) | std::ranges::to<std::vector>();
@@ -339,7 +355,8 @@ auto Evaluations::supply(std::size_t evaluation, std::map<std::uint32_t, id<MTLT
 
 // --- [PASSES]
 
-auto Evaluations::evaluate(const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) -> void {
+auto Evaluations::evaluating(const scheduling::Kernel& kernel, const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
+    -> scheduling::Pass {
     const auto& stated = plan.evaluations[evaluation];
     const auto& own = evaluations_[evaluation];
     const auto held = stated.surfaces | std::views::transform([&](std::uint32_t node) { return state(node); }) | std::ranges::to<std::vector>();
@@ -348,13 +365,15 @@ auto Evaluations::evaluate(const Tile& tile, const Material_region& region, std:
         const auto& [node, texels] = entry;
         surfaces[node - 1U].texels = texels.gpuAddress;
     });
-    auto pass = Recorder::pass({.name = "material_fields"}, tile, {}, {{0U, own.chain}, {3U, state(stated.before)}, {4U, own.samples}, {5U, own.pictures}}, region);
+    auto pass = Recorder::pass(kernel, tile, {}, {{0U, own.chain}, {3U, state(stated.before)}, {4U, own.samples}, {5U, own.pictures}}, region);
     pass.arguments.push_back({.slot = 1U, .value = bytes(stated.reach)});
     pass.arguments.push_back({.slot = 6U, .value = std::as_bytes(std::span{surfaces}) | std::ranges::to<std::vector>()});
     pass.reached.append_range(own.textures);
     pass.reached.append_range(held);
-    recorder.enqueue(pass);
+    return pass;
 }
+
+auto Evaluations::record(std::size_t stage) const -> std::span<const std::byte> { return stage < stages_.size() ? contents_of(stages_[stage].record) : std::span<const std::byte>{}; }
 
 auto Evaluations::needed(std::size_t stage) const -> std::vector<std::size_t> {
     auto read = plan.stages[stage].followed | std::views::transform(&Followed_result::evaluation) | std::ranges::to<std::vector>();

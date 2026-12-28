@@ -70,6 +70,7 @@ internal static class EffectKernels {
                unit = surface.Paper.Unit,
                least = surface.Paper.Least,
                growth = surface.Paper.Growth,
+               steps = surface.Paper.Steps.Map(static steps => (float)steps).IfNone(float.PositiveInfinity),
                aspect = surface.Paper.Aspect,
                sharpness = surface.Paper.Sharpness,
                softness = surface.Paper.Softness,
@@ -90,10 +91,10 @@ internal static class EffectKernels {
         HatchLines lines = mark.Lines;
         viewport_mark row = new() {
             family = new hatch_family {
-                angle = (float)lines.Angle.Radians, origin = lines.Origin, spacing = lines.Spacing, shift = lines.Shift, pen = lines.Pen, wander = lines.Wander, wave = lines.Wave,
+                angle = (float)lines.Angle.Radians, origin = lines.Origin, line = lines.First.Line, repeat = lines.First.Repeat, spacing = lines.Spacing, shift = lines.Shift, pen = lines.Pen, wander = lines.Wander, wave = lines.Wave,
                 marks = new Stroke_marks {
                     length = lines.Length, width = lines.Width, onset = lines.Onset, full = lines.Full, breaking = lines.Breaking, jitter = lines.Jitter, shortening = lines.Shortening,
-                    thinning = lines.Thinning, taper = lines.Taper,
+                    thinning = lines.Thinning, unevenness = lines.Unevenness, leaning = (float)lines.Leaning.Radians, pressure = lines.Pressure, taper = lines.Taper,
                 },
                 dashes = (uint)lines.Dashes.Count,
             },
@@ -136,7 +137,7 @@ internal static class EffectKernels {
 
     private static Work.Kernel Occluded(Shading.Occlusion pass, PixelExtent extent) {
         AmbientOcclusion settings = pass.Settings;
-        Picture measured = Kernel(new viewport_occlusion {
+        viewport_occlusion record = new() {
             camera = pass.Camera.Metric(),
             occlusion = new metal_occlusion_parameters {
                 radius = (float)settings.Radius.Meters,
@@ -147,16 +148,15 @@ internal static class EffectKernels {
                 seed = unchecked((uint)settings.Seed),
                 frame = pass.Period,
             },
-        }, ShaderFunction.ViewportOccluded).Drawn(extent, [pass.PositionMap, .. pass.NormalMap.ToSeq()]);
-
-        return new Work.Kernel(KernelRecord.Of(new viewport_occlusion_filter {
-            camera = pass.Camera.Metric(),
             filter = new metal_occlusion_filter {
                 smoothing = (float)settings.Smoothing.Meters,
                 normal_power = settings.NormalPower,
                 stride = (uint)settings.FilterStride,
             },
-        }).Called(ShaderFunction.ViewportOcclusionFiltered), [measured, pass.PositionMap, pass.Input]);
+        };
+        Picture measured = Kernel(record, ShaderFunction.ViewportOccluded).Drawn(extent, [pass.PositionMap, .. pass.NormalMap.ToSeq()]);
+
+        return new Work.Kernel(KernelRecord.Of(record).Called(ShaderFunction.ViewportOcclusionFiltered), [measured, pass.PositionMap, pass.Input]);
     }
 
     // --- [FINISHING]
@@ -173,7 +173,7 @@ internal static class EffectKernels {
 
     private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges, PixelExtent extent)
         => Dispatch(record, [
-            edges.Picture, Kernel(record, ShaderFunction.AntialiasSignal).Drawn(extent, [edges.Picture]), edges.Protection.IfNone(Clear),
+            edges.Picture, Kernel(record, ShaderFunction.ImagingAntialiasSignal).Drawn(extent, [edges.Picture]), edges.Protection.IfNone(Clear),
         ]);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {

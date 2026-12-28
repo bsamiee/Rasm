@@ -11,6 +11,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -107,11 +108,11 @@ inline auto material_scales::grown(const Skin_place& place, const uint seed) con
     const Dual<2> face = (1.0F - fold) * inside;
     const float2 leaned = tilt * normal_quantile(member.draw.xy);
     const float2 plate = metal::saturate(1.0F - skin / member.half_extent);
-    const Dual<2> bare = skin > 0.0F ? mix(1.0F - plate.x * plate.y, coverage(member.edge - skin), seen) : Dual<2>();
+    const Dual<2> bare = skin > 0.0F ? mix(1.0F - plate.x * plate.y, shape_coverage(member.edge - skin), seen) : Dual<2>();
     const float lost = safe_div(depth * depth, half_width * narrow) * (1.0F - frequency_clamp(safe_div(pixel.value, valley, 1.0F)));
     const Dual<2> swell = dome > 0.0F ? dome * max(1.0F - squared(member.along / member.half_extent.x) - squared(member.across / member.half_extent.y), 0.0F) : Dual<2>();
     const float plane = dome * (1.0F - grinding);
-    const Dual<2> ground = dome * grinding > 0.0F ? mix(Dual<2>(grinding), coverage(plane - swell), seen) : Dual<2>();
+    const Dual<2> ground = dome * grinding > 0.0F ? mix(Dual<2>(grinding), shape_coverage(plane - swell), seen) : Dual<2>();
     const Dual<2> top = mix(swell, plane, ground) + member.along * leaned.x + member.across * leaned.y;
     const Dual<2> shingled = overlap > 0.0F ? lift * mix(Dual<2>(0.5F), member.rise, seen) : Dual<2>();
     const float steepness = safe_div(plane, narrow);

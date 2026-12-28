@@ -99,6 +99,7 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/weathering/liquids.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -119,10 +120,10 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
     const auto drawn_in = [&] {
         const Dual<2> place = across + 0.5F * extent.x;
         const Dual<2> away = place - (metal::floor(place.value / gap) + 0.5F) * gap;
-        return mix(Dual<2>(width / gap), band_coverage(away, 0.5F * width), frequency_clamp(metal::length(place.slope) / gap));
+        return mix(Dual<2>(width / gap), outline_coverage(away, width), frequency_clamp(metal::length(place.slope) / gap));
     };
     const Dual<2> lines = width < gap ? drawn_in() : Dual<2>(1.0F);
-    return gap > 0.0F && width > 0.0F ? lines * coverage(abs(across) - 0.5F * extent.x) * coverage(abs(along) - (0.5F * extent.y + overhang)) : Dual<2>();
+    return gap > 0.0F && width > 0.0F ? lines * shape_coverage(abs(across) - 0.5F * extent.x) * shape_coverage(abs(along) - (0.5F * extent.y + overhang)) : Dual<2>();
 }
 
 inline auto material_electrode::surface(const float3 stained) const -> metal_surface_properties { return metallic_beneath(dielectric_surface(), float3(color) * stained, roughness, 0.0F); }
@@ -138,7 +139,7 @@ inline auto material_wafer::etched(const Surface_location at, const uint cell) c
         const auto banded = [&] {
             const Lamella band = grain.lamella(float3(bearing(M_PI_F * draw.x), 0.0F) * grain.frame, twin, uneven_bands, 0.0F, at);
             const float2 pair(lying(draw.z), lying(draw.w));
-            return metal::mix(0.5F * (pair.x + pair.y), (band.index & 1) != 0 ? pair.y : pair.x, band.resolved * (2.0F * coverage(-band.contact).value - 1.0F));
+            return metal::mix(0.5F * (pair.x + pair.y), (band.index & 1) != 0 ? pair.y : pair.x, band.resolved * (2.0F * shape_coverage(-band.contact).value - 1.0F));
         };
         const float seen = draw.y < twinned && twin > 0.0F ? banded() : lying(draw.z);
         return metal::mix(texture, seen, metal::rsqrt(grain.population));
@@ -215,7 +216,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
         const Dual<2> silver = fingers.line(y, x, extent.yx);
         const Surface_state gathered =
             sound.replaced(fingers.surface(metal::mix(float3(1.0F), float3(wear.stain), turned)), silver, material_photovoltaic_constituent_metal).raised(silver * fingers.rise);
-        const Dual<2> split = cracked ? band_coverage(crack, 0.5F * wear.opening) : Dual<2>();
+        const Dual<2> split = cracked ? outline_coverage(crack, wear.opening) : Dual<2>();
         return gathered.replaced(dielectric_surface(float3(0.0F), 1.0F), split, material_photovoltaic_constituent_cell);
     };
     const auto sheet = dielectric_surface(float3(backing), backing_roughness);
@@ -232,12 +233,12 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     };
     const Dual<2> from_middle = abs(plane_axis(middle, float2(0.0F, 1.0F)));
     const Dual<2> from_last = from_middle - (field.y + 0.5F * parting + collectors.overhang);
-    const Dual<2> reaching = mounted && rows > 0U ? coverage(from_last) : Dual<2>(1.0F);
+    const Dual<2> reaching = mounted && rows > 0U ? shape_coverage(from_last) : Dual<2>(1.0F);
     const Surface_state ribboned = metal::all(inside) ? strung(joined, busbars, busbars.line(x, y, extent) * reaching) : joined;
     const auto collected = [&] {
-        const Dual<2> end = band_coverage(from_last, 0.5F * collectors.width);
-        const Dual<2> center = parting > collectors.width ? band_coverage(from_middle, 0.5F * collectors.width) : Dual<2>();
-        return strung(ribboned, collectors, max(end, center) * coverage(abs(plane_axis(middle, float2(1.0F, 0.0F))) - field.x));
+        const Dual<2> end = outline_coverage(from_last, collectors.width);
+        const Dual<2> center = parting > collectors.width ? outline_coverage(from_middle, collectors.width) : Dual<2>();
+        return strung(ribboned, collectors, max(end, center) * shape_coverage(abs(plane_axis(middle, float2(1.0F, 0.0F))) - field.x));
     };
     const Surface_state wired = mounted && collectors.width > 0.0F && metal::all(counts > 0.0F) ? collected() : ribboned;
 

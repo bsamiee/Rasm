@@ -195,7 +195,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Rendering", "libs/swift/graphics/Rendering",
             [
-                "Concurrency", "Containers", "Denoising", "Encoding", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "HashTreeCollections",
+                "Concurrency", "Containers", "Denoising", "Encoding", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "HashTreeCollections",
                 "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
         Suite(
@@ -365,7 +365,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             ["EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
-            metal: ["EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "ViewportLayout"])
+            metal: ["EffectsLayout", "Imaging", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "SimulationLayout", "ViewportLayout"])
     ),
     (
         library(
@@ -381,42 +381,64 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Imaging", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit",
-                "OrderedCollections"], swift: resourceSwiftSettings), Suite([], metal: ["Effects", "Imaging", "Meshes", "Rendering"])
+            "Viewport", "libs/swift/ui/Viewport",
+            [
+                "Concurrency", "Effects", "Imaging", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "IdentifiedCollections",
+                "MemberwiseInit", "OrderedCollections"
+            ], swift: resourceSwiftSettings), Suite([], metal: ["Concurrency", "Effects", "Meshes", "Rendering", "ShadingLayout", "IdentifiedCollections"])
     )
 ]
 
 let layouts: [Target] = [
     .target(
-        name: "ChartsLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/charts", exclude: ["scaled.metal"], sources: ["scaled.cpp"], publicHeadersPath: ".",
-        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
-    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
+        name: "ChartsLayout", dependencies: ["SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/charts",
+        exclude: ["cells.metal", "flow.metal", "marks.metal", "series.metal"], sources: ["plans.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]), .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
     .systemLibrary(name: "Meshes", path: "libs/cpp/geometry/meshes"),
     .target(
-        name: "EffectsLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
+        name: "EffectsLayout", dependencies: ["ImagingLayout", "ReconstructionLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
         exclude: [
-            "environment", "ground", "imaging", "particles", "volumes", "water", "layers/body.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
-            "layers/styles.metal", "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal", "sky/stars.metal",
-            "transitions/shatter.metal", "transitions/transitions.metal"
+            "environment", "ground", "imaging", "particles", "volumes", "water", "layers/body.metal", "layers/finishes.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
+            "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal",
+            "sky/stars.metal", "transitions/shatter.metal", "transitions/transitions.metal"
         ], sources: ["layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp", "transitions/scene.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ImagingLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/imaging",
-        exclude: ["analysis", "camera", "color", "depth", "film", "filters", "masks", "painting", "patterns", "presentation.metal", "print", "procedural", "relief", "relighting.cpp", "relighting.metal", "video", "warping"], publicHeadersPath: ".",
-        cSettings: cSettings + [.unsafeFlags([nativeInclude])]), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
-    .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
+        exclude: [
+            "analysis", "camera/bloom.metal", "camera/defocus.metal", "camera/flares.cpp", "camera/flares.json", "camera/flares.metal", "camera/glare.cpp", "camera/glare.metal", "camera/lens.metal",
+            "camera/motion_blur.cpp", "camera/motion_blur.metal", "camera/point_spread.cpp", "camera/point_spread.metal", "camera/sensors.cpp", "camera/sensors.json", "camera/sensors.metal", "camera/vignetting.metal",
+            "color", "depth", "film", "masks/foreground.metal", "masks/keying.metal", "masks/selection.cpp", "masks/selection.metal", "masks/sky_segmentation.cpp", "masks/sky_segmentation.metal", "painting", "patterns", "print", "procedural", "relief", "video", "warping/coordinate_maps.metal", "warping/pixel_sort.cpp", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal", "filters/antialiasing.metal",
+            "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
+            "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal", "filters/repair.metal",
+            "filters/restoration.metal", "filters/sharpening.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
+        ], sources: ["pixel_format.m", "camera/defocus.cpp", "filters/blur.cpp", "filters/convolution.cpp", "filters/deconvolution.cpp", "filters/guided.cpp", "filters/repair.cpp", "filters/restoration.cpp", "masks/foreground.cpp", "warping/meshes.cpp", "warping/resampling.cpp", "warping/strokes.cpp"], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
+    .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
+    .target(
+        name: "ReconstructionLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/reconstruction",
+        exclude: ["frames.mm", "history.metal", "light_filter.mm", "motion.metal"], sources: ["history.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
-        name: "ShadingLayout", path: "libs/cpp/graphics/shading", sources: ["fields/branches.cpp", "fields/lowering.cpp", "fields/paths.cpp", "fields/preparation.cpp"], publicHeadersPath: ".",
+        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["fields/ornament.json", "fields/patches.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json"],
+        sources: ["fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["chains.metal", "contours.metal", "distance.metal", "fill.metal", "media.json", "media.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["contours.cpp", "hatching.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
+        exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
+        sources: ["areas.cpp", "contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
-    .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
+    .target(
+        name: "ViewportLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/viewport",
+        exclude: [
+            "exposure.metal", "layers.metal", "lines.metal", "marks.metal", "measures.metal", "normals.metal", "runs.metal", "sections.metal", "terrain.metal", "tones.metal", "view.metal",
+            "visibility.metal"
+        ], sources: ["lines.cpp", "marks.cpp", "measures.cpp", "normals.cpp", "terrain.cpp", "tones.cpp", "visibility.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
 ]
 
 let plugins: [Target] = [
@@ -460,4 +482,4 @@ let package = Package(
     products: (exported.map(\.target) + layouts).map { .library(name: $0.name, targets: [$0.name]) } + plugins.map { .plugin(name: $0.name, targets: [$0.name]) },
     dependencies: catalog.map(\.dependency),
     targets: exported.map(\.target) + layouts + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite([], metal: []))
-        + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x)
+        + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x, cxxLanguageStandard: .cxx2b)

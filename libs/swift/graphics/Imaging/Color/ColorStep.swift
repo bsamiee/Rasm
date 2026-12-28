@@ -145,10 +145,6 @@ extension ImageColorStep {
     public static let negativeDesaturation = Self(calling: "negative_desaturation")
     public static let pbrNeutral = Self(Tone_curve_parameters.standard)
     public static let gamutCheck = Self(calling: "gamut_check")
-    public static let edgeHue = Self(calling: "edge_source_hue")
-    public static let edgeSaturation = Self(calling: "edge_source_saturation")
-    public static let edgeValue = Self(calling: "edge_source_value")
-    public static let edgeAlpha = Self(calling: "edge_source_alpha")
 
     public init<Record: ColorRecord & BitwiseCopyable>(
         _ record: Record, function: String = Record.function, attaching handles: [(WritableKeyPath<Record, metal_table_texture>, (any MTLTexture)?)] = []
@@ -248,19 +244,6 @@ extension ImageColorStep {
         return Self(record, attaching: [(\.scan, scan)])
     }
 
-    public static func damage(_ record: Picture_damage, marks: [Film_marks]) throws(RenderingError) -> Self {
-        try record.damage.requireDrawable(marks)
-        var counted = record
-        counted.damage.populations = UInt32(marks.count)
-        return Self(calling: "picture_damage", ImageRecord(counted, followedBy: [ImageRecord(packing: marks)]), alpha: (.premultiplied, .premultiplied))
-    }
-
-    public static func flicker(stops: any MTLTexture) throws(RenderingError) -> Self {
-        try RenderingError.require(stops.pixelFormat == .r32Float, .pixelFormat(stops.pixelFormat))
-        try RenderingError.require(stops.width == 1 && stops.height == 1, .matchingExtent)
-        return Self(Flicker_gain(), attaching: [(\.stops, stops)])
-    }
-
     // --- [LIGHT]
 
     public static func defocusRadius(_ record: Defocus_radius, scaleCoverage: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
@@ -350,13 +333,12 @@ extension Night_sight: ColorRecord { public static let function = "night_sight" 
 
 extension Quantized: ColorRecord { public static let function = "quantized" }
 
-extension Edge_source_luma_parameters: ColorRecord { public static let function = "edge_source_luma" }
+extension imaging_edge_source: ColorRecord { public static let function = "imaging_edge_source" }
 
 extension World_position_parameters: ColorRecord { public static let function = "world_position" }
 
 extension Defocus_radius: ColorRecord { public static let function = "defocus_radius" }
 
-extension Flicker_gain: ColorRecord { public static let function = "flicker_gain" }
 
 extension Film_parameters: ColorRecord { public static let function = "film" }
 

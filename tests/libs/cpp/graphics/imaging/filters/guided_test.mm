@@ -32,7 +32,7 @@ TEST_CASE("A guided average keeps the edge between two colors of equal light", "
             return checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = slices}));
         };
         const auto [moments, across, fit, smoothed] = std::array{planes(7), planes(7), planes(4), planes(4)};
-        const auto settings = image.uniform(Imaging_guided{.guide = {.light = {.rgb = weights}, .color = 1.0F, .black = 0.0F}, .tolerance = 0.01F, .radius = 8U});
+        const auto settings = image.uniform(Imaging_guided{.guide = {.light = {.rgb = weights}, .color = 1.0F, .black = 0.0F}, .tolerance = 0.01F, .radius = 8.0F});
         const auto dispatch = [&](std::string entry, std::vector<test::metal::Texture_binding> textures, bool column, bool fitted) {
             return test::metal::Dispatch{
                 .entry = std::move(entry),

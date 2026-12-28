@@ -7,8 +7,8 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/distortion.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -25,6 +25,8 @@ constant uint probe_case [[function_constant(0)]];
 
 typedef enum shading_csg_case : uint32_t { shading_csg_case_inverted, shading_csg_case_union, shading_csg_case_difference, shading_csg_case_intersection, shading_csg_case_morph } shading_csg_case;
 
+typedef enum shading_figure : uint32_t { shading_figure_box, shading_figure_disc, shading_figure_cross, shading_figure_ring } shading_figure;
+
 typedef enum shading_distortion_case : uint32_t {
     shading_distortion_case_distorted,
     shading_distortion_case_undistorted,
@@ -32,7 +34,7 @@ typedef enum shading_distortion_case : uint32_t {
     shading_distortion_case_inverse_round_trip
 } shading_distortion_case;
 
-typedef enum shading_projection_case : uint32_t { shading_projection_case_traced, shading_projection_case_placed, shading_projection_case_lit } shading_projection_case;
+typedef enum shading_projection_case : uint32_t { shading_projection_case_traced, shading_projection_case_placed } shading_projection_case;
 
 typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shading_sample_case_associated } shading_sample_case;
 
@@ -49,6 +51,12 @@ typedef enum shading_hash_case : uint32_t {
 typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral } shading_spectral_case;
 
 typedef enum shading_film_case : uint32_t { shading_film_case_drawn, shading_film_case_opaque } shading_film_case;
+
+typedef struct shading_figure_input {
+    float extent;
+    float band;
+    shading_figure kind;
+} shading_figure_input;
 
 typedef struct shading_sample_input {
     packed_float2 point;
@@ -83,12 +91,6 @@ typedef struct shading_slab_input {
     float cosine;
 } shading_slab_input;
 
-typedef struct shading_lens_input {
-    packed_float2 point;
-    float corner_radius;
-    uint32_t continuous;
-} shading_lens_input;
-
 typedef struct shading_film_input {
     metal_colorant colorants[2];
     float binder;
@@ -101,11 +103,11 @@ typedef struct shading_lamp_input {
     packed_float3 radiance;
 } shading_lamp_input;
 
+static_assert(sizeof(shading_figure_input) == 12 && alignof(shading_figure_input) == 4);
 static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
 static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
 static_assert(sizeof(shading_noise_input) == 152 && alignof(shading_noise_input) == 4);
 static_assert(sizeof(shading_segment_input) == 16 && sizeof(shading_slab_input) == 12);
-static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
 static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) == 116);
 
 #ifdef __METAL_VERSION__
@@ -114,19 +116,20 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 
 // --- [FIELDS]
 
-[[kernel]] void primitive_probe(device Shape_sample<float>* output [[buffer(0)]],
+[[kernel]] void primitive_probe(device packed_float2* output [[buffer(0)]],
     const device metal_field_instruction_parameters* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = shape_composed(instructions[index], points[index].x, points[index].y, shape_empty(), shape_empty());
+    const Shape_sample<float> drawn = shape_composed(instructions[index], points[index].x, points[index].y, shape_empty(), shape_empty());
+    output[index] = packed_float2(drawn.distance, drawn.width);
 }
 
 [[kernel]] void csg_probe(
-    device Shape_sample<float>* output [[buffer(0)]], const device Shape_sample<float>* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const Shape_sample<float> a = fields[2U * index];
-    const Shape_sample<float> b = fields[2U * index + 1U];
+    device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const Shape_sample<float> a{fields[index].x, fields[index].y};
+    const Shape_sample<float> b{fields[index].z, fields[index].w};
     const float k = amount[index];
-    output[index] = [&]() -> Shape_sample<float> {
+    const Shape_sample<float> made = [&]() -> Shape_sample<float> {
         switch (shading_csg_case(probe_case)) {
         case shading_csg_case_inverted:
             return shape_inverted(a);
@@ -140,14 +143,16 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
             return shape_morph(a, b, k);
         }
     }();
+    output[index] = packed_float2(made.distance, made.width);
 }
 
-[[kernel]] void field_vm_probe(device Shape_sample<float>* output [[buffer(0)]],
+[[kernel]] void field_vm_probe(device packed_float3* output [[buffer(0)]],
     const device uchar* records [[buffer(1)]],
     constant metal_field_program_parameters& program [[buffer(2)]],
     const device packed_float2* points [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = shape_sample(Shape_program{records, program}, float2(points[index]));
+    const Shape_sample<float> drawn = shape_sample(Shape_program{records, program}, float2(points[index]));
+    output[index] = packed_float3(drawn.distance, drawn.width, shape_coverage(drawn, 0.0F, 1.0F));
 }
 
 [[kernel]] void outline_probe(
@@ -160,12 +165,22 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 }
 
 [[kernel]] void figure_probe(
-    device float* output [[buffer(0)]], constant packed_float2& figure [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    device float* output [[buffer(0)]], constant shading_figure_input& figure [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const float2 point(points[index]);
-    const float extent = figure.x;
-    const bool round = figure.y > 0.0F;
-    const Shape_contour contour = round ? Shape_contour::around(point, extent) : Shape_contour::of(rounded_box(float2(extent), 0.0F), point);
-    output[index] = shape_coverage(contour, point, round ? Shape_bounds::disc(extent) : Shape_bounds::box(float2(extent)));
+    const float2 extent(figure.extent);
+    const float band = figure.band * figure.extent;
+    output[index] = [&] {
+        switch (figure.kind) {
+        case shading_figure_box:
+            return shape_coverage(rounded_box(extent, 0.0F), point, Shape_bounds::box(extent));
+        case shading_figure_disc:
+            return shape_coverage(rounded_box(extent, figure.extent), point, Shape_bounds::disc(extent));
+        case shading_figure_cross:
+            return shape_coverage(cross_bars(extent, band, 0.0F), point, Shape_bounds::cross(extent, band));
+        case shading_figure_ring:
+            return shape_coverage(superellipse_ring(extent, 2.0F, band), point, Shape_bounds::ring(figure.extent, band));
+        }
+    }();
 }
 
 [[kernel]] void join_probe(device packed_float2* output [[buffer(0)]], const device packed_float4* discs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
@@ -180,16 +195,6 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = pulse_mean(pulse, rows[index].x, rows[index].y);
 }
 
-[[kernel]] void spot_probe(device packed_float2* output [[buffer(0)]], constant uint& side [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const uint count = side * side;
-    const uint cell = index % count;
-    const float2 pixel = float2(cell % side, cell / side) + 0.5F;
-    const auto code = static_cast<metal_spot_function_code>(index / count);
-    const float step = 1.0F / float(side);
-    const metal_packed_float3x2 screen = {{packed_float2(step, 0.0F), packed_float2(0.0F, step), packed_float2(0.0F)}};
-    output[index] = packed_float2(spot_threshold(code, pixel * step), spot_coverage(code, pixel, 0.55F, screen, 0.1F));
-}
-
 [[kernel]] void exponential_probe(device packed_float2* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     output[index] = packed_float2(-expm1(-depths[index]), exprel(-depths[index]));
 }
@@ -197,7 +202,7 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 // --- [PROJECTIONS]
 
 [[kernel]] void distortion_probe(device packed_float4* output [[buffer(0)]],
-    const device metal_lens_distortion_parameters* lenses [[buffer(1)]],
+    const device shading_camera_distortion* lenses [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
@@ -205,46 +210,42 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     const float2 mapped = [&]() -> float2 {
         switch (shading_distortion_case(probe_case)) {
         case shading_distortion_case_distorted:
-            return distorted(lens, point);
+            return float2(shading_camera_distorted(lens, packed_float2(point)));
         case shading_distortion_case_undistorted:
-            return undistorted(lens, point);
+            return float2(shading_camera_undistorted(lens, packed_float2(point)));
         case shading_distortion_case_round_trip:
-            return undistorted(lens, distorted(lens, point));
+            return float2(shading_camera_undistorted(lens, shading_camera_distorted(lens, packed_float2(point))));
         case shading_distortion_case_inverse_round_trip:
-            return distorted(lens, undistorted(lens, point));
+            return float2(shading_camera_distorted(lens, shading_camera_undistorted(lens, packed_float2(point))));
         }
     }();
     output[index] = packed_float4(mapped, float(present(mapped)), 0.0F);
 }
 
-[[kernel]] void projection_probe(device packed_float4* output [[buffer(0)]],
-    const device metal_projection_parameters* lenses [[buffer(1)]],
-    const device packed_float2* points [[buffer(2)]],
-    uint index [[thread_position_in_grid]]) {
+[[kernel]] void projection_probe(
+    device packed_float4* output [[buffer(0)]], const device shading_camera_lens* lenses [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
     const float2 pixel = float2(points[index]);
     output[index] = packed_float4([&]() -> float4 {
         switch (shading_projection_case(probe_case)) {
         case shading_projection_case_traced: {
-            const float3 direction = ray(lens, window_of(lens), pixel).direction;
+            const float3 direction = ::direction(lens, pixel);
             return float4(direction, float(present(direction)));
         }
         case shading_projection_case_placed: {
-            const auto onto = projected(lens, window_of(lens), projection_point(lens, pixel, 2.5F));
-            return float4(onto.point, onto.depth, float(present(onto.point)));
-        }
-        case shading_projection_case_lit: {
-            const float light = illumination(lens, pixel);
-            return float4(light, float(present(light)), 0.0F, 0.0F);
+            const float3 view = view_point(lens, pixel, 2.5F);
+            const float2 onto = image_point(lens, view);
+            return float4(onto, view_depth(lens, view), float(present(onto)));
         }
         }
     }());
 }
 
 [[kernel]] void projected_probe(
-    device packed_float4* output [[buffer(0)]], constant metal_projection_parameters& lens [[buffer(1)]], const device packed_float4* views [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const auto result = projected(lens, window_of(lens), float4(views[index]).xyz);
-    output[index] = packed_float4(result.point, result.depth, float(present(result.point)));
+    device packed_float4* output [[buffer(0)]], constant shading_camera_lens& lens [[buffer(1)]], const device packed_float4* views [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const float3 view = float4(views[index]).xyz;
+    const float2 onto = image_point(lens, view);
+    output[index] = packed_float4(onto, view_depth(lens, view), float(present(onto)));
 }
 
 [[kernel]] void rotate_probe(
@@ -397,34 +398,21 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = packed_float4(passed.transmission.x, passed.radiance.x, passed.distance().x, shading::exponential_depth(input.extinction, 0.0F, input.slope, {0.0F, input.length}));
 }
 
-[[kernel]] void local_light_probe(device float* output [[buffer(0)]],
-    constant metal_local_light& light [[buffer(1)]],
+[[kernel]] void lamp_scattering_probe(device float* output [[buffer(0)]],
+    constant metal_light& light [[buffer(1)]],
     constant shading_segment_input& input [[buffer(2)]],
     constant uint& draws [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
     const shading::Medium medium{float3(0.0F), float3(input.extinction), float3(0.0F)};
     const auto open = [](const float3, const float3, const float) { return shading::Optical_depths{float3(0.0F), float3(0.0F), 1.0F, 1.0F}; };
-    const auto source = shading::local_scattering(light, metal_phase_parameters{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, float3(0.0F), float3(0.0F, 0.0F, 1.0F), open);
+    const Ray sight{float3(0.0F), float3(0.0F, 0.0F, 1.0F)};
+    const auto source = shading::in_scattering(shading::Light{light}, metal_phase_parameters{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, sight, fibonacci_point(index, draws).square, open);
     const auto media = [&](const float, const float) { return medium; };
     const float2 draw(0.5F, (float(index) + 0.5F) / float(draws));
     output[index] = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, draw, media, source).radiance.x;
 }
 
 // --- [OPTICS]
-
-[[kernel]] void lens_probe(
-    device packed_float4* output [[buffer(0)]], const device shading_lens_input* inputs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const auto item = inputs[index];
-    const float2 point(item.point);
-    const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
-    const auto height = [&](const float2 at) {
-        const float distance = Rounded_rectangle{lens.half_size, float4(item.corner_radius), float(lens.continuous)}(at.x, at.y).distance;
-        const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
-        return lens.thickness * metal::sqrt(1.0F - radial * radial);
-    };
-    const float3 normal = convex_lens_surface(lens, lens.contour(point), 1.0F).normal;
-    output[index] = packed_float4(float4(normal.xy / normal.z, central_difference(height, point, reach) / (-2.0F * reach)));
-}
 
 [[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device metal_lens_glass* glasses [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const metal_lens_glass glass = glasses[index];

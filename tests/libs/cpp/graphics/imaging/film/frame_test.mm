@@ -77,9 +77,9 @@ TEST_CASE("A place on the film is found again at every resolution, far down the 
         frame.index = index;
         return frame;
     }) | std::ranges::to<std::vector>();
-    const auto places = widths | std::views::transform([](std::uint32_t width) static {
-        return packed_float2{.x = static_cast<float>((right + 0.5) * width), .y = static_cast<float>((down + 0.5) * width * aspect)};
-    }) | std::ranges::to<std::vector>();
+    const auto places = widths
+                        | std::views::transform([](std::uint32_t width) static { return packed_float2{static_cast<float>((right + 0.5) * width), static_cast<float>((down + 0.5) * width * aspect)}; })
+                        | std::ranges::to<std::vector>();
     const double across = strip.sideways ? -down * aspect * strip.wide : right * strip.wide;
     const double along = index * strip.pitch + (strip.sideways ? right : down * aspect) * strip.wide;
     std::ranges::for_each(probed(frames, places, period), [&](const std::array<float, 4>& found) {
@@ -107,6 +107,15 @@ TEST_CASE("Film shows one frame for the whole of its time, forward, backward and
         {{24.0F, 100'000.0, 100'000}, {24.0F, 100'000.9, 100'000}, {24.0F, -0.5, -1}, {-24.0F, 0.9, 0}, {-24.0F, 1.0, -1}, {-18.0F, 100'000.5, -100'000}, {-24.0F, -0.5, 1}}));
     CAPTURE(rate, frames);
     CHECK(film_frame_index({.rate = rate}, frames / std::abs(double{rate})) == index);
+}
+
+TEST_CASE("Film stuck in the gate creeps on ever slower and rests, and runs on from the frame that stood", "[film]") {
+    constexpr imaging_film_stop stop{.start = 2.0F, .length = 6.0F, .crawl = 1200.0F, .settling = 1.25F};
+    const auto [seconds, stood, crawled] = GENERATE(table<double, double, double>({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {3.25, 1.25, 948.18}, {8.0, 6.0, 1487.66}, {100.0, 6.0, 1487.66}}));
+    CAPTURE(seconds);
+    CHECK_THAT(imaging_film_stood(stop, seconds), WithinAbs(stood, 1e-9));
+    CHECK_THAT(double{imaging_film_crawled(stop, seconds)}, WithinAbs(crawled, 0.01));
+    CHECK(film_frame_index(film_gauge_super8, seconds - imaging_film_stood(stop, seconds)) == static_cast<std::int32_t>(18.0 * (seconds - stood)));
 }
 
 }

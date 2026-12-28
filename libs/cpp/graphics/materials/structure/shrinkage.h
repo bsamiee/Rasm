@@ -7,92 +7,139 @@
 #ifdef __METAL_VERSION__
 #include "constituents.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "roughness.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 1.0F) material_shrinkage {
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of the layer that dried, cooled or cured, which sets how far apart it cracks, 0 for a sound one") USUAL(0.002F, 0.1F);
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between cracks were the layer one centimeter deep, growing with the two-thirds power of its depth") USUAL(0.03F, 0.2F);
-    float loss PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Breadth the layer lost over its own once it had shrunk through") USUAL(0.005F, 0.12F);
-    float curl PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that loss the top of a plate took beyond its foot, which lifts its edges");
-    float cycles PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times it swelled and shrank again, square corners turning into six-sided plates") USUAL(0.0F, 30.0F);
-    float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Variation in the breadth of the plates") USUAL(0.3F, 0.9F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Distance a crack strays from its line over the breadth of a plate") USUAL(0.02F, 0.1F);
-    float settling PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the height and lean a loosened plate came to rest with") USUAL(0.0F, 0.005F);
-    float silting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth of a crack that filled again");
-    material_fracture_filling filling MEANING("What lies at the foot of a crack, and the rim its walls took");
-    uint32_t seed MEANING("Draw of the cracks");
+    material_fractures pattern MEANING("Plan of the cracks, drawn at any size: how plates part, stray and settle, what lies in a crack and how its lips broke. The law below brings it to scale, opens "
+                                       "it and gives its depth and curl");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of the layer that dried, cooled or cured, which sets how far apart it cracks, 0 for a sound one") USUAL(0.0003F, 0.1F);
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between its youngest cracks were the layer one centimeter deep") USUAL(0.03F, 0.3F);
+    float growth PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Exponent of that distance against the depth, 1 for a coat its ground grips and two thirds for a deep layer that dries from its face")
+        USUAL(0.6F, 1.0F);
+    float closest PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Distance between cracks that opened and shut many times, over the depth of the layer, and the least the first ones leave")
+        USUAL(3.0F, 10.0F);
+    float loss PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Breadth the layer lost over its own once it had shrunk through") USUAL(0.0005F, 0.12F);
+    float shrunk PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that loss reached so far, which can follow the age, the heat or any other field of the surface");
+    float drying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the loss that waits for water to leave its pores, 1 for mud, clay and lime, 0 for lava, glaze, resin and paint");
+    float curl PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the loss the top of a plate took beyond its foot, which lifts its edges");
+    float loosened PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Distance from its edge over which a plate came free of the ground and could lift, over the depth of the layer") USUAL(1.0F, 30.0F);
+    float cycles PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Times it swelled and shrank again, which turns square corners into six-sided plates and closes the distance between cracks")
+        USUAL(0.0F, 30.0F);
+    float ripening PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times after which half that turn is done") USUAL(3.0F, 10.0F);
+    float seams PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the edges it meets that it drew back from, as the wall of a print, the side of a brick or a frame") USUAL(0.0F, 0.7F);
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return depth * spacing * loss > 0.0F; }
+    auto active(const float layer) const -> bool { return layer * spacing * loss > 0.0F && pattern.network.active(); }
 
-    auto breadth() const -> float;
+    auto active() const -> bool { return active(depth); }
 
-    auto cracks() const -> material_fractures;
+    auto ripened() const -> float { return safe_div(cycles, cycles + ripening); }
+
+    auto reached(const thread Surface_state& held) const -> Dual<2> { return saturate(shrunk * (1.0F - drying * held.moisture.field())); }
+
+    auto breadth(const float layer) const -> float;
+
+    auto cracks(const float layer, const uint piece = 0U) const -> material_fractures;
+
+    auto cracks() const -> material_fractures { return cracks(depth); }
+
+    auto split(const thread material_fractures& set, const thread Fracture_ground& ground, const Dual<2>& reached, const float beyond = 0.0F) const -> Fractured;
 
     template <typename Older>
-    auto parted(const Surface_state& held, const Dual<2>& shrunk, const Older older) const -> Surface_state;
+    auto parted(const thread Surface_state& held, const Dual<2>& reached, const Older older) const -> Surface_state;
+
+    template <typename Older>
+    auto broken(const thread Surface_state& held, const Dual<2>& pressed, const Older older) const -> Surface_state;
 #endif
-    STAGE
+    BREAK
 } material_shrinkage;
 
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_shrinkage::breadth() const -> float {
+inline auto material_shrinkage::breadth(const float layer) const -> float {
     constexpr float stated = 0.01F;
-    constexpr float growth = 2.0F / 3.0F;
-    constexpr float closest = 3.0F;
-    return metal::max(spacing * metal::powr(depth / stated, growth), closest * depth);
+    return metal::mix(metal::max(spacing * metal::powr(layer / stated, growth), closest * layer), closest * layer, ripened());
 }
 
-[[gnu::always_inline]] inline auto material_shrinkage::cracks() const -> material_fractures {
-    constexpr float parting = 0.6F;
-    constexpr float ripening = 4.0F;
-    constexpr float tensile = 0.5F;
-    const float plate = breadth();
-    const float oldest = plate * metal::sqrt(2.0F * (1.0F + parting));
-    const float settled = settling * metal::sqrt(plate / oldest);
-    const float lifted = metal::min(2.0F * depth, 0.25F * plate);
-    return {
-        .network =
-            {.walls = {.amplitude = raggedness * plate, .reach = 0.6F * plate, .hurst = 0.7F, .ductility = 0.4F},
-                .across = oldest,
-                .along = oldest,
-                .down = depth,
-                .closing = tensile,
-                .turn = 0.9F,
-                .spread = irregularity,
-                .bend = 0.5F,
-                .share = 1.0F,
-                .aperture = loss * oldest,
-                .aperture_spread = 0.3F,
-                .scaling = 1.0F,
-                .finest = plate,
-                .division = parting,
-                .maturity = cycles / (cycles + ripening),
-                .rounding = 0.05F,
-                .arrest = 1.0F,
-                .seed = seed},
-        .motion = {.rise = settled, .tilt = settled / plate, .curl = loss * curl * lifted * lifted / depth, .curl_reach = lifted},
-        .filling = with<&material_fracture_filling::body, &material_fracture_filling::open>(filling, with<&material_constituent::relief>(filling.body, 0.0F), 1.0F - silting)
+[[gnu::always_inline]] inline auto material_shrinkage::cracks(const float layer, const uint piece) const -> material_fractures {
+    constexpr float bending = 0.75F;
+    constexpr float middle = 0.25F;
+    const float plate = breadth(layer);
+    const float drawn = pattern.network.finest > 0.0F ? pattern.network.finest : metal::min(pattern.network.spacing, pattern.network.length);
+    const material_fracture_network scaled = pattern.network.spaced(plate / drawn);
+    const float lifted = metal::min(loosened * layer, middle * plate);
+    const auto network = with<&material_fracture_network::depth, &material_fracture_network::aperture, &material_fracture_network::maturity, &material_fracture_network::seed>(
+        scaled, layer, loss * metal::min(scaled.spacing, scaled.length), metal::mix(scaled.maturity, 1.0F, ripened()), piece != 0U ? branch(scaled.seed, piece) : scaled.seed);
+    const auto motion = with<&material_fracture_motion::curl, &material_fracture_motion::curl_reach>(pattern.motion, bending * loss * curl * lifted * lifted / layer, lifted);
+    return with<&material_fractures::network, &material_fractures::motion>(pattern, network, motion);
+}
+
+[[gnu::always_inline]] inline auto material_shrinkage::split(const thread material_fractures& set, const thread Fracture_ground& ground, const Dual<2>& reached, const float beyond) const
+    -> Fractured {
+    enum Stream : uint { seam = 16U };
+
+    constexpr float fraying = 0.5F;
+    const Fractured found = fractures(set, ground, reached, beyond);
+    const float plate = metal::min(set.network.spacing, set.network.length);
+    const auto drawn_back = [&] {
+        const uint own = branch(set.network.seed, seam);
+        const auto weakness = [&] { return rough<2U>(ground.stock, float3(plate), brownian, own); };
+        const Dual<2> open = seams < 1.0F ? Fractured::contact_share(saturate(0.5F + (weakness() + normal_quantile(seams)) * (1.0F / fraying))) : Dual<2>(1.0F);
+        const Dual<2> opening = open * reached * (0.5F * set.network.aperture);
+        const Dual<2> edge = abs(ground.edge) - opening;
+        const float altered = open.value * metal::exp(-safe_div(metal::max(edge.value, 0.0F), set.filling.alteration_reach, INFINITY));
+        const Fractured wall = with<&Fractured::edge, &Fractured::opening, &Fractured::presence, &Fractured::altered, &Fractured::name, &Fractured::side, &Fractured::deep>(
+            found, edge, opening, open, altered, own, 1.0F, set.network.depth);
+        return wall.joined(found, set.network.rounding * plate);
     };
+    return seams > 0.0F && metal::abs(ground.edge.value) < plate ? drawn_back() : found;
+}
+
+[[gnu::always_inline]] static inline auto bordered(const thread material_fractures& set, const thread Fractured& found, const Surface_state plates) -> Surface_state {
+    return !set.filling.healed() && found.presence.value > 0.5F ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
 }
 
 template <typename Older>
-[[gnu::always_inline]] inline auto material_shrinkage::parted(const Surface_state& held, const Dual<2>& shrunk, const Older older) const -> Surface_state {
-    const auto split = [&] {
+[[gnu::always_inline]] inline auto material_shrinkage::parted(const thread Surface_state& held, const Dual<2>& reached, const Older older) const -> Surface_state {
+    const auto plated = [&] {
         const material_fractures set = cracks();
-        const Fractured found = fractures(set, held, shrunk);
-        return fractured(set, found, held, [&](const Surface_state plate) { return older(plate, found); }, shrunk);
+        const Fractured found = split(set, held, reached);
+        return bordered(set, found, fractured(set, found, held, [&](const Surface_state plate) { return older(plate, found); }, reached));
     };
-    return shrunk.value > 0.0F && active() ? split() : older(held, Fractured{.edge = INFINITY, .stock = held.stock});
+    return reached.value > 0.0F && active() ? plated() : older(held, Fractured{.edge = INFINITY, .stock = held.stock});
 }
 
-[[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held) const -> Surface_state {
-    return parted(held, saturate(1.0F - held.moisture.field()), [](const Surface_state plate, const Fractured&) { return plate; });
+template <typename Older>
+[[gnu::always_inline]] inline auto material_shrinkage::broken(const thread Surface_state& held, const Dual<2>& pressed, const Older older) const -> Surface_state {
+    const Surface_piece plate = held.pieces.finest();
+    const Dual<2> brittle = saturate(pressed * (1.0F - drying * held.moisture.field()));
+    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(held, brittle, older);
+}
+
+[[gnu::always_inline]] inline auto material_shrinkage::lost(const Surface_state held) const -> Surface_loss {
+    const Dual<2> share = reached(held);
+    const auto opened = [&] {
+        const material_fractures set = cracks();
+        const Fractured crack = split(set, Fracture_ground::on(held), share);
+        return Surface_loss{filled(set, crack, share).taken, crack.stock};
+    };
+    return share.value > 0.0F && active() ? opened() : Surface_loss{Dual<2>(), held.site};
+}
+
+[[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {
+    const Dual<2> share = reached(found);
+    const auto plated = [&] {
+        const material_fractures set = cracks();
+        const Fractured crack = split(set, with<&Fracture_ground::worn>(Fracture_ground::on(found), held.surroundings.worn.value), share);
+        return bordered(set, crack, set.finished(held, found, crack, share));
+    };
+    return share.value > 0.0F && active() ? plated() : held;
 }
 
 #endif

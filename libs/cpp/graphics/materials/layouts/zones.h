@@ -138,7 +138,7 @@ inline auto material_zone::placed(const Surface_location at) const -> Curve_plac
         };
     };
     const Nearest start{{.outward = -INFINITY, .length = 0.0F, .turned = 0.0F, .side = 0U}, INFINITY, sides > 0U ? corner(0U) : float3(0.0F), 0.0F, 0.0F};
-    const Nearest found = fold(Steps<material_rows_limit>(sides), start, traced);
+    const Nearest found = fold(Steps<field_rows_limit>(sides), start, traced);
     const auto rounded = [&] {
         const float sign = metal::dot(found.away, found.facing) > 0.0F ? -1.0F : 1.0F;
         const float bend = safe_div(sign, found.reach);

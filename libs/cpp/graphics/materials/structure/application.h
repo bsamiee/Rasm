@@ -6,6 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "constituents.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
@@ -13,9 +14,9 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "relief.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -107,7 +108,6 @@ struct Application_sample {
     Dual<2> rise MEANING("Meters the tool raised or cut, over the mean of the layer") = 0.0F;
     Dual<2> load MEANING("Matter laid over the mean") = 1.0F;
     Dual<2> cover MEANING("Share of the face the passes touched") = 1.0F;
-    float3 spread = 0.0F;
     Strand_guide path MEANING("Way along the pass on top as the tool ran, and across it, from the middle of its patch") = {};
     uint key MEANING("Draw of that pass") = 0U;
     uint day MEANING("Draw of the day it was laid on, 0 for a face worked without a stop") = 0U;
@@ -164,10 +164,18 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
 [[gnu::always_inline]] inline auto material_application::marked(const Strand_guide along, const float leveling, const uint key) const -> Application_sample {
     const auto dabbed = [&] {
         const Surface_location run = along.location();
-        const float scale = metal::max(safe_div(leveling, run.footprint()), 1.0F);
+        const float level = safe_div(leveling, run.footprint(), 1.0F);
         const float3 pitch(stipple[0], stipple[1], metal::min(stipple[0], stipple[1]));
-        const Dual<2> lumps = ruggedness(Surface_location{run.point, run.dx * scale, run.dy * scale}, pitch, persistence, branch(seed, key));
-        return shape_stipple((scale > 1.0F ? lumps.without_unresolved_variance() : lumps).pulled_back(metal::float2x2(1.0F / scale)), peaking) * relief;
+        const auto lumps_over = [&](const float wide) {
+            return ruggedness(Surface_location{run.point, run.dx * wide, run.dy * wide}, pitch, persistence, branch(seed, key)).pulled_back(metal::float2x2(1.0F / wide));
+        };
+        const auto flowed = [&]() -> Dual<2> {
+            const Dual<2> laid_down = lumps_over(1.0F);
+            const Dual<2> lost = lumps_over(level);
+            return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(laid_down, metal::max(laid_down.variance - lost.variance, 0.0F), laid_down.slope_covariance - lost.slope_covariance);
+        };
+        const Dual<2> lumps = leveling <= 0.0F ? lumps_over(1.0F) : level > 1.0F ? lumps_over(level).without_unresolved_variance() : flowed();
+        return shape_stipple(lumps, peaking) * relief;
     };
     const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_visits / 2U>(along); };
     const Dual<2> grooves = marks.active() ? drawn() : Dual<2>();
@@ -289,12 +297,12 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             const Dual<2> since = from - lane * step;
             const Dual<2> until = (lane < lanes - 1.0F ? step : width) - since;
             const auto lapped = [&] {
-                const Dual<2> entered = coverage(0.5F * soft - since, soft);
-                const Dual<2> remaining = coverage(since - (width - step) - 0.5F * soft, soft);
+                const Dual<2> entered = shape_coverage(0.5F * soft - since, soft);
+                const Dual<2> remaining = shape_coverage(since - (width - step) - 0.5F * soft, soft);
                 return carried(own) * entered + (remaining.value > 0.0F ? carried(drawn(lane - 1.0F)) * remaining : Dual<2>());
             };
             const float strip = returned[0] * width;
-            const Dual<2> back = returned[0] * returned[1] > 0.0F ? coverage(since - strip, soft) : Dual<2>();
+            const Dual<2> back = returned[0] * returned[1] > 0.0F ? shape_coverage(since - strip, soft) : Dual<2>();
             const Dual<2> leveled = back * returned[1];
             const auto ridged = [&] {
                 const Dual<2> beside = abs(circling && lane == 0.0F ? until : min(since, until));
@@ -323,7 +331,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             const Surface_location local = patch.path.location();
             const auto streaked = [&](const float spacing, const uint field) { return ruggedness(local, float3(circling ? spacing : size.x, spacing, spacing), roughest, branch(patch.key, field)); };
             const auto frayed = [&] { return patch.edge + ruggedness(local, 4.0F * fade, roughest, branch(patch.key, 1U)) * (fade / farthest_deviation); };
-            const Dual<2> inside = coverage(fade > 0.0F && metal::abs(patch.edge.value) < border ? -frayed() : -patch.edge, fade);
+            const Dual<2> inside = shape_coverage(fade > 0.0F && metal::abs(patch.edge.value) < border ? -frayed() : -patch.edge, fade);
             const Application_lane run = run_at(patch);
             const Dual<2> reaching = compliance > 0.0F ? run.load + (ground.height - ground.plane) * (1.0F / compliance) : run.load;
             const bool thirsty = dry * streak > 0.0F && reaching.value < dry;
@@ -389,7 +397,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         return finished(hand, hand.load + passes.firm / whole);
     };
     const auto unpassed = [&] {
-        const Application_sample hand = with<&Application_sample::second>(marked(straight_guide(at, direction).steered(stray), leveling, 0U), Dual<2>(second));
+        const Application_sample hand = with<&Application_sample::second>(marked(straight_guide(at, direction, period).steered(stray), leveling, 0U), Dual<2>(second));
         return finished(hand, hand.load);
     };
     return pass[0] > 0.0F ? worked() : unpassed();

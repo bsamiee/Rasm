@@ -22,7 +22,7 @@ struct EffectBudgetTests {
         let regions = (0..<5_000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let counts = [
             Int(Warp.Waves(count: .max, rate: 1).record(at: 0).count),
-            Int(Self.field(\shader_spotlight.regions, of: InterfaceEffect.Spotlight(regions: regions))),
+            Int(Self.field(\effect_spotlight.regions, of: Spotlight(outline: .joined(regions, flow: 0)))),
             Int(Self.field(\effect_layer_body.regions, of: LayerBody(outline: .joined(regions, flow: 10), surface: nil))),
             Int(Self.field(\shader_color_field.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) })))
         ]
@@ -42,7 +42,7 @@ struct EffectBudgetTests {
         expectKept(BlurEffect.Gaussian(), shader_field_blur.self)
         expectKept(BlurEffect.Backdrop(), shader_backdrop_blur.self)
         expectKept(OpticsEffect.VelocityMotionBlur(), shader_directional_blur.self)
-        expectKept(LightingEffect.LayerStyles(stroke: .init(width: 4)), shader_layer_styles.self)
+        expectKept(LayerBody.clearGlass, metal_surface_properties.self)
         expectKept(FinishingEffect.Deband(), Deband.self)
         expectKept(MediaEffect.BlockGlitch(), Glitch.self)
     }

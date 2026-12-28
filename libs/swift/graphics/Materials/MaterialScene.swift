@@ -6,18 +6,20 @@ public import Meshes
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum MaterialSurface: Sendable {
     case uniform(material_texel)
     case baked(MaterialMaps)
-    case program(MaterialProgram, extent: SIMD2<Float> = .zero, corner: SIMD2<Float> = .zero, texels: Int = 0, environment: MaterialProgram.Environment? = nil)
+    case program(
+        MaterialProgram, extent: SIMD2<Float> = .zero, corner: SIMD2<Float> = .zero, texels: Int = 0, environment: MaterialProgram.Environment? = nil, instance: MaterialBake.Instance? = nil)
 
     fileprivate var library: MaterialLibrary? {
         switch self {
         case .uniform, .baked: nil
-        case .program(let program, _, _, _, _): program.library
+        case .program(let program, _, _, _, _, _): program.library
         }
     }
 
@@ -31,10 +33,11 @@ public enum MaterialSurface: Sendable {
             unsafe surface.rows = try maps.rows.map(library.opaque)
             unsafe surface.row_mask = maps.rowMask
             unsafe surface.extent = maps.extent
-        case .program(let program, let extent, let corner, let texels, let environment):
+        case .program(let program, let extent, let corner, let texels, let environment, let instance):
             try library.require(program.library)
             unsafe surface.program = program.handle
             unsafe surface.environment = try arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
+            unsafe surface.instance = try arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
             unsafe surface.extent = extent
             unsafe surface.corner = corner
             unsafe surface.texels = UInt32(clamping: texels)
@@ -77,15 +80,14 @@ public enum MaterialSurface: Sendable {
 
     let library: MaterialLibrary
     let handle: material_lighting
+    private let edits = Mutex<UInt64>(0)
 
     private init(_ rig: UnsafePointer<material_light_rig>?, in library: MaterialLibrary) throws(RenderingError) {
         self.library = library
         unsafe handle = try library.runtime.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, rig, lighting, error) }
     }
 
-    public convenience init(_ lamps: [Lamp], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
-        let arena = Arena()
-        defer { withExtendedLifetime((library, arena, lamps, surroundings)) {} }
+    @unsafe private static func rig(_ lamps: [Lamp], in surroundings: Surroundings, library: MaterialLibrary, arena: Arena) throws(RenderingError) -> UnsafePointer<material_light_rig>? {
         let emitters = lamps.compactMap(\.emitter)
         let places = lamps.reductions((emitter: 0, mask: 0)) { place, lamp in (place.emitter + (lamp.emitter == nil ? 0 : 1), place.mask + lamp.masks.count) }
         let masks = try unsafe lamps.flatMap(\.masks).map { mask throws(RenderingError) in
@@ -107,7 +109,13 @@ public enum MaterialSurface: Sendable {
         let rig = try unsafe material_light_rig(
             lights: arena.buffer(records), light_count: records.count, masks: arena.buffer(masks), mask_count: masks.count, emitters: arena.buffer(emitters), emitter_count: emitters.count, panorama: surroundings.panorama.map(library.opaque),
             backdrop: surroundings.backdrop, turn: surroundings.turn, gain: packed_float3(surroundings.gain), size: surroundings.size, side: surroundings.side, filtered_side: surroundings.filteredSide)
-        try unsafe self.init(arena.stored(rig), in: library)
+        return unsafe arena.stored(rig)
+    }
+
+    public convenience init(_ lamps: [Lamp], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
+        let arena = Arena()
+        defer { withExtendedLifetime((arena, lamps, surroundings)) {} }
+        try unsafe self.init(Self.rig(lamps, in: surroundings, library: library, arena: arena), in: library)
     }
 
     public convenience init(_ lamps: [metal_light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
@@ -124,15 +132,27 @@ public enum MaterialSurface: Sendable {
 
     deinit { withExtendedLifetime(library) { unsafe library.runtime.lighting_destroy(handle) } }
 
+    public func edit(_ lamps: [Lamp], in surroundings: Surroundings = Surroundings()) throws(RenderingError) {
+        let arena = Arena()
+        defer { withExtendedLifetime((self, arena, lamps, surroundings)) {} }
+        let rig = try unsafe Self.rig(lamps, in: surroundings, library: library, arena: arena)
+        try edits.withLock { count throws(RenderingError) in
+            try unsafe library.runtime.settled { error in unsafe library.runtime.lighting_edit(handle, rig, error) }
+            count += 1
+        }
+    }
+
+    public var revision: UInt64 { edits.withLock(\.self) }
+
     public var lamps: [metal_light] {
-        withExtendedLifetime(self) {
+        edits.withLock { _ in
             let rig = unsafe library.runtime.lighting_rig_read(handle)
             return unsafe Array(UnsafeBufferPointer(start: rig.lights, count: rig.light_count))
         }
     }
 
     public var environment: Environment {
-        withExtendedLifetime(self) {
+        edits.withLock { _ in
             var radiance: UnsafeMutableRawPointer?
             var filtered: UnsafeMutableRawPointer?
             let record = unsafe library.runtime.lighting_environment_read(handle, &radiance, &filtered)
@@ -164,8 +184,24 @@ public enum MaterialSurface: Sendable {
         public var slots: [UInt32]?
         public var parts: [UInt32]?
         public var frame: mesh_frame?
+        @Init(.ignore) private var lent: (@Sendable () -> mesh_body)? = nil
+
+        @unsafe public init(lending body: @escaping @Sendable () -> mesh_body, frame: mesh_frame? = nil) {
+            self.init([], triangles: [], frame: frame)
+            unsafe lent = body
+        }
 
         @unsafe fileprivate func record(in arena: Arena) -> mesh_body {
+            switch unsafe lent {
+            case let lent?:
+                var body = unsafe lent()
+                unsafe body.frame = arena.stored(frame) ?? body.frame
+                return unsafe body
+            case nil: return unsafe stated(in: arena)
+            }
+        }
+
+        @unsafe private func stated(in arena: Arena) -> mesh_body {
             unsafe mesh_body(
                 positions: arena.buffer(positions), vertex_count: positions.count, triangles: arena.buffer(triangles), triangle_count: triangles.count / 3,
                 normals: normals.flatMap(arena.buffer), coordinates: coordinates.flatMap(arena.buffer), slots: slots.flatMap(arena.buffer), parts: parts.flatMap(arena.buffer),
@@ -269,7 +305,7 @@ public enum MaterialSurface: Sendable {
     let library: MaterialLibrary
     private let handle: material_scene
 
-    public init(_ shapes: [Shape], in owner: MaterialLibrary? = nil) throws(RenderingError) {
+    @concurrent public init(_ shapes: [Shape], in owner: MaterialLibrary? = nil) async throws(RenderingError) {
         let library =
             switch owner ?? shapes.lazy.compactMap(\.library).first {
             case let library?: library
@@ -279,16 +315,20 @@ public enum MaterialSurface: Sendable {
         defer { withExtendedLifetime((library, arena, shapes)) {} }
         let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, arena: arena) }
         self.library = library
-        unsafe handle = try library.runtime.made { scene, error in unsafe library.runtime.scene_create(library.handle, arena.buffer(records), records.count, scene, error) }
+        handle = try await AtomicCell.stopping { signal throws(RenderingError) in
+            try unsafe library.runtime.made { scene, error in unsafe library.runtime.scene_create(library.handle, arena.buffer(records), records.count, signal, scene, error) }
+        }
     }
 
     deinit { withExtendedLifetime(library) { unsafe library.runtime.scene_destroy(handle) } }
 
-    public func edit(_ shapes: [Shape]) throws(RenderingError) {
+    @concurrent public func edit(_ shapes: [Shape]) async throws(RenderingError) {
         let arena = Arena()
         defer { withExtendedLifetime((self, arena, shapes)) {} }
         let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, arena: arena) }
-        try unsafe library.runtime.settled { error in unsafe library.runtime.scene_edit(handle, arena.buffer(records), records.count, error) }
+        try await AtomicCell.stopping { signal throws(RenderingError) in
+            try unsafe library.runtime.settled { error in unsafe library.runtime.scene_edit(handle, arena.buffer(records), records.count, signal, error) }
+        }
     }
 
     public var bounds: BoundingBox {
@@ -306,17 +346,20 @@ public enum MaterialSurface: Sendable {
     }
 
     @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
-        try RenderingError.checkCancellation()
         try studio?.library.require(library)
         defer { withExtendedLifetime((self, studio, picture)) {} }
         let record = try unsafe picture.record(in: library)
-        try withUnsafePointer(to: record) { record throws(RenderingError) in
-            try unsafe library.runtime.settled { error in unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, error) }
+        try await AtomicCell.stopping { signal throws(RenderingError) in
+            try withUnsafePointer(to: record) { record throws(RenderingError) in
+                try unsafe library.runtime.settled { error in unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, signal, error) }
+            }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension material_view: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension MaterialLibrary {
     public func supports(_ method: material_method) -> Bool { withExtendedLifetime(self) { unsafe runtime.method_supports(handle, method) } }

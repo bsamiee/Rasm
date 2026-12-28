@@ -7,10 +7,10 @@ internal import ShadingLayout
 
 extension chart_column {
     init(_ buffer: any MTLBuffer, offset: Int = 0, stride: Int = MemoryLayout<Float>.stride, scalar: chart_scalar = .float32) {
-        self.init(values: buffer.gpuAddress + UInt64(offset), present: 0, origin: .init(), number: 0, stride: UInt32(stride), first: 0, capacity: 0, scalar: scalar, reserved: 0)
+        self.init(values: buffer.gpuAddress + UInt64(offset), present: 0, origin: .init(), number: 0, stride: UInt32(stride), first: 0, capacity: 0, scalar: scalar, count: 0)
     }
 
-    init(_ number: Float) { self.init(values: 0, present: 0, origin: .init(), number: number, stride: 0, first: 0, capacity: 0, scalar: .constant, reserved: 0) }
+    init(_ number: Float) { self.init(values: 0, present: 0, origin: .init(), number: number, stride: 0, first: 0, capacity: 0, scalar: .constant, count: 0) }
 }
 
 @unsafe struct ScaledPicture {
@@ -20,6 +20,7 @@ extension chart_column {
     var covered: (any MTLTexture)?
     var labels: (any MTLTexture)?
     var tones: (any MTLTexture)?
+    var tints: (any MTLTexture)?
 
     init(_ values: any MTLTexture, on scale: value_scale, into target: any MTLTexture) {
         unsafe (self.values, self.target) = (values, target)
@@ -36,7 +37,7 @@ extension chart_column {
 
     func pass(_ colors: [field_knot], blend: field_blend = .linear) -> Pass {
         var drawn = unsafe record
-        unsafe drawn.colors = field_response(knots: field_knot_rows(first: nil, count: UInt32(colors.count), reserved: 0), blend: blend, measure: .value)
-        return unsafe EffectLibrary.pass("chart_scaled_colors", textures: [target, values, covered, labels, tones, nil], buffers: [.value(drawn), .array(colors, accesses: [])])
+        unsafe drawn.colors = field_response(knots: field_knot_rows(first: nil, count: UInt32(colors.count), offset: 0), blend: blend, measure: .value)
+        return unsafe EffectLibrary.pass("chart_scaled_colors", textures: [target, values, covered, labels, tones, tints], buffers: [.value(drawn), .array(colors, accesses: [])])
     }
 }

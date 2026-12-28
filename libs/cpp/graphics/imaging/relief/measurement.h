@@ -26,7 +26,8 @@ typedef enum imaging_relief_role : uint32_t {
     imaging_relief_role_heights MEANING("Heights in meters, NaN where the picture has none. A caller without them holds normals or levels") = 0U,
     imaging_relief_role_normals MEANING("Unit normals of those heights, y up, and 1 in alpha where there is a height. A caller without heights holds these, and the plan finds the heights from them") =
         1U,
-    imaging_relief_role_levels MEANING("Those heights in red at every mip level, each texel the mean of the heights under it, holes left out") = 2U,
+    imaging_relief_role_levels MEANING("Those heights in red at every mip level, each texel the mean of the heights under it. Holes count for nothing and are filled from the level above, so what is "
+                                       "measured beside one sees no edge") = 2U,
     imaging_relief_role_normal_levels MEANING("Those normals at every mip level, each the mean slope of the texels under it, and in alpha the share of them that has a height") = 3U,
     imaging_relief_role_spread_levels MEANING("Variance of the slope each texel of those levels hides, y up: across in red, between the axes in green and down in blue. The roughness of a far view, "
                                               "or of a texture coarser than its relief, "
@@ -71,7 +72,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_region_role : u
     imaging_region_role_values MEANING("Picture the rule reads"),
     imaging_region_role_elements MEANING("Number of the element each texel lies in, which no region leaves"),
     imaging_region_role_labels MEANING("Link from each texel to its piece, which the last pass follows, as 32-bit counts. A caller who makes this image allows texture atomics on it"),
-    imaging_region_role_counts MEANING("Entries the picture needs, the unused first one among them, then the entry each row starts at"),
+    imaging_region_role_counts MEANING("Regions found in the rows above each row, and all of them after the last row, whether or not they fit"),
     imaging_region_role_pieces MEANING("Region_piece for each part of a region the edges of the tile cut apart"),
     imaging_region_role_regions MEANING("Region at the entry its texels name. Entry 0 and those of pieces that joined another hold nothing"),
     imaging_region_role_numbers MEANING("Entry of the region each texel lies in, the turns of the tile across and down, as signed numbers, that lead from the texel to its middle, and its key plus "

@@ -1,7 +1,7 @@
 {
     "material_lathe_checks": {
-        "birch": { "source": "Cracks through about half the sheet, as peeled birch and beech show. Beech of 2.1 mm: 46 % deep and 1.7 mm apart. Width and lean estimated", "spacing": 0.0017, "depth": 0.46, "width": 5e-5, "lean": 0.6, "run": 0.06, "outward": 0.5 },
-        "pine": { "source": "Thick softwood sheets crack deeper and farther apart. Estimated from beech", "spacing": 0.003, "depth": 0.6, "width": 0.00012, "lean": 0.6, "run": 0.06, "outward": 0.5 }
+        "birch": { "source": "Fitted to beech: no cracks at 0.7 mm, 46 % of the sheet every 1.7 mm at 2.1 mm, about 70 % at 3 mm. Width and lean estimated", "spacing": 0.0017, "depth": 0.8, "thinnest": 0.0007, "width": 5e-5, "lean": 0.6, "run": 0.06, "outward": 0.5 },
+        "pine": { "source": "Fitted to radiata pine: 40 % of the sheet at 1.5 mm, 65 % at 6 mm. Spacing, width and lean estimated", "spacing": 0.003, "depth": 0.73, "thinnest": 0.00068, "width": 0.00012, "lean": 0.6, "run": 0.06, "outward": 0.5 }
     },
     "material_flaking": {
         "strands": {
@@ -33,7 +33,19 @@
             "contrast": 0.07,
             "fuzz": 4e-5
         },
-        "hard": { "source": "Wet-pressed board of 900 and more, EN 316. Color estimated", "body": { "color": [0.15, 0.074, 0.034], "roughness": 0.42, "ior": 1.5 }, "face_density": 1.05, "core_density": 0.95, "skin": 0.0005, "bundle": 0.0022, "flatness": 6.0, "persistence": 0.75, "contrast": 0.14, "fuzz": 1.5e-5 }
+        "hard_dry": { "base": "hard", "source": "Pressed from dry fibers, most of it blond. Color estimated", "body": { "color": [0.34, 0.205, 0.11] } },
+        "hard": {
+            "source": "Wet-pressed board of 900 and more, EN 316, dark brown. Color estimated",
+            "body": { "color": [0.15, 0.074, 0.034], "roughness": 0.42, "ior": 1.5 },
+            "face_density": 1.05,
+            "core_density": 0.95,
+            "skin": 0.0005,
+            "bundle": 0.0022,
+            "flatness": 6.0,
+            "persistence": 0.75,
+            "contrast": 0.14,
+            "fuzz": 1.5e-5
+        }
     },
     "material_panel": {
         "birch": {
@@ -167,8 +179,8 @@
         },
         "oriented_swollen": {
             "base": "oriented",
-            "source": "Left in the rain: 15 % thicker at the edge after a day in water, the limit of EN 300 for OSB/3. Edges stand 0.5 to 3.8 mm above the board 100 mm in",
-            "damp": { "reach": 0.03, "swelling": 0.15, "parting": 1.5, "blister": 0.0006 },
+            "source": "Left in water for two days: 22 % thicker at the edge and 12.5 % at 25 mm in, the uncoated board of US patent 7547470",
+            "damp": { "reach": 0.044, "swelling": 0.22, "parting": 1.5, "blister": 0.0006 },
             "substances": { "strands": { "flakes": { "raising": 6.0 } } }
         },
         "chipboard": {
@@ -226,6 +238,7 @@
             "substances": [{ "name": "fibers", "fibers": "hard" }],
             "layup": { "plies": [{ "name": "board", "body": "core", "thickness": 0.0032, "substance": "fibers" }], "waves": { "amplitude": 8e-5, "wavelength": 0.02, "finest": 0.006, "hurst": 1.0, "ductility": 1.0 }, "seed": 26 }
         },
+        "hardboard_dry": { "base": "hardboard", "source": "Blond hardboard of 3.2 mm from a dry process", "substances": { "fibers": { "fibers": "hard_dry" } } },
         "oak_flakes": { "base": "oriented", "source": "Large knotty flakes of a decorative board", "substances": { "strands": { "wood": "knotty_oak", "flakes": { "distance": 0.12, "chips": { "displaced": 0.2 } } } } },
         "veneer_offcuts": { "base": "chipboard", "source": "Offcuts of sapele burl pressed as a decorative board", "substances": { "particles": { "wood": "sapele_burl", "flakes": { "distance": 0.16 } } } }
     },
@@ -256,9 +269,9 @@
                                     { "opening": 0.024, "passing": 1.0 },
                                     { "opening": 0.014, "passing": 0.6 },
                                     { "opening": 0.008, "passing": 0.25 },
-                                    { "opening": 0.004, "passing": 0.08 }
-                                ],
-                                "finest": 0.002
+                                    { "opening": 0.004, "passing": 0.08 },
+                                    { "opening": 0.002, "passing": 0.0 }
+                                ]
                             },
                             "shape": "crushed",
                             "volume": 0.86,
@@ -282,9 +295,9 @@
                                 "sieves": [
                                     { "opening": 0.004, "passing": 1.0 },
                                     { "opening": 0.002, "passing": 0.5 },
-                                    { "opening": 0.001, "passing": 0.12 }
-                                ],
-                                "finest": 0.0006
+                                    { "opening": 0.001, "passing": 0.12 },
+                                    { "opening": 0.0006, "passing": 0.0 }
+                                ]
                             },
                             "seed": 34
                         }
@@ -305,9 +318,9 @@
                                     { "opening": 0.022, "passing": 1.0 },
                                     { "opening": 0.012, "passing": 0.55 },
                                     { "opening": 0.006, "passing": 0.2 },
-                                    { "opening": 0.003, "passing": 0.04 }
-                                ],
-                                "finest": 0.002
+                                    { "opening": 0.003, "passing": 0.04 },
+                                    { "opening": 0.002, "passing": 0.0 }
+                                ]
                             },
                             "volume": 0.8,
                             "seed": 35

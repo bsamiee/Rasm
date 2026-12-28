@@ -13,12 +13,13 @@
     const metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     const metal::texture2d<float, metal::access::read> before [[texture(4)]],
     const metal::texture2d<float, metal::access::read> depths [[texture(5)]],
+    const metal::texture2d<uint, metal::access::read> identities [[texture(6)]],
     const constant viewport_exposure& settings [[buffer(0)]],
     const metal::raytracing::instance_acceleration_structure scene [[buffer(1)]],
     constant viewport_sun* const suns [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, {}, depths, settings.camera.depth}.at(pixel, view);
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, settings.camera.depth}.at(pixel, view);
     const float3 origin = shading::lifted(surface.position, surface.normal, settings.lift);
     const auto visible = [&](const float3 direction) {
         constexpr auto triangles = metal::raytracing::geometry_type::triangle;

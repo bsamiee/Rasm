@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
+#include "formats.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "kernel.hpp"
 #include "raster.hpp"
@@ -26,11 +27,6 @@ namespace graphics::emulation {
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Pixel_format {
-    Image_scalar scalar;
-    std::uint32_t lanes;
-};
 
 struct Held {
     const Image* _Nullable image{};
@@ -51,56 +47,6 @@ struct Storage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RESOURCES]
-
-auto pixels_of(scheduling_format format) -> Pixel_format {
-    switch (format) {
-    case scheduling_format_r8_unorm:
-        return {.scalar = Image_scalar::unorm8, .lanes = 1U};
-    case scheduling_format_r16_unorm:
-        return {.scalar = Image_scalar::unorm16, .lanes = 1U};
-    case scheduling_format_r16_uint:
-        return {.scalar = Image_scalar::uint16, .lanes = 1U};
-    case scheduling_format_r16_float:
-        return {.scalar = Image_scalar::float16, .lanes = 1U};
-    case scheduling_format_r32_uint:
-        return {.scalar = Image_scalar::uint32, .lanes = 1U};
-    case scheduling_format_r32_float:
-    case scheduling_format_depth32_float:
-        return {.scalar = Image_scalar::float32, .lanes = 1U};
-    case scheduling_format_rg16_float:
-        return {.scalar = Image_scalar::float16, .lanes = 2U};
-    case scheduling_format_rgba8_unorm:
-        return {.scalar = Image_scalar::unorm8, .lanes = 4U};
-    case scheduling_format_rg11b10_float:
-    case scheduling_format_rgba16_float:
-        return {.scalar = Image_scalar::float16, .lanes = 4U};
-    case scheduling_format_rg32_uint:
-        return {.scalar = Image_scalar::uint32, .lanes = 2U};
-    case scheduling_format_rg32_float:
-        return {.scalar = Image_scalar::float32, .lanes = 2U};
-    case scheduling_format_rgba16_unorm:
-        return {.scalar = Image_scalar::unorm16, .lanes = 4U};
-    case scheduling_format_rgba32_uint:
-        return {.scalar = Image_scalar::uint32, .lanes = 4U};
-    case scheduling_format_any:
-    case scheduling_format_rgba32_float:
-        return {.scalar = Image_scalar::float32, .lanes = 4U};
-    }
-    return {.scalar = Image_scalar::float32, .lanes = 4U};
-}
-
-auto shape_of(const scheduling_resource& resource) -> Raster_shape {
-    const auto [scalar, lanes] = pixels_of(resource.format);
-    return {
-        .scalar = scalar,
-        .lanes = lanes,
-        .width = resource.extent[0],
-        .height = std::max(resource.extent[1], 1U),
-        .depth = std::max(resource.extent[2], 1U),
-        .levels = std::max(resource.levels, 1U),
-        .volume = resource.kind == scheduling_resource_kind_volume
-    };
-}
 
 auto stored(Storage& storage, const scheduling_resource& resource) -> Held {
     const auto buffer = [&] { return Held{.buffer = storage.buffers.emplace_back(resource.bytes).data()}; };
@@ -137,7 +83,7 @@ struct Pass_storage {
             return whole ? resource.image : viewed(*resource.image);
         };
         const auto copied = [&](std::size_t size) -> std::vector<std::byte>& { return records.emplace_back(size); };
-        const auto address = [](void* _Nullable first, std::uint64_t offset) static->std::byte* _Nullable {
+        const auto address = [](void* _Nullable first [[clang::lifetimebound]], std::uint64_t offset) static->std::byte* _Nullable {
 #pragma clang unsafe_buffer_usage begin
             return first != nullptr ? static_cast<std::byte*>(first) + offset : nullptr;
 #pragma clang unsafe_buffer_usage end
@@ -148,8 +94,8 @@ struct Pass_storage {
             bindings.buffers[argument.slot] = held_record.data();
         };
         const auto name = [&] {
-            const Image* const image = part();
-            std::memcpy(address(bindings.buffers[argument.slot], argument.offset), &image, sizeof(image));
+            const std::array image{part()};
+            std::ranges::copy(std::as_bytes(std::span{image}), address(bindings.buffers[argument.slot], argument.offset));
         };
         const auto act = [&]() -> std::function<void()> {
             switch (argument.kind) {
@@ -188,7 +134,10 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         std::ranges::for_each(arguments | std::views::filter(std::not_fn(named)), [&](const scheduling_argument& argument) { storage.bind(argument, held); });
         std::ranges::for_each(arguments | std::views::filter(named), [&](const scheduling_argument& argument) { storage.bind(argument, held); });
         std::ranges::for_each(listed(pass.constants, pass.constant_count), [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
-        std::ranges::copy(pass.group | std::views::transform([](std::uint32_t threads) static { return std::max(threads, 1U); }), bindings.group.begin());
+        const bool decided = pass.group[0] == 0U;
+        const std::array<std::uint32_t, 3U> lanes{pass.unit == scheduling_unit_simdgroups ? bindings.lanes : 1U, 1U, 1U};
+        const std::array<std::uint32_t, 3U> stated{pass.group[0], std::max(pass.group[1], 1U), std::max(pass.group[2], 1U)};
+        bindings.group = kernel->group[0] != 0U ? kernel->group : decided ? lanes : stated;
         std::ranges::copy(pass.origin, bindings.origin.begin());
         const auto counted = [&] {
             std::array<std::uint32_t, 3U> grid{};
@@ -208,13 +157,28 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
 
 }
 
+// --- [SHAPES]
+
+auto shape_of(const scheduling_resource& resource) -> Raster_shape {
+    const auto [scalar, lanes] = layout_of(resource.format).value_or(Texel_layout{});
+    return {
+        .scalar = scalar,
+        .lanes = lanes,
+        .width = resource.extent[0],
+        .height = std::max(resource.extent[1], 1U),
+        .depth = std::max(resource.extent[2], 1U),
+        .levels = std::max(resource.levels, 1U),
+        .volume = resource.kind == scheduling_resource_kind_volume
+    };
+}
+
 // --- [PLANS]
 
 auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::uint32_t workers) -> std::expected<void, std::string> {
     Storage storage{};
     const auto place = [&](const scheduling_resource& resource) -> std::expected<void, std::string> {
         const auto found = std::ranges::find(supplied, resource.role, &Supplied::role);
-        const bool given = resource.role != 0U && found != supplied.end();
+        const bool given = (resource.role != 0U || resource.source == scheduling_source_caller) && found != supplied.end();
         const auto own = [&] { storage.held.push_back(given ? Held{.image = found->image, .buffer = found->buffer} : stored(storage, resource)); };
         const auto prepared = [&](const scheduling_plan& made) {
             std::vector<Supplied> known{std::from_range, supplied};

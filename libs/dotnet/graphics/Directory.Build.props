@@ -12,7 +12,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Image Records">
-        <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
         <ImageRecord Include="$(NativeSources)imaging/**/displays.h;$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/**/frame.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" Exclude="$(NativeSources)imaging/print/plates.h;$(NativeSources)imaging/print/proof.h" MethodClassName="MediaTypes" />
         <ImageRecord Include="$(NativeSources)imaging/print/plates.h" MethodClassName="PlateTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" />
@@ -20,6 +20,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">
-        <MaterialInterface Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/comparison.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/materials.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h" />
+        <MaterialInterface Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/comparison.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/materials.h;$(NativeSources)materials/sampler.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h;$(NativeSources)materials/spacings.h" />
     </ItemGroup>
 </Project>

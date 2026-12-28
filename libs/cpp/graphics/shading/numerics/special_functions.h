@@ -105,6 +105,19 @@ static inline auto normal_survival(const T standard) -> T {
     return metal::select(tail, 1.0F - tail, standard < 0.0F);
 }
 
+struct Normal_excess {
+    float share MEANING("Share of a normal value that lies above 0");
+    float mean MEANING("Mean of what lies above, 0 counted for the rest");
+    float bend MEANING("Change of the share with the mean of the value");
+
+    static auto of(const float level, const float deviation) -> Normal_excess {
+        const float standard = level / deviation;
+        const float share = normal_survival(-standard);
+        const float density = normal_density(standard);
+        return {share, metal::max(level * share + deviation * density, 0.0F), density / deviation};
+    }
+};
+
 constexpr constant metal::array<float2, 9> erfinv_coefficients{
     {{2.81022636e-08F, -0.000200214257F},
         {3.43273939e-07F, 0.000100950558F},
@@ -275,20 +288,6 @@ static inline auto polynomial(const constant Monomial (&terms)[Terms], const flo
 template <uint Above, uint Below>
 static inline auto rational(const constant Rational<Above, Below>& fit, const float3 at) -> float {
     return metal::saturate(polynomial(fit.above, at) / (polynomial(fit.below, at) + FLT_MIN));
-}
-
-namespace shading {
-
-template <typename T, typename... Transmission>
-static inline auto survival_integral(const T depth, const Transmission... transmission) -> T {
-    return exprel(-depth, transmission...);
-}
-
-template <typename T, typename... Transmission>
-static inline auto removed_share(const T depth, const Transmission... transmission) -> T {
-    return -expm1(-depth, transmission...);
-}
-
 }
 
 #endif

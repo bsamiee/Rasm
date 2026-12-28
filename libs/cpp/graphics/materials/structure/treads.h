@@ -4,6 +4,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
@@ -71,7 +72,7 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
         return {notch > 0.0F ? min(edge, slot) : edge, mean};
     };
     const auto barred = [&]() -> Tread_gap {
-        const Dual<2> trailing = (along + abs(across) * metal::tan(lean)) / pitch + coverage(across) * stagger;
+        const Dual<2> trailing = (along + abs(across) * metal::tan(lean)) / pitch + shape_coverage(across) * stagger;
         const Dual<2> from = abs(trailing - metal::floor(trailing.value) - 0.5F) - 0.5F * (1.0F - land);
         return {from * (pitch * metal::cos(lean)), 1.0F - land};
     };
@@ -80,7 +81,7 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
     const Dual<2> beside = min(lengthwise.beside, crosswise.beside);
     const float finest = metal::min(spacing > 0.0F ? spacing : FLT_MAX, pitch > 0.0F ? pitch : FLT_MAX);
     const Dual<2> mean = 1.0F - (1.0F - lengthwise.share) * (1.0F - crosswise.share);
-    return {beside, mix(mean, coverage(beside, draft), frequency_clamp(pixel / finest))};
+    return {beside, mix(mean, shape_coverage(beside, draft), frequency_clamp(pixel / finest))};
 }
 
 inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2> {

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +37,9 @@ struct Picture_size {
     std::uint32_t height;
 };
 
+template <typename Planner, typename Record>
+concept Plans = std::is_invocable_r_v<std::size_t, Planner, const Record*, const scheduling_request*, void*, std::size_t, scheduling_refusal*>;
+
 struct Operation_stage {
     Picture_size size;
     id<MTLDevice> _Nullable device = MTLCreateSystemDefaultDevice();
@@ -60,7 +64,7 @@ struct Operation_stage {
     auto plane(Picture_size extent) const -> id<MTLTexture> _Nonnull {
         MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:extent.width height:extent.height mipmapped:NO];
         descriptor.storageMode = MTLStorageModeShared;
-        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
         const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
         REQUIRE(made != nil);
         return made;
@@ -92,17 +96,14 @@ struct Operation_stage {
     // --- [RUNS]
 
     template <typename Record>
-    auto run(size_t (*_Nonnull planner)(const Record*, const scheduling_request*, void*, size_t, scheduling_refusal*),
-        const Record& record,
-        const Supplied& result,
-        std::initializer_list<Supplied> supplied = {}) const -> void {
+    auto run(Plans<Record> auto planner, const Record& record, const Supplied& result, std::initializer_list<Supplied> supplied = {}) const -> void {
         const auto highest = std::ranges::fold_left(supplied, result.role, [](std::uint32_t most, const Supplied& given) static { return std::max(most, given.role); });
         std::vector<graphics_resource> resources(highest + 1U);
         std::ranges::for_each(supplied, [&](const Supplied& given) { resources[given.role].object = given.object; });
         resources[result.role].object = result.object;
         const auto held = std::ranges::fold_left(supplied, std::uint64_t{}, [](std::uint64_t bits, const Supplied& given) static { return bits | (1ULL << given.role); });
         const graphics_operation operation{
-            .planner = reinterpret_cast<scheduling_planner>(planner),
+            .planner = std::bit_cast<scheduling_planner>(planner),
             .record = &record,
             .shaders = shaders.get(),
             .request = {.width = size.width, .height = size.height, .held = held, .wanted = 1ULL << result.role},
@@ -114,11 +115,7 @@ struct Operation_stage {
     }
 
     template <typename Record>
-    auto picture(size_t (*_Nonnull planner)(const Record*, const scheduling_request*, void*, size_t, scheduling_refusal*),
-        const Record& record,
-        std::uint32_t role,
-        std::initializer_list<Supplied> supplied,
-        Picture_size extent) const -> std::vector<std::array<float, 4>> {
+    auto picture(Plans<Record> auto planner, const Record& record, std::uint32_t role, std::initializer_list<Supplied> supplied, Picture_size extent) const -> std::vector<std::array<float, 4>> {
         const auto drawn = plane(extent);
         run(planner, record, {.role = role, .object = drawn}, supplied);
         std::vector<std::array<float, 4>> texels(std::size_t{extent.width} * extent.height);
@@ -127,20 +124,13 @@ struct Operation_stage {
     }
 
     template <typename Record>
-    auto picture(size_t (*_Nonnull planner)(const Record*, const scheduling_request*, void*, size_t, scheduling_refusal*),
-        const Record& record,
-        std::uint32_t role,
-        std::initializer_list<Supplied> supplied = {}) const -> std::vector<std::array<float, 4>> {
+    auto picture(Plans<Record> auto planner, const Record& record, std::uint32_t role, std::initializer_list<Supplied> supplied = {}) const -> std::vector<std::array<float, 4>> {
         return picture(planner, record, role, supplied, size);
     }
 
     template <typename Item, typename Record>
         requires std::is_trivially_copyable_v<Item>
-    auto items(size_t (*_Nonnull planner)(const Record*, const scheduling_request*, void*, size_t, scheduling_refusal*),
-        const Record& record,
-        std::uint32_t role,
-        std::size_t count,
-        std::initializer_list<Supplied> supplied = {}) const -> std::vector<Item> {
+    auto items(Plans<Record> auto planner, const Record& record, std::uint32_t role, std::size_t count, std::initializer_list<Supplied> supplied = {}) const -> std::vector<Item> {
         const auto filled = buffer(std::vector<Item>(count));
         run(planner, record, {.role = role, .object = filled}, supplied);
         std::vector<Item> read(count);

@@ -1,7 +1,7 @@
 #pragma once
 
-#import <Metal/MTLLibrary.h>
-#import <Metal/MTLResource.h>
+#include <Metal/MTLLibrary.h>
+#include <Metal/MTLResource.h>
 #include <objc/objc.h>
 
 #include <algorithm>
@@ -17,7 +17,6 @@
 #include "outcome.hpp"
 #include "plan.h"
 #include "queue.hpp"
-#include "schedule.hpp"
 #include "transients.hpp"
 
 #pragma clang assume_nonnull begin

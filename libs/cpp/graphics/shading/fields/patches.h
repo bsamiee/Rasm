@@ -1,15 +1,13 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "placement.h"
 #ifdef __METAL_VERSION__
 #include "gaussian_field.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "noise.h"
-#include "sample.h"
-#include "site.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -54,10 +54,6 @@ typedef struct St_map_parameters {
     metal_table_texture previous MEANING("Coordinates already traced up to this section of the map");
 } St_map_parameters;
 
-typedef struct Fitted_edges {
-    metal_projection_parameters lens;
-} Fitted_edges;
-
 typedef struct Relief_slopes {
     float reach MEANING("Texels from the middle to the neighbors whose heights are compared");
 } Relief_slopes;
@@ -107,11 +103,9 @@ typedef struct Planar_map_parameters {
 
 typedef struct Reprojection_map_parameters {
     Map_parameters map;
-    metal_projection_parameters output;
-    metal_projection_parameters input;
+    shading_camera_lens output;
+    shading_camera_lens input;
     metal_packed_quaternion turn;
-    metal_table_texture output_window;
-    metal_table_texture input_window;
 } Reprojection_map_parameters;
 
 typedef struct Displacement_map_parameters {
@@ -155,7 +149,6 @@ typedef struct Grid_map_parameters {
 static_assert(sizeof(Warped_parameters) == 40U && alignof(Warped_parameters) == 8U);
 static_assert(sizeof(Warp_sample_parameters) == 16U && alignof(Warp_sample_parameters) == 4U);
 static_assert(sizeof(St_map_parameters) == 32U && alignof(St_map_parameters) == 8U);
-static_assert(sizeof(Fitted_edges) == 88U && alignof(Fitted_edges) == 4U);
 static_assert(sizeof(Relief_slopes) == 4U && alignof(Relief_slopes) == 4U);
 static_assert(sizeof(Map_parameters) == 20U && alignof(Map_parameters) == 4U);
 static_assert(sizeof(St_map_map_parameters) == 32U && alignof(St_map_map_parameters) == 8U);
@@ -163,7 +156,7 @@ static_assert(sizeof(Placed_map_parameters) == 64U && alignof(Placed_map_paramet
 static_assert(sizeof(Offsets_map_parameters) == 96U && alignof(Offsets_map_parameters) == 8U);
 static_assert(sizeof(Gradient_map_parameters) == 80U && alignof(Gradient_map_parameters) == 8U);
 static_assert(sizeof(Planar_map_parameters) == 84U && alignof(Planar_map_parameters) == 4U);
-static_assert(sizeof(Reprojection_map_parameters) == 232U && alignof(Reprojection_map_parameters) == 8U);
+static_assert(sizeof(Reprojection_map_parameters) == 180U && alignof(Reprojection_map_parameters) == 4U);
 static_assert(sizeof(Displacement_map_parameters) == 32U && alignof(Displacement_map_parameters) == 4U);
 static_assert(sizeof(Polar_map_parameters) == 36U && alignof(Polar_map_parameters) == 4U);
 static_assert(sizeof(Shaken_map_parameters) == 140U && alignof(Shaken_map_parameters) == 4U);
@@ -173,7 +166,6 @@ static_assert(sizeof(Grid_map_parameters) == 32U && alignof(Grid_map_parameters)
 static_assert(__builtin_offsetof(Warped_parameters, share) == 0U && __builtin_offsetof(Warped_parameters, samples) == 32U);
 static_assert(__builtin_offsetof(St_map_map_parameters, coordinates) == 24U && __builtin_offsetof(Offsets_map_parameters, plane) == 24U);
 static_assert(__builtin_offsetof(Gradient_map_parameters, slopes) == 24U && __builtin_offsetof(Gradient_map_parameters, plane) == 56U);
-static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);
 
 #ifdef __METAL_VERSION__
 
@@ -287,7 +279,7 @@ static inline auto map_point(const St_map_map_parameters record, const float2 at
 
 [[gnu::always_inline]] static inline auto map_point(const Reprojection_map_parameters record, const float2 at, const Warp_domain frame) -> float3 {
     const float2 pixel = at * (extent_of(record.output) / frame.output);
-    const float2 seen = reprojected(record.output, lens_window(record.output, record.output_window), record.input, lens_window(record.input, record.input_window), record.turn, pixel);
+    const float2 seen = image_point(record.input, rotated(record.turn, direction(record.output, pixel)));
     return float3(seen * (frame.source / extent_of(record.input)), 1.0F);
 }
 

@@ -1,8 +1,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/preparation.h"
-#include "graphics/shading/fields/sample.h"
-#include "graphics/shading/fields/site.h"
 #include "graphics/shading/kernel.h"
 #include "types.h"
 

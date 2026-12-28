@@ -110,20 +110,14 @@ auto section_of(const Subject& subject) -> viewport_section {
             {.camera =
                     {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
                         .lens =
-                            {.kind = subject.perspective ? metal_projection_code_rectilinear : metal_projection_code_orthographic,
-                                .upright = 1,
+                            {.kind = subject.perspective ? shading_camera_projection_rectilinear : shading_camera_projection_orthographic,
                                 .width = side,
                                 .height = side,
-                                .across = metal_wrap_mode_code_clamp,
-                                .down = metal_wrap_mode_code_clamp,
                                 .center = {},
                                 .size = {window, window},
-                                .has_distortion = 0,
                                 .distortion = {},
                                 .sweep = 0,
-                                .focal_ratio = 0,
-                                .panini = {},
-                                .alpha = 0}},
+                                .panini = {}}},
                 .depth = {.scale = 10, .offset = 0, .empty = subject.perspective ? 0.0F : 1.0F, .reciprocal = subject.perspective ? 1U : 0U},
                 .jitter = {}},
         .planes = {},
@@ -154,6 +148,7 @@ auto drawn(const Image& image, const Subject& subject, float mirror) -> std::vec
             .slots = 0,
             .materials = 0,
             .parts = 0,
+            .colors = 0,
             .x = {.x = mirror, .y = 0, .z = 0},
             .y = {.x = 0, .y = 1, .z = 0},
             .z = {.x = 0, .y = 0, .z = 1},
@@ -163,7 +158,7 @@ auto drawn(const Image& image, const Subject& subject, float mirror) -> std::vec
             .cut_material = cut_materials + object,
             .precedence = subject.bodies[at].precedence,
             .fill = subject.bodies[at].fill,
-            .reserved = 0
+            .count = 0
         };
     }) | std::ranges::to<std::vector>();
     const auto target = [&](MTLPixelFormat format) { return checked(image.gpu.texture(image.extent, format, MTLTextureUsageRenderTarget)); };

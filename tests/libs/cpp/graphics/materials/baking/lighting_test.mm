@@ -68,7 +68,7 @@ struct Bench {
     }
 
     auto scene(std::span<const material_shape> shapes) const -> std::unique_ptr<material_scene, std::constant_wrapper<material_scene_destroy>> {
-        return made<material_scene, material_scene_destroy>([&](auto value, auto error) { return material_scene_create(&library.handle(), shapes.data(), shapes.size(), value, error); });
+        return made<material_scene, material_scene_destroy>([&](auto value, auto error) { return material_scene_create(&library.handle(), shapes.data(), shapes.size(), nullptr, value, error); });
     }
 
     auto texture(NSUInteger width) const -> id<MTLTexture> {
@@ -79,7 +79,8 @@ struct Bench {
         const auto gathered = texture(side);
         const auto standing = scene(std::span{&shape, 1U});
         const material_picture picture{.radiance = (__bridge void*)gathered};
-        const auto given = test::material::answer([&](const material_error** error) { return material_scene_render(standing.get(), &room, &shot, 1U, &picture, scheduling_pace_shared, error); });
+        const auto given =
+            test::material::answer([&](const material_error** error) { return material_scene_render(standing.get(), &room, &shot, 1U, &picture, scheduling_pace_shared, nullptr, error); });
         INFO(given.message);
         REQUIRE(given.status == material_status_done);
         return checked(gpu.read_texture<std::array<float, 4>>(gathered));
@@ -107,8 +108,7 @@ auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_
     const auto row = [](simd_float3 axis, float weight) static { return packed_float4{axis.x, axis.y, axis.z, weight}; };
     auto shot = material_shot_quick;
     shot.view.camera = {
-        .view_to_world = {.rows = {row(right, 0), row(simd_cross(back, right), 0), row(back, 0), row(eye, 1)}},
-        .lens = {.kind = metal_projection_code_orthographic, .upright = 1, .size = {2 * reach, 2 * reach}}
+        .view_to_world = {.rows = {row(right, 0), row(simd_cross(back, right), 0), row(back, 0), row(eye, 1)}}, .lens = {.kind = shading_camera_projection_orthographic, .size = {2 * reach, 2 * reach}}
     };
     shot.samples = samples;
     shot.bounces = 24;
@@ -210,7 +210,7 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
 }
 
 TEST_CASE("Every method shows a formed material from every side, and refuses a picture its shots cannot share", "[gpu][materials][lighting]") {
-    constexpr std::array views{material_view_face, material_view_grazing, material_view_close, material_view_corner};
+    const std::array views{material_view_face, material_view_grazing, material_view_close, material_view_corner};
     const Bench bench;
     const auto& stage = bench.library.stages().front();
     REQUIRE(stage.preset_count > 0);
@@ -219,14 +219,15 @@ TEST_CASE("Every method shows a formed material from every side, and refuses a p
     const material_shape shape{.surfaces = &surface, .surface_count = 1, .cells = 128};
     const auto scene = bench.scene(std::span{&shape, 1U});
     const auto render = [&](material_method method, id<MTLTexture> radiance) {
-        const auto shots = views | std::views::transform([&](material_view view) {
+        const auto shots = views | std::views::transform([&](const material_view& view) {
             auto shot = material_scene_shot_read(scene.get(), view, 1);
             shot.method = method;
             shot.samples = 8;
             return shot;
         }) | std::ranges::to<std::vector>();
         const material_picture picture{.radiance = (__bridge void*)radiance};
-        return test::material::answer([&](const material_error** error) { return material_scene_render(scene.get(), nullptr, shots.data(), shots.size(), &picture, scheduling_pace_shared, error); });
+        return test::material::answer(
+            [&](const material_error** error) { return material_scene_render(scene.get(), nullptr, shots.data(), shots.size(), &picture, scheduling_pace_shared, nullptr, error); });
     };
     std::ranges::for_each(std::array{material_method_shaded, material_method_traced, material_method_denoised}, [&](material_method method) {
         CAPTURE(method);

@@ -13,6 +13,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/diffuse.h"
@@ -80,8 +81,8 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
     const thread Surface_state& other = between ? panel : gap;
     const bool drawn = figure.field != 0U;
     const Dual<2> border = drawn ? figure(held.site) : Dual<2>(FLT_MAX);
-    const Dual<2> within = drawn ? coverage(border) : Dual<2>();
-    const Dual<2> bent = drawn && outline > 0.0F ? band_coverage(border, 0.5F * outline) : Dual<2>();
+    const Dual<2> within = drawn ? shape_coverage(border) : Dual<2>();
+    const Dual<2> bent = drawn && outline > 0.0F ? outline_coverage(border, outline) : Dual<2>();
 
     const auto fitting = [&](const bool inside) {
         const Unit_identity own = panel.unit.own;
@@ -101,7 +102,8 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
         const float cut = exposure.cut + worn.value;
         const Dual<2> room = min(-ground.edge, (inside ? -border : border) - 0.5F * outline);
         const Aggregate_sample voids = air.volume > 0.0F ? air.pores(section) : Aggregate_sample{};
-        const Particle_bed bed = paste.formed(ground.with<&Surface_state::stock>(section), {.diameter = batch.chips.packing.grading.diameter(), .pressed = float(cut <= 0.0F)});
+        const Particle_bed bed =
+            paste.formed(ground.with<&Surface_state::stock>(section), {.diameter = batch.chips.packing.grading.diameter(), .lost = exposure.recess, .pressed = float(exposure.cut <= 0.0F)});
         const Surface_state set = bed.state.with<&Surface_state::stock, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth>(
             cast, 0U, mix(bed.state.pores, 1.0F, voids.occupied_share()), max(bed.state.pore_depth, voids.hollow));
         const Surface_state filled = batch.chips(with<&Particle_bed::state, &Particle_bed::grains>(bed, set, bed.grains + voids.relief),
@@ -112,22 +114,20 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
         const material_terrazzo_mix batch = mixes.first[fitting(false)];
         const material_constituent bar = strip.stated() ? strip : pigmented(batch.matrix.body, batch.pigments);
         const float floor_hardness = batch.chips.hardness(batch.matrix.body.resistance(bed.hardness).value);
-        return bed
-            .with<&Surface_state::surface,
-                &Surface_state::constituent,
-                &Surface_state::constituent_edge,
-                &Surface_state::constituent_breadth,
-                &Surface_state::hardness,
-                &Surface_state::body_hardness,
-                &Surface_state::edge,
-                &Surface_state::element>(bar.surface(), divider, edge, width, bar.resistance(bed.hardness), floor_hardness, edge, 0U)
-            .raised(bar.relief);
+        return bed.with<&Surface_state::surface,
+            &Surface_state::constituent,
+            &Surface_state::constituent_edge,
+            &Surface_state::constituent_breadth,
+            &Surface_state::hardness,
+            &Surface_state::body_hardness,
+            &Surface_state::edge,
+            &Surface_state::element>(bar.surface(), divider, edge, width, bar.resistance(bed.hardness), floor_hardness, edge, 0U);
     };
     const auto slab = [&] {
         const material_aggregate rocks = mixes.first[fitting(false)].chips;
-        const uint index = rocks.mineral(other.element);
-        const material_particle_kind rock = rocks.parts[index].kind;
         const auto cloven = [&] {
+            const uint index = rocks.mineral(other.element);
+            const material_particle_kind rock = rocks.parts.first[index].kind;
             const Particle_mineral stone = rocks.surface({.edge = other.edge, .share = 1.0F, .stock = other.stock, .element = other.element}, rock);
             const float2 half_extent = float3(other.unit.half_extent).xy;
             return other
@@ -135,7 +135,7 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
                     stone.surface, 2U + index, other.edge, 2.0F * metal::min(half_extent.x, half_extent.y), stone.hardness.value > 0.0F ? stone.hardness : other.hardness)
                 .raised(stone.relief);
         };
-        return rock.body.stated() ? cloven() : other;
+        return rocks.parts.count > 0U ? cloven() : other;
     };
     const auto figured = [&] {
         const bool crossed = within.value > 0.0F && within.value < 1.0F;

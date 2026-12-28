@@ -266,7 +266,7 @@ typedef struct effect_cloud_shade {
 } effect_cloud_shade;
 
 typedef struct effect_cloud_frame {
-    metal_depth_view view MEANING("Camera over the ground under the eye, in meters. Its lens states the whole picture");
+    shading_camera_view view MEANING("Camera over the ground under the eye, in meters. Its lens states the whole picture");
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along one of this one");
     packed_float2 travel MEANING("Travel of each deck")[effect_cloud_most_decks];
@@ -279,7 +279,7 @@ static_assert(
 static_assert(sizeof(effect_cloud_edge) == 40U && sizeof(effect_cloud_matter) == 60U && sizeof(effect_cloud_life) == 24U && sizeof(effect_cloud_places) == 80U);
 static_assert(sizeof(effect_cloud_paint) == 88U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, air) == 72U);
 static_assert(sizeof(effect_cloud_deck) == 664U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 424U && __builtin_offsetof(effect_cloud_deck, paint) == 576U);
-static_assert(sizeof(effect_cloud_march) == 56U && sizeof(effect_cloud_shade) == 28U && sizeof(effect_cloud_frame) == sizeof(metal_depth_view) + 88U);
+static_assert(sizeof(effect_cloud_march) == 56U && sizeof(effect_cloud_shade) == 28U && sizeof(effect_cloud_frame) == sizeof(shading_camera_view) + 88U);
 
 #ifndef __METAL_VERSION__
 static_assert(sizeof(effect_cloud_drawing) == 88U && alignof(effect_cloud_drawing) == 8U && __builtin_offsetof(effect_cloud_drawing, cells) == 72U && sizeof(effect_cloud_following) == 40U);
@@ -1103,11 +1103,7 @@ struct Cloud_decks {
     auto operator()(const float3 point, const float width) const -> shading::Medium<> {
         const float3 level = flat(point, ground);
         return fold(Steps<effect_cloud_most_decks>(march.decks), shading::Medium<>{float3(0.0F), float3(0.0F), float3(0.0F)}, [&](const uint index, const shading::Medium<> held) {
-            const auto added = [&] {
-                const shading::Medium<> next = matter(index, sampled(index, level, width), level.y);
-                return shading::Medium<>{held.absorption + next.absorption, held.scattering + next.scattering, float3(0.0F)};
-            };
-            return apart(index, level.y) < 0.0F ? added() : held;
+            return apart(index, level.y) < 0.0F ? held + matter(index, sampled(index, level, width), level.y) : held;
         });
     }
 
@@ -1160,9 +1156,8 @@ struct Cloud_decks {
                 const float outside = metal::min(metal::max(law.clear * here.clearance, edge), rained);
                 const float inside = metal::min(metal::fma(law.inside, metal::max(-here.clearance, 0.0F), edge), safe_div(metal::fma(law.buried, depth, law.depth), extinction, INFINITY));
                 const bool denser = extinction > held.extinction;
-                const shading::Medium<> sum{held.medium.absorption + medium.absorption, held.medium.scattering + medium.scattering, held.medium.emission + medium.emission};
                 const float stride = metal::min(held.stride, metal::max(here.water > 0.0F ? inside : outside, law.seen * width));
-                return Strode{sum, stride, denser ? extinction : held.extinction, denser ? cloud_ice(decks[index].matter, level.y) : held.ice, denser ? index : held.deck};
+                return Strode{held.medium + medium, stride, denser ? extinction : held.extinction, denser ? cloud_ice(decks[index].matter, level.y) : held.ice, denser ? index : held.deck};
             };
             return gap < 0.0F && shows(index, place) ? entered() : with<&Strode::stride>(held, metal::min(held.stride, gap < 0.0F ? march.reach : metal::max(crossing(index), law.seen * width)));
         });

@@ -13,6 +13,7 @@
 #include "graphics/materials/textiles/cloth.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
@@ -95,7 +96,7 @@ inline auto material_scuffing::operator()(const Surface_state held) const -> Sur
         const Dual<2> loaded = standing + bending * held.wear + crests * (1.0F - held.pores.without_unresolved_variance());
         const Dual<2> gone = patches(loaded, share, fraying);
         const auto frayed = [&] {
-            const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(at, 0.0F));
+            const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(at, 0.0F, held.period));
             const float3 color(corium);
             const auto fiber = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz>(dielectric_surface(color, 1.0F), 1.0F, float4(metal::sqrt(color), fuzz));
             const float lit = metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value);
@@ -124,7 +125,7 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
         const Dual<2> outside = length(hole.along, hole.across) - radius;
         const float seen = frequency_clamp(0.5F * held.site.footprint() / radius);
         const float crowd = rows.parts(1.0F) * M_PI_F * radius / (rows.pitch.x * rows.pitch.y);
-        const Dual<2> open = mix(Dual<2>(metal::min(crowd * radius, 1.0F)), coverage(outside), seen);
+        const Dual<2> open = mix(Dual<2>(metal::min(crowd * radius, 1.0F)), shape_coverage(outside), seen);
         const Dual<2> bent = lip > 0.0F ? exp(max(outside, 0.0F) * (-1.0F / lip)) * (-lip * seen) + held.site.hidden(crowd * lip, seen) : Dual<2>();
         const auto cloth = with<&metal_surface_properties::opacity>(dielectric_surface(float3(lining), lining_roughness), backing);
         const Dual<2> height = held.height + mix(bent, Dual<2>(-thickness), open);

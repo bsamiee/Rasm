@@ -57,7 +57,7 @@ function(stamp_units units folder)
 endfunction()
 
 function(target_metallib target)
-    cmake_parse_arguments(PARSE_ARGN library "" "LISTING" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN;INTERFACE")
+    cmake_parse_arguments(PARSE_ARGN library "" "LISTING" "SOURCES;INCLUDE_TARGETS;OPTIONS;LINK_OPTIONS;LINK_LIBRARIES;EMBEDDED_IN;INTERFACE")
     set(nx "${CMAKE_SOURCE_DIR}/products/developer/nx")
     set(driver "${nx}/metal/compile.node.ts")
     set(driver_sources "${driver}" "${nx}/metal/compiler.ts" "${nx}/cpp/content-store.ts" "${CMAKE_SOURCE_DIR}/libs/typescript/system/process/clone-file.node.ts")
@@ -123,16 +123,19 @@ function(target_metallib target)
     # --- [LINKING]
 
     set(output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib")
+    list(TRANSFORM library_LINK_LIBRARIES REPLACE "^(.+)$" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/\\1.metallib" OUTPUT_VARIABLE linked)
     string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} "$<${debug_info}:-frecord-sources>" -- ${air_files}
-        DEPENDS ${air_files} "${metal_config}" ${driver_sources} ${codegen}
+        COMMAND
+            "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} "$<${debug_info}:-frecord-sources>" ${library_LINK_OPTIONS} -- ${air_files} ${linked}
+        DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM
     )
     if(library_EMBEDDED_IN)
         set_property(SOURCE ${library_EMBEDDED_IN} APPEND PROPERTY OBJECT_DEPENDS "${output}")
+        set_property(SOURCE ${library_EMBEDDED_IN} APPEND PROPERTY COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
         set_property(SOURCE ${library_SOURCES} PROPERTY EMBEDDED_SHADER ON)
     else()
         add_custom_target(${target}_metallib ALL DEPENDS "${output}")

@@ -44,7 +44,9 @@ typedef struct material_abrasive {
 
     auto passed(const struct Abraded& before, const struct Abrasion_contact& contact, const Dual<2> load, const Surface_location at, const uint32_t place) const -> struct Abraded;
 
-    auto scored(const float depth, const Surface_location at) const -> Dual<2>;
+    auto breadth(const float depth) const -> float;
+
+    auto scored(const float depth, const Surface_location at) const -> struct Strand_contact;
 #endif
 } material_abrasive;
 
@@ -103,7 +105,7 @@ struct Abraded {
     uint scratcher MEANING("Place in the list of the tool that cut them") = 0U;
     float2 splinter MEANING("Width in meters of the splinters torn at a border, and the share of the borders that lost them") = 0.0F;
 
-    auto finished(const metal_surface_properties surface, const Dual<2> grooves = Dual<2>(), const Surface_location at = {}) const -> metal_surface_properties;
+    auto finished(const metal_surface_properties surface, const Strand_contact cut = {}, const Surface_location at = {}) const -> metal_surface_properties;
 };
 
 struct Abrasion {
@@ -244,13 +246,15 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
     };
 }
 
-[[gnu::always_inline]] inline auto material_abrasive::scored(const float depth, const Surface_location at) const -> Dual<2> {
+inline auto material_abrasive::breadth(const float depth) const -> float { return 2.0F * metal::sqrt(grain_width(grit) * depth); }
+
+[[gnu::always_inline]] inline auto material_abrasive::scored(const float depth, const Surface_location at) const -> Strand_contact {
     const Tool_path path = tool_path(lay, at, seed);
     const float bend = safe_div(1.0F, swirl);
     const material_strands grooves{
         .length = stroke,
         .length_spread = 1.0F,
-        .width = 2.0F * metal::sqrt(grain_width(grit) * depth),
+        .width = breadth(depth),
         .width_spread = 1.0F,
         .depth = -depth,
         .depth_spread = 1.0F,
@@ -263,7 +267,7 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
         .effaced = 0.8F,
         .seed = path.key
     };
-    return grooves.relief(path.guide);
+    return grooves.contact(path.guide);
 }
 
 [[gnu::always_inline]] inline auto Abrasion::operator()(const Abrasion_contact& contact) const -> Abraded {
@@ -292,13 +296,21 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
 
 // --- [FINISH]
 
-[[gnu::always_inline]] inline auto Abraded::finished(const metal_surface_properties surface, const Dual<2> grooves, const Surface_location at) const -> metal_surface_properties {
+[[gnu::always_inline]] inline auto Abraded::finished(const metal_surface_properties surface, const Strand_contact cut, const Surface_location at) const -> metal_surface_properties {
     constexpr float mirrorless = 0.99F;
     const auto worked = [&] {
+        const Dual<2> tilted = metric_relief(at, cut.height);
+        const float unseen = tilted.slope_variance();
+        const float crossed = cut.coverage() * safe_div(unseen, unseen + metal::length_squared(tilted.slope));
         const float matte = metal::saturate(scattered / renewed);
+        const float mirror = 1.0F - matte;
+        const float broad = 1.0F - mirror * (1.0F - crossed);
+        const float core = metal::min(surface.roughness, roughness);
+        const float skin_variance = roughness_variance(roughness);
+        const float lobe = variance_roughness(safe_div(matte * skin_variance + mirror * crossed * roughness_variance(core), broad, skin_variance));
         const float pale = crushed / renewed;
         const float bare = 1.0F - surface.coat.a;
-        const bool dull = matte > mirrorless;
+        const bool dull = broad > mirrorless;
         const auto scratched = [&](const float4 color) { return float4(metal::mix(color.rgb, reflectance_scaled(color.rgb, float3(1.0F), float3(1.0F + pale)), bare), color.a); };
         const auto skin = with<&metal_surface_properties::base,
             &metal_surface_properties::subsurface,
@@ -308,36 +320,48 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
             &metal_surface_properties::haze,
             &metal_surface_properties::haze_roughness,
             &metal_surface_properties::haze_anisotropy,
-            &metal_surface_properties::coat_roughness>(surface,
+            &metal_surface_properties::coat_roughness,
+            &metal_surface_properties::coat_anisotropy>(surface,
             scratched(surface.base),
             scratched(surface.subsurface),
             surface.subsurface_radius / float4(float3(1.0F + pale * bare), 1.0F),
-            metal::mix(surface.roughness, dull ? roughness : metal::min(surface.roughness, roughness), bare),
+            metal::mix(surface.roughness, dull ? lobe : core, bare),
             surface.anisotropy * (1.0F - bare),
-            metal::mix(surface.haze, float4(float3(1.0F), dull ? 0.0F : matte), bare),
-            metal::mix(surface.haze_roughness, roughness, bare),
+            metal::mix(surface.haze, float4(float3(1.0F), dull ? 0.0F : broad), bare),
+            metal::mix(surface.haze_roughness, lobe, bare),
             surface.haze_anisotropy * (1.0F - bare),
-            mixed_roughness(metal::min(surface.coat_roughness, roughness), roughness, matte));
+            mixed_roughness(metal::min(surface.coat_roughness, roughness), roughness, matte),
+            float2(0.0F));
         const auto grooved = [&] {
-            const auto spread = widened(skin, grooves, at);
-            return with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy>(
-                skin, dull ? spread.roughness : skin.roughness, dull ? spread.anisotropy : skin.anisotropy, spread.haze_roughness, spread.haze_anisotropy);
+            const auto body = widened(skin, tilted.slope_covariance * (1.0F / broad));
+            const auto coat = widened(skin, tilted.slope_covariance);
+            const auto met = dull ? body : skin;
+            return with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_anisotropy>(
+                body, met.roughness, met.anisotropy, coat.coat_roughness, coat.coat_anisotropy);
         };
-        return phase_mixed(surface, grooves.slope_variance() > 0.0F ? grooved() : skin, metal::min(renewed, 1.0F));
+        return phase_mixed(surface, unseen * broad > 0.0F ? grooved() : skin, metal::min(renewed, 1.0F));
     };
     return renewed > 0.0F ? worked() : surface;
 }
 
 [[gnu::always_inline]] inline auto Abrasion::finished(const Surface_state held, const Abraded& worked) const -> Surface_state {
-    const float solid = 1.0F - held.pores.value * safe_div(held.pore_depth.value, held.pore_depth.value + worked.scratch);
+    const float solid = 1.0F - held.opened().value * safe_div(held.pore_depth.value, held.pore_depth.value + worked.scratch);
     const bool scored = worked.scratch * solid > 0.0F && passes.first[worked.scratcher].grit * passes.first[worked.scratcher].scratches > 0.0F;
-    const auto cut = [&] {
+    const auto drawn = [&] {
         const material_abrasive pass = passes.first[worked.scratcher];
-        return pass.scored(worked.scratch, site) * solid;
+        return pass.scored(worked.scratch, site);
     };
-    const Dual<2> grooves = scored ? cut() : Dual<2>();
+    const auto marked = [&](const Dual<2> marks) {
+        const material_abrasive pass = passes.first[worked.scratcher];
+        return worked.relief.marked(worked.relief.height + marks, 0.0F, 0.0F, worked.scratch, pass.breadth(worked.scratch));
+    };
+    const Strand_contact cut = scored ? drawn() : Strand_contact{};
+    const Dual<2> marks = cut.height.without_unresolved_variance() * solid;
     const auto face = with<&Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(worked, worked.renewed * solid, worked.scattered * solid, worked.crushed * solid);
-    return held.with<&Surface_state::surface, &Surface_state::wear>(face.finished(held.surface, grooves, site), metal::max(held.wear, face.renewed)).raised(grooves.without_unresolved_variance());
+    return (scored ? marked(marks) : worked.relief)
+        .left(held)
+        .with<&Surface_state::surface, &Surface_state::wear, &Surface_state::height, &Surface_state::coat>(
+            face.finished(held.surface, cut, site), metal::max(held.wear, face.renewed), held.height + marks * (1.0F - held.surface.coat.a), held.coat + marks);
 }
 
 // --- [SURFACE]
@@ -368,21 +392,31 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
     const Dual<2> face = held.coat + taken - line;
     const float level = metal::max(ground.value, metal::min(face.value, 0.0F));
     const Dual<2> relief = ground.value > 0.0F ? ground : face;
-    return {.hardness = body, .body = body, .relief = {.height = with<&Dual<2>::value>(relief, level), .depth = metal::abs(level), .breadth = shape.x}, .crest = shape.y};
+    const float2 extent = held.recess_extent;
+    return {
+        .hardness = body,
+        .body = body,
+        .relief = {.height = with<&Dual<2>::value>(relief, level), .depth = metal::max(metal::abs(level), extent.x), .breadth = extent.x > 0.0F && extent.x >= metal::abs(level) ? extent.y : shape.x},
+        .crest = shape.y
+    };
 }
 
 [[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Dual<2> { return tools(held)(contact(held)).loss; }
 
 [[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const Abrasion passing = tools(held);
+    const Abrasion_contact met = contact(held, taken);
+    const float bare = 1.0F - held.surface.coat.a;
+    const bool grained = bare > 0.5F;
+    const float breadth = grained ? held.constituent_breadth : INFINITY;
     const Abraded own = passing(with<&Abrasion_contact::hardness, &Abrasion_contact::edge, &Abrasion_contact::breadth, &Abrasion_contact::distinct>(
-        contact(held, taken), held.hardness, held.constituent_edge, held.constituent_breadth, held.constituent_breadth > held.site.footprint()));
-    const Surface_state level = held.raised(taken.without_unresolved_variance() - own.loss.without_unresolved_variance());
+        met, mix(met.body, held.hardness, bare), grained ? held.constituent_edge : Dual<2>(-FLT_MAX), breadth, breadth > held.site.footprint()));
+    const Dual<2> rise = (taken - own.loss).without_unresolved_variance();
     const auto planed = [&](const Dual<2> face) { return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(face, own.relief.height.variance, own.relief.height.slope_covariance); };
+    const Dual<2> height = held.height + rise * bare;
     const bool covered = held.coat.value > held.height.value;
     return passing.finished(
-        level.with<&Surface_state::height, &Surface_state::coat, &Surface_state::leveled>(covered ? level.height : planed(level.height), planed(level.coat), held.leveled.field() - own.relief.crest),
-        own);
+        held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::leveled>(covered ? height : planed(height), planed(held.coat + rise), held.leveled.field() - own.relief.crest), own);
 }
 
 #endif

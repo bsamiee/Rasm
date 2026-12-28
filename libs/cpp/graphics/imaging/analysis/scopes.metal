@@ -31,7 +31,7 @@ auto scope_level(const imaging_scope_levels levels, const float value) -> float 
 auto scope_measures(const thread imaging_scope& scope, const float4 color) -> float4 { return measured(scope.measures, scope.light, color); }
 
 auto scope_place(const thread imaging_scope& scope, const float4 color, const float value, const float2 share) -> float2 {
-    const float2 bins(uint2(scope.columns, scope.rows));
+    const float2 bins(float(scope.columns), float(scope.rows));
     const float level = scope_level(scope.levels, value);
     const auto mapped = [&] {
         const float4 at = transform(scope.to_plane) * float4(color.rgb, 1.0F);
@@ -48,7 +48,7 @@ auto scope_place(const thread imaging_scope& scope, const float4 color, const fl
 }
 
 auto scope_bin(const thread imaging_scope& scope, const float4 color, const float4 values, const float2 share, const uint plane) -> int {
-    const float2 bins(uint2(scope.columns, scope.rows));
+    const float2 bins(float(scope.columns), float(scope.rows));
     const float2 place = color.a > 0.0F ? scope_place(scope, color, values[plane], share) : float2(NAN);
     const bool plotted = plane < scope.planes && !metal::any(metal::isnan(place)) && (scope.kind != imaging_scope_kind_plane || metal::all(place >= 0.0F && place <= bins));
     const uint2 bin = plotted ? uint2(metal::clamp(metal::floor(place), float2(0.0F), bins - 1.0F)) : uint2(0U);
@@ -83,7 +83,7 @@ auto scope_bin(const thread imaging_scope& scope, const float4 color, const floa
             return bin >= 0 ? histogram_vote(tallies, plane * cells + uint(bin), 1U) : 0U;
         });
     };
-    scope.planes* cells <= grouped_bins ? add_tallies(bins, held, scope.planes * cells, {index, size.x * size.y}, voted) : voted(bins);
+    (scope.planes * cells <= grouped_bins) ? add_tallies(bins, held, scope.planes * cells, {index, size.x * size.y}, voted) : voted(bins);
 }
 
 [[kernel]] void imaging_scope_cells(

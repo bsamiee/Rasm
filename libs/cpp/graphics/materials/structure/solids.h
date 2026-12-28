@@ -10,18 +10,18 @@
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "relief.h"
-#include "strands.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -74,16 +74,12 @@ typedef struct ROLE(finish, 0.2F) material_face {
 
 typedef struct ROLE(finish, 0.2F) material_zoning {
     material_layering layers MEANING("Layers the body grew or was poured in");
-    material_variation grading MEANING("Change of the second substance from bed to bed");
+    material_dispersion content MEANING("How the second substance gathers in layers, clouds, veils and strained places");
     material_constituent second MEANING("Substance dispersed in the body, or the body once it holds air");
     float share PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Mean load of that substance, 1 filling two thirds of the body");
     float skin PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth grown before the first of it came");
     float onset PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which it came");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness where growth from both faces met, 0 for growth from the near face alone");
-    float clouding PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Spread of the logarithm of the load between places");
-    float cloud PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of a cloud across the layers");
-    float stretch PARAMETER(parameter_unit_one, -0.95F, 100.0F, "Further length of a cloud along the layers over its thickness, below 0 for columns through them");
-    float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Wisps at 0, soft clouds at 1");
     uint32_t seed MEANING("Draw of the clouds");
 #ifdef __METAL_VERSION__
     auto active(const float thickness) const -> bool { return share > 0.0F && thickness > 0.0F && second.stated(); }
@@ -145,14 +141,6 @@ typedef struct ROLE(substance, 0.2F) material_solid {
 } material_solid;
 
 #ifdef __METAL_VERSION__
-
-struct Figure_relief {
-    Dual<2> height;
-    float3 spread = 0.0F;
-
-    Figure_relief(const Dual<2> relief)
-        : height(relief) {}
-};
 
 struct Inclusion_optics {
     float4 light = float4(0.0F);
@@ -253,18 +241,15 @@ inline auto material_zoning::dispersed(const Surface_state held, const material_
     const float side = metal::max(-held.edge.value, 0.0F);
     const float reach = metal::min(thickness, safe_div(1.0F, metal::dot(first.extinction(), float3(1.0F / 3.0F)), thickness));
     const float3 pole = held.stock.normal();
-    const bool graded = grading.contrast > 0.0F && (layers.beds.thickness > 0.0F || layers.laminae.thickness > 0.0F);
+    const float broad = metal::max(1.0F, safe_div(finest * metal::min(reach, content.clouds.size), held.stock.footprint()));
     const auto load = [&](const float depth) {
-        const Surface_location at{held.stock.point + depth * pole, held.stock.dx, held.stock.dy};
+        const Surface_location at{held.stock.point + depth * pole, held.stock.dx * broad, held.stock.dy * broad};
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;
-        const Strata_point flat = restored(layers, at);
-        const float concentration = graded ? layers.graded_layer(flat, grading).grade[0].value : 1.0F;
-        const float blur = metal::max(at.footprint(), finest * metal::min(reach, cloud));
-        return smootherstep(skin, skin + onset, front) * concentration * uneven(flat.position() / float3(1.0F + stretch, 1.0F, 1.0F + stretch), cloud, hurst, clouding, blur, branch(seed, 1U));
+        return smootherstep(skin, skin + onset, front) * content.content(layers, restored(layers, at), held.strain.field(), seed).value;
     };
     const float mean = fold(Steps<slices>(), 0.0F, [&](const uint index, const float sum) { return sum + load(reach * (float(index) + 0.5F) / float(slices)); }) / float(slices);
-    return mixed<Mixing::intimate>(first, second, shading::removed_share(share * mean));
+    return mixed<Mixing::intimate>(first, second, -expm1(-share * mean));
 }
 
 inline auto material_zoning::operator()(const Surface_state held) const -> Surface_state {
@@ -298,10 +283,10 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
             const auto lying = rotation(-direction - disorder * (2.0F * place.draw.y - 1.0F)) * place.local;
             const float ripe = bounded * metal::rsqrt(metal::max(1.0F - place.draw.x * place.draw.x, FLT_EPSILON));
             const Dual<2> rim = length(lying[0] * ripe + strayed.x, lying[1] * (ripe * drawn_out) + strayed.y);
-            const float covered = coverage(rim - 1.0F).value;
+            const float covered = shape_coverage(rim - 1.0F).value;
             const float cosine = metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
             const float reflected = dielectric_fresnel(cosine, 1.0F, index);
-            const float clear = (1.0F - matter) * coverage(rim - critical).value * (1.0F - reflected) / (1.0F + reflected);
+            const float clear = (1.0F - matter) * shape_coverage(rim - critical).value * (1.0F - reflected) / (1.0F + reflected);
             const float chord = 2.0F * place.radius / (ripe * drawn_out) * cosine;
             const float4 passed = host.transmitted(2.0F * body * metal::mix(shallowest, deepest, place.draw.z));
             const float solid = matter * covered;
@@ -354,9 +339,9 @@ inline auto material_clefts::over(const Surface_state held, const material_const
                 return ended * 2.0F * reflected / (1.0F + reflected) * metal::saturate(air * (1.0F + contrast * broken.y));
             };
             const auto seen = [&] {
-                const Dual<2> line = coverage(found.edge) * found.presence;
+                const Dual<2> line = shape_coverage(found.edge) * found.presence;
                 const Dual<2> sharp = max(before.cut, line);
-                const Dual<2> cut = radius > 0.0F ? max(sharp, coverage(face.edge) * face.presence) : sharp;
+                const Dual<2> cut = radius > 0.0F ? max(sharp, shape_coverage(face.edge) * face.presence) : sharp;
                 const float4 passed = host.transmitted(2.0F * run);
                 const float share = facing > 0.0F && run < deep * (1.0F + fraying) ? found.presence.value * sheet() * passed.a : 0.0F;
                 return Veiled{face, before.seen.behind(float3(1.0F), air * (line.value + (cut.value - sharp.value))).behind(passed.rgb, share), cut};

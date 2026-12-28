@@ -1,7 +1,7 @@
 #include "composition.h"
-#include "program.h"
+#include "forming.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_JOIN(material_mixture);
-MATERIAL_JOIN(material_layer);
+MATERIAL_STAGE(material_mixture);
+MATERIAL_STAGE(material_layer);

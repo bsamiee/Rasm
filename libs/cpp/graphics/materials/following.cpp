@@ -14,7 +14,7 @@
 #include "forming.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/shading/fields/evaluation.h"
-#include "graphics/shading/fields/placement.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/preparation.h"
 
 #pragma clang assume_nonnull begin

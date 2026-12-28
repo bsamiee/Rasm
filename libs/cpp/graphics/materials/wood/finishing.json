@@ -47,11 +47,11 @@
     },
     "material_charring": {
         "alligator": {
-            "source": "Charcoal 2.3 mm deep after 30 minutes of contact with a hot plate: PMC9182028",
+            "source": "Charcoal 2.7 to 4.4 mm deep on spruce burnt in a chimney of three boards: Polymers 13(10) 1662 2021",
             "cracks": {
-                "walls": { "amplitude": 0.0012, "reach": 0.012, "hurst": 0.8 },
-                "across": 0.075,
-                "along": 0.09,
+                "walls": { "amplitude": 0.000461, "wavelength": 0.012, "hurst": 0.8 },
+                "spacing": 0.075,
+                "length": 0.09,
                 "turn": 0.12,
                 "spread": 0.7,
                 "bend": 0.2,
@@ -67,7 +67,7 @@
                 "taper": 0.5,
                 "segment": 1.0,
                 "seed": 31,
-                "down": 0.0028,
+                "depth": 0.0032,
                 "closing": 0.5
             },
             "motion": { "rise": 0.0004, "tilt": 0.02, "curl_reach": 0.01 },
@@ -77,71 +77,62 @@
             "degree": 1.0,
             "crown": 0.0011,
             "reach": 0.004,
-            "thickness": 0.0028,
+            "thickness": 0.0032,
             "scorch": 0.0012
         },
-        "torched": { "color": [0.014, 0.013, 0.0125], "roughness": 0.6, "depth": 0.0009, "degree": 0.62, "reach": 0.004, "thickness": 0.0014, "scorch": 0.0006 }
+        "torched": { "source": "Fast pass under a burner, 0.1 to 0.3 mm of charcoal: Materials 15(11) 3951 2022 for the deeper kinds", "color": [0.014, 0.013, 0.0125], "roughness": 0.6, "depth": 0.0002, "degree": 0.62, "reach": 0.004, "thickness": 0.0003, "scorch": 0.0003 }
     },
     "material_greying": {
         "silver": {
-            "source": "Color of spruce after a year outdoors, Maderas 19(2) 2017. Erosion of Douglas-fir over 16 years, 1.4 mm of its soft wood and 0.5 of its dense: Wood Handbook, chapter 16",
+            "source": "Oak over two years outdoors, 1.4 CIELAB units off five dates: Forests 9(9) 557 2018. Erosion of Douglas-fir over 16 years, 1.4 mm of its soft wood and 0.5 of its dense: Wood Handbook, chapter 16",
             "checks": { "pitch": 0.05, "height": 0.019, "width": 0.0009, "spread": 1.0 },
-            "color": [0.239, 0.217, 0.193],
+            "color": [0.56, 0.48, 0.414],
             "roughness": 0.82,
             "mildew": [0.045, 0.043, 0.04],
-            "mildew_share": 0.3,
+            "mildew_share": 0.09,
             "erosion": 9e-5,
             "opening": 4.0,
             "patch": 0.08,
             "patch_length": 4.0,
             "unevenness": 0.35,
             "years": 8.0,
-            "lifetime": 0.5,
-            "washing": 0.6,
-            "browned": [0.21, 0.11, 0.05],
-            "depth": 0.00015
+            "lifetime": 0.2,
+            "washing": 0.1,
+            "browned": [0.24, 0.13, 0.06],
+            "depth": 0.00015,
+            "settling": 0.9
         },
         "south": { "base": "silver", "years": 10.0, "sun": 0.5, "lean": 0.9, "heading": 1.5708 },
-        "sheltered": { "base": "silver", "years": 10.0, "washing": 400.0, "erosion": 0.0, "mildew_share": 0.05 },
+        "sheltered": { "base": "silver", "years": 10.0, "lifetime": 1.0, "washing": 400.0, "settling": 400.0, "erosion": 0.0 },
         "fresh": {
-            "source": "Color of larch after a year outdoors, Maderas 19(2) 2017",
+            "source": "Some months on resinous wood, which reddens before the rain bleaches it. Time estimated",
+            "base": "silver",
             "checks": { "pitch": 0.1, "height": 0.018, "width": 0.0005, "spread": 1.0 },
-            "color": [0.197, 0.172, 0.155],
             "roughness": 0.7,
-            "mildew": [0.06, 0.05, 0.04],
-            "mildew_share": 0.05,
-            "erosion": 9e-5,
-            "opening": 4.0,
-            "patch": 0.12,
-            "patch_length": 4.0,
-            "unevenness": 0.4,
-            "years": 0.6,
-            "lifetime": 0.7,
-            "washing": 0.9,
             "browned": [0.24, 0.115, 0.045],
-            "depth": 0.00015
+            "patch": 0.12,
+            "unevenness": 0.4,
+            "years": 0.25,
+            "lifetime": 0.5,
+            "washing": 0.3
         },
         "seasoned": { "source": "Fresh color, split along the rays by drying", "checks": { "pitch": 0.045, "height": 0.16, "width": 0.0011, "spread": 1.4 }, "mildew": [0.05, 0.035, 0.025], "opening": 6.0 }
     },
     "material_oiling": {
-        "linseed": { "tint": [0.97, 0.86, 0.66], "uptake": 0.8, "deepening": 1.2, "roughness": 0.34, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0008 },
-        "hardwax": { "tint": [0.99, 0.94, 0.83], "uptake": 0.55, "deepening": 0.9, "roughness": 0.4, "haze": 0.83, "haze_spread": 1.0, "depth": 0.0002 },
-        "amber": { "tint": [0.97, 0.55, 0.22], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "honey": { "tint": [0.75, 0.68, 0.45], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "golden": { "tint": [0.98, 0.64, 0.28], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "ebonized": { "tint": [0.086, 0.076, 0.093], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "brown": { "tint": [0.52, 0.45, 0.37], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "smoked": { "tint": [0.12, 0.12, 0.13], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "red_brown": { "tint": [0.19, 0.1, 0.09], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "antique": { "tint": [0.12, 0.05, 0.018], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
+        "linseed": { "source": "Linseed binder 0.08 to 0.5 mm deep in pine sapwood: Nussbaum 1998", "tint": [0.97, 0.86, 0.66], "uptake": 0.8, "deepening": 1.2, "roughness": 0.34, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0003 },
+        "hardwax": { "tint": [0.99, 0.94, 0.83], "uptake": 0.55, "deepening": 0.9, "roughness": 0.4, "haze": 0.83, "haze_spread": 1.0, "depth": 7e-5 },
+        "wax": { "tint": [0.99, 0.96, 0.88], "uptake": 0.25, "depth": 5e-5, "deepening": 0.5, "roughness": 0.3, "haze": 0.5, "haze_spread": 0.8 },
+        "soap": { "tint": [1.0, 1.0, 0.99], "uptake": 0.15, "depth": 0.0001, "deepening": 0.15, "roughness": 0.62, "haze": 0.9, "haze_spread": 1.0 },
         "clear": { "tint": [1.0, 0.98, 0.94], "uptake": 0.35, "depth": 0.0002, "deepening": 0.5, "roughness": 0.45, "haze": 0.8, "haze_spread": 1.0 },
-        "gray_stain": { "tint": [0.42, 0.45, 0.52], "uptake": 0.6, "depth": 0.0003, "deepening": 0.9, "roughness": 0.5, "haze": 0.75, "haze_spread": 1.0 }
-    },
-    "material_grain_filling": {
-        "lime": { "filler": { "color": [0.72, 0.7, 0.66], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "share": 0.7 },
-        "white_paste": { "filler": { "color": [0.74, 0.72, 0.68], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "share": 0.5, "veil": 0.45 },
-        "ceruse": { "filler": { "color": [0.62, 0.62, 0.62], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "share": 0.8, "veil": 0.6 },
-        "dark_putty": { "filler": { "color": [0.02, 0.017, 0.014], "roughness": 0.5, "ior": 1.5, "hardness": 0.25 }, "share": 0.97, "least": 0.002 }
+        "brown": { "tint": [0.52, 0.45, 0.37], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0001 },
+        "amber": { "base": "brown", "tint": [0.97, 0.55, 0.22] },
+        "honey": { "base": "brown", "tint": [0.75, 0.68, 0.45] },
+        "golden": { "base": "brown", "tint": [0.98, 0.64, 0.28] },
+        "smoked": { "base": "brown", "tint": [0.12, 0.12, 0.13] },
+        "red_brown": { "base": "brown", "tint": [0.19, 0.1, 0.09] },
+        "antique": { "base": "brown", "tint": [0.12, 0.05, 0.018] },
+        "ebonized": { "base": "brown", "tint": [0.086, 0.076, 0.093] },
+        "gray_stain": { "base": "brown", "tint": [0.42, 0.45, 0.52], "uptake": 0.6, "roughness": 0.5 }
     },
     "material_abrasive": {
         "wire_on_wood": { "removal": 0.0006, "reference": 0.16, "selectivity": 2.0, "pad": 0.02, "unevenness": 0.25, "hardness": 0.55, "roughness": 0.75, "seed": 51 },
@@ -149,5 +140,7 @@
         "orbital_sander": { "base": "sanding_block", "bridging": 0.02, "pad": 0.125, "stroke": 0.006, "swirl": 0.0025, "fan": 3.1416, "seed": 53 }
     },
     "material_abrasion": { "wire_brushed": { "passes": ["wire_on_wood"], "load": 1.0 }, "block_sanded": { "passes": ["sanding_block"], "load": 1.0 }, "orbital_sanded": { "passes": ["orbital_sander"], "load": 1.0 } },
-    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": 3.6, "unevenness": 0.1, "reach": 0.6, "seed": 54 } }
+    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": 3.6, "unevenness": 0.1, "reach": 0.6, "seed": 54 } },
+    "material_filling": { "white_lye": { "filler": { "color": [0.78, 0.76, 0.72], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.8, "veil": 0.3 } },
+    "material_coating": { "french_polish": { "base": "lacquer", "film": { "thickness": 2e-5, "leveling": 0.01, "cling": 0.9, "roughness": 0.03, "ior": 1.52 } } }
 }

@@ -97,8 +97,8 @@ auto on_grid(const Commission& order, const Stripe_grid& grid) -> imaging_mosaic
     const auto& work = order.work;
     const auto& image = order.image;
     return {
-        .extent = {.x = static_cast<float>(image.extent[0]), .y = static_cast<float>(image.extent[1])},
-        .half_extent = {.x = 0.5F * work.piece.x, .y = 0.5F * work.piece.y},
+        .extent = {static_cast<float>(image.extent[0]), static_cast<float>(image.extent[1])},
+        .half_extent = {0.5F * work.piece.x, 0.5F * work.piece.y},
         .columns = grid.width,
         .rows = grid.height,
         .stagger = work.rows.stagger,
@@ -166,8 +166,8 @@ auto leaded(Plan& plan, const Commission& order) -> Laid {
     const Record record{leading};
     const auto drawing = plan.supplied(imaging_mosaic_role_drawing, plane(scheduling_format_any, width, height));
     const auto mask = plan.run({.function = "imaging_mosaic_borders"}, plane(scheduling_format_r8_unorm, width, height), {.resources = {drawing}, .records = {record}});
-    const auto nearest = Nearest_sites::of(
-        plan, {.threshold = 0.5F, .first = 1U, .second = 1U, .complement = 1U, .across = leading.across, .down = leading.down, .texel_size = {.x = 1.0F, .y = 1.0F}}, mask, width, height);
+    const auto nearest =
+        Nearest_sites::of(plan, {.threshold = 0.5F, .first = 1U, .second = 1U, .complement = 1U, .across = leading.across, .down = leading.down, .texel_size = {1.0F, 1.0F}}, mask, width, height);
     const auto sites = nearest.labels(plan, plane(scheduling_format_rgba16_unorm, width, height));
     const auto field = nearest.field(plan, plane(scheduling_format_rgba32_float, width, height));
     const auto laid = plan.run({.function = "imaging_mosaic_drawing"}, pieces_of(order.image), {.resources = {drawing, sites, field}, .records = {record}});
@@ -219,7 +219,7 @@ auto carried(const imaging_mosaic_work& work, const scheduling_request& request,
     const bool drawn = !brought && work.arrangement == imaging_mosaic_arrangement_drawing;
     const bool measured = !brought && !drawn;
     const bool cuts = measured && work.arrangement != imaging_mosaic_arrangement_lattice;
-    const auto searched = [&] { return cuts ? double{longest_reach(work)} / (double{request.width} / Stripe_grid::over(request.width, request.height, least_spacing(work)).width) : 0.0; };
+    const auto searched = [&] { return cuts ? double{longest_reach(work)} / (static_cast<double>(request.width) / Stripe_grid::over(request.width, request.height, least_spacing(work)).width) : 0.0; };
     const auto needs = [&](bool wanted, imaging_mosaic_role role, const char* control) { return within(control, plan.holds(role) ? 1.0 : 0.0, wanted ? 1.0 : 0.0, 1.0); };
     return within("width", request.width, 1.0, widest)
         .and_then([&] { return within("height", request.height, 1.0, widest); })

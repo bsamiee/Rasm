@@ -2,11 +2,10 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <limits>
-#include <string>
 
 #include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/imaging/relief/outlines.h"
 
 using graphics::scheduling::Argument;
@@ -21,11 +20,6 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
-    const auto type = pixel_type(format);
-    return type == MTLDataTypeUInt ? name + "_counts" : type == MTLDataTypeInt ? name + "_integer" : name;
-}
-
 auto blank(const Plane& plane, id<MTLTexture> texture) -> Plane {
     auto made = plane;
     made.texture = texture;
@@ -35,6 +29,17 @@ auto blank(const Plane& plane, id<MTLTexture> texture) -> Plane {
 }
 
 // --- [OUTPUTS]
+
+auto states_lanes(const Library& library, const material_plane& plane) -> bool {
+    const auto channels = std::span{plane.lanes}.first(std::clamp<std::size_t>(plane.lane_count, 1U, material_plane_lanes));
+    return plane.texture != nullptr && plane.lane_count <= material_plane_lanes
+           && std::ranges::all_of(channels, [&](const material_lane& lane) { return library.catalog->lanes(lane.property) > lane.lane && std::isfinite(lane.least) && std::isfinite(lane.most); });
+}
+
+auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
+    const auto type = pixel_type(format);
+    return type == MTLDataTypeUInt ? name + "_counts" : type == MTLDataTypeInt ? name + "_integer" : name;
+}
 
 Plane::Plane(const Library& library, const material_plane& stated)
     : texture{borrowed(stated.texture)} {
@@ -51,8 +56,9 @@ Plane::Plane(const Library& library, const material_plane& stated)
 }
 
 auto Plane::rows() const -> std::uint64_t {
-    return std::ranges::fold_left(
-        channels(), std::uint64_t{0U}, [](std::uint64_t held, const Delivery_lane& lane) static { return held | material_property_rows(static_cast<material_property>(lane.property)); });
+    return std::ranges::fold_left(channels(), lanes.missing != 0U ? material_property_rows(material_property_coverage) : std::uint64_t{0U}, [](std::uint64_t held, const Delivery_lane& lane) static {
+        return held | material_property_rows(static_cast<material_property>(lane.property));
+    });
 }
 
 auto Plane::kept() const -> std::uint32_t {
@@ -60,6 +66,10 @@ auto Plane::kept() const -> std::uint32_t {
         const auto& [channel, lane] = entry;
         return held | static_cast<std::uint32_t>(lane.property == material_property_coverage) << static_cast<std::uint32_t>(channel);
     });
+}
+
+auto Plane::writable(const Library& library, MTLSize size) const -> bool {
+    return texture.width == size.width && texture.height == size.height && library.accepts(texture, MTLTextureUsageShaderWrite, pixel_type(texture.pixelFormat));
 }
 
 auto Output::over(const Library& library, const material_window& stated) -> Output {
@@ -100,7 +110,7 @@ auto Delivery::write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> 
     settings.words = reduction;
     const auto samples = reduction * reduction;
     const auto step = stages.side / reduction;
-    const id<MTLBuffer> partials = samples > material_reduction_texels ? stages.scratch_buffer("reduced area " + std::to_string(reduction), sizeof(Material_area) * step * step) : nil;
+    const id<MTLBuffer> partials = samples > material_reduction_texels ? stages.scratch_buffer("reduced area " + std::to_string(reduction), sizeof(Reduced_area) * step * step) : nil;
     std::ranges::for_each(std::views::indices((samples + material_reduction_texels - 1U) / material_reduction_texels), [&](std::uint32_t index) {
         auto window = settings;
         window.word = index * material_reduction_texels;
@@ -178,8 +188,7 @@ auto Delivery::widened(const Output& output) const -> Window {
 
 auto Delivery::padding_bytes(const Output& output) const -> double {
     constexpr auto searching = sizeof(float) + 3U * sizeof(std::uint16_t);
-    const auto held = std::ranges::fold_left(
-        output.planes, searching, [](std::size_t sum, const Plane& plane) static { return sum + pixel_format_layout(plane.texture.pixelFormat, MTLBlitOptionNone).block.bytes; });
+    const auto held = std::ranges::fold_left(output.planes, searching, [](std::size_t sum, const Plane& plane) static { return sum + texel_bytes(plane.texture.pixelFormat); });
     return pads(output) ? static_cast<double>(held) * widened(output).texels() / static_cast<double>(output.reduction * output.reduction) : 0.0;
 }
 
@@ -192,7 +201,8 @@ auto Delivery::padded(const Output& output) -> std::optional<Padded_output> {
         Output formed = output;
         formed.base = whole.first;
         formed.planes = output.planes | std::views::transform([&](const Plane& plane) { return blank(plane, target(plane.texture.pixelFormat)); }) | std::ranges::to<std::vector>();
-        const Plane coverage{*stages.program->library, {.texture = (__bridge void*)target(MTLPixelFormatR32Float), .lanes = {{.property = material_property_coverage}}}};
+        Plane coverage{*stages.program->library, {.texture = (__bridge void*)target(MTLPixelFormatR32Float), .lanes = {{.property = material_property_coverage}}}};
+        coverage.lanes.formed = 1U;
         formed.planes.push_back(coverage);
         const auto below = inner.end().y;
         const std::array borders{
@@ -211,7 +221,7 @@ auto Delivery::padded(const Output& output) -> std::optional<Padded_output> {
 auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
     const auto covered = [&] {
         constexpr MTLTextureSwizzleChannels channels{.alpha = MTLTextureSwizzleRed};
-        return required(levels_of(padded.coverage.texture, 0U, 1U, channels), nil, "the output window has no view of its chart coverage");
+        return required(levels_of(padded.coverage.texture, 0U, 1U, channels), "the output window has no view of its chart coverage");
     };
     const id<MTLTexture> donors = recorder.storing.kept(covered);
     const auto padding = recorder.domain.bounds.padding;

@@ -1,8 +1,10 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/volumes/froxels.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
@@ -116,7 +118,7 @@ struct Placed_sprite {
 
     static auto rounded(const effect_sprite_shape shape) -> bool { return shape == effect_sprite_shape_disc || shape == effect_sprite_shape_sphere || shape == effect_sprite_shape_gaussian; }
 
-    [[gnu::always_inline]] static auto of(const effect_sprite sprite, const metal_projection_parameters lens) -> Placed_sprite {
+    [[gnu::always_inline]] static auto of(const effect_sprite sprite, const shading_camera_lens lens) -> Placed_sprite {
         const float4 stated(sprite.axes);
         const bool wide = metal::length_squared(stated.xy) >= metal::length_squared(stated.zw);
         const float2 longer = wide ? stated.xy : stated.zw;
@@ -155,7 +157,7 @@ struct Placed_sprite {
             ball ? grown * soft_disc_share(soft) / soft_disc_share(rim) : flat / (sides.x * sides.y),
             4.0F * M_1_PI_F * flat / soft_disc_share(rim),
             ball ? 0.0F : metal::saturate(2.0F * blur / metal::sqrt(whole.x * whole.y) - 1.0F),
-            planar * (lens.kind == metal_projection_code_orthographic ? 1.0F : sprite.depth)
+            planar * (lens.kind == shading_camera_projection_orthographic ? 1.0F : sprite.depth)
         };
     }
 
@@ -283,7 +285,7 @@ struct Stack {
             waiting = kept + 1U;
         };
         const bool shows = layer.opacity > 0.0F || metal::any(layer.light != 0.0F);
-        shows&& orders_pixels ? held() : void(seen = shows ? seen.passing(layer) : seen);
+        (shows && orders_pixels) ? held() : void(seen = shows ? seen.passing(layer) : seen);
     }
 
     [[gnu::always_inline]] auto finish() -> void {
@@ -292,9 +294,44 @@ struct Stack {
     }
 };
 
+struct Pixel_sight {
+    float2 place;
+    float2 screen;
+    float behind;
+    float stretch;
+    shading::Transported<> whole;
+};
+
+struct Surrounding_volumes {
+    metal::texture2d<float, metal::access::read> light;
+    metal::texture2d<float, metal::access::read> transmission;
+    Froxels slices;
+
+    auto sight(const uint2 pixel, const shading_camera_view view, const float behind) const -> Pixel_sight {
+        const float2 place = shading::sample_position(pixel);
+        const float3 toward = direction(view.camera.lens, place - float2(view.jitter));
+        return {
+            place,
+            place / extent_of(view.camera.lens),
+            behind,
+            metal::length(toward) / view_depth(view.camera.lens, toward),
+            {read_or(light, pixel, float4(0.0F)).rgb, read_or(transmission, pixel, float4(1.0F)).rgb, 0.0F}
+        };
+    }
+
+    auto before(const Pixel_sight sight, const float depth) const -> shading::Transported<> {
+        const float distance = depth * sight.stretch;
+        const auto found = [&] {
+            return metal::is_null_texture(light) ? slices(sight.screen, distance) : slices.fitted(sight.whole, sight.screen, distance, metal::min(sight.behind * sight.stretch, slices.record.reach));
+        };
+        return metal::is_null_texture(slices.light) ? shading::Transported<>{float3(0.0F), float3(1.0F), 0.0F} : found();
+    }
+};
+
 struct Sprite_painter {
     constant effect_sprites& drawing;
     metal::texture2d_array<float> pictures;
+    Surrounding_volumes volumes;
 
     [[gnu::always_inline]] auto pictured(const Placed_sprite placed, const Crossing crossing) const -> float4 {
         constexpr metal::sampler sheet(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
@@ -331,17 +368,17 @@ struct Sprite_painter {
         return sum / float(taps.count);
     }
 
-    [[gnu::always_inline]] auto painted(const effect_sprite sprite, const float2 pixel, const float behind) const -> Layer {
+    [[gnu::always_inline]] auto painted(const effect_sprite sprite, const Pixel_sight sight) const -> Layer {
         const Placed_sprite placed = Placed_sprite::of(sprite, drawing.view.camera.lens);
         const float3 travel(sprite.travel);
-        const float2 offset = pixel - float2(sprite.place);
+        const float2 offset = sight.place - float2(sprite.place);
         const Crossing crossing{placed.inverse * offset, placed.inverse * travel.xy};
         const float past = metal::saturate(safe_div(-metal::dot(crossing.at, crossing.way), metal::length_squared(crossing.way)));
         const float2 middle = crossing.at + past * crossing.way;
         const float height = metal::sqrt(metal::max(1.0F - metal::length_squared(middle), 0.0F));
         const bool ball = placed.sprite.shape == effect_sprite_shape_sphere;
         const float depth = sprite.depth - past * travel.z + metal::dot(float2(sprite.slope), offset + past * travel.xy) - height * placed.bulge();
-        const float before = drawing.contact > 0.0F ? metal::saturate((behind - depth) / drawing.contact) : float(depth <= behind);
+        const float before = drawing.contact > 0.0F ? metal::saturate((sight.behind - depth) / drawing.contact) : float(depth <= sight.behind);
         const auto kept = [&] {
             const bool shown = placed.sprite.shape == effect_sprite_shape_picture || placed.sprite.shape == effect_sprite_shape_outline;
             const float4 paint = (before * placed.share) * (shown ? pictured(placed, crossing) : float4(placed.covered(crossing)));
@@ -349,7 +386,15 @@ struct Sprite_painter {
             const float3 normal(side.x, -side.y, height);
             const float lit = ball ? metal::mix(metal::saturate(metal::dot(normal, float3(drawing.sun))), 1.0F, drawing.fill) : 1.0F;
             const float opacity = metal::saturate(sprite.opacity * paint.a);
-            return Layer{lit * float3(sprite.light) * paint.rgb, opacity, ball ? float4(opacity * normal, 2.0F * height * placed.radius() * paint.a) : float4(0.0F), travel.xy, depth, sprite.number};
+            const auto front = volumes.before(sight, depth);
+            return Layer{
+                front.transmission * (lit * float3(sprite.light) * paint.rgb) + opacity * front.radiance,
+                opacity,
+                ball ? float4(opacity * normal, 2.0F * height * placed.radius() * paint.a) : float4(0.0F),
+                travel.xy,
+                depth,
+                sprite.number
+            };
         };
         return before > 0.0F ? kept() : Layer{float3(0.0F), 0.0F, float4(0.0F), float2(0.0F), depth, sprite.number};
     }
@@ -459,7 +504,7 @@ struct Tile_walk {
         return (across * columns) & rows(last.y) & ~rows(first.y);
     }
 
-    [[gnu::always_inline]] auto merge(const metal::array<uint2, effect_sprite_level_limit> lists, const Tile_window window, const metal_projection_parameters lens) const -> void {
+    [[gnu::always_inline]] auto merge(const metal::array<uint2, effect_sprite_level_limit> lists, const Tile_window window, const shading_camera_lens lens) const -> void {
         const Steps<effect_sprite_level_limit> levels(grid.levels);
         each(Steps<window_sprites / tile_threads>((metal::subsat(window.count, lane) + tile_threads - 1U) / tile_threads), [&](const uint turn) {
             const uint2 found = fold(levels, uint2(0U, lane + turn * tile_threads), [&](const uint level, const uint2 held) {
@@ -501,7 +546,7 @@ struct Tile_state {
     const thread Sprite_pictures& pictures,
     const metal::texture2d<float, metal::access::read> scene,
     const uint2 pixel,
-    const float behind,
+    const Pixel_sight sight,
     const Seen begun,
     const uint first_rank) -> uint {
     const bool inside = metal::all(pixel < uint2(walk.grid.across, walk.grid.down));
@@ -520,7 +565,7 @@ struct Tile_state {
             walk.merge(held.lists, window, painter.drawing.view.camera.lens);
             each(Steps<window_sprites>(window.count), [&](const uint index) {
                 const bool met = (walk.scratch.masks[index] >> ulong(walk.lane) & 1UL) != 0UL && open();
-                met ? stack.add(painter.painted(walk.sprites[walk.scratch.sprites[index]], shading::sample_position(pixel), behind)) : void();
+                met ? stack.add(painter.painted(walk.sprites[walk.scratch.sprites[index]], sight)) : void();
             });
             Tile_state next{held.lists, walk.any_open(open()), false, window.next + 1U};
             each(Steps<effect_sprite_level_limit>(walk.grid.levels), [&](const uint level) { next.lists[level].x += window.taken[level]; });
@@ -533,14 +578,15 @@ struct Tile_state {
     const Seen seen = stack.seen;
     const auto stored = [&] {
         const float4 back = read_or(scene, pixel, float4(0.0F));
-        const float4 finished_color(seen.light + seen.through * back.rgb, 1.0F - seen.through * (1.0F - back.a));
+        const float4 finished_color(
+            seen.light + seen.through * (sight.whole.radiance + sight.whole.transmission * back.rgb), 1.0F - seen.through * shading::channel_mean(sight.whole.transmission) * (1.0F - back.a));
         pictures.store(seen, waits ? float4(seen.light, seen.through) : finished_color, pixel);
     };
     inside ? stored() : void();
     return waits ? last.next : 0U;
 }
 
-inline auto meters_behind(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const metal_depth_coding coding) -> float {
+inline auto meters_behind(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const shading_camera_depth coding) -> float {
     return metal::is_null_texture(depth) ? INFINITY : coding(depth.read(pixel).r);
 }
 
@@ -626,6 +672,10 @@ inline auto meters_behind(const metal::texture2d<float, metal::access::read> dep
     const metal::texture2d<float, metal::access::read> scene [[texture(5)]],
     const metal::texture2d<float, metal::access::read> depth [[texture(6)]],
     const metal::texture2d_array<float> sheets [[texture(7)]],
+    const metal::texture2d<float, metal::access::read> light [[texture(8)]],
+    const metal::texture2d<float, metal::access::read> transmission [[texture(9)]],
+    const metal::texture3d<float> froxel_light [[texture(10)]],
+    const metal::texture3d<float> froxel_transmission [[texture(11)]],
     device uint2* const waiting [[buffer(0)]],
     device metal::atomic_uint& waits [[buffer(1)]],
     const device effect_sprite* const sprites [[buffer(2)]],
@@ -653,7 +703,8 @@ inline auto meters_behind(const metal::texture2d<float, metal::access::read> dep
         const uint2 held = metal::min(pixel, uint2(grid.across, grid.down) - 1U);
         const float behind = meters_behind(depth, held, drawing.view.depth);
         const Seen begun = resumes ? pictures.resumed(held, behind) : pictures.begun(behind);
-        const uint next = drawn(walk, Sprite_painter{drawing, sheets}, pictures, scene, pixel, behind, begun, work.y);
+        const Sprite_painter painter{drawing, sheets, {light, transmission, {froxel_light, froxel_transmission, drawing.froxels}}};
+        const uint next = drawn(walk, painter, pictures, scene, pixel, painter.volumes.sight(held, drawing.view, behind), begun, work.y);
         const auto wait = [&] { waiting[metal::atomic_fetch_add_explicit(&waits, 1U, metal::memory_order_relaxed)] = uint2(work.x, next); };
         thread_index == 0U && next > 0U ? wait() : void();
     };

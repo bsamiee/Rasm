@@ -44,7 +44,7 @@ auto still_curtain(float elevation) -> effect_aurora {
     aurora.view = {
         .camera =
             {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, level, upward, 0}, {0, -upward, level, 0}, {0, 0, 0, 1}}},
-                .lens = {.kind = metal_projection_code_rectilinear, .width = side, .height = side, .size = {0.01F, 0.01F}}},
+                .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {0.01F, 0.01F}}},
         .depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0},
         .jitter = {}
     };

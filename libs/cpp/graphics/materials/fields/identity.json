@@ -1,1 +1,1 @@
-{ "material_identity": { "piece_by_piece": { "source": "element" }, "gathered": { "source": "element", "population": { "reach": 1.2, "coherence": 0.7 } }, "batch": { "source": "lot" }, "fragment": { "source": "piece" }, "panel": { "source": "object" } } }
+{ "material_identity": { "piece_by_piece": { "source": "element" }, "gathered": { "source": "element", "reach": 1.2, "coherence": 0.7 }, "batch": { "source": "lot" }, "fragment": { "source": "piece" }, "panel": { "source": "object" } } }

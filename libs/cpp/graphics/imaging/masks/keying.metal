@@ -1,6 +1,8 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/color/luminance.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
 #include "keying.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -16,7 +18,7 @@
     constexpr float margin = 0.35F;
     const uint2 position = grid_position();
     const auto stops = [&](const float4 sample) {
-        const float light = metal::dot(sample.rgb, float3(key.luminance));
+        const float light = Light_weights(key.light)(sample.rgb);
         return present(light_stops(light), metal::isfinite(light));
     };
     const float4 sample = frame.read(position);

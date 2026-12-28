@@ -47,10 +47,7 @@ struct Region {
 
 struct Node {
     std::string stage;
-    std::vector<std::byte> record;
-    std::uint32_t before{};
-    std::uint32_t second{};
-    std::shared_ptr<const material_design> holder{};
+    std::string text;
 };
 
 struct Baked {
@@ -76,19 +73,20 @@ public:
     static auto open(std::span<const std::filesystem::path> beside = {}) -> std::expected<Library, metal::Compute_error>;
 
     auto handle() const [[clang::lifetimebound]] -> material_library&;
+    auto records() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
     auto usage() const -> material_usage;
-    auto formed(std::string_view steps, std::span<const Node> under = {}) const -> std::expected<std::vector<Node>, metal::Compute_error>;
     auto chain(std::string_view name) const -> std::expected<std::vector<Node>, metal::Compute_error>;
+    auto design(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_design>, metal::Compute_error>;
     auto program(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
     auto appearance(std::span<const Node> chain) const -> std::expected<appearance::Appearance, metal::Compute_error>;
 
 private:
-    explicit Library(std::shared_ptr<material_library> library) noexcept
-        : library_{std::move(library)} {}
+    explicit Library(std::shared_ptr<material_library> library);
 
     std::shared_ptr<material_library> library_;
+    std::vector<material_stage> stages_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -109,7 +107,11 @@ auto answer(std::invocable<const material_error* _Nullable* _Nonnull> auto call)
 
 auto note_stall(std::string_view message) -> void;
 
-auto node_of(const material_stage& stage, const material_preset& preset) -> Node;
+auto node_of(const material_stage& stage, const material_preset& preset, std::string_view rest = {}) -> Node;
+
+auto edited(const material_design& design, std::span<const material_edit> edits) -> std::expected<std::shared_ptr<material_design>, metal::Compute_error>;
+
+auto compiled(const material_design& design) -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
 
 auto target_for(Region region) -> std::expected<id<MTLTexture>, metal::Compute_error>;
 
@@ -118,8 +120,6 @@ auto bake(material_program& program, Region region, id<MTLTexture> _Nonnull outp
 auto bake(material_program& program, Region region, const material_environment& environment = {}) -> std::expected<Baked, metal::Compute_error>;
 
 auto sample(material_program& program, std::size_t count) -> std::expected<std::vector<packed_float4>, metal::Compute_error>;
-
-auto native_nodes(std::span<const Node> chain [[clang::lifetimebound]]) -> std::vector<material_node>;
 
 auto color_and_roughness(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float, 4>;
 

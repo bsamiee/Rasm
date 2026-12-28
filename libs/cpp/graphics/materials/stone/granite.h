@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
@@ -36,19 +37,16 @@ typedef struct material_crystal_tint {
 } material_crystal_tint;
 
 typedef struct material_granite_mineral {
-    material_crystal_tint body MEANING("Color of the crystal");
+    material_constituent body MEANING("Substance of the crystal, in the color of its rim");
+    packed_float3 core COLOR("Color at its nucleus");
+    float zoning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean weight of that color, each crystal zoning outward from it by its own amount");
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of tone between crystals") USUAL(0.0F, 0.5F);
-    packed_float3 free_path PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean free path per channel");
-    float scattering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that scatters inside");
     material_crystal_tint luster MEANING("Color of light returned by planes inside the crystal");
     float glance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light those planes return when they face it");
     material_crystal_grain grain;
     material_crystal_planes cleavage;
     material_crystal_planes crossing;
     float luster_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the planes that return it") USUAL(0.1F, 0.5F);
-    float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction") USUAL(1.4F, 2.5F);
-    float gloss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the best polish leaves") USUAL(0.02F, 0.3F);
-    float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10") USUAL(0.2F, 0.75F);
     float rim PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Change of tone where the crystal meets the next");
     float rim_width PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of that rim");
 } material_granite_mineral;
@@ -72,6 +70,7 @@ typedef struct ROLE(substance, 0.3F) material_granite {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
@@ -87,7 +86,7 @@ struct Crystal_section {
     Dual<2> buried;
     Dual<2> cleavage;
     float2 hardness MEANING("Mohs over 10, and its square");
-    float2 glints = 0.0F;
+    shading::Flakes flakes = {};
     uint phase;
     uint key;
     Dual<2> edge = -FLT_MAX;
@@ -103,7 +102,7 @@ static inline auto sample_parting(const material_crystal_planes planes, const Cr
     const float mean = metal::min(safe_div(opening, planes.pitch), 0.5F);
     const auto split = [&] {
         const Lamella leaf = crystal.lamella(axis, planes.pitch, planes.variation, mottle * planes.bend, at);
-        const float opened = (band_coverage(leaf.contact, opening)).value * metal::saturate(0.5F + 2.0F * mottle.value);
+        const float opened = (outline_coverage(leaf.contact, 2.0F * opening)).value * metal::saturate(0.5F + 2.0F * mottle.value);
         return Parting{metal::mix(mean, opened, leaf.resolved), leaf.resolved * planes.turn * (float(leaf.index & 1) - 0.5F)};
     };
     return planes.pitch > 0.0F && crystal.reach > 0.0F ? split() : Parting{mean, 0.0F};
@@ -128,25 +127,21 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
     const Parting cross = sample_parting(mineral.crossing, crystal, float3(0.0F, 1.0F, 0.0F), mottle, at);
     const Dual<2> edge = along(crystal.edge, at);
     const float inside = 1.0F - metal::min(safe_div(mineral.rim_width, -edge.value, 1.0F), 1.0F);
-    const float rim = mineral.rim_width <= 0.0F ? 0.0F : distinct ? coverage(-edge - mineral.rim_width).value : 1.0F - inside * inside;
+    const float rim = mineral.rim_width <= 0.0F ? 0.0F : distinct ? shape_coverage(-edge - mineral.rim_width).value : 1.0F - inside * inside;
 
     const float4 tones = 1.0F + float4(mineral.cleavage.tone * broad.opened, mineral.crossing.tone * cross.opened, grain.strings * strung, mineral.rim * rim);
     const float tone = exponential_draw(mineral.spread * metal::rsqrt(crystal.population), crystal.draw.x) * metal::exp(grain.mottle * mottle.value) * tones.x * tones.y * tones.z * tones.w;
     const float inward = 1.0F - metal::saturate(crystal.arrival.value * crystal.arrival.value);
     const auto zoned = [&](const material_crystal_tint tint, const float weight) { return metal::mix(float3(tint.rim), float3(tint.core), metal::saturate(2.0F * weight * tint.zoning) * inward); };
-    const float3 body = metal::saturate(zoned(mineral.body, cores.x) * tone);
-    const float ior = metal::max(mineral.ior, 1.0F);
-    const auto rock = with<&metal_surface_properties::base,
-        &metal_surface_properties::subsurface,
-        &metal_surface_properties::subsurface_radius,
-        &metal_surface_properties::ior,
-        &metal_surface_properties::roughness>(blank, float4(body, 1.0F), float4(body, mineral.scattering), float4(mineral.free_path, 0.0F), ior, mineral.gloss);
+    const float3 color = metal::saturate(zoned({mineral.body.color, mineral.core, mineral.zoning}, cores.x) * tone);
+    const float ior = mineral.body.index();
+    const auto rock = with<&material_constituent::color>(mineral.body, packed_float3(color)).surface(blank);
 
     const Crystal_section plain{
         .surface = rock,
         .buried = 0.0F,
         .cleavage = distinct ? along(crystal.along_axis(float3(0.0F, 0.0F, 1.0F)), at) * metal::copysign(1.0F, metal::dot(crystal.frame[2], at.normal())) : Dual<2>(),
-        .hardness = mineral.hardness * float2(1.0F, mineral.hardness),
+        .hardness = mineral.body.hardness * float2(1.0F, mineral.body.hardness),
         .phase = crystal.phase,
         .key = crystal.key,
         .edge = distinct ? edge : Dual<2>(-FLT_MAX),
@@ -155,7 +150,7 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
     const auto lustrous = [&] {
         const float escape = ior - metal::sqrt(ior * ior - 1.0F) + mineral.luster_roughness * mineral.luster_roughness;
         const Facet planes = crystal.facet(metal::normalize(float3(broad.turn, cross.turn, 1.0F)), escape, at);
-        const float steep = metal::length(metric_slope(at, planes.plane).xy);
+        const float steep = metal::length(metric_relief(at, planes.plane).slope);
         const float sine = metal::min(1.0F, 2.0F * ior * steep / (1.0F + steep * steep));
         const float mirrored = safe_div(sine / (1.0F + metal::sqrt(1.0F - sine * sine)), steep, ior);
         const float returned = mineral.glance * planes.seen * metal::saturate(1.0F + 2.0F * grain.mottle * mottle.value) * (1.0F - metal::max(broad.opened, cross.opened)) * (1.0F - rim);
@@ -167,12 +162,12 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
             &metal_surface_properties::specular,
             &metal_surface_properties::conductor,
             &metal_surface_properties::edge,
-            &metal_surface_properties::roughness>(rock, float4(1.0F), ior, mineral.gloss, 0.0F, float4(rock.specular.rgb, 0.0F), float4(luster, 1.0F), luster, mineral.luster_roughness);
+            &metal_surface_properties::roughness>(rock, float4(1.0F), ior, mineral.body.roughness, 0.0F, float4(rock.specular.rgb, 0.0F), float4(luster, 1.0F), luster, mineral.luster_roughness);
         const float area = phase.growth.habit.size * phase.growth.habit.size;
         const float density = distinct ? 0.0F : safe_div(returned, area);
         const float reflected = distinct ? 1.0F : metal::sqrt(returned);
-        return returned > 0.0F ? with<&Crystal_section::surface, &Crystal_section::buried, &Crystal_section::glints>(
-                                     plain, phase_mixed(rock, inner, returned), planes.plane * (mirrored * reflected), density * float2(1.0F, mineral.luster_roughness * mineral.luster_roughness))
+        return returned > 0.0F ? with<&Crystal_section::surface, &Crystal_section::buried, &Crystal_section::flakes>(
+                                     plain, phase_mixed(rock, inner, returned), planes.plane * (mirrored * reflected), shading::Flakes::of(density, mineral.luster_roughness))
                                : plain;
     };
     return mineral.glance > 0.0F ? lustrous() : plain;
@@ -198,11 +193,11 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
             [&](const Crystal_section before, const Crystallite crystal, const Dual<2> share) {
                 const Crystal_section next = sample_crystal_section(phases[crystal.phase], crystal, at, sawn.surface);
                 const Crystal_section most = share.value > 0.5F ? next : before;
-                return share.value < 1.0F ? with<&Crystal_section::surface, &Crystal_section::buried, &Crystal_section::hardness, &Crystal_section::glints>(most,
+                return share.value < 1.0F ? with<&Crystal_section::surface, &Crystal_section::buried, &Crystal_section::hardness, &Crystal_section::flakes>(most,
                                                 phase_mixed(before.surface, next.surface, share.value),
                                                 mix(before.buried, next.buried, share),
                                                 metal::mix(before.hardness, next.hardness, share.value),
-                                                metal::mix(before.glints, next.glints, share.value))
+                                                before.flakes.mixed(next.flakes, share.value))
                                           : next;
             });
     };
@@ -216,10 +211,8 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
         const bool vein = veiled > 0.5F;
         const Dual<2> resistance(rock.hardness.x, 0.0F, metal::float2x2(0.0F), metal::fdim(rock.hardness.y, rock.hardness.x * rock.hardness.x));
         const float2 body = fold(Steps<material_crystal_phases>(), float2(0.0F), [&](const uint index, const float2 sum) {
-            return sum + phases[index].growth.population.share * float2(phases[index].mineral.hardness, 1.0F);
+            return sum + phases[index].growth.population.share * float2(phases[index].mineral.body.hardness, 1.0F);
         });
-        const float density = sawn.glint_density + rock.glints.x * shown.value;
-        const float spread = sawn.glint_density * sawn.glint_roughness * sawn.glint_roughness + rock.glints.y * shown.value;
         return sawn
             .with<&Surface_state::surface,
                 &Surface_state::constituent,
@@ -229,8 +222,7 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
                 &Surface_state::constituent_cleavage,
                 &Surface_state::constituent_edge,
                 &Surface_state::constituent_breadth,
-                &Surface_state::glint_density,
-                &Surface_state::glint_roughness>(surface,
+                &Surface_state::flakes>(surface,
                 vein ? uint(material_crystal_phases) : rock.phase,
                 vein ? sawn.element : sawn.element ^ rock.key,
                 above.hardness + (shown + above.unstated) * resistance,
@@ -238,8 +230,7 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
                 vein ? Dual<2>() : rock.cleavage,
                 vein ? above.edge : rock.edge,
                 vein ? above.breadth : rock.breadth,
-                density,
-                metal::sqrt(safe_div(spread, density)))
+                sawn.flakes.added(rock.flakes.thinned(shown.value)))
             .raised(above.rise + shown * rock.buried);
     };
     return place.above.open() ? beneath() : place.above.laid(sawn, uint(material_crystal_phases));

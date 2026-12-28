@@ -1,0 +1,58 @@
+{
+    "effect_volume": {
+        "smoke": {
+            "synonyms": ["oil smoke", "stage smoke"],
+            "amount": 0.0002,
+            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.7, "alpha": 0.0 }, "second": { "asymmetry": -0.2, "alpha": 0.0 }, "share": 0.15 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 4000.0, "exponent": 1.4, "albedo": [0.96, 0.96, 0.96] } },
+            "tint": [1.0, 1.0, 1.0],
+            "dyeing": 0.0,
+            "air": 293.0,
+            "fire": "gas"
+        },
+        "soot": {
+            "base": "smoke",
+            "synonyms": ["black smoke"],
+            "amount": 0.0005,
+            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.6, "alpha": 0.0 }, "second": { "asymmetry": 0.0, "alpha": 0.0 }, "share": 0.0 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 8700.0, "exponent": 1.0, "albedo": [0.2, 0.2, 0.2] } },
+            "source": "https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nistir6469.pdf"
+        },
+        "steam": { "base": "smoke", "amount": 0.004, "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.85, "alpha": 0.0 }, "second": { "asymmetry": -0.1, "alpha": 0.0 }, "share": 0.05 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 300.0, "exponent": 0.0, "albedo": [1.0, 1.0, 1.0] } } },
+        "dust": { "base": "smoke", "amount": 0.001, "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.75, "alpha": 0.0 }, "second": { "asymmetry": -0.15, "alpha": 0.0 }, "share": 0.1 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 600.0, "exponent": 0.3, "albedo": [0.86, 0.76, 0.6] } } },
+        "wisps": {
+            "base": "smoke",
+            "synonyms": ["incense", "cigarette smoke", "smoke from a wick"],
+            "amount": 0.004,
+            "variation": 1.0,
+            "sheet": 0.0008,
+            "layers": 4,
+            "noise": { "scale_x": 0.12, "scale_y": 0.12, "octaves": { "detail": 1.0, "roughness": 0.45, "lacunarity": 2.0 }, "distortion": 0.6, "stages": 2, "dimensions": 4 },
+            "along": [0.0, 1.0, 0.0],
+            "stretch": 3.0,
+            "noise_cells": 128
+        },
+        "haze": { "base": "smoke", "synonyms": ["hazer"], "amount": 1e-5 },
+        "ink": {
+            "base": "smoke",
+            "synonyms": ["dye"],
+            "amount": 0.05,
+            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.0, "alpha": 0.0 }, "second": { "asymmetry": 0.0, "alpha": 0.0 }, "share": 0.0 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 1500.0, "exponent": 0.0, "albedo": [0.0, 0.0, 0.0] } },
+            "tint": [0.02, 0.05, 0.16],
+            "dyeing": 1.0
+        },
+        "fog": {
+            "base": "smoke",
+            "amount": 1.0,
+            "medium": {
+                "code": "droplets",
+                "phase": { "first": { "asymmetry": 0.0, "alpha": 0.0 }, "second": { "asymmetry": 0.0, "alpha": 0.0 }, "share": 0.0 },
+                "emission": [0.0, 0.0, 0.0],
+                "droplets": { "diameter": 1e-5, "content": 5e-5, "liquid_density": 1000.0, "liquid_ior": 1.333, "liquid_absorption": [0.0, 0.0, 0.0] }
+            }
+        },
+        "candle": { "base": "soot", "form": "flame", "amount": 1.0, "flame": "candle", "fire": "wax" },
+        "gas_jet": { "base": "candle", "flame": "gas_jet", "fire": "gas" },
+        "torch": { "base": "candle", "flame": "torch" },
+        "campfire": { "base": "candle", "flame": "campfire", "fire": "wood" },
+        "bonfire": { "base": "candle", "flame": "bonfire", "fire": "wood" }
+    }
+}

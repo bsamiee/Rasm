@@ -230,7 +230,9 @@ auto detailed(Failure failure, const char* key, std::uint64_t place) -> Failure 
     return operation.planner(operation.record, &request, storage.data(), storage.size(), &refusal);
 }
 
-auto plan_in(std::span<const std::byte> storage [[clang::lifetimebound]]) -> const scheduling_plan& { return *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())); }
+auto plan_in(std::span<const std::byte> storage [[clang::lifetimebound]]) -> const scheduling_plan& {
+    return *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
+}
 
 }
 
@@ -239,10 +241,11 @@ auto plan_in(std::span<const std::byte> storage [[clang::lifetimebound]]) -> con
 auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure> {
     const auto& [control, value, least, most, row, _] = refusal;
     const auto stated = [&] {
-        auto reason = failure(Cause::invalid, std::format("{} is {}, outside {} to {}", control, value, least, most)).error();
-        reason.place = control;
+        const auto place = spelled(control);
+        auto reason = failure(Cause::invalid, std::format("{} is {}, outside {} to {}", place, value, least, most)).error();
+        reason.place = place;
         reason.details = {
-            {.key = SCHEDULING_ERROR_CONTROL_KEY, .value = std::string{control}},
+            {.key = SCHEDULING_ERROR_CONTROL_KEY, .value = place},
             {.key = SCHEDULING_ERROR_VALUE_KEY, .value = value},
             {.key = SCHEDULING_ERROR_LEAST_KEY, .value = least},
             {.key = SCHEDULING_ERROR_MOST_KEY, .value = most}
@@ -652,14 +655,14 @@ auto Executor::Lowering::pass_of(const Section& section, const scheduling_pass& 
         .kernel =
             {.name = stated.function,
                 .constants = viewed(stated.constants, stated.constant_count) | std::views::transform([](const scheduling_constant& constant) static {
-                    return Constant{.index = constant.index, .value = constant.value, .type = static_cast<MTLDataType>(constant.type)};
+                    return Constant{.index = constant.index, .value = constant.value, .type = constant.type};
                 }) | std::ranges::to<std::vector>(),
                 .reachable = listed(stated.linked, stated.linked_count),
                 .chain = borrowed(stated.chain).transform([&](const scheduling_chain& chain) {
                     return Chain{
                         .name = chain.name,
                         .steps = listed(chain.steps, chain.step_count) | std::views::transform([](const std::string& step) static { return Function{.name = step}; }) | std::ranges::to<std::vector>(),
-                        .advance = chain.advance != nullptr ? chain.advance : "",
+                        .advance = spelled(chain.advance),
                         .inputs = chain.inputs
                     };
                 }),
@@ -667,7 +670,7 @@ auto Executor::Lowering::pass_of(const Section& section, const scheduling_pass& 
         .origin = MTLSizeMake(stated.origin[0], stated.origin[1], stated.origin[2]),
         .reached = section.operation.reached,
         .weight = stated.weight > 0.0F ? static_cast<double>(stated.weight) : 1.0,
-        .partition = static_cast<Axes>(stated.cut)
+        .cut = stated.cut
     };
     const auto image = [&](const scheduling_argument& argument) {
         return part_of(static_cast<id<MTLTexture>>(resource_of(argument.resource).resource), argument).transform([&](id<MTLTexture> _Nullable part) {

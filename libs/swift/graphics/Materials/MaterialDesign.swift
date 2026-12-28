@@ -13,7 +13,7 @@ public import ShadingLayout
         public let url: URL?
         public let isColor: Bool
 
-        var source: PictureCache.Source? { url.map { url in PictureCache.Source(url: url, isColor: isColor) } }
+        var source: PictureCache.Source? { url.map { url in PictureCache.Source(picture: .file(url, holds: isColor ? .color : .data)) } }
     }
 
     public struct Variant: Hashable, Sendable {
@@ -24,6 +24,7 @@ public import ShadingLayout
     let handle: material_design
     public let library: MaterialLibrary
     private let directory: URL?
+    private let held: [MaterialProgram.ImageBinding]
     public let images: [Image]
     public let variants: [Variant]
 
@@ -46,15 +47,18 @@ public import ShadingLayout
         try self.init(String(decoding: json, as: UTF8.self), in: library)
     }
 
-    public convenience init(_ material: Material, in library: MaterialLibrary, relativeTo directory: URL? = nil) throws(RenderingError) {
-        let arena = Arena()
-        defer { withExtendedLifetime((library, arena, material)) {} }
-        let graph = try unsafe material.graph(in: library, arena: arena)
+    @concurrent public convenience init(_ material: Material, in library: MaterialLibrary, relativeTo directory: URL? = nil) async throws(RenderingError) {
+        let bound = material.pictures.filter { picture in picture.fileURL == nil }
+        let drawn = try await bound.concurrentMap { picture async throws(RenderingError) in (picture, try await library.pictures.picture(PictureCache.Source(picture: picture))) }
+        let textures = Dictionary(uniqueKeysWithValues: drawn)
+        let writer = MaterialGraph(in: library, drawing: textures)
+        defer { withExtendedLifetime((library, writer, material)) {} }
+        let graph = try unsafe writer.graph(of: material)
         let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_create(library.handle, graph, design, error) }
-        unsafe self.init(made, in: library, relativeTo: directory)
+        unsafe self.init(made, in: library, relativeTo: directory, holding: Array(textures.values))
     }
 
-    @unsafe private init(_ handle: material_design, in library: MaterialLibrary, relativeTo directory: URL?) {
+    @unsafe private init(_ handle: material_design, in library: MaterialLibrary, relativeTo directory: URL?, holding held: [MaterialProgram.ImageBinding] = []) {
         let graph = unsafe library.runtime.design_graph_read(handle).pointee
         images = unsafe UnsafeBufferPointer(start: graph.images, count: graph.image_count).map { image in
             let path = unsafe String(cString: image.path)
@@ -67,6 +71,7 @@ public import ShadingLayout
         }
         self.library = library
         self.directory = directory
+        self.held = held
         unsafe self.handle = handle
     }
 
@@ -98,13 +103,13 @@ public import ShadingLayout
         defer { withExtendedLifetime((self, arena, edits)) {} }
         let records = unsafe edits.map { edit in unsafe edit.record(in: arena) }
         let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_edit(handle, arena.copy(records), records.count, design, error) }
-        return unsafe MaterialDesign(made, in: library, relativeTo: directory)
+        return unsafe MaterialDesign(made, in: library, relativeTo: directory, holding: held + edits.flatMap(\.held))
     }
 
     public func lifting(_ place: String) throws(RenderingError) -> MaterialDesign {
         defer { withExtendedLifetime(self) {} }
         let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_lift(handle, place, design, error) }
-        return unsafe MaterialDesign(made, in: library, relativeTo: directory)
+        return unsafe MaterialDesign(made, in: library, relativeTo: directory, holding: held)
     }
 
     public func changes(from other: MaterialDesign) throws(RenderingError) -> [String] {
@@ -283,7 +288,7 @@ extension MaterialDesign {
             case .choice:
                 let held = numbers.first.map { number in Int64(number) }
                 return parameter.cases.first { _, value in value == held }.map { name, _ in .choice(name) } ?? .numbers(numbers)
-            case .entry, .surface: return .reference(Int(numbers.first ?? 0))
+            case .entry, .surface, .field: return .reference(Int(numbers.first ?? 0))
             case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(position.path)" })
             case .word: return .word
             case .guide: return .guide
@@ -342,6 +347,13 @@ extension MaterialDesign {
         private let place: String
         private let kind: material_edit_kind
         private let content: Content
+
+        fileprivate var held: [MaterialProgram.ImageBinding] {
+            switch content {
+            case .design(let design): design.held
+            case .nothing, .text, .numbers: []
+            }
+        }
 
         public static func set(_ place: String, _ numbers: Double...) -> Self { set(place, numbers) }
         public static func set(_ place: String, _ numbers: [Double]) -> Self { Self(place: place, kind: .lanes, content: .numbers(numbers)) }

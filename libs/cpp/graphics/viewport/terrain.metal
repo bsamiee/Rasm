@@ -18,7 +18,7 @@ struct Written_surface {
         const bool held = surface.coverage > 0.0F;
         const simd_uint2 name = viewport_identity_packed(surface.identity);
         positions.write(held ? float4(surface.position, surface.coverage) : float4(0.0F), pixel);
-        normals.write(held ? float4(surface.normal, 0.0F) : float4(0.0F), pixel);
+        write_bound(normals, held ? float4(surface.normal, 0.0F) : float4(0.0F), pixel);
         write_bound(identities, held ? uint4(name, 0U, 0U) : uint4(0U), pixel);
     }
 };
@@ -34,8 +34,8 @@ struct Written_surface {
 
 [[kernel]] void viewport_terrain_mapped(const metal::texture2d<float, metal::access::write> positions [[texture(0)]],
     const metal::texture2d<float, metal::access::write> normals [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> heights [[texture(2)]],
-    const metal::texture2d<uint, metal::access::write> identities [[texture(3)]],
+    const metal::texture2d<uint, metal::access::write> identities [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> heights [[texture(3)]],
     const constant viewport_terrain& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::Terrain terrain{settings, heights, {}};
@@ -45,9 +45,9 @@ struct Written_surface {
 
 [[kernel]] void viewport_terrain_drawn(const metal::texture2d<float, metal::access::write> positions [[texture(0)]],
     const metal::texture2d<float, metal::access::write> normals [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> heights [[texture(2)]],
-    const metal::texture2d<float, metal::access::read> ceilings [[texture(3)]],
-    const metal::texture2d<uint, metal::access::write> identities [[texture(4)]],
+    const metal::texture2d<uint, metal::access::write> identities [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> heights [[texture(3)]],
+    const metal::texture2d<float, metal::access::read> ceilings [[texture(4)]],
     const constant viewport_terrain& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::Terrain terrain{settings, heights, ceilings};
@@ -76,5 +76,5 @@ struct Written_surface {
     const float2 held = read_or(before, pixel, float4(0.0F)).rg;
     const float2 sum = surface.coverage > 0.0F ? viewport::exposed(settings, suns, surface, pixel, held, visible) : held;
     total.write(float4(sum, 0.0F, 1.0F), pixel);
-    output.write(surface.coverage > 0.0F ? float4(viewport::exposure_number(settings.reading, sum), surface.coverage, 0.0F, 1.0F) : float4(0.0F), pixel);
+    write_bound(output, surface.coverage > 0.0F ? float4(viewport::exposure_number(settings.reading, sum), surface.coverage, 0.0F, 1.0F) : float4(0.0F), pixel);
 }

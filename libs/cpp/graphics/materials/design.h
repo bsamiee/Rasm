@@ -35,8 +35,8 @@ typedef struct material_node {
     const char* _Nonnull const* _Nullable stated MEANING(
         "Places inside the record its author set, as kiln.heat, the rest coming from its presets. Null in a composed graph states what differs from them");
     size_t stated_count;
-    uint32_t before MEANING("Node that made the surface a stage takes, or first field a field takes, counted from 1, 0 for none");
-    uint32_t second MEANING("Node or field a join adds, 0 for none");
+    uint32_t before MEANING("Node that made the surface a stage takes, counted from 1, 0 for none. A field leaves it at 0 and names other fields in its record");
+    uint32_t second MEANING("Node a join adds, 0 for none");
 } material_node;
 
 typedef struct material_image {
@@ -63,6 +63,22 @@ typedef struct material_graph {
     const material_variant* _Nullable variants MEANING("Named states of the design, each a list of edits. Filled by the library");
     size_t variant_count;
 } material_graph;
+
+// --- [INSTANCES]
+
+typedef struct material_instance {
+    void* _Nullable const* _Nullable textures MEANING("One texture for each image of the program's graph in order, null for the one it holds");
+    size_t texture_count MEANING("0 to keep every picture of the program");
+    const material_node* _Nullable given MEANING(
+        "What belongs to this surface and not to its design. A record at the place of a field stands for that field, as the strokes painted on one panel. "
+        "Rows at the place of a member a stage states as supplied go there, as the openings of one wall at formed[0].objects: stage names the record of a row, "
+        "record is the first one and size covers all of them. Rows with no place go to every list of that record in the program, in place of what the design states there");
+    size_t given_count;
+    uint32_t object MEANING("Number of the object. Everything a stage draws starts from it, so two walls of one design differ, and 0 leaves a design as it is alone");
+    uint32_t instance MEANING("Number of the copy of that object");
+    uint32_t face MEANING("Number of the face");
+    uint32_t reserved;
+} material_instance;
 
 // --- [EDITS]
 

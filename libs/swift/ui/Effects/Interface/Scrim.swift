@@ -1,33 +1,60 @@
-internal import Color
+public import Color
+internal import ColorUI
 public import CoreGraphics
 internal import EffectsLayout
+internal import Foundation
 internal import MemberwiseInit
+internal import ShadingLayout
 public import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct Scrim: DrawnEffect {
-    public var text: Color
-    public var ratio: CGFloat = 4.5
-    public var limit: CGFloat = 1
-    public var softness: CGFloat = 0.02
-    public var spread: CGFloat = 3
-    public var ownShare: CGFloat = 0.4
-    public var luminance: Image? = nil
-    public var historyShare: CGFloat = 0
+    public enum Measure: Equatable, Sendable {
+        case content
+        case picture(Image, earlier: CGFloat = 0)
+        case level(Double)
+    }
 
-    public var authoredColors: Set<Color> { [text] }
+    public var text: Color
+    public var contrast: Contrast = .text
+    public var color: Color? = nil
+    public var opacity: ClosedRange<CGFloat> = 0...1
+    public var outline: LayerOutline = .bounds
+    public var feather: EffectLength = 0
+    public var measure: Measure = .content
+    public var spread: EffectLength = 6
+    public var detail: CGFloat = 0.5
+    public var knee: CGFloat = 0.2
+    public var softening: CGFloat = 0
+
+    public var drivers: EffectDriver { outline.drivers }
+    public var authoredColors: Set<Color> { .stated(text, color) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let spread = !frame.context.reduceTransparency && luminance == nil && ownShare < 1 ? max(0, spread) : 0
-        let ink = frame.context.resolveLinearSRGB(text)
-        let flare: Float = 0.05
-        let level = max(0, simd_dot(SIMD3(ink.x, ink.y, ink.z), Gamut.sRGB.luminanceWeights)) + flare
-        let contrast = Float(max(1, ratio))
-        let record = effect_scrim(
-            dark: level / contrast - flare, light: level * contrast - flare, pole: level * level >= flare * (1 + flare) ? 0 : 1, limit: limit.unitShare, softness: softness.nonnegative,
-            spread: Float(spread), own: ownShare.unitShare, history: historyShare.unitShare, measured: luminance == nil ? 0 : 1)
-        return EffectDraw(InterfaceMark.scrim, record, images: [luminance], reach: CGSize(width: 3 * spread, height: 3 * spread))
+        let context = frame.context
+        let edge = outline.edge(in: frame)
+        let isSolid = context.reduceTransparency && outline != .bounds
+        let softening = context.reduceTransparency ? 1 : softening.unitShare
+        let ink = context.resolveLinearSRGB(text)
+        let tint = color.map(context.resolveLinearSRGB)
+        let measured: (kind: effect_scrim_measure, picture: Image?, level: Double, history: CGFloat) =
+            switch measure {
+            case .content: (.content, nil, 0, 0)
+            case .picture(let luminance, let earlier): (.picture, luminance, 0, earlier)
+            case .level(let level): (.level, nil, level, 0)
+            }
+        let spread = measure == .content || softening > 0 ? max(0, frame.points(spread)) : 0
+        let strength = tint?.w ?? 1
+        var record = effect_scrim()
+        record.tint = tint.map { tint in packed_float3(x: tint.x, y: tint.y, z: tint.z) } ?? effect_scrim_pole(ink)
+        record.opacity = isSolid ? .one : strength * SIMD2(opacity.lowerBound.unitShare, opacity.upperBound.unitShare)
+        (record.knee, record.detail, record.softening, record.spread) = (knee.unitShare, detail.unitShare, softening, Float(spread))
+        (record.measure, record.level, record.history) = (measured.kind, Float(max(0, measured.level)), measured.history.unitShare)
+        (record.feather, record.source, record.flow, record.regions) = (Float(max(0, frame.points(feather))), edge.source, Float(edge.flow), UInt32(edge.regions.count))
+        let ratio = contrast.promoted(for: Contrast.Preference(context.contrast)).wcag21 ?? 1
+        return EffectDraw(
+            InterfaceMark.scrim, effect_scrim_legible(record, ink, Float(ratio)), payload: Data(elements: edge.regions), images: [edge.image, measured.picture], reach: .square(Float(3 * spread)),
+            spread: .zero)
     }
 }

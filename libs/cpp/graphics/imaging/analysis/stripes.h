@@ -1,11 +1,19 @@
 #pragma once
 
+#include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
+#include "structure_tensor.h"
+#else
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,11 +22,25 @@ enum { stripes_constant_stage, stripes_rounds = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_stripes_role : uint32_t {
+    imaging_stripes_role_form MEANING("Directions the rows follow, as imaging_structure_plan measures them. Straight rows where absent"),
+    imaging_stripes_role_tone MEANING("Picture whose darkness moves rows and marks closer"),
+    imaging_stripes_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row passes"),
+    imaging_stripes_role_motion MEANING("Motion that carries the rows of the frame before"),
+    imaging_stripes_role_stripes MEANING(
+        "Rows and marks counted at each texel, whole at the middle of a row and of a mark. Blue holds what the corner shared with the right, lower and lower right texels does: 1 "
+        "where a row begins, -1 where one ends, 0.5 where directions turn too far to count and 2 where an outline passes. Alpha is the mean of the row wave nearby"),
+    imaging_stripes_role_waves MEANING(
+        "Rows a texel to the right and down, marks a texel along the row, and in alpha the trust in the direction, plus 2, 4, 8 and 16 where an outline lies on the way to "
+        "the right, left, lower and upper texel")
+} imaging_stripes_role;
+
 typedef enum Stripes_stage : uint32_t {
-    stripes_stage_waves MEANING("Rows and marks per texel, from directions and tone"),
     stripes_stage_descent MEANING("Phases of one level from the level above, or the first texel of all where none is bound"),
     stripes_stage_round MEANING("Each phase moved to what its neighbors expect of it"),
-    stripes_stage_finish MEANING("Adds what each corner holds, 1 where a row begins, -1 where one ends and 0.5 where the directions make a half turn, and how far ink strays there")
+    stripes_stage_finish MEANING("Turns the phases one way up, adds what each corner holds and starts the mean of the row wave along x"),
+    stripes_stage_waves MEANING("Turns the waves the same way up"),
+    stripes_stage_mean MEANING("Ends the mean of the row wave along y, from the finished phases and the turned waves")
 } Stripes_stage;
 
 typedef struct Stripes {
@@ -33,82 +55,186 @@ typedef struct Stripes {
     float reach PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Most times that distance shrinks or grows");
     packed_float4 tone MEANING("Weights of the four lanes of the tone picture whose sum with the ground is its darkness");
     float ground MEANING("Darkness where all four are 0");
+    float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a row can stray as it moves with the picture before it is laid again. 0 lays every frame from nothing")
+        USUAL(0.3F, 0.6F);
+    float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Seconds since the frame before");
     uint32_t level MEANING("Halvings of the picture this pass solves");
 } Stripes;
 
-static_assert(sizeof(Stripes) == 64U && alignof(Stripes) == 4U);
+typedef struct imaging_stripe_field {
+    Stripes rows MEANING("Its spacing is in pixels of the picture");
+    motion_field motion;
+} imaging_stripe_field;
 
+static_assert(sizeof(Stripes) == 72U && alignof(Stripes) == 4U);
+static_assert(sizeof(imaging_stripe_field) == 104U && alignof(imaging_stripe_field) == 4U);
+
+#ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
+MEANING("Texels a side of the solved pictures takes, where rows crowd at most so many times closer than their spacing in pixels")
+
+static inline uint32_t imaging_stripes_side(const uint32_t side, const float spacing, const float closest) {
+    const float texels = closest > 1.6F ? 2.5F * closest : 4.0F;
+    const float scaled = __builtin_ceilf((texels < spacing ? texels / spacing : 1.0F) * (float)side);
+    return scaled > 1.0F ? (uint32_t)scaled : 1U;
+}
+
+MEANING("Times closer than their spacing the rows crowd in the darkest places")
+
+static inline float imaging_stripes_crowded(const Stripes rows) {
+    const float closer = __builtin_powf(rows.middle, -rows.crowding.x);
+    return closer < 1.0F ? 1.0F : closer > rows.reach ? rows.reach : closer;
+}
+
+#pragma clang diagnostic pop
+
+[[gnu::nothrow]] size_t imaging_stripes_plan(
+    const imaging_stripe_field* _Nonnull field, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#else
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stripe_wave {
     float2 across;
     float2 along;
+    float trust;
+    uint closed;
 
     static auto of(const float4 stored, const float stagger) -> Stripe_wave {
         const float2 across = stored.xy;
-        return {across, safe_div(stored.z, metal::length(across)) * float2(across.y, -across.x) - stagger * across};
+        const uint closed = uint(stored.w) >> 1U;
+        return {across, safe_div(stored.z, metal::length(across)) * float2(across.y, -across.x) - stagger * across, stored.w - float(2U * closed), closed};
     }
+
+    static auto stored(const float3 rates, const float trust, const bool4 closed) -> float4 { return float4(rates, trust + metal::dot(float4(closed), float4(2.0F, 4.0F, 8.0F, 16.0F))); }
 
     auto facing(const Stripe_wave other) const -> float { return metal::dot(across, other.across) < 0.0F ? -1.0F : 1.0F; }
 
     auto rise(const float2 offset) const -> float2 { return float2(metal::dot(across, offset), metal::dot(along, offset)); }
 
-    auto turned(const float sign) const -> Stripe_wave { return {sign * across, sign * along}; }
+    auto turned(const float sense) const -> Stripe_wave { return {sense * across, sense * along, trust, closed}; }
+
+    auto closes(const int2 step) const -> bool2 { return bool2((uint2(closed) >> (uint2(0U, 2U) + uint2(step < 0))) & 1U) && step != 0; }
+
+    auto parted(const Stripe_wave beside, const int2 step) const -> bool { return metal::all(metal::abs(step) <= 1) && metal::all(closes(step) || beside.closes(-step).yx); }
+};
+
+struct Phase_mean {
+    float2 first = float2(0.0F);
+    float4 turns = float4(0.0F);
+    float senses = 0.0F;
+    float weight = 0.0F;
+
+    auto joined(const float2 phases, const float sense, const float share) const -> Phase_mean {
+        const float2 start = weight > 0.0F ? first : phases;
+        const float2 away = 2.0F * (phases - start);
+        return share > 0.0F ? Phase_mean{start, turns + share * float4(metal::cospi(away), metal::sinpi(away)), senses + share * sense, weight + share} : *this;
+    }
+
+    auto phases() const -> float2 { return weight > 0.0F ? first + metal::precise::atan2(turns.zw, turns.xy) / math_tau : float2(0.0F); }
+
+    auto sense() const -> float { return metal::copysign(1.0F, senses); }
 };
 
 struct Solved_rows {
     Ruled_place place;
     float strayed;
 
-    auto evened(const float width) const -> float { return metal::saturate(width - 2.0F * M_1_PI_F * metal::sinpi(width) * strayed); }
+    auto evened(const float width) const -> float { return metal::saturate(width - 2.0F * M_1_PI_F * metal::sinpi(metal::min(width, 1.0F)) * strayed); }
 };
 
-static inline auto stripe_beside(const float2 own, const float2 other, const float sign, const float2 rise) -> float2 {
-    const float2 away = sign * other - own - rise;
+struct Stripe_numbers {
+    metal::texture2d<float, metal::access::read> stripes;
+    metal::texture2d<float, metal::access::read> waves;
+    Ruled_place place;
+    float2 shift;
+    float2 uv;
+    float2 pixel;
+    float stagger;
+
+    auto operator()(const int2 mark) const -> int2 {
+        const auto met = [&] {
+            const float2 extent = float2(texture_extent(stripes));
+            const float2 cell = float2(mark) - shift;
+            const float2 away = cell - place.cell;
+            const float2 offset = safe_div(away.x * float2(place.across.y, -place.across.x) + away.y * float2(-place.along.y, place.along.x), float2(wedge(place.along, place.across)));
+            const float2 center = metal::clamp((uv + offset * pixel) * extent, float2(0.5F), extent - 0.5F);
+            const int2 texel = int2(metal::floor(center));
+            const Stripe_wave wave = Stripe_wave::of(clamped(waves, texel), stagger);
+            const float sense = metal::dot(wave.across, place.across) < 0.0F ? -1.0F : 1.0F;
+            const float2 phases = clamped(stripes, texel).xy + wave.rise(center - float2(texel) - 0.5F);
+            return int(sense) * mark + int2(metal::rint(phases.yx - sense * cell));
+        };
+        return metal::is_null_texture(stripes) ? mark : met();
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto stripe_beside(const float2 own, const float2 other, const float sense, const float2 rise) -> float2 {
+    const float2 away = sense * other - own - rise;
     return own + rise + away - metal::rint(away);
 }
 
-static inline auto solved_rows(
-    const metal::texture2d<float, metal::access::read> stripes, const metal::texture2d<float, metal::access::read> waves, const float2 uv, const float2 pixel, const float stagger) -> Solved_rows {
+[[gnu::always_inline]] static inline auto solved_rows(const metal::texture2d<float, metal::access::read> stripes,
+    const metal::texture2d<float, metal::access::read> waves,
+    const float2 uv,
+    const float2 pixel,
+    const float stagger,
+    const Outline_marks outlines = {}) -> Solved_rows {
     struct Corner {
-        float2 phases;
+        float4 held;
         Stripe_wave wave;
-        float strayed;
-        float2 offset;
+        int2 cell;
+        float share;
     };
 
     struct Blend {
-        float4 turns;
-        Stripe_wave wave;
-        float strayed;
+        Phase_mean mean;
+        float2 across = float2(0.0F);
+        float2 along = float2(0.0F);
+        float strayed = 0.0F;
     };
 
     const float2 extent = float2(texture_extent(stripes));
     const float2 at = uv * extent - 0.5F;
     const float2 base = metal::floor(at);
-    const auto corner = [&](const float2 step) {
-        const int2 cell = int2(base + step);
-        const float4 held = clamped(stripes, cell);
-        return Corner{held.xy, Stripe_wave::of(clamped(waves, cell), stagger), held.w, at - base - step};
-    };
-    const Corner nearest = corner(metal::round(at - base));
-    const float2 own = nearest.phases + nearest.wave.rise(nearest.offset);
-    const Blend blend = fold(Steps<4U>(), Blend{float4(0.0F), {float2(0.0F), float2(0.0F)}, 0.0F}, [&](const uint index, const Blend held) {
-        const Corner other = corner(float2(uint2(index, index >> 1U) & 1U));
-        const float2 shares = 1.0F - metal::abs(other.offset);
-        const float share = shares.x * shares.y;
-        const float sign = nearest.wave.facing(other.wave);
-        const Stripe_wave wave = other.wave.turned(sign);
-        const float2 away = 2.0F * (sign * other.phases + wave.rise(other.offset) - own);
+    const float2 near = metal::round(at - base);
+    const auto corners = collected<4U>([&](const uint index) {
+        const float2 step = metal::abs(near - float2(uint2(index, index >> 1U) & 1U));
+        const int2 cell = metal::clamp(int2(base + step), int2(0), int2(extent) - 1);
+        const float2 shares = 1.0F - metal::abs(at - base - step);
+        return Corner{stripes.read(uint2(cell)), Stripe_wave::of(waves.read(uint2(cell)), stagger), cell, metal::max(shares.x * shares.y, FLT_EPSILON)};
+    });
+    const auto parted = [&](const uint from, const uint to) { return corners[from].wave.parted(corners[to].wave, corners[to].cell - corners[from].cell); };
+    const bool split = parted(0U, 1U) || parted(0U, 2U) || parted(1U, 3U) || parted(2U, 3U);
+    const bool drawn = !metal::is_null_texture(outlines.sides);
+    const auto met = [&](const uint index) { return !split || !(drawn ? outlines.between(uv, (float2(corners[index].cell) + 0.5F) / extent) : parted(0U, index)); };
+    const bool4 reached(met(0U), met(1U), met(2U), met(3U));
+    const uint first = reached.x ? 0U : reached.y ? 1U : reached.z ? 2U : reached.w ? 3U : 0U;
+    const Stripe_wave ruling = corners[first].wave;
+    const Blend blend = fold(Steps<4U>(), Blend{}, [&](const uint index, const Blend held) {
+        const Corner corner = corners[index];
+        const float sense = ruling.facing(corner.wave);
+        const Stripe_wave turned = corner.wave.turned(sense);
+        const float share = reached[index] || index == first ? corner.share : 0.0F;
         return Blend{
-            held.turns + share * float4(metal::cospi(away), metal::sinpi(away)), {held.wave.across + share * wave.across, held.wave.along + share * wave.along}, held.strayed + share * other.strayed
+            held.mean.joined(sense * corner.held.xy + turned.rise(at - float2(corner.cell)), sense, share),
+            held.across + share * turned.across,
+            held.along + share * turned.along,
+            held.strayed + share * corner.held.w
         };
     });
-    const float2 phases = own + metal::precise::atan2(blend.turns.zw, blend.turns.xy) / math_tau;
-    const float2 texels = pixel * extent;
-    return {{phases.yx, blend.wave.along * texels, blend.wave.across * texels}, blend.strayed};
+    const float2 texels = pixel * extent / blend.mean.weight;
+    return {{blend.mean.phases().yx, blend.along * texels, blend.across * texels}, blend.strayed / blend.mean.weight};
 }
 
 #endif

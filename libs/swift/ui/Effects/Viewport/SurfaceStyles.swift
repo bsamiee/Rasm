@@ -75,7 +75,7 @@ extension viewport_marks: CameraRecord {
 
     public static let drawn = Self(
         camera: .init(), frame: viewport_plane(origin: .init(), across: packed_float3(x: 1, y: 0, z: 0), up: packed_float3(x: 0, y: 1, z: 0)), paper: .model, unit: 1e-6, least: 6, growth: 2,
-        aspect: 0.2, sharpness: 0, softness: 0, weights: packed_float3(x: 0.2126, y: 0.7152, z: 0.0722), tone: SIMD2(1, 0), gamma: 1, ground: SIMD4(0.96, 0.94, 0.9, 1), outline: .zero,
+        steps: .infinity, aspect: 0.2, sharpness: 0, softness: 0, weights: packed_float3(x: 0.2126, y: 0.7152, z: 0.0722), tone: SIMD2(1, 0), gamma: 1, ground: SIMD4(0.96, 0.94, 0.9, 1), outline: .zero,
         outline_width: 0, reach: .infinity, count: 0, seed: 0)
 
     public static let hidden = Self.drawn.with { marks in
@@ -193,7 +193,7 @@ extension viewport_tone_table: CameraRecord {
 
     public static let captured = Self(
         camera: .init(), across: .init(tone: .right, range: SIMD2(-1, 1)), down: .init(tone: .up, range: SIMD2(1, -1)), light: packed_float3(x: 0.4, y: 0.6, z: 0.7), turn: 0, material: 1,
-        highlight: 0, shininess: 32)
+        highlight: 0, shininess: 32, colors: 0)
 
     public static let lit = Self.captured.with { table in
         table.across = .init(tone: .light, range: SIMD2(-1, 1))

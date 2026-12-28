@@ -13,12 +13,13 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/impressions.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
@@ -81,6 +82,9 @@ typedef struct ROLE(substance, 0.3F) material_composite {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the cured face");
     material_marks pinholes MEANING("Holes air left in that face, crowding at the corners between tows");
     material_packing air MEANING("Bubbles caught in the resin, seen through a clear face and opened by a cut");
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 2>;
+#endif
     STAGE
 } material_composite;
 
@@ -113,7 +117,7 @@ static inline auto cut_fibers(const material_fiber fiber, const float3 color, co
 // --- [CHOPPED_FIBERS]
 
 inline auto material_chips::pressed(const Surface_state held) const -> Cloth_layer {
-    const Strand_sample sample = chips.sampled<material_strand_visits / 2U>(straight_guide(held.stock, 0.0F), fiber);
+    const Strand_sample sample = chips.sampled<material_strand_visits / 2U>(straight_guide(held.stock, 0.0F, held.period), fiber);
     const float cover = sample.coverage();
     const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset().slope) / chips.width) : 0.0F;
     const float2 draw = normal_quantile(unit_draws(sample.element, 1U).xyz).xy;
@@ -187,8 +191,8 @@ inline auto material_honeycomb::cut(const Surface_state held, const float depth,
     const Dual<2> below(-at.point.z, float2(-at.dx.z, -at.dy.z));
     const Dual<2> climbed = fillet > 0.0F ? fillet * squared(max(1.0F - min(below, depth - below) / fillet, 0.0F)) : Dual<2>();
     const Dual<2> open = found.distance(place) - half_wall;
-    const Dual<2> foil = coverage(open);
-    const Dual<2> solid = coverage(open - climbed);
+    const Dual<2> foil = shape_coverage(open);
+    const Dual<2> solid = shape_coverage(open - climbed);
 
     const auto reached = [&](const float2 facing) {
         const float rate = -metal::dot(outward.xy, facing);
@@ -253,7 +257,7 @@ static inline auto tow_section(const material_weave& cloth, const Surface_locati
         const Dual<2> beside = (across - (number + 0.5F) * pitch[side]) / width;
         const Dual<2> above = (rise - level * (0.5F * thickness - height)) / height;
         const float seen = frequency_clamp(at.footprint() / (2.0F * height));
-        return coverage(squared(beside) + squared(above) - 1.0F) * seen + M_PI_F * width * height / (pitch[side] * thickness) * (1.0F - seen);
+        return shape_coverage(squared(beside) + squared(above) - 1.0F) * seen + M_PI_F * width * height / (pitch[side] * thickness) * (1.0F - seen);
     };
     return {metal::min(height, width) > 0.0F ? lens() : Dual<2>(), float3(facing.yx, 0.0F), as_type<uint>(int(number)) * 2U + uint(side)};
 }
@@ -271,6 +275,13 @@ static inline auto between_tows(const float2 pitch) {
 
 // --- [PLATE]
 
+inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 2> {
+    const float2 repeat = float2(cloth.ground.repeat()) * float2(cloth.warp.pitch, cloth.weft.pitch);
+    const Pattern_steps weave{float2(repeat.x, 0.0F), float2(0.0F, repeat.y), layup.laid(0U, layup.whole()).turn};
+    const Pattern_steps comb{float2(core.cell, 0.0F), core.cell * bearing(M_PI_F / 3.0F), 0.0F};
+    return {{layup.holds(material_ply_body_sheet) ? weave : Pattern_steps{}, layup.holds(material_ply_body_core) ? comb : Pattern_steps{}}};
+}
+
 [[gnu::always_inline]] inline auto material_composite::operator()(const Surface_state held) const -> Surface_state {
     constexpr float tilted = 0x1p-6F;
     constexpr float finest = 1.0e-6F;
@@ -280,7 +291,7 @@ static inline auto between_tows(const float2 pitch) {
     const Laid_ply first = layup.laid(0U, stack);
     const bool woven = first.ply.body == material_ply_body_sheet && stack.depth > 0.0F && metal::max(cloth.warp.yarn.diameter, cloth.weft.yarn.diameter) > 0.0F;
     const bool bundled = first.ply.body == material_ply_body_mat && chopped.chips.active();
-    const bool aired = air.volume * air.grading.openings().x > 0.0F;
+    const bool aired = air.volume * air.grading.coarsest() > 0.0F;
     const auto matrix = layup.adhesive.surface();
     const auto wet = [&](const float3 dry, const material_fiber fiber, const float load) { return wetted_fibers(dry, fiber, resin.index(), load, float3(layup.adhesive.color)); };
     const auto scattered = [&](const float coarsening, const float density, const uint seed) {
@@ -318,7 +329,7 @@ static inline auto between_tows(const float2 pitch) {
         const Dual<2> level = raw.height + crown + cover * poured + holes.rise;
         const Dual<2> top = sanded > 0.0F ? min(crest, level) : crest;
         const Dual<2> depth = level - top;
-        const Dual<2> filled = coverage(-depth);
+        const Dual<2> filled = shape_coverage(-depth);
         const float submersion = metal::max(depth.value, 0.0F);
 
         const auto bubbled = [&] {
@@ -326,11 +337,11 @@ static inline auto between_tows(const float2 pitch) {
             const float ring = 1.0F - critical * critical;
             const auto caught = [&](const Dual<2> over, const Boolean_element<2> pocket) {
                 const Dual<2> rim = length(pocket.local);
-                return over + (1.0F - over) * (coverage(rim - 1.0F) - coverage(rim - critical));
+                return over + (1.0F - over) * (shape_coverage(rim - 1.0F) - shape_coverage(rim - critical));
             };
             const auto merged = [&](const Dual<2> over, const Dual<2> found, const Boolean_level sieve) { return over + (1.0F - over) * (found * sieve.seen + sieve.covered() * ring); };
-            const float largest = air.grading.openings().x;
-            const Boolean_model law{.share = 1.5F * air.volume * (cover + crown) / air.grading.diameter(), .size = largest, .least = air.grading.finest / largest, .levels = 2U};
+            const float largest = air.grading.coarsest();
+            const Boolean_model law{.share = 1.5F * air.volume * (cover + crown) / air.grading.diameter(), .size = largest, .least = air.grading.finest() / largest, .levels = 2U};
             return boolean_fold<2>(law, site, branch(air.seed, 1U), Dual<2>(), caught, merged);
         };
         const float trapped = aired ? bubbled().value : 0.0F;
@@ -370,7 +381,7 @@ static inline auto between_tows(const float2 pitch) {
         const auto stacked = [&](const Laid_ply ply, const Surface_state before) -> Surface_state {
             const Surface_state body = before.with<&Surface_state::surface, &Surface_state::constituent>(matrix, 0U);
             const float2 repeat = ply.index > 0U ? (tows + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(before.element, 4U).xy : float2(0.0F);
-            const Surface_location seat{before.stock.point + float3(repeat, 0.0F), before.stock.dx, before.stock.dy};
+            const Surface_location seat{before.stock.point + float3(repeat, 0.0F), before.stock.dx, before.stock.dy, before.stock.curvature};
             const float load = fiber_volume * stack.depth;
             const Dual<2> above(seat.point.z, float2(seat.dx.z, seat.dy.z));
             const auto sheet = [&] {
@@ -388,7 +399,7 @@ static inline auto between_tows(const float2 pitch) {
                 const auto bare = layer.state.surface;
                 const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(
                     beneath(bare, wet(bare.base.rgb, chopped.fiber, load)), metal::max(bare.roughness, layup.adhesive.roughness), 0.0F);
-                const Dual<2> taken = layer.opacity * coverage(above);
+                const Dual<2> taken = layer.opacity * shape_coverage(above);
                 return body.replaced(face, taken, 1U).with<&Surface_state::element>(taken.value > 0.5F ? layer.state.element : body.element);
             };
             const auto pitted = [&](const Surface_state cured) {

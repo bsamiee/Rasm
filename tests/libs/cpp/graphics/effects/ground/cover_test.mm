@@ -23,7 +23,7 @@ auto draws(const effect_ground_cover_scene& scene) -> std::vector<effect_ground_
     const scheduling_request request{.width = 64, .height = 64};
     std::vector<std::max_align_t> storage(effect_ground_cover_plan(&scene, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(effect_ground_cover_plan(&scene, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     return graphics::scheduling::listed(plan.passes, plan.pass_count) | std::views::transform([](const scheduling_pass& pass) static {
         const auto arguments = graphics::scheduling::listed(pass.arguments, pass.argument_count);
         const auto held = std::ranges::find(arguments, sizeof(effect_ground_cover_frame), &scheduling_argument::size);

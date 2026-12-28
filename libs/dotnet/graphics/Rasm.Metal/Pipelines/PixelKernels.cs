@@ -110,7 +110,9 @@ internal static class PixelKernels {
             PositionalOperation.Opaque => new KernelRecord(ShaderFunction.Opaque),
             PositionalOperation.Unpremultiply => Unpremultiply,
             PositionalOperation.Premultiply => Premultiply,
-            PositionalOperation.EdgeSource edge => EdgeRecord(edge),
+            PositionalOperation.EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
+                measure = edge.Channel.Code(), light = edge.Channel == EdgeChannel.Luma ? new Light_weights { rgb = edge.Working.Luminance } : default,
+            }),
             PositionalOperation.BokehDepth depth => KernelRecord.Of(bind => new Defocus_radius {
                 scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
                 lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Optics },
@@ -119,12 +121,6 @@ internal static class PixelKernels {
             Screening screening => Impressions.Encode(screening),
             PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.Reciprocal),
         };
-
-    private static KernelRecord EdgeRecord(PositionalOperation.EdgeSource edge)
-        => edge.Channel.Map(
-            luma: KernelRecord.Of(new Edge_source_luma_parameters { luminance = edge.Working.Luminance }), color: new KernelRecord(ShaderFunction.Opaque),
-            hue: new KernelRecord(ShaderFunction.EdgeSourceHue), saturation: new KernelRecord(ShaderFunction.EdgeSourceSaturation),
-            value: new KernelRecord(ShaderFunction.EdgeSourceValue), alpha: new KernelRecord(ShaderFunction.EdgeSourceAlpha));
 
     internal static int GroundOffset {
         get {

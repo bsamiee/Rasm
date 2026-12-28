@@ -9,21 +9,10 @@
 #include "graphics/effects/light.h"
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/camera/flares.h"
-#include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Flare_colors {
-    const device float4* colors;
-
-    auto read(const uint2 index) const -> float4 { return colors[index.x]; }
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,18 +46,16 @@ struct Light_spread {
 };
 
 struct Lens_flare {
-    Flare_layer record;
+    shader_lens_flare record;
 
     auto operator()(const Site at) const -> float4 {
-        const float side = metal::rsqrt(metal::length_squared(float2(record.frame.rows[0])));
-        const float4 primary = at.ink(0U);
-        const float4 ghost_tint = at.ink(1U);
-        const Flare_colors colors{at.items<float4>()};
-        const auto spectrum = [&](const Flare_ramp ramp, const float place) {
-            const float4 tint = ramp.first == record.spectra.ghosts.first ? ghost_tint : primary;
-            return float4(ramp_sample(colors, ramp.first, ramp.count, ramp.offset, place).rgb * tint.rgb, tint.a);
-        };
-        const float3 light = flare_light(record, float3((at.position - at.bounds.xy) * (side / at.side()), side), spectrum).rgb;
+        const device float4* const colors = at.items<float4>();
+        const device imaging_flare_element* const elements = reinterpret_cast<const device imaging_flare_element*>(colors + record.colors);
+        const float2 source = anchor_point(record.lamp.anchor).xy / at.pixel;
+        const Flare_view view = Flare_view::of(record.flare, record.lamp.radius, source, 1.0F, at.texel(), at.extent() / at.pixel);
+        const auto element = [&](const uint index) { return imaging_flare_element(elements[index]); };
+        const auto color = [&](const imaging_flare_ramp ramp, const float share) { return ramp.count > 0U ? ramp_sample(colors, ramp.first, ramp.count, ramp.offset, share) : float4(1.0F); };
+        const float3 light = float3(record.lamp.light) * flare_elements(view, record.flare.elements, element, color);
         return metal::any(light > 0.0F) ? at.shown(at.linear(at.color) + float4(light, 0.0F)) : at.color;
     }
 };
@@ -79,46 +66,19 @@ struct God_rays {
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const auto lit = [&] {
-            const auto tap = [&](const float2 position) {
-                const float2 point = at.site.bounds.xy + position;
-                return at.site.contains(point) ? spread_source(at, record.source, point) : float3(0.0F);
+            const auto tap = [&](const float2 position, const float radius, const float2 across) {
+                const float2 point = at.site.bounds.xy + position + radius * across;
+                const auto read = [&] {
+                    const float3 light = spread_source(at, record.source, point);
+                    return float4(light, metal::saturate(metal::max3(light.r, light.g, light.b)));
+                };
+                return at.site.contains(point) ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);
             };
-            const float3 rays = ray_light(record.march, at.site.position - at.site.bounds.xy, tap).rgb;
-            return at.site.shown(at.site.linear(at.center()) + float4(at.site.linear(at.site.colors[0U]).rgb * rays, 0.0F));
+            const float4 rays = shaft_light(record.shafts, at.site.position - at.site.bounds.xy, at.site.side(), tap);
+            const float4 base = at.site.linear(at.center());
+            return at.site.shown(float4((1.0F - rays.a) * base.rgb + at.site.linear(at.site.colors[0U]).rgb * rays.rgb, base.a));
         };
-        return record.march.gain > 0.0F ? lit() : at.center();
-    }
-};
-
-struct Rim_light {
-    shader_rim_light record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const float4 center = at.center();
-        const auto rimmed = [&] {
-            const float2 fall = -central_difference([&](const float2 offset) { return float(at.tap(offset).a); }, float2(0.0F), record.width);
-            const float rim = metal::saturate(metal::dot(fall, record.facing));
-            return lit_surface(at.site.encoding, center, at.site.linear(at.site.colors[0U]).rgb * (rim * record.intensity));
-        };
-        return center.a < 1e-4F ? center : rimmed();
-    }
-};
-
-struct Backlit_tile {
-    shader_backlit_tile record;
-
-    auto operator()(const Site at) const -> float4 {
-        const float2 half_size = at.half_size();
-        const float radius = metal::max(record.radius, metal::min(half_size.x, half_size.y) * record.rounding);
-        const Shape_contour edge = Shape_contour::of(Rounded_rectangle{half_size * record.fill, float4(radius), 1.0F}, at.centered());
-        const float d = edge.distance;
-        const float glow = gaussian_weight(metal::max(d, 0.0F) * metal::max(d, 0.0F), record.falloff) * record.strength;
-        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(edge.slope, record.facing));
-        const float4 tile = float4(at.colors[1]) * shape_coverage(d, at.pixel);
-        const float4 glowing = at.ink(0U);
-        const Lit_layer lit{at.linear(tile), glowing.rgb * (glowing.a * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel))};
-        return source_over(at.shown(lit), at.color);
+        return record.shafts.shade > 0.0F || metal::any(float3(record.shafts.lamp.light) > 0.0F) ? lit() : at.center();
     }
 };
 
@@ -137,10 +97,8 @@ struct Indirect_light {
 
 INSTANTIATE_NAMED_VIEW("light_spread", Light_spread);
 INSTANTIATE_NAMED_VIEW("lens_flare", Lens_flare);
+INSTANTIATE_NAMED_EFFECT("image_lens_flare", Lens_flare);
 INSTANTIATE_NAMED_VIEW("god_rays", God_rays);
-INSTANTIATE_NAMED_VIEW("rim_light", Rim_light);
-INSTANTIATE_NAMED_EFFECT("image_rim_light", Rim_light);
-INSTANTIATE_NAMED_VIEW("backlit_tile", Backlit_tile);
-INSTANTIATE_NAMED_EFFECT("image_backlit_tile", Backlit_tile);
+INSTANTIATE_NAMED_EFFECT("image_god_rays", God_rays);
 INSTANTIATE_NAMED_VIEW("indirect_light", Indirect_light);
 INSTANTIATE_NAMED_EFFECT("image_indirect_light", Indirect_light);

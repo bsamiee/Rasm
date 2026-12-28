@@ -37,8 +37,10 @@ typedef struct material_placement {
 
 typedef struct material_domain {
     material_placement placement;
-    void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, null for a plane");
-    void* _Nullable charts MEANING("Integer texture naming the chart of each texel, null where all texels join");
+    void* _Nullable positions MEANING(
+        "Texture of points in meters with coverage in alpha, null for a plane. Past the border of a chart it can hold the point the surface goes on at with an alpha below 0. That texel is formed too "
+        "and reports a coverage of 0, so both sides of a seam agree near and far");
+    void* _Nullable charts MEANING("Integer texture naming the chart of each texel and of those it goes on in, null where all texels join");
     void* _Nullable slots MEANING("Integer texture naming the material of each texel, so several programs share one texture of positions. Null forms every covered texel");
     uint32_t width;
     uint32_t height;
@@ -122,22 +124,6 @@ typedef struct material_environment {
     material_passes passes MEANING("What the bake finds from the relief");
 } material_environment;
 
-// --- [INSTANCES]
-
-typedef struct material_instance {
-    void* _Nullable const* _Nullable textures MEANING("One texture for each image of the program's graph in order, null for the one it holds");
-    size_t texture_count MEANING("0 to keep every picture of the program");
-    const material_node* _Nullable given MEANING(
-        "What belongs to this surface and not to its design. A record at the place of a field stands for that field, as the strokes painted on one panel. "
-        "Rows at the place of a member a stage states as supplied go there, as the openings of one wall at formed[0].objects: stage names the record of a row, "
-        "record is the first one and size covers all of them");
-    size_t given_count;
-    uint32_t object MEANING("Number of the object. Everything a stage draws starts from it, so two walls of one design differ, and 0 leaves a design as it is alone");
-    uint32_t instance MEANING("Number of the copy of that object");
-    uint32_t face MEANING("Number of the face");
-    uint32_t reserved;
-} material_instance;
-
 // --- [OUTPUTS]
 
 typedef struct material_lane {
@@ -149,7 +135,7 @@ typedef struct material_lane {
 
 typedef struct material_plane {
     void* texture MEANING("Texture of the output size, in any format compute shaders write, that no other queue uses during the bake");
-    material_lane lanes[4] MEANING("What each channel holds. Channels past them hold 0, and 1 in alpha");
+    material_lane lanes MEANING("What each channel holds. Channels past them hold 0, and 1 in alpha")[4];
     uint32_t lane_count MEANING("Channels stated, 0 for every lane of the property the first one names, in its range");
     uint32_t reserved;
 } material_plane;
@@ -217,8 +203,7 @@ typedef struct material_cost {
         material_status, \
         (material_bake * bake, \
             const material_window* window, \
-            void* _Nullable commands MEANING( \
-                "Open MTLCommandBuffer that takes the whole window in one serial compute encoder, null to run it. Every stage must have run before and the window fit the pace"), \
+            void* _Nullable commands MEANING("Open MTLCommandBuffer that takes the whole window, null to run it. Every stage must have run before and the window fit the pace"), \
             uint32_t parts MEANING("Most parts to write before returning, 0 for all"), \
             const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
             double* _Nullable share MEANING("Share of the window done, written as it advances"), \

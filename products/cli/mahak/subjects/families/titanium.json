@@ -5,7 +5,9 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "titanium" },
-            { "stage": "material_finish", "base": "satin" }
+            { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
+            { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
+            { "stage": "material_tarnish", "base": "passive_titanium" }
         ]
     }
 ]

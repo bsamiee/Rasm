@@ -4,7 +4,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
-#include "motion.h"
+#include "graphics/shading/primitives.h"
 
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
@@ -15,6 +15,21 @@ extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum { frame_motion_constant_objects };
+
+typedef struct Object_motion {
+    metal_packed_float4x4 previous_from_current MEANING("Where a point of the object stood in the previous frame, in world space");
+    uint32_t first MEANING("First number it covers. Rows stand in the order of this number and none covers one of another");
+    uint32_t count MEANING("Numbers from there on that move with it, as the parts of one object");
+    float reactivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its history to give up, 1 where no vector follows what the object shows");
+} Object_motion;
+
+typedef struct Frame_motion {
+    shading_camera_view current;
+    shading_camera_pose previous MEANING("Camera of the frame before. Its lens may state another size, as after a resize");
+    uint32_t objects MEANING("Rows bound, one for each thing that moves. A number none covers moves with the camera alone");
+} Frame_motion;
 
 typedef enum history_role : uint32_t {
     history_role_light MEANING("Linear light of this frame, as noisy as it was drawn. A pixel that holds no number was not drawn"),
@@ -51,7 +66,7 @@ typedef struct History_filter {
 
 typedef struct History_parameters {
     metal_accumulation accumulation;
-    metal_depth_coding depth;
+    shading_camera_depth depth;
     motion_field motion MEANING("How the motion picture is stored. Vectors that lead back end at the previous frame, and a velocity is followed over the interval");
 } History_parameters;
 
@@ -69,7 +84,7 @@ typedef struct Frame_history {
 } Frame_history;
 
 typedef struct Froxel_grid {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     float reach MEANING("Meters from the eye to the end of the last slice");
     float growth MEANING("Exponent of distance over slices. 1 keeps them even");
 } Froxel_grid;
@@ -80,14 +95,18 @@ typedef struct Froxel_history {
     Froxel_grid previous;
 } Froxel_history;
 
+static_assert(sizeof(Object_motion) == 76U && alignof(Object_motion) == 4U);
+static_assert(sizeof(Frame_motion) == 300U && alignof(Frame_motion) == 4U);
 static_assert(sizeof(History_filter) == 40U && alignof(History_filter) == 4U);
 static_assert(sizeof(History_parameters) == 80U && alignof(History_parameters) == 4U);
-static_assert(sizeof(Frame_history) == 412U && alignof(Frame_history) == 4U);
-static_assert(__builtin_offsetof(Frame_history, motion) == 364U && __builtin_offsetof(Frame_history, frames) == 396U);
-static_assert(sizeof(Froxel_grid) == 160U && alignof(Froxel_grid) == 4U);
-static_assert(sizeof(Froxel_history) == 352U && alignof(Froxel_history) == 4U);
+static_assert(sizeof(Frame_history) == 380U && alignof(Frame_history) == 4U);
+static_assert(__builtin_offsetof(Frame_history, motion) == 332U && __builtin_offsetof(Frame_history, frames) == 364U);
+static_assert(sizeof(Froxel_grid) == 144U && alignof(Froxel_grid) == 4U);
+static_assert(sizeof(Froxel_history) == 320U && alignof(Froxel_history) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+PRESET motion_field frame_motion_field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 1U, .fit = picture_fit_stretched};
 
 PRESET Frame_history frame_history_live = {
     .accumulation = {.interval = 1.0F / 60.0F, .half_life = 0.5F, .response = 0.05F, .clip = 1.25F, .certainty = 3.0F, .separation = 0.02F, .turn = 0.436332F, .exposure = 1.0F},

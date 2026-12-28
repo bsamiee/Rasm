@@ -1,13 +1,10 @@
-project(rasm-denoising VERSION 0.1.0 DESCRIPTION "Take the noise out of rendered pictures, lightmaps and guides with Open Image Denoise through a C23 interface" LANGUAGES C CXX)
+project(rasm-denoising VERSION 0.1.0 DESCRIPTION "Take the noise out of rendered pictures, lightmaps and guides with Open Image Denoise through a C23 interface")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-set(package_dependencies rasm-scheduling rasm-shading)
 
 # --- [DISCOVERY]
 
 find_package(OpenImageDenoise CONFIG REQUIRED GLOBAL)
-include(GNUInstallDirs)
 
 # --- [PATHS]
 
@@ -31,7 +28,7 @@ add_library(${PROJECT_NAME} SHARED denoising.mm)
 target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE ${oidn_api} rasm-outcomes rasm-scheduling)
 target_exports(${PROJECT_NAME} denoising_)
-target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
+target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalPerformanceShaders)
 set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
 if(NOT oidn_rpath STREQUAL ".")
     set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY INSTALL_RPATH "@loader_path/${oidn_rpath}")

@@ -35,6 +35,7 @@ struct Seams {
 
     Recorder& recorder;
     Stages& stages;
+    const Seams* _Nullable finer{};
     bool found{};
 
     auto extents() const -> std::array<metal_grid_origin, 2U>;
@@ -43,12 +44,19 @@ struct Seams {
 
     auto form(const Tile& tile, std::size_t count) -> id<MTLBuffer>;
 
+    auto follow(const Seams& first) -> void {
+        cuts_ = first.cuts_;
+        found = first.found;
+    }
+
     auto forget() -> void {
         cuts_ = {};
         found = false;
     }
 
 private:
+    auto coarsened(const Seams& first, std::uint32_t axis, metal_grid_origin cut) -> Tile_seam;
+    auto searched(std::uint32_t axis, metal_grid_origin cut) -> Tile_seam;
     auto blended(const Tile& tile, std::uint32_t axis, std::uint32_t row, const std::function<id<MTLBuffer>(const Tile&, std::uint32_t)>& make) -> id<MTLBuffer>;
     auto across(const Tile& tile, std::uint32_t row, std::size_t count) -> id<MTLBuffer>;
 

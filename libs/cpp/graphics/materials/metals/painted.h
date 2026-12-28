@@ -1,6 +1,5 @@
 #pragma once
 
-#include "alloys.h"
 #include "corrosion.h"
 #include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
@@ -9,8 +8,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(substance, 0.2F) material_painted_metal {
-    material_metal metal;
+typedef struct ROLE(finish, 0.2F) material_painted_metal {
     material_paint paint MEANING("Coats over it, sound where no front arrived");
     material_corrosion corrosion MEANING("Corrosion of the ground before painting and at places opened by a later failure");
     material_leaks leaks MEANING("Material deposited by water from old sources and from newly opened coating failures");
@@ -26,32 +24,33 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
 
 #include "graphics/materials/coatings/films.h"
 #include "graphics/materials/composition.h"
+#include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/shading/numerics/dual.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_painted_metal::operator()(const Surface_state substrate) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_painted_metal::operator()(const Surface_state held) const -> Surface_state {
     const float elapsed = failure.active() || metal::min(failure.sites.speed, edge_delay) > 0.0F ? age : 0.0F;
-    const float primer_age = paint.primer.film.thickness > 0.0F ? elapsed * primer : elapsed;
+    const float primer_age = paint.coats.count > 1U ? elapsed * primer : elapsed;
     const float bare_metal_age = metal::min(primer_age, elapsed * bare);
-    const Surface_state bare_surface = substrate >> metal;
-    const Front opened = bare_metal_age > 0.0F ? failure(bare_surface, bare_metal_age, edge_delay) : Front{};
+    const Front opened = bare_metal_age > 0.0F ? failure(held, bare_metal_age, edge_delay) : Front{};
     const auto intact = [&]() __attribute__((always_inline)) {
-        const material_film film = paint.first_film();
-        const auto ground = [&](const Surface_state at) { return corrosion(at >> metal); };
-        const auto under = leveled(substrate, film.thickness > 0.0F ? film.leveling : 0.0F, corrosion(bare_surface), ground);
-        return paint.over(under, bare_surface, {failure, elapsed, edge_delay}, primer_age, opened.covered);
+        const auto ground = [&](const Surface_state at) { return corrosion(at); };
+        const Surface_state corroded = corrosion(held);
+        const auto failing = with<&material_detachment::fronts, &material_detachment::age, &material_detachment::border_delay>(paint.loss, failure, elapsed, edge_delay);
+        const auto coats = with<&material_paint::loss, &material_paint::undercoat>(paint, failing, primer);
+        return coats.over(corroded, laid_over(held, paint.coats.first[0].film, corroded, ground), {.share = opened.covered, .inside = -opened.depth});
     };
-    const Surface_state sealed = opened.covered.value < 1.0F ? intact() : bare_surface;
+    const Surface_state sealed = opened.covered.value < 1.0F ? (paint.coats.count > 0U ? intact() : corrosion(held)) : held;
     const auto weathered = [&] {
-        const Surface_state exposed = corrosion.over(bare_surface, {.age = corrosion.age + max(opened.age, 0.0F), .covered = 1.0F});
+        const Surface_state exposed = corrosion.over(held, {.age = corrosion.age + max(opened.age, 0.0F), .covered = 1.0F});
         return covered(sealed, exposed, opened.covered);
     };
     const Surface_state coated = opened.covered.value > 0.0F ? weathered() : sealed;
     const float reach = saturating_growth(max(opened.depth + opened.radius, 0.0F), corrosion.system.bleed).value;
-    const Dual<2> halo = opened.beyond(reach) * (1.0F - opened.covered) * corrosion.spilled(corrosion.air(bare_surface), bare_metal_age);
-    return leaks.over(corrosion.stained(coated, halo), bare_surface, failure, bare_metal_age);
+    const Dual<2> halo = opened.beyond(reach) * (1.0F - opened.covered) * corrosion.spilled(corrosion.air(held), bare_metal_age);
+    return leaks.over(corrosion.stained(coated, halo), held, failure, bare_metal_age);
 }
 
 #endif

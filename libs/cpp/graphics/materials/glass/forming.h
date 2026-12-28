@@ -167,12 +167,8 @@ inline auto material_glass_roller::operator()(const Surface_location at, const P
     const auto pressed = [&] {
         const float2 pitch(figure.pitch);
         const auto engraved = [&] {
-            const float unit = figure.alternation > 0.0F ? 2.0F : 1.0F;
-            const Repeating_guide tile = straight_guide(at, figure.turn, unit * pitch, period);
-            const Strand_guide axes = tile.path;
-            const auto filled_in = with<&field_pressing::pitch, &field_pressing::depth, &field_pressing::fillet>(
-                figure, packed_float2(tile.step / unit), figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * pitch.x);
-            return filled_in(axes.along - metal::dot(float2(figure.origin), bearing(figure.turn)), axes.across - wedge(bearing(figure.turn), float2(figure.origin)), figure.corners.first);
+            const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * pitch.x);
+            return filled_in(at, period, figure.corners.first);
         };
         const auto hammered = [&] {
             const Repeating_lattice tile = repeating(metal::float2x2(float2(pitch.x, 0.0F), float2(0.0F, pitch.y)), period, figure.turn);
@@ -202,7 +198,7 @@ inline auto material_glass_trails::operator()(const Surface_location at, const P
         const metal::float2x2 axes = metal::transpose(tile.stated);
         const Dual<2> across = plane_axis(at, axes[1]);
         const float line = metal::floor(across.value / spacing);
-        const uint filament = pcg(uint3(as_type<uint>(Repeating_lines{tile.stated, tile.rows()}.wrapped(int(line))), seed, 1U)).x;
+        const uint filament = pcg(uint3(as_type<uint>(wrapped_index(int(line), tile.rows())), seed, 1U)).x;
         const auto swayed = [&] {
             const Place<2, 2, true> place{{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}, metal::float2x2(1.0F), int2(0), 0U, 0U};
             return gradient_noise(filament).repeating(period.length, reach)(place) * (wander / noise_deviation);

@@ -18,7 +18,7 @@ struct View_ray {
     float2 breadth;
 
     static auto through(const constant effect_precipitation_frame& frame, const float2 position) -> View_ray {
-        const metal_camera_parameters camera = frame.view.camera;
+        const shading_camera_pose camera = frame.view.camera;
         const float2 at = metal::fma(position, float2(frame.pitch), float2(frame.corner)) - float2(frame.view.jitter);
         const Ray ray = world_ray(camera, at);
         const Ray right = world_ray(camera, at + float2(frame.pitch.x, 0.0F));
@@ -151,7 +151,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
 
 [[kernel]] void effect_precipitation_gusts(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant effect_precipitation_air& air [[buffer(0)]]) {
     const uint3 cell = grid_index();
-    const metal_camera_parameters camera = air.camera;
+    const shading_camera_pose camera = air.camera;
     const shading_weather_wind wind = air.wind;
     const Ray ray = world_ray(camera, metal::fma(float2(cell.xy) + 0.5F, float2(air.pitch), float2(air.corner)));
     const float3 point = ray.origin + ray.direction * (air.nearest * metal::exp2(0.5F * float(cell.z)));
@@ -180,7 +180,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const uint2 position = grid_position();
     const float2 whole = float2(texture_extent(levels));
     const uint2 sources = texture_extent(levels, level);
-    const metal_camera_parameters camera = frame.view.camera;
+    const shading_camera_pose camera = frame.view.camera;
     const auto toward = [&](const float2 share) { return world_ray(camera, metal::fma(share * whole, float2(frame.pitch), float2(frame.corner))).direction; };
     const float3 sight = toward((float2(position) + 0.5F) / float2(texture_extent(refracted)));
     const Gathered found = fold(Steps<most_sources>(sources.x * sources.y), Gathered{}, [&](const uint index, const Gathered held) {
@@ -237,7 +237,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const uint3 faces(first, facing[others.x] >= facing[others.y] ? others : others.yx);
     const uint near = 1U + uint(facing[faces.y] > seam * greatest) + uint(facing[faces.z] > seam * greatest);
     const uint sheets = frame.sheets + 1U;
-    const metal_depth_coding sheltered = frame.shelter.depth;
+    const shading_camera_depth sheltered = frame.shelter.depth;
 
     const auto opened = [&](const uint group) __attribute__((always_inline)) {
         const uint population = group / (near * sheets);
@@ -339,7 +339,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
                     constexpr float filled = 0.45F;
                     constexpr float facet = 0.02F;
                     const float detail = streak.half_length < radius ? metal::smoothstep(1.0F, 2.5F, radius / streak.blur) : 0.0F;
-                    const metal::float3x3 plane = basis(safe_normalize(drop));
+                    const metal::float3x3 plane = shading::basis(safe_normalize(drop));
                     const auto formed = [&] { return flake.cover(-float2(metal::dot(toward, plane[0]), metal::dot(toward, plane[1])) / radius, streak.blur / radius); };
                     const float solid = metal::mix(filled, detail > 0.0F ? formed() : 0.0F, detail);
                     const float3 normal = flake.normal(second);

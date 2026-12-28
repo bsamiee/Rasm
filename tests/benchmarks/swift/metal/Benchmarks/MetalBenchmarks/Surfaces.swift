@@ -337,21 +337,6 @@ internal func makeLineSegments(count: Int, device: any MTLDevice) throws(Renderi
     return try ViewportGeometryBuffer(segments, device: device)
 }
 
-internal func makeMeshVertices(triangles: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportMeshVertex> {
-    var lcg = DeterministicLCG(seed: workloadSeed ^ 0x2222)
-    let vertices = (0..<triangles).flatMap { index -> [ViewportMeshVertex] in
-        let center = SIMD3<Float>(lcg.nextSigned() * 1.5, lcg.nextSigned() * 1.0, -3.5 - lcg.nextUnit() * 1.5)
-        let color = SIMD4<Float>(0.3 + 0.6 * lcg.nextUnit(), 0.3 + 0.6 * lcg.nextUnit(), 0.3 + 0.6 * lcg.nextUnit(), 0.55)
-        let id = UInt32(index % 8 + 1)
-        return [
-            ViewportMeshVertex(position: center + SIMD3(-0.3, -0.25, 0), normal: SIMD3(0, 0, 1), color: color, objectID: id),
-            ViewportMeshVertex(position: center + SIMD3(0.3, -0.25, 0.05), normal: SIMD3(0, 0, 1), color: color, objectID: id),
-            ViewportMeshVertex(position: center + SIMD3(0, 0.3, -0.05), normal: SIMD3(0, 0, 1), color: color, objectID: id)
-        ]
-    }
-    return try ViewportGeometryBuffer(vertices, device: device)
-}
-
 internal func makeGaussians(
     count: Int, degree: ViewportGaussian.Harmonics.Degree, device: any MTLDevice
 ) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<ViewportGaussian.Harmonic>) {

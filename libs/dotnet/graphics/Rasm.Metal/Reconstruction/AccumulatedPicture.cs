@@ -67,7 +67,7 @@ internal static unsafe class AccumulatedPicture {
                 turn = (float)settings.Turn.Radians, exposure = layer.Exposure,
             },
             view = layer.Motion switch {
-                Picture => new Frame_motion { current = new metal_depth_view { depth = ShaderTypes.Metered } },
+                Picture => new Frame_motion { current = new shading_camera_view { depth = ShaderTypes.Metered } },
                 CameraMotion cameras => new Frame_motion {
                     current = cameras.Current.Metric() with { jitter = cameras.Jitter }, previous = cameras.Previous.Parameters(),
                     objects = cameras.Moved.Map(static moved => (uint)moved.Objects.Count).IfNone(0u),

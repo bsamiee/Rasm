@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -8,6 +9,8 @@ namespace graphics::emulation {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Image_scalar : std::uint8_t { float32, float16, uint32, int32, uint16, int16, uint8, int8, unorm16, unorm8 };
+
+enum class Image_lane : std::uint8_t { red, green, blue, alpha, zero, one };
 
 struct Image_level {
     void* first{};
@@ -23,6 +26,7 @@ struct Image {
     std::uint32_t levels{1U};
     std::uint32_t lanes{4U};
     Image_scalar scalar{Image_scalar::float32};
+    std::array<Image_lane, 4U> swizzle{Image_lane::red, Image_lane::green, Image_lane::blue, Image_lane::alpha};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

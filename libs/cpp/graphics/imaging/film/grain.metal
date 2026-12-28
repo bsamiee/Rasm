@@ -15,7 +15,7 @@
     metal::texture2d<float, metal::access::read> table [[texture(4)]],
     constant Film_grain& settings [[buffer(0)]]) {
     const uint2 at = grid_position();
-    const metal::float3x4 grain = sample_grain_density(Film_table{table}.crystals(settings.frame.stage), image.read(at), at, settings);
+    const metal::float3x4 grain = sample_grain_density(Film_table{table}.crystals(settings.frame.stage), image.read(at), float2(at), settings);
     fast.write(grain[0], at);
     medium.write(grain[1], at);
     slow.write(grain[2], at);
@@ -24,5 +24,5 @@
 // --- [IMAGE_GRAIN]
 
 [[stitchable]] auto picture_grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return apply_picture_grain(color, position, parameters_of<Picture_grain>(step));
+    return apply_picture_grain(color, float2(position), parameters_of<Picture_grain>(step));
 }

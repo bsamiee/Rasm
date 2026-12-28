@@ -256,7 +256,7 @@ struct Sprite {
         const float kept = stamped.element.size / size;
         return {
             with<&Shape_layer::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
-            {field.distance * scale, field.width * scale},
+            field.scaled(scale),
             Facing(stamped.attitude, drawn.thinness).local(stamped.offset),
             branch(seeded(drawn.style.seed), stamped.element.key),
             pixel,

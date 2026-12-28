@@ -1,0 +1,935 @@
+{
+    "material_pointing": {
+        "floor_dirt": { "mortar": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } }, "joint": "floor" },
+        "cladding_dirt": { "mortar": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } }, "joint": "cladding" },
+        "glue_line": { "mortar": { "body": { "color": [0.12, 0.08, 0.05], "roughness": 0.6 } }, "joint": "floor" }
+    },
+    "chains": {
+        "oak_plank_floor": {
+            "synonyms": ["brushed oak boards"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "quartersawn_oak_floor": {
+            "synonyms": ["ray fleck oak"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "quarter" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "rift_oak_floor": {
+            "synonyms": ["rift-sawn oak"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "rift" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "hand_scraped_oak_floor": {
+            "synonyms": ["knotty scraped oak"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "knotty_oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "scraped" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "carved_oak": {
+            "synonyms": ["adzed oak", "relief-carved oak"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "carved" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "limed_oak_floor": {
+            "synonyms": ["cerused oak"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_oiling", "base": "clear" },
+                { "stage": "material_filling", "base": "lime" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "oak_herringbone_floor": {
+            "synonyms": ["herringbone parquet"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "herringbone" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "oak_basketweave_floor": {
+            "synonyms": ["basketweave parquet"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "basket" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "oak_end_grain_floor": {
+            "synonyms": ["butcher block floor", "wood block paving"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "blocks" },
+                { "stage": "material_sawing", "base": "end" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "oak_end_grain": {
+            "synonyms": ["oak cross section"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "end" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "sanded" }
+            ]
+        },
+        "oak_beam_end": {
+            "synonyms": ["checked timber end"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "end" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "circular_sawn" },
+                { "stage": "material_greying", "base": "seasoned" }
+            ]
+        },
+        "ash_veneer": {
+            "synonyms": ["crown-cut ash"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_book" },
+                { "stage": "material_log", "wood": "ash", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "hardwax" }
+            ]
+        },
+        "teak_floor": {
+            "synonyms": ["teak boards"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "teak", "stem": "tropical" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "walnut_floor": {
+            "synonyms": ["walnut boards"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "walnut" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "bookmatched_walnut_veneer": {
+            "synonyms": ["walnut veneer"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_book" },
+                { "stage": "material_log", "wood": "walnut", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "walnut_burl_veneer": {
+            "synonyms": ["burr walnut"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "burl" },
+                { "stage": "material_log", "wood": "walnut", "stem": "burl", "grain": "burl", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "box_matched_walnut_burl": {
+            "synonyms": ["diamond-matched burr walnut"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_box" },
+                { "stage": "material_log", "wood": "walnut", "stem": "burl", "grain": "burl", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "walnut_crotch_veneer": {
+            "synonyms": ["feather crotch", "flame walnut"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "center" },
+                { "stage": "material_log", "wood": "walnut", "stem": "forked", "grain": "curly", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "maple_floor": {
+            "synonyms": ["hard maple boards", "gym floor"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "maple" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "curly_maple": {
+            "synonyms": ["fiddleback maple", "tiger maple"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "quarter" },
+                { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "curly", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "quilted_maple": {
+            "synonyms": ["guitar top maple"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "quilted", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "birdseye_maple": {
+            "synonyms": ["bird's eye maple"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "birdseye", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "cherry_floor": {
+            "synonyms": ["black cherry boards"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "cherry" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "rotary_birch_veneer": {
+            "synonyms": ["plywood face"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "rotary" },
+                { "stage": "material_log", "wood": "birch", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" }
+            ]
+        },
+        "beech_floor": {
+            "synonyms": ["steamed beech boards"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "beech" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "mahogany_boards": {
+            "synonyms": ["genuine mahogany"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "quarter" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "mahogany", "stem": "tropical" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "sapele_boards": {
+            "synonyms": ["ribbon-stripe sapele"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "quarter" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "sapele", "stem": "tropical" },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "wenge_boards": {
+            "synonyms": ["wenge"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "quarter" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "wenge", "stem": "tropical" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "ebony_boards": {
+            "synonyms": ["black ebony"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "ebony", "stem": "tropical" },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "rosewood_veneer": {
+            "synonyms": ["palisander"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_book" },
+                { "stage": "material_log", "wood": "rosewood", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "zebrawood_boards": {
+            "synonyms": ["zebrano"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "quarter" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "zebrawood", "stem": "tropical" },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "pine_plank_floor": {
+            "synonyms": ["pine boards", "deal floor"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "pine", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "pine_end_grain": {
+            "synonyms": ["pine cross section"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "end" },
+                { "stage": "material_log", "base": "pine" },
+                { "stage": "material_tooling", "base": "sanded" }
+            ]
+        },
+        "bandsawn_spruce_boards": {
+            "synonyms": ["rough spruce", "rough-sawn softwood"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12, "drying": 0.04 },
+                { "stage": "material_tooling", "base": "bandsawn" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "larch_cladding": {
+            "synonyms": ["larch siding", "larch boards"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "bandsawn" },
+                { "stage": "material_greying", "base": "fresh" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "silvered_larch_cladding": {
+            "synonyms": ["weathered larch siding"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "bandsawn" },
+                { "stage": "material_greying", "base": "silver" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "charred_larch_cladding": {
+            "synonyms": ["burnt larch", "shou sugi ban larch"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_charring", "base": "torched" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "cedar_boards": {
+            "synonyms": ["western red cedar"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "rift" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "cedar", "stem": "conifer" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "charred_cedar_cladding": {
+            "synonyms": ["shou sugi ban", "yakisugi"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "cedar", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_charring", "base": "alligator" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "bookmatched_oak_veneer": {
+            "synonyms": ["oak veneer"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_book" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "honey_oak_floor": {
+            "synonyms": ["honey-oiled oak"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_oiling", "base": "honey" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "worn_brown_oak_floor": {
+            "synonyms": ["old oak floor"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "knotty_oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_oiling", "base": "brown" },
+                { "stage": "material_pointing", "base": "floor_dirt" },
+                { "stage": "material_abrasion", "base": "trodden" }
+            ]
+        },
+        "golden_oak_strip_floor": {
+            "synonyms": ["strip parquet", "narrow oak boards"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "strips" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "golden" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "smoked_oak_chevron_floor": {
+            "synonyms": ["Hungarian point parquet"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "chevron" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_oiling", "base": "smoked" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "rustic_oak_chevron_floor": {
+            "synonyms": ["knotty chevron parquet"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "chevron" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "knotty_oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "bandsawn" },
+                { "stage": "material_greying", "base": "fresh" },
+                { "stage": "material_oiling", "base": "brown" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "smoked_oak_herringbone_floor": {
+            "synonyms": ["fumed oak herringbone"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "herringbone" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_oiling", "base": "smoked" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "hammered_oak": {
+            "synonyms": ["dimpled oak"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "hammered" },
+                { "stage": "material_oiling", "base": "golden" }
+            ]
+        },
+        "red_ash_veneer": {
+            "synonyms": ["red-brown stained ash"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_book" },
+                { "stage": "material_log", "wood": "ash", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "red_brown" }
+            ]
+        },
+        "ebonized_ash": {
+            "synonyms": ["black-stained ash"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "ash", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_oiling", "base": "ebonized" }
+            ]
+        },
+        "whitened_ash_veneer": {
+            "synonyms": ["white-washed ash"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_book" },
+                { "stage": "material_log", "wood": "ash", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "clear", "deepening": 0.9 },
+                { "stage": "material_filling", "base": "white_paste" }
+            ]
+        },
+        "waney_ash_boards": {
+            "synonyms": ["live-edge ash"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "waney" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "ash", "stem": "limby", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "teak_chevron_veneer": {
+            "synonyms": ["chevron teak veneer"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "chevron_veneer" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "teak", "stem": "tropical" },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "honey" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "maple_burl_veneer": {
+            "synonyms": ["amber maple burl"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "burl" },
+                { "stage": "material_log", "wood": "maple", "stem": "burl", "grain": "burl", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "amber" }
+            ]
+        },
+        "dark_maple_burl_veneer": {
+            "synonyms": ["antique maple burl"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "burl" },
+                { "stage": "material_log", "wood": "maple", "stem": "burl", "grain": "burl", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "antique" }
+            ]
+        },
+        "chiseled_maple": {
+            "synonyms": ["gouged maple"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "chiseled" }
+            ]
+        },
+        "fluted_cherry": {
+            "synonyms": ["reeded cherry"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "cherry", "stem": "limby", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "fluted" },
+                { "stage": "material_oiling", "base": "hardwax" }
+            ]
+        },
+        "antique_mahogany_veneer": {
+            "synonyms": ["Cuban mahogany", "old furniture mahogany"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_slip" },
+                { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "curly", "trees": 12 },
+                { "stage": "material_tooling", "base": "scraped" },
+                { "stage": "material_oiling", "base": "antique" }
+            ]
+        },
+        "rotary_meranti_veneer": {
+            "synonyms": ["lauan plywood face"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "rotary" },
+                { "stage": "material_log", "wood": "meranti", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" }
+            ]
+        },
+        "cerused_pine": {
+            "synonyms": ["pickled pine"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "pine" },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_oiling", "base": "gray_stain" },
+                { "stage": "material_filling", "base": "ceruse" }
+            ]
+        },
+        "larch_fence": {
+            "synonyms": ["picket fence", "slatted fence"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "fence" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "bandsawn" },
+                { "stage": "material_greying", "base": "silver" }
+            ]
+        },
+        "larch_deck": {
+            "synonyms": ["brown-oiled decking"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "bandsawn" },
+                { "stage": "material_greying", "base": "fresh" },
+                { "stage": "material_oiling", "base": "brown" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "ebonized_larch_cladding": {
+            "synonyms": ["black-stained cladding"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_greying", "base": "seasoned" },
+                { "stage": "material_oiling", "base": "ebonized" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "laminated_spruce": {
+            "synonyms": ["glulam", "cross-laminated timber"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "lamellae" },
+                { "stage": "material_sawing", "base": "laminated" },
+                { "stage": "material_log", "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12, "drying": 0.04 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "pine_log_end": {
+            "synonyms": ["tree end", "log cross section"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "round" },
+                { "stage": "material_log", "wood": "pine", "stem": "pole", "grain": "straight", "trees": 12, "bark": { "color": [0.1, 0.065, 0.04], "roughness": 0.92, "ior": 1.5 }, "bark_thickness": 0.008 },
+                { "stage": "material_tooling", "base": "circular_sawn" },
+                { "stage": "material_greying", "base": "seasoned" }
+            ]
+        },
+        "glued_oak_panel": {
+            "synonyms": ["oak table top", "edge-glued oak"],
+            "source": "Boards of one log, 28 mm apart with the kerf. Movement: Wood Handbook table 4-3",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "panel" },
+                { "stage": "material_sawing", "base": "flitch" },
+                { "stage": "material_log", "base": "oak", "drying": 0.03 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "hardwax" },
+                { "stage": "material_pointing", "base": "glue_line" }
+            ]
+        },
+        "glued_pine_panel": {
+            "synonyms": ["edge-glued pine", "shelf board"],
+            "source": "Whorls 0.32 m apart run through neighbors, PMC4267932 and 10.1080/02827581.2017.1355409",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "panel" },
+                { "stage": "material_sawing", "base": "through_and_through" },
+                { "stage": "material_log", "base": "pine", "drying": 0.03 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_pointing", "base": "glue_line" }
+            ]
+        },
+        "glued_curly_maple_panel": {
+            "synonyms": ["flitch-matched maple"],
+            "source": "Curl of one log across six boards. Color: Maderas 19(2) 2017",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "panel" },
+                { "stage": "material_sawing", "base": "flitch", "angle": 1.5708, "distance": 0.18, "feed": 0.022, "flitch": 4 },
+                { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "curly", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "glue_line" }
+            ]
+        },
+        "resawn_walnut_panel": {
+            "synonyms": ["bookmatched walnut plank"],
+            "source": "One plank cut through its thickness and opened. Color: Bremaud thesis 2006",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "panel", "size": [2.4, 0.24] },
+                { "stage": "material_sawing", "base": "resawn" },
+                { "stage": "material_log", "base": "walnut" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_pointing", "base": "glue_line" }
+            ]
+        },
+        "wire_brushed_charred_cedar": {
+            "synonyms": ["brushed shou sugi ban"],
+            "source": "Charred, then brushed. Char 2.3 mm after 30 min of contact: PMC9182028",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "cedar", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_charring", "base": "alligator", "thickness": 0.0016 },
+                { "stage": "material_abrasion", "base": "wire_brushed" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "cupped_larch_cladding": {
+            "synonyms": ["warped siding"],
+            "source": "Heart side out and in by turns, dried past its fixings. Shrinkage: Wood Handbook table 4-3, western larch",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "pith_up" },
+                { "stage": "material_log", "base": "leaning_larch", "drying": 0.45 },
+                { "stage": "material_tooling", "base": "bandsawn" },
+                { "stage": "material_greying", "base": "fresh" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "worm_eaten_oak_beam": {
+            "synonyms": ["woodworm oak", "old beam"],
+            "source": "Tunnels of the furniture beetle, 1 to 2 mm, in the sapwood of a beam",
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain", "distance": 0.24 },
+                { "stage": "material_log", "base": "wormy_oak" },
+                { "stage": "material_tooling", "base": "scraped" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_abrasion", "base": "trodden" }
+            ]
+        },
+        "shaken_oak_beam_end": {
+            "synonyms": ["heart shake", "split beam end"],
+            "source": "End of a beam split from its heart. Color of end grain: Wood Science and Technology 42 2008",
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "end", "distance": 0.0, "face_scatter": 0.03, "pith_scatter": 0.03 },
+                { "stage": "material_log", "base": "shaken_oak" },
+                { "stage": "material_tooling", "base": "circular_sawn" },
+                { "stage": "material_greying", "base": "seasoned" }
+            ]
+        },
+        "spalted_beech": {
+            "synonyms": ["zone-lined beech"],
+            "source": "Pale wood between dark zone lines about a millimeter wide. Color of sound wood: Forests 14(6) 1103 2023",
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_book" },
+                { "stage": "material_log", "base": "spalted_beech" },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "hardwax" }
+            ]
+        },
+        "blue_stained_pine_floor": {
+            "synonyms": ["beetle-kill pine", "denim pine"],
+            "source": "Sapwood stained after felling, heartwood clean. Color of sound wood: Color uniformity of Scots pine, table 2",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain", "distance": 0.11 },
+                { "stage": "material_log", "base": "blue_pine", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "oak_cladding": {
+            "synonyms": ["oak siding"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "cladding_dirt" }
+            ]
+        },
+        "charred_brushed_oak": {
+            "synonyms": ["yakisugi oak", "burnt then brushed oak"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "cladding_dirt" },
+                { "stage": "material_charring", "base": "alligator" },
+                { "stage": "material_abrasion", "base": "wire_brushed" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "brushed_charred_oak": {
+            "synonyms": ["brushed then burnt oak"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "cladding_dirt" },
+                { "stage": "material_abrasion", "base": "wire_brushed" },
+                { "stage": "material_charring", "base": "alligator" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "weathered_oak_cladding": {
+            "synonyms": ["silvered oak with iron stains"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "cladding" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "cladding_dirt" },
+                { "stage": "material_oiling", "base": "linseed" },
+                { "stage": "material_greying", "base": "south" },
+                { "stage": "material_nailing", "base": "iron_in_oak" }
+            ]
+        },
+        "waxed_walnut_stain": {
+            "synonyms": ["walnut-stained oak", "waxed stained oak"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "brushed" },
+                { "stage": "material_pointing", "base": "floor_dirt" },
+                { "stage": "material_dye", "base": "walnut" },
+                { "stage": "material_oiling", "base": "wax" }
+            ]
+        },
+        "lye_and_soap_floor": {
+            "synonyms": ["Scandinavian soaped floor", "Dinesen floor"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "plank_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "pine", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "floor_dirt" },
+                { "stage": "material_filling", "base": "white_lye" },
+                { "stage": "material_oiling", "base": "soap" },
+                { "stage": "material_abrasion", "base": "trodden" }
+            ]
+        },
+        "french_polished_walnut": {
+            "synonyms": ["shellac-polished walnut", "piano finish walnut"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "crown_book" },
+                { "stage": "material_log", "wood": "walnut", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_filling", "base": "dark_putty", "least": 0.0 },
+                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "french_polish" }] }
+            ]
+        }
+    }
+}

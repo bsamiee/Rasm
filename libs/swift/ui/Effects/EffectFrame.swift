@@ -17,6 +17,24 @@ internal import Rendering
     public var mask: Coverage.Raster? = nil
     public var destination: any MTLTexture
     public var session: ComputeEffectSession
+    @Init(.ignore) internal var limit: EffectLimit.Prepared? = nil
+
+    internal var unmasked: Self {
+        var copy = self
+        copy.mask = nil
+        return copy
+    }
+
+    internal func limited(by limit: EffectLimit.Prepared, into target: any MTLTexture) -> Self {
+        var copy = unmasked
+        (copy.limit, copy.destination) = (limit, target)
+        return copy
+    }
+}
+
+@MemberwiseInit(.public) public struct EffectShare: Sendable {
+    public var value: Double = 1
+    public var picture: (any MTLTexture)? = nil
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,11 +57,18 @@ extension EffectFrame {
     }
 
     internal func with(context: EffectContext) -> Self { Self(bounds: bounds, context: context, budget: budget) }
+
+    public func at(_ time: Double) -> Self { with(context: context.withTime(time)) }
 }
 
 extension EffectTextures {
+    internal func given() throws(RenderingError) -> (any MTLTexture)? {
+        try RenderingError.require(mask == nil, .parameters)
+        return source
+    }
+
     internal func content() throws(RenderingError) -> any MTLTexture {
-        switch source {
+        switch try given() {
         case let source?: source
         case nil: throw .unmet(.requiredInput)
         }

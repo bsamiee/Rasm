@@ -21,6 +21,7 @@
 
 extern "C" {
 #include "graphics/imaging/print/inks.h"
+#include "graphics/imaging/print/paper.h"
 #include "graphics/imaging/print/plates.h"
 #include "graphics/imaging/print/processes.h"
 #include "graphics/imaging/print/separations.h"
@@ -38,6 +39,7 @@ using test::metal::Step;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array<std::int64_t, 3> plate_counts{4, 12, 32};
+constexpr std::array<std::int64_t, 3> fold_counts{0, 3, 24};
 constexpr std::array sides{3U, 5U, 9U, 17U, 33U};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -87,6 +89,39 @@ auto separation_table(const Compute_harness& harness, const benchmark::State& st
         harness.upload(job_bytes(count, 0.9F)));
 }
 
+auto sheet_form(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+    const auto extent = extent_of(state);
+    const auto sheet_bytes = [&](std::int32_t seed) {
+        auto sheet = paper_sheet_crumpled;
+        sheet.fold_count = static_cast<std::uint32_t>(state.range(2));
+        sheet.seed.seed = seed;
+        const auto folds = std::views::indices(std::size_t{sheet.fold_count})
+                           | std::views::transform([](std::size_t index) static { return paper_folds_quarter[index % std::size(paper_folds_quarter)]; })
+                           | std::ranges::to<std::vector>();
+        auto bytes = std::as_bytes(std::span{&sheet, 1U}) | std::ranges::to<std::vector>();
+        bytes.append_range(std::as_bytes(std::span{folds}));
+        return bytes;
+    };
+    return lift(
+        [&](id<MTLTexture> form, id<MTLTexture> place, id<MTLTexture> stain, id<MTLTexture> paths, id<MTLBuffer> process, id<MTLBuffer> even, id<MTLBuffer> odd) {
+            return workload_of(form, std::array{even, odd}, [&](id<MTLBuffer> sheet) {
+                return std::vector<Step>{Dispatch{
+                    .entry = "imaging_sheet_form",
+                    .grid = MTLSizeMake(extent.width, extent.height, 1U),
+                    .buffers = {{.index = 0U, .buffer = process}, {.index = 2U, .buffer = sheet}},
+                    .textures = {{.index = 0U, .texture = form}, {.index = 1U, .texture = place}, {.index = 2U, .texture = stain}, {.index = 3U, .texture = paths}}
+                }};
+            });
+        },
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, extent, MTLPixelFormatRGBA16Float),
+        texel_of(harness, {}),
+        harness.upload(job_bytes(4U, 1.0F)),
+        harness.upload(sheet_bytes(1)),
+        harness.upload(sheet_bytes(2)));
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -95,6 +130,7 @@ auto register_print(const std::expected<std::shared_ptr<Bench_context>, std::str
     sized(*benchmark::RegisterBenchmark("imaging/print/separation_table", workload_case<decltype(&separation_table)>, context, &separation_table),
         full_hd_only,
         Parameter{.name = "plates", .values = plate_counts});
+    sized(*benchmark::RegisterBenchmark("imaging/print/sheet_form", workload_case<decltype(&sheet_form)>, context, &sheet_form), full_hd_only, Parameter{.name = "folds", .values = fold_counts});
 }
 
 }

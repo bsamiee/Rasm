@@ -25,7 +25,7 @@ extern "C" {
 #endif
 
 typedef struct effect_aurora_drawing {
-    metal_depth_view view;
+    shading_camera_view view;
     packed_float4 light MEANING("Value of the picture at 0.45, 0.51, 0.57 and 0.63 um for each kilorayleigh of green, of red and of nitrogen")[3];
     packed_float4 area;
     packed_float2 lean MEANING("Meters the lines of the magnetic field move along x and z for each meter they rise");
@@ -51,7 +51,7 @@ typedef struct effect_aurora_drawing {
     shading_color_encoding destination;
 } effect_aurora_drawing;
 
-static_assert(sizeof(effect_aurora_drawing) == 340U && alignof(effect_aurora_drawing) == 4U && __builtin_offsetof(effect_aurora_drawing, radius) == 272U);
+static_assert(sizeof(effect_aurora_drawing) == 324U && alignof(effect_aurora_drawing) == 4U && __builtin_offsetof(effect_aurora_drawing, radius) == 256U);
 
 #ifndef __METAL_VERSION__
 
@@ -92,7 +92,7 @@ typedef struct effect_aurora {
     float exposure PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that one candela a square meter takes. A bright curtain gives 0.02") USUAL(1.0F, 100.0F);
     uint32_t samples PARAMETER(parameter_unit_one, 8, effect_aurora_sample_limit, "Most steps along a ray. Clear sky takes few of them") USUAL(48, 192);
     uint32_t columns PARAMETER(parameter_unit_one, 256, 8192, "Directions around the eye the curtains are held in") USUAL(1024, 4096);
-    metal_depth_view view MEANING("Camera with y up");
+    shading_camera_view view MEANING("Camera with y up");
     shading_color_encoding source MEANING("How the picture is stored");
     shading_color_encoding destination MEANING("How the result is stored");
 } effect_aurora;

@@ -1,0 +1,51 @@
+{
+    "simulation_branch_parameters": {
+        "fibrous_root": {
+            "spacing": 0.004,
+            "reach": 0.03,
+            "clearance": 0.0025,
+            "step": 0.001,
+            "speed": 1.2e-7,
+            "persistence": 0.004,
+            "wander": 0.7,
+            "forking": 0.5,
+            "pull": [0.0, 0.25, 0.0],
+            "meeting": "simulation_branch_meeting_apart",
+            "generations": 1,
+            "most": 65536,
+            "seed": { "seed": 1, "draw": 0, "stream": 0 },
+            "girth": { "tip": 0.00015, "widest": 0.004, "power": 2.0, "thickening": 0.001 }
+        },
+        "tree_root": { "base": "fibrous_root", "spacing": 0.012, "reach": 0.06, "clearance": 0.006, "persistence": 0.12, "wander": 0.6, "forking": 0.35, "pull": [0.0, 1.5, 0.0], "generations": 3, "girth": { "widest": 0.01, "thickening": 0.004 } },
+        "leaf_vein": {
+            "base": "fibrous_root",
+            "spacing": 0.0012,
+            "reach": 0.012,
+            "clearance": 0.0009,
+            "step": 0.0003,
+            "persistence": 0.0008,
+            "wander": 0.15,
+            "forking": 1.0,
+            "pull": [0.0, 0.0, 0.0],
+            "meeting": "simulation_branch_meeting_joined",
+            "generations": 4,
+            "girth": { "tip": 3e-5, "widest": 0.0009, "power": 3.0, "thickening": 0.0 }
+        },
+        "coral": { "base": "fibrous_root", "spacing": 0.02, "reach": 0.09, "clearance": 0.014, "step": 0.004, "speed": 3e-9, "persistence": 0.012, "wander": 0.4, "forking": 0.8, "pull": [0.0, -0.4, 0.0], "generations": 1, "girth": { "tip": 0.005, "widest": 0.03, "power": 2.6, "thickening": 0.01 } },
+        "crack": {
+            "base": "fibrous_root",
+            "spacing": 0.05,
+            "reach": 0.25,
+            "clearance": 0.035,
+            "step": 0.004,
+            "speed": 0.05,
+            "persistence": 0.1,
+            "wander": 0.7,
+            "forking": 0.06,
+            "pull": [0.0, 0.0, 0.0],
+            "meeting": "simulation_branch_meeting_stopped",
+            "generations": 3,
+            "girth": { "tip": 0.0001, "widest": 0.0015, "power": 4.0, "thickening": 0.0 }
+        }
+    }
+}

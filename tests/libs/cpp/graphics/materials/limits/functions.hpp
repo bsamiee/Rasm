@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace functions {
 
@@ -35,12 +36,33 @@ struct Wall {
     float evaporation;
 };
 
+struct Board {
+    std::uint32_t match;
+    std::array<std::int32_t, 2> place;
+    float feed;
+    float kerf;
+};
+
 struct Marks {
     float share;
     float easing;
     float stretch;
     float contrast;
     std::uint32_t halvings;
+};
+
+struct Crease {
+    std::array<float, 2> from;
+    std::array<float, 2> to;
+    float angle;
+    float taper;
+    std::uint32_t crossing;
+};
+
+struct Folded_sheet {
+    float height;
+    std::array<float, 2> slope;
+    std::array<float, 2> drawn;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -61,8 +83,12 @@ auto stony(float cut, std::array<float, 2> at, float texel) -> float;
 
 auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float, 3>;
 
+auto sawn(const Board& board, std::array<float, 3> at) -> std::array<float, 3>;
+
 auto damp_height(Wall wall, float years) -> float;
 
 auto fading_dose(float lightfastness, float filtered) -> float;
+
+auto folded(std::span<const Crease> creases, float relaxation, std::array<float, 2> at, float texel) -> Folded_sheet;
 
 }

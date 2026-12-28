@@ -71,11 +71,6 @@ public import ShadingLayout
         public let width: Float
     }
 
-    public struct Match: Sendable {
-        public let stage: Stage
-        public let presets: [String]
-    }
-
     public struct Channel: Sendable {
         public let name: String
         public let exchange: String
@@ -89,18 +84,29 @@ public import ShadingLayout
         public let unformed: SIMD4<Float>
     }
 
+    private struct Interchange: Decodable {
+        let profiles: TextureProfile.Listing
+        let deliveries: MaterialDelivery.Listing
+
+        init(from decoder: any Decoder) throws(any Error) { (profiles, deliveries) = try (.init(from: decoder), .init(from: decoder)) }
+    }
+
     private static let name = "rasm-materials"
 
     private let binary: NativeLibrary
     let runtime: material_interface
     let handle: material_library
     let pictures: PictureCache
-    public let device: any MTLDevice
+    public let queue: any MTL4CommandQueue
     public let stages: OrderedDictionary<String, Stage>
     public let chains: OrderedDictionary<String, Chain>
     public let channels: OrderedDictionary<String, Channel>
+    public let profiles: OrderedDictionary<String, TextureProfile>
+    public let deliveries: OrderedDictionary<String, MaterialDelivery>
 
-    public convenience init(folder: URL, device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
+    public var device: any MTLDevice { queue.device }
+
+    public convenience init(folder: URL, queue: any MTL4CommandQueue, archives: URL? = nil) throws(RenderingError) {
         let adjacent = folder.appending(component: "lib\(Self.name).dylib")
         let (binary, resources) =
             switch FileManager.default.fileExists(atPath: adjacent.path(percentEncoded: false)) {
@@ -108,43 +114,53 @@ public import ShadingLayout
             case false: (folder.appending(path: "lib/\(adjacent.lastPathComponent)"), folder.appending(path: "share/\(Self.name)"))
             }
         let package = resources.appending(component: Self.name)
-        try self.init(binary: binary, shaders: [(package.appendingPathExtension("metallib"), package.appendingPathExtension("json"))], device: device, archives: archives)
+        try self.init(binary: binary, shaders: [(package.appendingPathExtension("metallib"), package.appendingPathExtension("json"))], queue: queue, archives: archives)
     }
 
-    public init(binary: URL, shaders: [(library: URL, listing: URL)], device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
+    public init(binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil) throws(RenderingError) {
         let (module, resolve) =
             switch unsafe NativeLibrary.resolve("material_interface_resolve", as: material_interface_resolver.self, in: binary.path(percentEncoded: false), keepLoaded: true) {
             case let resolved?: unsafe resolved
             case nil: throw RenderingError.unavailable(.materials)
             }
         let arena = Arena()
-        defer { withExtendedLifetime((arena, device, module)) {} }
+        defer { withExtendedLifetime((arena, queue, module)) {} }
         let runtime =
             switch unsafe resolve(interfaceDigestForMaterialsLayout) {
             case let table?: unsafe table.pointee
             case nil: throw RenderingError.unavailable(.materials)
             }
-        let sources = try unsafe shaders.map { source throws(RenderingError) in
-            let text = try RenderingError.bridging(as: { .libraryNotFound(source.listing, $0) }) { try Data(contentsOf: source.listing) }
-            return unsafe material_shaders(
+        let listings = try shaders.map { source throws(RenderingError) in
+            try RenderingError.bridging(as: { .libraryNotFound(source.listing, $0) }) {
+                let text = try Data(contentsOf: source.listing)
+                return (text: text, interchange: try JSONDecoder().decode(Interchange.self, from: text))
+            }
+        }
+        let sources = unsafe zip(shaders, listings).map { source, listing in
+            unsafe material_shaders(
                 path: arena.copy(source.library.path(percentEncoded: false).utf8CString), bytes: nil, size: 0,
-                listing: UnsafeRawPointer(arena.copy(text)).bindMemory(to: CChar.self, capacity: text.count), listing_size: text.count)
+                listing: UnsafeRawPointer(arena.copy(listing.text)).bindMemory(to: CChar.self, capacity: listing.text.count), listing_size: listing.text.count)
         }
         let kept = archives?.path(percentEncoded: false)
-        pictures = try PictureCache(on: device)
+        pictures = try PictureCache(on: queue.device)
         let handle = try unsafe runtime.made { library, error in
-            unsafe runtime.library_open(interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(device as AnyObject).toOpaque(), arena.copy(sources), sources.count, kept, library, error)
+            unsafe runtime.library_open(interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), arena.copy(sources), sources.count, kept, library, error)
         }
         self.binary = module
         self.runtime = runtime
-        self.device = device
+        self.queue = queue
         stages = unsafe Self.listed(runtime.library_stages_read, in: handle, Stage.init, by: \.name)
         chains = unsafe Self.listed(runtime.library_chains_read, in: handle, Chain.init, by: \.name)
         channels = unsafe Self.listed(runtime.library_channels_read, in: handle, Channel.init, by: \.name)
+        deliveries = MaterialDelivery.listed(in: listings.map(\.interchange.deliveries), naming: channels)
+        do throws(RenderingError) { profiles = try TextureProfile.listed(in: listings.map(\.interchange.profiles), naming: channels) } catch {
+            unsafe runtime.library_destroy(handle)
+            throw error
+        }
         unsafe self.handle = handle
     }
 
-    deinit { withExtendedLifetime((binary, device)) { unsafe runtime.library_destroy(handle) } }
+    deinit { withExtendedLifetime((binary, queue)) { unsafe runtime.library_destroy(handle) } }
 
     func require(_ source: MaterialLibrary) throws(RenderingError) {
         try RenderingError.require(source.device === device, .sameDevice)
@@ -190,8 +206,6 @@ extension MaterialLibrary.Preset {
         self.record = unsafe Data(bytes: node.record, count: node.size)
         entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe MaterialDesign.Entry(entry) }
     }
-
-    fileprivate var words: [String] { [title, family] + synonyms + [source].compactMap(\.self) + entries.compactMap(\.name) }
 }
 
 extension MaterialLibrary.Stage {
@@ -264,13 +278,9 @@ extension material_interface {
     @unsafe func settled(_ call: (UnsafeMutablePointer<UnsafePointer<material_error>?>) -> material_status) throws(RenderingError) {
         var error: UnsafePointer<material_error>?
         defer { unsafe error_destroy(error) }
-        let status = unsafe call(&error)
-        var refusal: MaterialRefusal { unsafe MaterialRefusal(status, error?.pointee) }
-        switch status {
+        switch unsafe call(&error) {
         case .done: ()
-        case .cancelled: throw .cancelled
-        case .stalled: throw .renderStalled(refusal as NSError)
-        default: throw .renderFailed(refusal as NSError)
+        case let status: throw unsafe RenderingError(status, error?.pointee)
         }
     }
 
@@ -286,24 +296,7 @@ extension material_interface {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MaterialLibrary.Stage { fileprivate var words: [String] { [name, title, family] + synonyms } }
-
 extension MaterialLibrary {
-    public func search(_ text: String) -> [Match] {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        func holds(_ texts: [String]) -> Bool { words.allSatisfy { word in texts.contains { held in held.localizedStandardContains(word) } } }
-        let found = stages.values.filter { stage in stage.role != .part }.compactMap { stage -> (isNamed: Bool, match: Match)? in
-            let stated = stage.words + stage.parameters.values.flatMap { parameter in [parameter.title, parameter.meaning, parameter.subject] }
-            let presets = stage.presets.filter { name, preset in holds(stage.words + [name] + preset.words) }.keys.elements
-            return switch (holds(stated), presets.isEmpty) {
-            case (false, true): nil
-            case (true, true): (holds(stage.words), Match(stage: stage, presets: stage.presets.keys.elements))
-            case (_, false): (holds(stage.words) || presets.contains { name in holds(stage.words + [name]) }, Match(stage: stage, presets: presets))
-            }
-        }
-        return (found.filter(\.isNamed) + found.filter { entry in !entry.isNamed }).map(\.match)
-    }
-
     @unsafe func opaque(_ resource: any MTLResource) throws(RenderingError) -> UnsafeMutableRawPointer {
         try RenderingError.require(resource.device === device, .sameDevice)
         return unsafe Unmanaged.passUnretained(resource as AnyObject).toOpaque()

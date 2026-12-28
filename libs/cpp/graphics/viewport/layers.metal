@@ -22,6 +22,7 @@ struct Layer_varying {
     float4 position [[position]];
     float3 world [[user(world)]];
     float3 normal [[user(normal)]];
+    float4 color [[user(color)]];
     uint body [[flat, user(body)]];
 };
 
@@ -84,9 +85,9 @@ struct Held_layers {
     const Ray ray = view.ray(in.position.xy);
     const device viewport_body& body = bodies[in.body];
     const viewport_identity identity = viewport::identity_of(body, triangle);
-    const float4 color = float4(layers.tint) * (identity.material < layers.colors ? float4(colors[identity.material]) : float4(1.0F));
+    const float4 color = float4(layers.tint) * in.color * (identity.material < layers.colors ? float4(colors[identity.material]) : float4(1.0F));
     const float edge = metal::powr(1.0F - metal::saturate(metal::abs(metal::dot(safe_normalize(in.normal), ray.direction))), metal::max(layers.rim, FLT_MIN));
-    const metal_depth_coding coding = section.camera.depth;
+    const shading_camera_depth coding = section.camera.depth;
     const float shown = metal::is_null_texture(scene) ? INFINITY : coding(scene.read(uint2(in.position.xy)).r);
     const float behind = view.distance(in.world) * (1.0F - layers.bias) - shown;
     const float unseen = layers.hidden * (metal::isfinite(layers.fade) ? metal::saturate(1.0F - behind / layers.fade) : 1.0F);
@@ -107,7 +108,7 @@ struct Held_layers {
         const Layer layer = held.at(place);
         const float next = place + 1U < viewport_most_layers ? held.at(place + 1U).depth() : 0.0F;
         const float thickness = layer.reach > 0.0F ? metal::max(next - layer.depth(), 0.0F) : 0.0F;
-        const auto stained = [&] { return through.rgb * metal::exp(metal::log(metal::clamp(float3(layer.color.rgb), 0x1p-16F, 1.0F)) * (thickness / layers.stain)); };
+        const auto stained = [&] { return through.rgb * metal::exp(metal::log(metal::clamp(float3(layer.color.rgb), 0x1p-16F, 1.0F)) * metal::min(thickness / layers.stain, FLT_MAX)); };
         return layer.found() ? source_over(float4(thickness > 0.0F ? stained() : through.rgb, through.a), premultiply(float4(layer.color))) : through;
     });
 }

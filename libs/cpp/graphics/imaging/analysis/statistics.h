@@ -4,10 +4,6 @@
 #include "graphics/shading/primitives.h"
 #include "measurement.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { chart_patch_taps = 64 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) Reduction : uint32_t { reduction_mean, reduction_minimum, reduction_maximum } Reduction;
@@ -37,16 +33,6 @@ typedef struct Chromatic_band {
     float offset MEANING("Weight added to every covered sample. A sum below 0 counts as 0");
 } Chromatic_band;
 
-enum { tile_tone_threads = 1U << 10U, tile_tone_pixels = 1U << 27U };
-
-typedef struct Tile_tones_parameters {
-    packed_float3 luminance;
-    uint32_t columns;
-    uint32_t rows;
-    float low;
-    float high;
-} Tile_tones_parameters;
-
 typedef struct Reduced_value {
     Reduction reduced;
 } Reduced_value;
@@ -72,20 +58,10 @@ typedef struct Clipping_samples {
     uint32_t tallied MEANING("1 to count pixels with any clipped channel in the last channel, 0 to count covered pixels there");
 } Clipping_samples;
 
-typedef struct Chart_patches {
-    metal_packed_float4x4 homography;
-    int32_t columns;
-    int32_t taps_across;
-    int32_t taps_down;
-    packed_float2 sides;
-} Chart_patches;
-
 static_assert(sizeof(Luminance_samples) == 48U && alignof(Luminance_samples) == 4U);
 static_assert(sizeof(Color_samples) == 24U && alignof(Color_samples) == 4U);
 static_assert(sizeof(Chromatic_band) == 44U && alignof(Chromatic_band) == 4U);
-static_assert(sizeof(Tile_tones_parameters) == 28U && alignof(Tile_tones_parameters) == 4U);
 static_assert(sizeof(Reduced_value) == 4U && alignof(Reduced_value) == 4U);
 static_assert(sizeof(Metering_samples) == 24U && alignof(Metering_samples) == 4U);
 static_assert(sizeof(Exposure_adaptation) == 20U && alignof(Exposure_adaptation) == 4U);
 static_assert(sizeof(Clipping_samples) == 16U && alignof(Clipping_samples) == 4U);
-static_assert(sizeof(Chart_patches) == 84U && alignof(Chart_patches) == 4U);

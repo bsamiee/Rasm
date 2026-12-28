@@ -92,8 +92,8 @@ typedef struct effect_precipitation_population {
 
 typedef struct effect_precipitation_frame {
     metal_environment surroundings;
-    metal_depth_view view;
-    metal_depth_view shelter;
+    shading_camera_view view;
+    shading_camera_view shelter;
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along one of this one");
     effect_precipitation_streak streak;
@@ -119,7 +119,7 @@ typedef struct effect_precipitation_frame {
 } effect_precipitation_frame;
 
 typedef struct effect_precipitation_air {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along a cell of the gusts");
     shading_weather_wind wind;
@@ -131,8 +131,8 @@ typedef struct effect_precipitation_air {
 static_assert(sizeof(effect_precipitation_streak) == 24U && alignof(effect_precipitation_streak) == 4U);
 static_assert(sizeof(effect_precipitation) == 140U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 100U);
 static_assert(sizeof(effect_precipitation_population) == 140U && alignof(effect_precipitation_population) == 4U && __builtin_offsetof(effect_precipitation_population, velocity) == 72U);
-static_assert(sizeof(effect_precipitation_frame) == 528U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, corner) == 400U);
-static_assert(sizeof(effect_precipitation_air) == 212U && alignof(effect_precipitation_air) == 4U);
+static_assert(sizeof(effect_precipitation_frame) == 496U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, corner) == 368U);
+static_assert(sizeof(effect_precipitation_air) == 196U && alignof(effect_precipitation_air) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -140,9 +140,9 @@ typedef struct effect_precipitation_scene {
     effect_precipitation weather;
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment at the middle of the exposure. The same moment gives the same drops");
     packed_float3 travel PARAMETER(parameter_unit_meter_per_second, -1000.0F, 1000.0F, "Velocity of the eye. Snow streams toward a moving car");
-    metal_depth_view view MEANING("Camera with y up, in meters. Its lens states the whole picture");
+    shading_camera_view view MEANING("Camera with y up, in meters. Its lens states the whole picture");
     packed_float4 part MEANING("First pixel and size of the piece of that picture this one holds, all 0 for the whole");
-    metal_depth_view shelter MEANING("Camera that looks along the fall, for the picture of its depth");
+    shading_camera_view shelter MEANING("Camera that looks along the fall, for the picture of its depth");
     metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
     uint32_t lamp_count;

@@ -54,6 +54,7 @@ public enum LayerPosition: Equatable, Sendable {
 @MemberwiseInit(.public) public struct LayerLighting: Equatable, Sendable {
     public var lamps: [LayerLamp] = [.key, .fill]
     public var room: LayerRoom = .photographic
+    public var white: Float = 100
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -182,5 +183,5 @@ extension LayerLighting {
 
     internal var colors: Set<Color> { Set(lamps.map(\.color) + [room.sky, room.horizon, room.strip]) }
 
-    internal func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self { Self(lamps: lamps.map { lamp in lamp.placed(in: size, following: interaction) }, room: room) }
+    internal func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self { Self(lamps: lamps.map { lamp in lamp.placed(in: size, following: interaction) }, room: room, white: white) }
 }

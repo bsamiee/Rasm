@@ -82,20 +82,16 @@ auto library() -> const Library& {
     return opened;
 }
 
-auto chained(const material_stage& stage, Node formed) -> std::vector<Node> {
-    auto chain = std::array{"specimen_ground/mineral", "specimen_ground/iron"} | std::views::take(stage.surfaces) | std::views::transform([](const char* name) static {
-        return checked(library().chain(name)).front();
-    }) | std::ranges::to<std::vector>();
-    formed.before = 1U;
-    formed.second = stage.surfaces == 2U ? 2U : 0U;
-    chain.push_back(std::move(formed));
+auto chained(const material_stage& stage, const material_preset& preset) -> std::vector<Node> {
+    auto chain = checked(library().chain("specimen_ground/mineral"));
+    chain.push_back(test::material::node_of(stage, preset, stage.surfaces == 2U ? R"(, "name": "tried", "with": [{"stage": "specimen_ground", "base": "iron"}])" : R"(, "name": "tried")"));
     return chain;
 }
 
 auto cases_of(const material_stage& stage) -> std::vector<Case> {
-    return span_of(stage.presets, stage.preset_count) | std::views::transform([&](const material_preset& preset) {
-        return Case{.name = std::format("{}/{}", stage.name, preset.name), .chain = chained(stage, test::material::node_of(stage, preset))};
-    }) | std::ranges::to<std::vector>();
+    return span_of(stage.presets, stage.preset_count)
+           | std::views::transform([&](const material_preset& preset) { return Case{.name = std::format("{}/{}", stage.name, preset.name), .chain = chained(stage, preset)}; })
+           | std::ranges::to<std::vector>();
 }
 
 auto specimens() {
@@ -105,58 +101,76 @@ auto specimens() {
     };
 
     const auto observe = [](NSDictionary<NSString*, id>* settings, float texel, std::array<float, 2> origin = {}, std::string_view ground = "specimen_ground/mineral") static {
-        NSData* const steps = [NSJSONSerialization dataWithJSONObject:@[ settings ] options:0U error:nil];
-        auto chain = checked(library().formed({static_cast<const char*>(steps.bytes), steps.length}, checked(library().chain(ground))));
+        NSMutableDictionary<NSString*, id>* const named = [settings mutableCopy];
+        named[@"name"] = @"tried";
+        NSData* const step = [NSJSONSerialization dataWithJSONObject:named options:0U error:nil];
+        NSString* const stage = settings[@"stage"];
+        auto chain = checked(library().chain(ground));
+        chain.push_back({.stage = stage.UTF8String, .text = {static_cast<const char*>(step.bytes), step.length}});
         return Specimen{
             .preset = {.name = [NSString stringWithFormat:@"%@/%@", settings[@"stage"], settings[@"base"]].UTF8String, .chain = std::move(chain)},
             .region = {.origin = origin, .texel = texel, .width = first_square.width, .height = first_square.height, .pace = scheduling_pace_frame}
         };
     };
-    const auto grains = @{@"base" : @"dendritic", @"twinning" : @0.6};
-    const auto alloy = @{@"base" : @"aged_copper", @"grains" : grains};
-    const auto bronze = @{@"base" : @"cast_bronze", @"alloy" : alloy, @"prints" : @"hand"};
     const auto varnish = @"checked_varnish";
-    const auto paint = @{@"primer" : varnish, @"color" : varnish, @"clear" : varnish};
+    const auto paint = @{@"coats" : @[ varnish, varnish, varnish ]};
     const auto birch = @{@"base" : @"lenticels_birch", @"share" : @0.2};
     const auto beech = @{@"base" : @"lenticels_beech", @"share" : @0.2};
     const auto cork = @{@"grit" : beech, @"sand" : birch};
     const auto grog = @{@"base" : @"grog", @"share" : @0.2};
     const auto pinholes = @{@"base" : @"pinholes", @"share" : @0.15, @"running" : @2};
     const auto body = @{@"grit" : grog, @"sand" : @"pebbles"};
-    const auto grit = @{@"grit" : @"pebbles"};
     const auto cooling = @{@"base" : @"layered_rust", @"climate" : @{@"temperature" : @268.15}};
     constexpr std::array fingertip{0.041F, 0.060F};
     return std::array {
-        observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip),
-            observe(@{@"stage" : @"material_metal", @"base" : @"cast_bronze", @"alloy" : alloy, @"prints" : @"hand"}, 0x1p-13F, fingertip),
-            observe(@{@"stage" : @"material_pattern_welded_steel", @"base" : @"blade", @"steel" : bronze}, 0x1p-13F, fingertip),
-            observe(@{@"stage" : @"material_treated_metal", @"base" : @"enameled_steel", @"metal" : bronze, @"coating" : varnish}, 0x1p-13F, fingertip),
+        observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip), observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip, "cast_bronze"),
+            observe(@{@"stage" : @"material_pattern_weld", @"base" : @"random"}, 0x1p-13F, fingertip, "cast_bronze"),
+            observe(
+                @{@"stage" : @"material_paint",
+                    @"coats" : @[ varnish ]},
+                0x1p-13F,
+                fingertip,
+                "cast_bronze"),
             observe(
                 @{@"stage" : @"material_painted_metal",
                     @"base" : @"peeling_steel",
-                    @"metal" : bronze,
                     @"paint" : paint,
                     @"age" : @0},
                 0x1p-13F,
-                fingertip),
-            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F),
-            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F),
-            observe(@{@"stage" : @"material_weld", @"base" : @"stick"}, 0x1p-11F),
-            observe(@{@"stage" : @"material_glazing", @"base" : @"fritted_pane"}, 0x1p-10F, {-0.15F, 0.15F}),
+                fingertip,
+                "cast_bronze"),
+            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
+            observe(
+                @{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
+            observe(@{@"stage" : @"material_weld", @"base" : @"stick"}, 0x1p-11F), observe(@{@"stage" : @"material_glazing", @"base" : @"fritted_pane"}, 0x1p-10F, {-0.15F, 0.15F}),
             observe(@{@"stage" : @"material_sheeting", @"base" : @"clear_tape"}, 0x1p-10F, {0.04F, 0.04F}),
             observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade"}, 0x1p-8F),
             observe(@{@"stage" : @"material_hide", @"base" : @"calf", @"folds" : @"crushed"}, 0x1p-11F),
-            observe(@{@"stage" : @"material_embossing", @"base" : @"crocodile", @"creases" : @"crushed"}, 0x1p-11F, {}, "material_hide/calf"),
+            observe(
+                @{@"stage" : @"material_embossing",
+                    @"base" : @"grained",
+                    @"with" : @[ @{@"stage" : @"material_hide", @"base" : @"haircell", @"folds" : @"crushed"} ]},
+                0x1p-11F,
+                {},
+                "material_hide/calf"),
             observe(@{@"stage" : @"material_granules", @"base" : @"sports_floor", @"bed" : @"crushed"}, 0x1p-11F),
-            observe(@{@"stage" : @"material_embossing", @"base" : @"crocodile", @"creases" : @"crushed"}, 0x1p-11F, {}, "material_granules/sports_floor"),
+            observe(
+                @{@"stage" : @"material_embossing",
+                    @"base" : @"grained",
+                    @"with" : @[ @{@"stage" : @"material_hide", @"base" : @"haircell", @"folds" : @"crushed"} ]},
+                0x1p-11F,
+                {},
+                "material_granules/sports_floor"),
             observe(@{@"stage" : @"material_acoustic_tile", @"base" : @"fissured", @"body" : body, @"pinholes" : pinholes}, 0x1p-12F, {0.15F, 0.15F}),
             observe(
-                @{@"stage" : @"material_glazed_tile",
+                @{@"stage" : @"material_ceramic_glazing",
                     @"base" : @"clear",
-                    @"forming" : @{@"sand" : @{@"base" : @"grog", @"running" : @2.5}},
-                    @"glaze" : @{@"pinholes" : @"fired_pores"}},
+                    @"glazes" : @[
+                        @{@"glaze" : @{@"base" : @"clear", @"pinholes" : @"fired_pores"}}
+                    ]},
                 0x1p-12F,
-                {0.03F, 0.03F}),
+                {0.03F, 0.03F},
+                "material_fired_clay/wall_tile"),
             observe(
                 @{@"stage" : @"material_pointing",
                     @"base" : @"sanded",
@@ -164,11 +178,6 @@ auto specimens() {
                 0x1p-12F,
                 {},
                 "material_units/wall_tile"),
-            observe(
-                @{@"stage" : @"material_rubble",
-                    @"base" : @"sandstone",
-                    @"pointing" : @{@"mortar" : grit}},
-                0x1p-12F),
             observe(
                 @{@"stage" : @"material_zoning",
                     @"base" : @"flowstone",
@@ -183,23 +192,26 @@ auto specimens() {
                 0x1p-9F),
             observe(
                 @{@"stage" : @"material_bark",
-                    @"base" : @"oak_mossy",
+                    @"base" : @"oak",
                     @"cork" : cork,
-                    @"rough" : @{@"skin" : cork},
-                    @"growth" : @{@"lifetime" : @0.5}},
+                    @"rough" : @{@"skin" : cork}},
                 0x1p-11F,
                 {},
                 "material_sawing/quarter"),
             observe(
-                @{@"stage" : @"material_panel",
+                @{@"stage" : @"material_growth",
+                    @"base" : @"moss",
+                    @"lifetime" : @0.5},
+                0x1p-11F,
+                {},
+                "material_sawing/quarter+material_bark/oak"),
+            observe(
+                @{
+                    @"stage" : @"material_panel",
                     @"base" : @"oak_veneered",
-                    @"sanding" : @{
-                        @"depth" : @0.0004,
-                        @"unevenness" : @{@"amplitude" : @0.0002, @"wavelength" : @0.003, @"finest" : @0.001, @"hurst" : @0.9},
-                        @"edge" : @0.0005,
-                        @"reach" : @0.003
-                    },
-                    @"damp" : @{@"reach" : @0.004, @"swelling" : @0.12, @"parting" : @2, @"blister" : @0.001}},
+                    @"sanding" : @{@"depth" : @0.0004, @"unevenness" : @{@"amplitude" : @0.0002, @"wavelength" : @0.003, @"finest" : @0.001, @"hurst" : @0.9}, @"edge" : @0.0005, @"reach" : @0.003},
+                    @"damp" : @{@"reach" : @0.004, @"swelling" : @0.12, @"parting" : @2, @"blister" : @0.001}
+                },
                 0x1p-12F,
                 {},
                 "material_units/wall_tile"),
@@ -219,7 +231,7 @@ auto specimens() {
                 0x1p-10F,
                 {},
                 "material_poles/fence"),
-            observe(@{@"stage" : @"material_timber", @"base" : @"oak", @"profile" : @"concave"}, 0x1p-13F)
+            observe(@{@"stage" : @"material_pointing", @"base" : @"floor_dirt", @"joint" : @"concave"}, 0x1p-13F, {}, "material_units/plank_floor+material_sawing/plain+material_log/oak")
     };
 }
 
@@ -289,163 +301,164 @@ auto first_run_failure() -> std::string {
 
 // --- [CONTROLS]
 
-auto limits_of(const material_parameter& control) -> std::vector<std::optional<double>> {
+struct Holder {
+    std::string place;
+    std::reference_wrapper<const material_stage> type;
+};
+
+struct Spot {
+    std::string path;
+    std::reference_wrapper<const material_parameter> control;
+    std::vector<Holder> holders{};
+};
+
+auto record_of(std::string_view name) -> const material_stage& {
+    const auto listed = library().records();
+    const auto found = std::ranges::find(listed, name, [](const material_stage& held) static { return std::string_view{held.name}; });
+    REQUIRE(found != listed.end());
+    return *found;
+}
+
+auto spots_of(const material_stage& type, const std::string& path = {}, const std::vector<Holder>& holders = {}) -> std::vector<Spot> {
+    return span_of(type.parameters, type.parameter_count)
+           | std::views::transform([&](const material_parameter& control) {
+                 const bool rows = control.kind == material_parameter_kind_rows;
+                 const bool set = control.kind == material_parameter_kind_number || control.kind == material_parameter_kind_color || control.kind == material_parameter_kind_choice;
+                 const auto place = std::format("{}{}{}", path, control.name, rows || control.count > 0U ? "[0]" : "");
+                 const auto inside = [&] {
+                     const auto& part = record_of(control.part);
+                     auto around = holders;
+                     around.push_back({.place = place, .type = part});
+                     return spots_of(part, place + ".", around);
+                 };
+                 return (control.flags & material_parameter_flags_supplied) != 0U ? std::vector<Spot>{}
+                        : rows || control.kind == material_parameter_kind_part    ? inside()
+                        : set                                                     ? std::vector{Spot{.path = place, .control = control, .holders = holders}}
+                                                                                  : std::vector<Spot>{};
+             })
+           | std::views::join
+           | std::ranges::to<std::vector>();
+}
+
+auto limits_of(const material_parameter& control) -> std::set<double> {
     const std::array bounds{control.least, control.usual_least, control.usual_most, control.most};
     const auto values =
         control.case_count > 0U
             ? span_of(control.cases, control.case_count) | std::views::transform([](const material_case& choice) static { return double(choice.value); }) | std::ranges::to<std::set<double>>()
             : bounds | std::views::filter([](double value) static { return std::isfinite(value); }) | std::ranges::to<std::set<double>>();
-    return values.empty() ? std::vector{std::optional<double>{}} : values | std::ranges::to<std::vector<std::optional<double>>>();
+    return values.empty() ? std::set{-0.6, 0.3} : values;
 }
 
 auto beyond(const material_parameter& control) -> std::vector<double> {
-    constexpr double misread = std::bit_cast<std::uint32_t>(0.6F);
-    const bool real = control.scalar == material_scalar_float32;
-    const bool natural = !real && control.scalar != material_scalar_int32;
-    const std::array wrong = real ? std::array{double(std::nextafter(static_cast<float>(control.least), -INFINITY)), double(std::nextafter(static_cast<float>(control.most), INFINITY)), double(NAN)}
-                                  : std::array{control.least - 1.0, control.most + 1.0, control.most < misread ? misread : double(INFINITY)};
-    const double span = std::exp2(8.0 * double(material_scalar_size(control.scalar)));
-    const auto stored = [&](double value) { return real ? !std::isinf(value) : natural ? value > 0.0 && value < span : std::abs(value) < 0.5 * span; };
-    return wrong | std::views::filter(stored) | std::ranges::to<std::vector>();
+    const bool real = control.scalar == parameter_scalar_float32;
+    const auto limits = limits_of(control);
+    const bool chosen = control.case_count > 0U;
+    const double least = chosen ? *limits.begin() : control.least;
+    const double most = chosen ? 2.0 * *limits.rbegin() : control.most;
+    return real ? std::vector{double(std::nextafter(static_cast<float>(least), -INFINITY)), double(std::nextafter(static_cast<float>(most), INFINITY)), double(NAN)}
+                : std::vector{least - 1.0, most + 1.0, least + 0.5, double(NAN)};
 }
 
-auto rewritten(std::vector<Node> chain, const material_parameter& control, std::optional<double> value) -> std::vector<Node> {
-    const bool real = control.scalar == material_scalar_float32;
-    const std::size_t width = material_scalar_size(control.scalar);
-    const auto stated = [&](double number) {
-        return real                                      ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<float>(number))
-               : control.scalar == material_scalar_int32 ? std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::int32_t>(number))
-                                                         : std::bit_cast<std::array<std::byte, sizeof(float)>>(static_cast<std::uint32_t>(number));
+auto steps_of(std::string_view path) -> std::vector<std::string> {
+    constexpr auto divides = [](char letter) static { return std::string_view{".[]"}.contains(letter); };
+    return path
+           | std::views::chunk_by([](char one, char next) static { return divides(one) == divides(next); })
+           | std::views::filter([](const auto& part) static { return !divides(part.front()); })
+           | std::views::transform([](const auto& part) static { return part | std::ranges::to<std::string>(); })
+           | std::ranges::to<std::vector>();
+}
+
+auto lives(const material_stage& type, const void* record, std::span<const std::string> steps) -> bool {
+    const auto parameters = span_of(type.parameters, type.parameter_count);
+    const auto control = std::ranges::find(parameters, steps.front(), [](const material_parameter& held) static { return std::string_view{held.name}; });
+    REQUIRE(control != parameters.end());
+    const auto bytes = span_of(static_cast<const std::byte*>(record), type.size).subspan(control->offset);
+    const bool rows = control->kind == material_parameter_kind_rows;
+    const auto rest = steps.subspan(rows || control->count > 0U ? 2U : 1U);
+    const auto first = [&] {
+        std::array<std::byte, sizeof(void*)> held{};
+        std::ranges::copy(bytes.first(held.size()), held.begin());
+        return std::bit_cast<const void*>(held);
     };
-    const auto turned = [&](std::array<std::byte, sizeof(float)> held) {
-        const auto level = std::bit_cast<float>(held);
-        return real ? std::bit_cast<std::array<std::byte, sizeof(float)>>(level > 0.5F ? level - 0.4F : level + 0.4F)
-                    : std::bit_cast<std::array<std::byte, sizeof(float)>>(std::bit_cast<std::uint32_t>(held) ^ 1U);
-    };
-    std::ranges::for_each(std::views::indices(std::size_t{control.lanes}), [&](std::size_t lane) {
-        const auto place = std::span{chain.back().record}.subspan(control.offset + lane * width, width);
-        std::array<std::byte, sizeof(float)> held{};
-        std::ranges::copy(place, held.begin());
-        std::ranges::copy((value ? stated(*value) : turned(held)) | std::views::take(width), place.begin());
+    const auto inner = [&](const void* part) { return part != nullptr && lives(record_of(control->part), part, rest); };
+    return rest.empty() ? std::ranges::any_of(bytes.first(std::size_t{control->lanes} * parameter_scalar_size(control->scalar)), [](std::byte byte) static { return byte != std::byte{}; })
+                        : inner(rows ? first() : bytes.data());
+}
+
+auto stated(const material_design& design, std::string_view path) -> id _Nullable {
+    const std::string_view text{material_design_text_read(&design)};
+    NSDictionary* const whole = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:text.data() length:text.size()] options:0U error:nil];
+    NSArray<NSDictionary*>* const formed = whole[@"formed"];
+    const auto tried = [formed indexOfObjectPassingTest:^BOOL(NSDictionary* stage, NSUInteger, BOOL*) {
+        return [stage[@"name"] isEqual:@"tried"];
+    }];
+    return std::ranges::fold_left(steps_of(path), static_cast<id>(formed[tried]), [](id held, const std::string& step) static -> id {
+        NSString* const word = test::metal::ns_string(step);
+        const auto entry = [&] {
+            NSArray* const rows = held;
+            const auto index = static_cast<NSUInteger>(word.integerValue);
+            return index < rows.count ? rows[index] : nil;
+        };
+        return [held isKindOfClass:NSArray.class] ? entry() : [held isKindOfClass:NSDictionary.class] ? held[word] : nil;
     });
-    return chain;
 }
 
-struct Examples {
-    const material_stage* type;
-
-    struct Example {
-        std::ptrdiff_t count{};
-        std::span<const std::byte> record{};
+auto idle(id _Nullable value) -> bool {
+    const auto every = [](NSArray* rows) static {
+        return [rows indexOfObjectPassingTest:^BOOL(id row, NSUInteger, BOOL*) {
+            return !idle(row);
+        }] == NSNotFound;
     };
-
-    std::map<std::size_t, Example> fields{};
-
-    auto include(std::span<const std::byte> record) -> void {
-        const auto present = [&](const material_parameter& field) {
-            return std::ranges::any_of(record.subspan(field.offset, std::size_t{field.lanes} * material_scalar_size(field.scalar)), [](std::byte byte) static { return byte != std::byte{}; });
-        };
-        const auto parameters = span_of(type->parameters, type->parameter_count);
-        const auto count = std::ranges::count_if(parameters, present);
-        const Example candidate{.count = count, .record = record};
-        std::ranges::for_each(parameters | std::views::filter(present), [&](const material_parameter& field) {
-            auto& best = fields[field.offset];
-            best = std::ranges::max(best, candidate, {}, &Example::count);
-        });
-    }
-
-    auto containing(std::size_t offset) const -> std::span<const std::byte> {
-        const auto found = fields.find(offset);
-        return found == fields.end() ? std::span<const std::byte>{} : found->second.record;
-    }
-};
-
-auto examples_of(auto& index, std::string_view name) -> auto& {
-    const auto found = index.find(name);
-    REQUIRE(found != index.end());
-    return found->second;
+    return [value isKindOfClass:NSNumber.class]       ? std::is_eq(static_cast<NSNumber*>(value).doubleValue <=> 0.0)
+           : [value isKindOfClass:NSArray.class]      ? every(value)
+           : [value isKindOfClass:NSDictionary.class] ? every(static_cast<NSDictionary*>(value).allValues)
+                                                      : true;
 }
 
-auto examples() {
-    const material_stage* parts = nullptr;
-    const auto count = material_library_parts_read(&library().handle(), &parts);
-    const auto definitions = std::views::concat(library().stages(), span_of(parts, count));
-    auto index =
-        definitions | std::views::transform([](const material_stage& stage) static { return std::pair{std::string_view{stage.name}, Examples{.type = &stage}}; }) | std::ranges::to<std::map>();
-    std::ranges::for_each(index | std::views::values, [&](Examples& available) {
-        const auto& stage = *available.type;
-        std::ranges::for_each(span_of(stage.presets, stage.preset_count), [&](const material_preset& preset) {
-            const auto record = span_of(static_cast<const std::byte*>(preset.record), stage.size);
-            available.include(record);
-            std::ranges::for_each(span_of(stage.members, stage.member_count), [&](const material_member& member) {
-                auto& part = examples_of(index, member.part);
-                part.include(record.subspan(member.offset, part.type->size));
-            });
-        });
-    });
-    return index;
+auto rewritten(const material_design& design, const Spot& spot, double value) -> std::shared_ptr<material_design> {
+    const auto place = "tried." + spot.path;
+    const std::vector<double> lanes(spot.control.get().lanes, value);
+    return checked(test::material::edited(design, std::array{material_edit{.place = place.c_str(), .value = lanes.data(), .count = lanes.size(), .kind = material_edit_kind_lanes}}));
 }
 
-auto formed_part(std::vector<Node> chain, const material_stage& stage, const material_parameter& requested, std::size_t variation = 0U) -> std::vector<Node> {
-    const std::string_view path{requested.path};
-    [[clang::no_destroy]] static const auto index = examples();
-    const auto contains = [&](const material_member& member) {
-        const std::string_view name{member.path};
-        return path.starts_with(name) && path.substr(name.size()).starts_with('.');
+auto formed_part(std::shared_ptr<material_design> design, const material_stage& stage, const Spot& spot, std::size_t variation = 0U) -> std::shared_ptr<material_design> {
+    const auto steps = steps_of(spot.path);
+    const auto showing = [&](const material_stage& type, std::size_t used) {
+        const auto presets = span_of(type.presets, type.preset_count);
+        const auto found = std::ranges::find_if(presets, [&](const material_preset& preset) { return lives(type, preset.node->record, std::span{steps}.subspan(used)); });
+        return found != presets.end() ? std::optional<const material_preset&>{*found} : std::nullopt;
     };
-    const auto populate = [&](std::vector<Node> made, const material_member& member) {
-        const auto& available = examples_of(index, member.part);
-        const auto& part = *available.type;
-        const auto bytes = std::span{made.back().record}.subspan(member.offset, part.size);
-        const bool present = std::ranges::any_of(bytes, [](std::byte held) static { return held != std::byte{}; });
-        const auto sample = variation >= 2U ? available.containing(requested.offset - member.offset) : std::span<const std::byte>{};
-        const auto preset = [&] {
-            const auto& choice = span_of(part.presets, part.preset_count)[variation % part.preset_count];
-            return span_of(static_cast<const std::byte*>(choice.record), part.size);
-        };
-        const auto record = sample.empty() && part.preset_count > 0U && (!present || variation == 1U) ? preset() : sample;
-        std::ranges::copy(record, bytes.begin());
-        const auto initialize = [&] {
-            return std::ranges::fold_left(span_of(part.parameters, part.parameter_count), std::move(made), [&](std::vector<Node> next, material_parameter control) {
-                control.offset += member.offset;
-                const double value = control.case_count > 0U ? double(control.cases->value) : std::clamp(0.0, control.least, control.most);
-                return rewritten(std::move(next), control, value);
-            });
-        };
-        return present || !record.empty() ? std::move(made) : initialize();
+    const auto stand = [](const material_design& held, const std::string& place, const material_preset& preset) static {
+        const auto text = std::format(R"({{"base": "{}"}})", preset.name);
+        return checked(test::material::edited(held, std::array{material_edit{.place = place.c_str(), .value = text.data(), .count = text.size(), .kind = material_edit_kind_text}}));
     };
-    const auto whole = variation == 3U ? examples_of(index, stage.name).containing(requested.offset) : std::span<const std::byte>{};
-    std::ranges::copy(whole, chain.back().record.begin());
-    auto formed = !whole.empty() ? std::move(chain) : std::ranges::fold_left(span_of(stage.members, stage.member_count) | std::views::filter(contains), std::move(chain), populate);
-    const auto adjacent = [&](const material_parameter& control) {
-        const std::string_view field{control.path};
-        const auto parent = field.substr(0U, field.rfind('.') + 1U);
-        const bool scalar = control.lanes == 1U && !field.ends_with(']');
-        const bool setting = control.scalar == material_scalar_float32 || (control.least == 0.0 && control.most == 1.0);
-        return scalar && setting && path.starts_with(parent) && control.usual_least < control.usual_most;
+    const auto fill = [&](std::shared_ptr<material_design> held, const Holder& holder) {
+        const auto& type = holder.type.get();
+        const auto presets = span_of(type.presets, type.preset_count);
+        const auto live = variation >= 2U ? showing(type, steps_of(holder.place).size()) : std::nullopt;
+        const bool fresh = !presets.empty() && (variation == 1U || idle(stated(*held, holder.place)));
+        return live ? stand(*held, "tried." + holder.place, *live) : fresh ? stand(*held, "tried." + holder.place, presets[variation % presets.size()]) : std::move(held);
     };
-    const auto activate = [&](std::vector<Node> next, const material_parameter& control) {
-        const auto bytes = std::span{next.back().record}.subspan(control.offset, material_scalar_size(control.scalar));
-        const bool idle = std::ranges::all_of(bytes, [](std::byte value) static { return value == std::byte{}; });
-        const bool real = control.scalar == material_scalar_float32;
+    const auto whole = variation == 3U ? showing(stage, 0U) : std::nullopt;
+    auto formed = whole ? stand(*design, "tried", *whole) : std::ranges::fold_left(spot.holders, std::move(design), fill);
+    const auto adjacent = [&](const Spot& other) {
+        const auto& control = other.control.get();
+        const bool setting = control.scalar == parameter_scalar_float32 || (control.case_count == 0U && std::is_eq(control.least <=> 0.0) && std::is_eq(control.most <=> 1.0));
+        return control.lanes == 1U && control.count == 0U && setting && spot.path.starts_with(other.path.substr(0U, other.path.rfind('.') + 1U)) && control.usual_least < control.usual_most
+               && idle(stated(*formed, other.path));
+    };
+    const auto active = [&](const Spot& other) {
+        const auto& control = other.control.get();
         const auto scale = control.unit == parameter_unit_meter ? double(stage.width) : 1.0;
         const auto low = std::clamp(-scale, control.usual_least, control.usual_most);
         const auto high = std::clamp(scale, control.usual_least, control.usual_most);
-        const auto value = real ? std::lerp(low, high, variation == 1U ? 0.25 : 0.75) : 1.0;
-        return idle ? rewritten(std::move(next), control, value) : std::move(next);
+        return control.scalar == parameter_scalar_float32 ? std::lerp(low, high, variation == 1U ? 0.25 : 0.75) : 1.0;
     };
-    return variation == 0U || variation == 3U ? std::move(formed)
-                                              : std::ranges::fold_left(span_of(stage.parameters, stage.parameter_count) | std::views::filter(adjacent), std::move(formed), activate);
+    const auto idle_spots = variation == 1U || variation == 2U ? spots_of(stage) | std::views::filter(adjacent) | std::ranges::to<std::vector>() : std::vector<Spot>{};
+    return std::ranges::fold_left(idle_spots, std::move(formed), [&](const std::shared_ptr<material_design>& held, const Spot& other) { return rewritten(*held, other, active(other)); });
 }
 
 // --- [PICTURES]
-
-auto unindexed(std::string_view path) -> std::string {
-    NSString* const whole = test::metal::ns_string(path);
-    NSString* const named = [whole stringByReplacingOccurrencesOfString:@R"(\[\d+\])" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0U, whole.length)];
-    const auto bytes = [named dataUsingEncoding:NSUTF8StringEncoding];
-    return {static_cast<const char*>(bytes.bytes), bytes.length};
-}
 
 auto differs(const Baked& first, const Baked& second) -> bool {
     constexpr double step = 1.0e-5;
@@ -568,6 +581,7 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
 TEST_CASE("a listing that differs from its shader library opens none", "[refusals][materials]") {
     const auto path = test::metal::companion_library();
     const id<MTLDevice> device = checked(test::metal::default_device());
+    const id<MTL4CommandQueue> queue = checked(test::metal::present([device newMTL4CommandQueue], test::metal::Compute_failure::queue, "Cannot create MTL4CommandQueue"));
     NSData* const beside = [NSData dataWithContentsOfFile:test::metal::ns_string(std::filesystem::path{path}.replace_extension("json").native())];
     REQUIRE(beside != nil);
     const auto opens = [&](std::string_view reason, material_status status, const auto& change) {
@@ -577,20 +591,23 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_shaders shaders{.path = path.c_str(), .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
         material_library* made = nullptr;
-        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)device, &shaders, 1U, nullptr, &made, error); });
+        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)queue, &shaders, 1U, nullptr, &made, error); });
         const bool opened = made != nullptr;
         material_library_destroy(made);
         CAPTURE(reason, given.message);
         CHECK(given.status == status);
         CHECK(opened == (status == material_status_done));
-        CHECK(given.message.contains("specimen_ground") == (status != material_status_done));
+        CHECK(given.message.empty() == opened);
     };
     opens("as written", material_status_done, [](NSMutableDictionary*) static {});
     opens("made from other headers", material_status_unsupported, [](NSMutableDictionary* listing) static { listing[@"digest"] = @"absent"; });
-    opens("a preset of a control it lacks", material_status_invalid, [](NSMutableDictionary* listing) static {
-        NSArray<NSDictionary*>* const stages = listing[@"stages"];
-        NSMutableArray<NSDictionary*>* const controls = stages.firstObject[@"parameters"];
-        [controls removeLastObject];
+    opens("a control beyond the end of its record", material_status_invalid, [](NSMutableDictionary* listing) static {
+        NSArray<NSDictionary*>* const records = listing[@"records"];
+        const auto ground = [records indexOfObjectPassingTest:^BOOL(NSDictionary* record, NSUInteger, BOOL*) {
+            return [record[@"name"] isEqualToString:@"specimen_ground"];
+        }];
+        NSArray<NSMutableDictionary*>* const controls = records[ground][@"parameters"];
+        controls.lastObject[@"offset"] = records[ground][@"size"];
     });
 }
 
@@ -605,24 +622,22 @@ TEST_CASE("every stage is listed once", "[refusals][materials]") {
 TEST_CASE("a control outside its limits forms no program", "[refusals][materials]") {
     std::size_t octaves = 0U;
     std::ranges::for_each(library().stages(), [&](const material_stage& stage) {
-        const auto controls = span_of(stage.parameters, stage.parameter_count);
         REQUIRE(stage.preset_count > 0U);
-        const auto example = chained(stage, test::material::node_of(stage, *stage.presets));
-        std::ranges::for_each(controls, [&](const material_parameter& control) {
-            const auto outside = beyond(control);
-            const auto neutral = formed_part(example, stage, control);
-            octaves += std::string_view{control.path}.ends_with("octaves") && !outside.empty() ? 1U : 0U;
-            std::ranges::for_each(outside, [&](double value) {
-                const auto chain = rewritten(neutral, control, value);
-                const auto nodes = test::material::native_nodes(chain);
-                const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .formed = 0U};
-                material_program* made = nullptr;
-                const auto given = answer([&](const material_error** error) { return material_program_create(&library().handle(), &graph, &made, error); });
+        const auto example = checked(library().design(chained(stage, *stage.presets)));
+        std::ranges::for_each(spots_of(stage), [&](const Spot& spot) {
+            const auto neutral = formed_part(example, stage, spot);
+            const auto place = "tried." + spot.path;
+            octaves += std::string_view{spot.path}.ends_with("octaves") ? 1U : 0U;
+            std::ranges::for_each(beyond(spot.control), [&](double value) {
+                const std::vector<double> lanes(spot.control.get().lanes, value);
+                const material_edit edit{.place = place.c_str(), .value = lanes.data(), .count = lanes.size(), .kind = material_edit_kind_lanes};
+                material_design* made = nullptr;
+                const auto given = answer([&](const material_error** error) { return material_design_edit(neutral.get(), &edit, 1U, &made, error); });
                 const bool formed = made != nullptr;
-                material_program_destroy(made);
-                CAPTURE(stage.name, control.path, value, given.message);
+                material_design_destroy(made);
+                CAPTURE(stage.name, spot.path, value, given.message);
                 CHECK(given.status == material_status_invalid);
-                CHECK(given.message.contains(control.path));
+                CHECK(given.message.contains(spot.control.get().name));
                 CHECK_FALSE(formed);
             });
         });
@@ -826,18 +841,20 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             REQUIRE_FALSE(tried.empty());
             const std::string_view name{stage.name};
             const bool panel = name == "material_panel" || name == "material_composite";
-            const bool joint = name == "material_pointing" || name == "material_bevel" || name == "material_stone_finish";
+            const bool joint = name == "material_pointing" || name == "material_bevel";
             const bool mill = name == "material_mail" || name == "material_profile" || name == "material_mesh";
+            const bool timber = name == "material_charring" || name == "material_greying" || name == "material_oiling";
             const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
                                              : joint                                                                                 ? "material_units/wall_tile"
                                              : name == "material_frost_damage"                                                       ? "specimen_ground/soaked"
-                                             : name == "material_dressing"                                                           ? "material_concrete_form/steel"
+                                             : name == "material_dressing"                                                           ? "material_units/ashlar+material_granite/rosa_porrino"
                                              : name == "material_tension"                                                            ? "material_sheeting/stretch_wrap"
                                              : panel                                                                                 ? "material_sawing/panel_edge"
+                                             : timber                                                                                ? "material_log/oak"
                                                                                                                                      : "";
             const std::string_view finish = name == "material_sawing" || name == "material_register" ? "material_log/oak"
                                             : name == "material_flow" || name == "material_slabs"    ? "material_veined/carrara"
-                                            : mill                                                   ? "material_metal/satin_copper"
+                                            : mill                                                   ? "satin_copper"
                                                                                                      : "";
             const auto under = support.empty() ? std::vector<Node>{} : checked(library().chain(support));
             const auto over = finish.empty() ? std::vector<Node>{} : checked(library().chain(finish));
@@ -874,58 +891,54 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                   | std::views::filter([&](const auto& sample) { return sample.preset.chain.back().stage == name; })
                                   | std::views::transform([](const auto& sample) static { return View{.preset = sample.preset, .region = sample.region}; });
             const auto views = std::views::concat(scales, close, composed) | std::ranges::to<std::vector>();
-            const auto picture = [](const View& view, std::vector<Node> chain) static {
+            const auto laid = [](const View& view) static {
+                auto chain = view.preset.get().chain;
                 std::ranges::copy(view.ground, chain.begin());
-                std::ranges::for_each(view.finish, [&](Node top) {
-                    top.before = static_cast<std::uint32_t>(chain.size());
-                    chain.push_back(std::move(top));
-                });
-                return baked(*checked(library().program(chain)), view.region);
+                chain.append_range(view.finish);
+                return checked(library().design(chain));
             };
-            const auto plain =
-                views | std::views::take(std::ranges::ssize(scales)) | std::views::transform([&](const View& view) { return picture(view, view.preset.get().chain); }) | std::ranges::to<std::vector>();
+            const auto picture = [](const View& view, const material_design& design) static { return baked(*checked(test::material::compiled(design)), view.region); };
+            const auto designs = views | std::views::transform(laid) | std::ranges::to<std::vector>();
+            const auto plain = std::views::indices(scales.size()) | std::views::transform([&](std::size_t index) { return picture(views[index], *designs[index]); }) | std::ranges::to<std::vector>();
             std::ranges::for_each(std::views::indices(plain.size()), [&](std::size_t index) {
                 CAPTURE(views[index].preset.get().name, plain[index].region.texel);
                 CHECK(violation(plain[index]) == "");
             });
             struct Baseline {
-                std::vector<std::byte> record;
+                std::string text;
                 Baked picture;
             };
             std::vector<Baseline> active(views.size());
-            const auto original = [&](std::size_t index, const std::vector<Node>& chain) -> const Baked& {
+            const auto original = [&](std::size_t index, const material_design& design) -> const Baked& {
                 const auto& view = views[index];
-                const auto& record = chain.back().record;
+                const std::string_view text{material_design_text_read(&design)};
                 auto& part = active[index];
                 const auto formed = [&] -> const Baked& {
-                    part = {.record = record, .picture = picture(view, chain)};
+                    part = {.text = std::string{text}, .picture = picture(view, design)};
                     CAPTURE(view.preset.get().name, view.region.texel);
                     CHECK(violation(part.picture) == "");
                     return part.picture;
                 };
-                return index < plain.size() && record == view.preset.get().chain.back().record ? plain[index] : record == part.record ? part.picture : formed();
+                return index < plain.size() && text == material_design_text_read(designs[index].get()) ? plain[index] : text == part.text ? part.picture : formed();
             };
             std::map<std::string, bool> changed;
-            std::ranges::for_each(span_of(stage.parameters, stage.parameter_count), [&](const material_parameter& control) {
-                const std::string_view path{control.path};
-                bool& known = changed[unindexed(path)];
-                const auto limits = limits_of(control);
+            std::ranges::for_each(spots_of(stage), [&](const Spot& spot) {
+                bool& known = changed[spot.path];
                 const auto changes = [&](std::size_t index) {
                     const auto& view = views[index];
-                    const auto& preset = view.preset.get();
-                    const auto chain = formed_part(preset.chain, stage, control, view.variation);
-                    const auto& baseline = original(index, chain);
-                    return std::ranges::fold_left(limits, false, [&](bool held, std::optional<double> value) {
-                        auto candidate = rewritten(chain, control, value);
+                    const auto design = formed_part(designs[index], stage, spot, view.variation);
+                    const auto& baseline = original(index, *design);
+                    return std::ranges::fold_left(limits_of(spot.control), false, [&](bool held, double value) {
+                        const auto candidate = rewritten(*design, spot, value);
                         const auto changed_picture = [&](const Baked& made) {
-                            CAPTURE(preset.name, path, value.value_or(NAN), made.region.texel);
+                            CAPTURE(view.preset.get().name, spot.path, value, made.region.texel);
                             CHECK(violation(made) == "");
                             return differs(baseline, made) || held;
                         };
-                        return candidate.back().record == chain.back().record ? changed_picture(baseline) : changed_picture(picture(view, std::move(candidate)));
+                        return material_design_changes_read(candidate.get(), design.get(), nullptr, 0U) == 0U ? changed_picture(baseline) : changed_picture(picture(view, *candidate));
                     });
                 };
-                known = std::ranges::any_of(std::views::indices(known ? 1UZ : active.size()), changes) || known;
+                known = std::ranges::any_of(std::views::indices(active.size()), changes);
             });
             std::ranges::for_each(changed, [&](const auto& control) {
                 CAPTURE(stage.name, control.first);

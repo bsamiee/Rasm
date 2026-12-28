@@ -1,0 +1,6 @@
+{
+    "Film_process": { "published": { "title": "As published", "image": "published", "agitation": 1.0, "inhibition": 1.0, "tint": [1.0, 1.0, 1.0], "tone": [1.0, 1.0, 1.0] } },
+    "Film_stage": { "metered": { "title": "Metered exposure, published development", "crystal_size": 1.0, "halation_size": 1.0, "backing": 1.0, "process": "published" } },
+    "Film_printing": { "timed": { "title": "Timed print", "timing": 1.0, "tracking": 0.8, "grade": 1.0, "enlargement": 1.0 } },
+    "Film_projection": { "xenon": { "title": "Xenon lamp", "lamp": { "temperature": 5400.0 }, "adaptation": 1.0, "flare": 0.002, "lens": 3.7 } }
+}

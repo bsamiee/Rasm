@@ -18,20 +18,26 @@ public struct MaterialPreview: View {
         case cube
 
         fileprivate func shape(of surface: MaterialSurface, spanning meters: Float) -> MaterialScene.Shape {
+            var shape: MaterialScene.Shape
             switch self {
             case .tile:
-                var shape = MaterialScene.Shape(surface, as: .plane)
+                shape = MaterialScene.Shape(surface, as: .plane)
                 shape.thickness = 0.06 * meters
-                return shape
-            case .sphere: return MaterialScene.Shape(surface, as: .sphere)
-            case .cube: return MaterialScene.Shape(surface, as: .cube)
+            case .sphere:
+                shape = MaterialScene.Shape(surface, as: .sphere)
+                shape.size = SIMD2(repeating: .pi * meters)
+            case .cube:
+                shape = MaterialScene.Shape(surface, as: .cube)
+                shape.size = SIMD2(3, 2) * meters
             }
+            return shape
         }
     }
 
     private struct Request: Equatable, Sendable {
         let program: ObjectIdentifier
         let studio: ObjectIdentifier?
+        let lighting: UInt64?
         let form: Form
         let framing: MaterialViewport.Framing
         let meters: Float
@@ -116,7 +122,7 @@ public struct MaterialPreview: View {
             case nil, .some: .views(views)
             }
         return Request(
-            program: ObjectIdentifier(program), studio: studio.map(ObjectIdentifier.init), form: form, framing: framing, meters: meters, width: Int((size.width * scale).rounded()),
+            program: ObjectIdentifier(program), studio: studio.map(ObjectIdentifier.init), lighting: studio?.revision, form: form, framing: framing, meters: meters, width: Int((size.width * scale).rounded()),
             height: Int((size.height * scale).rounded()), quality: quality)
     }
 
@@ -158,8 +164,11 @@ struct MaterialFailure: View {
     var isBrief = false
 
     var body: some View {
-        let refusal = error.materialRefusal
-        let description = [refusal?.place, refusal?.message ?? error.localizedDescription].compactMap(\.self).joined(separator: "\n")
+        let description =
+            switch error {
+            case .refused(let refusal): refusal.description
+            default: error.localizedDescription
+            }
         switch isBrief {
         case true:
             Label { Text(verbatim: description).textSelection(.enabled) } icon: { Image(systemName: "exclamationmark.triangle") }.padding(theme.spacing.sm).background(

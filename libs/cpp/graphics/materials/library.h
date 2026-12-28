@@ -63,6 +63,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_parameter_kind
     material_parameter_kind_choice MEANING("One of its cases"),
     material_parameter_kind_entry MEANING("Number of an entry of the list that part names, counted from 1, 0 for none"),
     material_parameter_kind_surface MEANING("Number of the node whose surface is read, counted from 1, 0 for the surface of the stage that follows"),
+    material_parameter_kind_field MEANING("Number of the field it reads, counted from 1, 0 for none"),
     material_parameter_kind_word MEANING("Word by its hash, one called name being the name of its entry"),
     material_parameter_kind_part MEANING("Record of its own"),
     material_parameter_kind_picture MEANING("field_picture_slot"),
@@ -75,7 +76,8 @@ typedef enum __attribute__((flag_enum)) material_parameter_flags : uint32_t {
     material_parameter_flags_share MEANING("Weight among the entries of the list that holds the record") = 1U << 0U,
     material_parameter_flags_seed MEANING("Draw of a population, any number as good as another") = 1U << 1U,
     material_parameter_flags_piece MEANING("Read once for a whole piece") = 1U << 2U,
-    material_parameter_flags_supplied MEANING("Filled by the operation, no control") = 1U << 3U
+    material_parameter_flags_supplied MEANING("Filled by the operation, no control") = 1U << 3U,
+    material_parameter_flags_combined MEANING("Cases that add up, any number of them at once") = 1U << 4U
 } material_parameter_flags;
 
 typedef struct material_case {
@@ -194,7 +196,7 @@ typedef struct material_usage {
     OPERATION(library_open, \
         material_status, \
         (uint64_t interface_digest, \
-            void* _Nullable device MEANING("MTLDevice, null to read and edit designs without compiling them"), \
+            void* _Nullable queue MEANING("MTL4CommandQueue of the caller, whose order and share of the GPU every library on it keeps to. Null to read and edit designs without compiling them"), \
             const material_shaders* shaders, \
             size_t count, \
             const char* _Nullable archives MEANING("Folder of compiled pipelines, null to compile each time"), \

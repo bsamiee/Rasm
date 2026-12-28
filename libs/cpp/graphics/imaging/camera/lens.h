@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aperture.h"
+#include "exposure.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
@@ -57,19 +58,15 @@ typedef struct Lens_glass {
     metal_seed_parameters seed;
 } Lens_glass;
 
-typedef struct Lens_exposure {
-    float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+6F, "Time the shutter lets light through") USUAL(1.25e-4F, 30.0F);
-    float sensitivity PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "ISO speed of the sensor or the film") USUAL(50.0F, 25600.0F);
-    float transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the glass passes, by which a T-stop differs from the f-number") USUAL(0.6F, 0.95F);
-} Lens_exposure;
-
 typedef struct Lens {
-    metal_projection_parameters projection MEANING("Sensor, field of view and distortion");
+    shading_camera_lens projection MEANING("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
     Lens_focus focus;
     Lens_pupil pupil;
-    Lens_exposure exposure;
+    imaging_exposure exposure;
 
 #ifdef __METAL_VERSION__
+    auto axis(float2 extent) const -> float2;
+    auto field(float2 pixel, float2 extent) const -> float2;
     auto sharp(float2 pixel) const -> float;
 #endif
 } Lens;
@@ -79,7 +76,7 @@ typedef struct Lens_face {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance to the next face, or to the sensor");
     float index PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index behind the face at the helium d line, 1 for air");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.1F, "Reciprocal Abbe number behind the face");
-    float extent PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Half width of the glass, or of the opening where the blades sit, 0 where nothing clips");
+    float extent PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Half width of the glass, or the widest opening of the blades where they sit, 0 where nothing clips");
     metal_film_layer coating;
     uint32_t blades MEANING("1 for the place of the blades, which neither bend nor return light");
 } Lens_face;
@@ -92,28 +89,33 @@ typedef struct Lens_prescription {
 static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
 static_assert(sizeof(Lens_pupil) == 48U && alignof(Lens_pupil) == 4U);
 static_assert(sizeof(Lens_glass) == 36U && alignof(Lens_glass) == 4U);
-static_assert(sizeof(Lens_exposure) == 12U && alignof(Lens_exposure) == 4U);
-static_assert(sizeof(Lens) == 176U && alignof(Lens) == 4U);
+static_assert(sizeof(Lens) == 180U && alignof(Lens) == 4U);
 static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
-static_assert(__builtin_offsetof(Lens, focus) == 88U && __builtin_offsetof(Lens, pupil) == 116U && __builtin_offsetof(Lens, exposure) == 164U && __builtin_offsetof(Lens_face, blades) == 36U);
+static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, exposure) == 148U && __builtin_offsetof(Lens_face, blades) == 36U);
 
 // --- [PRESCRIPTIONS]
 
 PRESET metal_film_layer lens_coating_magnesium_fluoride = {.thickness = 0.1F, .index = 1.38F, .dispersion = 1.0F / 106.0F};
 
+PRESET metal_film_layer lens_coating_amber = {.thickness = 0.085F, .index = 1.38F, .dispersion = 1.0F / 106.0F};
+
+PRESET metal_film_layer lens_coating_blue = {.thickness = 0.13F, .index = 1.38F, .dispersion = 1.0F / 106.0F};
+
+PRESET metal_film_layer lens_coating_none = {.thickness = 0.0F, .index = 1.0F, .dispersion = 0.0F};
+
 PRESET Lens_prescription lens_double_gauss = {
     .faces =
         {{.curvature = 1.0F / 0.054153F, .thickness = 0.008747F, .index = 1.60738F, .dispersion = 1.0F / 56.65F, .extent = 0.029225F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / 0.152522F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.028141F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / 0.035951F, .thickness = 0.014F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.024296F, .coating = lens_coating_magnesium_fluoride},
-            {.thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.021297F, .coating = {.index = 1.0F}},
+            {.curvature = 1.0F / 0.152522F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.028141F, .coating = lens_coating_amber},
+            {.curvature = 1.0F / 0.035951F, .thickness = 0.014F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.024296F, .coating = lens_coating_blue},
+            {.thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.021297F, .coating = lens_coating_none},
             {.curvature = 1.0F / 0.02227F, .thickness = 0.014253F, .index = 1.0F, .extent = 0.014919F, .coating = lens_coating_magnesium_fluoride},
-            {.thickness = 0.012428F, .index = 1.0F, .extent = 0.010229F, .coating = {.index = 1.0F}, .blades = 1U},
-            {.curvature = 1.0F / -0.025685F, .thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.013188F, .coating = lens_coating_magnesium_fluoride},
-            {.thickness = 0.010834F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.016468F, .coating = {.index = 1.0F}},
-            {.curvature = 1.0F / -0.03698F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.01893F, .coating = lens_coating_magnesium_fluoride},
+            {.thickness = 0.012428F, .index = 1.0F, .extent = 0.010229F, .coating = lens_coating_none, .blades = 1U},
+            {.curvature = 1.0F / -0.025685F, .thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.013188F, .coating = lens_coating_amber},
+            {.thickness = 0.010834F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.016468F, .coating = lens_coating_none},
+            {.curvature = 1.0F / -0.03698F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.01893F, .coating = lens_coating_blue},
             {.curvature = 1.0F / 0.196417F, .thickness = 0.006858F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.021311F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / -0.067148F, .thickness = 0.057315F, .index = 1.0F, .extent = 0.021646F, .coating = lens_coating_magnesium_fluoride}},
+            {.curvature = 1.0F / -0.067148F, .thickness = 0.057315F, .index = 1.0F, .extent = 0.021646F, .coating = lens_coating_amber}},
     .count = 11U
 };
 
@@ -121,12 +123,12 @@ PRESET Lens_focus lens_focus_double_gauss = {.focal_length = 0.0995F, .f_number 
 
 PRESET Lens_prescription lens_triplet = {
     .faces =
-        {{.curvature = 1.0F / 0.02201359F, .thickness = 0.00325896F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
+        {{.curvature = 1.0F / 0.02201359F, .thickness = 0.00325896F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0095F, .coating = lens_coating_amber},
             {.curvature = 1.0F / -0.43576044F, .thickness = 0.00600755F, .index = 1.0F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / -0.02221328F, .thickness = 0.00099997F, .index = 1.62004F, .dispersion = 1.0F / 36.37F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / 0.02029192F, .index = 1.0F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
-            {.thickness = 0.00475041F, .index = 1.0F, .extent = 0.005F, .coating = {.index = 1.0F}, .blades = 1U},
-            {.curvature = 1.0F / 0.0796836F, .thickness = 0.00295208F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride},
+            {.curvature = 1.0F / -0.02221328F, .thickness = 0.00099997F, .index = 1.62004F, .dispersion = 1.0F / 36.37F, .extent = 0.005F, .coating = lens_coating_none},
+            {.curvature = 1.0F / 0.02029192F, .index = 1.0F, .extent = 0.005F, .coating = lens_coating_none},
+            {.thickness = 0.00475041F, .index = 1.0F, .extent = 0.005F, .coating = lens_coating_none, .blades = 1U},
+            {.curvature = 1.0F / 0.0796836F, .thickness = 0.00295208F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0075F, .coating = lens_coating_blue},
             {.curvature = 1.0F / -0.01839533F, .thickness = 0.04220778F, .index = 1.0F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride}},
     .count = 7U
 };
@@ -151,13 +153,34 @@ static inline float lens_tilt(const Lens_focus focus, const float across, const 
     return __builtin_asinf(sine > 1.0F ? 1.0F : sine < -1.0F ? -1.0F : sine);
 }
 
-static inline float lens_pulled(const float from, const float to, const float share) { return 1.0F / ((1.0F - share) / from + share / to); }
+static inline Lens_focus lens_pulled(const Lens_focus from, const Lens_focus to, const float share) {
+    const float left = 1.0F - share;
+    const Lens_focus pulled = {
+        .focal_length = __builtin_powf(from.focal_length, left) * __builtin_powf(to.focal_length, share),
+        .f_number = __builtin_powf(from.f_number, left) * __builtin_powf(to.f_number, share),
+        .sensor_height = left * from.sensor_height + share * to.sensor_height,
+        .distance = 1.0F / (left / from.distance + share / to.distance),
+        .tilt = {left * from.tilt.x + share * to.tilt.x, left * from.tilt.y + share * to.tilt.y},
+        .curvature = left * from.curvature + share * to.curvature
+    };
+    return pulled;
+}
 
-static inline float lens_view_height(const Lens_focus focus) { return focus.sensor_height * (1.0F / focus.focal_length - 1.0F / focus.distance); }
+static inline packed_float2 lens_breathing(const Lens_focus focus, const float squeeze) {
+    const float nearness = focus.focal_length / focus.distance;
+    const packed_float2 shown = {1.0F - nearness / squeeze, 1.0F - nearness};
+    return shown;
+}
 
-static inline float lens_exposed(const Lens_focus focus, const Lens_exposure exposure) {
-    const float opening = (1.0F - focus.focal_length / focus.distance) / focus.f_number;
-    return 0.0141371669F * opening * opening * exposure.transmission * exposure.seconds * exposure.sensitivity;
+static inline shading_camera_lens lens_squeezed(shading_camera_lens projection, const float squeeze) {
+    projection.center.x /= squeeze;
+    projection.size.x /= squeeze;
+    return projection;
+}
+
+static inline float lens_exposed(const Lens lens) {
+    const packed_float2 shown = lens_breathing(lens.focus, lens.pupil.iris.squeeze);
+    return 0.0141371669F * shown.x * shown.y / (lens.focus.f_number * lens.focus.f_number) * lens.exposure.transmission * lens.exposure.sensitivity * imaging_shutter_light(lens.exposure.shutter);
 }
 
 static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closing >= 1.0F && glass.dust == 0.0F; }
@@ -171,22 +194,31 @@ static inline float lens_reach(const Lens_pupil pupil) {
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
 
-// --- [FOCUS]
+// --- [FIELD]
 
 static inline auto field_offset(const float2 centered, const float2 extent) -> float2 { return 2.0F * centered / metal::length(extent); }
 
-static inline auto inverse_distance(const float distance) -> float { return surface_depth(distance) ? 1.0F / distance : distance >= depth_background_limit ? 0.0F : NAN; }
+inline auto Lens::axis(const float2 extent) const -> float2 {
+    const float2 size = float2(projection.size);
+    const bool flat = projection.kind == shading_camera_projection_rectilinear && metal::all(size > 0.0F);
+    return extent * (0.5F + (flat ? image_to_view_axis * (metal::tan(float2(focus.tilt)) - float2(projection.center)) / size : float2(0.0F)));
+}
+
+inline auto Lens::field(const float2 pixel, const float2 extent) const -> float2 { return field_offset(pixel - axis(extent), extent); }
+
+// --- [FOCUS]
+
+static inline auto inverse_distance(const float distance) -> float { return is_surface(distance) ? 1.0F / distance : distance >= depth_background_limit ? 0.0F : NAN; }
 
 inline auto Lens::sharp(const float2 pixel) const -> float {
     const float middle = 1.0F / focus.distance;
     const auto leaned = [&] {
-        const Ray sight = ray(projection, window_of(projection), pixel);
-        const float2 extent = extent_of(projection);
+        const Ray sight = view_ray(projection, pixel);
         const float2 slope = metal::sin(float2(focus.tilt)) / focus.focal_length;
-        const bool parallel = projection.kind == metal_projection_code_orthographic;
+        const bool parallel = projection.kind == shading_camera_projection_orthographic;
         const float plane =
             parallel ? middle / metal::max(1.0F - metal::dot(slope, sight.origin.xy), FLT_EPSILON) : middle + metal::dot(slope, sight.direction.xy) / view_depth(projection, sight.direction);
-        return plane + focus.curvature * metal::length_squared(field_offset(pixel - 0.5F * extent, extent));
+        return plane + focus.curvature * metal::length_squared(field(pixel, extent_of(projection)));
     };
     return metal::any(float2(focus.tilt) != 0.0F) || focus.curvature != 0.0F ? leaned() : middle;
 }
@@ -341,9 +373,15 @@ static inline auto box_average(const Field field, const float2 middle, const flo
 
 static inline auto lens_illumination(const Lens lens, const float2 pixel, const float strength) -> float {
     const float2 extent = extent_of(lens.projection);
-    const float3 sight = direction(lens.projection, window_of(lens.projection), pixel);
-    const float forward = metal::max(-sight.z, 0.0F);
-    const float natural = strength > 0.0F ? relative_illumination(forward * forward, strength * metal::length_squared(sight.xy)) : 1.0F;
-    return present(sight) ? natural * barrel_opening(lens.pupil.barrel * metal::length(field_offset(pixel - 0.5F * extent, extent))) : 1.0F;
+    const float3 sight = direction(lens.projection, pixel);
+    const auto arriving = [&](const float3 facing) {
+        const float cosine = metal::max(metal::dot(sight, facing), 0.0F);
+        return relative_illumination(cosine * cosine, strength * (1.0F - cosine * cosine));
+    };
+    const auto natural = [&] {
+        const float sensor = arriving(float3(0.0F, 0.0F, -1.0F));
+        return metal::sqrt(sensor * metal::sqrt(sensor * arriving(metal::normalize(float3(metal::tan(float2(lens.focus.tilt)), -1.0F)))));
+    };
+    return present(sight) ? (strength > 0.0F ? natural() : 1.0F) * barrel_opening(lens.pupil.barrel * metal::length(lens.field(pixel, extent))) : 1.0F;
 }
 #endif

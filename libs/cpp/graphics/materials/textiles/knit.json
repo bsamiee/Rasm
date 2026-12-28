@@ -1,7 +1,7 @@
 {
     "material_knit": {
         "jersey": {
-            "yarn": { "fiber": "cotton", "color": [0.36, 0.37, 0.38], "blend": [0.11, 0.115, 0.12], "blend_share": 0.35, "diameter": 0.00021, "twist": 800.0, "unevenness": 0.065, "reach": 0.012, "drift": 5.3, "looseness": 0.2, "shade": 0.04, "wander": 0.06 },
+            "yarn": { "fiber": "cotton", "color": [0.36, 0.37, 0.38], "melange": [{ "name": "blend", "color": [0.11, 0.115, 0.12], "share": 0.35 }], "diameter": 0.00021, "twist": 800.0, "unevenness": 0.065, "reach": 0.012, "drift": 5.3, "looseness": 0.2, "shade": 0.04, "wander": 0.06 },
             "loop": { "gauge": [0.000714, 0.000476], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "skew": 0.03, "tension": 0.45 },
             "chart": { "wales": 1, "courses": 1 },
             "hairs": "cotton",

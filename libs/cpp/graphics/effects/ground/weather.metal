@@ -12,7 +12,7 @@ constexpr constant metal::sampler smooth_clamped(metal::coord::normalized, metal
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Ground_picture {
-    metal_depth_view view;
+    shading_camera_view view;
     float2 corner;
     float2 pitch;
     float2 size;
@@ -70,7 +70,7 @@ static inline auto reflected_light(const thread Ground_picture& picture,
     constexpr uint most_steps = 128U;
     constexpr uint halvings = 5U;
     constexpr float reach = 200.0F;
-    const metal_depth_coding coding = picture.view.depth;
+    const shading_camera_depth coding = picture.view.depth;
     const auto placed = [&](const float travelled) { return camera_pixel(picture.view, float4(point + heading * travelled, 1.0F)); };
     const auto inside = [](const float2 uv) { return present(uv) && metal::all(uv > 0.0F && uv < 1.0F); };
     const auto surface = [&](const float2 uv) { return coding(picture.depth.read(picture.stored(uv)).x); };
@@ -166,7 +166,7 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
 
         const auto sheltered = [&] {
             constexpr uint taps = 8U;
-            const metal_depth_coding coding = frame.shelter.depth;
+            const shading_camera_depth coding = frame.shelter.depth;
             const float2 slant = metal::mix(float2(storm.rain_slant), float2(storm.snow_slant), weather.fall.frozen);
             const auto open_at = [&](const float2 aside, const float raised) {
                 const Projected above = camera_pixel(frame.shelter, float4(point + float3(aside.x, raised, aside.y), 1.0F));

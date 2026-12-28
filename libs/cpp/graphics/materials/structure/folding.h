@@ -41,8 +41,10 @@ typedef struct ROLE(finish, 0.3F) material_folding {
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bends pulled, ironed or pressed out since, the broken face staying");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest a fold strays from its line") USUAL(0.0F, 0.0005F);
     float wander_length PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance along a fold between one stray and the next") USUAL(0.01F, 0.1F);
-    material_strands companions MEANING("Wrinkles that run beside a fold, none at a density of 0");
-    float companion_reach PARAMETER(parameter_unit_meter, 0.00001F, 1.0F, "Distance from a fold within which they fall") USUAL(0.002F, 0.008F);
+    material_strands companions MEANING("Lines that run with a fold or a crushed ridge, their ends staggered, none at a density of 0");
+    float companion_reach PARAMETER(parameter_unit_meter, 0.00001F, 1.0F, "Distance from the fold within which they fall") USUAL(0.002F, 0.008F);
+    float companion_gap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the fold left clear of them, 0 where they lie on it too") USUAL(0.0F, 0.002F);
+    float companion_wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face broken along them") USUAL(0.0F, 0.6F);
     material_strands creases MEANING("Creases that fell where they would, none at a density of 0");
     float crease_wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face broken along those") USUAL(0.0F, 0.4F);
     Sheet_crushing crushing;
@@ -59,6 +61,7 @@ typedef struct ROLE(finish, 0.3F) material_folding {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
@@ -103,9 +106,9 @@ inline auto material_split::distance(const thread Creased_sheet& sheet, const ui
     const auto parted = [&] {
         const Dual<2> draw = gradient_noise(branch(field, sheet.nearest))(float2(sheet.run.value / length, 0.5F), metal::length(sheet.run.slope) / length);
         const Dual<2> along = sheet.run.mapped(draw.value, draw.slope.x / length, draw.curvature[0].x / (length * length)) * (1.0F / noise_deviation);
-        return abs(sheet.away) - max(along + normal_quantile(share), 0.0F) * (0.5F * width);
+        return abs(sheet.away) - max(along + normal_quantile(metal::min(share, 1.0F - FLT_EPSILON)), 0.0F) * (0.5F * width);
     };
-    return width > 0.0F && share > 0.0F && sheet.count > 0U ? parted() : Dual<2>(INFINITY);
+    return width > 0.0F && share > 0.0F && metal::isfinite(sheet.away.value) ? parted() : Dual<2>(INFINITY);
 }
 
 // --- [FOLDING]
@@ -131,23 +134,24 @@ inline auto material_folding::operator()(const Surface_state held) const -> Surf
     });
     const Creased_sheet found = crushed(folded, with<&Sheet_crushing::slope>(crushing, crushing.slope * left), sheet, held.period);
 
-    const auto within = [&](const float reach) { return found.count > 0U && metal::abs(found.away.value) < farthest * reach; };
+    const auto within = [&](const float reach) { return metal::abs(found.away.value) < farthest * reach; };
     const auto nearing = [&](const float reach) { return exp(squared(found.away * (1.0F / reach)) * -0.5F); };
     const auto accompanied = [&] {
         const auto own = with<&material_strands::seed>(companions, branch(companions.seed, found.nearest));
-        return own.relief(Strand_guide{found.run, found.away, false}) * nearing(companion_reach) * (1.0F - nearing(0.25F * companion_reach));
+        return own.relief(Strand_guide{found.run, found.away, false}) * nearing(companion_reach) * (companion_gap > 0.0F ? 1.0F - nearing(companion_gap) : Dual<2>(1.0F));
     };
     const Dual<2> beside = companions.density > 0.0F && within(companion_reach) ? accompanied() : Dual<2>();
-    const Dual<2> fallen = creases.density > 0.0F ? creases.relief(straight_guide(at, direction)) : Dual<2>();
+    const Dual<2> fallen = creases.density > 0.0F ? creases.relief(straight_guide(at, direction, held.period)) : Dual<2>();
     const float caliper = 0.5F * sheet.thickness;
     const Dual<2> proud = max(min(held.height, caliper), -caliper);
     const Dual<2> pressed = pressing > 0.0F && within(sheet.crossing) ? proud * nearing(sheet.crossing) * pressing : Dual<2>();
 
     const Dual<2> gap = split.distance(found, branch(seed, splitting_stream));
-    const Dual<2> open = metal::isfinite(gap.value) ? coverage(gap) : Dual<2>();
+    const Dual<2> open = metal::isfinite(gap.value) ? shape_coverage(gap) : Dual<2>();
     const float rim = metal::isfinite(gap.value) ? metal::exp(-metal::max(gap.value, 0.0F) / face.tuft) * metal::saturate((metal::abs(found.away.value) - gap.value) / face.tuft) : 0.0F;
     const float bent = crease_wear * metal::saturate(safe_div(fallen.value, creases.depth));
-    const float worn = 1.0F - (1.0F - found.strain) * (1.0F - bent) * (1.0F - crossing_wear * found.crossing) * (1.0F - rim);
+    const float lined = companion_wear * metal::saturate(safe_div(beside.value, companions.depth));
+    const float worn = 1.0F - (1.0F - found.strain) * (1.0F - bent) * (1.0F - lined) * (1.0F - crossing_wear * found.crossing) * (1.0F - rim);
     const Dual<2> broken = face.frayed(at, worn, branch(seed, fraying_stream));
     const Dual<2> through = face.frayed(at, rupture * found.crossing, branch(seed, wearing_stream));
 

@@ -46,13 +46,12 @@ auto cells_of(const imaging_stipple& stipple, const scheduling_request& request)
 
 auto totaled(Plan& plan, Resource darkness, const scheduling_resource& content) -> std::vector<Resource> {
     const auto halvings = std::bit_width(std::max(content.extent[0], content.extent[1]) - 1U);
-    std::vector<Resource> levels{darkness};
-    std::ranges::fold_left(std::views::indices(halvings), content, [&](const scheduling_resource& finer, int) {
-        const auto level = halved(finer);
-        levels.push_back(plan.run({.function = "imaging_stipple_total"}, level, {.resources = {levels.back()}}));
-        return level;
-    });
-    return levels;
+    return std::ranges::fold_left(std::views::indices(halvings), std::pair{std::vector{darkness}, content}, [&](auto held, int) {
+        auto& [levels, finer] = held;
+        finer = halved(finer);
+        levels.push_back(plan.run({.function = "imaging_stipple_total"}, finer, {.resources = {levels.back()}}));
+        return held;
+    }).first;
 }
 
 auto divided(Plan& plan, const imaging_stipple_cells& cells, Resource darkness, Resource sites) -> Territory {
@@ -90,24 +89,18 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
         const auto tone = plane(scheduling_format_r32_float, width, height);
         const auto picture = supplied(imaging_stipple_role_picture);
         const auto darkness = plan.run({.function = "imaging_stipple_darkness"}, tone, {.resources = {picture}, .records = {Record{stipple}}});
-        const auto started = [&] {
-            return plan.run({.function = "imaging_stipple_start"},
-                stipple.rounds == 0U ? as_role(imaging_stipple_role_sites, placed) : placed,
-                {.resources = totaled(plan, darkness, tone), .records = {Record{stipple}, Record{cells}}});
-        };
+        const auto started = [&] { return plan.run({.function = "imaging_stipple_start"}, placed, {.resources = totaled(plan, darkness, tone), .records = {Record{stipple}, Record{cells}}}); };
         const auto start = plan.holds(imaging_stipple_role_start) ? plan.supplied(imaging_stipple_role_start, placed) : started();
-        const auto sites = std::ranges::fold_left(std::views::indices(stipple.rounds), start, [&](Resource held, std::uint32_t round) {
+        const auto sites = std::ranges::fold_left(std::views::indices(stipple.rounds), start, [&](Resource held, std::uint32_t) {
             const auto around = divided(plan, cells, darkness, held);
-            return plan.run({.function = "imaging_stipple_move"},
-                round + 1U == stipple.rounds ? as_role(imaging_stipple_role_sites, placed) : placed,
-                {.resources = {held, around.owners, around.sums}, .records = {Record{stipple}, Record{cells}}});
+            return plan.run({.function = "imaging_stipple_move"}, placed, {.resources = {held, around.owners, around.sums}, .records = {Record{stipple}, Record{cells}}});
         });
-        const auto measured = [&] {
-            const auto deviation = stipple.uniformity * static_cast<float>(std::min(width, height));
-            return plan.holds(imaging_stipple_role_form) ? supplied(imaging_stipple_role_form) : form(plan, {{.picture = picture}}, plane(scheduling_format_rgba16_float, width, height), deviation);
-        };
-        const auto around = divided(plan, cells, darkness, sites);
-        const auto along = stipple.stretch > 1.0F || plan.holds(imaging_stipple_role_stamp) ? measured() : Resource::none;
+        const auto around = divided(plan, cells, darkness, plan.delivered(imaging_stipple_role_sites, sites));
+        const auto given = supplied(imaging_stipple_role_form);
+        const bool turns = stipple.stretch > 1.0F || plan.holds(imaging_stipple_role_stamp);
+        const auto along = given != Resource::none || !turns
+                               ? given
+                               : form(plan, {{.picture = picture}}, plane(scheduling_format_rgba16_float, width, height), stipple.uniformity * static_cast<float>(std::min(width, height)));
         plan.run({.function = "imaging_stipple_draw"},
             as_role(imaging_stipple_role_finished, plane(scheduling_format_any, width, height)),
             {.resources = {picture, darkness, around.nearest, sites, along, supplied(imaging_stipple_role_stamp), around.owners, around.sums}, .records = {Record{stipple}, Record{cells}}});

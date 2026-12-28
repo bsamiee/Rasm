@@ -1,5 +1,7 @@
 #include "memory.hpp"
 
+#import <Metal/MTLTypes.h>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -9,8 +11,11 @@
 #include <ranges>
 #include <vector>
 
-using graphics::scheduling::Kernel;
-using graphics::scheduling::Pipeline;
+#include "graphics/scheduling/queue.hpp"
+
+using graphics::scheduling::Demand;
+using graphics::scheduling::Pass;
+using graphics::scheduling::Step;
 
 namespace graphics::materials {
 
@@ -19,7 +24,6 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto largest_tile = 256U;
-constexpr auto surface_share = 0.25;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,21 +33,22 @@ auto seconds_of(const Stages& stages, const Memory_plan& plan) -> double {
     const auto& surveys = stages.surveys;
     const auto& program = *stages.program;
     const auto& domain = stages.recorder.domain;
-    auto& pipelines = program.library->machine->pipelines();
-    const auto count = parts_of(domain.all(), plan.part).size();
-    const auto estimate = [&](const Kernel& kernel, std::uint64_t workload, double texels) {
-        return pipelines.known(kernel).transform([&](const Pipeline& pipeline) { return pipeline.timing(workload)->read().estimate(texels); }).value_or(std::numeric_limits<double>::infinity());
+    const auto unknown = std::numeric_limits<double>::infinity();
+    const auto parts = parts_of(domain.all(), plan.part).size();
+    std::vector<Step> steps{};
+    const auto form = [&](std::size_t surface, const Window& over, std::size_t times) {
+        const auto grid = MTLSizeMake(static_cast<std::size_t>(over.size.x), static_cast<std::size_t>(over.size.y) * times, 1U);
+        const auto& forming = stages.formings()[surface];
+        const auto dispatches = [&](const Forming_step& step) { return stages.dispatches_of(forming, step); };
+        const auto priced = [&](const Dispatch& own) { return Step{Pass{.kernel = own.kernel, .grid = grid, .workload = own.workload}}; };
+        steps.append_range(forming.steps | std::views::transform(dispatches) | std::views::join | std::views::transform(priced));
     };
-    const auto formed = [&](std::size_t surface, double texels) {
-        return std::ranges::fold_left(program.upstream[surface], estimate({.name = "material_placed"}, 0U, texels), [&](double held, std::size_t index) {
-            const auto& node = program.surfaces.nodes[index];
-            return held + estimate(stage_kernel(node.stage, !node.made.controls.empty()), stages.workloads[index], texels);
-        });
-    };
-    return std::ranges::fold_left(surveys.held, formed(program.surfaces.nodes.size(), domain.all().texels()), [&](double held, const Relief_survey& survey) {
-        const auto texels = surveys.whole(survey) ? domain.all().texels() : static_cast<double>(count) * surveys.window_over(survey, centered(domain, plan.part)).texels();
-        return held + formed(survey.source, texels);
+    form(program.surfaces.nodes.size(), domain.all(), 1U);
+    std::ranges::for_each(surveys.held, [&](const Relief_survey& survey) {
+        const bool whole = surveys.whole(survey);
+        form(survey.source, whole ? domain.all() : surveys.window_over(survey, centered(domain, plan.part)), whole ? 1U : parts);
     });
+    return program.library->queue->demand(steps).transform([=](const Demand& needed) { return needed.unmeasured > 0U ? unknown : needed.seconds; }).value_or(unknown);
 }
 
 }
@@ -61,10 +66,9 @@ auto side_for(const Stages& stages, double budget, std::uint32_t reduction) -> s
 
 auto plan_memory(const Stages& stages, double budget) -> Memory_plan {
     const auto& surveys = stages.surveys;
-    const auto& program = *stages.program;
     const auto& domain = stages.recorder.domain;
     const auto locals = [&](Texels size) {
-        return std::ranges::fold_left(surveys.needs_of(program, centered(domain, size), program.surfaces.nodes.size()), Held_bytes{}, [&](Held_bytes held, const auto& entry) {
+        return std::ranges::fold_left(surveys.needs_of(centered(domain, size), stages.formings().size() - 1U), Held_bytes{}, [&](Held_bytes held, const auto& entry) {
             const auto& survey = surveys.held[entry.first];
             return surveys.whole(survey) ? held : held.beside(surveys.bytes_over(survey, surveys.window_over(survey, entry.second)));
         });

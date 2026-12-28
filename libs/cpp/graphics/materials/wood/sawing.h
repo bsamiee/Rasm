@@ -33,6 +33,10 @@ typedef struct ROLE(finish, 0.3F) material_sawing {
     material_match match;
     uint32_t seed SEED("Draw of the boards");
 #ifdef __METAL_VERSION__
+    auto row() const -> float2 { return float2(match == material_match_box ? 2.0F : 1.0F, match == material_match_box || match == material_match_book ? 2.0F : 1.0F); }
+
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(match == material_match_continuous ? float2(0.0F) : row() * leaf)}}; }
+
     auto cut(const Surface_state held, const Dual<2> level = {}, const Dual_vector<3, 2> motion = {}) const -> struct Wood_cut;
 #endif
     STAGE
@@ -82,7 +86,7 @@ struct Wood_cut {
     const auto own = held.unit.within.coordinates() + motion;
     const Dual_vector<2, 2> face{{{own[0], own[1]}}};
     const auto laid = whole ? rotation(run) * face + middle : face + float2(drawn || boxed ? 0.0F : metal::dot(middle, run), 0.0F);
-    const Lattice_repeat leaves = Lattice_repeat::fitted(held.period, float2(leaf), float2(boxed ? 2.0F : 1.0F, boxed || match == material_match_book ? 2.0F : 1.0F));
+    const Lattice_repeat leaves = Lattice_repeat::fitted(held.period, float2(leaf), row());
     const float2 index = leafed ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
     const float2 cell = leafed ? leaves.wrapped(index) : index;
     const Matched_piece piece = Matched_piece::of(match, cell, flitch);

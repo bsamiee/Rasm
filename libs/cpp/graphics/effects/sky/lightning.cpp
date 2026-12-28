@@ -18,7 +18,6 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/fields/branches.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
@@ -179,9 +178,9 @@ auto Growth::forked(std::uint32_t number) && -> Growth {
             const auto left = 1.0F - (static_cast<float>(place) / static_cast<float>(fork.size() - 1U));
             station.radius = radius * left * left;
             station.arrival = anchor.arrival + (pace * (station.distance - anchor.distance));
-            station.parent = static_cast<std::uint32_t>(place > 1 ? first + static_cast<std::size_t>(place) - 1U : root + 1U);
+            station.parent = static_cast<std::uint32_t>(place > 0 ? first + static_cast<std::size_t>(place) : root + 1U);
         });
-        return fork | std::views::drop(1) | std::ranges::to<std::vector>();
+        return fork;
     };
     const auto fork = parent.count > 1U && channel.fork_length > 0.0F && draws.steady(number, Use::chance) < channel.chance ? made() : std::vector<field_branch_station>{};
     branches.push_back({.first = rows.size(), .count = fork.size()});
@@ -305,7 +304,7 @@ auto block_of(const effect_lightning& lightning) -> std::vector<std::byte> {
         std::vector<std::byte> block(sizeof(drawing) + tree_bytes + stations.size());
         const std::span room{block};
         std::ranges::copy(std::as_bytes(std::span{&drawing, 1UZ}), room.begin());
-        field_tree_write(waypoints.data(), count, std::numbers::pi_v<float>, static_cast<field_tree*>(static_cast<void*>(room.subspan(sizeof(drawing)).data())));
+        field_tree_write(waypoints.data(), count, std::numbers::pi_v<float>, static_cast<field_tree*>(__builtin_assume_aligned(room.subspan(sizeof(drawing)).data(), alignof(field_tree))));
         std::ranges::copy(stations, room.subspan(sizeof(drawing) + tree_bytes).begin());
         return block;
     };

@@ -30,29 +30,46 @@
     },
     "material_culm_nodes": {
         "green": {
-            "source": "Rim: darkest hundredth of ambientCG Bamboo001A. Ridge faint where no branch grew, Flora of Thailand. Wax estimated",
+            "source": "Moso, whose sheath leaves the one clear ring and whose ridge stands out only where a branch grew: McClure, USDA Agriculture Handbook 114. Rim: darkest hundredth of ambientCG Bamboo001A. Heights and wax estimated, the wax gray with age",
             "color": [0.24, 0.25, 0.06],
             "scar": [0.165, 0.146, 0.05],
             "spacing": 0.26,
             "stray": 0.2,
             "width": 0.009,
-            "rise": 0.0012,
+            "rise": 0.0001,
+            "branched_rise": 0.0012,
             "sway": 0.001,
             "lip": 0.0007,
-            "bloom": [0.62, 0.66, 0.55],
+            "bloom": [0.46, 0.47, 0.42],
             "dusting": 0.35,
             "dust_reach": 0.02,
             "buds": 0.3,
             "bud": 0.007,
             "groove": 0.05
         },
-        "young": { "base": "green", "dusting": 0.9, "dust_reach": 0.05, "lip": 0.001, "scar": [0.2, 0.16, 0.07] },
-        "dried": { "source": "Rim: reddest hundredth of Poly Haven bamboo_wall", "color": [0.13, 0.075, 0.038], "scar": [0.046, 0.021, 0.008], "spacing": 0.24, "stray": 0.35, "width": 0.008, "rise": 0.0014, "sway": 0.001, "lip": 0.0008, "buds": 0.6, "bud": 0.008, "groove": 0.06 },
+        "young": { "base": "green", "color": [0.105, 0.11, 0.052], "bloom": [0.62, 0.66, 0.55], "dusting": 0.9, "dust_reach": 0.05, "lip": 0.001, "scar": [0.2, 0.16, 0.07] },
+        "dried": {
+            "source": "Rim: reddest hundredth of Poly Haven bamboo_wall. Rim and ridge alike, as on most other Phyllostachys: McClure, USDA Agriculture Handbook 114. Heights estimated",
+            "color": [0.13, 0.075, 0.038],
+            "scar": [0.046, 0.021, 0.008],
+            "spacing": 0.24,
+            "stray": 0.35,
+            "width": 0.008,
+            "rise": 0.0009,
+            "branched_rise": 0.0015,
+            "sway": 0.001,
+            "lip": 0.0009,
+            "buds": 0.6,
+            "bud": 0.008,
+            "groove": 0.06
+        },
+        "mature": { "base": "green", "color": [0.28, 0.225, 0.13], "scar": [0.15, 0.115, 0.06], "dusting": 0.15 },
+        "steamed": { "base": "green", "color": [0.05, 0.029, 0.021], "scar": [0.03, 0.017, 0.012], "dusting": 0.0 },
         "planed": { "source": "Phyllostachys edulis, cut through the wall", "color": [0.5, 0.31, 0.15], "scar": [0.38, 0.22, 0.1], "spacing": 0.27, "stray": 0.15, "width": 0.005, "sway": 0.0015 },
         "planed_dark": { "base": "planed", "color": [0.22, 0.105, 0.04], "scar": [0.16, 0.075, 0.03] },
         "rattan": { "color": [0.42, 0.26, 0.12], "scar": [0.3, 0.18, 0.08], "spacing": 0.3, "stray": 0.15, "width": 0.004, "sway": 0.0005, "rise": 0.0003, "lip": 0.0003 },
-        "guadua": { "source": "White band to both sides of a node. Sizes and colors estimated", "base": "green", "bloom": [0.7, 0.68, 0.58], "dusting": 0.95, "dust_reach": 0.018, "spacing": 0.2, "stray": 0.12, "width": 0.014, "rise": 0.002, "lip": 0.0012, "buds": 0.9, "bud": 0.016 },
-        "branching": { "base": "green", "rise": 0.0024, "buds": 1.0, "bud": 0.011, "groove": 0.14 }
+        "guadua": { "source": "White band to both sides of a node. Sizes and colors estimated", "base": "green", "bloom": [0.7, 0.68, 0.58], "dusting": 0.95, "dust_reach": 0.018, "spacing": 0.2, "stray": 0.12, "width": 0.014, "rise": 0.002, "branched_rise": 0.0026, "lip": 0.0012, "buds": 0.9, "bud": 0.016 },
+        "branching": { "base": "green", "branched_rise": 0.0024, "buds": 1.0, "bud": 0.011, "groove": 0.14 }
     },
     "material_culm": {
         "moso": {
@@ -151,10 +168,19 @@
             "ground_density": 0.33,
             "strand_density": 1.3
         },
-        "young": { "base": "green", "source": "First summer, dusted with wax. Color of the skin estimated", "skin": [0.13, 0.21, 0.05], "skin_roughness": 0.42, "nodes": "young", "seed": 7 },
+        "young": { "base": "green", "source": "First summer, dusted with wax. Color: fresh moso at L* 40.9, a* -6.7, b* 17.6, Polymer Degradation and Stability, S0141391001001926", "skin": [0.118, 0.124, 0.057], "skin_roughness": 0.42, "nodes": "young", "seed": 7 },
         "branching": { "base": "green", "source": "Upper stalk, where each node bears branches and the length above it is grooved", "nodes": "branching", "radius": 0.016, "wall": 0.004, "seed": 8 },
         "guadua": { "base": "green", "source": "Guadua angustifolia, white at the nodes. Walls of 8 to 24 mm up the stalk, estimated color", "skin": [0.2, 0.24, 0.05], "nodes": "guadua", "radius": 0.055, "wall": 0.015, "seed": 9 },
-        "black": { "base": "green", "source": "Phyllostachys nigra, turned black in its third year. Color estimated", "skin": [0.022, 0.015, 0.011], "skin_roughness": 0.24, "nodes": { "color": [0.03, 0.02, 0.014], "scar": [0.16, 0.12, 0.08], "dusting": 0.5 }, "radius": 0.014, "wall": 0.004, "seed": 10 },
+        "black": {
+            "base": "green",
+            "source": "Phyllostachys nigra, turned black in its third year. Color estimated",
+            "skin": [0.022, 0.015, 0.011],
+            "skin_roughness": 0.24,
+            "nodes": { "color": [0.03, 0.02, 0.014], "scar": [0.16, 0.12, 0.08], "dusting": 0.5, "rise": 0.0006, "branched_rise": 0.001, "lip": 0.0006 },
+            "radius": 0.016,
+            "wall": 0.004,
+            "seed": 10
+        },
         "dried": {
             "source": "Dried stalk of a fence with its skin. Color: middle third of Poly Haven bamboo_wall",
             "fibers": "bamboo",
@@ -180,6 +206,19 @@
             "ground_density": 0.33,
             "strand_density": 1.3
         },
+        "mature": { "base": "green", "source": "Cut poles of three to four years, 91 mm at the butt. Color: moso at L* 59.6, a* -0.61, b* 16.6, J. Korean Wood Sci. Technol. 51(6), 447", "skin": [0.322, 0.274, 0.17], "skin_roughness": 0.36, "nodes": "mature", "radius": 0.0455, "wall": 0.0095, "seed": 15 },
+        "steamed": {
+            "base": "mature",
+            "source": "The same poles steamed at 140 degrees Celsius. Color: L* 24.3, a* 6.3, b* 8.0, J. Korean Wood Sci. Technol. 51(6), 447. Colors inside and densities estimated",
+            "skin": [0.063, 0.037, 0.027],
+            "ground": [0.42, 0.24, 0.105],
+            "strand": [0.25, 0.12, 0.045],
+            "lining": [0.3, 0.17, 0.075],
+            "nodes": "steamed",
+            "ground_density": 0.3,
+            "strand_density": 1.2,
+            "seed": 16
+        },
         "weathered": { "base": "dried", "source": "Seasons outdoors, split and spotted. Color: darker third of Poly Haven bamboo_wall", "skin": [0.186, 0.112, 0.064], "skin_roughness": 0.62, "splitting": 0.45, "split": 0.0028, "stains": "culm_lichen", "seed": 11, "ground_density": 0.3, "strand_density": 1.2 },
         "split_strips": { "base": "moso", "source": "Strips woven into a wall. Color: Poly Haven bamboo_wall_03, its middle half and palest tenth", "ground": [0.418, 0.254, 0.143], "strand": [0.25, 0.142, 0.072], "nodes": { "color": [0.19, 0.1, 0.05] }, "lining": [0.42, 0.27, 0.16], "seed": 12 },
         "raw_strips": { "base": "moso", "source": "Color: raw moso at L* 63.9, a* 5.0, b* 20.9, Forests 2022, f13071091. The strands are darker by estimate", "ground": [0.47, 0.332, 0.197], "strand": [0.31, 0.2, 0.105], "nodes": { "color": [0.29, 0.18, 0.09] }, "seed": 13 },
@@ -187,10 +226,13 @@
     },
     "material_poles": {
         "green": { "radius": 0.026, "spread": 0.06, "heading": -1.5708, "bow": 0.04, "bow_length": 1.7, "seed": 1 },
+        "slender": { "base": "green", "radius": 0.016, "seed": 6 },
+        "timber": { "base": "green", "radius": 0.0455, "bow_length": 2.6, "seed": 7 },
+        "stout": { "base": "green", "radius": 0.055, "bow_length": 3.0, "seed": 8 },
         "fence": { "radius": 0.019, "spread": 0.25, "gap": 0.0005, "heading": -1.5708, "bow": 0.1, "bow_length": 1.3, "seed": 2, "reversed": 0.35, "wall": 0.005 },
         "split_fence": { "base": "fence", "split": 0.5, "wall": 0.005, "seed": 3 },
-        "gutters": { "source": "Split culms laid side by side as a roof", "radius": 0.05, "spread": 0.08, "gap": 0.004, "heading": -1.5708, "bow": 0.03, "bow_length": 2.0, "split": 1.0, "wall": 0.011, "seed": 4 },
-        "scaffold": { "radius": 0.045, "spread": 0.12, "gap": 0.03, "heading": -1.5708, "bow": 0.12, "bow_length": 2.6, "reversed": 0.5, "seed": 5 }
+        "gutters": { "source": "Split culms laid side by side as a roof", "radius": 0.0455, "spread": 0.08, "gap": 0.004, "heading": -1.5708, "bow": 0.03, "bow_length": 2.0, "split": 1.0, "wall": 0.0095, "seed": 4 },
+        "scaffold": { "radius": 0.0455, "spread": 0.12, "gap": 0.03, "heading": -1.5708, "bow": 0.12, "bow_length": 2.6, "reversed": 0.5, "seed": 5 }
     },
     "material_lashing": {
         "fence_twine": { "cord": "palm_twine", "turns": 3, "spacing": 0.45, "heading": -1.5708, "lean": 0.12, "stray": 0.4, "seed": 1 },

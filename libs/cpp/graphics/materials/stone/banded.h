@@ -5,7 +5,6 @@
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
-#include "graphics/materials/structure/splitting.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -35,7 +34,8 @@ typedef struct material_porosity {
 
 typedef struct material_stratum {
     uint32_t name WORD("Name of the kind, as crust, shrub or mud. Its beds stay where they are when the list is reordered");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Weight of this kind among the beds") SHARE("beds");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Part of the rock its beds take against the other kinds") SHARE("beds");
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Usual thickness of its beds, which it takes from the rhythm of the rock, 0 for beds of any thickness") USUAL(0.002F, 0.3F);
     packed_float3 content PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume shares of the second, third and fourth mineral, the first taking what they leave");
     float lamination PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Contrast of its laminae over the one its minerals state, 0 for a bed without them");
     material_accretion growth MEANING("Crusts, bushes or domes that grew up from its base");
@@ -112,6 +112,7 @@ typedef struct ROLE(substance, 1.0F) material_banded_stone {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -205,24 +206,15 @@ struct Mineral_fraction {
     float segregation;
 };
 
-static inline auto capped_lognormal_moments(const Dual<2> mean, const Dual<2> variance) -> Mineral_fraction {
-    const auto capped = [&] {
-        const float deviation = metal::sqrt(variance.value);
-        const float limit = (0.5F * variance.value - metal::log(mean.value)) / deviation;
-        const float full = normal_survival(limit);
-        const float rate = normal_survival(deviation - limit);
-        const float share = mean.value * rate + full;
-        const float square = mean.value * mean.value * metal::exp(variance.value) * normal_survival(2.0F * deviation - limit) + full;
-        const float density = metal::sqrt(0.5F * M_1_PI_F) * metal::exp(-0.5F * limit * limit);
-        const float change = -0.5F * density / deviation;
-        const float turning = (deviation - limit) / (2.0F * variance.value);
-        const auto cross = Dual<2>::outer(mean.slope, variance.slope * (-density * turning / mean.value));
-        const Dual<2> amount = mean.mapped(share, rate, safe_div(2.0F * change, mean.value * mean.value));
-        const Dual<2> spread = variance.mapped(0.0F, change, -change * (0.5F / variance.value + limit * turning));
-        const Dual<2> fraction = amount + spread;
-        return Mineral_fraction{with<&Dual<2>::curvature>(fraction, fraction.curvature + cross + metal::transpose(cross)), metal::saturate(safe_div(square - share * share, share * (1.0F - share)))};
+static inline auto apportioned(const Dual<2> mean, const Dual<2> lead, const Dual<2> unseen, const float spread) -> Mineral_fraction {
+    const auto swung = [&] {
+        const Dual<2> level = normal_quantile(mean);
+        const float rate = mean.value * (1.0F - mean.value) / normal_density(level.value);
+        const Dual<2> hidden = unseen * (rate * rate);
+        const Dual<2> reached = (level * metal::sqrt(1.0F + spread * rate * rate) + lead * rate) / sqrt(1.0F + hidden);
+        return Mineral_fraction{normal_survival(-reached), M_2_PI_F * metal::asin(hidden.value / (1.0F + hidden.value))};
     };
-    return mean.value > 0.0F && variance.value > FLT_EPSILON ? capped() : Mineral_fraction{min(1.0F, mean), 0.0F};
+    return mean.value > 0.0F && mean.value < 1.0F && spread > FLT_EPSILON ? swung() : Mineral_fraction{min(1.0F, mean), 0.0F};
 }
 
 static inline auto resolve_mineral_fractions(const Mineral_fraction a, const Mineral_fraction b, const Mineral_fraction c, const float4 levels) -> Rock_texture {
@@ -392,8 +384,8 @@ static inline auto included(const Rock_texture host, const Inclusion_population 
             const Dual<3> inside = body + kind.shell * radius;
             const Dual<3> fracture = kind.opening > 0.0F ? found.local[1] - radius * (1.0F - 2.0F * kind.opening) : Dual<3>(-INFINITY);
             const auto section = [&](const float rim) {
-                const Dual<2> outside = coverage(max(body - rim, fracture).pulled_back(at.pixel));
-                const Dual<2> hollow = kind.shell > 0.0F ? coverage(max(inside + rim, fracture).pulled_back(at.pixel)) : Dual<2>();
+                const Dual<2> outside = shape_coverage(max(body - rim, fracture).pulled_back(at.pixel));
+                const Dual<2> hollow = kind.shell > 0.0F ? shape_coverage(max(inside + rim, fracture).pulled_back(at.pixel)) : Dual<2>();
                 return max(outside - hollow, 0.0F);
             };
             const auto hollowed = [&] {
@@ -444,7 +436,7 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
         };
         return kind.draping > 0.0F && present(kind) ? formed() : Inclusion_population{};
     };
-    const auto around = collected([&](const uint index) { return draping(index, point); }, metal::make_integer_sequence<uint, material_banded_inclusions>{});
+    const auto around = collected<material_banded_inclusions>([&](const uint index) { return draping(index, point); });
     const Strata_point laid = fold(Steps<material_banded_inclusions>(), point, [&](const uint index, const Strata_point place) {
         const auto body = place.depth.value == point.depth.value ? around[index].first : draping(index, place).first;
         return draped(inclusions[index], place, body);
@@ -456,7 +448,17 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
     const float4 gathering = (mottle.size > 0.0F ? mottle.contrast : 0.0F) * float4(minerals[1].gathering, minerals[2].gathering, minerals[3].gathering, porosity.gathering);
     const bool bedded = layering.beds.thickness > 0.0F && strata.count > 1U;
     const auto stratum = [&](const uint index) { return index < strata.count ? material_stratum(strata.first[index]) : material_stratum{}; };
-    const auto kind_of = [&](const uint key) { return bedded ? row_drawn<&material_stratum::share, &material_stratum::name>(strata, [&](const uint name) { return unit_draws(key, name).x; }) : 0U; };
+    const auto kind_of = [&](const uint key, const float drawn) {
+        constexpr float sorting = 2.0F;
+        constexpr float farthest = 4.0F;
+        constexpr float unsorted = 1.26F;
+        const auto likely = [&](const uint index) {
+            const material_stratum kind = strata.first[index];
+            const float apart = kind.thickness > 0.0F ? metal::min(metal::abs(metal::log(drawn / kind.thickness)) * sorting, farthest) : unsorted;
+            return kind.share * metal::exp(-0.5F * apart * apart);
+        };
+        return bedded ? row_drawn<&material_stratum::name>(strata, likely, [&](const uint name) { return unit_draws(key, name).x; }) : 0U;
+    };
     const auto averaged = [&] {
         const float4 sum = fold(Steps<field_rows_limit>(strata.count), float4(0.0F), [&](const uint index, const float4 held) {
             const material_stratum kind = strata.first[index];
@@ -471,7 +473,7 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
             return with<&Strata_point::depth>(held, with<&Dual<3>::variance>(held.depth, held.depth.variance + blur * blur * metal::length_squared(held.depth.slope)));
         };
         const Layer bed = layering.bed(softened(place), bedding);
-        const material_stratum kind = stratum(kind_of(bed.key));
+        const material_stratum kind = stratum(kind_of(bed.key, bed.drawn.x));
         const bool bushy = kind.growth.active();
         const Strata_point base = with<&Strata_point::depth, &Strata_point::origin>(place, bed.height, float3(place.origin.x, 0.0F, place.origin.z));
         const Strata_point within = bushy ? kind.growth.grown(base, branch(bed.key, bushes)) : place;
@@ -480,16 +482,19 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
         const Stratigraphy_sample layers = layering.laminated(softened(nucleus), bed, Layer_grading{lamination.contrast * kind.lamination, lamination.coherence}, bushy);
 
         const float3 own(kind.content);
-        const float3 across = bedded && bed.inside.value < 1.0F ? float3(stratum(kind_of(bed.beside)).content) : own;
+        const float3 across = bedded && bed.inside.value < 1.0F ? float3(stratum(kind_of(bed.beside, bed.drawn.y)).content) : own;
         const float3 mean = bedded && bed.resolved.value < 1.0F ? averaged() : own;
         const Dual<2> inside = bed.inside.pulled_back(place.pixel);
         const Dual<2> seen = bed.resolved.pulled_back(place.pixel);
         const auto content = [&](const int lane) { return mean[lane] + ((own[lane] - across[lane]) * inside + (across[lane] - mean[lane])) * seen; };
         const Dual<2> patch = metal::any(gathering != 0.0F) ? mottle.drift(place, stream(clouds)) : Dual<2>();
+        const float4 spread = log_variance(bedding.contrast) + log_variance(lamination.contrast * kind.lamination);
         const auto fraction = [&](const int lane, const Dual<2> share) {
+            constexpr float poorest = 0.25F;
             const float weight = gathering[lane];
-            const Dual<2> amount = share * layers.grade[lane].pulled_back(place.pixel) * exp((patch - 0.5F * weight * (1.0F - patch.variance)) * weight);
-            return capped_lognormal_moments(amount, layers.unseen[lane].pulled_back(place.pixel) + weight * weight * patch.variance);
+            const Dual<2> unseen = layers.unseen[lane].pulled_back(place.pixel);
+            const Dual<2> lead = log(max(layers.grade[lane].pulled_back(place.pixel), poorest)) + 0.5F * (spread[lane] - unseen) + patch * weight;
+            return apportioned(share, lead, unseen + weight * weight * patch.variance, spread[lane] + weight * weight);
         };
         const Rock_texture mixed = resolve_mineral_fractions(fraction(0, content(0)), fraction(1, content(1)), fraction(2, content(2)), levels);
         const Rock_texture sorted = shown ? crystallized(mixed, lump, kind.purity) : mixed;
@@ -582,9 +587,6 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
         const Dual<2> shown = at.above.exposed;
         const bool vein = at.above.transmittance < 0.5F;
         const Surface_state laid = at.above.over(rock.body, 1.0F, rock.relief, 1.0F, rock.edge, rock.breadth).laid(sawn, vein ? uint(material_rock_minerals) : rock.constituent);
-        const float flakes = rock.flakes * shown.value;
-        const float density = laid.glint_density + flakes;
-        const float spread = laid.glint_density * laid.glint_roughness * laid.glint_roughness + flakes * rock.body.roughness * rock.body.roughness;
         return laid.with<&Surface_state::pores,
             &Surface_state::pore_depth,
             &Surface_state::local_visibility,
@@ -592,16 +594,14 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
             &Surface_state::hardness,
             &Surface_state::body_hardness,
             &Surface_state::constituent_cleavage,
-            &Surface_state::glint_density,
-            &Surface_state::glint_roughness>(rock.pores * shown,
+            &Surface_state::flakes>(rock.pores * shown,
             rock.pore_depth,
             sawn.local_visibility * (1.0F - rock.obscured * shown.value),
             vein ? sawn.element : rock.element,
             with<&Dual<2>::variance>(laid.hardness, laid.hardness.variance + rock.hardness.y * shown.value),
             rock.hardness.x,
             vein ? Dual<2>() : rock.cleavage,
-            density,
-            metal::sqrt(safe_div(spread, density)));
+            laid.flakes.added(shading::Flakes::of(rock.flakes * shown.value, rock.body.roughness)));
     };
     return at.above.open() ? beneath() : at.above.laid(sawn, uint(material_rock_minerals));
 }

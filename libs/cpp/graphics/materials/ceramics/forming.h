@@ -8,6 +8,8 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/layouts/units.h"
+#include "graphics/shading/fields/section.h"
+#include "graphics/shading/random/distributions.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,6 +36,7 @@ typedef struct material_clay_crack {
 } material_clay_crack;
 
 typedef struct material_forming {
+    uint32_t name WORD("Name a lot finds it by");
     material_clay_mark_rows marks MEANING("Marks of the tools and the hand, in any number");
     material_guide press MEANING("Relief of the mold, a roller or a stamp in the frame of each piece, in meters proud of the face");
     uint32_t pressed PARAMETER(parameter_unit_one, 0, 7, "Sides that relief is on, 1 the laid face, 2 the ends and 4 the beds added together, 0 for all");
@@ -44,13 +47,13 @@ typedef struct material_forming {
     material_clay_crack crack;
     float lamination PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the layers an auger or a press left, along which a broken face steps, 0 for clay thrown or molded soft")
         USUAL(0.0F, 0.01F);
-    float skin PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of clay the tool worked smooth, below which a tear, a chip or wear shows the body") USUAL(0.0F, 0.001F);
     uint32_t seed SEED("Draw of the mold");
 #ifdef __METAL_VERSION__
-    auto kept(const Surface_state held) const -> Dual<2>;
-    auto shaped(const Surface_state held, const float cracked = 0.0F) const -> Surface_state;
+    auto shaped(const Surface_state held, const float skin, const float cracked = 0.0F) const -> Surface_state;
 #endif
 } material_forming;
+
+ROWS(material_forming);
 
 #ifdef __METAL_VERSION__
 
@@ -68,7 +71,18 @@ struct Opened_body {
 
 // --- [PIECES]
 
+template <typename Entry, typename Rows>
+[[gnu::always_inline]] static inline auto entry_named(const Rows rows, const uint name) -> Entry {
+    const auto held = [&]() -> Entry {
+        const uint found = row_named<&Entry::name>(rows, name);
+        return rows.first[found < rows.count ? found : 0U];
+    };
+    return rows.count > 0U ? held() : Entry{};
+}
+
 static inline auto cut_through(const Surface_unit unit) -> bool { return unit.face != 0U && unit.sawn != 0U; }
+
+static inline auto on_side(const Surface_unit unit, const uint sides) -> bool { return sides == 0U || ((sides >> unit.face) & 1U) != 0U; }
 
 inline auto Opened_body::of(const Surface_state held) -> Opened_body {
     const Surface_unit unit = held.unit;
@@ -93,21 +107,17 @@ inline auto material_clay_crack::opened(const Surface_state held, const float cr
         const Dual<2> line = plane_axis(held.unit.within, bearing((2.0F * draw.y - 1.0F) * farthest_turn)) - (2.0F * draw.z - 1.0F) * half_extent.x;
         const Dual<2> path = wander > 0.0F ? line + rough(held.stock, 2.0F * half_extent.y, torn, branch(seed, held.element)) * wander : line;
         const Dual<2> width = run > 0.0F ? max(gape * (1.0F + min(held.edge, 0.0F) * (1.0F / run)), FLT_MIN) : Dual<2>(gape);
-        return power_cap(path * 2.0F / width, 1.0F, true) * (-0.5F * farthest_deviation * width);
+        return crowned(1.0F)(path * 2.0F / width) * (-0.5F * farthest_deviation * width);
     };
     return draw.x < share + cracked && gape > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
 }
 
-inline auto material_forming::kept(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state held, const float skin, const float cracked) const -> Surface_state {
+    const Surface_unit unit = held.unit;
     const Dual<2> worn = held.surroundings.worn;
     const Dual<2> left = worn.value > 0.0F ? unit_coverage(worn - metal::max(skin, finest_relief)) : Dual<2>(1.0F);
-    return cut_through(held.unit) ? Dual<2>() : (1.0F - held.unit.broken.field()) * left;
-}
-
-inline auto material_forming::shaped(const Surface_state held, const float cracked) const -> Surface_state {
-    const Surface_unit unit = held.unit;
-    const Dual<2> face = kept(held);
-    const auto touched = [&](const uint sides) { return face.value > 0.0F && (sides == 0U || ((sides >> unit.face) & 1U) != 0U); };
+    const Dual<2> face = cut_through(unit) ? Dual<2>() : (1.0F - unit.broken.field()) * left;
+    const auto touched = [&](const uint sides) { return face.value > 0.0F && on_side(unit, sides); };
     const Dual<2> struck = fold(Steps<field_rows_limit>(marks.count), Dual<2>(), [&](const uint index, const Dual<2> before) {
         const material_clay_mark mark = marks.first[index];
         const float run = mark.strands.length;
@@ -118,7 +128,7 @@ inline auto material_forming::shaped(const Surface_state held, const float crack
                 const float own = normal_quantile(unit_draws(int2(as_type<int>(stream), 0), seed)).x;
                 return exp((rough<1U>(held.stock, run, 1.0F, branch(stream, 2U)) + own) * (M_SQRT1_2_F * mark.pressure)) * face;
             };
-            return before + mark.strands.relief(straight_guide(held.stock, 0.0F).steered(path)) * (mark.pressure > 0.0F ? weighed() : face);
+            return before + mark.strands.relief(straight_guide(held.stock, 0.0F, held.period).steered(path)) * (mark.pressure > 0.0F ? weighed() : face);
         };
         return touched(mark.faces) ? drawn() : before;
     });

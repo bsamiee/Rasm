@@ -50,6 +50,7 @@ typedef struct ROLE(finish, 0.3F) material_pool {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -134,7 +135,7 @@ inline auto material_pool::operator()(const Surface_state held) const -> Surface
         return rimmed ? inward * (1.0F / narrowest) + bays * stray : ranked(bays);
     };
     const Dual<2> place = set > 0.0F ? fronted() : Dual<2>(1.0F);
-    const Dual<2> solid = set < 1.0F ? coverage(place - set) : Dual<2>(1.0F);
+    const Dual<2> solid = set < 1.0F ? shape_coverage(place - set) : Dual<2>(1.0F);
     const Dual<2> open = 1.0F - min(max(place, 0.0F), set);
     const Dual<2> level = set * metal::abs(shrinkage) > 0.0F ? powr(max(open, last_to_set), shrinkage) : Dual<2>(1.0F);
 
@@ -146,7 +147,7 @@ inline auto material_pool::operator()(const Surface_state held) const -> Surface
     const float4 conductor = held.surface.conductor;
     const auto liquid =
         with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze, &metal_surface_properties::film_weight, &metal_surface_properties::opacity>(
-            held.surface, roughness, float2(0.0F), float4(held.surface.haze.rgb, 0.0F), 0.0F, held.surface.opacity * coverage(shore).value);
+            held.surface, roughness, float2(0.0F), float4(held.surface.haze.rgb, 0.0F), 0.0F, held.surface.opacity * shape_coverage(shore).value);
     const auto frozen = with<&metal_surface_properties::roughness>(liquid, set_roughness);
     const auto filmed = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(liquid, float4(conductor.rgb * float3(skin_tint), conductor.a), skin_roughness);
     const Band_spectrum kept = skinned.value > 0.0F ? mix(Band_spectrum(1.0F), Band_spectrum::reflecting(skin_tint), skinned.value) : Band_spectrum(1.0F);

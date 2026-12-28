@@ -94,7 +94,7 @@ struct Dither {
         return map_unpremultiplied(at.color, [&](const float3 rgb) {
             const uint2 pixel = as_type<uint2>(int2(metal::floor(at.texel())));
             const auto light = [encoding = at.encoding](const float3 code) { return transfer_decoded(code, encoding); };
-            return record(rgb, record.dither.offset(pixel, at.image), light);
+            return record(rgb, record.dither.threshold(pixel, at.image), light);
         });
     }
 };

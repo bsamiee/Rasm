@@ -102,7 +102,7 @@ struct Risen_damp {
     float swing MEANING("Share the squared height gains by midwinter");
     float drying MEANING("Times a year the air takes all the water the wall holds");
     Dual<2> above MEANING("Meters over the foot");
-    Unit_fields draws;
+    metal::array<Dual<2>, 3> draws;
     Dual<2> supply MEANING("Meters of solid salt a year leaves on each meter of line and face");
 
     auto beneath(const float height, const float2 own = 0.0F) const -> Dual<2> {
@@ -128,20 +128,19 @@ struct Risen_damp {
     constexpr float wettest_year = 5.2F;
     constexpr float highest_place = 4.0F;
     const Surface_location at = held.site;
-    const auto& around = held.surroundings;
-    const float2 gravity = around.facing.xy;
-    const float standing = around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(at.point.xy, gravity);
+    const Dual<2> above = height_over(held, foot);
     const float swing = material_capillary_swing(wall);
     const float highest = material_capillary_height(wall, years, wettest_year, swing) * (1.0F + highest_place * unevenness);
-    const bool wet = highest > 0.0F && standing < highest + fringe && held.pores.value > 0.0F;
+    const bool wet = highest > 0.0F && above.value < highest + fringe && held.pores.value > 0.0F;
     const auto gathered = [&] { return uneven(at.point, patch, brownian, patchiness, at.footprint(), branch(seed, 3U)); };
+    const auto strayed = [&](const uint lane) { return ground_noise(at, held.period.length, reach, brownian, branch(seed, 8U + lane)).without_unresolved_variance(); };
     return {
         .damp = *this,
         .wet = wet,
         .swing = swing,
         .drying = material_capillary_drying(wall, 0.0F),
-        .above = {standing, -gravity * float2(metal::length(at.dx), metal::length(at.dy))},
-        .draws = wet && unevenness > 0.0F ? unit_fields(at, reach, brownian, branch(seed, 1U)) : Unit_fields{},
+        .above = above,
+        .draws = wet && unevenness > 0.0F ? collected<3U>(strayed) : metal::array<Dual<2>, 3>{},
         .supply = wet ? min(held.pores * (1.0F / wall.water_content), 1.0F) * (0.5F * gathered() * wall.evaporation * salinity / crystal_density) : Dual<2>()
     };
 }

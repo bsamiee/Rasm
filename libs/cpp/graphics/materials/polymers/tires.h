@@ -7,6 +7,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #endif
 
@@ -64,12 +65,12 @@ typedef struct ROLE(finish, 0.2F) material_tire_face {
         const auto barred = [&] {
             const Repeating_guide around = straight_guide(held.site, turn, float2(bars.spacing, 0.0F), held.period);
             const Dual<2> place = around.path.along - metal::rint(around.path.along.value / around.step.x) * around.step.x;
-            return gap.share * coverage(abs(place) - 0.5F * bars.length, tread.draft) * metal::min(bars.height, left);
+            return gap.share * shape_coverage(abs(place) - 0.5F * bars.length, tread.draft) * metal::min(bars.height, left);
         };
         const auto sliced = [&] {
             const Repeating_guide blades = straight_guide(held.site, turn, float2(sipes.spacing, sipes.wave > 0.0F ? sipes.period : 0.0F), held.period);
             const Dual<2> swung = blades.path.along - (sipes.wave > 0.0F ? Zigzag::at(blades.path.across, blades.step.y).offset(sipes.wave) : Dual<2>());
-            return band_coverage(swung - (metal::floor(swung.value / blades.step.x) + 0.5F) * blades.step.x, 0.5F * sipes.width) * open;
+            return outline_coverage(swung - (metal::floor(swung.value / blades.step.x) + 0.5F) * blades.step.x, sipes.width) * open;
         };
         const auto vented = [&] {
             const Repeating_guide drilled = straight_guide(held.site, turn, float2(vents.spacing), held.period);

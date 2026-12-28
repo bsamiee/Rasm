@@ -8,18 +8,10 @@ internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ParticleSystem: DrawnEffect, FiniteSurfaceEffect {
-    private final class Population: Sendable {
-        let particles: any MTLBuffer
-        let submitted = Mutex<Double?>(nil)
-
-        init(_ particles: any MTLBuffer) { self.particles = particles }
-    }
-
+@MemberwiseInit(.public) public struct ParticleSystem: RenderedEffect, FiniteSurfaceEffect {
     internal static let mostParticles = 1 << 18
     private static let mostPictures = 64
     private static let functions = (step: "particle_step", points: "particle_points", neighbors: "particle_neighbors", vertex: "particle_vertex")
@@ -39,6 +31,7 @@ internal import Synchronization
     public var colors: ColorMode = .single()
     public var capacity: Int? = nil
     public var seed: UInt32 = 1
+    public var clock: SimulationClock = .init(mostSteps: 8, mostLag: 0)
 
     // --- [BIRTH]
 
@@ -315,28 +308,19 @@ extension ParticleSystem {
         try RenderingError.require(device === graph.commandQueue.device && textures.session.device === device, .sameDevice)
         try RenderingError.require(textures.destination.textureType == .type2D, .textureType(textures.destination.textureType))
         try RenderingError.require(slots <= Self.mostParticles, .capacity(slots, limit: Self.mostParticles))
+        let given = try textures.given()
         let looks = try appearance(primaries: primaries, in: frame.context)
-        let population = try textures.session.resources(of: Self.self, for: (primaries, stages.map(\.count), seed), in: graph) { allocator throws(RenderingError) in
-            try Population(allocator.buffer(of: shader_particle_state.self, count: slots, label: "Effects.Particles"))
-        }
-        let particles = population.particles
         let extent = SIMD2(Float(textures.destination.width), Float(textures.destination.height))
-        let time = frame.context.time
-        try graph.prepare(
-            particles, onSubmission: { population.submitted.withLock { $0 = time } },
-            { graph throws(RenderingError) in
-                let elapsed = population.submitted.withLock { $0.map { time - $0 } }
-                let interval: Float
-                switch elapsed {
-                case let seconds? where seconds >= 0: interval = frame.budget.isPaused ? 0 : Float(seconds)
-                default:
-                    try EffectLibrary.encode([Pass.fill(particles, range: 0..<particles.length, value: 0)], into: &graph)
-                    interval = 0
-                }
-                let births = emission.births(at: time, longest: longest.primary)
+        let (particles, last, share) = try textures.session.evolve(
+            Self.self, for: (primaries, stages.map(\.count), seed), clock: clock, to: frame.context.time, into: &graph,
+            make: { allocator throws(RenderingError) in try allocator.buffer(of: shader_particle_state.self, count: slots, label: "Effects.Particles") },
+            step: { particles, moment, graph throws(RenderingError) in
+                let births = emission.births(at: moment.time, longest: longest.primary)
+                let cleared = moment.index == 0 ? [Pass.fill(particles, range: 0..<particles.length, value: 0)] : []
+                try EffectLibrary.encode(cleared, into: &graph)
                 let company = try flocks.map { flock throws(RenderingError) in try neighbors(of: particles, count: slots, extent: extent, flock: flock, session: textures.session, into: &graph) } ?? []
                 let shared: [Pass.Argument] = [
-                    .buffer(particles), .value(record(births, primaries: primaries, extent: extent, context: frame.context, interval: interval)), .array(looks.flights),
+                    .buffer(particles), .value(record(births, primaries: primaries, extent: extent, context: frame.context, interval: Float(moment.seconds))), .array(looks.flights),
                     .array(births.burstAges.isEmpty ? [Float.zero] : births.burstAges.map(Float.init))
                 ]
                 func step(_ count: Int, _ constants: FunctionConstants) -> Pass {
@@ -357,7 +341,7 @@ extension ParticleSystem {
                     width: textures.destination.width, height: textures.destination.height, pixelFormat: textures.destination.pixelFormat, label: "Effects.ParticleRender",
                     usage: [.renderTarget, .shaderRead, .shaderWrite])
             }
-        let ground = try textures.source.map { source throws(RenderingError) in
+        let ground = try given.map { source throws(RenderingError) in
             try source.canCopy(to: target)
                 ? [Pass.copy(from: source, to: target)]
                 : ImagePresentation.copy(
@@ -367,11 +351,13 @@ extension ParticleSystem {
         let sprites = try sprites(in: frame.context, session: textures.session, into: graph)
         let look = shape.look(covering: covers)
         let slices = UInt32(sprites?.arrayLength ?? 1)
-        let paint = Pass.render(into: target, load: textures.source == nil ? .clear : .load, label: "Effects.Particles") {
+        let ahead = Float((1 - share) * last.seconds)
+        let paint = Pass.render(into: target, load: given == nil ? .clear : .load, label: "Effects.Particles") {
             .draw(
                 .functions(vertex: Self.functions.vertex, fragment: look.fragment, library: .bundle(EffectLibrary.bundle), blendModes: [look.blend]),
                 .primitives(.triangleStrip, vertexCount: 4, instances: slots),
-                vertexBindings: Pass.bindings(buffers: [.buffer(particles), .array(looks.flights), .value(extent), .array(looks.stops), .array(looks.ramps), .value(slices)]),
+                vertexBindings: Pass.bindings(
+                    buffers: [.buffer(particles), .array(looks.flights), .value(SIMD3(extent, ahead)), .array(looks.stops), .array(looks.ramps), .value(slices), .value(seed)]),
                 fragmentBindings: sprites.map { sprites in Pass.bindings([sprites], buffers: [.value(isTinted ? UInt32(1) : 0)]) } ?? [:])
         }
         try EffectLibrary.encode((ground ?? []) + [paint] + (isAttachment ? [] : [Pass.copy(from: target, to: textures.destination)]), into: &graph, label: "Effects.Particles")

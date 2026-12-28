@@ -1,7 +1,10 @@
+internal import ChartsLayout
 internal import Effects
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import simd
 
@@ -16,17 +19,39 @@ private let comparisons: KeyValuePairs<String, RasterVisualization.Comparison> =
 
 private let spectrogramBins = 512
 
-private func sampleTreemapNodes(_ leaves: Int) throws(RenderingError) -> [ChartVisualization.TreemapNode] {
+private let unitFrame = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
+
+private func treemapTiles(_ leaves: Int) -> [TreemapTile] {
     let side = max(1, Int(Double(leaves).squareRoot().rounded(.up)))
     let step = 1 / Float(side)
-    let children = try (0..<leaves).map { index throws(RenderingError) -> ChartVisualization.TreemapNode in
-        let col = Float(index % side)
-        let row = Float(index / side)
-        let hue = Float(index % 17) / 17
-        return ChartVisualization.TreemapNode(
-            normalizedRegion: try PlotRegion(minimum: SIMD2(col * step, row * step), extent: SIMD2(step, step)), color: SIMD4(0.2 + 0.7 * hue, 0.4 + 0.5 * (1 - hue), 0.75 - 0.5 * hue, 1))
+    let children = (0..<leaves).map { index in
+        let (across, up, hue) = (Float(index % side) * step, Float(index / side) * step, Float(index % 17) / 17)
+        return TreemapTile(across: across...(across + step), up: up...(up + step), color: SIMD4(0.2 + 0.7 * hue, 0.4 + 0.5 * (1 - hue), 0.75 - 0.5 * hue, 1))
     }
-    return [ChartVisualization.TreemapNode(normalizedRegion: try PlotRegion(minimum: .zero, extent: SIMD2(1, 1)), color: SIMD4(0.15, 0.2, 0.28, 1), children: children)]
+    return [TreemapTile(across: 0...1, up: 0...1, color: SIMD4(0.15, 0.2, 0.28, 1), children: children)]
+}
+
+private func places(_ count: Int, salt: UInt32) -> (across: [Float], up: [Float]) {
+    var random = DeterministicLCG(seed: workloadSeed ^ salt)
+    let points = (0..<count).map { _ in SIMD2(random.nextUnit(), random.nextUnit()) }
+    return (points.map(\.x), points.map(\.y))
+}
+
+private func registerLayers(
+    _ name: String, tags: [String: String], _ prepare: @escaping @Sendable (any MTLDevice) throws(RenderingError) -> [any ChartLayer],
+    answer: @escaping @Sendable (_ size: SIMD2<Float>, _ picture: Picture) -> [Claim]
+) {
+    registerMetalWorkload(name, tags: tags) { resolution async throws(RenderingError) in
+        let output = try resolution.output()
+        let layers = try prepare(output.device)
+        let session = ComputeEffectSession(device: output.device)
+        let size = CGSize(width: output.width, height: output.height)
+        return Workload(into: output) { step, graph throws(RenderingError) in
+            try unitFrame.encode([layers[cycling: step]], into: output, size: size, in: .extendedLinearSRGB, session: session.instance(step % layers.count), graph: &graph)
+        } answer: { _, picture in
+            answer(SIMD2(Float(resolution.width), Float(resolution.height)), picture)
+        }
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -86,23 +111,30 @@ private func registerSeries() {
         }
     }
 
-    registerMetalWorkload("SpectrogramRing.appendAndResolve", tags: ["bins": "\(spectrogramBins)"]) { resolution async throws(RenderingError) in
+    registerMetalWorkload("PictureRing.appendAndDraw", tags: ["bins": "\(spectrogramBins)"]) { resolution async throws(RenderingError) in
         let output = try resolution.output()
-        let ramp = try defaultVisualizationRamp()
-        let ring = try SpectrogramRing(device: output.device, timeColumns: 256, frequencyBins: spectrogramBins)
+        let device = output.device
+        let ring = try PictureRing(columns: 256, rows: spectrogramBins, on: device)
         let (quiet, loud) = (Float(-80), Float(0))
-        let columns = try [quiet, loud].map { level throws(RenderingError) in try makeBuffer(Array(repeating: level, count: spectrogramBins), device: output.device) }
+        let columns = try [quiet, loud].map { level throws(RenderingError) in try ChartColumn(Array(repeating: level, count: spectrogramBins), on: device) }
+        let bins = Double(spectrogramBins)
+        let frame = ChartFrame(across: ChartAxis(from: 0, to: 256), up: ChartAxis(from: 1, to: bins, transfer: .logarithmic))
+        let colors = ColorScale(quiet...loud, colors: try defaultVisualizationRamp().stops)
+        let session = ComputeEffectSession(device: device)
+        let size = CGSize(width: output.width, height: output.height)
         let period = 64
-        let full = try await prepareOnGPU(on: output.device, label: "Spectrogram") { graph throws(RenderingError) in
+        let full = try await prepareOnGPU(on: device, label: "Spectrogram") { graph throws(RenderingError) in
             try (0..<ring.texture.width).reduce(ring) { current, index throws(RenderingError) in
-                let appended = try current.appending(columns[index % period == 0 ? 1 : 0], encoding: .decibels)
+                let appended = try current.appending(columns[index % period == 0 ? 1 : 0])
                 try graph.encode(appended.pass)
                 return appended.next
             }
         }
-        return Workload { step, last, graph throws(RenderingError) -> SpectrogramRing in
-            let appended = try (last ?? full).appending(columns[step % period == 0 ? 1 : 0], encoding: .decibels)
-            try graph.encode([appended.pass, appended.next.resolve(into: output, decibels: quiet...loud, frequencies: .logarithmic(1...Float(spectrogramBins)), ramp: ramp)])
+        return Workload { step, last, graph throws(RenderingError) -> PictureRing in
+            let appended = try (last ?? full).appending(columns[step % period == 0 ? 1 : 0])
+            try graph.encode(appended.pass)
+            let layer = PictureLayer(appended.next.texture, across: 0...256, up: -0.5...(bins - 0.5), colors: colors, columns: appended.next.columns)
+            try frame.encode([layer], into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
             return appended.next
         } answer: { step, ring, read in
             let picture = try await read(output)
@@ -118,59 +150,48 @@ private func registerSeries() {
 }
 
 private func registerMarks() {
-    [16_384, 131_072].forEach { pointCount in
-        registerMetalWorkload("ChartVisualization.density", tags: ["points": "\(pointCount)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let ramp = try defaultVisualizationRamp()
-            let points = try (0x9100...0x9101).map { salt throws(RenderingError) in
-                var random = DeterministicLCG(seed: workloadSeed ^ UInt32(salt))
-                return try makeBuffer((0..<pointCount).map { _ in SIMD2<Float>(random.nextUnit(), random.nextUnit()) }, device: output.device)
+    [16_384, 131_072].forEach { count in
+        registerLayers("BinLayer.passes", tags: ["points": "\(count)"]) { device throws(RenderingError) in
+            let colors = ColorScale(0...16, colors: try defaultVisualizationRamp().stops)
+            return try [UInt32(0x9100), 0x9101].map { salt throws(RenderingError) in
+                let (across, up) = places(count, salt: salt)
+                return BinLayer(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), colors: colors, size: 12)
             }
-            let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(128, 128), cellSize: 1 / 128)
-            let viewport = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(
-                    ChartVisualization.density(points[cycling: step], count: pointCount, into: output, grid: grid, viewport: viewport, ramp: ramp, referenceCount: 16, scale: .logarithmic))
-            } answer: { _, picture in
-                [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
-            }
+        } answer: { _, picture in
+            [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
         }
     }
 
-    [1_024, 16_384].forEach { markCount in
-        registerMetalWorkload("ChartVisualization.scatter", tags: ["marks": "\(markCount)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let ramp = try defaultVisualizationRamp()
-            let radius: Float = 4
-            let marks = (0x9200...0x9201).map { salt in
-                var random = DeterministicLCG(seed: workloadSeed ^ UInt32(salt))
-                return (0..<markCount).map { index in ChartVisualization.ScatterMark(at: SIMD2(random.nextUnit(), random.nextUnit()), radius: radius, category: UInt32(index % 4)) }
+    [1_024, 16_384].forEach { count in
+        let radius: Float = 4
+        registerLayers("MarkLayer.passes", tags: ["marks": "\(count)"]) { device throws(RenderingError) in
+            let inks = try defaultVisualizationRamp().stops
+            return try [UInt32(0x9200), 0x9201].map { salt throws(RenderingError) in
+                let (across, up) = places(count, salt: salt)
+                let categories = try ChartColumn((0..<count).map { index in UInt8(index % 4) }, on: device)
+                let rows = MarkLayer.Rows(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), radius: .number(radius), color: .colors(categories, of: inks))
+                return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: .zero, thinning: 0.5), size: 16))
             }
-            let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
-            let viewport = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(ChartVisualization.scatter(marks[cycling: step], into: output, grid: grid, viewport: viewport, palette: ramp, load: .clear))
-            } answer: { _, picture in
-                let covered = 1 - exp(-Float(markCount) * Float.pi * radius * radius / Float(resolution.width * resolution.height))
-                return [Claim("coverage against that of disks placed at random", picture.mean().w / covered, in: 0.2...1.1)]
-            }
+        } answer: { size, picture in
+            let covered = 1 - exp(-Float(count) * Float.pi * radius * radius / (size.x * size.y))
+            return [Claim("coverage against that of disks placed at random", picture.mean().w / covered, in: 0.2...1.1)]
         }
     }
 
     [64, 1_024].forEach { leaves in
-        registerMetalWorkload("ChartVisualization.treemap", tags: ["nodes": "\(leaves)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let roots = try sampleTreemapNodes(leaves)
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                let light = step.isMultiple(of: 2) ? SIMD3<Float>(0.5, 0.6, 1) : SIMD3<Float>(-0.5, 0.4, 1)
-                try graph.encode(ChartVisualization.treemap(roots, into: output, height: 0.6, attenuation: 0.75, light: light, inset: 2, load: .clear))
-            } answer: { _, picture in
-                [0, leaves / 3, leaves - 1].map { leaf in
-                    let node = roots[0].children[leaf]
-                    let place = (node.normalizedRegion.minimum + node.normalizedRegion.extent / 2) * SIMD2(Float(resolution.width), Float(resolution.height))
-                    let texel = picture[Int(place.x), Int(place.y)]
-                    return Claim("red over green in leaf \(leaf) against its own", texel.x / texel.y / (node.color.x / node.color.y), in: 0.97...1.03)
-                }
+        let tiles = treemapTiles(leaves)
+        registerLayers("BarLayer.treemap", tags: ["nodes": "\(leaves)"]) { device throws(RenderingError) in
+            try [SIMD3<Float>(0.5, 0.6, 1), SIMD3(-0.5, 0.4, 1)].map { light throws(RenderingError) in
+                var layer = try BarLayer(tiles, rising: 0.6, light: BarLayer.Cushions([], light: light), on: device)
+                layer.edge.gap = SIMD2(4, 4)
+                return layer
+            }
+        } answer: { size, picture in
+            [0, leaves / 3, leaves - 1].map { leaf in
+                let tile = tiles[0].children[leaf]
+                let middle = SIMD2(tile.across.lowerBound + tile.across.upperBound, 2 - tile.up.lowerBound - tile.up.upperBound) / 2 * size
+                let texel = picture[Int(middle.x), Int(middle.y)]
+                return Claim("red over green in leaf \(leaf) against its own", texel.x / texel.y / (tile.color.x / tile.color.y), in: 0.97...1.03)
             }
         }
     }
@@ -195,31 +216,25 @@ private func registerRasters() {
         }
     }
 
-    registerMetalWorkload("RasterVisualization.heatCells") { resolution async throws(RenderingError) in
-        let output = try resolution.output()
-        let ramp = try defaultVisualizationRamp()
-        let fields = try Resolution(width: 128, height: 128).textures(on: output.device, scalarR16Texture)
-        return Workload(into: output) { step, graph throws(RenderingError) in
-            try graph.encode(RasterVisualization.heatCells(fields[cycling: step], into: output, domain: 0...1, ramp: ramp, gap: 1, cornerRadius: 2, smoothing: 0.3, levels: 8))
-        } answer: { _, picture in
-            let cell = SIMD2(Float(resolution.width), Float(resolution.height)) / 128
-            let filled = (cell.x - 1) * (cell.y - 1) / (cell.x * cell.y)
-            return [Claim("coverage against cells less their gaps", picture.mean().w / filled, in: 0.8...1.15), Claim("light", picture.light, in: 0.05...1)]
-        }
+    registerLayers("PictureLayer.passes", tags: ["cells": "128"]) { device throws(RenderingError) in
+        var colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+        (colors.scale, colors.smoothing) = (colors.scale.banded(into: 8), 0.3)
+        let edge = chart_edge(corners: SIMD4(repeating: 2), gap: SIMD2(1, 1), least: .zero)
+        return try Resolution(width: 128, height: 128).textures(on: device, scalarR16Texture).map { field in PictureLayer(field, across: 0...1, up: 0...1, colors: colors, edge: edge) }
+    } answer: { size, picture in
+        let cell = size / 128
+        let filled = (cell.x - 1) * (cell.y - 1) / (cell.x * cell.y)
+        return [Claim("coverage against cells less their gaps", picture.mean().w / filled, in: 0.8...1.15), Claim("light", picture.light, in: 0.05...1)]
     }
 
-    [UInt8(8), 32].forEach { steps in
-        registerMetalWorkload("RasterVisualization.lineConvolution", tags: ["steps": "\(steps)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let ramp = try defaultVisualizationRamp()
-            let vectors = try resolution.textures(on: output.device, velocity2DTexture)
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(
-                    RasterVisualization.lineConvolution(
-                        vectors[cycling: step], into: output, direction: .vectors, ramp: ramp, magnitude: 0...1, length: 18, noiseScale: 4, steps: steps, phase: Float(step % 2) * 0.2))
-            } answer: { _, picture in
-                [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
+    [8, 32].forEach { steps in
+        registerLayers("StreakLayer.passes", tags: ["steps": "\(steps)"]) { device throws(RenderingError) in
+            let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+            return try Resolution.fullHD.textures(on: device, velocity2DTexture).enumerated().map { index, vectors in
+                StreakLayer(FlowField(vectors, across: 0...1, up: 0...1), colors: colors, length: 18, grain: 4, steps: steps, phase: Float(index) * 0.2)
             }
+        } answer: { _, picture in
+            [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
         }
     }
 }

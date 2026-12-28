@@ -24,11 +24,11 @@ namespace imaging {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr metal_depth_coding metered{.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U};
+constexpr shading_camera_depth metered{.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto relighting = [](const Image& image, metal_depth_coding coding, float retained, std::uint32_t lamps) static {
+constexpr auto relighting = [](const Image& image, shading_camera_depth coding, float retained, std::uint32_t lamps) static {
     return Relighting{
         .view = {.camera = Surface{.image = image}.camera(), .depth = coding, .jitter = {}},
         .level = {.x = 1, .y = 1, .z = 1},
@@ -45,7 +45,7 @@ constexpr auto planned = [](const Relit_scene& scene, const scheduling_request& 
     std::vector<std::byte> storage(imaging_relight_plan(&scene, &request, nullptr, 0U, nullptr));
     REQUIRE(!storage.empty());
     REQUIRE(imaging_relight_plan(&scene, &request, storage.data(), storage.size(), nullptr) == storage.size());
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
 #pragma clang unsafe_buffer_usage begin
     const std::span passes{plan.passes, plan.pass_count};
 #pragma clang unsafe_buffer_usage end
@@ -86,7 +86,7 @@ TEST_CASE("Relighting reads a depth buffer as it reads a picture of depth", "[gp
         descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         const id<MTLTexture> buffer = [image.gpu.device() newTextureWithDescriptor:descriptor];
         REQUIRE(buffer != nil);
-        constexpr metal_depth_coding coding{.scale = 20.0F, .offset = 0.0F, .empty = 1.0F, .reciprocal = 0U};
+        constexpr shading_camera_depth coding{.scale = 20.0F, .offset = 0.0F, .empty = 1.0F, .reciprocal = 0U};
         const Relighting_lamp lamp{.place = {.x = 0, .y = 0, .z = -7}, .range = 6, .radiance = {.x = 1, .y = 1, .z = 1}};
         const auto relit = [&](id<MTLTexture> depth, std::vector<Step> leading) {
             return image.pass({.entry = "imaging_relight",

@@ -9,8 +9,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,43 +52,17 @@ typedef struct ROLE(finish, 0.02F) material_printing {
 
 #ifdef __METAL_VERSION__
 
-struct Bead_course {
-    float tread MEANING("Share of a course the top of its layer shows");
-    float fall MEANING("Drop along that top over the length of a course");
-    float swell MEANING("Rise of its rounded side over that length");
-
-    auto feature() const -> float { return 1.0F; }
-
-    auto integral(const float x) const -> float4 {
-        const float top = metal::min(x, tread);
-        const float slope = safe_div(-fall, tread);
-        const float side = 1.0F - tread;
-        const float v = metal::max(x - tread, 0.0F) / side;
-        const float left = 1.0F - v;
-        const float area = 0.5F * slope * top * top + side * v * (v * (0.5F * fall + swell * (2.0F - (4.0F / 3.0F) * v)) - fall);
-        const float crossed = v * v * (0.5F + v * (0.25F * v - 2.0F / 3.0F));
-        const float bent = v * v * v * (1.0F / 3.0F + v * (0.2F * v - 0.5F));
-        const float power = slope * slope * top * top * top / 3.0F + side * (fall * fall * (1.0F - left * left * left) / 3.0F - 8.0F * swell * fall * crossed + 16.0F * swell * swell * bent);
-        const bool lying = x < tread;
-        return float4(area, power, lying ? slope * x : left * (4.0F * swell * v - fall), lying ? slope : (fall + 4.0F * swell * (1.0F - 2.0F * v)) / side);
-    }
-
-    auto steepness(const float x) const -> float {
-        const float side = 1.0F - tread;
-        const float v = metal::max(x - tread, 0.0F) / side;
-        const float curved = v * (1.0F + v * ((4.0F / 3.0F) * v - 2.0F));
-        return safe_div(fall * fall * metal::min(x, tread), tread * tread) + (fall * fall * v + 8.0F * swell * fall * v * (1.0F - v) + 16.0F * swell * swell * curved) / side;
-    }
-
-    auto bend(const float x) const -> float { return x < tread ? 0.0F : -8.0F * swell / ((1.0F - tread) * (1.0F - tread)); }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COURSES]
 
 static inline auto coursed(const Dual<2> across, const float pitch, const float tread, const float fall, const float swell) -> Dual<2> {
-    return Repeated<Profile<Bead_course>>{{{tread, fall / pitch, swell / pitch}}}(across / pitch) * pitch;
+    const auto corners = [=](const uint index) {
+        return index == 0U   ? field_section_corner{}
+               : index == 1U ? field_section_corner{tread, -fall / pitch, 0.0F}
+                             : field_section_corner{0.5F * (1.0F + tread), (2.0F * swell - 0.5F * fall) / pitch, 0.5F * (1.0F - tread)};
+    };
+    return repeated(drawn_section(corners, 3U))(across / pitch) * pitch;
 }
 
 static inline auto terraced(const Dual<2> across, const float layer, const float incline, const float bulge) -> Dual<2> {
@@ -148,8 +124,8 @@ inline auto material_printing::step() const -> float {
         return terraced(screen.path.along, cell * (screen.step.x / run), facing, 0.0F);
     };
     const auto grained = [&](const Surface_state so) {
-        const float facets = sparkle > 0.0F ? grains.share / (grains.size * grains.size) : 0.0F;
-        return so.with<&Surface_state::glint_density, &Surface_state::glint_roughness>(facets, sparkle).raised(grains.landed(at, turn).rise);
+        const auto facets = shading::Flakes::of(sparkle > 0.0F ? grains.share / (grains.size * grains.size) : 0.0F, sparkle);
+        return so.with<&Surface_state::flakes>(facets).raised(grains.landed(at, turn).rise);
     };
     const auto snapped = [&](const Surface_state so) {
         const Impression torn = stubs.landed(at, turn);

@@ -17,16 +17,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_spot_function_code : uint32_t {
-    metal_spot_function_code_round,
-    metal_spot_function_code_ellipse,
-    metal_spot_function_code_diamond,
-    metal_spot_function_code_square,
-    metal_spot_function_code_line,
-    metal_spot_function_code_wavy_line,
-    metal_spot_function_code_cross
-} metal_spot_function_code;
-
 typedef struct periodic_pulse {
     float rise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it rises");
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period it stays at its height, whose middle lies at a whole turn");
@@ -38,11 +28,18 @@ static_assert(sizeof(periodic_pulse) == 12U && alignof(periodic_pulse) == 4U);
 #ifdef __METAL_VERSION__
 struct Shape_bounds {
     float2 half_size;
-    float filled;
+    float filled MEANING("Share of the box the figure covers");
 
-    static auto disc(const float radius) -> Shape_bounds { return {float2(radius), M_PI_4_F}; }
+    static auto disc(const float2 half_size) -> Shape_bounds { return {half_size, M_PI_4_F}; }
+
+    static auto ring(const float radius, const float band) -> Shape_bounds {
+        const float hole = metal::saturate(1.0F - safe_div(band, radius, 1.0F));
+        return {float2(radius), M_PI_4_F * (1.0F - hole * hole)};
+    }
 
     static auto box(const float2 half_size, const float radius = 0.0F) -> Shape_bounds { return {half_size, 1.0F - safe_div((1.0F - M_PI_4_F) * radius * radius, half_size.x * half_size.y)}; }
+
+    static auto cross(const float2 half_size, const float arm) -> Shape_bounds { return {half_size, safe_div(arm * (half_size.x + half_size.y - arm), half_size.x * half_size.y)}; }
 };
 
 struct Disc_moments {
@@ -132,23 +129,70 @@ static inline auto pulse_mean(const periodic_pulse pulse, const T turns, const f
 
 static inline auto shape_coverage(const float distance, const float band) -> float { return band > 0.0F ? metal::saturate(0.5F - distance / band) : float(distance <= 0.0F); }
 
-static inline auto shape_coverage(const Shape_sample<float> shape, const float growth, const float band) -> float {
-    const float width = shape.width + 2.0F * growth;
-    return metal::min(shape_coverage(shape.distance - growth, band), band > 0.0F ? metal::saturate(width / band) : float(width > 0.0F));
+template <int N, typename Blend = float>
+[[gnu::always_inline]] static inline auto shape_coverage(const Dual<N>& distance, const Blend blend = 0.0F) -> Dual<N> {
+    const auto width = length(length(gradient(distance.without_unresolved_variance())), Dual<N>(blend));
+    const auto edge = [&] { return smoothstep(-0.5F, 0.5F, -distance / max(width, 0x1p-60F)); };
+    return metal::abs(distance.value) > 0.5F * width.value ? Dual<N>(float(distance.value < 0.0F)) : edge();
 }
 
-static inline auto shape_coverage(const Shape_contour contour, const float2 point, const Shape_bounds bounds, const float2 pixel = float2(1.0F)) -> float {
+static inline auto shape_coverage(const Shape_sample<float> shape, const float growth, const float band) -> float {
+    return Shape_contour{shape.distance, float2(0.0F, 1.0F), shape.width, shape.gap}.grown(growth).area(float2(0.0F, band));
+}
+
+template <typename Shape>
+[[gnu::always_inline]] static inline auto shape_coverage(const Shape shape, const float2 point, const Shape_bounds bounds, const metal::float2x2 step = metal::float2x2(1.0F)) -> float {
+    constexpr uint side = 3U;
+    constexpr uint taps = side * side;
+    const metal::float2x2 across = metal::transpose(step);
+    const float2 pixel(metal::length(across[0]), metal::length(across[1]));
     const float2 inside = metal::max(metal::min(point + 0.5F * pixel, bounds.half_size) - metal::max(point - 0.5F * pixel, -bounds.half_size), 0.0F) / pixel;
     const float2 span = 2.0F * bounds.half_size / pixel;
     const float cut = 0.25F * (1.0F - bounds.filled) * span.x * span.y;
-    const float resolved = metal::smoothstep(0.5F, 2.5F, metal::min(span.x, span.y)) * metal::smoothstep(0.0F, 0.1F, cut);
+    const float resolved = metal::smoothstep(0.75F, 1.5F, metal::min(span.x, span.y)) * metal::smoothstep(0.0F, 0.1F, cut);
     const float averaged = bounds.filled * inside.x * inside.y;
-    return resolved > 0.0F ? metal::mix(averaged, contour.area(pixel), resolved) : averaged;
+    const auto drawn = [&]() __attribute__((always_inline)) {
+        const float distance = shape_sample(shape, point).distance;
+        const float reach = 0.5F * (metal::length(step[0]) + metal::length(step[1]));
+        const auto edged = [&]() __attribute__((always_inline)) {
+            const float sum = fold(Steps<taps>(), 0.0F, [&](const uint index, const float held) {
+                const float2 cell = (float2(uint2(index % side, index / side)) + 0.5F) / float(side) - 0.5F;
+                return held + Shape_contour::of(shape, point + step * cell).turned(across).area(float2(1.0F / float(side)));
+            });
+            return sum / float(taps);
+        };
+        return metal::abs(distance) >= reach ? float(distance < 0.0F) : edged();
+    };
+    return resolved > 0.0F ? metal::mix(averaged, drawn(), resolved) : averaged;
 }
 
 static inline auto outline_coverage(const float distance, const float width, const float band) -> float {
     const float overlap = 0.5F * (width + band) - metal::abs(distance);
     return band > 0.0F ? metal::saturate(metal::min(width, overlap) / band) : float(width > 0.0F && overlap >= 0.0F);
+}
+
+template <int N, typename Width, typename Blend = float>
+[[gnu::always_inline]] static inline auto outline_coverage(const Dual<N>& center, const Width width, const Blend blend = 0.0F) -> Dual<N> {
+    const Dual<N> radius = 0.5F * Dual<N>(width);
+    const auto projected = [](const Dual<N>& field) { return length(gradient(field.without_unresolved_variance())); };
+    const auto footprint = length(Dual_vector<3, N>{{{projected(center), projected(radius), Dual<N>(blend)}}});
+    const float distance = metal::abs(center.value);
+    const float edge = distance - radius.value;
+    const auto partial = [&] {
+        const Dual<N> span = max(footprint, 0x1p-60F);
+        const auto narrow = [&] {
+            const auto coordinates = Dual_vector<3, N>{{{center, radius, span}}} * (1.0F / span.value);
+            const float2 at = coordinates.value().xy;
+            const float area = metal::saturate(at.y * (3.0F - 12.0F * at.x * at.x - 4.0F * at.y * at.y));
+            const float2 rate(-24.0F * at.x * at.y, 3.0F - 12.0F * metal::length_squared(at));
+            const auto bend = -24.0F * metal::float2x2(at.yx, at);
+            const float2 varying = -rate - bend * at;
+            const metal::float3x3 curvature(float3(bend[0], varying.x), float3(bend[1], varying.y), float3(varying, metal::dot(at, rate - varying)));
+            return composed<3>(Dual<3>(area, float3(rate, -metal::dot(at, rate)), curvature), coordinates);
+        };
+        return distance + radius.value < 0.5F * footprint.value ? narrow() : smoothstep(-0.5F, 0.5F, (radius - abs(center)) / span);
+    };
+    return radius.value <= 0.0F || edge > 0.5F * footprint.value ? Dual<N>() : edge < -0.5F * footprint.value ? Dual<N>(1.0F) : partial();
 }
 
 static inline auto defocus_fraction(const float distance, const float feather, const float power) -> float {
@@ -172,8 +216,9 @@ template <typename Shape>
 static inline auto shape_repeated(const Shape shape, const Shape_contour contour, const Outline_place place, const float period, const float offset = 0.0F) -> Shape_contour {
     const float step = place.period(period);
     const float turns = (place.along - offset) / step;
-    const auto drawn = shape(Dual<2>(step * (turns - metal::rint(turns)), place.slope), Dual<2>(contour.distance, contour.slope));
-    return {drawn.distance.value, drawn.distance.slope, drawn.width};
+    const float own = step * (turns - metal::rint(turns));
+    const auto drawn = [&](const float along) { return shape(Dual<2>(along, place.slope), Dual<2>(contour.distance, contour.slope)); };
+    return Shape_contour::of(shape_union(drawn(own), drawn(own - metal::copysign(step, own)), 0.0F));
 }
 
 static inline auto dashed_outline(
@@ -333,51 +378,5 @@ static inline auto soft_disc_coverage(const float radius, const float2 offset, c
     };
     const float soft = resolved > 0.0F ? 1.0F - metal::smoothstep(radius - width, radius, distance) : 0.0F;
     return resolved < 1.0F ? metal::mix(hard(), soft, resolved) : soft;
-}
-
-// --- [SPOTS]
-
-static inline auto spot_threshold(const metal_spot_function_code spot, const float2 at) -> float {
-    constexpr float flattened = 1.6F * M_1_PI_F;
-    constexpr float swing = 0.5F;
-    const float2 offset = 2.0F * metal::fract(at) - 1.0F;
-    const float2 magnitude = metal::abs(offset);
-    const auto disc = [&](const float aspect) { return disc_coverage(metal::length(offset * float2(1.0F, aspect)), aspect); };
-    const auto wavy = [&] {
-        const float wave = offset.y - swing * metal::sinpi(offset.x);
-        return metal::abs(wave - 2.0F * metal::rint(0.5F * wave));
-    };
-    const float largest = metal::max(magnitude.x, magnitude.y);
-    const float outside = 1.0F - metal::min(magnitude.x, magnitude.y);
-    switch (spot) {
-    case metal_spot_function_code_round:
-        return disc(1.0F);
-    case metal_spot_function_code_ellipse:
-        return disc(flattened);
-    case metal_spot_function_code_diamond:
-        return trapezoid_cdf(magnitude.x + magnitude.y, float2(1.0F));
-    case metal_spot_function_code_square:
-        return largest * largest;
-    case metal_spot_function_code_line:
-        return magnitude.y;
-    case metal_spot_function_code_wavy_line:
-        return wavy();
-    case metal_spot_function_code_cross:
-        return 1.0F - outside * outside;
-    }
-}
-
-static inline auto spot_coverage(const metal_spot_function_code spot, const float2 point, const float level, const metal_packed_float3x2 screen, const float onset = 0.0F) -> float {
-    constexpr float nyquist = 0.5F;
-    const float tone = onset < 1.0F ? metal::saturate((level - onset) / (1.0F - onset)) : float(level >= onset);
-    const auto frame = transform(screen);
-    const float resolved = 1.0F - metal::smoothstep(0.5F * nyquist, nyquist, metal::max(metal::length(frame[0]), metal::length(frame[1])));
-    const auto screened = [&] {
-        const float2 at = frame * float3(point, 1.0F);
-        const auto contrast = [&](const float2 step) { return metal::abs(spot_threshold(spot, at + 0.5F * step) - spot_threshold(spot, at - 0.5F * step)); };
-        const float2 widths(contrast(frame[0]), contrast(frame[1]));
-        return metal::mix(tone, trapezoid_cdf(tone - spot_threshold(spot, at) + 0.5F * (widths.x + widths.y), widths), resolved);
-    };
-    return tone > 0.0F && tone < 1.0F && resolved > 0.0F ? screened() : tone;
 }
 #endif

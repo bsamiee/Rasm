@@ -58,7 +58,7 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
             const auto finished = measurement.followed != nullptr ? imaging_measurement_role_followed : imaging_measurement_role_readings;
             Plan plan{request, finished};
             const auto content = plane(scheduling_format_any, request.width, request.height);
-            const auto table = plane(scheduling_format_rgba32_float, measured_columns, static_cast<std::uint32_t>(rows.size()));
+            const auto table = plane(scheduling_format_rgba32_float, measurement.single != 0U ? 1U : std::uint32_t{measured_columns}, static_cast<std::uint32_t>(rows.size()));
             Measured_pictures pictures{
                 .picture = plan.supplied(imaging_measurement_role_picture, content),
                 .other = plan.supplied(imaging_measurement_role_other, content),
@@ -76,24 +76,21 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
 
 }
 
-auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<const Imaging_measured> rows, const scheduling_resource& table) -> Resource {
-    const auto held = table.source == scheduling_source_caller ? plan.result(table.role, table) : plan.scratch(table);
-    const auto side = [](std::int32_t first, std::int32_t end) static { return static_cast<std::uint32_t>(std::max(end - first, 0)); };
+auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<const Imaging_measured> rows, Resource table, std::uint32_t first) -> Resource {
     const auto read = [](std::uint32_t slot, Resource picture) static {
         return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(picture), .access = scheduling_access_read};
     };
     std::ranges::for_each(std::views::indices(rows.size()), [&](std::size_t index) {
         auto row = rows[index];
-        row.row = static_cast<std::uint32_t>(index);
-        const auto width = side(row.region.left, row.region.right);
-        const auto height = side(row.region.top, row.region.bottom);
+        row.row = first + static_cast<std::uint32_t>(index);
+        const auto [width, height] = region_extent(row.region);
         const auto parts = plan.scratch(scheduling::buffer(measured_scratch_bytes(width, height), true));
         plan.add({.function = "imaging_measured",
                      .grid = {measured_tiles(width), measured_tiles(height), 1U},
                      .unit = scheduling_unit_groups,
                      .group = {measured_group_side, measured_group_side, 1U},
                      .cut = scheduling_axis_flags_all},
-            {{.kind = scheduling_argument_kind_texture, .slot = 0U, .resource = std::to_underlying(held), .access = index == 0U ? scheduling_access_written : scheduling_access_updated},
+            {{.kind = scheduling_argument_kind_texture, .slot = 0U, .resource = std::to_underlying(table), .access = row.row == 0U ? scheduling_access_written : scheduling_access_updated},
                 read(1U, pictures.picture),
                 read(2U, pictures.other),
                 read(3U, pictures.selection),
@@ -101,7 +98,11 @@ auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<cons
                 {.kind = scheduling_argument_kind_buffer, .slot = 2U, .resource = std::to_underlying(parts), .access = scheduling_access_updated}},
             {.records = {Record{row}}});
     });
-    return held;
+    return table;
+}
+
+auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<const Imaging_measured> rows, const scheduling_resource& table) -> Resource {
+    return measured_rows(plan, pictures, rows, table.source == scheduling_source_caller ? plan.result(table.role, table) : plan.scratch(table), 0U);
 }
 
 auto followed(Plan& plan, Resource table, const scheduling_resource& content, std::uint32_t pair, const Imaging_followed& settings) -> Resource {

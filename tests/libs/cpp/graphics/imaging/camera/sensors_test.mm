@@ -33,19 +33,20 @@ constexpr float efficiency = 0.5F;
 constexpr double daylight_photons = 10821.0;
 
 auto quiet(imaging_sensor_filter filter, NSUInteger rows) -> imaging_sensor_capture {
-    auto sensor = imaging_sensor_full_frame;
-    sensor.filter = filter;
-    sensor.pitch = pitch;
-    sensor.efficiency = efficiency;
-    sensor.well = 1.0e+9F;
-    sensor.speed = 1.0e+6F;
-    sensor.bits = 24.0F;
-    sensor.read = sensor.conversion = sensor.dark = sensor.warm = sensor.unequal = sensor.offset = sensor.columns = sensor.rows = 0.0F;
     return {
-        .sensor = sensor,
+        .sensor =
+            {.response = {{0.2388F, 0.0844F, 0.0575F, 0.0F}, {0.0523F, 0.7338F, 0.2139F, 0.0F}, {0.0108F, 0.1294F, 0.5805F, 0.0F}},
+                .filter = filter,
+                .pitch = pitch,
+                .efficiency = efficiency,
+                .well = 1.0e+9F,
+                .speed = 1.0e+6F,
+                .bits = 24.0F,
+                .excess = 1.0F,
+                .doubling = 10.0F},
         .flicker = {},
-        .development = imaging_sensor_development_camera,
-        .exposure = {.seconds = 0.01F, .sensitivity = 0.001F, .transmission = 1.0F},
+        .development = {.detail = 0.65F, .screen = {1.0F, 1.0F, 1.0F}},
+        .exposure = {.shutter = {.seconds = 0.01F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {}}, .sensitivity = 0.001F, .transmission = 1.0F},
         .height = 1.0e-6F * pitch * static_cast<float>(rows),
         .bias = 0.0F,
         .temperature = 293.0F,
@@ -60,7 +61,7 @@ auto passes(const imaging_sensor_capture& capture, std::uint64_t held) -> std::v
     const scheduling_request request{.width = 96U, .height = 64U, .held = held};
     std::vector<std::max_align_t> storage(imaging_sensor_plan(&capture, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_sensor_plan(&capture, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     return graphics::scheduling::listed(plan.passes, plan.pass_count)
            | std::views::transform([](const scheduling_pass& pass) static { return std::string{pass.function}; })
            | std::ranges::to<std::vector>();
@@ -102,9 +103,8 @@ TEST_CASE("Rows read in turn band under a flashing lamp, and not where the shutt
     with_image(1, rows, [&](const Image& image) {
         auto capture = quiet(imaging_sensor_filter_none, rows);
         capture.sensor.response[1] = {0.2F, 0.7F, 0.1F, 0.0F};
-        capture.sensor.line = static_cast<float>(line);
-        capture.exposure.seconds = seconds;
-        capture.flicker = {.depth = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .frequency = static_cast<float>(cycles), .duty = 0.0F, .start = 0.0F};
+        capture.exposure.shutter = {.seconds = seconds, .opening = 0.0F, .closing = 0.0F, .phase = 0.5F, .readout = {0.0F, static_cast<float>(line * rows)}};
+        capture.flicker = {.depth = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .frequency = static_cast<float>(cycles), .duty = 0.0F, .start = static_cast<float>(line * (rows - 1U) / 2.0)};
         const auto scene = image.solid({0.18F, 0.18F, 0.18F, 1.0F}, 1U, rows);
         const auto lit = image.pass("imaging_sensor_expose", {scene}, {image.uniform(capture)});
         capture.flicker.depth = {};

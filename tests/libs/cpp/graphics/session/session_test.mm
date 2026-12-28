@@ -14,6 +14,7 @@
 #include "graphics/scheduling/commands.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/status.h"
 #include "graphics/session/session.h"
 #include "metal/compute_harness.hpp"
@@ -77,11 +78,6 @@ struct Stage {
     }
 };
 
-template <typename Record>
-auto planner(size_t (*stated)(const Record*, const scheduling_request*, void*, size_t, scheduling_refusal*)) -> scheduling_planner {
-    return reinterpret_cast<scheduling_planner>(stated);
-}
-
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -101,8 +97,8 @@ TEST_CASE("one operation reads what another of the same call made, however the c
         second[scheduling_sum_role_values].passed = 1U;
         second[scheduling_sum_role_sums].object = sums;
         const std::array operations{
-            graphics_operation{.planner = planner(scheduling_sum_plan), .record = &four, .request = request, .resources = first.data(), .resource_count = first.size()},
-            graphics_operation{.planner = planner(scheduling_sum_plan), .record = &four, .request = request, .resources = second.data(), .resource_count = second.size()}
+            graphics_operation{.planner = graphics::scheduling::planner_of(scheduling_sum_plan), .record = &four, .request = request, .resources = first.data(), .resource_count = first.size()},
+            graphics_operation{.planner = graphics::scheduling::planner_of(scheduling_sum_plan), .record = &four, .request = request, .resources = second.data(), .resource_count = second.size()}
         };
         REQUIRE(stage.perform(route, operations) == scheduling_status_done);
         CHECK_THAT((std::span{static_cast<const std::uint32_t*>(sums.contents), summed_twice.size()}), RangeEquals(summed_twice));
@@ -114,8 +110,8 @@ TEST_CASE("a refusal names the operation of the call and the limits of the contr
         const Stage stage{};
         const scheduling_sort backwards{.capacity = 4U, .first = 8U, .last = 4U};
         const std::array operations{
-            graphics_operation{.planner = planner(scheduling_sum_plan), .record = &four, .request = {.held = 1ULL << scheduling_sum_role_values}},
-            graphics_operation{.planner = planner(scheduling_sort_plan), .record = &backwards}
+            graphics_operation{.planner = graphics::scheduling::planner_of(scheduling_sum_plan), .record = &four, .request = {.held = 1ULL << scheduling_sum_role_values}},
+            graphics_operation{.planner = graphics::scheduling::planner_of(scheduling_sort_plan), .record = &backwards}
         };
         void* reported = nullptr;
         double seconds{};

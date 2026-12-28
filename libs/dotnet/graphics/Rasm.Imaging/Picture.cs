@@ -77,6 +77,21 @@ public closed class Picture : KernelResource {
         public BlendingSpace Space { get; } = space;
         public Option<Picture> Transmission { get; init; }
         public uint Seed { get; init; }
+        public Option<Picture> Matte { get; } = Masked.Of(backdrop, masks);
+    }
+
+    public sealed class Masked : InputPass {
+        private const int Most = 4;
+
+        public Seq<Mask> Masks { get; }
+        public Option<Picture> Before { get; private init; }
+
+        private Masked(Picture input, Seq<Mask> masks) : base(input) => Masks = masks;
+
+        public static Option<Picture> Of(Picture canvas, Seq<Mask> masks) {
+            Picture input = masks.Traverse(static mask => mask.Matte).As().Bind(static mattes => mattes.Head).IfNone(canvas);
+            return toSeq(masks.Chunk(Most)).Fold(Option<Picture>.None, (before, held) => new Masked(input, toSeq(held)) { Before = before });
+        }
     }
 
     public sealed class Measured(Picture input, Measurement measurement) : InputPass(input) {
@@ -161,7 +176,7 @@ public closed class Picture : KernelResource {
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints))
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
-            Placed => s_values,
+            Placed or Masked => s_values,
             Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,

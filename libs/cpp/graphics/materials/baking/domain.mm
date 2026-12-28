@@ -7,11 +7,23 @@
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
+using graphics::scheduling::Executor;
 using graphics::scheduling::Kernel;
+using graphics::scheduling::Operation;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
+using graphics::scheduling::Recording;
+using graphics::scheduling::Step;
 
 namespace graphics::materials {
+
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto idle_bytes = std::uint64_t{1U};
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -75,7 +87,18 @@ auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> 
 }
 
 auto Recorder::enqueue(const Pass& pass) -> void {
-    storing.outcome = storing.outcome.and_then([&] { return send(pass); });
+    const Step step{pass};
+    storing.outcome = storing.outcome.and_then([&] { return send(std::span{&step, 1UZ}); });
+}
+
+auto Recorder::run(Operation operation) -> void {
+    const auto filled = [](std::uint64_t roles, const auto& entry) static {
+        const auto& [role, bound] = entry;
+        return roles | (bound.resource != nil ? std::uint64_t{1U} << role : 0U);
+    };
+    operation.request.held = std::ranges::fold_left(std::views::enumerate(operation.resources), std::uint64_t{}, filled);
+    storing.outcome =
+        storing.outcome.and_then([&] { return Executor{queue, idle_bytes}.steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
 }
 
 auto Recorder::dispatch(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments, double weight, MTLSize origin) -> void {

@@ -1,0 +1,9 @@
+{
+    "simulation_discharge_parameters": {
+        "lightning": { "step": 40.0, "speed": 200000.0, "exponent": 2.5, "pull": 0.6, "least": 180.0, "strikes": 1, "most": 8192, "seed": { "seed": 3, "draw": 0, "stream": 0 }, "girth": { "tip": 0.006, "widest": 0.08, "power": 2.0, "thickening": 0.0 } },
+        "crawler": { "base": "lightning", "exponent": 1.6, "pull": 0.25, "least": 120.0, "strikes": 3 },
+        "arc": { "base": "lightning", "step": 0.006, "speed": 80.0, "exponent": 7.0, "pull": 3.0, "least": 0.024, "girth": { "tip": 0.00015, "widest": 0.0012 } },
+        "lichtenberg_figure": { "base": "arc", "step": 0.004, "speed": 100000.0, "exponent": 1.6, "pull": 0.0, "least": 0.008, "girth": { "tip": 0.0001, "widest": 0.003, "power": 2.2 } },
+        "mineral_dendrite": { "base": "lichtenberg_figure", "step": 0.0004, "speed": 1e-10, "exponent": 0.8, "least": 0.0, "girth": { "tip": 0.0002, "widest": 0.0009, "power": 3.0 } }
+    }
+}

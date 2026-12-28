@@ -4,7 +4,6 @@
 #include <metal_stdlib>
 #else
 #include <math.h>
-#include <simd/vector_types.h>
 #include <stdbool.h>
 #include <stdint.h>
 #endif
@@ -28,6 +27,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 PRESET float effect_layer_farthest_exit = 4.0F;
+PRESET float effect_layer_face_spread = 0.85440037F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,13 +65,14 @@ typedef struct effect_layer_body {
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
-    uint32_t reserved[2];
+    packed_float2 lean MEANING("Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
 } effect_layer_body;
 
 static_assert(sizeof(effect_layer_light) == 80U && alignof(effect_layer_light) == 4U);
 static_assert(sizeof(effect_layer_backing) == 36U && alignof(effect_layer_backing) == 4U);
-static_assert(sizeof(effect_layer_body) == 864U && alignof(effect_layer_body) == 16U);
-static_assert(__builtin_offsetof(effect_layer_body, light) == 356U && __builtin_offsetof(effect_layer_body, front) == 496U && __builtin_offsetof(effect_layer_body, glints) == 832U);
+static_assert(alignof(effect_layer_body) == 16U && __builtin_offsetof(effect_layer_body, light) == sizeof(metal_surface_properties) + sizeof(effect_layer_backing));
+static_assert(__builtin_offsetof(effect_layer_body, glints) == __builtin_offsetof(effect_layer_body, front) + 2U * sizeof(effect_layer_face)
+              && __builtin_offsetof(effect_layer_body, lines) == __builtin_offsetof(effect_layer_body, glints) + 20U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -86,10 +87,15 @@ static inline metal_surface_properties effect_layer_material(const metal_surface
     return placed;
 }
 
-static inline float effect_layer_roughness(const float radius, const float distance, const float index, const bool both_faces) {
-    const float reach = distance * (index - 1.0F) * (both_faces ? 1.2083046F : 0.85440037F);
+static inline float effect_layer_roughness(const float radius, const float distance, const float index, const float faces) {
+    const float reach = effect_layer_face_spread * distance * (index - 1.0F) * sqrtf(faces);
     const float alpha = reach > 0.0F ? 0.5F * radius / reach : 0.0F;
     return sqrtf(alpha < 1.0F ? alpha : 1.0F);
+}
+
+static inline bool effect_layer_body_passes(const effect_layer_body* const body) {
+    const float clear = body->material.transmission.w * (1.0F - body->material.conductor.w) + body->material.subsurface.w;
+    return body->content == effect_layer_content_beneath && clear > 0.0F;
 }
 
 static inline float effect_layer_body_reach(const effect_layer_body* const body) {
@@ -99,13 +105,12 @@ static inline float effect_layer_body_reach(const effect_layer_body* const body)
     const float figures = effect_layer_face_height(body->front) + effect_layer_face_height(body->back);
     const float depth = backing->thickness + fabsf(body->outline.dome) + fmaxf(-body->outline.rise, 0.0F) + figures;
     const float way = depth / index + backing->distance;
-    const bool bends = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F;
-    const float shift = bends ? depth * sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
+    const float shift = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F ? depth * sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
     const float front = material->roughness * material->roughness;
     const float back = backing->roughness * backing->roughness;
-    const float rough = 0.85440037F * (index - 1.0F) * sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
-    const bool spreads = material->haze.w + material->subsurface.w + material->scattering.x + material->scattering.y + material->scattering.z > 0.0F;
-    const float passed = material->transmission.w + material->subsurface.w > 0.0F ? shift + 3.0F * fmaxf(rough, spreads ? 0.70710678F * way : 0.0F) : 0.0F;
+    const float rough = effect_layer_face_spread * (index - 1.0F) * sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
+    const float clouded = material->haze.w + material->subsurface.w + material->scattering.x + material->scattering.y + material->scattering.z;
+    const float passed = effect_layer_body_passes(body) ? shift + 3.0F * fmaxf(rough, clouded > 0.0F ? 0.70710678F * way : 0.0F) : 0.0F;
     const float beside = body->light.surroundings.x > 0.0F ? body->light.surroundings.y * (1.0F + 4.2426407F * front) : 0.0F;
     return fmaxf(fmaxf(passed, beside), fmaxf(body->front.relief.softness, body->back.relief.softness));
 }
@@ -175,17 +180,17 @@ struct Layer_passage {
 
 template <typename Content>
 [[gnu::always_inline]] static inline auto seen_behind(
-    const thread effect_layer_body& body, const effect_layer_backing backing, const Layer_form form, const float2 point, const float pixel, const bool spreads, const Content content)
+    const thread metal_surface_properties& material, const effect_layer_backing backing, const Layer_form form, const float2 point, const float pixel, const bool spreads, const Content content)
     -> Layer_passage {
     constexpr float widest = 0.9F;
-    const Layer_crossing path{form, backing.distance, metal::max(body.material.ior, 1.0F)};
+    const Layer_crossing path{form, backing.distance, metal::max(material.ior, 1.0F)};
     const Layer_exit straight = path(path.index);
-    const auto front = shading::Microfacets::rough(body.material.roughness, body.material.anisotropy);
+    const auto front = shading::Microfacets::rough(material.roughness, material.anisotropy);
     const auto spread = path.spread(front, backing.roughness, pixel);
-    const auto indices = refractive_index(path.index, body.material.dispersion);
+    const auto indices = refractive_index(path.index, material.dispersion);
     const auto bent = [&](const float length) { return path(indices({float4(length), 0.0F}).x).offset; };
     const float smallest = metal::sqrt(metal::max(metal::determinant(spread), pixel * pixel));
-    const float lanes = body.material.dispersion > 0.0F ? metal::ceil(metal::length(bent(visible_light.shortest) - bent(visible_light.longest)) / smallest) : 0.0F;
+    const float lanes = material.dispersion > 0.0F ? metal::ceil(metal::length(bent(visible_light.shortest) - bent(visible_light.longest)) / smallest) : 0.0F;
     const auto split = [&]() __attribute__((always_inline)) {
         const float count = metal::min(lanes, float(visible_light.count));
         return dispersed(uint(count), [&](const float length) __attribute__((always_inline)) { return content(point + bent(length), spread, count); });
@@ -195,72 +200,6 @@ template <typename Content>
     const float4 through = graded(lanes > 1.0F ? split() : content(point + straight.offset, spread, 1.0F));
     const float narrow = 4.0F * shading::crossing_spread(path.index - 1.0F) * (front.mean_variance() + form.front.slope_variance());
     return {through, spreads ? wide() : through, straight.passed, metal::min(narrow, widest)};
-}
-
-// --- [LIGHT]
-
-static inline auto slope_moments(const Dual<2> height) -> shading::Slope_moments {
-    const metal::float2x2 hidden = height.slope_covariance;
-    return {height.slope, hidden[0].x + hidden[1].y, float2(hidden[0].x - hidden[1].y, 2.0F * hidden[1].x)};
-}
-
-template <typename Content>
-[[gnu::always_inline]] static inline auto lit_body(const thread effect_layer_body& body,
-    const effect_layer_backing backing,
-    const device metal_light* const lamps,
-    const Layer_form form,
-    const float2 point,
-    const float pixel,
-    const float4 own,
-    const Content content) -> Lit_layer {
-    using namespace shading;
-    constexpr float faint = 0x1p-5F;
-    constexpr float likeliest_backdrop = 0.5F;
-    const float3 toward(0.0F, 0.0F, 1.0F);
-    const float4 upright(M_SQRT1_2_F, 0.0F, 0.0F, M_SQRT1_2_F);
-    const Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
-    const auto placed = with<&metal_surface_properties::thickness, &metal_surface_properties::thin_wall>(body.material, form.depth(), 1.0F);
-    const auto painted = [&](const float4 color) { return float4(metal::mix(color.rgb, own.rgb, own.a), color.a); };
-    const auto pictured = [&]() -> metal_surface_properties {
-        switch (body.content) {
-        case effect_layer_content_beneath:
-            return placed;
-        case effect_layer_content_color:
-            return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission>(
-                placed, painted(placed.base), painted(placed.conductor), painted(placed.transmission));
-        case effect_layer_content_emission:
-            return with<&metal_surface_properties::emission>(placed, float4(own.a * own.rgb, placed.emission.a));
-        }
-    };
-    const auto material = pictured();
-    const Slope_moments moments = slope_moments(form.front);
-    const auto surface = Lit_surface::facing(material, {.base = moments, .coat = moments}, plane, toward, Glints{point, metal::float2x2(pixel), body.glints.x, body.glints.y});
-    const auto response = surface.viewed_from(toward, 1.0F);
-    const float3 passed = response.lobes.outgoing.passed;
-    const float3 diffused = response.lobes.outgoing.downward;
-    const bool spreads = material.haze.a > 0.0F || metal::any(diffused > faint);
-    const bool clear = body.content == effect_layer_content_beneath && metal::any(passed + diffused > 0.0F);
-    const Layer_passage behind = clear ? seen_behind(body, backing, form, point, pixel, spreads, content) : Layer_passage{};
-    const float3 facing = slope_normal(form.front.slope);
-    const float rim = body.light.surroundings.x * metal::saturate(2.0F - 2.0F * facing.z * facing.z);
-    const auto bordering = [&]() __attribute__((always_inline)) {
-        const float reach = body.light.surroundings.y;
-        const float rough = metal::mix(material.roughness, material.coat_roughness, material.coat.a);
-        return content(point + 2.0F * reach * facing.z * facing.xy, metal::float2x2(M_SQRT2_F * rough * rough * reach), 1.0F);
-    };
-    const float4 border = rim > 0.0F ? rim * bordering() : float4(0.0F);
-    const auto beside = [&](const Mirror_lobe lobe) -> Foreground { return lobe.diffuse ? Foreground{lobe} : Foreground{lobe, float3(1.0F - border.a), border.rgb}; };
-    const float2 corner = float2(body.light.origin) + point;
-    const Surroundings lit{
-        Occluded_surroundings{Studio{body.light.room, upright}, beside},
-        Lamps<effect_layer_most_lamps, const device metal_light*>{lamps, body.light.lamps},
-        float3(corner.x, -corner.y, form.depth() + backing.distance)
-    };
-    const float3 light = surface.lit(response, backed(lit, toward, behind), body.light.white);
-    const float3 further = backing.brightness * (behind.passed * (1.0F - behind.through.a) * passed + (1.0F - behind.scattered.a) * diffused);
-    const float open = metal::saturate(metal::min3(further.r, further.g, further.b));
-    const float3 shown = light + likeliest_backdrop * metal::max(further - open, 0.0F);
-    return {float4((1.0F - open) * shown, 1.0F - open), open * shown};
 }
 
 // --- [LEGIBILITY]
@@ -278,6 +217,73 @@ template <typename Content>
 
 static inline auto flattened(const Dual<2> height, const float share) -> Dual<2> {
     return {height.value, share * height.slope, share * height.curvature, height.variance, share * share * height.slope_covariance};
+}
+
+// --- [LIGHT]
+
+static inline auto slope_moments(const Dual<2> height) -> shading::Slope_moments {
+    const metal::float2x2 hidden = height.slope_covariance;
+    return {height.slope, hidden[0].x + hidden[1].y, float2(hidden[0].x - hidden[1].y, 2.0F * hidden[1].x)};
+}
+
+template <typename Content>
+[[gnu::always_inline]] static inline auto lit_body(const thread effect_layer_body& body,
+    const device metal_light* const lamps,
+    const Layer_form form,
+    const float plain,
+    const float2 point,
+    const float pixel,
+    const float4 own,
+    const Content content) -> Lit_layer {
+    using namespace shading;
+    constexpr float faint = 0x1p-5F;
+    const float3 toward(0.0F, 0.0F, 1.0F);
+    const Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
+    const float smoothed = metal::sqrt(plain);
+    const auto backing = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(body.backing, plain * body.backing.distance, smoothed * body.backing.roughness);
+    const auto placed =
+        with<&metal_surface_properties::thickness, &metal_surface_properties::thin_wall, &metal_surface_properties::roughness>(body.material, form.depth(), 1.0F, smoothed * body.material.roughness);
+    const auto painted = [&](const float4 color) { return float4(metal::mix(color.rgb, own.rgb, own.a), color.a); };
+    const auto pictured = [&]() -> metal_surface_properties {
+        switch (body.content) {
+        case effect_layer_content_beneath:
+            return placed;
+        case effect_layer_content_color:
+            return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission>(
+                placed, painted(placed.base), painted(placed.conductor), painted(placed.transmission));
+        case effect_layer_content_emission:
+            return with<&metal_surface_properties::emission>(placed, float4(own.a * own.rgb, placed.emission.a));
+        }
+    };
+    const auto material = pictured();
+    const Slope_moments moments = slope_moments(form.front);
+    const auto surface = Lit_surface::facing(material, {.base = moments, .coat = moments}, plane, toward, Glints{point, metal::float2x2(pixel), Flakes::of(body.glints.x, body.glints.y)});
+    const auto response = surface.viewed_from(toward, 1.0F);
+    const float3 passed = response.lobes.outgoing.passed;
+    const float3 diffused = response.lobes.outgoing.downward;
+    const bool spreads = material.haze.a > 0.0F || metal::any(diffused > faint);
+    const bool clear = body.content == effect_layer_content_beneath && metal::any(passed + diffused > 0.0F);
+    const Layer_passage behind = clear ? seen_behind(material, backing, form, point, pixel, spreads, content) : Layer_passage{};
+    const float3 facing = slope_normal(form.front.slope);
+    const float rim = body.light.surroundings.x * metal::saturate(2.0F - 2.0F * facing.z * facing.z);
+    const auto bordering = [&]() __attribute__((always_inline)) {
+        const float reach = body.light.surroundings.y;
+        const float rough = metal::mix(material.roughness, material.coat_roughness, material.coat.a);
+        return content(point + 2.0F * reach * facing.z * facing.xy, metal::float2x2(M_SQRT2_F * rough * rough * reach), 1.0F);
+    };
+    const float4 border = rim > 0.0F ? rim * bordering() : float4(0.0F);
+    const auto beside = [&](const Mirror_lobe lobe) -> Foreground { return lobe.diffuse ? Foreground{lobe} : Foreground{lobe, float3(1.0F - border.a), border.rgb}; };
+    const float2 corner = float2(body.light.origin) + point;
+    const Surroundings lit{
+        Occluded_surroundings{Studio{body.light.room, layer_upright}, beside},
+        Lamps<effect_layer_most_lamps, const device metal_light*>{lamps, body.light.lamps},
+        float3(corner.x, -corner.y, form.depth() + backing.distance)
+    };
+    const float3 light = surface.lit(response, backed(lit, toward, behind), body.light.white).radiance;
+    const float3 further = backing.brightness * (behind.passed * (1.0F - behind.through.a) * passed + (1.0F - behind.scattered.a) * diffused);
+    const float open = metal::saturate(metal::min3(further.r, further.g, further.b));
+    const float3 shown = light + likeliest_backdrop * metal::max(further - open, 0.0F);
+    return {float4((1.0F - open) * shown, 1.0F - open), open * shown};
 }
 
 // --- [OUTLINES]
@@ -325,8 +331,14 @@ struct Styled_layer {
     effect_layer_body body;
 };
 
-template <bool Bodied, typename Layer>
-[[gnu::always_inline]] static inline auto laid_out(const thread effect_layer_body& body, const Layer_site<Layer> at) -> Lit_layer {
+struct Unfinished {
+    auto shows() const -> bool { return false; }
+
+    auto operator()(const Layer_form, const device metal_light*, const float3) const -> float3 { return float3(0.0F); }
+};
+
+template <bool Bodied, typename Layer, typename Finish = Unfinished>
+[[gnu::always_inline]] static inline auto laid_out(const thread effect_layer_body& body, const Layer_site<Layer> at, const Finish finish = {}) -> Lit_layer {
     const Site site = at.site;
     const float2 origin = site.bounds.xy;
     const float2 point = site.position - origin;
@@ -352,26 +364,32 @@ template <bool Bodied, typename Layer>
     const auto laid = [&]() __attribute__((always_inline)) -> Lit_layer {
         const Layer_edge edge = edge_of(body.outline, site, rows.regions, body.regions);
         const float cover = own ? under.a : edge.contour.area(float2(metal::max(body.outline.feather, site.pixel)));
+        const float share = opacity * cover;
         const auto made = [&]() __attribute__((always_inline)) -> Lit_layer {
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
             const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, site.extent(), layer_place(point, site.pixel), read, site.payload);
-            const Layer_form form{flattened(raised.front, plain), flattened(raised.back, plain)};
-            const auto eased = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(backing, plain * backing.distance, metal::sqrt(plain) * backing.roughness);
-            return lit_body(body, eased, rows.lamps, form, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
+            const Dual<2> lean(0.0F, float2(body.lean));
+            const Layer_form form{flattened(raised.front, plain) + lean, flattened(raised.back, plain) - lean};
+            const auto bodied = [&]() __attribute__((always_inline)) {
+                return lit_body(body, rows.lamps, form, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
+            };
+            const Lit_layer seen = Bodied && share > 0.0F ? bodied() : Lit_layer{};
+            const float2 corner = float2(body.light.origin) + point;
+            const float3 finished = finish.shows() ? finish(form, rows.lamps, float3(corner.x, -corner.y, form.depth() + backing.distance)) : float3(0.0F);
+            return {share * seen.matter, share * seen.light + cover * finished};
         };
-        const float share = opacity * cover;
-        const Lit_layer seen = Bodied && share > 0.0F ? made() : Lit_layer{};
-        const Layer_stack start{own ? float4(0.0F) : under, (1.0F - opacity) * (own ? under : cover * under) + share * seen.matter, cover, share * seen.light};
+        const Lit_layer seen = (Bodied && share > 0.0F) || (finish.shows() && cover > 0.0F) ? made() : Lit_layer{};
+        const Layer_stack start{own ? float4(0.0F) : under, (1.0F - opacity) * (own ? under : cover * under) + seen.matter, cover, seen.light};
         const auto adorned = [&]() __attribute__((always_inline)) {
             const float2 corner = float2(body.light.origin) + point;
             const float2 inverse = 1.0F / metal::max(float2(body.outline.stretch), FLT_EPSILON);
             const Styled_shape shape{at, body.outline.source, rows.regions, body.regions, body.outline.flow, float2(body.outline.center) * site.extent(), inverse};
-            return styled(rows, body.styles, shape, Style_lamps{rows.lamps, body.light.lamps, float3(corner.x, -corner.y, 0.0F)}, cover, start).finished();
+            return styled(rows, body.styles, shape, Style_lamps{rows.lamps, body.light.lamps, float3(corner.x, -corner.y, 0.0F), body.light.room}, cover, start).finished();
         };
         return body.styles > 0U ? adorned() : start.finished();
     };
-    return opacity > 0.0F || body.styles > 0U ? laid() : Lit_layer{under, float3(0.0F)};
+    return opacity > 0.0F || body.styles > 0U || finish.shows() ? laid() : Lit_layer{under, float3(0.0F)};
 }
 
 template <typename Layer>

@@ -17,14 +17,17 @@ public enum CameraMovement: Equatable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct ModelNavigation: Equatable, Sendable {
-    public static let none = Self(drag: nil, shiftedDrag: nil, secondaryDrag: nil, scroll: nil, wheel: nil, pinch: false, keyboard: false)
+    public static let none = Self(drag: nil, shiftedDrag: nil, optionDrag: nil, secondaryDrag: nil, wheelDrag: nil, scroll: nil, wheel: nil, pinch: false, smartZoom: false, keyboard: false)
 
     public var drag: CameraMovement? = .orbit(around: .target)
     public var shiftedDrag: CameraMovement? = .pan
+    public var optionDrag: CameraMovement? = .look
     public var secondaryDrag: CameraMovement? = .pan
+    public var wheelDrag: CameraMovement? = .pan
     public var scroll: CameraMovement? = .pan
     public var wheel: CameraMovement? = .dolly
     public var pinch: Bool = true
+    public var smartZoom: Bool = true
     public var keyboard: Bool = true
     public var vertical: SIMD3<Double> = SIMD3(0, 0, 1)
 }

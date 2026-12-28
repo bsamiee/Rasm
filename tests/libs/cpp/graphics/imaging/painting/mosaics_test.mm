@@ -92,7 +92,7 @@ auto flat_setting() -> imaging_mosaic_setting {
         .crown = 0.0F,
         .bevel = 0.0F,
         .incline = 0.0F,
-        .lean = {.x = 0.0F, .y = 0.0F},
+        .lean = {0.0F, 0.0F},
         .tilt = 0.0F,
         .variation = 0.0F,
         .roughness = 0.5F,
@@ -200,7 +200,7 @@ TEST_CASE("Rows of an even field give one tessera to each mark, of the size the 
         });
         const auto waves = image.solid({across[0], across[1], 1.0F / mark_texels, 1.0F}, side, side);
         const imaging_mosaic_laying laying{
-            .extent = {.x = static_cast<float>(extent), .y = static_cast<float>(extent)},
+            .extent = {static_cast<float>(extent), static_cast<float>(extent)},
             .half_extent = {},
             .columns = side,
             .rows = side,
@@ -257,7 +257,7 @@ TEST_CASE("A drawing gives glass its distance to the lead or to the glass it tou
     with_image(row.size(), 1, [&](const Image& image) {
         const auto grid = [](NSUInteger lines) static { return MTLSizeMake(lines, 2U, 1U); };
         const imaging_distance_transform transform{
-            .threshold = 0.5F, .first = 1U, .second = 1U, .complement = 1U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {.x = 1.0F, .y = 1.0F}
+            .threshold = 0.5F, .first = 1U, .second = 1U, .complement = 1U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
         };
         const auto drawing = numbers(image, row.size(), row);
         const auto leading = image.uniform(imaging_mosaic_leading{.line = 3.0F, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp});

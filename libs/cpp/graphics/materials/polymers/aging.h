@@ -74,7 +74,7 @@ typedef struct ROLE(wear, 0.2F) material_bloom {
         const float3 absorbed = yellowing * years * metal::exp((rgb_wavelengths.z - rgb_wavelengths) / absorption_tail);
         const float loosened = chalking * open * (1.0F - held.wear);
         const float parted = metal::saturate(safe_div(open, holding, float(open > 0.0F)));
-        const Strand_contact cracks = crazes.contact(straight_guide(held.site, direction));
+        const Strand_contact cracks = crazes.contact(straight_guide(held.site, direction, held.period));
         const auto chalked = refaced(turbid(held.surface, absorbed, loosened + glinting * parted * cracks.coverage()), 1.0F, -expm1(-loosened));
         return held.with<&Surface_state::surface>(chalked).raised(cracks.height * parted);
     };

@@ -97,6 +97,14 @@ public struct ImageDistanceProgram: Sendable {
 
     public init(_ instructions: [metal_field_instruction_parameters]) throws(RenderingError) {
         let limit = Int(metal_field_limit.stackDepth.rawValue)
+        let nesting = Int(metal_field_limit.repeats.rawValue)
+        let repeats = zip(1..., instructions).reduce((open: [Int](), peak: 0)) { state, step in
+            let within = state.open.filter { $0 >= step.0 }
+            let entered = [min(step.0 + (Int(exactly: step.1.second.z.rounded(.down)) ?? 0), within.last ?? .max)]
+            let open = step.1.operation == .repeated ? within + entered : within
+            return (open, max(state.peak, open.count))
+        }
+        try RenderingError.require(repeats.peak <= nesting, .capacity(repeats.peak, limit: nesting))
         let depths = instructions.reduce((depth: 0, peak: 0, valid: true)) { state, instruction in
             let (required, left): (Int, Int) =
                 switch instruction.operation {
@@ -204,18 +212,6 @@ extension imaging_density_picture {
                 && [paint.absorbed, paint.lit, paint.risen].allSatisfy((0...1).contains) && matter.bank >= 0, .parameters)
         return [try ImageGPU.pass(self, function: "imaging_density", into: target, attaching: [(\.paint.colors, colors.texture), (\.paint.glow, glow?.texture), (\.cover.coverage, cover)])]
     }
-}
-
-extension Flame: ImageKernel {
-    public static let function = "flame"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        let limit = Flame_limit.flame_limit_slices.rawValue
-        try RenderingError.require(slices <= limit, .capacity(Int(slices), limit: Int(limit)))
-        try RenderingError.require([width, height, stretch, sheet, soot, cooling].allSatisfy { $0.isFinite && $0 >= 0 } && width > 0 && height > 0, .parameters)
-    }
-
-    public func passes(glow: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)])] }
 }
 
 extension Embers: ImageKernel {

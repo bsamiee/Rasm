@@ -5,14 +5,24 @@
 #endif
 
 #include "graphics/shading/camera.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { viewport_surface_roles MEANING("Roles every operation on a surface starts with, those of viewport_surface_role") = 4U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_surface_role : uint32_t {
+    viewport_surface_role_positions MEANING("Point each pixel sees in meters, its coverage in alpha"),
+    viewport_surface_role_normals MEANING("Unit directions in the world. Left out, each flat face gives its own"),
+    viewport_surface_role_identities MEANING("Object, material and cut, as viewport_identity_packed holds them"),
+    viewport_surface_role_depths MEANING("Depths as the camera codes them, read where no positions are bound")
+} viewport_surface_role;
 
 typedef struct viewport_plane {
     packed_float3 origin;
@@ -66,11 +76,11 @@ struct View {
     float near;
     float spread;
 
-    [[gnu::always_inline]] static auto from(const metal_depth_view record) -> View {
+    [[gnu::always_inline]] static auto from(const shading_camera_view record) -> View {
         const metal::float4x4 placed = transform(record.camera.view_to_world);
         const metal::float3x3 axes(placed[0].xyz, placed[1].xyz, placed[2].xyz);
-        const metal_projection_parameters lens = record.camera.lens;
-        const metal_depth_coding coding = record.depth;
+        const shading_camera_lens lens = record.camera.lens;
+        const shading_camera_depth coding = record.depth;
         const bool perspective = coding.reciprocal != 0U;
         const float2 extent = extent_of(lens);
         const float2 step = image_to_view_axis * float2(lens.size) / extent;
@@ -140,7 +150,7 @@ struct Surfaces {
     metal::texture2d<float, metal::access::read> normals;
     metal::texture2d<uint, metal::access::read> identities;
     metal::texture2d<float, metal::access::read> depths = {};
-    metal_depth_coding coding = {};
+    shading_camera_depth coding = {};
 
     auto extent() const thread -> uint2 { return texture_extent(metal::is_null_texture(positions) ? depths : positions); }
 
@@ -184,9 +194,9 @@ struct Surfaces {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto depth_delta(const metal_depth_coding coding, const float delta) -> float { return coding.empty == 0.0F ? -delta : delta; }
+static inline auto depth_delta(const shading_camera_depth coding, const float delta) -> float { return coding.empty == 0.0F ? -delta : delta; }
 
-static inline auto brought_forward(const float4 clip, const metal_depth_coding coding, const float bias) -> float4 {
+static inline auto brought_forward(const float4 clip, const shading_camera_depth coding, const float bias) -> float4 {
     return float4(clip.xy, metal::fma(-depth_delta(coding, bias), clip.w, clip.z), clip.w);
 }
 

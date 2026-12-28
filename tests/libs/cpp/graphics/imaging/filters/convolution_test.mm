@@ -32,7 +32,7 @@ namespace imaging {
 auto with_plan(const imaging_convolution& convolution, const scheduling_request& request, std::invocable<const scheduling_plan&> auto read) {
     std::vector<std::max_align_t> storage(imaging_convolution_plan(&convolution, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_convolution_plan(&convolution, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    return std::invoke(read, *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())));
+    return std::invoke(read, *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))));
 }
 
 auto named(const scheduling_plan& plan, std::string_view function) -> std::vector<scheduling_pass> {
@@ -191,7 +191,7 @@ TEST_CASE("Convolution weighs each clamped neighbour by the tap at its offset", 
             return std::array{value, 2 * value, -value, 1.0F};
         });
         const auto actual = image.pass(
-            {.entry = "convolution",
+            {.entry = "imaging_correlation",
                 .buffers = {{.index = 0, .buffer = image.uniform(window)}, {.index = 2, .buffer = checked(image.gpu.upload(weights))}},
                 .textures = {{.index = 1, .texture = input}},
                 .threadgroup = MTLSizeMake(4, 2, 1)});
@@ -227,7 +227,7 @@ TEST_CASE("Convolution sums every tap of a window deeper than the widest blur a 
         const std::vector weights(count, 1.0F / static_cast<float>(count));
         constexpr std::array white{1.0F, 1.0F, 1.0F, 1.0F};
         const auto actual = image.pass(
-            {.entry = "convolution",
+            {.entry = "imaging_correlation",
                 .buffers = {{.index = 0, .buffer = image.uniform(window)}, {.index = 2, .buffer = checked(image.gpu.upload(weights))}},
                 .textures = {{.index = 1, .texture = image.solid(white, side, side)}}});
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::repeat(white, side * side)));

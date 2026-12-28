@@ -1,23 +1,16 @@
 #pragma once
 
 #include "chain.h"
-#include "combination.h"
 #include "control.h"
+#include "field.h"
 #include "figures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "paths.h"
 #include "pictures.h"
-#include "placement.h"
 #include "pressing.h"
-#include "ramp.h"
-#include "timing.h"
-#include "touches.h"
-#include "value.h"
-#ifdef __METAL_VERSION__
-#include "sample.h"
-#include "site.h"
-#endif
+#include "scatter.h"
+#include "values.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -27,11 +20,11 @@
     APPLY(ramp) \
     APPLY(combination) \
     APPLY(picture) \
-    APPLY(volume) \
     APPLY(touches) \
     APPLY(pressing) \
     APPLY(shape) \
-    APPLY(stroke)
+    APPLY(stroke) \
+    APPLY(scatter)
 
 #define FIELD_KIND(name) field_kind_##name,
 #define FIELD_TYPE_AFTER(name) , field_##name
@@ -71,6 +64,11 @@ struct Field_textures {
     const device Texture_picture* pictures;
     float2 size;
 
+    static auto behind(const device void* const chain, const float2 extent) -> Field_textures {
+        const device uchar* const first = static_cast<const device uchar*>(chain);
+        return {reinterpret_cast<const device Texture_picture*>(first + static_cast<const device field_chain_header*>(chain)->bytes), extent};
+    }
+
     auto extent() const -> float2 { return size; }
 
     auto picture(const uint slot) const -> Texture_picture {
@@ -90,7 +88,7 @@ struct Field_textures {
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const float3 share(1.0F / metal::max(size, FLT_MIN), 1.0F);
-        return basis == field_basis_frame ? with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, at.point * share, at.dx * share, at.dy * share) : at;
+        return basis == field_basis_frame ? with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::period>(at, at.point * share, at.dx * share, at.dy * share, at.period * share) : at;
     }
 };
 
@@ -205,15 +203,22 @@ template <typename State, typename Host, typename Take, typename... Type>
 }
 
 template <typename Record, typename Host, typename... Type>
-[[gnu::always_inline]] static inline auto fields_followed(
-    const device void* const chain, const Field_types<void, Type...> types, const Field_site at, const Host host, const Record plain, const field_reach reach = field_reach_texel) -> Record {
+[[gnu::always_inline]] static inline auto fields_followed(const device void* const chain,
+    const Field_types<void, Type...> types,
+    const Field_site at,
+    const Host host,
+    const Record plain,
+    const field_reach reach = field_reach_texel,
+    const uint first = 0U) -> Record {
     Record driven = plain;
     thread uchar* const bytes = reinterpret_cast<thread uchar*>(&driven);
     fields_read(chain, types, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
         const device field_follower* const following = read.followers() + read.step().own;
-        each(Steps<field_controls_limit>(read.step().followers), [&](const uint index) {
-            const auto stored = [&] { following[index].control().store(following[index].answer(found), bytes); };
-            field_reach(following[index].reach) == reach&& following[index].offset < sizeof(Record) ? stored() : void();
+        each(Steps<field_controls_limit>(uint(read.step().followers)), [&](const uint index) {
+            const uint place = following[index].offset - first;
+            const auto stored = [&] { with<&field_control::offset>(following[index].control(), place).store(following[index].answer(found), bytes); };
+            const bool followed = field_reach(following[index].reach) == reach && place < sizeof(Record);
+            followed ? stored() : void();
         });
         return count + 1U;
     });
@@ -230,6 +235,53 @@ template <uint Count, typename Host, typename... Type>
             kept[metal::min(metal::max(place, 1U), Count) - 1U] = place != 0U ? next : found[0U];
             return kept;
         });
+}
+
+// --- [ELEMENTS]
+
+template <typename Types, typename Host>
+struct Scatter_fields {
+    const device void* chain;
+    Types types;
+    Host host;
+    Field_site middle MEANING("Origin of the scatter, with the steps of a pixel");
+    metal::float2x3 axes MEANING("Way one length of the scatter goes in the place its fields are laid in");
+    uint first MEANING("Where the scatter lies in the record its controls were lowered for") = 0U;
+
+    auto at(const float2 place) const -> Field_site { return with<&Field_site::point>(middle, middle.point + axes * place); }
+
+    [[gnu::always_inline]] auto driven(const thread metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
+        static_assert(__builtin_offsetof(metal_scatter_parameters, attractor) == 3U * sizeof(metal_varying_parameters));
+        const metal::array<metal_varying_parameters, 4> plain{{scatter.density, scatter.size, scatter.gain, scatter.attractor}};
+        const auto found = fields_followed(chain, types, at(place), host, plain, field_reach_element, first);
+        return {metal::min(found[0U].value, plain[0U].value), metal::min(float2(found[1U].value, found[2U].value), float2(plain[1U].value, plain[2U].value)), found[3U].value};
+    }
+
+    auto directed(const metal_table_texture stream, const float2 place) const -> float2 {
+        return bilinear(stream, metal::saturate(at(place).point.xy / metal::max(host.extent(), FLT_MIN)) * float2(texture_extent(stream))).xy;
+    }
+};
+
+template <typename Types, typename Host>
+[[gnu::always_inline]] static inline auto scatter_there(const thread metal_scatter_parameters& scatter, const thread Scatter_fields<Types, Host>& read, const float2 site) -> Scatter_numbers {
+    return read.driven(scatter, site);
+}
+
+template <typename Types, typename Host>
+[[gnu::always_inline]] static inline auto scatter_density(const metal_scatter_parameters scatter, const Scatter_fields<Types, Host> read, const float2 site) -> float {
+    return read.driven(scatter, site).density();
+}
+
+template <typename Types, typename Host>
+[[gnu::always_inline]] static inline auto scatter_values(const metal_scatter_parameters scatter, const Scatter_fields<Types, Host> read, const float2 site) -> float2 {
+    return read.driven(scatter, site).values();
+}
+
+template <typename Types, typename Host>
+[[gnu::always_inline]] static inline auto scatter_drive(const metal_scatter_parameters scatter, const Scatter_fields<Types, Host> read, const float2 site) -> metal::float2x2 {
+    const auto attractor = [&](const metal_varying_parameters, const float2 place) { return read.driven(scatter, place).attractor; };
+    const auto stream = [&](const metal_table_texture directions, const float2 place) { return read.directed(directions, place); };
+    return metal::float2x2(scatter_pull(scatter, attractor, site), scatter_stream(scatter, stream, site));
 }
 
 #endif

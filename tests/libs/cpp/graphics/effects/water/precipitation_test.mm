@@ -54,7 +54,7 @@ auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
         .view =
             {.camera =
                     {.view_to_world = {.rows = {{across, 0, -along, 0}, {-upward * along, level, -upward * across, 0}, {level * along, -upward, level * across, 0}, {30, 50, -20, 1}}},
-                        .lens = {.kind = metal_projection_code_rectilinear, .width = side, .height = side, .size = {0.4F, 0.4F}}},
+                        .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {0.4F, 0.4F}}},
                 .depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0},
                 .jitter = {}},
         .part = {},

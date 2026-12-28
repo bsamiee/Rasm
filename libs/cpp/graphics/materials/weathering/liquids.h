@@ -9,6 +9,7 @@
 enum { material_condensation_grades = 10 };
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 constexpr constant float wind_waves = 1.0F;
 #endif
 
@@ -79,7 +80,6 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 #ifdef __METAL_VERSION__
 
 #include "fronts.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -87,6 +87,8 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -119,7 +121,7 @@ inline auto material_foam::operator()(const Surface_state wet, const Dual<2> dep
         };
         const Dual<2> spread = parting > 0.0F && raft > 0.0F ? scattered() : Dual<2>();
         const Dual<2> dense = min(max(amount * exp(spread - depth * safe_div(1.0F, reach)), FLT_EPSILON), 1.0F);
-        const auto torn = [](const Dual<2> wall, const Boolean_element<2> place) { return wall * (1.0F - coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x))); };
+        const auto torn = [](const Dual<2> wall, const Boolean_element<2> place) { return wall * (1.0F - shape_coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x))); };
         const auto laced = [&] {
             return boolean_fold<2>(Boolean_model{.share = -metal::log(dense.value) / ripened_area, .size = hole},
                 wet.site,
@@ -173,7 +175,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         const auto liquid = submerged(soaked.surface, body, roughness, depth.value);
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + waves, held.coat + film);
-        const float cover = metal::max(float(film > 0.0F), coverage(-depth).value);
+        const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
         const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(phase_mixed(soaked.surface, liquid, cover),
             flooded ? uint(material_liquid_constituent_liquid) : held.constituent,
             top,
@@ -208,7 +210,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const auto resting = [&](const Dual<2> square, const Dual<2> base) {
         const Dual<2> inside = max(1.0F - square, 0.0F);
         const Dual<2> full = inside * base / (sqrt(inside + cap * cap) + cap);
-        const Dual<2> area = ::coverage(sqrt(square) - 1.0F);
+        const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const float standing = left(base.value);
         return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = exp(full * (-1.0F / tide)) * area * limed(base.value), .near = area};
     };
@@ -235,7 +237,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
             const Dual<2> behind = beyond * (beyond.value < 0.0F ? 1.0F / tail : 1.0F);
             const auto ran = [&] {
                 const Drops drop = resting(length_squared(Dual_vector<2, 2>{{{across, behind}}} * (1.0F / widest)), widest);
-                const Dual<2> way = ::coverage(max(abs(across) - widest, max(beyond, -beyond - trail)));
+                const Dual<2> way = shape_coverage(max(abs(across) - widest, max(beyond, -beyond - trail)));
                 return Runs{{.rise = max(over.head.rise, drop.rise), .water = max(over.head.water, drop.water), .ring = max(over.head.ring, drop.ring)}, max(over.swept, max(drop.near, way))};
             };
             return draw.w < share ? ran() : over;

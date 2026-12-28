@@ -43,7 +43,6 @@ extension field_stroke: FieldRecord {}
 extension field_time: FieldRecord {}
 extension field_touches: FieldRecord {}
 extension field_value: FieldRecord {}
-extension field_volume: FieldRecord {}
 
 // --- [SOURCES]
 
@@ -53,19 +52,20 @@ extension Field {
     public static func value(_ value: Float, unit: parameter_unit = parameter_unit_one) -> Self { self.value(SIMD4(repeating: value), unit: unit) }
 
     public static func ramp(_ shape: field_ramp_shape = .linear, from start: SIMD3<Float>, to end: SIMD3<Float>, past: field_repeat = .held, basis: field_basis = .frame) -> Self {
-        Self(field_ramp(shape: shape, past: past, basis: basis, start: .init(x: start.x, y: start.y, z: start.z), end: .init(x: end.x, y: end.y, z: end.z), clock: 0, begin: 0, duration: 0))
-    }
-
-    public static func seconds(since begin: Double = 0, over duration: Double = 0, past: field_repeat = .continued, on clock: Self? = nil) -> Self {
-        let ramp = field_ramp(shape: .time, past: past, basis: .site, start: .init(), end: .init(), clock: 0, begin: Float(begin), duration: Float(max(0, duration)))
-        let members: [FieldMember<field_ramp>] = clock.map { clock in [.field(clock, at: \.clock)] } ?? []
-        return Self(AuthoredRecord(ramp, members))
+        Self(field_ramp(shape: shape, past: past, basis: basis, start: .init(x: start.x, y: start.y, z: start.z), end: .init(x: end.x, y: end.y, z: end.z)))
     }
 
     public static func picture(
-        _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD2<Float> = .zero, fit: picture_fit = .stretched,
-        across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, sampling: field_sampling = .linear, layer: Float = 0
-    ) -> Self { unsafe Self(field_picture(picture: .init(), place: place, extent: extent, fit: fit, across: across, down: down, sampling: sampling, texel: .zero, layer: layer), .picture(picture, at: \.picture)) }
+        _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD3<Float> = .zero, fit: picture_fit = .stretched,
+        across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, through: metal_wrap_mode_code = .clamp, sampling: field_sampling = .linear, layer: Float = 0,
+        unit: parameter_unit = parameter_unit_one, scale: Float = 1, offset: Float = 0, lanes: Range<Int> = 0..<4, weight: Int? = nil, isStaggered: Bool = false, time: Double = 0
+    ) -> Self {
+        unsafe Self(
+            field_picture(
+                picture: .init(), place: place, extent: packed_float3(extent), sides: (across, down, through), fit: fit, sampling: sampling, texel: .zero, layer: layer, unit: unit, scale: scale,
+                offset: offset, first: UInt32(lanes.lowerBound), lanes: UInt32(lanes.count), weight: weight.map { lane in UInt32(lane + 1) } ?? 0, staggered: isStaggered ? 1 : 0, time: Float(time)),
+            .picture(picture, at: \.picture))
+    }
 
     public static func shape(_ figures: [field_figure], at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0) -> Self {
         unsafe Self(field_shape(figures: .init(), place: place, joined: joined, depth: UInt32(max(0, depth))), .rows(figures, at: \.figures))

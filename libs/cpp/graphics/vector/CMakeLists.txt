@@ -5,7 +5,11 @@ project(rasm-vector VERSION 0.1.0 DESCRIPTION "Fill, stroke, paint, contour and 
 add_library(
     ${PROJECT_NAME}
     STATIC
+    areas.cpp
     contours.cpp
+    drawings.cpp
+    fitting.cpp
+    glyphs.cpp
     hatching.cpp
     nearest.cpp
     paths.cpp
@@ -14,11 +18,8 @@ add_library(
 target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading)
 if(TARGET rasm-scheduling)
-    include(metallib)
-    add_library(rasm-vector-pictures SHARED picture.mm)
+    add_library(rasm-vector-pictures STATIC picture.mm)
     target_sources(rasm-vector-pictures PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES picture.h)
     target_link_libraries(rasm-vector-pictures PUBLIC ${PROJECT_NAME} PRIVATE rasm-outcomes rasm-scheduling)
-    target_exports(rasm-vector-pictures vector_)
     target_frameworks(rasm-vector-pictures PRIVATE Foundation Metal)
-    target_metallib(rasm-vector-pictures INCLUDE_TARGETS ${PROJECT_NAME})
 endif()

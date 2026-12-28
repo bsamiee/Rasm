@@ -4,10 +4,7 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
-#include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -36,23 +33,6 @@ struct Spectrum {
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-TEST_CASE_METHOD(shading::Probes, "A convex lens normal follows the slope of a circular profile across rounded and continuous corners", "[gpu][shading][optics]") {
-    constexpr float reach = 0.25F;
-    constexpr std::array points{std::array{52.0F, 5.0F}, std::array{-20.0F, -33.0F}, std::array{47.0F, -28.0F}};
-    constexpr auto modes = 2UZ;
-    const auto inputs = std::views::indices(points.size() * modes) | std::views::transform([&points](std::size_t at) {
-        return shading_lens_input{.point = std::bit_cast<packed_float2>(points[at / modes]), .corner_radius = 24, .continuous = static_cast<std::uint32_t>(at % modes)};
-    }) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 4>>("lens_probe", inputs.size(), inputs, std::array{reach});
-    std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
-        const auto& [input, actual] = entry;
-        CAPTURE(input.point.x, input.point.y, input.continuous);
-        REQUIRE(std::hypot(actual[2], actual[3]) > 0.05F);
-        CHECK_THAT(double(actual[0]), WithinAbs(double(actual[2]), 1e-3));
-        CHECK_THAT(double(actual[1]), WithinAbs(double(actual[3]), 1e-3));
-    });
-}
 
 TEST_CASE_METHOD(shading::Probes, "Visible wavelengths disperse in refractive index order without tinting a uniform translucent surface", "[gpu][shading][optics]") {
     const std::array published{

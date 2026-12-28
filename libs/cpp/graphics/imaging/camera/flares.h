@@ -1,7 +1,6 @@
 #pragma once
 
 #include "graphics/shading/camera.h"
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -10,102 +9,183 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#else
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { flare_reflection_limit = lens_face_limit * (lens_face_limit - 1) / 2, flare_reflection_columns = 8, flare_ghost_limit = 64, ray_sample_limit = 512 };
+enum {
+    imaging_reflection_limit = lens_face_limit * (lens_face_limit - 1) / 2,
+    imaging_reflection_columns = 13,
+    imaging_lamp_limit = 64,
+    imaging_lamp_taps = 512,
+    imaging_flare_element_limit = 64,
+    imaging_flare_copy_limit = 64,
+    imaging_ghost_limit = 64,
+    imaging_shafts_sample_limit = 512
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Anchor_parameters {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     packed_float4 target;
     packed_float2 position;
     uint32_t projected;
 } Anchor_parameters;
 
-typedef struct Flare_ramp {
+// --- [LAMP]
+
+typedef struct imaging_lamp {
+    Anchor_parameters anchor MEANING("Place on the picture, or a target the camera sees");
+    packed_float3 light MEANING("Light of its disc, in the scale of the picture");
+    float radius MEANING("Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star");
+    float measured PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light read from the scene at its place, where its stated light is then a factor on what is read. 0 outside the frame");
+} imaging_lamp;
+
+// --- [DRAWN_FLARES]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_shape : uint32_t {
+    imaging_flare_shape_glow,
+    imaging_flare_shape_star MEANING("Spikes from the edges of the opening, with rays from dust on the glass"),
+    imaging_flare_shape_streak MEANING("Line of light, as a cylindrical lens draws"),
+    imaging_flare_shape_ring,
+    imaging_flare_shape_opening MEANING("Image of the opening, as a ghost is")
+} imaging_flare_shape;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_measure : uint32_t {
+    imaging_flare_measure_none,
+    imaging_flare_measure_border MEANING("Short sides from the lamp to the nearest border, below 0 outside the picture"),
+    imaging_flare_measure_middle MEANING("Short sides from the lamp to the middle of the picture"),
+    imaging_flare_measure_point MEANING("Short sides from the lamp to a stated point"),
+    imaging_flare_measure_shown MEANING("Share of the lamp that shows")
+} imaging_flare_measure;
+
+typedef struct imaging_flare_answer {
+    imaging_flare_measure measure MEANING("What the element answers as the lamp moves or hides");
+    packed_float2 point MEANING("The stated point in short sides from the middle, right and down");
+    packed_float2 range MEANING("Measures at which the answer starts and is whole, in either order");
+    packed_float3 light MEANING("Factor on its red, green and blue light by then, 0 to fade it out");
+    float size MEANING("Factor on its size by then");
+    float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn it has made by then");
+} imaging_flare_answer;
+
+typedef struct imaging_flare_ramp {
     uint32_t first;
     uint32_t count;
     float offset;
-} Flare_ramp;
+} imaging_flare_ramp;
 
-typedef struct Flare_spectra {
-    Flare_ramp hotspot;
-    Flare_ramp starburst;
-    Flare_ramp bar;
-    Flare_ramp ring;
-    Flare_ramp ghosts;
-} Flare_spectra;
-
-typedef struct Flare_layer {
-    metal_table_texture reflections MEANING("Rows the kernel lens_ghosts wrote, which replace the ghosts stated below where the lens states its focal length and sensor");
-    Lens lens;
-    Anchor_parameters anchor;
-    metal_noise_source_parameters streaks;
-    metal_seed_parameters field;
-    metal_seed_parameters draws;
-    metal_packed_float3x2 frame;
-    Flare_spectra spectra;
-    float hotspot_gain;
-    float hotspot_size MEANING("Radius of the light source in short sides of the picture, which holds half of the glow and widens each spike");
-    float hotspot_band MEANING("Pixels by which haze softens the glow");
-    float starburst_gain;
-    float starburst_length MEANING("Reach of the star in short sides");
-    float starburst_density MEANING("Rays of dust around a whole turn");
-    float starburst_sharpness MEANING("Power on rays and spikes, which thins them");
+typedef struct imaging_flare_element {
+    imaging_flare_shape shape;
+    uint32_t copies PARAMETER(
+        parameter_unit_one, 1, imaging_flare_copy_limit, "Times it shows along the line from the lamp through the axis of the lens, the middle of the picture unless the lens is shifted or tilted");
+    imaging_flare_ramp colors MEANING("Its colors among those of the flare, from the first copy to the last, or from its middle outward for one alone. None leaves the color of the lamp");
+    packed_float3 light MEANING("Factor on the red, green and blue light of the lamp");
+    float first MEANING("Place of the first copy on that line, 1 at the lamp, 0 at the axis, below 0 across from the lamp");
+    float last MEANING("Place of the last copy");
+    float spacing MEANING("Power that gathers copies at the first place, 1 for even steps");
+    float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which copies differ in place, and in size, where a smaller one keeps its light");
+    float size MEANING("Short sides within which a glow holds half of its light, that a star or a streak reaches, or of the radius of a ring or an opening");
+    float width MEANING("Short sides across a streak where it has half its light, or across a ring");
+    float softness MEANING("Short sides over which haze softens a glow, or an edge fades");
+    float falloff MEANING("Power of the fade along a star or a streak");
+    float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Direction of a streak or of the first spike of a star, clockwise from the right");
+    uint32_t spikes MEANING("Spikes of a star, 0 for those the opening gives");
+    float rays MEANING("Rays of dust around a whole turn of a star");
+    float sharpness MEANING("Power on spikes and rays, which thins them");
     float shimmer MEANING("Place in the noise of the rays, which moves them with time");
-    float bar_gain;
-    float bar_length MEANING("Reach of the streak to either side in short sides");
-    float bar_thickness MEANING("Pixels between the points at half of the light across the streak");
-    packed_float2 bar_turn MEANING("Direction across the streak");
-    float ring_gain;
-    float ring_radius MEANING("Radius of the halo in short sides");
-    float ring_width MEANING("Width of the halo in short sides");
-    float ring_band MEANING("Pixels over which the edges of the halo fade");
-    float ring_magnification MEANING("Place of the halo along the line from the source through the middle, 1 at the source and 0 at the middle");
-    float ghost_gain;
-    float ghost_size MEANING("Radius of the widest ghost in pixels");
-    float ghost_first MEANING("Place of the first ghost, 1 at the source, 0 at the middle, below 0 across from the source");
-    float ghost_last MEANING("Place of the last ghost");
-    float ghost_variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which ghosts differ in size and spacing");
-    float ghost_softness MEANING("Fade at the rim of a ghost over its radius");
-    int32_t ghost_count;
-    float bar_falloff MEANING("Power of the fade along the streak");
-    float ghost_spacing MEANING("Power that gathers ghosts at the first place, 1 for even steps");
-} Flare_layer;
-
-typedef struct Flare_occlusion {
-    Anchor_parameters anchor;
-    float radius;
-} Flare_occlusion;
-
-typedef struct Ray_occlusion {
-    Anchor_parameters anchor;
-} Ray_occlusion;
-
-typedef struct Ray_march {
-    Anchor_parameters anchor;
+    float lean PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Light of an opening gathered at the limb toward the lamp, below 0 away from it, as a bent ghost shows");
+    float rim PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of an opening gathered all around its rim");
     metal_seed_parameters seed;
-    float reach;
-    float jitter;
-    float gain;
-    float falloff;
-    uint32_t samples;
-    float density MEANING("Share of the way to the source over which light gathers, 1 for all of it");
-} Ray_march;
+    imaging_flare_answer answer;
+} imaging_flare_element;
 
-static_assert(sizeof(Anchor_parameters) == 180U && alignof(Anchor_parameters) == 4U);
-static_assert(sizeof(Flare_ramp) == 12U && sizeof(Flare_spectra) == 60U && alignof(Flare_spectra) == 4U);
-static_assert(sizeof(Flare_layer) == 712U && alignof(Flare_layer) == 8U);
-static_assert(sizeof(Flare_occlusion) == 184U && sizeof(Ray_occlusion) == 180U && sizeof(Ray_march) == 216U);
-static_assert(__builtin_offsetof(Anchor_parameters, target) == 152U && __builtin_offsetof(Anchor_parameters, projected) == 176U);
-static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 540U && __builtin_offsetof(Flare_layer, hotspot_gain) == 600U);
-static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U && __builtin_offsetof(Ray_march, density) == 212U);
+typedef struct imaging_flare {
+    Lens lens;
+    metal_noise_source_parameters dust MEANING("Noise of the rays of a star");
+    float reflected MEANING("Factor on the light the faces of the glass reflect, 1 as in nature");
+    uint32_t elements MEANING("Rows of imaging_flare_element");
+} imaging_flare;
+
+// --- [GHOSTS_OF_A_PICTURE]
+
+typedef struct imaging_ghost_copies {
+    uint32_t count PARAMETER(parameter_unit_one, 1, imaging_ghost_limit, "Reflections between pairs of faces, each an image of the whole picture");
+    packed_float2 sizes MEANING("Size of the first and the last image over that of the picture, below 0 upside down");
+    packed_float2 softness MEANING("Short sides by which the first and the last image are out of focus, as a standard deviation");
+    float modulation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its two other colors the coating of each pair takes");
+    float shift MEANING("Growth of red against blue in the image, as a share");
+} imaging_ghost_copies;
+
+// --- [SHAFTS]
+
+typedef struct imaging_shafts {
+    imaging_lamp lamp MEANING("The lamp behind what casts the shafts. Its light is a factor on what the source holds, and its disc softens an edge the more the farther it stands from what cast it");
+    float reach MEANING("Short sides over which light gathers toward the lamp");
+    float density PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Share of the way to the lamp over which light gathers, above 1 for past it") USUAL(0.0F, 1.0F);
+    float falloff MEANING("Power of the fade along a shaft");
+    float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a step by which samples stray, which trades bands for noise");
+    uint32_t samples PARAMETER(parameter_unit_one, 1, imaging_shafts_sample_limit, "Most samples along a shaft");
+    float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture held back where the lamp is hidden, which draws dark bands among the bright. 0 adds light alone") USUAL(0.0F, 0.5F);
+    metal_seed_parameters seed;
+} imaging_shafts;
+
+static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
+static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_element) == 144U && alignof(imaging_flare_element) == 4U);
+static_assert(sizeof(imaging_flare) == 316U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
+static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
+static_assert(__builtin_offsetof(imaging_flare, dust) == 180U && __builtin_offsetof(imaging_flare, reflected) == 308U);
+static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 104U);
+static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_offsetof(imaging_shafts, seed) == 208U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
+
+// --- [PLANS]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : uint32_t {
+    imaging_flare_role_scene MEANING("Linear picture a lamp is measured in"),
+    imaging_flare_role_source MEANING(
+        "Light a glare selects with an opacity of 1, linear, which casts shafts and whose images the glass shows. Alpha holds the share of a lamp that shows there where no depth tells it"),
+    imaging_flare_role_depth MEANING("Distance along the view to each surface, in red, which hides a lamp behind it"),
+    imaging_flare_role_before MEANING("Light to add to, such as that of another flare or the spread of glare, linear"),
+    imaging_flare_role_reflections MEANING("What each pair of faces reflects, kept while the glass stays"),
+    imaging_flare_role_lamps MEANING("Light of each lamp that shows, with the share of it that shows in alpha, a texel to a lamp"),
+    imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back")
+} imaging_flare_role;
+
+typedef struct imaging_flare_scene {
+    imaging_flare flare;
+    const imaging_lamp* _Nullable lamps;
+    size_t lamp_count;
+    const imaging_flare_element* _Nullable elements;
+    const packed_float4* _Nullable colors MEANING("Linear colors the ramps of the elements read");
+    size_t color_count;
+    const Lens_prescription* _Nullable glass MEANING("Faces whose reflections of the lamps are traced");
+    const imaging_ghost_copies* _Nullable ghosts MEANING("Images of the whole picture in the glass");
+    const imaging_shafts* _Nullable shafts MEANING("Shafts around what stands before their lamp");
+} imaging_flare_scene;
+
+[[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t
+    imaging_flare_plan(const imaging_flare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+#endif
 
 #ifdef __METAL_VERSION__
 
@@ -121,276 +201,214 @@ static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof
 
 static inline auto falloff_power(const float share, const float power) -> float { return share <= 0.0F ? 0.0F : power == 0.0F ? 1.0F : metal::powr(share, power); }
 
-// --- [REFLECTIONS]
-
-struct Reflection {
-    metal::float2x4 height;
-    metal::float2x4 angle;
-    metal::float2x4 blades;
-    metal::float2x4 rim;
-    float4 light;
-
-    auto operator[](const uint column) const -> float4 {
-        const auto least = [](const float4 values) {
-            const float2 pair = metal::min(values.xy, values.zw);
-            return metal::min(pair.x, pair.y);
-        };
-        const float4 bounds(least(angle[0]), -least(-angle[0]), -least(-metal::abs(height[0])), -least(-light));
-        const metal::array<float4, uint(flare_reflection_columns)> columns{{bounds, height[0], angle[0], blades[0], blades[1], rim[0], rim[1], light}};
-        return columns[column];
-    }
-};
-
-static inline auto reflection_light() -> Spectral_sample { return with<&metal_spectral_quadrature::count>(metal_spectral_quadrature(visible_light), 4U)(0U); }
-
-static inline auto traced_reflection(constant Lens_prescription& lens, const uint row) -> Reflection {
-    const Wavelengths at = reflection_light().at;
-    const uint far = uint(metal::rint(metal::sqrt(float(2U * row + 2U))));
-    const uint near = row - far * (far - 1U) / 2U;
-    const uint count = metal::min(lens.count, uint(lens_face_limit));
-    const auto behind = [&](const uint face) { return face == 0U ? float4(1.0F) : refractive_index(lens.faces[face - 1U].index, lens.faces[face - 1U].dispersion)(at); };
-
-    const auto crossed = [&](const uint step, const Reflection held) -> Reflection {
-        const bool returning = step > far && step <= 2U * far - near;
-        const bool mirrored = step == far || step == 2U * far - near;
-        const uint index = step <= far ? step : returning ? 2U * far - step : step - 2U * (far - near);
-        const Lens_face face = lens.faces[index];
-        const float4 front = behind(index);
-        const float4 back = behind(index + 1U);
-        const float4 before = returning ? -back : front;
-        const float4 after = mirrored ? -before : returning ? -front : back;
-        const float distance = returning != mirrored ? -lens.faces[metal::max(index, 1U) - 1U].thickness : face.thickness;
-        const auto passed = [&](const metal::float2x4 ray) {
-            const float4 slope = (before * ray[1] - (after - before) * face.curvature * ray[0]) / after;
-            return metal::float2x4(ray[0] + distance * slope, slope);
-        };
-        const auto tighter = [&](const metal::float2x4 clip) {
-            const metal::float2x4 here = metal::float2x4(held.height[0], held.angle[0]) * safe_div(1.0F, face.extent);
-            const bool4 closer = metal::abs(here[0]) > metal::abs(clip[0]);
-            return metal::float2x4(metal::select(clip[0], here[0], closer), metal::select(clip[1], here[1], closer));
-        };
-        const bool stop = face.blades != 0U;
-        const float4 reflectance = stop ? float4(0.0F) : film_light(1.0F, at, face.coating, Phasor(back), 0.25F * metal::dot(front, float4(1.0F))).reflected;
-        return {passed(held.height), passed(held.angle), stop ? tighter(held.blades) : held.blades, stop ? held.rim : tighter(held.rim), held.light * (mirrored ? reflectance : 1.0F - reflectance)};
-    };
-    const metal::float2x4 none(0.0F);
-    const Reflection start{{float4(lens.faces[0].extent), float4(0.0F)}, {float4(0.0F), float4(1.0F)}, none, none, float(far < count)};
-    return fold(Steps<3U * uint(lens_face_limit)>(far < count ? count + 2U * (far - near) : 0U), start, crossed);
-}
-
-struct Lens_reflections {
-    static constexpr constant uint word_bits = uint(sizeof(uint) * CHAR_BIT);
-    static constexpr constant uint words = (uint(flare_reflection_limit) + word_bits - 1U) / word_bits;
-
-    Lens lens;
-    metal_table_texture table;
-    float2 extent;
-    float pixel;
-    float2 angle;
-
-    static auto of(const Lens lens, const metal_table_texture table, const float2 source, const float2 extent) -> Lens_reflections {
-        const float pixel = lens.focus.sensor_height / extent.y;
-        return {lens, table, extent, pixel, pixel * (source - 0.5F * extent) / lens.focus.focal_length};
-    }
-
-    auto near(const uint word, const float2 middle, const float2 half_size) const -> uint {
-        const uint first = word * word_bits;
-        const float2 point = pixel * (middle - 0.5F * extent);
-        return fold(Steps<word_bits>(metal::subsat(table.get_height(), first)), 0U, [&](const uint bit, const uint held) {
-            const float4 bounds = table.read(uint2(0U, first + bit));
-            const float2 away = segment_offset(point, bounds.x * angle, bounds.y * angle);
-            const float gap = metal::length(away) - pixel * metal::dot(metal::abs(safe_normalize(away)), half_size);
-            return metal::insert_bits(held, uint(bounds.w > 0.0F && gap < metal::max(bounds.z, pixel) + pixel), bit, 1U);
-        });
-    }
-
-    auto light(const float2 at, const uint (&rows)[words]) const -> float3 {
-        const float2 point = pixel * (at - 0.5F * extent);
-        const float obstruction = metal::saturate(lens.pupil.iris.obstruction);
-        const auto outline = iris_outline(lens.pupil.iris);
-        const Seen_bundle colors = seen_bundle(reflection_light());
-        const auto seen = [&](const uint row) {
-            const auto column = [&](const uint index) { return table.read(uint2(index, row)); };
-            const float4 stated = column(1U);
-            const float4 shift = column(2U);
-            const float4 size = metal::copysign(metal::max(metal::abs(stated), pixel), stated);
-            const metal::float2x4 pupil((point.x - shift * angle.x) / size, (point.y - shift * angle.y) / size);
-            const auto landed = [&](const float4 height, const float4 slope) { return metal::float2x4(height * pupil[0] + slope * angle.x, height * pupil[1] + slope * angle.y); };
-            const auto inside = [&](const float edge, const float4 reached, const float4 height) {
-                return metal::saturate(0.5F + (edge - reached) * safe_div(metal::abs(size), pixel * metal::abs(height), float4(FLT_MAX)));
-            };
-            const auto disc = [&](const float4 height, const float4 slope) {
-                const metal::float2x4 spot = landed(height, slope);
-                return inside(1.0F, metal::sqrt(spot[0] * spot[0] + spot[1] * spot[1]), height);
-            };
-            const auto passed = [&](const float4 entered) {
-                const float4 stop = column(3U);
-                const metal::float2x4 spot = landed(stop, column(4U));
-                const auto reached = [&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; };
-                const float4 rim(reached(0), reached(1), reached(2), reached(3));
-                const float4 open = inside(1.0F, rim, stop) - metal::select(float4(0.0F), inside(obstruction, rim, stop), obstruction > 0.0F && stop != 0.0F);
-                return colors(column(7U) * entered * disc(column(5U), column(6U)) * open * (pixel * pixel * extent.x * extent.y) / (M_PI_F * size * size));
-            };
-            const float4 entered = disc(1.0F, 0.0F);
-            return metal::any(entered > 0.0F) ? passed(entered) : float3(0.0F);
-        };
-
-        struct Gathered {
-            float3 light;
-            uint rows;
-        };
-
-        const auto gathered = [&](const uint word, const float3 before) {
-            return fold(Steps<word_bits>(metal::popcount(rows[word])), Gathered{before, rows[word]}, [&](const uint, const Gathered held) {
-                return Gathered{held.light + seen(word * word_bits + metal::ctz(held.rows)), held.rows & (held.rows - 1U)};
-            }).light;
-        };
-        return metal::max(fold(Steps<words>(), float3(0.0F), gathered), 0.0F);
-    }
-};
-
 // --- [ELEMENTS]
 
-template <typename Spectrum>
-struct Flare {
-    Flare_layer record;
-    Spectrum spectrum;
+struct Flare_view {
+    Lens_pupil pupil;
+    metal_noise_source_parameters dust;
+    float2 half_size;
+    float2 middle;
+    float2 lamp;
+    float2 at;
     float side;
-    float corner;
-    float3 channels;
-    metal::float2x2 axes;
-    float2 center;
-    float2 offset;
-    float distance;
-    float2 heading;
+    float radius;
+    float shown;
 
-    auto footprint(const float2 normal) const -> float { return metal::abs(metal::dot(normal, axes[0])) + metal::abs(metal::dot(normal, axes[1])); }
-
-    auto footprint_angle() const -> float { return metal::min(safe_div(footprint(float2(-heading.y, heading.x)), distance, M_PI_F), M_PI_F); }
-
-    auto colored(const Flare_ramp ramp, const float3 light, const float place) const -> float3 {
-        const float4 color = metal::any(light > 0.0F) ? spectrum(ramp, place) : float4(0.0F);
-        return metal::max(light, 0.0F) * color.rgb * color.a;
+    [[gnu::always_inline]] static auto of(const thread imaging_flare& flare, const float radius, const float2 source, const float shown, const float2 pixel, const float2 extent) -> Flare_view {
+        const float side = metal::min(extent.x, extent.y);
+        const float2 axis = flare.lens.axis(extent);
+        return {flare.lens.pupil, flare.dust, 0.5F * extent / side, (0.5F * extent - axis) / side, (source - axis) / side, (pixel - axis) / side, side, radius, shown};
     }
 
-    auto glow() const -> float3 {
-        constexpr float half_of_light = 3.0F;
-        const float spread = metal::max(record.hotspot_size, footprint(heading));
-        const float softness = record.hotspot_band / side;
-        const float scatter = 1.0F + half_of_light * distance * distance / (spread * spread + softness * softness);
-        return colored(record.spectra.hotspot, float3(record.hotspot_gain * metal::powr(scatter, -1.5F)), metal::saturate(0.5F * distance / spread));
-    }
+    auto footprint(const float2 normal) const -> float { return (metal::abs(normal.x) + metal::abs(normal.y)) / side; }
 
-    auto rays() const -> float {
-        constexpr float2 noise_range(0.26F, 0.83F);
-        const float turns = record.starburst_density / math_tau;
-        const float resolved = metal::saturate(1.0F - footprint_angle() * turns);
-        const float grain = resolved > 0.0F ? metal::mix(0.5F, basis_sample<float>(record.streaks, float4(turns * heading, record.shimmer, 0.0F), seeded(record.field)), resolved) : 0.5F;
-        return metal::saturate((grain - noise_range.x) / (noise_range.y - noise_range.x));
-    }
-
-    auto spikes() const -> float {
-        const metal_iris_parameters iris = record.lens.pupil.iris;
-        const float blades = float(metal::max(3, iris.blades));
-        const float repeats = iris.blades % 2 == 0 ? 0.5F * blades : blades;
-        const float bent = repeats * metal::asin(metal::saturate(iris.roundness) * metal::sinpi(1.0F / blades));
-        const float slit = repeats * (metal::min(safe_div(record.hotspot_size, distance, M_PI_F), M_PI_F) + 0.5F * footprint_angle());
-        const float width = slit + metal::tan(metal::min(bent, M_PI_2_F * (1.0F - 0x1p-12F)));
-        const float across = repeats * (metal::precise::atan2(heading.y, heading.x) - iris.rotation - M_PI_F / blades);
-        const float ratio = metal::sin(across) / metal::sinh(metal::min(width, 0.5F * float(FLT_MAX_EXP)));
-        return slit / (width * (1.0F + ratio * ratio));
-    }
-
-    auto starburst() const -> float3 {
-        const float3 fade = metal::saturate(1.0F - safe_div(float3(distance), record.starburst_length * channels, float3(1.0F)));
-        const auto light = [&](const float shape) { return metal::powr(metal::max(shape, FLT_MIN), record.starburst_sharpness); };
-        return metal::any(fade > 0.0F) ? colored(record.spectra.starburst, record.starburst_gain * fade * fade * (light(rays()) + light(spikes())), distance / record.starburst_length) : float3(0.0F);
-    }
-
-    auto streak() const -> float3 {
-        const float2 turn = float2(record.bar_turn);
-        const float share = metal::abs(wedge(offset, turn)) / record.bar_length;
-        const float width = metal::max(record.bar_thickness, footprint(turn) * side);
-        const float across = 2.0F * metal::dot(offset, turn) * side / width;
-        return colored(record.spectra.bar, float3(record.bar_gain * falloff_power(1.0F - share, record.bar_falloff) * record.bar_thickness / (width * (1.0F + across * across))), share);
-    }
-
-    auto ring() const -> float3 {
-        const float2 radial = center + offset - record.ring_magnification * center;
-        const float3 delta = metal::length(radial) - record.ring_radius * channels;
-        const float band = metal::max(record.ring_band, footprint(safe_normalize(radial)) * side);
-        const auto light = [&](const float across) { return outline_coverage(across * side, record.ring_width * side, band); };
-        return colored(record.spectra.ring, record.ring_gain * float3(light(delta.r), light(delta.g), light(delta.b)), delta.g / record.ring_width + 0.5F);
-    }
-
-    auto ghost(const uint index, const float3 held) const -> float3 {
-        const float2 draw = unit_draws(int4(int(index), 0, 0, 0), seeded(record.draws)).xy;
-        const float place = (float(index) + 0.5F + record.ghost_variation * (draw.y - 0.5F)) / float(record.ghost_count);
-        const float size = metal::mix(record.ghost_first, record.ghost_last, metal::powr(metal::saturate(place), record.ghost_spacing));
-        const float radius = record.ghost_size * (1.0F - record.ghost_variation * draw.x);
-        const float2 middle = size * center;
-        const float2 delta = (center + offset - middle) * side;
-        const metal_iris_parameters iris = record.lens.pupil.iris;
-        const float2 normal = safe_normalize(delta);
-        const float softness = record.ghost_softness * radius + side * footprint(metal::any(normal != 0.0F) ? normal : heading) - 1.0F;
-        const auto light = [&] {
-            const auto opening = lens_opening(record.lens.pupil, safe_div(middle, float2(corner)) * image_to_view_axis);
-            return record.ghost_gain * iris_area(iris) * record.ghost_size * record.ghost_size * opening(metal::copysign(1.0F, size) * delta * image_to_view_axis, float4(radius), 1.0F, softness).rgb;
+    auto answered(const imaging_flare_answer answer) const -> float {
+        const float2 from = lamp - middle;
+        const float2 inside = half_size - metal::abs(from);
+        const auto measured = [&] {
+            switch (answer.measure) {
+            case imaging_flare_measure_none:
+                return answer.range.x;
+            case imaging_flare_measure_border:
+                return metal::any(inside < 0.0F) ? -metal::length(metal::min(inside, 0.0F)) : metal::min(inside.x, inside.y);
+            case imaging_flare_measure_middle:
+                return metal::length(from);
+            case imaging_flare_measure_point:
+                return metal::distance(from, float2(answer.point));
+            case imaging_flare_measure_shown:
+                return shown;
+            }
         };
-        return radius > 0.0F && metal::length(delta) <= (iris.circumradius * radius + 0.5F * (softness + 1.0F)) / metal::min(iris.squeeze, 1.0F) ? held + colored(record.spectra.ghosts, light(), place)
-                                                                                                                                                 : held;
-    }
-
-    auto light() const -> float3 {
-        const auto shown = [](const float gain, const float size, const auto element) { return gain > 0.0F && size > 0.0F ? element() : float3(0.0F); };
-        const float3 direct = shown(record.hotspot_gain, record.hotspot_size, [&] { return glow(); }) + shown(record.starburst_gain, record.starburst_length, [&] { return starburst(); })
-                              + shown(record.bar_gain, record.bar_length, [&] { return streak(); }) + shown(record.ring_gain, record.ring_width, [&] { return ring(); });
-        const uint ghosts = record.ghost_gain > 0.0F && record.ghost_size > 0.0F ? uint(metal::max(record.ghost_count, 0)) : 0U;
-        return fold(Steps<uint(flare_ghost_limit)>(ghosts), direct, [&](const uint index, const float3 held) { return ghost(index, held); });
+        const float share = metal::saturate(safe_div(measured() - answer.range.x, answer.range.y - answer.range.x));
+        return share * share * (3.0F - 2.0F * share);
     }
 };
 
-template <typename Spectrum>
-static inline auto flare_light(const Flare_layer record, const float3 pixel, const Spectrum spectrum) -> float4 {
-    const float3 source = anchor_point(record.anchor);
-    const metal::float3x2 frame = transform(record.frame);
-    const metal::float2x2 axes(frame[0], frame[1]);
-    const float2 offset = axes * (pixel.xy - source.xy);
-    const float distance = metal::length(offset);
-    const Flare<Spectrum> flare{
-        record,
-        spectrum,
-        pixel.z,
-        metal::length(frame[2]),
-        record.lens.pupil.channels().rgb,
-        axes,
-        frame * float3(source.xy, 1.0F),
-        offset,
-        distance,
-        distance > 0.0F ? offset / distance : float2(1.0F, 0.0F)
+struct Flare_shade {
+    float3 light;
+    float place;
+};
+
+struct Flare_copy {
+    float2 offset;
+    float2 middle;
+    float size;
+    float width;
+    float softness;
+    float scale;
+    float sign;
+};
+
+static inline auto flare_glow(const thread Flare_view& view, const Flare_copy copy) -> Flare_shade {
+    constexpr float half_of_light = 3.0F;
+    const float distance = metal::length(copy.offset);
+    const float spread = metal::max(copy.size, view.footprint(safe_normalize(copy.offset)));
+    const float scatter = 1.0F + half_of_light * distance * distance / (spread * spread + copy.softness * copy.softness);
+    return {float3(metal::powr(scatter, -1.5F)), metal::saturate(0.5F * distance / spread)};
+}
+
+static inline auto flare_star(const thread Flare_view& view, const thread imaging_flare_element& element, const Flare_copy copy, const float turn) -> Flare_shade {
+    const float distance = metal::length(copy.offset);
+    const float2 heading = distance > 0.0F ? copy.offset / distance : float2(1.0F, 0.0F);
+    const float seen = metal::min(safe_div(view.footprint(float2(-heading.y, heading.x)), distance, M_PI_F), M_PI_F);
+    const metal_iris_parameters iris = view.pupil.iris;
+    const auto rays = [&] {
+        constexpr float2 noise_range(0.26F, 0.83F);
+        const float turns = element.rays / math_tau;
+        const float resolved = metal::saturate(1.0F - seen * turns);
+        const float grain = resolved > 0.0F ? metal::mix(0.5F, basis_sample(view.dust, float4(turns * heading, element.shimmer, 0.0F), seeded(element.seed)).value, resolved) : 0.5F;
+        return element.rays > 0.0F ? metal::saturate((grain - noise_range.x) / (noise_range.y - noise_range.x)) : 0.0F;
     };
-    return metal::isnan(source.z) ? float4(0.0F) : float4(flare.light(), 1.0F);
+    const auto spikes = [&] {
+        const bool stated = element.spikes > 0U;
+        const float blades = float(metal::max(3, iris.blades));
+        const float repeats = stated ? 0.5F * float(element.spikes) : iris.blades % 2 == 0 ? 0.5F * blades : blades;
+        const float bent = stated ? 0.0F : repeats * metal::asin(metal::saturate(iris.roundness) * metal::sinpi(1.0F / blades));
+        const float slit = repeats * (metal::min(safe_div(view.radius, distance, M_PI_F), M_PI_F) + 0.5F * seen);
+        const float width = slit + metal::tan(metal::min(bent, M_PI_2_F * (1.0F - 0x1p-12F)));
+        const float across = repeats * (metal::precise::atan2(heading.y, heading.x) - turn - (stated ? 0.0F : iris.rotation + M_PI_F / blades));
+        const float ratio = metal::sin(across) / metal::sinh(metal::min(width, 0.5F * float(FLT_MAX_EXP)));
+        return slit / (width * (1.0F + ratio * ratio));
+    };
+    const float3 left = metal::saturate(1.0F - safe_div(float3(distance), copy.size * view.pupil.channels().rgb, float3(1.0F)));
+    const auto thinned = [&](const float shape) { return shape > 0.0F ? metal::powr(shape, element.sharpness) : 0.0F; };
+    const auto lit = [&] {
+        return float3(falloff_power(left.r, element.falloff), falloff_power(left.g, element.falloff), falloff_power(left.b, element.falloff)) * (thinned(rays()) + thinned(spikes()));
+    };
+    return {metal::any(left > 0.0F) ? lit() : float3(0.0F), distance / copy.size};
+}
+
+static inline auto flare_streak(const thread Flare_view& view, const thread imaging_flare_element& element, const Flare_copy copy, const float turn) -> Flare_shade {
+    const float2 along = bearing(turn);
+    const float2 across(-along.y, along.x);
+    const float share = metal::abs(metal::dot(copy.offset, along)) / copy.size;
+    const float width = metal::max(copy.width, view.footprint(across));
+    const float apart = 2.0F * metal::dot(copy.offset, across) / width;
+    return {float3(falloff_power(1.0F - share, element.falloff) * copy.width / (width * (1.0F + apart * apart))), share};
+}
+
+static inline auto flare_ring(const thread Flare_view& view, const Flare_copy copy) -> Flare_shade {
+    const float3 apart = metal::length(copy.offset) - copy.size * view.pupil.channels().rgb;
+    const float band = metal::max(copy.softness, view.footprint(safe_normalize(copy.offset)));
+    const auto lit = [&](const float across) { return outline_coverage(across, copy.width, band); };
+    return {float3(lit(apart.r), lit(apart.g), lit(apart.b)), apart.g / copy.width + 0.5F};
+}
+
+static inline auto flare_opening(const thread Flare_view& view, const thread imaging_flare_element& element, const Flare_copy copy) -> Flare_shade {
+    const metal_iris_parameters iris = view.pupil.iris;
+    const float radius = copy.size * view.side;
+    const float whole = radius / copy.scale;
+    const float2 delta = copy.offset * view.side;
+    const float2 normal = safe_normalize(delta);
+    const float softness = view.side * (copy.softness + view.footprint(metal::any(normal != 0.0F) ? normal : float2(1.0F, 0.0F))) - 1.0F;
+    const float2 inside = delta / metal::max(radius * iris.circumradius, FLT_MIN);
+    const auto lit = [&] {
+        const auto opening = lens_opening(view.pupil, field_offset(copy.middle, 2.0F * view.half_size) * image_to_view_axis);
+        const float gathered = metal::max(1.0F + element.lean * metal::dot(inside, safe_normalize(view.lamp)), 0.0F) * metal::mix(1.0F, 2.0F * metal::length_squared(inside), element.rim);
+        return iris_area(iris) * whole * whole * gathered * opening(copy.sign * delta * image_to_view_axis, float4(radius), 1.0F, softness).rgb;
+    };
+    const bool near = radius > 0.0F && metal::length(delta) <= lens_reach(view.pupil) * radius + 0.5F * (softness + 1.0F);
+    return {near ? lit() : float3(0.0F), metal::saturate(metal::length(inside))};
+}
+
+template <typename Colors>
+[[gnu::always_inline]] static inline auto flare_drawn(const thread Flare_view& view, const thread imaging_flare_element& element, const Colors colors) -> float3 {
+    const float share = view.answered(element.answer);
+    const float3 gain = float3(element.light) * metal::mix(float3(1.0F), float3(element.answer.light), share);
+    const float turn = element.turn + share * element.answer.turn;
+    const float grown = metal::mix(1.0F, element.answer.size, share);
+    const Steps<uint(imaging_flare_copy_limit)> copies(element.copies);
+    const float variation = copies.count > 1U ? element.variation : 0.0F;
+    const uint field = seeded(element.seed);
+    const auto shaded = [&](const Flare_copy copy) {
+        switch (element.shape) {
+        case imaging_flare_shape_glow:
+            return flare_glow(view, copy);
+        case imaging_flare_shape_star:
+            return flare_star(view, element, copy, turn);
+        case imaging_flare_shape_streak:
+            return flare_streak(view, element, copy, turn);
+        case imaging_flare_shape_ring:
+            return flare_ring(view, copy);
+        case imaging_flare_shape_opening:
+            return flare_opening(view, element, copy);
+        }
+    };
+    const auto drawn = [&] {
+        return fold(copies, float3(0.0F), [&](const uint index, const float3 held) {
+            const float2 draw = unit_draws(int4(int(index), 0, 0, 0), field).xy;
+            const float along = copies.count > 1U ? metal::saturate((float(index) + 0.5F + variation * (draw.y - 0.5F)) / float(copies.count)) : 0.0F;
+            const float place = metal::mix(element.first, element.last, falloff_power(along, element.spacing));
+            const float scale = 1.0F - variation * draw.x;
+            const float size = scale * grown;
+            const float2 middle = place * view.lamp;
+            const Flare_shade shade = shaded({view.at - middle, middle, size * element.size, size * element.width, size * element.softness, scale, metal::copysign(1.0F, place)});
+            const float4 color = metal::any(shade.light > 0.0F) ? colors(element.colors, copies.count > 1U ? along : shade.place) : float4(0.0F);
+            return held + metal::max(shade.light, 0.0F) * color.rgb * color.a;
+        });
+    };
+    return metal::any(gain > 0.0F) && grown * element.size > 0.0F ? gain * drawn() : float3(0.0F);
+}
+
+template <typename Elements, typename Colors>
+[[gnu::always_inline]] static inline auto flare_elements(const thread Flare_view& view, const uint count, const Elements elements, const Colors colors) -> float3 {
+    return fold(Steps<uint(imaging_flare_element_limit)>(count), float3(0.0F), [&](const uint index, const float3 held) {
+        const imaging_flare_element element = elements(index);
+        return held + flare_drawn(view, element, colors);
+    });
 }
 
 // --- [SHAFTS]
 
 template <typename Tap>
-static inline auto ray_light(const Ray_march record, const float2 point, const Tap tap) -> float4 {
-    const float3 source = anchor_point(record.anchor);
-    const float2 delta = record.density * (source.xy - point);
+[[gnu::always_inline]] static inline auto shaft_light(const thread imaging_shafts& shafts, const float2 point, const float side, const Tap tap) -> float4 {
+    const float3 source = anchor_point(shafts.lamp.anchor);
+    const float2 delta = shafts.density * (source.xy - point);
     const float distance = metal::length(delta);
-    const float span = metal::min(record.reach, distance);
-    const Steps<uint(ray_sample_limit)> steps(metal::min(float(record.samples), metal::ceil(span)));
+    const float span = metal::min(side * shafts.reach, distance);
+    const Steps<uint(imaging_shafts_sample_limit)> steps(metal::min(float(shafts.samples), metal::ceil(span)));
     const auto marched = [&] {
         const float interval = 1.0F / float(steps.count);
-        const auto drawn = [&] { return record.jitter * (sample_sequence(uint2(point), record.seed.draw, seeded({record.seed.seed, 0U, record.seed.stream}))(0U).square.x - 0.5F); };
-        const float place = 0.5F + (steps.count > 1U && record.jitter > 0.0F ? drawn() : 0.0F);
-        return fold(steps, float4(0.0F, 0.0F, 0.0F, 1.0F), [&](const uint index, const float4 held) {
-            const float remaining = falloff_power(1.0F - float(index + 1U) * interval, record.falloff + 1.0F);
-            return float4(held.rgb + (held.a - remaining) * tap(point + (float(index) + place) * interval * span / distance * delta), remaining);
-        }).rgb;
+        const float2 strayed = sample_sequence(uint2(point), shafts.seed.draw, seeded({shafts.seed.seed, 0U, shafts.seed.stream}))(0U).square;
+        const float place = 0.5F + (steps.count > 1U ? shafts.jitter * (strayed.x - 0.5F) : 0.0F);
+        const float whole = shafts.density * span / distance;
+
+        struct Marched {
+            float4 light;
+            float left;
+        };
+
+        return fold(steps, Marched{float4(0.0F), 1.0F}, [&](const uint index, const Marched held) {
+            const float left = falloff_power(1.0F - float(index + 1U) * interval, shafts.falloff + 1.0F);
+            const float share = (float(index) + place) * interval;
+            const float radius = share * whole * side * shafts.lamp.radius;
+            return Marched{held.light + (held.left - left) * tap(point + share * span / distance * delta, radius, fibonacci_point(index, steps.count, float2(strayed.y, 0.5F)).disc()), left};
+        }).light;
     };
-    const float3 light = record.gain <= 0.0F ? float3(0.0F) : record.gain * (steps.count > 0U && span > 0.0F ? marched() : tap(point));
-    return metal::isnan(source.z) ? float4(0.0F) : float4(light, 1.0F);
+    const auto gathered = [&] {
+        const float4 light = steps.count > 0U && span > 0.0F ? marched() : tap(point, 0.0F, float2(0.0F));
+        return float4(float3(shafts.lamp.light) * light.rgb, shafts.shade * (1.0F - metal::saturate(light.a)));
+    };
+    return metal::isnan(source.z) ? float4(0.0F) : gathered();
 }
 #endif

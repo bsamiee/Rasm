@@ -91,7 +91,7 @@ typedef struct effect_drops_frame {
     uint32_t strokes;
     uint32_t key MEANING("Draw of this step");
     uint32_t seed;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } effect_drops_frame;
 
 static_assert(sizeof(effect_drop) == 24U && alignof(effect_drop) == 4U && sizeof(effect_drops_stroke) == 28U && alignof(effect_drops_stroke) == 4U);
@@ -106,7 +106,7 @@ typedef struct effect_drops_scene {
     float elapsed PARAMETER(parameter_unit_second, 0.0F, 0.1F, "Time since the picture before") USUAL(0.008F, 0.05F);
     uint32_t stroke_count;
     const effect_drops_stroke* _Nullable strokes MEANING("Strokes of a hand, a wiper or a breath in that time");
-    metal_display_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
+    shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_drops_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

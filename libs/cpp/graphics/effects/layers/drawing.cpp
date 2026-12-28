@@ -1,7 +1,5 @@
 #include "drawing.h"
 
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -23,10 +21,11 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/textures.h"
+#include "graphics/shading/vectors.h"
 #include "groups.h"
 #include "lines.h"
 #include "regions.h"
@@ -134,7 +133,9 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
     const auto blurred = [](const effect_layer_style& style) static {
         return style.measure == effect_layer_style_measure_blurred && style.line == 0U && (style.radius > 0.0F || style.height > 0.0F || style.spread != 0.0F);
     };
-    return (covers(drawing) && effect_layer_body_reach(&drawing.layer.body) > 0.0F) || (by_opacity(drawing) && std::ranges::any_of(rows.shown(), blurred));
+    const auto& body = drawing.layer.body;
+    const auto seen = covers(drawing) && (effect_layer_body_passes(&body) || body.light.surroundings.x > 0.0F) && effect_layer_body_reach(&body) > 0.0F;
+    return seen || (by_opacity(drawing) && std::ranges::any_of(rows.shown(), blurred));
 }
 
 // --- [PICTURES]
@@ -142,7 +143,7 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
 auto measured(Plan& plan, Resource layer, const scheduling_request& request, float pixel) -> Resource {
     constexpr auto opacity = 1U << 3U;
     const imaging_distance_transform transform{
-        .threshold = 0.5F, .first = opacity, .second = opacity, .complement = 1U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {.x = pixel, .y = pixel}
+        .threshold = 0.5F, .first = opacity, .second = opacity, .complement = 1U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {pixel, pixel}
     };
     return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height)
         .field(plan, as_role(effect_layer_role_beside, plane(scheduling_format_rgba16_float, request.width, request.height)));
@@ -273,9 +274,9 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const effect_placement placement{
             .limit = {.mix = 1.0F, .blending = {.white = 1.0F}, .least = 1.0F},
             .margin = margin,
-            .picture = {.x = 0.0F, .y = 0.0F, .z = 1.0F, .w = 1.0F},
-            .mask = {.x = 0.0F, .y = 0.0F, .z = 1.0F, .w = 1.0F},
-            .spread = {.x = spread, .y = spread},
+            .picture = {0.0F, 0.0F, 1.0F, 1.0F},
+            .mask = {0.0F, 0.0F, 1.0F, 1.0F},
+            .spread = {spread, spread},
             .reads = drawing.reads
         };
         plan.run({.function = covers(drawing) ? "effect_layer_body" : "effect_layer_styles", .weight = 1.0F + static_cast<float>(rows.styles.size())},
@@ -296,15 +297,14 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
         const auto picture = [&](std::uint32_t slot, std::uint32_t number) {
             return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = number > 0U ? std::to_underlying(pictures[number - 1U]) : 0U};
         };
-        const effect_layer_canvas canvas{
-            .size = {.x = static_cast<float>(request.width) * sheet.pixel, .y = static_cast<float>(request.height) * sheet.pixel}, .pixel = sheet.pixel, .encoding = sheet.encoding
-        };
+        const effect_layer_canvas canvas{.size = {static_cast<float>(request.width) * sheet.pixel, static_cast<float>(request.height) * sheet.pixel}, .pixel = sheet.pixel, .encoding = sheet.encoding};
         const auto alike = [](const effect_layer_placed& lower, const effect_layer_placed& upper) static { return lower.picture == upper.picture && lower.beside == upper.beside; };
-        std::ranges::for_each(std::views::enumerate(listed(sheet.groups, sheet.group_count) | std::views::chunk_by(alike)), [&](const auto& row) {
-            const auto& [index, groups] = row;
+        std::ranges::for_each(listed(sheet.groups, sheet.group_count) | std::views::chunk_by(alike), [&](const auto& groups) {
             const auto page = std::ranges::fold_left(groups, Page{}, laid_on);
             const scheduling_target into{
-                .resource = std::to_underlying(target), .access = index == 0 && sheet.cleared != 0U ? scheduling_access_written : scheduling_access_updated, .blend = scheduling_blend_over
+                .resource = std::to_underlying(target),
+                .access = &groups.front() == sheet.groups && sheet.cleared != 0U ? scheduling_access_written : scheduling_access_updated,
+                .blend = scheduling_blend_over
             };
             const scheduling_draw draw{
                 .vertex = "effect_layer_vertex", .targets = &into, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always

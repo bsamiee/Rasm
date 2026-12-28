@@ -105,9 +105,9 @@ internal static class ProceduralKernels {
             ProceduralField.GeometryKey geometry => Fault.Unless(float.IsFinite(geometry.Low) && float.IsFinite(geometry.High), ImagingReason.Range, (geometry.Low, geometry.High))
                 .Map(_ => Selected(geometry.Guide, Ramp(geometry))),
             ProceduralField.Peaks peaks => new Work.Kernel(
-                KernelRecord.Of(new Peak_key { luminance = peaks.Working.Luminance, stops = peaks.Stops, within = peaks.Within }).Called(ShaderFunction.ImagingPeakKey),
+                KernelRecord.Of(new Peak_key { light = new Light_weights { rgb = peaks.Working.Luminance }, stops = peaks.Stops, within = peaks.Within }).Called(ShaderFunction.ImagingPeakKey),
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
-            ProceduralField.DepthMeters depth => new Work.Kernel(KernelRecord.Of(new metal_depth_coding { scale = depth.Meters }).Called(ShaderFunction.DepthMeters), [depth.Distances]),
+            ProceduralField.DepthMeters depth => new Work.Kernel(KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.DepthMeters), [depth.Distances]),
             ProceduralField.UnitNormals normals => new Work.Kernel(new KernelRecord(ShaderFunction.UnitNormals), [normals.Sums]),
             ProceduralField.ReferencePicture { Lighting: var lighting } =>
                 from table in PixelTable.Row([.. lighting.Highlights.Bind(static lamp => Seq(

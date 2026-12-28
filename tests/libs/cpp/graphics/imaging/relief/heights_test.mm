@@ -95,6 +95,25 @@ TEST_CASE("The last mip level of heights with holes is the mean of the heights t
     });
 }
 
+TEST_CASE("The way downhill beside a hole follows the slope around it", "[gpu][relief]") {
+    with_image(16U, 16U, [](const Image& image) static {
+        const auto sloped = image.plane(16U, 16U, [](std::size_t x, std::size_t y) static {
+            const bool missing = x > 5U && x < 10U && y > 5U && y < 10U;
+            return std::array{missing ? std::numeric_limits<float>::quiet_NaN() : 0.3F * static_cast<float>(x), 0.0F, 0.0F, 1.0F};
+        });
+        const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}};
+        const test::metal::Operation_stage stage{16U, 16U};
+        const auto downhill = stage.picture(imaging_relief_plan, relief, imaging_relief_role_flow, {{.role = imaging_relief_role_heights, .object = sloped}});
+        const auto beside = std::views::cartesian_product(std::views::iota(4UZ, 12UZ), std::array{4UZ, 5UZ, 10UZ, 11UZ});
+        std::ranges::for_each(beside, [&](const auto& at) {
+            const auto& [x, y] = at;
+            const auto& flow = downhill[(y * 16U) + x];
+            CAPTURE(x, y, flow[0], flow[1]);
+            CHECK(flow[0] < -0.8F);
+        });
+    });
+}
+
 TEST_CASE("Normals beside a border or a hole take the side that is there, and a hole covers nothing", "[gpu][relief]") {
     constexpr auto side = 8UZ;
     constexpr auto hole = 27UZ;

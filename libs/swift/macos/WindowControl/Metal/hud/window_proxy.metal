@@ -1,5 +1,5 @@
 #include "graphics/effects/transitions/flat.h"
-#include "graphics/shading/camera.h"
+#include "graphics/effects/transitions/genie.h"
 #include "graphics/shading/textures.h"
 #include "overlay_surface.h"
 

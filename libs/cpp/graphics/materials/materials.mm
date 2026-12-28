@@ -17,15 +17,12 @@
 
 using data::outcomes::each;
 using graphics::materials::answered;
-using graphics::materials::borrowed;
 using graphics::materials::Built;
-using graphics::materials::got;
+using graphics::materials::kernels_of;
 using graphics::materials::Library;
 using graphics::materials::Node;
-using graphics::materials::Picture_slot;
 using graphics::materials::Program;
 using graphics::materials::Refusal;
-using graphics::materials::stage_kernel;
 using graphics::materials::weathering_stage;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
@@ -38,21 +35,15 @@ using graphics::scheduling::viewed;
 
 auto graphics::materials::library_of(const material_program& program) -> const Library& { return *program.state->library; }
 
-auto graphics::materials::compile_program(const Library& library, Built made, id _Nullable backing)
+auto graphics::materials::compile_program(const Library& library, Built made, id<NSObject> _Nullable backing)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
     const auto supported = [&](const Node& node) -> std::expected<void, Failure> {
-        const auto readable = [&](const Picture_slot& slot) { return library.accepts(borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture), MTLTextureUsageShaderRead); };
-        const auto unread = std::ranges::find_if_not(node.made.pictures, readable);
         const auto local = [](const field_control& control) static { return control.offset == offsetof(material_weathering, burnish) && control.lanes == 1U && control.rows == 0U; };
-        return unread != node.made.pictures.end() ? failure(Cause::invalid, unread->place + " needs a readable 2D texture on the device of the library")
-               : node.stage == weathering_stage && !std::ranges::all_of(node.made.controls, local)
+        return node.stage == weathering_stage && !std::ranges::all_of(node.made.controls, local)
                    ? failure(Cause::unsupported, node.place + " measures the whole surface with one set of process controls. Only burnish follows a field")
-                   : std::expected<void, Failure>{};
+                   : shows(library, node);
     };
-    const auto prepare = [&] {
-        return library.machine->pipelines().prepare(
-            made.nodes | std::views::transform([](const Node& node) static { return stage_kernel(node.stage, !node.made.controls.empty()); }) | std::ranges::to<std::vector>());
-    };
+    const auto prepare = [&] { return library.queue->prepare(kernels_of(library, made.nodes)); };
     return each(std::views::concat(made.nodes, made.fields), supported).and_then(prepare).transform([&] {
         return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::make_shared<const Program>(library, std::move(made), backing)}};
     });
@@ -72,7 +63,7 @@ auto material_interface_resolve(uint64_t expected_digest) noexcept -> const mate
 // --- [LIBRARY]
 
 auto material_library_open(uint64_t interface_digest,
-    void* _Nullable device,
+    void* _Nullable queue,
     const material_shaders* shaders,
     size_t count,
     const char* _Nullable archives,
@@ -80,14 +71,15 @@ auto material_library_open(uint64_t interface_digest,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto* const kept = archives;
-        return interface_digest != material_interface_digest() ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
-                                                               : graphics::materials::opened((__bridge id<MTLDevice>)device, viewed(shaders, count), kept != nullptr ? kept : "", interface_digest)
-                                                                     .transform([&](std::unique_ptr<material_library> made) { *library = made.release(); });
+        return interface_digest != material_interface_digest()
+                   ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
+                   : graphics::materials::opened((__bridge id<MTL4CommandQueue>)queue, viewed(shaders, count), kept != nullptr ? kept : "", interface_digest)
+                         .transform([&](std::unique_ptr<material_library> made) { *library = made.release(); });
     }));
 }
 
 auto material_library_usage_read(const material_library* library) noexcept -> material_usage {
-    const auto [longest, seconds, peak] = library->state != nullptr ? library->state->machine->usage() : decltype(library->state->machine->usage()){};
+    const auto [longest, seconds, peak] = library->state != nullptr ? library->state->queue->usage() : scheduling_usage{};
     return {.longest = longest, .seconds = seconds, .peak = peak};
 }
 
@@ -104,7 +96,7 @@ auto material_design_compile(const material_design* design,
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto* const library = static_cast<const Library*>(design->host.get());
         const auto compile = [&](Built made) {
-            return graphics::materials::compile_program(*library, std::move(made), (__bridge id)backing)
+            return graphics::materials::compile_program(*library, std::move(made), (__bridge id<NSObject>)backing)
                 .transform([&](auto compiled) { *program = compiled.release(); })
                 .transform_error([](Failure held) static { return Refusal{std::move(held)}; });
         };
@@ -151,7 +143,7 @@ auto material_program_sample(
                 });
             });
         };
-        const bool measures = program->state->measures("material_weathering", "material_shelter", "material_curvature", "material_edge", "material_identity", "field_picture", "field_volume");
+        const bool measures = program->state->measures("material_weathering", "material_shelter", "material_curvature", "material_edge", "material_identity", "field_picture");
         return count == 0U                                        ? std::expected<void, Failure>{}
                : !(footprint > 0.0F) || !std::isfinite(footprint) ? failure(Cause::invalid, "a sample states the finite width it covers in meters")
                : measures ? failure(Cause::unsupported, "the program needs a prepared raster for its measurements or field coordinates")

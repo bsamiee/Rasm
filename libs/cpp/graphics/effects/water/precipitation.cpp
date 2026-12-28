@@ -81,24 +81,9 @@ auto settling_time(const effect_precipitation& weather) -> float {
 
 // --- [SHEETS]
 
-auto pixel_width(const metal_projection_parameters& lens, float distance) -> float {
+auto pixel_width(const shading_camera_lens& lens, float distance) -> float {
     const auto width = static_cast<float>(std::max(lens.width, 1U));
-    switch (lens.kind) {
-    case metal_projection_code_rectilinear:
-    case metal_projection_code_fitted:
-    case metal_projection_code_cylindrical:
-        return distance * lens.size.x / width;
-    case metal_projection_code_orthographic:
-        return lens.size.x / width;
-    case metal_projection_code_equirectangular:
-        return distance * 2.0F * std::numbers::pi_v<float> / width;
-    case metal_projection_code_equidistant:
-    case metal_projection_code_equisolid:
-    case metal_projection_code_stereographic:
-    case metal_projection_code_panini:
-        return distance * lens.sweep / width;
-    }
-    __builtin_verbose_trap("precipitation", "a lens outside its enumeration");
+    return (lens.kind == shading_camera_projection_orthographic ? 1.0F : distance) * lens.size.x / width;
 }
 
 auto population_of(const effect_precipitation_scene& scene, const Drops& drops, std::uint32_t doubling) -> effect_precipitation_population {

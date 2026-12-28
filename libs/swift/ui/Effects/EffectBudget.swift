@@ -145,6 +145,7 @@ struct EffectPolicy: DynamicProperty {
     @Environment(\.effectBudgets) private var budgets
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.scenePhase) var scenePhase
+    @Environment(\.effectTime) var heldTime
 
     @MainActor private var load: PowerMonitor.Load { (powerMonitor ?? PowerMonitor.shared).load(prefersReducedUsage: prefersReducedUsage) }
 
@@ -159,10 +160,11 @@ struct EffectPolicy: DynamicProperty {
     @MainActor var budget: EffectBudget { budget() }
 
     @MainActor func budget(isVisible: Bool = true, preferredFrameRate: Int? = nil, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false) -> EffectBudget {
-        EffectBudget.resolve(
+        let resolved = EffectBudget.resolve(
             demand: EffectFrameDemand(
                 renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, preferredFrameRate: preferredFrameRate, motionPolicy: motion,
                 load: load, capabilities: capabilities, requiresInteractiveMetal: requiresInteractiveMetal), configuration: budgets)
+        return heldTime == nil ? resolved : resolved.with(activity: .paused)
     }
 }
 
@@ -170,5 +172,6 @@ struct EffectPolicy: DynamicProperty {
 
 extension EnvironmentValues {
     @Entry public var effectBudgets: EffectBudget.Configuration = .standard
+    @Entry public var effectTime: Double?
     @Entry public var showsSurfaces = true
 }

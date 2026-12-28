@@ -3,6 +3,7 @@ internal import EffectsLayout
 public import Foundation
 internal import ImagingLayout
 internal import MemberwiseInit
+public import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,7 +44,7 @@ internal import simd
 
     public func maps(in frame: EffectFrame) -> [WarpMap] {
         let records = records(in: frame)
-        return records.isEmpty ? [] : [WarpMap(records, in: frame)]
+        return records.isEmpty ? [] : [WarpMap(records)]
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -51,6 +52,10 @@ internal import simd
         let reach = records.reduce(0) { total, wave in total + abs(wave.amplitude) } * frame.bounds.size.extent.min()
         let record = effect_ripples(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
         return records.isEmpty ? .unchanged : EffectDraw(WarpFunction.ripples, record, payload: Data(elements: records), reach: SIMD2(repeating: reach))
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try draw(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, budget: frame.budget, into: &graph, mask: textures.limit)
     }
 }
 

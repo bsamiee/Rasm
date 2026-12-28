@@ -51,6 +51,7 @@ typedef struct ROLE(finish, 0.2F) material_marbling {
 
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -97,14 +98,14 @@ struct Floating_paint {
             const float border = metal::clamp(metal::rint(order.value), 0.0F, float(rings - 1U));
             const Dual<2> beyond = order - border;
             const bool outward = metal::fract(0.5F * border) == 0.0F;
-            return metal::mix(0.5F, coverage(outward ? -beyond : beyond).value, frequency_clamp(metal::length(order.slope)));
+            return metal::mix(0.5F, shape_coverage(outward ? -beyond : beyond).value, frequency_clamp(metal::length(order.slope)));
         };
         const auto pushed = [&] {
             const float room = reach * reach - radius * radius;
             const Dual<2> spread = sqrt(max(squared(away) - radius * radius, FLT_MIN) * (reach * reach / room)) / away;
             return (offset * mix(Dual<2>(1.0F), spread, Dual<2>(seen)) + middle).turned<2>(float2(heading.x, -heading.y));
         };
-        const float covered = metal::mix(taken, coverage(away - radius).value, seen);
+        const float covered = metal::mix(taken, shape_coverage(away - radius).value, seen);
         const float share = held.open * covered * (rings > 1U ? ringed() : 1.0F);
         const bool beside = away.value > radius && away.value < reach;
         return {beside ? pushed() : held.place, held.color + float4(float3(color), hiding) * share, held.painted + share, held.open * (1.0F - covered)};

@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
@@ -25,6 +26,9 @@ typedef struct ROLE(finish, 0.05F) material_cutwork {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the cloth, doubled where the edge is turned") USUAL(0.0001F, 0.001F);
     uint32_t seed MEANING("Draw of the cut");
     STAGE
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{radius > 0.0F ? Pattern_steps{float2(pitch.x, 0.0F), float2(0.0F, 2.0F * pitch.y), 0.0F} : Pattern_steps{}}}; }
+#endif
 } material_cutwork;
 
 typedef struct ROLE(join, 1.0F) material_applique {
@@ -81,7 +85,7 @@ inline auto material_cutwork::operator()(const Surface_state held) const -> Surf
     const Dual<2> nearest = eyeleted ? min(eyelet(), drawn) : drawn;
     const auto cut = [&] {
         const Dual<2> edge = frayed_edge(nearest, at, raggedness, seed);
-        const Dual<2> cloth = coverage(-edge);
+        const Dual<2> cloth = shape_coverage(-edge);
         const Surface_state turned = held.raised(turned_edge(max(edge, 0.0F), roll, thickness) * cloth);
         return turned.with<&Surface_state::surface, &Surface_state::edge>(with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * cloth.value), max(held.edge, -edge));
     };
@@ -96,7 +100,7 @@ inline auto material_applique::operator()(const Surface_state held, const Surfac
     const float carried = 1.0F - leveling;
     const Dual<2> rim = outline.field != 0U ? turned_edge(max(inside, 0.0F), roll, thickness) : Dual<2>();
     const Surface_state patch = second.raised(held.coat * carried + thickness + rim);
-    const Dual<2> cover = (outline.field != 0U ? coverage(-inside) : Dual<2>(1.0F)) * area * second.surface.opacity;
+    const Dual<2> cover = (outline.field != 0U ? shape_coverage(-inside) : Dual<2>(1.0F)) * area * second.surface.opacity;
     return covered(held, patch.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(patch.surface, 1.0F)), cover, carried);
 }
 

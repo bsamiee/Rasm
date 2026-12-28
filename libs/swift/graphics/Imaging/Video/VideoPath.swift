@@ -39,7 +39,7 @@ extension Video_path {
     public func passes(from picture: any MTLTexture, into target: any MTLTexture, beside pictures: VideoPictures = .init()) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireCompatible([picture], target)
         let shown = try received(picture, beside: pictures)
-        return shown.passes + [ImageGPU.kernel("cubic_upsample", into: target, reading: [shown.picture])]
+        return shown.passes + [ImageGPU.kernel("imaging_cubic_upsample", into: target, reading: [shown.picture])]
     }
 
     public func received(_ picture: any MTLTexture, beside pictures: VideoPictures = .init()) throws(RenderingError) -> (picture: any MTLTexture, passes: [Pass]) {

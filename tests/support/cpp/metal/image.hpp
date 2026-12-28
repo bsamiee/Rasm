@@ -75,8 +75,8 @@ struct Light_moments {
 struct Image {
     static constexpr NSUInteger table_width = 16'384U;
 
-    test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open());
-    MTLSize extent{};
+    test::metal::Compute_harness gpu;
+    MTLSize extent;
 
     auto plane(std::span<const std::array<float, 4>> samples, NSUInteger width, std::source_location source = std::source_location::current()) const -> id<MTLTexture> _Nonnull {
         return checked(width != 0U && !samples.empty() && samples.size() % width == 0U
@@ -108,9 +108,9 @@ struct Image {
         const auto steps = std::views::indices(levels.mipmapLevelCount) | std::views::transform([&](NSUInteger level) {
             return Step{test::metal::Dispatch{
                 .entry = halving,
+                .grid = MTLSizeMake(std::max<NSUInteger>(picture.width >> level, 1U), std::max<NSUInteger>(picture.height >> level, 1U), 1U),
                 .buffers = {{.index = 0, .buffer = settings}},
-                .textures = {{.index = 0, .texture = level_view(level)}, {.index = 1, .texture = level == 0U ? picture : level_view(level - 1U)}},
-                .grid = MTLSizeMake(std::max<NSUInteger>(picture.width >> level, 1U), std::max<NSUInteger>(picture.height >> level, 1U), 1U)
+                .textures = {{.index = 0, .texture = level_view(level)}, {.index = 1, .texture = level == 0U ? picture : level_view(level - 1U)}}
             }};
         }) | std::ranges::to<std::vector>();
         checked(gpu.run(steps).transform([](const auto&) static {}), source);
@@ -133,7 +133,7 @@ struct Image {
 
     auto pass(test::metal::Dispatch dispatch, std::vector<Step> leading = {}, std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
         dispatch.grid = extent;
-        return test::metal::rgba32f_pass(gpu, std::move(dispatch), std::move(leading), source);
+        return checked(test::metal::run_rgba32f(gpu, std::move(dispatch), std::move(leading)), source);
     }
 
     auto pass(std::string entry,

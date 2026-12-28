@@ -26,7 +26,6 @@ extern "C" {
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
-#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/primitives.h"
 }
 
@@ -146,18 +145,18 @@ auto grading(const Compute_harness& harness, const benchmark::State& state) -> s
                 .flags = channel_curve_flag_none,
                 .hue_adjust = 1U
             };
-            const Hue_range_parameters hue_range{
-                .within =
-                    {.center = {.x = 0.5F, .y = 0.5F, .z = 0.5F},
-                        .width = {.x = 0.25F, .y = 0.4F, .z = 0.4F},
-                        .softness = {.x = 0.1F, .y = 0.1F, .z = 0.1F},
-                        .style = default_style(),
-                        .luminance = rec709_luminance},
-                .shift = 0.04F,
-                .saturation = 1.15F,
-                .gain = 1.05F,
+            const Imaging_selective_grade selective{
                 .tint = {0.0F, 0.0F, 0.0F, 0.0F},
-                .isolated = 0U
+                .turn = 0.04F,
+                .chroma = 1.15F,
+                .density = 0.25F,
+                .stops = 0.07F,
+                .space = imaging_hue_space_perceived,
+                .shown = imaging_selective_view_graded,
+                .fields = 0U,
+                .canvas = {},
+                .light = {.rgb = rec709_luminance},
+                .style = default_style()
             };
             return stitched_of(harness,
                 extent_of(state),
@@ -169,7 +168,7 @@ auto grading(const Compute_harness& harness, const benchmark::State& state) -> s
                     step("channel_curve", channel_curve, {shaper}),
                     step("rgb_curve", Rgb_curve_parameters{.curves = table_handle(rgb_curves), .style = default_style(), .preserve_hue = 0.25F}, {rgb_curves}),
                     step("hue_curve", Hue_curve_parameters{.curves = table_handle(hue_curves), .style = default_style(), .luminance = rec709_luminance}, {hue_curves}),
-                    step("hue_range", hue_range),
+                    step("imaging_selective_grade", selective),
                     step("ramp",
                         Ramp_parameters{.luminance = rec709_luminance, .offset = 0.0F, .darkest = 0.0F, .lightest = 1.0F, .colors = table_handle(ramp_colors), .opacity = table_handle(ramp_opacity)},
                         {ramp_colors, ramp_opacity})
@@ -202,46 +201,90 @@ auto cube_of(const Compute_harness& harness, const benchmark::State& state, Lut_
     });
 }
 
-auto composite_of(const Compute_harness& harness, const benchmark::State& state, Layer_parameters composition) -> std::expected<Gpu_workload, Compute_error> {
+struct Stack {
+    Blending_mode_code mode{blending_mode_code_normal};
+    Pixel_alpha_composition_mode_code alpha{pixel_alpha_composition_mode_code_src_over};
+    std::uint32_t panes{};
+    bool masked{};
+};
+
+auto stack_records(const Stack& stack, Extent extent, id<MTLTexture> _Nonnull ground, id<MTLTexture> _Nonnull picture, id<MTLTexture> _Nonnull matte) -> std::vector<Layer_parameters> {
+    constexpr std::uint32_t columns = 8U;
+    constexpr float reduction = 4.0F;
+    const Layer_parameters whole{
+        .picture = table_handle(picture),
+        .transmission = {},
+        .mask = stack.masked ? table_handle(matte) : metal_table_texture{},
+        .blending = {.mode = stack.mode, .space = blending_space_code_scene_linear, .white = 1.0F, .grey = 0.18F, .latitude = 0.0F, .luminance = rec709_luminance},
+        .opacity = 0.78F,
+        .alpha = stack.alpha,
+        .fields = 0U,
+        .seed = 0U,
+        .placed = 0U,
+        .corner = 0.0F,
+        .frame = {},
+        .crop_middle = {0.5F, 0.5F},
+        .crop_size = {1.0F, 1.0F}
+    };
+    auto beneath = whole;
+    beneath.picture = table_handle(ground);
+    beneath.mask = {};
+    beneath.blending.mode = blending_mode_code_normal;
+    beneath.opacity = 1.0F;
+    beneath.alpha = pixel_alpha_composition_mode_code_src;
+    const auto pane = [&](std::uint32_t index) {
+        const auto across = (static_cast<float>(index % columns) + 0.5F) / columns;
+        const auto down = (static_cast<float>(index / columns) + 0.5F) / columns;
+        auto placed = whole;
+        placed.placed = 1U;
+        placed.corner = 24.0F;
+        placed.frame = {.rows = {{reduction, 0.0F}, {0.0F, reduction}, {-reduction * across * static_cast<float>(extent.width), -reduction * down * static_cast<float>(extent.height)}}};
+        return placed;
+    };
+    const auto laid = stack.panes == 0U ? std::vector{whole} : std::views::indices(stack.panes) | std::views::transform(pane) | std::ranges::to<std::vector>();
+    return std::views::concat(std::views::single(beneath), laid) | std::ranges::to<std::vector>();
+}
+
+auto stack_of(const Compute_harness& harness, const benchmark::State& state, const Stack& stack) -> std::expected<Gpu_workload, Compute_error> {
+    struct Frame {
+        id<MTLTexture> picture;
+        id<MTLBuffer> records;
+    };
+
     const Extent extent = extent_of(state);
-    const auto storage = harness.device().supports32BitFloatFiltering ? Sample_storage::float32 : Sample_storage::float16;
-    const auto matted = composition.terms == 0U ? Extent{.width = 1U, .height = 1U} : extent;
+    const auto image = [&](std::uint32_t frame) { return image_of(harness, extent, frame, Content::natural, metal_pixel_alpha_premultiplied); };
     return lift(
-        [&](id<MTLTexture> ground, id<MTLTexture> matte, id<MTLBuffer> size, id<MTLTexture> output) {
-            const auto masks = std::views::indices(composition.terms) | std::views::transform([&](std::uint32_t at) {
-                return record_bytes(Selection_term{
-                    .key =
-                        {.picture = table_handle(matte), .measure = selection_measure_level, .answer = selection_answer_window, .low = 0.1F, .high = 0.9F, .softness = 0.0F, .axis = rec709_luminance},
-                    .join = at == 0U ? selection_join_intersect : selection_join_add,
-                    .from = 0U,
-                    .earlier = 0U,
-                    .share = 1.0F,
-                    .inverted = at % 2U,
-                    .place = selection_place_canvas
-                });
-            });
-            composition.ground = table_handle(ground);
-            const auto record = std::views::concat(std::as_bytes(std::span{&composition, 1U}), masks | std::views::join) | std::ranges::to<std::vector>();
-            return harness.upload(record).and_then([&](id<MTLBuffer> settings) {
-                return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, [=](id<MTLTexture> layer) {
-                    return test::metal::Render_pass{
-                        .label = "layer",
-                        .colors = {{.texture = output, .load = MTLLoadActionDontCare}},
-                        .draws = {
-                            {.vertex_entry = "present_vertex",
-                                .fragment_entry = "imaging_layer",
-                                .fragment_buffers = {{.buffer = settings}, {.index = 1U, .buffer = size}},
-                                .fragment_textures = {{.index = 1U, .texture = layer}},
-                                .indirect_resources = {ground, matte}}
-                        }
-                    };
-                });
-            });
+        [&](id<MTLTexture> ground, id<MTLTexture> matte, id<MTLTexture> first, id<MTLTexture> second, id<MTLBuffer> size, id<MTLTexture> output) {
+            const auto records = [&](id<MTLTexture> picture) { return harness.upload(stack_records(stack, extent, ground, picture, matte)); };
+            return lift(
+                [&](id<MTLBuffer> earlier, id<MTLBuffer> later) {
+                    return workload_of(output, std::array{Frame{.picture = first, .records = earlier}, Frame{.picture = second, .records = later}}, [=](const Frame& frame) {
+                        const std::vector<test::metal::Buffer_binding> buffers{{.buffer = frame.records}, {.index = 1U, .buffer = size}};
+                        return test::metal::Step{test::metal::Render_pass{
+                            .label = "layers",
+                            .colors = {{.texture = output, .load = MTLLoadActionDontCare}},
+                            .draws = {
+                                {.vertex_entry = "imaging_layer_corners",
+                                    .fragment_entry = "imaging_layer",
+                                    .vertex_buffers = buffers,
+                                    .fragment_buffers = buffers,
+                                    .primitive = MTLPrimitiveTypeTriangleStrip,
+                                    .vertex_count = 4U,
+                                    .instance_count = 1U + std::max(stack.panes, 1U),
+                                    .indirect_resources = {ground, matte, frame.picture}}
+                            }
+                        }};
+                    });
+                },
+                records(first),
+                records(second));
         },
-        image_of(harness, extent, 2U, Content::natural, metal_pixel_alpha_premultiplied),
-        image_of(harness, matted, 3U, Content::natural, metal_pixel_alpha_premultiplied, storage),
+        image(2U),
+        image(3U),
+        image(0U),
+        image(1U),
         harness.upload(std::array{static_cast<std::uint32_t>(extent.width), static_cast<std::uint32_t>(extent.height)}),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float, render_usage));
+        plane_of(harness, extent, MTLPixelFormatRGBA16Float, render_usage));
 }
 
 }
@@ -249,31 +292,16 @@ auto composite_of(const Compute_harness& harness, const benchmark::State& state,
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    const auto composite = [](Blending_mode_code mode, Pixel_alpha_composition_mode_code alpha = pixel_alpha_composition_mode_code_src_over, std::uint32_t masks = 0U) static {
-        return std::bind_back(composite_of,
-            Layer_parameters{
-                .ground = {},
-                .transmission = {},
-                .blending = {.mode = mode, .space = blending_space_code_scene_linear, .white = 1.0F, .grey = 0.18F, .latitude = 0.0F, .luminance = rec709_luminance},
-                .opacity = 0.78F,
-                .alpha = alpha,
-                .terms = masks,
-                .seed = 0U,
-                .placed = 0U,
-                .corner = 0.0F,
-                .frame = {},
-                .crop_middle = {},
-                .crop_size = {}
-            });
-    };
+    const auto stacked = [](Stack stack) static { return std::bind_back(stack_of, stack); };
     constexpr Parameter lattice{.name = "lattice", .values = lattice_sizes};
     register_workload(context, "imaging/color/grade_chain", grade_chain);
     register_workload(context, "imaging/color/grading", grading);
     register_workload(context, "imaging/color/cube/trilinear", std::bind_back(cube_of, lut_interpolation_code_trilinear), lattice);
     register_workload(context, "imaging/color/cube/tetrahedral", std::bind_back(cube_of, lut_interpolation_code_tetrahedral), lattice);
-    register_workload(context, "imaging/color/composited/normal", composite(blending_mode_code_normal));
-    register_workload(context, "imaging/color/composited/hue", composite(blending_mode_code_hue));
-    register_workload(context, "imaging/color/composited/masked", composite(blending_mode_code_overlay, pixel_alpha_composition_mode_code_plus, 2U));
+    register_workload(context, "imaging/color/layers/normal", stacked({}));
+    register_workload(context, "imaging/color/layers/hue", stacked({.mode = blending_mode_code_hue}));
+    register_workload(context, "imaging/color/layers/masked", stacked({.mode = blending_mode_code_overlay, .alpha = pixel_alpha_composition_mode_code_plus, .masked = true}));
+    register_workload(context, "imaging/color/layers/titles", stacked({.panes = 40U, .masked = true}));
 }
 
 }

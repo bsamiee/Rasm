@@ -8,6 +8,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/gathering.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -19,7 +20,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_mark_halvings = 8, material_mark_causes = 16 };
+enum { material_mark_halvings = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -134,7 +135,7 @@ template <typename Rich>
             const auto sunk = [&] {
                 const float deep = steep * mark.radius * (1.0F - spread * mark.draw.y);
                 const Dual<2> level = inside + (inside.curvature[0][0] + inside.curvature[1][1]) / 24.0F;
-                return before.joined({pixel.averaged(Mark_section{easing}, level) * deep, coverage(-inside)}, ridge);
+                return before.joined({pixel.averaged(Mark_section{easing}, level) * deep, shape_coverage(-inside)}, ridge);
             };
             const auto accepted = [&] { return clustering.accepted(middle, 2.0F * mark.radius, crowds) * rich(Surface_location{middle, float3(0.0F), float3(0.0F)}).value / richest; };
             return inside.value > -window * metal::length(inside.slope) && mark.draw.z < accepted() ? sunk() : before;

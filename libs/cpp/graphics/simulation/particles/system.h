@@ -92,6 +92,7 @@ extern "C" {
     const simulation_fluid_source* source,
     float births,
     const simulation_fluid* _Nullable air,
+    const simulation_frame* _Nullable frame MEANING("Frame of the fluid that carries them"),
     scheduling_pace pace,
     void* _Nullable* _Nullable error);
 

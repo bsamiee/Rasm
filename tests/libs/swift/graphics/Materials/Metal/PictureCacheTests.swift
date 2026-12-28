@@ -18,7 +18,7 @@ internal import Testing
     @Test func aPictureIsDecodedAgainOnlyAfterItsFileChanged() async throws {
         let url = try TemporaryFolder.current.url.appending(component: "picture.png")
         let cache = try PictureCache(on: GPU.current.device)
-        let source = PictureCache.Source(url: url, isColor: true)
+        let source = PictureCache.Source(picture: .file(url))
         try Self.write(.red, to: url, modified: Date(timeIntervalSince1970: 1))
         let first = try await cache.picture(source)
         let again = try await cache.picture(source)
@@ -31,7 +31,7 @@ internal import Testing
     @Test func aPanoramaHoldsEveryLevel() async throws {
         let url = try TemporaryFolder.current.url.appending(component: "panorama.png")
         try Self.write(.white, to: url, modified: .now)
-        let panorama = try await PictureCache(on: GPU.current.device).picture(PictureCache.Source(url: url, isColor: true, isMipmapped: true))
+        let panorama = try await PictureCache(on: GPU.current.device).picture(PictureCache.Source(picture: .file(url), isMipmapped: true))
         #expect(panorama.texture.mipmapLevelCount == 4)
     }
 }

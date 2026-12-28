@@ -69,11 +69,11 @@ typedef struct vector_arc {
     packed_float2 start;
     packed_float2 control;
     packed_float2 end;
-    uint32_t shape;
+    uint32_t placed MEANING("Placed shape it belongs to");
 } vector_arc;
 
 typedef struct vector_piece {
-    uint32_t shape;
+    uint32_t placed;
     uint32_t curve;
     uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke");
     float start MEANING("Distance along the contour, minus infinity where the line runs on over the seam of a closed path");

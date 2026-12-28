@@ -30,7 +30,7 @@ constexpr viewport_relief edge{.camera = {}, .ridge = 0, .valley = 0, .edge = 2,
 
 auto relieved(const Image& image, viewport_relief relief, id<MTLTexture> positions, id<MTLTexture> depths = nil, bool perspective = false) -> std::vector<std::array<float, 4>> {
     relief.camera = {.camera = Surface{.image = image}.camera(), .depth = {.scale = 1, .offset = 0, .empty = 0, .reciprocal = perspective ? 1U : 0U}, .jitter = {}};
-    relief.camera.camera.lens.kind = perspective ? metal_projection_code_rectilinear : metal_projection_code_orthographic;
+    relief.camera.camera.lens.kind = perspective ? shading_camera_projection_rectilinear : shading_camera_projection_orthographic;
     return image.pass("viewport_relieved", {image.solid({0.5F, 0.5F, 0.5F, 1}, side, side), positions, nil, depths}, {image.uniform(relief)});
 }
 

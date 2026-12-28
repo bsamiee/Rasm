@@ -38,10 +38,10 @@ using test::material::Region;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array recipes{
-    std::string_view{"material_pattern_welded_steel/blade"},
-    std::string_view{"material_metal/satin_silver+material_pattern_weld/random"},
-    std::string_view{"material_brick/handmade"},
-    std::string_view{"material_units/wall_tile+material_matrix/clay_red+material_forming/handmade+material_firing/clamp+material_pointing/lime"},
+    std::string_view{"random_pattern_steel"},
+    std::string_view{"satin_silver+material_pattern_weld/random"},
+    std::string_view{"handmade_brick"},
+    std::string_view{"material_units/wall_tile+material_matrix/clay_red+material_shade_variation/slight+material_pointing/lime"},
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

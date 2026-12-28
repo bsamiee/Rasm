@@ -40,6 +40,7 @@ auto laid(const Image& image, float unit) -> viewport_marks {
         .unit = unit,
         .least = 0,
         .growth = 2,
+        .steps = std::numeric_limits<float>::infinity(),
         .aspect = 0.2F,
         .sharpness = 0,
         .softness = 0,
@@ -98,6 +99,21 @@ TEST_CASE("Each next row of dashes begins its shift later", "[gpu]") {
             const float border = std::abs(std::abs((-surface.x(y) / 0.4F) - row) - 0.5F);
             CAPTURE(x, y, place);
             CHECK((edge < 0.26F || border < 0.26F || std::abs(texel[3] - (place < 1 ? 1.0F : 0.0F)) < 1e-3F));
+        });
+    });
+}
+
+TEST_CASE("Staggered dashes even out where a slanted plane crowds two rows into each pixel", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        constexpr float slant = 16;
+        const float rise = std::sqrt((slant * slant) - 1);
+        const auto positions = Surface{.image = image}.positions([rise](float, float y) { return (rise * y) - 100; });
+        auto marks = laid(image, 0.8F);
+        marks.frame = {.origin = {.x = 0, .y = 0, .z = -100}, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1 / slant, .z = rise / slant}};
+        const hatch_family joints{.spacing = 1, .shift = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {1, -1}};
+        image.each_pixel(image.pass("viewport_marked", {positions}, {image.uniform(marks), image.uniform(lines(joints))}), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(0.25, 0.03));
         });
     });
 }
@@ -162,8 +178,8 @@ TEST_CASE("Ink follows the tone between its two ends, and a missing tone leaves 
     with_image(side, side, [tone, ink](const Image& image) {
         auto marks = laid(image, 0.001F);
         marks.tone = {0.8F, 0.2F};
-        const auto actual = image.pass(
-            "viewport_marked", {flat(image), image.solid({tone, 0, 0, 1})}, {image.uniform(marks), image.uniform(lines({.spacing = 1, .marks = {.width = 0.6F, .full = 1}}))});
+        const auto actual =
+            image.pass("viewport_marked", {flat(image), image.solid({tone, 0, 0, 1})}, {image.uniform(marks), image.uniform(lines({.spacing = 1, .marks = {.width = 0.6F, .full = 1}}))});
         CHECK_THAT(mean(actual), Catch::Matchers::WithinAbs(0.6 * ink, 1e-3));
     });
 }
@@ -171,16 +187,20 @@ TEST_CASE("Ink follows the tone between its two ends, and a missing tone leaves 
 TEST_CASE("Units double to hold their least size, and lines stay where they were", "[gpu]") {
     with_image(side, side, [](const Image& image) static {
         const auto row = lines({.spacing = 1, .marks = {.width = 0.5F}});
-        const auto drawn = [&](float unit, float least) {
+        const auto drawn = [&](float unit, float least, float steps = std::numeric_limits<float>::infinity()) {
             auto marks = laid(image, unit);
             marks.least = least;
+            marks.steps = steps;
             return image.pass("viewport_marked", {flat(image)}, {image.uniform(marks), image.uniform(row)});
         };
         const auto grown = drawn(0.1F, 8);
         const auto stated = drawn(0.8F, 0);
+        const auto limited = drawn(0.1F, 8, 2);
+        const auto halfway = drawn(0.4F, 0);
         image.each_pixel(grown, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
             CAPTURE(x, y);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(stated[(y * side) + x], test::Tolerance{.absolute = 1e-3}));
+            CHECK_THAT(limited[(y * side) + x], Catch::Matchers::RangeEquals(halfway[(y * side) + x], test::Tolerance{.absolute = 1e-3}));
         });
     });
 }

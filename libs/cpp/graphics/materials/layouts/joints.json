@@ -1,4 +1,5 @@
 {
+    "material_mix": { "pointing": { "matrix": { "porosity": 0.28, "pitch": 0.016, "hurst": 0.74, "mottle": 0.12, "patch": 0.05, "mottle_hurst": 0.42, "body": { "roughness": 0.86, "ior": 1.5 } } } },
     "material_joint": {
         "flush": { "fullness": 2.0, "feather": 1.0 },
         "concave": { "recess": 0.001, "hollow": 0.003, "fullness": 2.0, "feather": 2.0 },
@@ -8,5 +9,89 @@
         "struck": { "fullness": 2.0, "splay": -0.005, "shed": 1.5708, "feather": 2.0 },
         "beaded": { "recess": 0.005, "hollow": -0.004, "fullness": 2.0, "feather": 4.0 }
     },
-    "material_joint_filler": { "flush": { "share": 1.0, "section": "flush" }, "concave": { "share": 1.0, "section": "concave" }, "raked": { "share": 1.0, "section": "raked" }, "beaded": { "share": 1.0, "section": "beaded" } }
+    "material_joint_filler": { "flush": { "share": 1.0, "section": "flush" }, "concave": { "share": 1.0, "section": "concave" }, "raked": { "share": 1.0, "section": "raked" }, "beaded": { "share": 1.0, "section": "beaded" } },
+    "material_pointing": {
+        "cement": {
+            "mortar": {
+                "base": "pointing",
+                "matrix": { "body": { "color": [0.29, 0.262, 0.215] }, "relief": 0.00025, "seed": 4 },
+                "aggregate": {
+                    "base": "mortar_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0014, "passing": 1 },
+                                { "opening": 0.000175, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.5
+                    }
+                },
+                "exposure": { "recess": 0.000105 }
+            },
+            "joint": { "recess": 0.003, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 3.0, "splay": 0.003 },
+            "smear": 0.03,
+            "reach": 0.005,
+            "hurst": 0.74,
+            "tooling": 0.57,
+            "seed": 9
+        },
+        "lime": {
+            "mortar": {
+                "base": "pointing",
+                "matrix": { "body": { "color": [0.225, 0.188, 0.132] }, "relief": 0.0006, "seed": 4 },
+                "aggregate": {
+                    "base": "mortar_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0022, "passing": 1 },
+                                { "opening": 0.000275, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.5
+                    }
+                },
+                "exposure": { "recess": 0.000165 }
+            },
+            "joint": { "recess": 0.002, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 0.8, "splay": 0.002 },
+            "missing": 0.02,
+            "cavity": 0.01,
+            "crumble": 0.04,
+            "smear": 0.07,
+            "reach": 0.014,
+            "hurst": 0.74,
+            "adhesion": 0.2,
+            "seed": 9
+        },
+        "sanded": {
+            "mortar": {
+                "base": "pointing",
+                "matrix": { "body": { "color": [0.27, 0.225, 0.17] }, "relief": 0.00045, "seed": 4 },
+                "aggregate": {
+                    "base": "mortar_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0017, "passing": 1 },
+                                { "opening": 0.000212, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.5
+                    }
+                },
+                "exposure": { "recess": 0.000127 }
+            },
+            "joint": { "recess": 0.0043, "hollow": 0.001, "fullness": 2.0, "shed": 1.5708, "feather": 2.0, "splay": 0.0028 },
+            "missing": 0.012,
+            "cavity": 0.007,
+            "crumble": 0.035,
+            "smear": 0.04,
+            "reach": 0.012,
+            "hurst": 0.74,
+            "tooling": 0.34,
+            "adhesion": 0.5,
+            "seed": 9
+        }
+    }
 }

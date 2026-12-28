@@ -1,11 +1,10 @@
 #pragma once
 
-#import <Metal/Metal.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <bitset>
 #include <chrono>
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -18,9 +17,12 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "outcome.hpp"
+#include "queue.hpp"
+#include "timing.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -33,101 +35,30 @@ inline constexpr auto texture_slots = 128UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [DESCRIPTORS]
-
-struct Constant {
-    std::uint32_t index{};
-    std::uint32_t value{};
-    MTLDataType type{MTLDataTypeUInt};
-
-    auto operator<=>(const Constant&) const = default;
-};
-
-struct Function {
-    std::string name;
-    std::vector<Constant> constants{};
-
-    auto operator<=>(const Function&) const = default;
-
-    auto specialized() const -> std::string;
-};
-
-struct Chain {
-    std::string name;
-    std::vector<Function> steps;
-    std::string advance{};
-    std::uint32_t inputs{2U};
-
-    auto operator<=>(const Chain&) const = default;
-};
-
-struct Kernel {
-    std::string name;
-    std::vector<Constant> constants{};
-    std::vector<std::string> reachable{};
-    std::optional<Chain> chain{};
-    id<MTLLibrary> _Nullable library{};
-    std::optional<std::uint32_t> omitted{};
-
-    auto operator<(const Kernel& other) const -> bool;
-};
-
 // --- [COMPILED_PIPELINES]
 
-struct Cost {
-    double work{};
-    double seconds{};
-    double rate{};
-    double largest{};
-    double proven{};
-
-    auto known() const -> bool { return work > 0.0; }
-
-    auto estimate(double size) const -> double;
-    auto permits(double size, double budget) const -> bool;
-    auto observed(double size, double elapsed) const -> Cost;
-    auto scaled(double change, double size) const -> Cost;
-
-private:
-    auto fixed() const -> double;
+struct Raster_state {
+    id<MTLRenderPipelineState> pipeline;
+    id<MTLDepthStencilState> depth;
 };
 
-class Timing {
-public:
-    Timing() = default;
-    explicit Timing(const Cost& neighbor);
-
-    auto read() const -> Cost {
-        const std::unique_lock held{lock_};
-        return cost_.known() ? cost_ : guessed_;
-    }
-
-    auto measured() const -> Cost {
-        const std::unique_lock held{lock_};
-        return cost_;
-    }
-
-    auto update(std::invocable<Cost> auto learn) -> void {
-        const std::unique_lock held{lock_};
-        cost_ = std::invoke(std::move(learn), cost_);
-    }
-
-private:
-    Cost cost_{};
-    Cost guessed_{};
-    mutable std::mutex lock_{};
+struct Pipeline_state : std::variant<id<MTLComputePipelineState>, Raster_state> {
+    using variant::variant;
 };
 
 class Pipeline {
 public:
-    explicit Pipeline(id<MTLComputePipelineState> compiled, std::optional<std::chrono::duration<double>> built = {});
+    explicit Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built = {});
 
-    auto state() const -> id<MTLComputePipelineState> { return state_; }
+    auto state() const -> id<MTLComputePipelineState> { return std::get<id<MTLComputePipelineState>>(state_); }
+
+    auto raster() const -> const Raster_state& { return std::get<Raster_state>(state_); }
 
     auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
 
-    auto timing(std::uint64_t workload = 0U) const -> std::shared_ptr<Timing>;
-    auto cost(std::uint64_t workload = 0U) const -> Cost;
+    auto timing(std::uint64_t workload) const -> std::shared_ptr<Timing> { return timings_->timing(workload); }
+
+    auto cost(std::uint64_t workload) const -> Cost { return timings_->cost(workload); }
 
     auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
 
@@ -140,24 +71,14 @@ public:
     auto needs_scratch() const -> bool { return needs_scratch_; }
 
 private:
-    struct Workload {
-        std::uint64_t key;
-        std::shared_ptr<Timing> timing;
-    };
-
-    struct Workloads {
-        std::mutex lock{};
-        std::vector<Workload> recent{};
-    };
-
-    id<MTLComputePipelineState> state_;
+    Pipeline_state state_;
     std::optional<std::chrono::duration<double>> built_;
     std::bitset<buffer_slots> written_buffers_{};
     std::bitset<texture_slots> written_textures_{};
     std::bitset<buffer_slots> buffers_{};
     std::bitset<texture_slots> textures_{};
     bool needs_scratch_{};
-    std::shared_ptr<Workloads> workloads_{std::make_shared<Workloads>()};
+    std::shared_ptr<Timings> timings_{std::make_shared<Timings>()};
 };
 
 class Pipelines {
@@ -195,8 +116,10 @@ private:
     auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto built(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, std::predicate<const Compilation&, const Kernel&> auto enough) -> std::expected<void, Failure>;
-    auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure>;
-    auto archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLComputePipelineState> _Nullable;
+    auto describe_raster(const Kernel& kernel, const Raster& raster, MTL4FunctionDescriptor* fragment, MTL4StaticLinkingDescriptor* _Nullable linking) const
+        -> std::expected<MTL4PipelineDescriptor*, Failure>;
+    auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure>;
+    auto archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state>;
     auto renew_archives() -> void;
 
     id<MTL4Compiler> compiler_;

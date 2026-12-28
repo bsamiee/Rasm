@@ -13,23 +13,24 @@ def lanes($member): number($member) as $number | if $member.lanes == 1 and $memb
 
 def answers($member): {type: "array", items: {type: "array", prefixItems: [{type: "number"}, lanes($member)], minItems: 2, maxItems: 2}};
 
-def list($member): ($member.part | reference) as $entry | {anyOf: [{type: "array", items: $entry} + (if $member.count == null then {} else {maxItems: $member.count} end), {type: "object", additionalProperties: $entry}]};
+def list($member; $drawn): ($member.part | reference | if $drawn then {anyOf: [., {type: "string", description: "A row of names of one character each"}]} else . end) as $entry | {anyOf: [{type: "array", items: $entry} + (if $member.count == null then {} else {maxItems: $member.count} end), {type: "object", additionalProperties: $entry}]};
 
 def followed($member): {type: "object", required: ["field"], properties: {
     field: {type: "object", required: ["stage"], properties: {stage: {type: "string"}}},
     lane: {enum: ["x", "y", "z", "w", "each", "luminance"]}, knots: answers($member), value: lanes($member), blend: {type: "string"}, measure: {type: "string"}, reach: {type: "string"}}, additionalProperties: false};
 
 def stated($book): . as $member
-    | if .kind == "rows" or (.kind == "part" and .count != null) then list($member)
+    | if .kind == "rows" or (.kind == "part" and .count != null) then list($member; ($book.fields[$member.part] | to_entries | length == 1 and .[0].value.names != null and .[0].value.names != "word"))
       elif .kind == "part" then .part | reference
-      elif .kind == "picture" then {anyOf: [{type: "string", description: "Path of the picture"}, followed({lanes: 4})]}
+      elif .kind == "field" then {type: "object", required: ["stage"], properties: {stage: {type: "string"}}}
+      elif .kind == "picture" then {anyOf: [{type: "string", description: "Path of the picture"}, (select($book.records[$member.type].notes.slot != null) | followed({lanes: 4}))]}
       elif .kind == "choice" then {enum: (.cases | map(.name))} | if $member.flags then {anyOf: [., {type: "array", items: .}]} else . end
       elif .kind == "response" then {anyOf: [lanes($member), answers($member), {type: "object", properties: {knots: answers($member), blend: {type: "string"}, measure: {type: "string"}}, additionalProperties: false}]}
       elif .names != null then {anyOf: [lanes($member), {type: "string", description: (if .names == "word" then "A word other lists join it by" elif .names == "surface" then "Name of a surface" else "Name of an entry of \($member.names)" end)}]}
       else {anyOf: [lanes($member), (($book.constants[.type] // {} | keys) | if . == [] then empty else {enum: .} end), followed($member)]} end
     | . + ({title: $member.title, description: (if $member.meaning == "" then null else $member.meaning end)} | with_entries(select(.value != null)));
 
-book($documents; $homes; $packages) as $book
+book($ARGS.named; joined) as $book
 | ($book.fields | keys_unsorted) as $records
 | {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

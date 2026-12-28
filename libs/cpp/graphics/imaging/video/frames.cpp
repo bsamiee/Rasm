@@ -62,8 +62,8 @@ struct Lit {
 // --- [REFUSALS]
 
 auto accepted(const Display_screen& screen, const Display_view& view) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
-    constexpr double most = std::numeric_limits<float>::max();
+    constexpr auto least = std::numeric_limits<float>::min();
+    constexpr auto most = std::numeric_limits<float>::max();
     return within("display.screen.face.size.x", screen.face.size.x, least, most)
         .and_then([&] { return within("display.screen.face.size.y", screen.face.size.y, least, most); })
         .and_then([&] { return within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity); })

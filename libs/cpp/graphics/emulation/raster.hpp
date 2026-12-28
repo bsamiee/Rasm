@@ -3,9 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "image.hpp"
+#include "memory/bytes.hpp"
 
 namespace graphics::emulation {
 
@@ -33,10 +35,16 @@ public:
 
     auto image() const [[clang::lifetimebound]] -> const Image& { return image_; }
 
+    auto levels() const [[clang::lifetimebound]] -> std::span<const Image_level> { return levels_; }
+
 private:
-    std::unique_ptr<std::byte[]> pixels_;
+    Bytes pixels_;
     std::vector<Image_level> levels_;
     Image image_;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto smaller_levels(const Image& picture, bool volume) -> std::unique_ptr<const Raster>;
 
 }

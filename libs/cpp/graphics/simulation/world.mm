@@ -54,7 +54,19 @@ auto Pool::trim(std::uint64_t rest) -> void {
     std::erase_if(entries_, [](const auto& alike) static { return alike.second.empty(); });
 }
 
+// --- [PLANS] ---------------------------------------------------------------------------
+
+auto Step::run(scheduling::Operation operation, Fresh& fresh) -> std::expected<void, Failure> {
+    operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return fresh.kept(content, shape); };
+    return executor.steps(std::span{&operation, 1UZ}).and_then([&](const scheduling::Recording& recording) {
+        retained.push_back(recording.retained);
+        return schedule.run(recording.steps);
+    });
+}
+
 // --- [MEMBERS] -------------------------------------------------------------------------
+
+Member::~Member() = default;
 
 // --- [SCENES]
 
@@ -136,12 +148,12 @@ auto Member::cut(std::int64_t first) -> void {
     spent_ = std::min(spent_, first - 1);
 }
 
-auto Member::weight(std::span<const std::int64_t> present) const -> std::size_t {
-    return std::ranges::fold_left(states_, 0UZ, [&](std::size_t sum, const auto& entry) { return sum + (std::ranges::contains(present, entry.first) ? 0U : entry.second.bytes); });
+auto Member::weight(const Present& present) const -> std::size_t {
+    return std::ranges::fold_left(states_, 0UZ, [&](std::size_t sum, const auto& entry) { return sum + (present.free(entry.first) ? 0U : entry.second.bytes); });
 }
 
-auto Member::thin(std::int64_t spacing, std::span<const std::int64_t> present) -> void {
-    std::erase_if(states_, [&](const auto& entry) { return (spacing == 0 || entry.first % spacing != 0) && !std::ranges::contains(present, entry.first); });
+auto Member::thin(std::int64_t spacing, const Present& present) -> void {
+    std::erase_if(states_, [&](const auto& entry) { return (spacing == 0 || entry.first % spacing != 0) && !present.needs(entry.first); });
 }
 
 auto Member::retire() -> void {
@@ -187,7 +199,7 @@ auto Member::keep() -> std::expected<void, Failure> {
 
 auto World::absorb(std::int64_t target) -> void {
     const auto taken = [&] {
-        const std::scoped_lock held{access_};
+        const std::unique_lock held{access_};
         return std::exchange(pending_, {});
     };
     std::ranges::for_each(taken(), [&](const std::function<void(std::int64_t)>& work) { work(target); });
@@ -208,7 +220,7 @@ auto World::changed(std::uint64_t order, std::int64_t frame) -> void {
 }
 
 auto World::prune() -> void {
-    const std::scoped_lock held{access_};
+    const std::unique_lock held{access_};
     const auto remove = [&](const std::set<std::uint64_t>& released) {
         const auto owned = [&](std::uint64_t order) { return !released.contains(order); };
         const auto needed = iterate(members_ | std::views::transform(&Member::order) | std::views::filter(owned) | std::ranges::to<std::set>(), [&](const std::set<std::uint64_t>& read) {
@@ -234,7 +246,7 @@ auto World::prune() -> void {
 
 auto World::release(std::uint64_t order) -> void {
     const auto noted = [&] {
-        const std::scoped_lock held{access_};
+        const std::unique_lock held{access_};
         released_.insert(order);
     };
     noted();
@@ -253,13 +265,13 @@ auto World::horizon() const -> std::int64_t {
     return lost.transform(earliest).value_or(0);
 }
 
-auto World::settle(std::array<std::int64_t, 2> present) -> void {
+auto World::settle(const Present& present) -> void {
     constexpr std::uint64_t rest = 4;
     constexpr auto never = std::numeric_limits<std::int64_t>::max();
     const auto total = [&](auto measure) { return std::ranges::fold_left(members_ | std::views::transform(measure), 0UZ, std::plus{}); };
     const auto scenes = [&] { return total(&Member::named); };
     const auto states = [&] { return total([&](const std::shared_ptr<Member>& member) { return member->weight(present); }); };
-    const auto age = [&](const std::shared_ptr<Member>& member) { return member->oldest(std::ranges::min(present)).value_or(never); };
+    const auto age = [&](const std::shared_ptr<Member>& member) { return member->oldest(present.earliest()).value_or(never); };
     const auto heavy = [&] {
         const auto found = std::ranges::min_element(members_, {}, age);
         return scenes() > clock_->history / 2U && age(*found) < never ? std::optional{*found} : std::nullopt;
@@ -280,13 +292,13 @@ auto World::settle(std::array<std::int64_t, 2> present) -> void {
 }
 
 auto World::publish() -> void {
-    const auto stands = members_ | std::views::filter([&](const std::shared_ptr<Member>& member) { return member->made() <= standing_; });
+    auto stands = members_ | std::views::filter([&](const std::shared_ptr<Member>& member) { return member->made() <= standing_; });
     const auto reached = std::make_shared<const Frame>(Frame{.clock = clock_, .number = standing_, .states = stands | std::views::transform([&](const std::shared_ptr<Member>& member) {
                                                                  return std::pair{member->order(), member->state(standing_)};
                                                              }) | std::ranges::to<std::map>()});
-    settle({standing_ - 1, standing_});
+    settle({.standing = standing_, .first = standing_ - 1, .last = standing_});
     const auto earliest = static_cast<double>(horizon()) * clock_->frame;
-    const std::scoped_lock held{access_};
+    const std::unique_lock held{access_};
     earliest_ = earliest;
     published_ = reached;
 }
@@ -315,35 +327,46 @@ auto World::runs(std::int64_t target) const -> std::vector<Run> {
 }
 
 auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t target, double* _Nullable share) -> std::expected<void, Failure> {
+    std::vector<std::shared_ptr<const void>> retained{};
     const auto step = [&](const Run& run, std::int64_t frame) {
-        return Step{.schedule = schedule, .pool = pool_, .moment = {.frame = frame, .interval = clock_->frame}, .order = run.member->order(), .begins = true};
+        return Step{
+            .executor = library_.executor,
+            .schedule = schedule,
+            .pool = pool_,
+            .retained = retained,
+            .moment = {.frame = frame, .interval = clock_->frame},
+            .order = run.member->order(),
+            .begins = true
+        };
+    };
+    const auto finished = [&](std::ranges::input_range auto& due, auto work) {
+        return each(due, work).and_then([&] { return schedule.wait(); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); }).transform([&] { retained.clear(); });
     };
     const auto first = std::ranges::fold_left(runs, target, [](std::int64_t held, const Run& run) static { return std::min(held, run.start.frame); });
     const auto opened = [&](const Run& run) {
         auto begun = step(run, run.start.frame);
         return run.member->open(begun, run.start.settled);
     };
-    const auto keep = [](const Run& run) static { return run.member->keep(); };
     const auto passed = [&](std::int64_t frame) {
         const auto done = frame < target ? static_cast<double>(frame - first) / static_cast<double>(target - first) : 1.0;
         std::ranges::for_each(borrowed(share), [&](double& told) { std::atomic_ref<double>{told}.store(done, std::memory_order_relaxed); });
-        std::ranges::for_each(frame < target ? std::optional{std::array{standing_, frame}} : std::nullopt, [&](const std::array<std::int64_t, 2>& present) { settle(present); });
+        std::ranges::for_each(frame < target ? std::optional{Present{.standing = standing_, .first = frame, .last = target}} : std::nullopt, [&](const Present& present) { settle(present); });
     };
     passed(first);
-    return schedule.finish([&] { return each(runs, opened); }).and_then([&] { return each(runs, keep); }).and_then([&] {
+    return finished(runs, opened).and_then([&] {
         return each(std::views::iota(first + 1, target + 1), [&](std::int64_t frame) {
             auto due = runs | std::views::filter([&](const Run& run) { return run.start.frame < frame; });
             const auto reached = [&](const Run& run) {
                 auto next = step(run, frame);
                 return run.member->reach(next);
             };
-            return schedule.finish([&] { return each(due, reached); }).and_then([&] { return each(due, keep); }).transform([&] { passed(frame); });
+            return finished(due, reached).transform([&] { passed(frame); });
         });
     });
 }
 
 auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nullable cancelled, double* _Nullable share) -> std::expected<void, Failure> {
-    const std::scoped_lock solving{solving_};
+    const std::unique_lock solving{solving_};
     const auto wanted = std::round(std::max(time, 0.0) / clock_->frame);
     return valid({{.holds = wanted < std::exp2(std::numeric_limits<double>::digits), .reason = "a time is a finite number of frames"}}).and_then([&] -> std::expected<void, Failure> {
         const auto target = static_cast<std::int64_t>(wanted);
@@ -359,9 +382,7 @@ auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nul
             }};
         };
         const auto solve = [&] {
-            std::ranges::for_each(target > standing_ ? std::optional{std::array{standing_, standing_}} : std::nullopt, [&](const std::array<std::int64_t, 2>& present) { settle(present); });
-            auto schedule = library_.schedule(pace, cancelled);
-            return solved(schedule, planned, target, share).transform([&] {
+            return library_.queue().submit([&](Schedule& schedule) { return solved(schedule, planned, target, share); }, {.pace = pace, .cancelled = cancelled}).transform([&] {
                 standing_ = target;
                 publish();
                 prune();
@@ -374,17 +395,18 @@ auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nul
 // --- [READS]
 
 auto World::earliest() const -> double {
-    const std::scoped_lock held{access_};
+    const std::unique_lock held{access_};
     return earliest_;
 }
 
 auto World::frame() const -> std::shared_ptr<const Frame> {
-    const std::scoped_lock held{access_};
+    const std::unique_lock held{access_};
     return published_;
 }
 
 }
 
+using graphics::simulation::valid;
 using graphics::simulation::World;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -30,20 +30,13 @@ auto text_or_none(const std::string& held [[clang::lifetimebound]]) -> const cha
 
 // --- [PARAMETERS]
 
-auto kind_of(const glz::generic& row) -> std::optional<material_parameter_kind> {
-    const auto names = text_in(row, "names");
-    return names.empty()        ? case_of<material_parameter_kind>(text_in(row, "kind"))
-           : names == "surface" ? std::optional{material_parameter_kind_surface}
-           : names == "word"    ? std::optional{material_parameter_kind_word}
-                                : std::optional{material_parameter_kind_entry};
-}
-
 auto flags_of(const glz::generic& row) -> std::uint32_t {
     constexpr std::array flags{
         std::pair{"share", material_parameter_flags_share},
         std::pair{"seed", material_parameter_flags_seed},
         std::pair{"per_piece", material_parameter_flags_piece},
-        std::pair{"supplied", material_parameter_flags_supplied}
+        std::pair{"supplied", material_parameter_flags_supplied},
+        std::pair{"flags", material_parameter_flags_combined}
     };
     return std::ranges::fold_left(flags, 0U, [&](std::uint32_t held, const auto& flag) { return held | (member(row, flag.first) ? std::to_underlying(flag.second) : 0U); });
 }
@@ -52,7 +45,7 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
     constexpr auto endless = std::numeric_limits<double>::infinity();
     const auto kept = [&](std::string_view held) { return made.texts.emplace_back(held).c_str(); };
     const auto text = [&](std::string_view key) { return kept(text_in(row, key)); };
-    const auto kind = kind_of(row);
+    const auto kind = case_of<material_parameter_kind>(text_in(row, "kind"));
     const auto scalar = case_of<parameter_scalar>(member(row, "scalar") ? text_in(row, "scalar") : std::string_view{"float32"});
     const auto lanes = static_cast<std::uint32_t>(number_in(row, "lanes"));
     const auto build = [&] {
@@ -67,7 +60,7 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
             return material_case{.name = kept(text_in(choice, "name")), .value = static_cast<std::int64_t>(number_in(choice, "value"))};
         }) | std::ranges::to<std::vector>();
         const auto& held = made.cases.emplace_back(cases);
-        const auto part = *kind == material_parameter_kind_entry ? text_in(row, "names") : text_in(row, "part");
+        const auto part = text_in(row, "part");
         return material_parameter{
             .name = text("path"),
             .title = text("title"),
@@ -103,6 +96,9 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
     Definition made{
         .name = std::string{text_in(row, "name")},
         .size = static_cast<std::size_t>(number_in(row, "size")),
+        .omitted = rows_in(row, "omitted") | std::views::transform([](const glz::generic& part) static {
+            return Span_in_record{.offset = static_cast<std::size_t>(number_in(part, "offset")), .size = static_cast<std::size_t>(number_in(part, "size"))};
+        }) | std::ranges::to<std::vector>(),
         .surfaces = static_cast<std::uint32_t>(number_in(row, "surfaces")),
         .lanes = static_cast<std::uint32_t>(number_in(row, "lanes")),
         .role = role.value_or(material_role_part),
@@ -175,6 +171,11 @@ auto Record_bytes::linked() -> void {
     follow(held, held_lists);
 }
 
+auto Record_bytes::list_at(const Address& place) const -> std::size_t {
+    const auto found = std::ranges::find_if(links, [&](const List_link& held) { return held.block == place.list && held.offset == place.offset; });
+    return found != links.end() ? found->target : 0U;
+}
+
 auto Record_bytes::at(const Address& place) -> std::span<std::byte> { return std::span{place.list == 0U ? record : lists[place.list - 1U]}.subspan(place.offset); }
 
 auto Record_bytes::at(const Address& place) const -> std::span<const std::byte> { return std::span{place.list == 0U ? record : lists[place.list - 1U]}.subspan(place.offset); }
@@ -190,6 +191,7 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
     stated.assign_range(every | std::views::transform([](const Node& node) static {
         return node.stated | std::views::transform([](const std::string& held) static { return held.c_str(); }) | std::ranges::to<std::vector>();
     }));
+    static constexpr const char* unstated = "";
     described.assign_range(std::views::zip(every, entries, stated) | std::views::transform([](const auto& row) static {
         const auto& [node, named, set] = row;
         return material_node{
@@ -204,7 +206,7 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
             .held_count = node.made.held.size(),
             .entries = named.data(),
             .entry_count = named.size(),
-            .stated = set.data(),
+            .stated = set.empty() ? &unstated : set.data(),
             .stated_count = set.size(),
             .before = node.before,
             .second = node.second,
@@ -243,6 +245,33 @@ auto alike(const Node& one, const Node& other) -> bool {
            && same(std::as_bytes(std::span{a.controls}), std::as_bytes(std::span{b.controls}));
 }
 
+// --- [PLACES]
+
+auto joined(const std::string& path, std::string_view key) -> std::string { return path.empty() || key.starts_with('[') ? path + std::string{key} : std::format("{}.{}", path, key); }
+
+auto indexed(const std::string& path, std::size_t index) -> std::string { return std::format("{}[{}]", path, index); }
+
+auto parts_of(const Definition& definition, const Record_bytes& record, const Address& at, const std::string& place) -> std::vector<Part> {
+    std::vector<Part> made{{.definition = &definition, .at = at, .place = place}};
+    std::ranges::for_each(std::views::zip(definition.parameters, definition.parts), [&](const auto& row) {
+        const auto& [parameter, part] = row;
+        const bool rows = parameter.kind == material_parameter_kind_rows;
+        const Address own{.list = at.list, .offset = at.offset + parameter.offset};
+        const auto list = rows ? record.list_at(own) : 0UZ;
+        const auto first = rows ? Address{.list = list} : own;
+        const auto count = part == nullptr ? 0UZ : !rows ? std::max(1UZ, std::size_t{parameter.count}) : list != 0U ? record.lists[list - 1U].size() / part->size : 0UZ;
+        const auto spot = joined(place, parameter.name);
+        std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
+            made.append_range(parts_of(*part, record, {.list = first.list, .offset = first.offset + index * part->size}, rows || parameter.count > 0U ? indexed(spot, index) : spot));
+        });
+    });
+    return made;
+}
+
+auto holds(const Definition& definition, const std::function<bool(const material_parameter&)>& wanted) -> bool {
+    return std::ranges::any_of(definition.parameters, wanted) || std::ranges::any_of(definition.parts, [&](const Definition* _Nullable part) { return part != nullptr && holds(*part, wanted); });
+}
+
 // --- [LISTING]
 
 auto Definition::preset(std::string_view wanted) const -> std::optional<const material_preset&> {
@@ -266,9 +295,12 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
             });
         };
         const auto repeat = [&] -> std::expected<void, Failure> {
-            laid(*known);
-            return known->stated != nullptr && written(*known->stated) == written(row) ? std::expected<void, Failure>{}
-                                                                                       : failure(Cause::invalid, std::format("two listings describe {} differently", known->name));
+            const auto shape = [](const glz::generic& held) static { return std::pair{number_in(held, "size"), member(held, "parameters").transform(written)}; };
+            auto& held = *std::ranges::find(records, known->name, &Definition::name);
+            laid(held);
+            const bool alike = held.stated != nullptr && shape(*held.stated) == shape(row);
+            held.stated = alike && rows_in(*held.stated, "presets").empty() ? &row : held.stated;
+            return alike ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings describe {} differently", held.name));
         };
         return known ? repeat() : keep();
     };

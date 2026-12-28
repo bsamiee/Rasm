@@ -1,4 +1,5 @@
 #include "aces.h"
+#include "channels.h"
 #include "grading.h"
 #include "graphics/imaging/print/separations.h"
 #include "graphics/shading/color/spaces.h"
@@ -27,6 +28,11 @@ INSTANTIATE("hue_weight", stitchable, color_step, hue_weight_applied, metal_pixe
 INSTANTIATE("photoreceptor", stitchable, color_step, photoreceptor_applied, metal_pixel_alpha_straight);
 INSTANTIATE("aces", stitchable, color_step, aces_applied, metal_pixel_alpha_straight);
 INSTANTIATE("halftone", stitchable, color_step, halftone_applied, metal_pixel_alpha_straight);
+INSTANTIATE("opaque", stitchable, color_step, opaque_applied, metal_pixel_alpha_straight);
+INSTANTIATE("reciprocal", stitchable, color_step, reciprocal_applied, metal_pixel_alpha_straight);
+INSTANTIATE("matte", stitchable, color_step, matte_applied, metal_pixel_alpha_straight);
+INSTANTIATE("world_position", stitchable, color_step, world_position_applied, metal_pixel_alpha_straight);
+INSTANTIATE("difference", stitchable, color_step, difference_applied, metal_pixel_alpha_premultiplied);
 
 [[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply(color); }
 
@@ -40,10 +46,22 @@ INSTANTIATE("halftone", stitchable, color_step, halftone_applied, metal_pixel_al
     output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
 }
 
-[[fragment]] auto color_program_fragment(
-    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant uint2& extent [[buffer(1)]]) -> float4 {
-    const uint2 position = uint2(at.xy);
-    return color_run(input.read(position), position, extent, steps);
+[[kernel]] void image_first_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
+    const uint2 position = grid_position();
+    output.write(float4(float3(input.read(position).r), 1.0F), position);
+}
+
+[[kernel]] void depth_meters(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant shading_camera_depth& coding [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    output.write(float4(float3(shading_camera_depth(coding)(depth.read(position).r)), 1.0F), position);
+}
+
+[[kernel]] void unit_normals(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sums [[texture(1)]]) {
+    const uint2 position = grid_position();
+    const float3 sum = sums.read(position).rgb;
+    const float3 magnitude = metal::abs(sum);
+    output.write(float4(safe_normalize(sum / metal::max3(magnitude.x, magnitude.y, magnitude.z)), 1.0F), position);
 }
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Signal_color& parameters [[buffer(0)]]) {

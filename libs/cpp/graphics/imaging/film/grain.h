@@ -34,14 +34,14 @@ struct Film_noise {
     float pitch;
     uint field;
 
-    [[gnu::always_inline]] auto operator()(const uint2 pixel) const -> float4 {
+    [[gnu::always_inline]] auto operator()(const float2 corner) const -> float4 {
         constexpr int widest = 7;
         constexpr uint most = 13U;
         constexpr uint corners = 4U;
         const int finest = int(metal::floor(metal::log2(pitch)));
         const uint halvings = metal::min(uint(metal::max(widest - finest, 0)), most - 1U);
         const float extent = metal::ldexp(pitch, -finest);
-        const float2 first = float2(pixel) * extent;
+        const float2 first = corner * extent;
 
         struct Drawn {
             float4 sum;
@@ -63,7 +63,7 @@ struct Film_noise {
                 const float4 weight = scale * (overlap - (halving < halvings ? 0.25F * whole : 0.0F)) / (extent * extent * scale * scale);
                 const uint level = uint(finest + int(halving)) * uint(film_layer_limit);
                 const float4 added =
-                    lanes_of<film_layer_limit, float>([&](const int layer) { return metal::dot(weight, normal_quantile(unit_draws(pcg(uint4(uint2(parent), field, level + uint(layer)))))); });
+                    lanes_of<film_layer_limit, float>([&](const int layer) { return metal::dot(weight, normal_quantile(unit_draws(pcg(uint4(uint2(int2(parent)), field, level + uint(layer)))))); });
                 return Drawn{held.sum + added, held.variance + metal::length_squared(weight)};
             };
             return whole > 0.0F ? observed() : held;
@@ -139,11 +139,12 @@ struct Crystal_lattice {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto sample_grain_density(const Film_crystals film, const float4 image, const uint2 position, const Film_grain grain) -> metal::float3x4 {
+[[gnu::always_inline]] static inline auto sample_grain_density(const Film_crystals film, const float4 image, const float2 corner, const Film_grain grain) -> metal::float3x4 {
     constexpr float least_population = 1.0F;
     constexpr float dense_population = 4.0F;
     const Film_frame frame = grain.frame;
-    const uint2 at = position + uint2(frame.origin.x, frame.origin.y);
+    const float2 at = corner + float2(float(frame.origin.x), float(frame.origin.y));
+    const uint2 cell = uint2(int2(metal::floor(at)));
     const uint field = branch(frame.draws(0U), uint(frame.index));
     const float pixel = frame.pixel;
     const float area = pixel * pixel;
@@ -160,11 +161,11 @@ struct Crystal_lattice {
         const Crystal_count_distribution drawn = counts(speed);
         const float4 mean = drawn.population * drawn.share;
         const float4 part = dense(speed);
-        const float4 counted = part * safe_div(joined[speed], whole) * (drawn(noise, pcg(uint4(at, field, uint(speed)))) - mean);
+        const float4 counted = part * safe_div(joined[speed], whole) * (drawn(noise, pcg(uint4(cell, field, uint(speed)))) - mean);
         const bool4 loose = drawn.population > 0.0F && part < 1.0F;
         const auto placed = [&](const int layer) {
             const uint stream = branch(field, uint(3 * layer + speed) + 1U);
-            const auto seen = [&] { return Crystal_lattice{metal::rsqrt(density(speed)[layer]), drawn.share[layer], film.size_spread}(float2(at) * pixel, float2(at + 1U) * pixel, stream); };
+            const auto seen = [&] { return Crystal_lattice{metal::rsqrt(density(speed)[layer]), drawn.share[layer], film.size_spread}(at * pixel, (at + 1.0F) * pixel, stream); };
             return loose[layer] ? metal::sqrt(1.0F - part[layer] * part[layer]) * (seen() - mean[layer]) : 0.0F;
         };
         const float4 change = metal::any(loose) ? counted + lanes_of<film_layer_limit, float>(placed) : counted;
@@ -174,17 +175,18 @@ struct Crystal_lattice {
     return {grain.amount[0] * (fluctuation(0) + veil), grain.amount[1] * fluctuation(1), grain.amount[2] * fluctuation(2)};
 }
 
-static inline auto apply_picture_grain(const float4 color, const uint2 at, const Picture_grain picture) -> float4 {
+static inline auto apply_picture_grain(const float4 color, const float2 corner, const Picture_grain picture) -> float4 {
     const Film_crystals film = Film_crystals::of({film_stock(picture.stock, nullptr), film_process_published});
-    const float pixel = picture.grain.frame.pixel;
-    const float3 density = metal::max(-metal::log10(metal::max(unpremultiply(color).rgb, FLT_MIN)), 0.0F);
-    const float4 image = metal::min(float4(density, 0.0F), film.ceiling);
+    const Film_frame frame = picture.grain.frame;
+    const float pixel = frame.pixel;
+    const float3 held = frame.density(unpremultiply(color).rgb);
+    const float4 image = metal::min(float4(held, 0.0F), film.ceiling);
     const auto optical_attenuation = [&](const int speed) {
         const float4 cloud = film.cloud(speed) / pixel;
         return metal::rsqrt(1.0F + 4.0F * M_PI_F * cloud * cloud);
     };
     const auto simulated_grain = [&] {
-        const metal::float3x4 grain = sample_grain_density(film, image, at, picture.grain);
+        const metal::float3x4 grain = sample_grain_density(film, image, corner, picture.grain);
         return (grain[0] * optical_attenuation(0) + grain[1] * optical_attenuation(1) + grain[2] * optical_attenuation(2)).xyz;
     };
     const auto scanned_grain = [&] {
@@ -194,12 +196,12 @@ static inline auto apply_picture_grain(const float4 color, const uint2 at, const
             return passed * passed * film.mass[speed] * film.share[speed] * film.ceiling * shares[speed] * (1.0F - shares[speed] + film.size_variance());
         };
         const float4 clear = picture.grain.amount[0] * optical_attenuation(0);
-        return metal::sqrt((variance(0) + variance(1) + variance(2) + clear * clear * film.clear(image)) / (pixel * pixel)).xyz * picture.scan.read(at).rgb;
+        return metal::sqrt((variance(0) + variance(1) + variance(2) + clear * clear * film.clear(image)) / (pixel * pixel)).xyz * picture.scan.read(uint2(metal::max(corner, 0.0F))).rgb;
     };
     const float3 change = metal::is_null_texture(picture.scan) ? simulated_grain() : scanned_grain();
     const bool3 used = film.ceiling.xyz > 0.0F;
     const float3 shared = metal::dot(change, float3(used)) * metal::rsqrt(metal::dot(float3(used), float3(1.0F)));
     const float3 own = metal::select(float3(change.x), change, used);
-    return float4(color.rgb * metal::exp10(-metal::mix(shared, own, picture.chroma)), color.a);
+    return frame.shown(color, held, held + metal::mix(shared, own, picture.chroma));
 }
 #endif

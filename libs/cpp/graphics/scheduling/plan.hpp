@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -15,10 +16,14 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
+#include "graphics/shading/fields/chain.h"
 #include "plan.h"
 
 #pragma clang assume_nonnull begin
@@ -79,6 +84,10 @@ struct Kept {
     Resource next;
 };
 
+inline constexpr auto spelled = [](const char* _Nullable text) static {
+    return data::outcomes::borrowed(text).transform([](const char& first) static { return std::string{&first}; }).value_or(std::string{});
+};
+
 template <typename Item>
 constexpr auto listed(const Item* _Nullable first, std::size_t count) -> std::span<const Item> {
 #pragma clang unsafe_buffer_usage begin
@@ -131,6 +140,14 @@ public:
         content.source = scheduling_source_caller;
         content.role = role;
         return placed(content).written;
+    }
+
+    auto delivered(std::uint32_t role, Resource made) -> Resource {
+        auto& content = resources_[std::to_underlying(made) - 1U];
+        const bool wanted = content.source == scheduling_source_scratch && !holds(role) && wants(role);
+        content.role = wanted ? role : content.role;
+        content.source = wanted ? scheduling_source_caller : content.source;
+        return made;
     }
 
     auto kept(std::uint32_t pair, const scheduling_resource& content) -> Kept { return kept(pair, content, content); }
@@ -239,7 +256,7 @@ private:
 
         explicit Drawn(const scheduling_draw& stated)
             : vertex{stated.vertex},
-              object{stated.object != nullptr ? stated.object : ""},
+              object{spelled(stated.object)},
               targets{std::from_range, listed(stated.targets, stated.target_count)},
               depth{std::from_range, listed(stated.depth, 1UZ)},
               primitive{stated.primitive},
@@ -253,7 +270,7 @@ private:
         std::uint32_t inputs;
 
         explicit Chained(const scheduling_chain& stated)
-            : name{stated.name}, steps{std::from_range, listed(stated.steps, stated.step_count)}, advance{stated.advance != nullptr ? stated.advance : ""}, inputs{stated.inputs} {}
+            : name{stated.name}, steps{std::from_range, listed(stated.steps, stated.step_count)}, advance{spelled(stated.advance)}, inputs{stated.inputs} {}
     };
 
     struct Stored {
@@ -293,7 +310,7 @@ private:
 
     class Arena {
     public:
-        Arena(std::span<std::byte> room, std::size_t used)
+        Arena(std::span<std::byte> room [[clang::lifetimebound]], std::size_t used)
             : room_{room}, used_{used} {}
 
         auto used() const -> std::size_t { return used_; }
@@ -417,7 +434,7 @@ private:
 
     static constexpr auto counted_from_one(std::uint16_t texels) -> std::uint16_t { return static_cast<std::uint16_t>(texels + 1U); }
 
-    static constexpr auto spacing(const scheduling_resource& resource) -> std::uint32_t { return std::max(resource.step, 1U); }
+    static constexpr auto spacing(const scheduling_resource& resource, std::uint32_t level = 1U) -> std::uint32_t { return std::max(resource.step, 1U) << (std::max(level, 1U) - 1U); }
 
     auto reads_picture(std::uint32_t made) const -> bool {
         const auto selection = selected();
@@ -443,17 +460,19 @@ private:
                     std::ranges::for_each(
                         step.arguments | std::views::filter([](const scheduling_argument& argument) static { return argument.resource != 0U && argument.access == scheduling_access_read; }),
                         [&](const scheduling_argument& argument) {
-                            const auto pixels = spacing(resources_[argument.resource - 1U]);
-                            const auto wanted = std::uint64_t{decided} + (std::uint64_t{argument.reach[axis]} - 1U) * pixels;
+                            const auto texels = std::span{argument.reach}[axis];
+                            const auto pixels = spacing(resources_[argument.resource - 1U], argument.level);
+                            const auto wanted = std::uint64_t{decided} + (std::uint64_t{texels} - 1U) * pixels;
                             const auto rounded = std::min((wanted + pixels - 1U) / pixels * pixels, std::uint64_t{whole});
-                            margins[argument.resource] = argument.reach[axis] == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
+                            margins[argument.resource] = texels == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
                         });
                 });
             const auto widest = std::ranges::max(margins);
             return widest == whole ? 0U : widest + 1U;
         };
-        const auto aligned = std::ranges::fold_left(
-            std::views::indices(resources_.size()) | std::views::filter(used), 1U, [&](std::uint32_t held, std::size_t index) { return std::lcm(held, spacing(resources_[index])); });
+        const auto aligned = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(used), 1U, [&](std::uint32_t held, std::size_t index) {
+            return std::lcm(held, spacing(resources_[index], resources_[index].levels));
+        });
         const auto blocked = std::ranges::fold_left(std::views::indices(steps_.size()), aligned, [&](std::uint32_t held, std::size_t index) {
             std::uint32_t texel{1U};
             touches(steps_[index], [&](std::uint32_t resource, scheduling_access access) { texel = access != scheduling_access_read && resource != 0U ? spacing(resources_[resource - 1U]) : texel; });
@@ -623,10 +642,43 @@ auto within(std::string_view control, auto value, auto least, auto most, std::ui
     return stated.value >= stated.least && stated.value <= stated.most ? std::expected<void, scheduling_refusal>{} : std::unexpected{stated};
 }
 
+template <std::ranges::input_range Rows, typename Check>
+auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusal> {
+    return data::outcomes::each(
+        std::views::zip(std::views::iota(1U), std::forward<Rows>(rows)), [&check](const auto& numbered) { return std::invoke(check, std::get<1>(numbered), std::get<0>(numbered)); });
+}
+
+template <typename Settings>
+auto planner_of(std::size_t (*plan)(const Settings*, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) -> scheduling_planner {
+    return std::bit_cast<scheduling_planner>(plan);
+}
+
 template <typename Result>
 concept Written_result = requires(const Result& made, std::span<std::byte> room) {
     { made->write(room) } -> std::same_as<std::size_t>;
     { made.error() } -> std::same_as<const scheduling_refusal&>;
+};
+
+struct Field_chain {
+    std::vector<std::byte> bytes;
+    std::uint32_t pictures;
+
+    static auto of(const void* _Nullable fields) -> Field_chain {
+        const auto stated = [fields](std::size_t length) { return listed(static_cast<const std::byte*>(fields), length); };
+        field_chain_header header{};
+        std::ranges::copy(stated(sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
+        std::vector<std::byte> bytes(std::from_range, stated(header.bytes));
+        bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
+        return {.bytes = std::move(bytes), .pictures = header.pictures};
+    }
+
+    auto handles(Plan& plan, std::uint32_t first_role, std::size_t record, std::size_t start = 0UZ) const -> std::vector<Handle> {
+        const auto table = start + bytes.size() - pictures * sizeof(std::uint64_t);
+        const auto bound = [&](std::uint32_t slot) {
+            return Handle{.record = record, .offset = table + slot * sizeof(std::uint64_t), .texture = plan.supplied(first_role + slot, plane(scheduling_format_any, 0U, 0U))};
+        };
+        return std::views::indices(pictures) | std::views::transform(bound) | std::ranges::to<std::vector>();
+    }
 };
 
 template <std::invocable Operation>

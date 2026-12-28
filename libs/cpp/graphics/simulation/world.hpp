@@ -22,9 +22,11 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
 #include "world.h"
@@ -92,6 +94,12 @@ public:
         return storing_.kept([&] { return pool_.get().room(std::saturating_mul(std::max(count, 1UZ), sizeof(Item)), options, lease_); });
     }
 
+    auto kept(const scheduling_resource& content, const scheduling::Shape& shape) -> std::expected<id<MTLResource>, scheduling::Failure> {
+        constexpr auto erased = [](id<MTLResource> made) static { return made; };
+        return content.kind == scheduling_resource_kind_buffer ? pool_.get().room(content.bytes, MTLResourceStorageModePrivate, lease_).transform(erased)
+                                                               : pool_.get().image(shape, lease_).transform(erased);
+    }
+
     auto lease() const -> std::expected<std::shared_ptr<const Lease>, scheduling::Failure> {
         return storing_.outcome.transform([&] -> std::shared_ptr<const Lease> { return lease_; });
     }
@@ -118,12 +126,36 @@ struct Moment {
 template <typename Solver>
 class Track;
 
+template <typename Record, auto Plan>
+struct Planner {
+    static auto answer(const void* record, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) -> std::size_t {
+        return Plan(static_cast<const Record*>(record), request, storage, size, refusal);
+    }
+
+    static auto accepted(const Record& record, const scheduling_request& request) -> std::expected<void, scheduling::Failure> {
+        scheduling_refusal refusal{};
+        return Plan(&record, &request, nullptr, 0U, &refusal) > 0U ? std::expected<void, scheduling::Failure>{} : scheduling::refused(refusal);
+    }
+
+    static auto operation(const Record& record, std::span<scheduling::Bound> resources, std::uint64_t wanted = 0U) -> scheduling::Operation {
+        const auto held = std::ranges::fold_left(std::views::enumerate(resources), std::uint64_t{}, [](std::uint64_t bits, const auto& row) static {
+            const auto& [role, bound] = row;
+            return bits | (bound.resource != nil ? std::uint64_t{1} << static_cast<unsigned>(role) : 0U);
+        });
+        return {.planner = answer, .record = &record, .request = {.held = held, .wanted = wanted}, .resources = resources};
+    }
+};
+
 struct Step {
+    const scheduling::Executor& executor;
     scheduling::Schedule& schedule;
     Pool& pool;
+    std::vector<std::shared_ptr<const void>>& retained;
     Moment moment;
     std::uint64_t order;
     bool begins;
+
+    auto run(scheduling::Operation operation, Fresh& fresh) -> std::expected<void, scheduling::Failure>;
 
     template <typename Solver>
     auto state(const Track<Solver>& followed [[clang::lifetimebound]]) const -> std::optional<const typename Solver::State&> {
@@ -140,6 +172,18 @@ struct Needs {
     std::optional<std::int64_t> memory{};
 };
 
+struct Present {
+    std::int64_t standing;
+    std::int64_t first;
+    std::int64_t last;
+
+    auto earliest() const -> std::int64_t { return std::min(standing, first); }
+
+    auto free(std::int64_t frame) const -> bool { return frame == standing || frame == first || frame == last; }
+
+    auto needs(std::int64_t frame) const -> bool { return frame == standing || (first <= frame && frame <= last); }
+};
+
 struct Start {
     std::int64_t frame;
     std::int64_t settled;
@@ -149,7 +193,7 @@ struct Start {
 
 class Member {
 public:
-    virtual ~Member() = default;
+    virtual ~Member();
 
     Member(Member&&) = delete;
 
@@ -176,8 +220,8 @@ public:
     auto cut(std::int64_t first) -> void;
     auto retire() -> void;
 
-    auto weight(std::span<const std::int64_t> present) const -> std::size_t;
-    auto thin(std::int64_t spacing, std::span<const std::int64_t> present) -> void;
+    auto weight(const Present& present) const -> std::size_t;
+    auto thin(std::int64_t spacing, const Present& present) -> void;
 
     auto named() const -> std::size_t { return brought_ - scenes_.rbegin()->second.bytes; }
 
@@ -307,7 +351,7 @@ struct Frame {
 class World {
 public:
     World(simulation_library library, simulation_clock clock)
-        : library_{std::move(library)}, clock_{std::make_shared<const simulation_clock>(clock)}, pool_{library_.device()} {}
+        : library_{std::move(library)}, clock_{std::make_shared<const simulation_clock>(clock)}, pool_{library_.queue().memory()} {}
 
     World(World&&) = delete;
 
@@ -321,7 +365,7 @@ public:
 
     template <Solves Solver>
     auto make(Solver solver, typename Solver::Scene scene) -> std::shared_ptr<Track<Solver>> {
-        const std::scoped_lock held{access_};
+        const std::unique_lock held{access_};
         auto track = std::make_shared<Track<Solver>>(orders_++, std::move(solver), std::move(scene));
         pending_.push_back([this, track](std::int64_t) {
             track->join(standing_);
@@ -332,7 +376,7 @@ public:
 
     template <Solves Solver>
     auto edit(const std::shared_ptr<Track<Solver>>& track, typename Solver::Scene scene) -> void {
-        const std::scoped_lock held{access_};
+        const std::unique_lock held{access_};
         pending_.push_back([this, track, next = Track<Solver>::stored(std::move(scene))](std::int64_t target) {
             const auto frame = track->opens(standing_, target);
             changed(track->order(), frame);
@@ -358,7 +402,7 @@ private:
     auto runs(std::int64_t target) const -> std::vector<Run>;
     auto horizon() const -> std::int64_t;
     auto solved(scheduling::Schedule& schedule, std::span<const Run> runs, std::int64_t target, double* _Nullable share) -> std::expected<void, scheduling::Failure>;
-    auto settle(std::array<std::int64_t, 2> present) -> void;
+    auto settle(const Present& present) -> void;
     auto publish() -> void;
 
     simulation_library library_;

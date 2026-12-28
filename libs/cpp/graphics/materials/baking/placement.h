@@ -2,11 +2,41 @@
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "region.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Raster_place {
+    float2 at;
+    metal::float2x2 steps = metal::float2x2(1.0F);
+
+    static auto of(const Surface_location within, const constant Material_region& region) -> Raster_place {
+        const float scale = safe_div(1.0F, region.texel);
+        const float2 repeats(extent_of(region) * uint2(region.continued.x, region.continued.y));
+        return {within.point.xy * scale - repeats, metal::float2x2(within.dx.xy * scale, within.dy.xy * scale)};
+    }
+
+    auto texel(const Relief_domain domain, const uint2 extent) const -> uint2 { return uint2(metal::max(texel_index(domain, int2(metal::floor(at)), extent), int2(0))); }
+
+    auto beside() const -> float2 { return metal::fract(at) - 0.5F; }
+
+    auto seen(const Dual<2> field) const -> Dual<2> { return field.pulled_back(steps); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto within(const Surface_location at, const constant Material_region& region) -> Surface_location {
+    const float4 back = float4(region.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F);
+    return {rotated(back, at.point - float3(region.origin)), rotated(back, at.dx), rotated(back, at.dy)};
+}
+
+static inline auto raster_place(const uint2 pixel, const Surface_location site, const constant Material_region& region) -> Raster_place {
+    return region.moved != 0U ? Raster_place::of(within(site, region), region) : Raster_place{shading::sample_position(pixel)};
+}
 
 static inline auto placed(const Surface_location at, const constant Material_region& region) -> Surface_location {
     return {rotated(region.turn, at.point) + float3(region.origin), rotated(region.turn, at.dx), rotated(region.turn, at.dy)};

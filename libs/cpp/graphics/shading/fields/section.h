@@ -23,27 +23,56 @@ static_assert(sizeof(field_section_corner) == 12U && alignof(field_section_corne
 #ifdef __METAL_VERSION__
 
 struct Crowned_shape {
-    float fullness MEANING("Power by which it falls from the middle at 0 to its feet at -1 and 1: 1 a ridge, 2 round, more flatter with steeper sides");
+    float fullness MEANING("Power by which it falls from its crown at 0 to its foot at 1: 1 a ridge, 2 round, more flatter with steeper sides");
+    bool level MEANING("It stays level before its crown, in place of falling to a second foot at -1");
+    float fillet MEANING("Share of the fall that curves back out at its foot");
+    float fall;
+    float flare;
 
-    auto feature() const -> float { return 1.0F / metal::max(fullness, 1.0F); }
+    explicit Crowned_shape(const float power, const bool plain = false, const float curved = 0.0F)
+        : fullness(power),
+          level(plain),
+          fillet(curved),
+          fall(2.0F * metal::powr(1.0F - curved, 1.0F - power) / (2.0F * (1.0F - curved) + power * curved)),
+          flare(safe_div(power, curved * (2.0F * (1.0F - curved) + power * curved))) {}
+
+    struct Part {
+        float body;
+        float left;
+        float fallen;
+        float side;
+        bool curving;
+    };
+
+    auto part(const float x) const -> Part {
+        const float whole = 1.0F - fillet;
+        const float away = level ? metal::saturate(x) : metal::min(metal::abs(x), 1.0F);
+        const float body = metal::min(away, whole);
+        return {body, metal::min(1.0F - away, fillet), fall * metal::powr(body, fullness), x < 0.0F ? -1.0F : 1.0F, away > whole};
+    }
+
+    auto feature() const -> float { return metal::min(fillet > 0.0F ? metal::min(fillet, 1.0F - fillet) : 1.0F, 1.0F / metal::max(fullness, 1.0F)); }
 
     auto integral(const float x) const -> float4 {
-        const float place = metal::clamp(x, -1.0F, 1.0F);
-        const float fallen = metal::powr(metal::abs(place), fullness);
-        const float area = place * (1.0F - fallen / (fullness + 1.0F));
-        const float energy = place * (1.0F - fallen * (2.0F / (fullness + 1.0F) - fallen / (2.0F * fullness + 1.0F)));
-        return float4(area, energy, 1.0F - fallen, metal::abs(x) < 1.0F ? -fullness * safe_div(fallen, place) : 0.0F);
+        const auto [body, left, fallen, side, curving] = part(x);
+        const float flared = flare * left;
+        const float area = body * (1.0F - fallen / (fullness + 1.0F)) + flare * (fillet * fillet * fillet - left * left * left) / 3.0F;
+        const float energy = body * (1.0F - fallen * (2.0F / (fullness + 1.0F) - fallen / (2.0F * fullness + 1.0F))) + 0.2F * flare * flare * (metal::powr(fillet, 5.0F) - metal::powr(left, 5.0F));
+        const float rate = curving ? -2.0F * flared : -fullness * safe_div(fallen, body);
+        return float4(level && x < 0.0F ? float2(x) : side * float2(area, energy), curving ? flared * left : 1.0F - fallen, metal::abs(x) < 1.0F ? side * rate : 0.0F);
     }
 
     auto steepness(const float x) const -> float {
-        const float place = metal::clamp(x, -1.0F, 1.0F);
-        const float fallen = metal::powr(metal::abs(place), fullness);
-        return fullness * fullness / (2.0F * fullness - 1.0F) * safe_div(fallen * fallen, place);
+        const auto [body, left, fallen, side, curving] = part(x);
+        const float foot = 4.0F / 3.0F * flare * flare * (fillet * fillet * fillet - left * left * left);
+        return side * (fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0x1p-4F) * safe_div(fallen * fallen, body) + foot);
     }
 
     auto bend(const float x) const -> float {
         constexpr float nearest = 0x1p-10F;
-        return metal::abs(x) < 1.0F ? fullness * (1.0F - fullness) * metal::powr(metal::max(metal::abs(x), nearest), fullness - 2.0F) : 0.0F;
+        const Part own = part(x);
+        const float body = fullness * (1.0F - fullness) * fall * metal::powr(metal::max(own.body, nearest), fullness - 2.0F);
+        return x > (level ? 0.0F : -1.0F) && x < 1.0F ? (own.curving ? 2.0F * flare : body) : 0.0F;
     }
 };
 
@@ -59,6 +88,8 @@ struct Drawn_section {
         float reach;
         float before;
         float after;
+
+        auto level() const -> float { return height + 0.25F * reach * (after - before); }
     };
 
     struct Piece {
@@ -111,7 +142,7 @@ struct Drawn_section {
         };
 
         const Bend seam = bend(0);
-        const float level = seam.height + 0.25F * seam.reach * (seam.after - seam.before);
+        const float level = seam.level();
         const auto rounded = [&](const Bend own) -> Piece {
             return {own.place - own.reach, 2.0F * own.reach, own.height - own.reach * own.before - level, own.before, safe_div(0.5F * (own.after - own.before), own.reach)};
         };
@@ -131,23 +162,43 @@ struct Drawn_section {
         return met.at(metal::clamp(x - met.start, 0.0F, met.length), lost);
     }
 
+    auto ending(const float x) const -> Section_moments {
+        const Piece met = walked(Piece{}, [&](const Piece held, const Piece next) { return next.start < x ? next : held; });
+        const Section_moments left = met.at(metal::clamp(x - met.start, 0.0F, met.length));
+        return corner(int(count) - 1).place < x ? with<&Section_moments::height, &Section_moments::square>(left, 0.0F, 0.0F) : left;
+    }
+
     auto over(const float x, const float from, const float to) const -> Section_moments {
         struct Crossed {
             Section_moments sum;
             Section_moments left;
+            float length = 0.0F;
         };
 
         return walked(Crossed{}, [&](const Crossed held, const Piece next) -> Crossed {
             const float ahead = next.start - x;
             const float near = metal::max(from, ahead);
             const float far = metal::min(to, ahead + next.length);
-            const Section_moments joined = ahead > from && ahead < to ? held.sum + held.left.stepped(next.at(0.0F)) : held.sum;
-            return {far > near ? joined + next.over(near - ahead, far - ahead) : joined, next.at(next.length)};
+            const Section_moments right = next.at(0.0F);
+            const bool upright = held.length + next.length <= 0.0F;
+            const Section_moments step = upright ? held.left.stepped(right) : Section_moments{.bend = right.slope - held.left.slope};
+            const Section_moments joined = ahead > from && ahead < to ? held.sum + step : held.sum;
+            return {far > near ? joined + next.over(near - ahead, far - ahead) : joined, next.at(next.length), next.length};
         }).sum;
+    }
+
+    auto levels() const -> float2 {
+        const float seam = bend(0).level();
+        return fold(Steps<field_rows_limit>(count), float2(0.0F), [&](const uint index, const float2 held) {
+            const float level = bend(int(index)).level() - seam;
+            return float2(metal::min(held.x, level), metal::max(held.y, level));
+        });
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto crowned(const float fullness, const bool level = false, const float fillet = 0.0F) -> Profile<Crowned_shape> { return {Crowned_shape(fullness, level, fillet)}; }
 
 template <typename Corners>
 static inline auto drawn_section(const Corners corners, const uint count, const float fillet = 0.0F) -> Drawn_section<Corners> {

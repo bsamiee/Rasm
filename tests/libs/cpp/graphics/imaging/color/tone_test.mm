@@ -32,7 +32,7 @@ constexpr Tone_curve_parameters paper{.peak = 1, .middle_gray = 0.18F};
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto segmented(const Tone_curve_parameters& display) -> Tone_curve_segmented_parameters {
-    return {.tone_curve = display, .toe = {.x = 0.25F, .y = 0.125F}, .shoulder = 0.75F, .end = 4, .top = 1.25F, .gamma = 1, .white = 3};
+    return {.tone_curve = display, .toe = {0.25F, 0.125F}, .shoulder = 0.75F, .end = 4, .top = 1.25F, .gamma = 1, .white = 3};
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

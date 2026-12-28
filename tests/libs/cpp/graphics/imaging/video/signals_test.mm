@@ -34,7 +34,7 @@ auto size_shown(const Video_path& path) -> Picture_size {
     const scheduling_request request{.held = 1ULL << video_role_picture};
     std::vector<std::max_align_t> storage((imaging_video_plan(&path, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t)) + 1U);
     REQUIRE(imaging_video_plan(&path, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count);
     const auto drawn = std::ranges::find_if(resources, [](const scheduling_resource& resource) static { return resource.source == scheduling_source_caller && resource.role == video_role_shown; });
     REQUIRE(drawn != resources.end());

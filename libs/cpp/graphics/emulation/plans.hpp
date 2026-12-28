@@ -7,6 +7,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "image.hpp"
+#include "raster.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -21,6 +22,8 @@ struct Supplied {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto shape_of(const scheduling_resource& resource) -> Raster_shape;
 
 auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::uint32_t workers = 0U) -> std::expected<void, std::string>;
 

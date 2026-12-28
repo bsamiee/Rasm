@@ -21,7 +21,7 @@ constinit const Kernel* registered = nullptr;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Item, typename Test>
-auto first_linked(const Item* item, Test test) -> const Item* {
+auto first_linked(const Item* item [[clang::lifetimebound]], Test test) -> const Item* {
     while (item != nullptr && !test(*item)) {
         item = item->next;
     }
@@ -65,7 +65,7 @@ struct Grouping {
     Bindings bindings;
     std::array<std::uint32_t, 3U> groups{};
 
-    Grouping(const Kernel& held, const Bindings& stated)
+    Grouping(const Kernel& held [[clang::lifetimebound]], const Bindings& stated)
         : kernel(held), bindings(stated) {
         bindings.group = kernel.group[0] != 0U ? kernel.group : stated.group;
         groups = along([&](std::size_t axis) { return (bindings.grid[axis] + bindings.group[axis] - 1U) / bindings.group[axis]; });

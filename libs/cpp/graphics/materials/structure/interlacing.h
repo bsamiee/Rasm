@@ -7,6 +7,8 @@
 #include "section.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -308,7 +310,7 @@ inline auto material_interlaced_way::course(const Dual<2> along, const float ahe
 
 inline auto material_interlaced_way::cut(const Dual<2> offset, const float repeat) const -> Section_sample {
     const bool drawn = section.corners.count > 0U;
-    const auto banded = [&] { return repeat > 0.0F ? periodic_coverage(offset, repeat, width) : band_coverage(offset, 0.5F * width); };
+    const auto banded = [&] { return repeat > 0.0F ? periodic_coverage(offset, repeat, width) : outline_coverage(offset, width); };
     const Section_sample bar = drawn ? section(offset, width, repeat) : Section_sample{.height = 0.5F * thickness};
     return with<&Section_sample::covered>(bar, drawn && section.closed != 0U ? bar.covered : banded());
 }

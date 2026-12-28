@@ -6,7 +6,7 @@
         "missing": "Paint has to run and tear along the wall: a stretch of the loss fronts along gravity (owner paint)",
         "formed": [
             { "stage": "material_plaster", "base": "sand_float" },
-            { "stage": "material_paint", "base": "peeling_plaster", "color": {} }
+            { "stage": "material_paint", "base": "peeling_plaster" }
         ]
     },
     {

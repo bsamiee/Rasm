@@ -15,8 +15,8 @@ typedef struct Region_rule {
     float step MEANING("Greatest difference between joined neighbors");
     uint32_t channel MEANING("Channel the rule reads");
     uint32_t diagonal MEANING("1 to join texels that touch at a corner");
-    uint32_t capacity MEANING("Entries of the piece and region buffers, of which the first stays unused. The count buffer holds a number for each row and one before them, the entries the "
-                              "picture needs with that first one. Regions past the capacity in reading order are left out. 0 lets a plan take one region for every 16 texels");
+    uint32_t capacity MEANING("Entries of the piece and region buffers, of which the first stays unused. A picture needs one more than the regions it holds. Regions past the capacity in reading "
+                              "order are left out. 0 lets a plan take one region for every 16 texels");
 } Region_rule;
 
 typedef struct Region_link {

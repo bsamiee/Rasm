@@ -15,6 +15,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -32,7 +33,8 @@
 
 typedef struct material_lathe_checks {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from one crack to the next across the grain, 0 for a sheet without") USUAL(0.0005F, 0.005F);
-    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the sheet they run through from the face that lay on the knife") USUAL(0.1F, 0.7F);
+    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of a thick sheet they run through from the face that lay on the knife") USUAL(0.3F, 0.9F);
+    float thinnest PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of a sheet that bends off the log without a crack, one little over it cracking less deep") USUAL(0.0005F, 0.001F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Width they open to at that face") USUAL(0.00002F, 0.0003F);
     float lean PARAMETER(parameter_unit_radian, -1.4F, 1.4F, "Angle they lean at from square to it") USUAL(0.2F, 0.9F);
     float run PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Length of one along the grain") USUAL(0.01F, 0.2F);
@@ -122,6 +124,7 @@ struct Sanded_face {
 
 inline auto material_lathe_checks::opened(const Surface_location sheet, const float thickness, const uint key) const -> Lumen_sample {
     constexpr float deepest = 8.0F;
+    const float usual = depth * (thickness - thinnest);
     const auto place = sheet.coordinates();
     const bool up = unit_draws(key, 7U).x < outward;
     const Dual<2> from = up ? -place[2] : place[2] + thickness;
@@ -130,30 +133,28 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const Dual<2> along = place[0] / run + unit_draws(int2(int(column), 0), key).x;
     const float row = metal::floor(along.value);
     const float4 draw = unit_draws(int2(int(column), 1 + int(row)), key);
-    const Dual<2> reach = (1.0F - squared(2.0F * (along - row) - 1.0F)) * (depth * thickness * (0.5F + draw.x));
+    const Dual<2> reach = (1.0F - squared(2.0F * (along - row) - 1.0F)) * (usual * (0.5F + draw.x));
     const auto parted = [&] {
         const Dual<2> gape = (1.0F - from / reach) * width;
-        return band_coverage(across - (column + 0.25F + 0.5F * draw.y) * spacing, 0.5F * gape);
+        return outline_coverage(across - (column + 0.25F + 0.5F * draw.y) * spacing, gape);
     };
     const Dual<2> near = reach.value > metal::max(from.value, 0.0F) ? parted() : Dual<2>();
-    const Dual<2> mean = max(1.0F - from / (depth * thickness), 0.0F) * (width / (3.0F * spacing));
+    const Dual<2> mean = max(1.0F - from / usual, 0.0F) * (width / (3.0F * spacing));
     const Dual<2> share = mix(mean, near, frequency_clamp(length(gradient(across.without_unresolved_variance())) / spacing));
     return {share, share * min(max(reach - from, 0.0F), deepest * width)};
 }
 
 [[gnu::always_inline]] inline auto material_panel_substance::sheeted(const Laid_ply ply, const Surface_state start) const -> Surface_state {
-    const Surface_state sheet = wood.grown(start, veneer.cut(start)).state;
+    const Wood_sample sheet = wood.grown(start, veneer.cut(start));
     const auto checked = [&] {
         const Lumen_sample crack = checks.opened(start.stock, ply.ply.thickness, start.element);
         const float mouth = lumen_mouth(1.0F - metal::abs(start.stock.normal().z), 1.0F);
+        const auto face = sheet.state.surface;
         const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
-            sheet.surface, float4(lumen_light(sheet.surface.base.rgb, mouth), sheet.surface.base.a), float4(sheet.surface.specular.rgb, sheet.surface.specular.a * mouth), 1.0F);
-        return sheet
-            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth>(
-                phase_mixed(sheet.surface, lumen, crack.share.value), mix(sheet.pores, Dual<2>(1.0F), crack.share), sheet.pore_depth * (1.0F - crack.share) + crack.depth)
-            .raised(-crack.depth);
+            face, float4(lumen_light(face.base.rgb, mouth), face.base.a), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
+        return Wood_sample::celled(sheet.state.with<&Surface_state::surface>(phase_mixed(face, lumen, crack.share.value)), sheet.solid, sheet.pore.crossed(crack)).raised(-crack.depth);
     };
-    return checks.spacing * checks.width * checks.depth * ply.ply.thickness > 0.0F ? checked() : sheet;
+    return checks.spacing * checks.width * checks.depth * (ply.ply.thickness - checks.thinnest) > 0.0F ? checked() : sheet.state;
 }
 
 // --- [MATS]
@@ -168,7 +169,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         const float scale = metal::exp2(mat.ply.coarsening);
         const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(
             flakes.chips, flakes.chips.length * scale, flakes.chips.width * scale, branch(flakes.chips.seed, mat.index));
-        const Strand_guide guide = straight_guide(at, 0.0F);
+        const Strand_guide guide = straight_guide(at, 0.0F).closing(start.period, rotation(mat.turn));
         const Strand_sample flake = strands.sampled<4U * material_strand_visits>(guide);
         const auto exposed = [&] {
             const float4 draw = unit_draws(flake.element, wood.seed);
@@ -205,9 +206,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const float3 toned = reflectance_scaled(float3(fibers.body.color), float3(metal::exp(fibers.contrast * matted.value) * safe_div(density.value, fibers.face_density, 1.0F)));
     const float3 sawn = toned * (1.0F - end_shade * random * (1.0F - upright) * (1.0F - solid.value));
     const auto surface = with<&metal_surface_properties::diffuse_roughness>(recolored(fibers.body.surface(), sawn), 1.0F);
-    return start
-        .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(
-            surface, uint(material_wood_grain), 1.0F - solid, (1.0F - solid) * fibers.bundle, wood_hardness.x + solid * wood_hardness.y)
+    return Wood_sample::celled(start.with<&Surface_state::surface, &Surface_state::constituent>(surface, uint(material_wood_grain)), solid, Lumen_sample{})
         .raised((1.0F - solid) * matted * fibers.fuzz);
 }
 
@@ -250,11 +249,15 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const float2 climb = metric_relief(at, inward).slope;
     const float3 across = safe_normalize(axes[0] * climb.x + axes[1] * climb.y);
     const bool edged = band.plies.count > 0U && metal::length_squared(across) > 0.0F;
-    const Dual<2> strip = edged ? coverage(inward - strips.depth) : Dual<2>();
+    const Dual<2> strip = edged ? shape_coverage(inward - strips.depth) : Dual<2>();
     const auto turned = [&] { return Surface_location::of({{{at.along(metal::cross(axes[2], across)), at.along(axes[2]), -inward}}}); };
 
     // --- [PLIES]
 
+    const auto bound = [](const material_constituent adhesive, const Surface_state beneath) __attribute__((always_inline)) {
+        return beneath.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::hardness>(
+            adhesive.surface(), uint(material_wood_joint), 0.0F, Dual<2>(), 0.0F, adhesive.resistance(beneath.hardness));
+    };
     const auto laid = [&](const uint step, const Surface_state body) __attribute__((always_inline)) -> Surface_state {
         const bool outer = step > 0U;
         const material_layup plies = outer ? band : layup;
@@ -264,8 +267,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
             const auto matted = [&]() __attribute__((always_inline)) {
                 const Laid_ply next = plies.laid(metal::min(ply.index + 1U, order.count - 1U), order);
                 const bool alike = next.ply.body == ply.ply.body && next.ply.substance == ply.ply.substance;
-                const Surface_state binder = start.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(
-                    plies.adhesive.surface(), uint(material_wood_joint), 0.0F, 0.0F, plies.adhesive.resistance(start.hardness));
+                const Surface_state binder = bound(plies.adhesive, start);
                 return substance.flaked(ply, alike ? next : ply, start, binder, wet);
             };
             switch (ply.ply.body) {
@@ -279,9 +281,8 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         };
         const Surface_state cut = plies.cut(outer ? held.with<&Surface_state::stock>(turned()) : held, uint(material_wood_joint), formed, outer ? inward : level, outer ? Dual<2>() : parting);
         const auto glued = [&] {
-            const Surface_state glue = held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::hardness>(
-                band.adhesive.surface(), uint(material_wood_joint), 0.0F, band.adhesive.resistance(held.hardness));
-            return covered(covered(body, cut, strip), glue, band_coverage(inward - strips.depth, 0.5F * band.bond));
+            const Surface_state glue = bound(band.adhesive, held);
+            return covered(covered(body, cut, strip), glue, outline_coverage(inward - strips.depth, band.bond));
         };
         return outer ? glued() : cut;
     };
@@ -292,7 +293,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const auto blistered = [&] {
         const float sheet = layup.laid(0U, stack).ply.thickness;
         const auto domed = with<&material_layup::dry>(layup, with<&material_patches::border>(layup.dry, 0.25F * layup.dry.size));
-        return domed.missed(at, held.element, 0U, parting) * coverage(level - sheet) * damp.blister;
+        return domed.missed(at, held.element, 0U, parting) * shape_coverage(level - sheet) * damp.blister;
     };
     const Dual<2> lifted = damp.blister > 0.0F && stack.count > 1U ? blistered() : Dual<2>();
     return whole.raised((swollen * (middle - level) + sanded.level + lifted) * (upright * (1.0F - strip)));

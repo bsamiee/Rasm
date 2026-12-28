@@ -29,7 +29,7 @@ typedef struct Relighting_lamp {
 } Relighting_lamp;
 
 typedef struct Relighting {
-    metal_depth_view view;
+    shading_camera_view view;
     packed_float3 level MEANING(
         "What a white matte surface turned to the full light shows in the scene as it was taken, a pi-th of the light that falls on it. Albedo is found by it where none is bound");
     float retained PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the old light that stays with its shadows. 1 adds the lamps to the scene, 0 evens the old light out first");
@@ -41,7 +41,7 @@ typedef struct Relighting {
 } Relighting;
 
 typedef struct Present_light {
-    metal_depth_coding depth;
+    shading_camera_depth depth;
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance between surfaces that hide one another");
     float reach PARAMETER(parameter_unit_short_side, 0.0F, 2.0F, "Distance over which places of one hue are compared. The brightest of them count as fully lit") USUAL(0.1F, 0.6F);
     float likeness PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Difference of hue and chroma over lightness at which two places stop counting as one substance") USUAL(0.03F, 0.12F);
@@ -50,7 +50,7 @@ typedef struct Present_light {
 } Present_light;
 
 static_assert(sizeof(Relighting_lamp) == 40U && alignof(Relighting_lamp) == 4U);
-static_assert(sizeof(Relighting) == 212U && alignof(Relighting) == 4U && __builtin_offsetof(Relighting, level) == 176U);
+static_assert(sizeof(Relighting) == 196U && alignof(Relighting) == 4U && __builtin_offsetof(Relighting, level) == 160U);
 static_assert(sizeof(Present_light) == 36U && alignof(Present_light) == 4U);
 
 #ifndef __METAL_VERSION__
@@ -67,7 +67,8 @@ typedef enum __attribute__((enum_extensibility(closed))) relighting_role : uint3
 
 typedef struct Relit_scene {
     Relighting relighting;
-    Present_light present MEANING("How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade");
+    Present_light present MEANING(
+        "How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade. The plan fills its depth, distance between surfaces and spacing");
     const Relighting_lamp* _Nullable lamps;
 } Relit_scene;
 
@@ -102,7 +103,7 @@ static inline auto same_substance(const float3 first, const float3 second, const
 // --- [SURFACES]
 
 template <typename Depth>
-[[gnu::always_inline]] static inline auto depth_normal(const Depth depth, const metal_depth_view view, const uint2 pixel, const uint2 extent, const float3 facing) -> float3 {
+[[gnu::always_inline]] static inline auto depth_normal(const Depth depth, const shading_camera_view view, const uint2 pixel, const uint2 extent, const float3 facing) -> float3 {
     const auto place = [&](const int2 at) {
         const float meters = metal::all(at >= 0 && at < int2(extent)) ? depth(uint2(at)) : INFINITY;
         return metal::isfinite(meters) ? float4(world_point(view, shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);

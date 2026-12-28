@@ -12,6 +12,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+constexpr metal::sampler level_clamp(metal::coord::normalized, metal::filter::linear, metal::mip_filter::nearest, metal::address::clamp_to_edge);
 constexpr constant float gray_card = 0.18F;
 constexpr constant float points_per_stop = 12.0F;
 
@@ -32,11 +33,6 @@ struct Film_light {
                : temperature < daylight ? metal_thermal_emitter{temperature, INFINITY, 0.0F}(at).x
                                         : metal_daylight{temperature, 1.0F}(at).x;
     }
-};
-
-struct Film_table_binding {
-    Film_tables settings;
-    Film_stock measured[2];
 };
 
 struct Film_metering {
@@ -87,14 +83,8 @@ struct Film_pipeline {
     const threadgroup Film_basis* basis;
 
     [[gnu::always_inline]] static auto of(constant Film_tables& settings, const threadgroup Film_basis* basis) -> Film_pipeline {
-        const constant auto& measured = reinterpret_cast<constant Film_table_binding&>(settings).measured;
-        const Film_curve published{film_stock(settings.print.stock, &measured[uint(settings.camera.stock == film_stock_code_measured)]), settings.print.process};
-        return {
-            &settings,
-            {film_stock(settings.camera.stock, &measured[0]), settings.camera.process},
-            {published.stock, published.process, settings.printing.grade, published.inverse(middle_image(published))},
-            basis
-        };
+        const Film_curve published{&settings.print.stock, settings.print.process};
+        return {&settings, {&settings.camera.stock, settings.camera.process}, {published.stock, published.process, settings.printing.grade, published.inverse(middle_image(published))}, basis};
     }
 
     // --- [SETTINGS]
@@ -109,7 +99,7 @@ struct Film_pipeline {
 
     static auto reciprocity(const Film_curve film, const float seconds) -> float4 { return metal::exp2(-film.term<&Film_layer::reciprocity>() * metal::log2(metal::max(seconds, 1.0F))); }
 
-    auto prints() const -> bool { return settings->print.stock != film_stock_code_none; }
+    auto prints() const -> bool { return settings->print.stock.layers[0].curve.contrast > 0.0F; }
 
     auto shown() const -> Film_curve { return prints() ? positive : negative; }
 
@@ -245,7 +235,7 @@ struct Film_pipeline {
         const metal::float2x3 bare = Film_quadrature::integrate(metal::float2x3(0.0F), [&](const uint sample) {
             const float at = Film_quadrature::wavelength(sample);
             const float3 light = Film_quadrature::observer(at) * given(at);
-            return metal::float2x3(light, light * film.passed(float4(spectral_value(film.stock->base, at))).x);
+            return metal::float2x3(light, light * film.passed(float4(spectral_value(film.stock->support.density, at))).x);
         });
         const metal::float3x3 entering = cones * transform(settings->working.to_xyz);
         const metal::float3x3 leaving = transform(settings->working.from_xyz) * returned;
@@ -276,10 +266,8 @@ struct Film_pipeline {
     // --- [TABLE]
 
     [[gnu::always_inline]] auto stage_entry(const Film_curve film, const constant Film_stage& stage, const float4 flash, const float unit, const uint at) const -> float4 {
-        const auto chosen = [&](const film_stock_code code) { return code == film_stock_code_none ? film.stock : film_stock(code, film.stock); };
-        const Film_curve backed{chosen(stage.halation), film.process};
-        const Film_crystals crystals = Film_crystals::of({chosen(stage.crystals), with<&Film_process::image>(film.process, film.image())});
-        const Film_support support = backed.stock->support;
+        const Film_crystals crystals = Film_crystals::of(film);
+        const constant Film_halation& halation = film.stock->halation;
         const float area = stage.crystal_size * stage.crystal_size;
         const float4 ceiling = film.ceiling();
         const metal::float4x4 lost = film.released();
@@ -301,9 +289,9 @@ struct Film_pipeline {
             film.term<&Film_layer::scatter>(),
             float4(film.inhibitor_reach()),
             float4(settings->projection.lens),
-            backed.term<&Film_layer::halation>() * metal::exp10(-2.0F * stage.backing * support.antihalation),
+            float4(halation.shares) * metal::exp10(-2.0F * stage.backing * halation.antihalation),
             float4(film.depths(), 0.0F),
-            float4(stage.halation_size * support.thickness, support.index, float(film.unexposed()), 0.0F),
+            float4(stage.halation_size * halation.thickness, halation.index, float(film.unexposed()), 0.0F),
             float4(formed[0], 0.0F),
             float4(formed[1], 0.0F),
             float4(formed[2], 0.0F),
@@ -424,10 +412,6 @@ template <uint Count, typename Value, typename Make>
     output.write(chain(at), at);
 }
 
-[[stitchable]] auto film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(Film_table{parameters_of<Film_parameters>(step).table}(color.rgb), color.a);
-}
-
 // --- [EXPOSURE]
 
 [[kernel]] void imaging_film_exposure(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -493,20 +477,21 @@ template <uint Count, typename Value, typename Make>
     constant Film_frame& frame [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
-    constexpr uint rays = 128U;
     const uint2 at = grid_position();
     const float2 support = Film_table{table}.support(frame.stage);
-    threadgroup packed_float3 paths[rays];
+    threadgroup packed_float3 paths[film_halation_rays];
     fill_threadgroup_table(paths, {lane, lanes.x * lanes.y}, [&](const uint ray) {
-        const Sample_point point = fibonacci_point(ray, rays);
+        const Sample_point point = fibonacci_point(ray, uint(film_halation_rays));
         const float squared = point.scalar();
-        const float radius = 2.0F * support.x * metal::sqrt(squared / (1.0F - squared)) / frame.pixel;
+        const float radius = film_halation_radius(support.x, squared) / frame.pixel;
         return packed_float3(float3(point.around(radius), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, support.y)));
     });
+    const uint coarsest = light.get_num_mip_levels() - 1U;
+    const float2 extent = float2(texture_extent(light, coarsest));
     const float2 place = shading::sample_position(at);
-    const metal::float2x4 sum = fold(Steps<rays>(), metal::float2x4(0.0F), [&](const uint ray, const metal::float2x4 held) {
+    const metal::float2x4 sum = fold(Steps<film_halation_rays>(), metal::float2x4(0.0F), [&](const uint ray, const metal::float2x4 held) {
         const float3 path = paths[ray];
-        return held + metal::float2x4(path.z * light.sample(linear_clamp, place + path.xy), float4(path.z));
+        return held + metal::float2x4(path.z * light.sample(level_clamp, (place + path.xy) / extent, metal::level(float(coarsest))), float4(path.z));
     });
     output.write(sum[0] / sum[1], at);
 }

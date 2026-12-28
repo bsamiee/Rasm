@@ -2,11 +2,11 @@
 
 #include "graphics/materials/aggregates/fibers.h"
 #include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
-#include "marks.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
@@ -22,7 +22,9 @@ typedef struct ROLE(substance, 1.0F) material_acoustic_tile {
     material_embedded_fibers wool MEANING("Strands of wood wool bound with cement or magnesite");
     material_spots fissures MEANING("Long pits torn into the wet face");
     material_spots pinholes MEANING("Holes needled into it to let sound in");
-    material_board_marks perforation MEANING("Holes punched in rows, a plain border left around them");
+    material_fixings perforation MEANING("Where holes are punched, a plain border left around them");
+    float radius PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Half the width of a punched hole, 0 for none") USUAL(0.001F, 0.006F);
+    float corner PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that half its corners are rounded by, 1 for a round hole and 0 for a square one");
     float bore PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Depth of a punched hole down to the fleece behind it") USUAL(0.001F, 0.015F);
     material_constituent fleece MEANING("Fleece or void behind the holes, the shadow of an open one where none is stated");
     material_constituent rail MEANING("Enamel on the frame, the backing showing where no rail is stated");
@@ -53,9 +55,9 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
     };
     const auto punched = [&](const Surface_state face) {
         constexpr float3 shadow(0.02F);
-        const Dual<2> hole = perforation.nearest(tile).cover;
+        const Dual<2> hole = perforation.nearest(tile).covered(radius, corner);
         const auto behind = fleece.stated() ? fleece.surface() : dielectric_surface(shadow, 1.0F);
-        return hole.value > 0.0F ? face.replaced(behind, hole, 3U).raised(-hole * bore) : face;
+        return hole.value > 0.0F ? face.replaced(behind, hole, 3U, 1.0F).with<&Surface_state::pore_depth>(face.pore_depth + (bore - face.pore_depth) * hole).raised(-hole * bore) : face;
     };
     const Dual<2> open = unit_coverage(-tile.edge);
     const auto framed = [&] { return tile.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::constituent>(frame(), held.site, 1U).raised(rail_rise); };

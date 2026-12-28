@@ -1,12 +1,12 @@
 #pragma once
 
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -114,8 +114,8 @@ struct Reduction {
 
     auto decoded(const float4 stored) const -> Weighed {
         const auto bright = [&] {
-            const float2 known = stored.xy * rec709_luminance.rb;
-            const float green = ((1.0F + stored.w) / settings.restraint - known.x - known.y) / rec709_luminance.g;
+            const float2 known = stored.xy * luminance_weights().rb;
+            const float green = ((1.0F + stored.w) / settings.restraint - known.x - known.y) / luminance_weights().g;
             return Weighed{float4(stored.x, green, stored.y, stored.z), -stored.w};
         };
         return restrained() && stored.w < 0.0F ? bright() : Weighed{stored, restrained() ? 1.0F - shade(stored.rgb) : 1.0F};
@@ -137,7 +137,7 @@ struct Reduction {
 
     auto read(const float4 texel) const -> Weighed {
         const auto counted = [&] {
-            const float4 bounded = metal::select(texel, metal::copysign(float4(HALF_MAX), texel), metal::isinf(texel));
+            const float4 bounded = metal::select(texel, metal::copysign(float4(float(HALF_MAX)), texel), metal::isinf(texel));
             return metal::select(bounded, float4(0.0F), metal::isnan(texel));
         };
         const auto averaged = [&] {
@@ -298,7 +298,7 @@ static inline auto pyramid(const Tile tile, const Row source, const uint2 base, 
         const auto row = [&](const uint2 at, const uint width, const auto) { return tile.reduction.row(at, width, cell); };
         each(Steps<upper_side * upper_side>(upper.x * upper.y), [&](const uint index) {
             tile(extent, uint2(index % upper.x, index / upper.x), first, metal::min(deepest - first, tile_levels), row);
-            leads&& round + 1U < rounds ? kept(next + index) : void();
+            (leads && round + 1U < rounds) ? kept(next + index) : void();
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_device);
         return next;

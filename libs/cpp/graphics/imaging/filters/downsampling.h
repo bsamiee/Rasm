@@ -22,11 +22,17 @@ typedef struct Imaging_downsample {
         1.0F,
         "Share of its own light by which a read of four texels weighs less, 0 for the plain mean, which keeps the sum of the light, 1 to weigh light L by 1 / (1 + L), so a single hot texel does not "
         "flicker");
+    uint32_t repeats PARAMETER(parameter_unit_one, 0, 1, "1 for a tile, which goes on from its far side past its border. 0 for a picture, which turns back there");
 } Imaging_downsample;
 
-static_assert(sizeof(Imaging_downsample) == 4U && alignof(Imaging_downsample) == 4U);
+static_assert(sizeof(Imaging_downsample) == 8U && alignof(Imaging_downsample) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline float imaging_downsample_level(const float deviation) {
+    const float widened = deviation * deviation / (imaging_downsample_variance / 3.0F + 1.0F / 6.0F);
+    return widened > 1.0F ? 0.5F * __builtin_log2f(widened) : 0.0F;
+}
 
 #ifdef __METAL_VERSION__
 template <typename Tap, typename Weight>
@@ -68,13 +74,15 @@ template <typename Map = Sample_identity>
 [[gnu::always_inline]] static inline auto downsampled(
     const metal::texture2d<float, metal::access::sample> finer, const uint2 position, const uint2 extent, const Imaging_downsample settings, const Map map = {}) -> float4 {
     constexpr metal::sampler mirrored(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
+    constexpr metal::sampler repeated(metal::coord::normalized, metal::filter::linear, metal::address::repeat);
     const uint2 size = texture_extent(finer);
     const float2 texel = 1.0F / float2(size);
     const Halving_axis across = halving_axis(position.x, size.x, extent.x);
     const Halving_axis down = halving_axis(position.y, size.y, extent.y);
     const metal::float2x4 sum = fold(Steps<4U>(down.taps), metal::float2x4(0.0F), [&](const uint row, const metal::float2x4 above) {
         return fold(Steps<4U>(across.taps), above, [&](const uint column, const metal::float2x4 held) {
-            const float4 light = map(finer.sample(mirrored, texel * float2(across.places[column], down.places[row])));
+            const float2 place = texel * float2(across.places[column], down.places[row]);
+            const float4 light = map(settings.repeats != 0U ? finer.sample(repeated, place) : finer.sample(mirrored, place));
             const float weight = across.shares[column] * down.shares[row] / metal::fma(settings.restraint, metal::max(luminance(light.rgb), 0.0F), 1.0F);
             return held + weight * metal::float2x4(light, float4(1.0F));
         });

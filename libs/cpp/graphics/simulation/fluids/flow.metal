@@ -2,10 +2,15 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
 #include "matter.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float balance_steps = 0x1p20F;
 
 namespace {
 
@@ -59,15 +64,7 @@ template <typename Read>
 [[kernel]] void simulation_vorticity(Grid_output vorticity [[texture(0)]], const Grid_field velocity [[texture(1)]], constant simulation_fluid_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Flow flow = Moment::of(step, velocity, velocity, Grid_field()).flow;
-    const float3 place = float3(index) + 0.5F;
-    const auto change = [&](const uint axis) {
-        const float3 along = float3(axis_unit(axis));
-        return (flow(place + along) - flow(place - along)) / (2.0F * flow.grid.spacing[axis]);
-    };
-    const float3 x = change(0U);
-    const float3 y = change(1U);
-    const float3 z = change(2U);
-    const float3 spin(y.z - z.y, z.x - x.z, x.y - y.x);
+    const float3 spin = flow.spin(float3(index) + 0.5F);
     vorticity.write(float4(spin, metal::length(spin)), index);
 }
 
@@ -76,8 +73,10 @@ template <typename Read>
     const Grid_field vorticity [[texture(2)]],
     const Grid_cells loads [[texture(3)]],
     const Grid_field force [[texture(4)]],
+    const Grid_cells faces [[texture(5)]],
     constant simulation_fluid_step& step [[buffer(0)]],
-    const device simulation_fluid_source* sources [[buffer(1)]]) {
+    const device simulation_fluid_source* sources [[buffer(1)]],
+    device simulation_balance& balance [[buffer(2)]]) {
     const uint3 index = grid_index();
     const Moment moment = Moment::of(step, velocity, velocity, Grid_field());
     const Grid grid = moment.flow.grid;
@@ -92,16 +91,26 @@ template <typename Read>
     const float3 slowed = fluid.viscosity > 0.0F ? smoothed() : float3(0.0F);
     const float3 pushed = metal::is_null_texture(force) ? float3(0.0F) : moved * force.sample(grid_linear, grid.coordinate(place)).xyz;
     const float4 own(pushed + slowed + confined(moment, vorticity, place) + toward(fluid.drag, float3(fluid.wind)) + stirred(moment, point), load.y / step.interval);
-    acceleration.write(fold(Steps<simulation_most_sources>(step.sources),
-                           own,
-                           [&](const uint at, const float4 summed) {
-                               const simulation_fluid_source source = sources[at];
-                               const float active = active_time(source, step.time, step.interval);
-                               const float share = supplied(source, point, grid.narrowest(), step.time, active) / step.interval;
-                               const float3 driven = -expm1(-source.push * active) * (float3(source.velocity) - current) + active * moved * float3(source.force);
-                               return summed + share * float4(driven, active * source.expansion);
-                           }),
-        index);
+    const float4 driven = fold(Steps<simulation_most_sources>(step.sources), own, [&](const uint at, const float4 summed) {
+        const simulation_fluid_source source = sources[at];
+        const float active = active_time(source, step.time, step.interval);
+        const float share = supplied(source, grid, point, step.time, active) / step.interval;
+        const float3 pushing = -expm1(-source.push * active) * (float3(source.velocity) - current) + active * moved * float3(source.force);
+        return summed + share * float4(pushing, active * source.expansion);
+    });
+    const auto counted = [&] {
+        constexpr float most = 8.0F;
+        const bool open = metal::is_null_texture(faces) || faces.read(index).w > 0.0F;
+        const int swelled = metal::simd_sum(open ? int(metal::rint(metal::clamp(driven.w * step.interval, -most, most) * balance_steps)) : 0);
+        const uint cells = metal::simd_sum(uint(open));
+        const auto added = [&] {
+            add_wide(balance.swelled, long(swelled));
+            metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&balance.cells), cells, metal::memory_order_relaxed);
+        };
+        metal::simd_is_first() ? added() : void();
+    };
+    acceleration.write(driven, index);
+    step.sealed != 0U ? counted() : void();
 }
 
 // --- [VELOCITY]
@@ -150,7 +159,7 @@ template <typename Read>
         };
         return resistance > 0.0F ? screened() : driven;
     };
-    output.write(dithered(float4(along_axes(advanced), 0.0F), uint4(index, as_type<uint>(step.time))), index);
+    output.write(dithered(float4(along_axes(advanced), 0.0F), uint4(index, 0U), step.turn), index);
 }
 
 // --- [PROJECTION]
@@ -160,7 +169,8 @@ template <typename Read>
     const Grid_cells faces [[texture(2)]],
     const Grid_cells walls [[texture(3)]],
     const Grid_cells acceleration [[texture(4)]],
-    constant simulation_fluid_step& step [[buffer(0)]]) {
+    constant simulation_fluid_step& step [[buffer(0)]],
+    const device simulation_balance& balance [[buffer(1)]]) {
     const uint3 index = grid_index();
     const Grid grid = Grid::of(step.domain, velocity);
     const int3 cell = int3(index);
@@ -169,13 +179,15 @@ template <typename Read>
         const float flow = velocity.read(at)[axis];
         return free ? flow : metal::mix(walls.read(at)[axis], flow, faces.read(at)[axis]);
     };
-    const auto balance = [&](const uint axis) {
+    const auto leaving = [&](const uint axis) {
         const int3 next = grid.around(cell + axis_unit(axis));
         const float below = cell[axis] > 0 || grid.joined[axis] || grid.open_below[axis] ? passing(index, axis) : 0.0F;
         const float above = grid.holds(next) ? passing(uint3(next), axis) : grid.open_above[axis] ? velocity.read(index)[axis] : 0.0F;
         return (above - below) / grid.spacing[axis];
     };
-    source.write(float4(metal::dot(along_axes(balance), 1.0F) - acceleration.read(index).w), index);
+    const auto pressed = [&] { return float(wide_sum(balance.swelled)) / (balance_steps * float(metal::max(balance.cells, 1U)) * step.interval); };
+    const float swelling = acceleration.read(index).w - (step.sealed != 0U ? pressed() : 0.0F);
+    source.write(float4(metal::dot(along_axes(leaving), 1.0F) - swelling), index);
 }
 
 [[kernel]] void simulation_weights(
@@ -209,7 +221,7 @@ template <typename Read>
         const auto pushed = [&] { return velocity.read(index)[axis] - heaviness.yielding(heaviness.surplus(cell, axis)) * slope; };
         return open ? pushed() : inside ? walls.read(index)[axis] : 0.0F;
     };
-    output.write(dithered(float4(along_axes(released), 0.0F), uint4(index, ~as_type<uint>(step.time))), index);
+    output.write(dithered(float4(along_axes(released), 0.0F), uint4(index, 1U), step.turn), index);
 }
 
 // --- [MEASURES]

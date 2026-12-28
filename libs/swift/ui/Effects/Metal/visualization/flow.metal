@@ -23,16 +23,12 @@ struct Flow_emitter {
             const metal_scatter_parameters scatter = placement.elements;
             const float short_side = metal::min(spray.extent.x, spray.extent.y);
             const float2 point = (random.xy - 0.5F) * spray.extent / short_side;
-            const float draw = unit_draws(key, seeded(scatter.seed)).w;
-            const int level = metal::min(int(-0.5F * metal::fast::log2(1.0F - draw)), int(scatter.levels) - 1);
-            const Scatter_lattice lattice = scatter_lattice(scatter, level);
-            const int2 cell = int2(metal::floor((point - lattice.origin) / lattice.cell));
             const auto color = [&](const float2 position) {
                 constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
                 return picture.sample(linear, position / spray.extent);
             };
             const auto read = scatter_reader(placement, Site{float4(0.0F, 0.0F, spray.extent), float2(0.0F), 1.0F, spray.encoding, picture}, color);
-            const Scattered element = scatter_element(scatter, lattice, cell, 0.5F / short_side, read);
+            const Scattered element = scatter_element(scatter, point, unit_draws(key, seeded(scatter.seed)).w, 0.5F / short_side, read);
             const float2 site = 0.5F + element.site * short_side / spray.extent;
             const float gain = metal::all(site >= 0.0F) && metal::all(site <= 1.0F) ? element.gain * element.share : 0.0F;
             return shader_flow_particle{site, age, life, element.size * short_side, gain, generation, 0U};

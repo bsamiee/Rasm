@@ -10,7 +10,9 @@ namespace {
 
 static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
 
-static inline auto driven_at(const Grid_cells forcing, const uint3 cell) -> float { return metal::is_null_texture(forcing) ? 0.0F : forcing.read(cell).r; }
+static inline auto pictured(const Grid_field picture, const Grid grid, const int3 cell, const float otherwise) -> float {
+    return metal::is_null_texture(picture) ? otherwise : picture.sample(grid_linear, grid.coordinate(float3(cell) + 0.5F)).r;
+}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,15 +20,14 @@ struct Wave_field {
     Grid grid;
     Grid_cells state;
     Grid_cells openness;
-    Grid_cells shares;
-    bool of_speed;
+    Grid_field shares;
     int3 cell;
 
     auto beside(const int3 step) const -> float2 {
         const int3 at = grid.around(cell + step);
         const auto stiffness = [&] {
-            const float share = metal::is_null_texture(shares) ? 1.0F : metal::saturate(shares.read(uint3(at)).r);
-            return of_speed ? share * share : share;
+            const float share = metal::saturate(pictured(shares, grid, at, 1.0F));
+            return share * share;
         };
         return grid.holds(at) && is_open(openness, uint3(at)) ? float2(state.read(uint3(at)).x, stiffness()) : float2(0.0F);
     }
@@ -107,45 +108,30 @@ struct Wave_field {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void simulation_wave_raise(Grid_output output [[texture(0)]], const Grid_cells raised [[texture(1)]], const Grid_cells openness [[texture(2)]]) {
+[[kernel]] void simulation_wave_raise(
+    Grid_output output [[texture(0)]], const Grid_field raised [[texture(1)]], const Grid_cells openness [[texture(2)]], constant simulation_wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const bool lifted = !metal::is_null_texture(raised) && is_open(openness, index);
-    output.write(float4(lifted ? raised.read(index).r : 0.0F, 0.0F, 0.0F, 0.0F), index);
+    const float height = is_open(openness, index) ? pictured(raised, Grid::of(step.domain, output), int3(index), 0.0F) : 0.0F;
+    output.write(float4(height, 0.0F, 0.0F, 0.0F), index);
 }
 
 [[kernel]] void simulation_wave_advance(Grid_output output [[texture(0)]],
     const Grid_cells state [[texture(1)]],
     const Grid_cells openness [[texture(2)]],
-    const Grid_cells speeds [[texture(3)]],
-    const Grid_cells forcing [[texture(4)]],
+    const Grid_field speeds [[texture(3)]],
+    const Grid_field forcing [[texture(4)]],
     constant simulation_wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const Wave_field field{Grid::of(step.domain, state), state, openness, speeds, true, int3(index)};
-    output.write(float4(field.advanced(step.speed, step.damping, step.absorption, driven_at(forcing, index), step.interval), 0.0F, 0.0F), index);
+    const Wave_field field{Grid::of(step.domain, state), state, openness, speeds, int3(index)};
+    const float driven = pictured(forcing, field.grid, field.cell, 0.0F);
+    output.write(float4(field.advanced(step.speed, step.damping, step.absorption, driven, step.interval), 0.0F, 0.0F), index);
 }
 
 [[kernel]] void simulation_wave_slopes(Grid_output output [[texture(0)]],
     const Grid_cells state [[texture(1)]],
     const Grid_cells openness [[texture(2)]],
-    const Grid_cells speeds [[texture(3)]],
+    const Grid_field speeds [[texture(3)]],
     constant simulation_wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    output.write(Wave_field{Grid::of(step.domain, state), state, openness, speeds, true, int3(index)}.surface(), index);
-}
-
-[[kernel]] void wave_equation(Grid_output output [[texture(0)]],
-    const Grid_cells state [[texture(1)]],
-    const Grid_cells faces [[texture(2)]],
-    const Grid_cells forcing [[texture(3)]],
-    const Grid_cells depth [[texture(4)]],
-    constant wave_step& step [[buffer(0)]]) {
-    const uint3 index = grid_index();
-    const Wave_field field{Grid::of(step.domain, state), state, faces, depth, false, int3(index)};
-    output.write(float4(field.advanced(step.speed, step.damping, step.shore, driven_at(forcing, index), step.interval), 0.0F, 0.0F), index);
-}
-
-[[kernel]] void wave_slopes(
-    Grid_output output [[texture(0)]], const Grid_cells state [[texture(1)]], const Grid_cells faces [[texture(2)]], const Grid_cells depth [[texture(3)]], constant wave_step& step [[buffer(0)]]) {
-    const uint3 index = grid_index();
-    output.write(Wave_field{Grid::of(step.domain, state), state, faces, depth, false, int3(index)}.surface(), index);
+    output.write(Wave_field{Grid::of(step.domain, state), state, openness, speeds, int3(index)}.surface(), index);
 }

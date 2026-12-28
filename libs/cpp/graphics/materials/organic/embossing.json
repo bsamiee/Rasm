@@ -1,9 +1,0 @@
-{
-    "material_embossing": {
-        "haircell": { "grain": "haircell", "flattening": 0.6, "seed": 1 },
-        "crushed": { "creases": "crushed", "flattening": 0.7 },
-        "saffiano": { "anatomy": { "heading": 0.7854 }, "scales": { "rows": { "pitch": [0.0011, 0.0011], "irregularity": 0.05, "squareness": 0.8 }, "valley": 0.00022, "depth": 8e-5, "fullness": 1.4, "tilt": 0.02 }, "flattening": 0.9, "seed": 2 },
-        "crocodile": { "anatomy": "crocodile_belly", "scales": "crocodile_belly", "flattening": 0.8, "seed": 3 },
-        "blind_tooled": { "impression": 0.0006, "bite": 0.0002, "flattening": 0.9, "darkening": 0.7, "glazing": 0.4, "seed": 4 }
-    }
-}

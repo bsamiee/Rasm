@@ -8,7 +8,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum VectorSegment: Equatable, Sendable {
+public enum VectorSegment: Hashable, Sendable {
     case line(SIMD2<Float>, SIMD2<Float>)
     case quadratic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
     case cubic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
@@ -21,21 +21,23 @@ extension VectorSegment {
         }
     }
 
-    var controls: [SIMD2<Float>] {
-        let curve: vector_curve =
-            switch self {
-            case .line(let start, let end): .init(from: start, to: end)
-            case .quadratic(let start, let control, let end): .init(from: start, control: control, to: end)
-            case .cubic(let start, let first, let second, let end): .init(from: start, startControl: first, endControl: second, to: end)
-            }
-        return [curve.start, curve.start_control, curve.end_control, curve.end]
+    package var curve: vector_curve {
+        switch self {
+        case .line(let start, let end): .init(from: start, to: end)
+        case .quadratic(let start, let control, let end): .init(from: start, control: control, to: end)
+        case .cubic(let start, let first, let second, let end): .init(from: start, startControl: first, endControl: second, to: end)
+        }
     }
+
+    package var isFinite: Bool { controls.allSatisfy { point in point.x.isFinite && point.y.isFinite } }
+
+    var controls: [SIMD2<Float>] { [curve.start, curve.start_control, curve.end_control, curve.end] }
 
     // --- [CURVES]
 
     package func quadratics(within tolerance: Float, depth: Int = 12) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         switch self {
-        case _ where !controls.allSatisfy(\.isFinite): []
+        case _ where !isFinite: []
         case .line(let start, let end): [(start, 0.5 * start + 0.5 * end, end)]
         case .quadratic(let start, let control, let end): [(start, control, end)]
         case .cubic(let start, let first, let second, let end): Self.quadratics(start, first, second, end, within: tolerance, depth: depth)

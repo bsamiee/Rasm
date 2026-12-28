@@ -5,15 +5,18 @@
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "shrinkage.h"
 #include "treads.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "roughness.h"
 
@@ -88,7 +91,7 @@ typedef struct material_bearing {
     float heave PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pressed volume that rises beside a mark, the rest packing under it") USUAL(0.0F, 0.6F);
     float crumb PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Size of the crumbs an edge breaks into") USUAL(0.0F, 0.01F);
 #ifdef __METAL_VERSION__
-    static auto met(const Dual<2>& hardness, const Dual<2>& moisture) -> struct material_bearing;
+    static auto met(const Dual<2>& hardness, const Dual<2>& moisture, const Dual<2>& wetness) -> struct material_bearing;
 
     auto under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> struct Impression_section;
 
@@ -101,6 +104,25 @@ typedef struct material_bearing {
     auto settled(const Surface_state held, const struct Impression& left) const -> Surface_state;
 #endif
 } material_bearing;
+
+typedef struct material_imprint {
+    material_indenter indenter;
+    packed_float2 place PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where its middle came down, to the right and down");
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction its front points in, or a wheel or a roller runs in");
+    float load PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Pressure over the usual one of what presses") USUAL(0.5F, 3.0F);
+    uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 for its mirror image, as a left hand of a right one");
+} material_imprint;
+
+ROWS(material_imprint);
+
+typedef struct ROLE(finish, 0.4F) material_imprints {
+    material_imprint_rows marks MEANING("What was pressed in, in the order it was done, each meeting the ground as the ones before it left it");
+    material_bearing strength MEANING("Strength of what they press into, taken from its hardness and its water where no pressure is stated");
+    material_shrinkage breaking MEANING("How plates that had dried, or a crust of the depth stated, break under them");
+    float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water filled as they pressed, where the ground was wetter then than now");
+    uint32_t seed SEED("Draw of the crumbs");
+    STAGE
+} material_imprints;
 
 #ifdef __METAL_VERSION__
 
@@ -167,19 +189,19 @@ struct Impression_section {
     auto reach() const -> float { return safe_div(-metal::log(unseen_energy) * rim.value, spill); }
 
     auto over(const Impression& before, const Dual<2>& edge, const Dual<2>& kept, const float rest) const -> Impression {
-        const Dual<2> inside = coverage(edge);
+        const Dual<2> inside = shape_coverage(edge);
         const Dual<2> level = rest - depth;
-        const Dual<2> reached = coverage(level - before.rise);
+        const Dual<2> reached = shape_coverage(level - before.rise);
         const Dual<2> heaved = rim * reached;
         const auto sunk = [&] {
             const Dual<2> floor = level + kept;
             const Dual<2> brink = before.rise + heaved;
             const Dual<2> bank = brink + edge * wall;
-            return min(mix(floor, bank, coverage(floor - bank)), brink);
+            return min(mix(floor, bank, shape_coverage(floor - bank)), brink);
         };
         const auto pushed = [&] { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * heaved; };
         const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
-        const Dual<2> met = kept.value < depth.value ? inside * reached * coverage(kept - depth) : Dual<2>();
+        const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
         return with<&Impression::rise, &Impression::pressed>(before, inside.value > 0.0F ? mix(beside, sunk(), inside) : beside, before.pressed + met * (1.0F - before.pressed));
     }
 
@@ -242,7 +264,7 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
         return fold(Steps<side * side>(), Outline_measure{.reach = 0.5F * metal::length(page)}, [&](const uint index, const Outline_measure held) {
             const float2 middle = (float2(index % side, index / side) + 0.5F) * cell - 0.5F * page;
             const Dual_vector<2, 2> place{{{Dual<2>(middle.x, float2(cell.x, 0.0F)), Dual<2>(middle.y, float2(0.0F, cell.y))}}};
-            const Dual<2> covered = coverage((*this)(place, size).edge);
+            const Dual<2> covered = shape_coverage((*this)(place, size).edge);
             const float area = cell.x * cell.y;
             return with<&Outline_measure::area, &Outline_measure::girth>(held, held.area + covered.value * area, held.girth + metal::length(covered.slope / cell) * area);
         });
@@ -282,17 +304,20 @@ inline auto material_indenter::pressed(const Impression& before, const Dual_vect
 
 // --- [BEARING]
 
-inline auto material_bearing::met(const Dual<2>& hardness, const Dual<2>& moisture) -> material_bearing {
+inline auto material_bearing::met(const Dual<2>& hardness, const Dual<2>& moisture, const Dual<2>& wetness) -> material_bearing {
     constexpr float firm_earth = 0.15F;
-    const float bound = metal::saturate(hardness.value / firm_earth + moisture.value);
+    const float cohesion = hardness.value / firm_earth;
+    const float bound = metal::saturate(cohesion + wetness.value);
+    const float softened = 3.0F * metal::saturate(cohesion) * (1.0F - metal::smoothstep(0.2F, 0.3F, hardness.value));
     return {
-        .pressure = softest_ground * metal::exp(hardness_growth * hardness.value),
+        .pressure = softest_ground * metal::exp(hardness_growth * hardness.value + softened * moisture.value),
         .stiffening = metal::mix(1.1F, 0.5F, bound),
+        .softening = softened,
         .repose = 0.6F,
         .standing = 0.5F * bound,
         .binding = bound,
-        .heave = 0.35F * moisture.value,
-        .crumb = 0.004F * bound * (1.0F - moisture.value)
+        .heave = 0.35F * wetness.value,
+        .crumb = 0.004F * bound * (1.0F - wetness.value)
     };
 }
 
@@ -333,6 +358,40 @@ inline auto material_bearing::settled(const Surface_state held, const Impression
         .with<&Surface_state::hardness, &Surface_state::pores, &Surface_state::wear>(
             saturate(held.hardness + left.pressed * (packing / hardness_growth)), held.pores * closed(left.pressed), metal::max(held.wear, left.pressed.value))
         .raised(left.rise);
+}
+
+// --- [IMPRINTS]
+
+inline auto material_imprints::operator()(const Surface_state held) const -> Surface_state {
+    const Dual<2> damp = max(held.moisture.field(), wetness);
+    const material_bearing ground = strength.pressure > 0.0F ? strength : material_bearing::met(held.hardness, held.moisture.field(), damp);
+    const float2 period = held.period.length;
+
+    const auto pressed = [&](const uint index, const Impression& before, const Surface_location at, const auto resting) {
+        const material_imprint mark = marks.first[index];
+        const float2 ahead = bearing(mark.direction);
+        const float2 aside = at.point.xy - float2(mark.place);
+        const Surface_location own = with<&Surface_location::point>(at, float3(aside - period * metal::rint(safe_div(aside, period)), 0.0F));
+        const Dual_vector<2, 2> place{{{plane_axis(own, float2(-ahead.y, ahead.x)) * (mark.mirrored != 0U ? -1.0F : 1.0F), plane_axis(own, ahead)}}};
+        const Outline_measure print = mark.indenter.measured();
+        const Impression_section section = ground.under(mark.indenter.pressure * mark.load, print.breadth, damp, before.pressed);
+        const float reach = print.reach + section.reach() + ground.crumb + at.footprint();
+        const bool rolling = mark.indenter.rolling();
+        const auto landed = [&] {
+            const float rest = rolling ? 0.0F : resting(index, float3(float2(mark.place), at.point.z));
+            return mark.indenter.pressed(before, place, section, ground.crumbled(at, print.breadth, branch(seed, index)), branch(seed, index), rest);
+        };
+        return (rolling ? metal::abs(place[0].value) : metal::length(place.value())) < reach ? landed() : before;
+    };
+    const auto level = [](const uint, const float3) { return 0.0F; };
+    const auto resting = [&](const uint index, const float3 middle) {
+        const Surface_location under{middle, float3(0.0F), float3(0.0F)};
+        return fold(Steps<field_rows_limit>(index), Impression{}, [&](const uint earlier, const Impression& before) { return pressed(earlier, before, under, level); }).rise.value;
+    };
+
+    const Impression left = fold(Steps<field_rows_limit>(marks.count), Impression{}, [&](const uint index, const Impression& before) { return pressed(index, before, held.site, resting); });
+    const Surface_state crushed = breaking.broken(held, left.pressed, [](const Surface_state plate, const Fractured&) { return plate; });
+    return left.rise.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value) ? ground.settled(crushed, left) : held;
 }
 
 #endif

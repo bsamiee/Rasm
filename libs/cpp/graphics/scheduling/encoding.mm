@@ -56,14 +56,14 @@ auto Workloads::append(const Workloads& added) -> void {
     predicted += added.predicted;
 }
 
-auto Workloads::learn(double elapsed) const -> void {
+auto Workloads::learn(double elapsed, bool trial) const -> void {
     const auto whole = std::ranges::fold_left(entries | std::views::values | std::views::transform(&Workload::work), 0.0, std::plus{});
     std::ranges::for_each(entries, [&](const auto& entry) {
         const auto& [timing, workload] = entry;
         const auto count = static_cast<double>(workload.dispatches);
         const bool alone = entries.size() == 1U && workload.dispatches == 1U;
         const auto taken = elapsed * workload.work / whole / count;
-        timing->update([&](const Cost& prior) {
+        timing->update(trial, [&](const Cost& prior) {
             const auto adjusted = [&] { return prior.scaled(std::pow(elapsed / predicted, workload.predicted / predicted), workload.largest); };
             return alone || !prior.known() ? prior.observed(workload.work / count, taken) : std::isfinite(predicted) ? adjusted() : prior;
         });
@@ -181,9 +181,7 @@ auto strided(const Pass& pass) -> bool {
 }
 
 auto group_memory(const Pass& pass) -> std::vector<Group_memory> {
-    auto wanted = pass.memory;
-    wanted.insert(wanted.end(), pass.scratch > 0U ? 1U : 0U, Group_memory{.slot = 0U, .bytes = pass.scratch});
-    return wanted
+    return pass.memory
            | std::views::transform([](const Group_memory& memory) static { return Group_memory{.slot = memory.slot, .bytes = aligned(memory.bytes, constant_alignment)}; })
            | std::ranges::to<std::vector>();
 }
@@ -212,9 +210,8 @@ auto dispatch_work(id<MTLComputePipelineState> state, simd_ulong3 group, simd_ul
 }
 
 auto divisible_axes(const Pass& pass, const Pipeline& pipeline) -> unsigned {
-    const auto stated = pass.partition.visit<unsigned>(data::outcomes::Overloaded{[](Axes tiles) static { return unsigned{std::to_underlying(tiles)}; }, [](Collective) static { return 0U; }});
-    const auto reachable = strided(pass) ? unsigned{std::to_underlying(Axes::x)} : pipeline.uses_buffer(grid_origin_slot) ? unsigned{std::to_underlying(Axes::xyz)} : 0U;
-    return pass.counted ? 0U : stated & reachable;
+    const auto reachable = strided(pass) ? scheduling_axis_flags_x : pipeline.uses_buffer(grid_origin_slot) ? scheduling_axis_flags_all : scheduling_axis_flags_none;
+    return pass.counted ? 0U : unsigned{pass.cut} & unsigned{reachable};
 }
 
 auto threadgroup_size(const Pass& pass, const Pipeline& pipeline) -> std::expected<simd_ulong3, Failure> {
@@ -236,8 +233,6 @@ auto threadgroup_size(const Pass& pass, const Pipeline& pipeline) -> std::expect
     const auto biggest = std::numeric_limits<std::uint32_t>::max();
     const bool fits = simd_all(extent <= biggest) && simd_all(origin <= biggest) && simd_all(extent - 1U <= biggest - origin);
     const bool slots = pass.textures.size() <= texture_slots && std::ranges::all_of(pass.arguments, [](const Argument& argument) static { return argument.slot < grid_origin_slot; });
-    const bool complete =
-        pass.partition.visit<bool>(data::outcomes::Overloaded{[](Axes) static { return true; }, [&](Collective) { return pass.counted || (allowed && simd_all(extent % wanted == 0U)); }});
     const auto memory = state.device.maxThreadgroupMemoryLength;
     const auto statically_used = state.staticThreadgroupMemoryLength;
     const auto lengths = group_memory(pass);
@@ -246,7 +241,6 @@ auto threadgroup_size(const Pass& pass, const Pipeline& pipeline) -> std::expect
     const bool scratch = (!pipeline.needs_scratch() || needed > 0U) && needed <= memory - std::min(memory, statically_used);
     return valid({{.holds = fits, .reason = "exceeds the kernel's coordinate range"},
                      {.holds = slots, .reason = "exceeds the argument slots available to the kernel"},
-                     {.holds = complete, .reason = "requires complete groups"},
                      {.holds = strided(pass) || pipeline.uses_buffer(grid_origin_slot) || simd_all(origin == 0U), .reason = "has no grid origin binding"},
                      {.holds = scratch, .reason = "requires threadgroup memory within what the device offers"},
                      {.holds = allowed, .reason = "requests a group outside the pipeline's dimensions"},
@@ -273,10 +267,6 @@ auto divisible(id<MTLTexture> from, id<MTLTexture> into) -> bool {
 
 auto unit_count(std::size_t length) -> std::size_t { return length / transfer_unit + (length % transfer_unit == 0U ? 0U : 1U); }
 
-}
-
-auto kernels_of(std::span<const std::reference_wrapper<const Pass>> passes) -> std::vector<Kernel> {
-    return passes | std::views::transform([](const Pass& pass) static { return pass.kernel; }) | std::ranges::to<std::vector>();
 }
 
 auto transfer_of(const Fill& fill) -> std::expected<Transfer, Failure> {
@@ -320,14 +310,24 @@ struct Need {
     bool unmeasured{};
 };
 
-auto need_of(Pipelines& pipelines, const Pass& pass) -> std::expected<Need, Failure> {
-    const auto& pipeline = *pipelines.known(pass.kernel);
-    return threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) {
-        const auto cost = pipeline.timing(pass.workload)->read();
-        const auto extent = extent_of(pass);
-        const auto least = divisible_axes(pass, pipeline) == 0U ? extent : simd_min(extent, group);
-        const auto estimate = [&](simd_ulong3 part) { return cost.known() ? cost.estimate(dispatch_work(pipeline.state(), group, part, pass.weight)) : 0.0; };
-        return Need{.accesses = storages(accesses_of(pass, pipeline)), .seconds = estimate(extent), .indivisible = estimate(least), .unmeasured = !cost.known()};
+auto need_of(const Pipelines& pipelines, const Pass& pass) -> std::expected<Need, Failure> {
+    const auto compiled = [&](const Pipeline& pipeline) {
+        return threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) {
+            const auto cost = pipeline.cost(pass.workload);
+            const auto extent = extent_of(pass);
+            const auto least = divisible_axes(pass, pipeline) == 0U ? extent : simd_min(extent, group);
+            const auto estimate = [&](simd_ulong3 part) { return cost.known() ? cost.estimate(dispatch_work(pipeline.state(), group, part, pass.weight)) : 0.0; };
+            return Need{.accesses = storages(accesses_of(pass, pipeline)), .seconds = estimate(extent), .indivisible = estimate(least), .unmeasured = !cost.known()};
+        });
+    };
+    return pipelines.known(pass.kernel).transform(compiled).value_or(std::expected<Need, Failure>{Need{.unmeasured = true}});
+}
+
+auto need_of(const Pipelines& pipelines, const Drawing& drawing) -> std::expected<Need, Failure> {
+    return valid_drawing(drawing).transform([&] {
+        const auto cost = cost_of(pipelines, drawing);
+        const auto seconds = cost.known() ? cost.estimate(work_of(drawing, extent_of(drawing))) : 0.0;
+        return Need{.accesses = storages(accesses_of(drawing)), .seconds = seconds, .indivisible = seconds, .unmeasured = !cost.known()};
     });
 }
 
@@ -337,8 +337,8 @@ auto need_of(const Transfer& transfer, const Cost& cost) -> Need {
     return {.accesses = storages(transfer.touched), .seconds = cost.known() ? cost.estimate(work) : 0.0, .indivisible = cost.known() ? cost.estimate(work / parts) : 0.0};
 }
 
-auto need_of(Pipelines& pipelines, const Cost& transfers, const Step& step) -> std::expected<Need, Failure> {
-    const auto lent = [](std::span<const Access> touched) static { return Need{.accesses = storages(touched), .unmeasured = true}; };
+auto need_of(const Pipelines& pipelines, const Cost& transfers, const Step& step) -> std::expected<Need, Failure> {
+    const auto lent = [](std::span<const Access> touched) static { return Need{.accesses = storages(touched)}; };
     const auto moved = [&](const Transfer& transfer) { return need_of(transfer, transfers); };
     return step.visit<std::expected<Need, Failure>>(data::outcomes::Overloaded{
         [&](const Pass& pass) { return nonempty(pass) ? need_of(pipelines, pass) : std::expected<Need, Failure>{}; },
@@ -349,7 +349,8 @@ auto need_of(Pipelines& pipelines, const Cost& transfers, const Step& step) -> s
             return command.bytes > 0U ? timed : lent(command.touched);
         },
         [&](const Framework& framework) { return lent(framework.touched); },
-        [](const Mapping&) static { return Need{}; }
+        [](const Mapping&) static { return Need{}; },
+        [&](const Drawing& drawing) { return need_of(pipelines, drawing); }
     });
 }
 
@@ -389,7 +390,7 @@ auto priced(const Cost& cost, double work) -> double { return cost.known() ? cos
 auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const Pass& pass) -> double {
     const auto dispatched = [&](const Pipeline& pipeline) {
         const auto work = threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) { return dispatch_work(pipeline.state(), group, extent_of(pass), pass.weight); });
-        return priced(pipeline.timing(pass.workload)->read(), work.value_or(0.0));
+        return priced(pipeline.cost(pass.workload), work.value_or(0.0));
     };
     return nonempty(pass) ? pipelines.known(pass.kernel).transform(dispatched).value_or(0.0) : 0.0;
 }
@@ -402,27 +403,15 @@ auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&
         [&](const Copy& copy) { return transfer_of(copy).transform(moved).value_or(0.0); },
         [&](const Command& command) { return priced(transfers->read(), static_cast<double>(command.bytes)); },
         [](const Framework&) static { return unmeasured_seconds; },
-        [](const Mapping&) static { return unmeasured_seconds; }
+        [](const Mapping&) static { return unmeasured_seconds; },
+        [&](const Drawing& drawing) { return valid_drawing(drawing).transform([&] { return priced(cost_of(pipelines, drawing), work_of(drawing, extent_of(drawing))); }).value_or(0.0); }
     });
 }
 
-auto Demand::fits(scheduling_pace pace) const -> bool { return seconds <= std::fmax(static_cast<double>(normalized_pace(pace).command), indivisible); }
+auto Demand::fits(scheduling_pace pace) const -> bool { return unmeasured == 0U && seconds <= std::fmax(static_cast<double>(normalized_pace(pace).command), indivisible); }
 
-auto demand(Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, std::span<const Step> steps) -> std::expected<Demand, Failure> {
-    return pipelines.prepare(kernels_of(passes_of(steps))).and_then([&] { return summed(steps, [&](const Step& step) { return need_of(pipelines, transfers->read(), step); }); });
-}
-
-auto demand(Pipelines& pipelines, std::span<const Pass> passes) -> std::expected<Demand, Failure> {
-    const auto wanted = passes_of(passes);
-    return pipelines.prepare(kernels_of(wanted)).and_then([&] { return summed(wanted, [&](const Pass& pass) { return need_of(pipelines, pass); }); });
-}
-
-auto load(Pipelines& pipelines, std::span<const Pass> passes, scheduling_pace pace) -> double {
-    const auto share = [&](const Demand& needed) {
-        const auto budget = std::fmax(static_cast<double>(normalized_pace(pace).command), needed.indivisible);
-        return needed.unmeasured > 0U ? std::numeric_limits<double>::infinity() : needed.seconds / budget;
-    };
-    return demand(pipelines, passes).transform(share).value_or(std::numeric_limits<double>::infinity());
+auto demand(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, std::span<const Step> steps) -> std::expected<Demand, Failure> {
+    return summed(steps, [&, cost = transfers->read()](const Step& step) { return need_of(pipelines, cost, step); });
 }
 
 // --- [ARGUMENT_BINDINGS]
@@ -453,7 +442,7 @@ auto bind_arguments(const Pass& pass, const Pipeline& pipeline, simd_ulong3 orig
 
 }
 
-auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const Pass>> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained)
+auto record(const Pipelines& pipelines, std::span<const std::reference_wrapper<const Pass>> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained)
     -> std::expected<Workloads, Failure> {
     Workloads workloads{};
     History history{};
@@ -505,7 +494,6 @@ auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const P
     };
     const auto countable = [](const Pass& pass) static { return !pass.counted || pass.counted->groups; };
     return valid({{.holds = std::ranges::all_of(passes, countable), .reason = "a Metal 3 encoder reads a count of groups from a buffer, never one of threads"}})
-        .and_then([&] { return pipelines.prepare(kernels_of(passes)); })
         .and_then([&] {
             return data::outcomes::each(std::views::enumerate(passes), [&](const auto& entry) {
                 const auto& [step, held] = entry;
@@ -517,10 +505,6 @@ auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const P
         .transform([&] { return std::move(workloads); });
 }
 
-auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained) -> std::expected<void, Failure> {
-    return record(pipelines, passes_of(passes), encoder, retained).transform([](const Workloads&) static {});
-}
-
 // --- [COMMAND_SLOTS]
 
 auto Command_slot::open(id<MTLDevice> device) -> std::expected<std::unique_ptr<Command_slot>, Failure> {
@@ -530,11 +514,13 @@ auto Command_slot::open(id<MTLDevice> device) -> std::expected<std::unique_ptr<C
     slots.initializeBindings = YES;
     NSError* error = nil;
     const id<MTLResidencySet> resident = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
-    const id<MTL4ArgumentTable> table = [device newArgumentTableWithDescriptor:slots error:&error];
     const id<MTLBuffer> constants = [device newBufferWithLength:constant_bytes options:MTLResourceStorageModeShared];
-    const bool whole = resident != nil && table != nil && constants != nil;
-    return whole ? std::expected<std::unique_ptr<Command_slot>, Failure>{std::make_unique<Command_slot>(Command_slot{.resident = resident, .table = table, .constants = constants})}
-                 : failure(error, "command memory ran out", Cause::out_of_memory);
+    const auto opened = [&](std::size_t) { return required<id<MTL4ArgumentTable>>([device newArgumentTableWithDescriptor:slots error:&error], error, "command memory ran out", Cause::out_of_memory); };
+    return (resident != nil && constants != nil ? std::expected<void, Failure>{} : failure(error, "command memory ran out", Cause::out_of_memory))
+        .and_then([&] { return data::outcomes::traverse(std::views::indices(std::tuple_size_v<decltype(stages)> + 1U), opened); })
+        .transform([&](const std::vector<id<MTL4ArgumentTable>>& tables) {
+            return std::make_unique<Command_slot>(Command_slot{.resident = resident, .table = tables.back(), .stages = {tables[0], tables[1], tables[2]}, .constants = constants});
+        });
 }
 
 auto Command_slot::retain(id<MTLAllocation> allocation) -> void {
@@ -555,6 +541,7 @@ auto Command_slot::retire() -> void {
     [resident commit];
     [resources removeAllObjects];
     encodings.clear();
+    drawn.clear();
     history = {};
     backing = nil;
     queue = nil;
@@ -573,6 +560,7 @@ auto Command_slot::clear() -> void {
     clock.reset();
     commit_result = {};
     timed_out = false;
+    trial = false;
 }
 
 auto Command_slot::store(std::span<const std::byte> bytes) -> std::expected<MTLGPUAddress, Failure> {
@@ -619,14 +607,14 @@ auto Command_slot::dispatch(const Pass& pass, const Pipeline& pipeline, std::spa
         extent,
         [&](std::size_t slot, id<MTLTexture> _Nullable texture) { [table setTexture:(texture != nil ? texture.gpuResourceID : MTLResourceID{}) atIndex:slot]; },
         [&](std::size_t slot, id<MTLBuffer> _Nullable resource, std::size_t offset) { [table setAddress:resource.gpuAddress + offset atIndex:slot]; },
-        [&](std::size_t slot, std::span<const std::byte> inlined) { return store(inlined).transform([&](MTLGPUAddress place) { [table setAddress:place atIndex:slot]; }); },
+        [&](std::size_t slot, std::span<const std::byte> inlined) { return store(inlined).transform([&](MTLGPUAddress stored) { [table setAddress:stored atIndex:slot]; }); },
         [&](std::size_t slot, id<MTLAccelerationStructure> structure) -> std::expected<void, Failure> {
             [table setResource:structure.gpuResourceID atBufferIndex:slot];
             return {};
         })
         .and_then([&] { return store(bytes(simd_uint(origin))); })
-        .transform([&](MTLGPUAddress place) {
-            [table setAddress:place atIndex:grid_origin_slot];
+        .transform([&](MTLGPUAddress stored) {
+            [table setAddress:stored atIndex:grid_origin_slot];
             order(accesses);
             retain(pipeline.state());
             [encoder setArgumentTable:table];
@@ -636,17 +624,8 @@ auto Command_slot::dispatch(const Pass& pass, const Pipeline& pipeline, std::spa
         });
 }
 
-auto Command_slot::leave(const Framework& framework, std::span<const Storage> accesses) -> std::expected<void, Failure> {
-    const auto fence = filled(framework.fence);
-    order(accesses);
-    [encoder barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:every_write];
-    std::ranges::for_each(fence, [&](id<MTLFence> held) { [encoder updateFence:held afterEncoderStages:MTLStageAll]; });
-    [std::exchange(encoder, nil) endEncoding];
-    encodings.emplace_back(std::bind_front(framework.encode, commands))();
-    encoder = [commands computeCommandEncoder];
-    std::ranges::for_each(fence, [&](id<MTLFence> held) { [encoder waitForFence:held beforeEncoderStages:MTLStageAll]; });
-    [encoder barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageAll visibilityOptions:every_write];
-    return encoder != nil ? std::expected<void, Failure>{} : failure(Cause::out_of_memory, "command memory ran out");
+auto Command_slot::lend(const Framework& framework, std::span<const Storage> accesses) -> std::expected<void, Failure> {
+    return leave(accesses, framework.fence, [&] { encodings.emplace_back(std::bind_front(framework.encode, commands))(); });
 }
 
 }

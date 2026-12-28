@@ -4,7 +4,6 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
@@ -56,7 +55,6 @@ using shading::wavelength_lanes;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint shaded_rows = __builtin_offsetof(material_texel, pores) / sizeof(float4);
-constexpr constant uint glint_row = material_property_glint_density / 4U;
 constexpr constant uint covariance_row = material_property_slope_covariance / 4U;
 constexpr constant uint opacity_row = material_property_geometry_opacity / 4U;
 constexpr constant uint opacity_lane = material_property_geometry_opacity % 4U;
@@ -153,10 +151,9 @@ auto pane_tint(const thread Lit_surface& at, const float3 direction, const float
     return glass.wall(-metal::dot(direction, at.frame[2])).transmitted;
 }
 
-auto flashing(const device material_part& part, const metal_camera_parameters camera, const float2 pixel, const thread Shading_point& met) -> Shading_point {
-    const float4 facets = row_at(part, met.patch.place, glint_row);
+auto flashing(const device material_part& part, const shading_camera_pose camera, const float2 pixel, const thread Shading_point& met) -> Shading_point {
     const float area = metal::length(metal::cross(met.patch.plane.across, met.patch.plane.down));
-    const Glints glints{met.patch.place, pixel_footprint(camera, pixel, met.patch), facets.x * area, facets.y};
+    const Glints glints{met.patch.place, pixel_footprint(camera, pixel, met.patch), flakes_at(part, met.patch.place, area)};
     return with<&Shading_point::texel>(met, with<&Lit_surface::glints>(met.texel, glints));
 }
 
@@ -204,7 +201,7 @@ auto draws(constant material_path_view& view, const uint2 pixel) {
 
 auto camera_ray(constant material_path_view& view, const uint2 pixel) -> Ray {
     const float2 spread = view.centered != 0U ? float2(0.0F) : draws(view, pixel)(0U).xy - 0.5F;
-    return world_ray(view.view.camera, sample_position(pixel) + spread - float2(view.view.jitter));
+    return world_ray(view.view, sample_position(pixel) + spread);
 }
 
 struct Scene {
@@ -508,10 +505,10 @@ struct Guides {
         const thread Shading_point& at = shown.at;
         const Hit hit = shown.hit;
         const device material_shape_instance& shape = tables.instances[hit.instance];
-        const metal_camera_parameters camera = view.view.camera;
+        const shading_camera_pose camera = view.view.camera;
         const bool found = !hit.missed();
         const auto put = [&](const auto plane, const auto value) { metal::is_null_texture(plane) ? void() : plane.write(value(), target); };
-        const auto seen = [&](const metal_camera_parameters from, const float3 point) { return found ? camera_pixel(from, float4(point, 1.0F)) : distant(from, toward); };
+        const auto seen = [&](const shading_camera_pose from, const float3 point) { return found ? camera_pixel(from, float4(point, 1.0F)) : camera_pixel(from, float4(toward, 0.0F)); };
         const bool changed = found && shape.changed > view.seen;
         const auto moved = [&] {
             const float3 offset = at.patch.point - shape.frame.placed(at.patch.local);
@@ -547,7 +544,7 @@ auto first_light(constant material_path_view& view, constant metal_light* lights
         const Environment room{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
         const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view.light_count, before)}, at.patch.point};
         const Lit_surface seen = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
-        return opacity * float4(seen.lit(around, -ray.direction, view.exterior_ior, view.white_luminance), float(opens));
+        return opacity * float4(seen.lit(around, -ray.direction, view.exterior_ior, view.white_luminance).radiance, float(opens));
     };
     const float3 behind = opens && opacity < 1.0F ? Environment{view.environment}.radiance(ray.direction) : float3(0.0F);
     return float4((1.0F - opacity) * behind, 0.0F) + (opacity > 0.0F ? lit() : float4(0.0F));

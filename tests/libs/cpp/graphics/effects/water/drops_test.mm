@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/session/session.h"
 #include "metal/buffer.hpp"
 #include "metal/operation.hpp"
@@ -49,7 +50,7 @@ auto still_pane(packed_float3 facing) -> effect_drops_scene {
         .elapsed = 0.0166667F,
         .stroke_count = 0,
         .strokes = nullptr,
-        .encoding = metal_display_encoding_linear_srgb
+        .encoding = {}
     };
 }
 
@@ -62,7 +63,7 @@ struct Pane {
             std::array<graphics_resource, effect_drops_role_film + 1U> resources{};
             resources[effect_drops_role_picture].object = stage.plane(stage.size);
             const graphics_operation operation{
-                .planner = reinterpret_cast<scheduling_planner>(effect_drops_plan),
+                .planner = graphics::scheduling::planner_of(effect_drops_plan),
                 .record = &scene,
                 .request = {.width = side, .height = side},
                 .resources = resources.data(),

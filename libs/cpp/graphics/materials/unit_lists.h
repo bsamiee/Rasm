@@ -1,0 +1,120 @@
+#pragma once
+
+#include <stddef.h>
+
+#include "bake.h"
+#include "design.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "layouts/unit_list.h"
+#include "library.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct material_unit_region {
+    packed_float3 low MEANING("Corner of a box in meters, x to the right along the wall, y up and z into it from its face");
+    packed_float3 high;
+    packed_float3 facing MEANING(
+        "Outward direction of the face seen: z below 0 for the wall itself, x or y for a return, a sill or a head. Outlines on a return run along z and up y, on a sill or a head along x and z");
+} material_unit_region;
+
+typedef struct material_unit_request {
+    const material_unit_region* _Nullable regions MEANING("Faces to list, any number. None for the whole face of the object, or for one repeat of the units where they lie on no wall. The middle of a "
+                                                          "unit decides the face it belongs to, or the place of a "
+                                                          "cut piece nearest to that middle. Low sides of a box are included");
+    size_t region_count;
+    size_t node MEANING("Stage of the design that lays the units, counted from 1, 0 for the one whose units the finished surface shows");
+    packed_float2 tile MEANING("Width and height of the tile whose bake lays the units, which closes their joints over it, 0 for a side that ends");
+    float stretch MEANING("Most that bake may change a spacing by, as its domain states");
+    material_unit_state state;
+    float saw MEANING("Meters a saw cut takes where two pieces come out of one unit");
+    uint32_t reserved;
+} material_unit_request;
+
+typedef struct material_unit_tally {
+    const char* _Nullable kind_name MEANING("Name of the kind in the design, null where it has none. The design owns every name");
+    const char* _Nullable lot_name;
+    uint32_t kind MEANING("Entry of the layout's kinds, counted from 1, 0 for none");
+    uint32_t lot MEANING("Number that name stands for, 0 for none");
+    uint32_t whole MEANING("Units no edge or opening cuts, those laid in a smaller size included");
+    uint32_t cut MEANING("Pieces edges and openings cut");
+    float area MEANING("Square meters of face on every region, joints and holes left out");
+    uint32_t reserved;
+} material_unit_tally;
+
+typedef struct material_unit_order {
+    const char* _Nullable lot_name;
+    const char* _Nullable kind_name MEANING("Kind bought in a size of its own, null for the unit the others are sawn from");
+    packed_float3 size MEANING("Sides of the whole unit, the longest first");
+    uint32_t kind;
+    uint32_t lot;
+    uint32_t count MEANING("Whole units to buy, without breakage. A unit is sawn into strips, the widest first, and each strip into pieces, the longest first, with a saw cut between each two");
+} material_unit_order;
+
+typedef struct material_unit_list {
+    material_set_unit* _Nullable units;
+    size_t unit_capacity;
+    size_t unit_count MEANING("Units there are, whatever the capacity");
+    material_set_corner* _Nullable corners;
+    size_t corner_capacity;
+    size_t corner_count MEANING("Corners there are, whatever the capacity");
+    material_unit_tally* _Nullable tallies MEANING("One for each kind and lot in use. A unit seen on several faces counts once");
+    size_t tally_capacity;
+    size_t tally_count MEANING("Tallies there are, whatever the capacity");
+    material_unit_order* _Nullable orders MEANING("What to buy, one for each lot and size, counted from the units as set out");
+    size_t order_capacity;
+    size_t order_count MEANING("Orders there are, whatever the capacity");
+    size_t unplaced MEANING("Kept or exchanged units whose place no region holds");
+    packed_float2 repeat MEANING("Width and height after which the units come round again, those of the tile where one is given, 0 on a side where they do not");
+} material_unit_list;
+
+typedef struct material_unit_start {
+    material_landing along MEANING("As the object takes it");
+    material_landing up;
+    packed_float4 ends MEANING("Least length left at the left and right ends, then least height at the foot and head, over every course. A whole unit where nothing is cut");
+    packed_float2 narrowest MEANING("Least length and least height in meters among all its cut pieces, those at openings included, 0 where nothing is cut");
+    uint32_t cut;
+    uint32_t ordered MEANING("Whole units to buy, of every lot and size");
+} material_unit_start;
+
+static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 48U && sizeof(material_unit_tally) == 40U);
+static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 112U && sizeof(material_unit_start) == 40U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#define MATERIAL_UNIT_OPERATIONS(OPERATION) \
+    OPERATION(design_units_read, \
+        material_status, \
+        (const material_design* design, \
+            const material_instance* _Nullable instance MEANING("What belongs to the wall, as a bake takes it: its material_unit_object rows, given at the objects of the layout, and its number"), \
+            const material_unit_request* request, \
+            material_unit_list* list, \
+            const material_error* _Nullable* _Nullable error), \
+        MEANING( \
+            "Lists the units a stage lays on the faces of a wall, by region, course and place along it. The design needs no program. Counts are always written and rows up to each capacity, so a " \
+            "caller keeps room from the last answer and asks again only where a count passed it")) \
+    OPERATION(design_starts_read, \
+        material_status, \
+        (const material_design* design, \
+            const material_instance* _Nullable instance, \
+            const material_unit_request* request, \
+            material_unit_start* _Nullable starts, \
+            size_t capacity, \
+            size_t* count, \
+            const material_error* _Nullable* _Nullable error), \
+        MEANING( \
+            "Every way the rows of a wall can start, with the cuts it makes on the first region and the units to buy for all of them. A start is taken by writing its two landings to the object"))
+
+MATERIAL_UNIT_OPERATIONS(MATERIAL_DECLARATION)
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif

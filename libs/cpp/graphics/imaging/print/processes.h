@@ -33,11 +33,11 @@ typedef struct Print_process {
     metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
     Print_separation separation;
     Paper_stock stock;
-    uint32_t reserved[2];
+    uint32_t reserved;
 } Print_process;
 
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_process) == 4U);
-static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 60U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
+static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 56U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -72,14 +72,19 @@ PRESET Print_process print_process_offset = {
     .separation = {.ink_limit = 3.2F, .gain_compensation = 1.0F, .trap = 5e-5F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_coated_paper,
-        .scattering = 4e-5F,
+        .weight = 0.115F,
+        .density = 1250.0F,
+        .scattering = 70.0F,
+        .spread = 4e-5F,
         .tooth = 1e-6F,
         .tooth_size = 6e-5F,
         .fiber_aspect = 3.0F,
         .formation = 0.004F,
         .formation_size = 0.003F,
         .roughness = 0.35F,
-        .relaxation = 0.02F
+        .relaxation = 0.02F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -117,7 +122,10 @@ PRESET Print_process print_process_newsprint = {
     .separation = {.ink_limit = 2.4F, .gain_compensation = 0.6F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_gray_board,
-        .scattering = 0.0001F,
+        .weight = 0.045F,
+        .density = 667.0F,
+        .scattering = 54.0F,
+        .spread = 0.0001F,
         .tooth = 6e-6F,
         .tooth_size = 0.00011F,
         .fiber_aspect = 3.0F,
@@ -127,8 +135,9 @@ PRESET Print_process print_process_newsprint = {
         .fleck_length = 6.0e-4F,
         .fleck_depth = 0.6F,
         .roughness = 0.95F,
-        .show_through = 0.05F,
-        .relaxation = 0.03F
+        .relaxation = 0.03F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -162,7 +171,10 @@ PRESET Print_process print_process_risograph = {
     .separation = {.ink_limit = 2.6F, .gain_compensation = 0.5F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_office_paper,
-        .scattering = 8e-5F,
+        .weight = 0.08F,
+        .density = 755.0F,
+        .scattering = 67.0F,
+        .spread = 8e-5F,
         .tooth = 8e-6F,
         .tooth_size = 0.00013F,
         .fiber_aspect = 3.0F,
@@ -172,7 +184,9 @@ PRESET Print_process print_process_risograph = {
         .fleck_length = 7.0e-4F,
         .fleck_depth = 0.6F,
         .roughness = 0.95F,
-        .relaxation = 0.02F
+        .relaxation = 0.02F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -208,14 +222,19 @@ PRESET Print_process print_process_screen_print = {
     .separation = {.ink_limit = 3.0F, .gain_compensation = 0.8F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_natural_paper,
-        .scattering = 7e-5F,
+        .weight = 0.25F,
+        .density = 800.0F,
+        .scattering = 45.0F,
+        .spread = 7e-5F,
         .tooth = 9e-6F,
         .tooth_size = 0.00016F,
         .fiber_aspect = 3.0F,
         .formation = 0.012F,
         .formation_size = 0.003F,
         .roughness = 0.9F,
-        .relaxation = 0.03F
+        .relaxation = 0.03F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -249,7 +268,10 @@ PRESET Print_process print_process_letterpress = {
     .separation = {.ink_limit = 2.0F, .gain_compensation = 0.6F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_natural_paper,
-        .scattering = 9e-5F,
+        .weight = 0.3F,
+        .density = 550.0F,
+        .scattering = 40.0F,
+        .spread = 9e-5F,
         .tooth = 1.6e-5F,
         .tooth_size = 0.00024F,
         .fiber_aspect = 3.0F,
@@ -259,7 +281,9 @@ PRESET Print_process print_process_letterpress = {
         .fleck_length = 7.0e-4F,
         .fleck_depth = 0.6F,
         .roughness = 0.95F,
-        .relaxation = 0.05F
+        .relaxation = 0.05F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -282,14 +306,19 @@ PRESET Print_process print_process_engraving = {
     .separation = {.ink_limit = 1.0F, .gain_compensation = 0.8F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_cream_paper,
-        .scattering = 8.0e-5F,
+        .weight = 0.25F,
+        .density = 600.0F,
+        .scattering = 40.0F,
+        .spread = 8.0e-5F,
         .tooth = 8.0e-6F,
         .tooth_size = 1.6e-4F,
         .fiber_aspect = 3.0F,
         .formation = 0.02F,
         .formation_size = 3.0e-3F,
         .roughness = 0.95F,
-        .relaxation = 0.03F
+        .relaxation = 0.03F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -309,14 +338,19 @@ PRESET Print_process print_process_mezzotint = {
     .separation = {.ink_limit = 1.0F, .gain_compensation = 0.8F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_cream_paper,
-        .scattering = 1.0e-4F,
+        .weight = 0.25F,
+        .density = 600.0F,
+        .scattering = 40.0F,
+        .spread = 1.0e-4F,
         .tooth = 1.0e-5F,
         .tooth_size = 2.0e-4F,
         .fiber_aspect = 3.0F,
         .formation = 0.02F,
         .formation_size = 3.0e-3F,
         .roughness = 0.95F,
-        .relaxation = 0.03F
+        .relaxation = 0.03F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -349,7 +383,10 @@ PRESET Print_process print_process_linocut = {
     .separation = {.ink_limit = 3.0F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_cream_paper,
-        .scattering = 9e-5F,
+        .weight = 0.12F,
+        .density = 600.0F,
+        .scattering = 40.0F,
+        .spread = 9e-5F,
         .tooth = 1.8e-5F,
         .tooth_size = 0.00026F,
         .fiber_aspect = 3.0F,
@@ -359,7 +396,9 @@ PRESET Print_process print_process_linocut = {
         .fleck_length = 9.0e-4F,
         .fleck_depth = 0.6F,
         .roughness = 0.95F,
-        .relaxation = 0.03F
+        .relaxation = 0.03F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -391,7 +430,10 @@ PRESET Print_process print_process_woodblock = {
     .separation = {.ink_limit = 3.0F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_cream_paper,
-        .scattering = 0.00013F,
+        .weight = 0.06F,
+        .density = 380.0F,
+        .scattering = 30.0F,
+        .spread = 0.00013F,
         .tooth = 1.4e-5F,
         .tooth_size = 0.0003F,
         .fiber_aspect = 3.0F,
@@ -401,7 +443,9 @@ PRESET Print_process print_process_woodblock = {
         .fleck_length = 1.6e-3F,
         .fleck_depth = 0.6F,
         .roughness = 1.0F,
-        .relaxation = 0.05F
+        .relaxation = 0.05F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -427,14 +471,19 @@ PRESET Print_process print_process_thermal = {
     .separation = {.ink_limit = 1.0F, .gain_compensation = 0.6F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_white_board,
-        .scattering = 5e-5F,
+        .weight = 0.055F,
+        .density = 900.0F,
+        .scattering = 70.0F,
+        .spread = 5e-5F,
         .tooth = 2e-6F,
         .tooth_size = 8e-5F,
         .fiber_aspect = 3.0F,
         .formation = 0.012F,
         .formation_size = 0.002F,
         .roughness = 0.4F,
-        .relaxation = 0.01F
+        .relaxation = 0.01F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -452,14 +501,19 @@ PRESET Print_process print_process_photocopy = {
     .separation = {.ink_limit = 1.0F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_office_paper,
-        .scattering = 7e-5F,
+        .weight = 0.08F,
+        .density = 755.0F,
+        .scattering = 67.0F,
+        .spread = 7e-5F,
         .tooth = 5e-6F,
         .tooth_size = 0.00011F,
         .fiber_aspect = 3.0F,
         .formation = 0.02F,
         .formation_size = 0.0025F,
         .roughness = 0.9F,
-        .relaxation = 0.02F
+        .relaxation = 0.02F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -488,14 +542,19 @@ PRESET Print_process print_process_dot_matrix = {
     .separation = {.ink_limit = 1.0F, .gain_compensation = 0.6F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_white_board,
-        .scattering = 8e-5F,
+        .weight = 0.06F,
+        .density = 750.0F,
+        .scattering = 60.0F,
+        .spread = 8e-5F,
         .tooth = 6e-6F,
         .tooth_size = 0.00012F,
         .fiber_aspect = 3.0F,
         .formation = 0.03F,
         .formation_size = 0.0025F,
         .roughness = 0.95F,
-        .relaxation = 0.02F
+        .relaxation = 0.02F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -517,15 +576,20 @@ PRESET Print_process print_process_screen_print_on_dark = {
     .separation = {.ink_limit = 4.0F, .gain_compensation = 0.8F, .absolute = 1.0F, .economy = 1.0e-4F},
     .stock = {
         .reflectance = reflectance_natural_paper,
-        .density = {1.25F, 1.25F, 1.22F},
-        .scattering = 7e-5F,
+        .dye = {1.25F, 1.25F, 1.22F},
+        .weight = 0.27F,
+        .density = 800.0F,
+        .scattering = 45.0F,
+        .spread = 7e-5F,
         .tooth = 9e-6F,
         .tooth_size = 0.00016F,
         .fiber_aspect = 3.0F,
         .formation = 0.012F,
         .formation_size = 0.003F,
         .roughness = 0.9F,
-        .relaxation = 0.03F
+        .relaxation = 0.03F,
+        .softness = 0.45F,
+        .crossing = 0.004F
     }
 };
 
@@ -541,15 +605,13 @@ static inline auto picture_place(const device Print_process& process, const floa
 
 template <typename Stock>
 static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {
-    return Band_spectrum::sampled(stock.reflectance) * Band_spectrum::reflecting(metal::exp10(-float3(stock.density)));
+    return Band_spectrum::sampled(stock.reflectance) * Band_spectrum::reflecting(metal::exp10(-float3(stock.dye)));
 }
 
-static inline auto dot_contrast(const Print_screen screen, const float scattering) -> float {
-    return screen.ruling > 0.0F ? metal::exp(-math_tau * scattering * screen.ruling / meters_per_inch) : 0.0F;
-}
+static inline auto dot_contrast(const Print_screen screen, const float spread) -> float { return screen.ruling > 0.0F ? metal::exp(-math_tau * spread * screen.ruling / meters_per_inch) : 0.0F; }
 
-static inline auto unresolved_contrast(const Print_screen screen, const float scattering, const float texel) -> float {
-    return dot_contrast(screen, scattering) * (1.0F - screen_resolved(screen.ruling / meters_per_inch * texel));
+static inline auto unresolved_contrast(const Print_screen screen, const float spread, const float texel) -> float {
+    return dot_contrast(screen, spread) * (1.0F - screen_resolved(screen.ruling / meters_per_inch * texel));
 }
 
 #endif

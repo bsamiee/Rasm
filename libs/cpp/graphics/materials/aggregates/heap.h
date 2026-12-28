@@ -9,12 +9,13 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/blades.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/materials/structure/ridges.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
@@ -179,7 +180,7 @@ inline auto material_piece::section(const Heaped piece, const Dual<2> along, con
 
 inline auto material_piece::broken(const Heaped piece, const Surface_location own) const -> Dual<2> {
     const float breadth = width * length * piece.size;
-    return raggedness > 0.0F ? ruggedness(own, float3(breadth), metal::exp2(-brownian), piece.name) * (0.5F * raggedness * breadth) : Dual<2>();
+    return raggedness > 0.0F ? rough(own, breadth, brownian, piece.name) * (0.5F * raggedness * breadth) : Dual<2>();
 }
 
 // --- [HEAP]

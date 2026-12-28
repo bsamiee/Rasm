@@ -173,6 +173,12 @@ static inline auto texture_extent(const Texture texture, const Level... level) -
     return uint2(texture.get_width(level...), texture.get_height(level...));
 }
 
+namespace shading {
+
+static inline auto inside_extent(const float2 pixel, const uint2 size) -> bool { return metal::all(pixel >= 0.0F) && metal::all(pixel < float2(size)); }
+
+}
+
 template <typename Texture, typename Map = Sample_identity>
 static inline auto fetched(const Texture texture, const int2 index, const Map map = {}) -> float4 {
     return metal::all(index >= 0) ? map(float4(texture.read(uint2(index)))) : float4(0.0F);
@@ -188,8 +194,8 @@ static inline auto read_or(const Texture texture, const uint2 at, const decltype
     return metal::is_null_texture(texture) ? absent : texture.read(at);
 }
 
-template <typename Texture, typename Value>
-static inline auto write_bound(const Texture texture, const Value value, const uint2 at) -> void {
+template <typename Texture, typename Value, typename Place>
+static inline auto write_bound(const Texture texture, const Value value, const Place at) -> void {
     metal::is_null_texture(texture) ? void() : texture.write(value, at);
 }
 

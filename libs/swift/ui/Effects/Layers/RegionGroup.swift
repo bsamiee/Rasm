@@ -27,7 +27,7 @@ extension RegionGroup {
         let drawn = regions.filter(\.isDrawable)
         let frame = drawn.reduce(CGRect.null) { bounds, region in bounds.union(region.frame) }
         let local = drawn.map { region in region.offset(by: CGSize(width: -frame.minX, height: -frame.minY)) }
-        self.init(frame: frame, outline: .joined(local, flow: flow), style: style, opacity: opacity)
+        self.init(frame: frame, outline: .joined(local, flow: .points(flow)), style: style, opacity: opacity)
     }
 
     public init(_ region: SurfaceRegion, style: RegionStyle, picture: (any MTLTexture)? = nil, opacity: Double = 1) {
@@ -44,22 +44,21 @@ extension RegionGroup {
 
     internal var body: LayerBody { LayerBody(outline: outline, surface: style.surface, styles: style.styles) }
 
-    private var corner: CGFloat? {
-        switch outline {
-        case .bounds: 0
-        case .region(let region) where region.hole <= 0 && region.arc == nil && region.frame == CGRect(origin: .zero, size: frame.size):
-            max(region.radii.topLeading, region.radii.topTrailing, region.radii.bottomLeading, region.radii.bottomTrailing)
-        case .content, .region, .joined, .shape: nil
-        }
-    }
-
-    internal var opening: Float {
+    internal func opening(around regions: [effect_layer_region]) -> Float {
         let depths = style.styles.compactMap(\.depth)
-        return switch (corner, style.surface, picture) {
-        case (let corner?, nil, nil) where depths.count == style.styles.count: effect_layer_opening(Float(max(corner, 0)), max(depths.max() ?? 0, 0))
+        let depth = max(depths.max() ?? 0, 0)
+        return switch (outline, regions.first, style.surface, picture) {
+        case _ where depths.count != style.styles.count: -1
+        case (.bounds, _, nil, nil): effect_layer_opening(0, depth)
+        case (.figures, let region?, nil, nil) where regions.count == 1 && region.hole <= 0 && (region.arc.y <= 0 || region.arc.y >= 1):
+            region.inset(within: SIMD2(Float(frame.width), Float(frame.height))) + effect_layer_opening(region.radii.max(), depth)
         default: -1
         }
     }
+}
+
+extension effect_layer_region {
+    fileprivate func inset(within size: SIMD2<Float>) -> Float { max(rectangle.x, rectangle.y, size.x - rectangle.x - rectangle.z, size.y - rectangle.y - rectangle.w) }
 }
 
 extension SurfaceRegion {

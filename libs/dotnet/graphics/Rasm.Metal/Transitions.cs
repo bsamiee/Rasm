@@ -42,7 +42,7 @@ public static class Transitions {
                 int span = lanes / (int)BitOperations.RoundUpToPowerOf2(uint.Clamp(scene.frame.taps, 4u, (uint)lanes));
                 Seq<KernelResource> read = pictures.Add(KernelRows.Of(prisms));
                 return from delays in scene.timing.stagger > 0f && progress is > 0f and < 1f
-                           ? PixelExtent.Validated(Count(prisms.count[0]), Count(prisms.count[1])).Map(size => Some(KernelRecord.Kernel(scene, ShaderFunction.EffectPrismDelays).Drawn(size, read)))
+                           ? PixelExtent.Validated(Count(prisms.count[0]), Count(prisms.count[1] > 0f ? prisms.count[1] : MathF.Round(prisms.count[0] * extent.Height / extent.Width, MidpointRounding.AwayFromZero))).Map(size => Some(KernelRecord.Kernel(scene, ShaderFunction.EffectPrismDelays).Drawn(size, read)))
                            : Option<Picture>.None
                        select new KernelRun(KernelRecord.Kernel(scene, ShaderFunction.EffectPrismPicture) with { Reads = read.Add(KernelResource.Of(delays)) }, new KernelOutput.Picture(extent)) {
                            Grid = KernelGrid.Groups((extent.Width + span - 1) / span, extent.Height),

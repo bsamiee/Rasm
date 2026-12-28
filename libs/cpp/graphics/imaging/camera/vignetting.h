@@ -26,7 +26,7 @@ typedef struct Shape_vignette {
 
 static_assert(sizeof(Lens_vignette) == 200U && alignof(Lens_vignette) == 8U);
 static_assert(sizeof(Shape_vignette) == 32U && alignof(Shape_vignette) == 8U);
-static_assert(__builtin_offsetof(Lens_vignette, lens) == 8U && __builtin_offsetof(Lens_vignette, opacity) == 184U);
+static_assert(__builtin_offsetof(Lens_vignette, lens) == 8U && __builtin_offsetof(Lens_vignette, opacity) == 188U);
 static_assert(__builtin_offsetof(Shape_vignette, program) == 8U && __builtin_offsetof(Shape_vignette, opacity) == 16U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

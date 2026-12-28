@@ -38,7 +38,7 @@ typedef struct ROLE(finish, 0.05F) material_calendering {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -75,17 +75,14 @@ inline auto material_paper_coating::operator()(const Surface_state held) const -
 }
 
 inline auto material_calendering::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float hardest = 0.0000001F;
+    constexpr float hardest = 1.0e-7F;
     const Surface_location at = held.stock;
-    const float2 heading = bearing(engraving.turn);
-    const Strand_guide roll = straight_guide(at, engraving.turn);
-    const Dual<2> cut = engraving(roll.along - metal::dot(float2(engraving.origin), heading), roll.across - wedge(heading, float2(engraving.origin)), engraving.corners.first);
+    const Dual<2> cut = engraving(at, held.period, engraving.corners.first);
     const Dual<2> relief = held.height.without_unresolved_variance();
-    const Dual<2> standing = relief + cut.without_unresolved_variance() - plane - metal::max(engraving.depth, 0.0F);
-    const float yielding = metal::sqrt(metal::max(give * give, hardest * hardest) + held.height.variance + cut.variance);
-    const float density = normal_density(standing.value / yielding);
-    const float touched = normal_survival(-standing.value / yielding);
-    const Dual<2> excess = standing.mapped(metal::max(standing.value * touched + yielding * density, 0.0F), touched, density / yielding);
+    const Dual<2> standing = with<&Dual<2>::variance>(
+        relief + cut.without_unresolved_variance() - plane - metal::max(engraving.depth, 0.0F), metal::max(give * give, hardest * hardest) + held.height.variance + cut.variance);
+    const float touched = positive_share(standing).value;
+    const Dual<2> excess = positive_part(standing);
     const auto watered = [&] {
         const Dual<2> first = plane_axis(at, bearing(across)) * (1.0F / rib);
         const Dual<2> second = (plane_axis(at, bearing(across + skew)) + undulation(at, float3(reach), seed) * stray) * (1.0F / (rib * (1.0F + stretch)));

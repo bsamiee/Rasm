@@ -48,7 +48,7 @@ auto leveled(const Image& image, std::size_t side, auto height) -> id<MTLTexture
     descriptor.usage = MTLTextureUsageShaderRead;
     const id<MTLTexture> heights = [image.gpu.device() newTextureWithDescriptor:descriptor];
     const auto first = std::views::indices(side * side) | std::views::transform([&](std::size_t at) { return static_cast<float>(height(at % side, at / side)); }) | std::ranges::to<std::vector>();
-    std::ranges::fold_left(std::views::indices(heights.mipmapLevelCount), first, [&](const std::vector<float>& held, std::size_t level) {
+    const auto left = std::ranges::fold_left(std::views::indices(heights.mipmapLevelCount), first, [&](const std::vector<float>& held, std::size_t level) {
         const auto width = side >> level;
         [heights replaceRegion:MTLRegionMake2D(0U, 0U, width, width) mipmapLevel:level withBytes:held.data() bytesPerRow:width * sizeof(float)];
         const auto half = width / 2U;
@@ -57,6 +57,7 @@ auto leveled(const Image& image, std::size_t side, auto height) -> id<MTLTexture
             return (held[corner] + held[corner + 1U] + held[corner + width] + held[corner + width + 1U]) / 4.0F;
         }) | std::ranges::to<std::vector>();
     });
+    REQUIRE(left.empty());
     return heights;
 }
 
@@ -71,7 +72,7 @@ auto weathered(const Image& image, const imaging_erosion& asked, std::map<std::u
     };
     std::vector<std::max_align_t> storage(imaging_erosion_plan(&asked, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_erosion_plan(&asked, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     const Relief_passes passes{image};
     const auto placed = [&](const scheduling_resource& content) -> id<MTLTexture> {
         const auto made = [&] { return passes.target(MTLSizeMake(content.extent[0], content.extent[1], 1U), MTLPixelFormatRGBA32Float); };

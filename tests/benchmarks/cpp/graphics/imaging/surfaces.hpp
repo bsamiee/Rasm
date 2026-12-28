@@ -136,23 +136,19 @@ constexpr auto default_seed(std::uint32_t frame) noexcept -> metal_seed_paramete
     return {.seed = static_cast<std::int32_t>(imaging_seed ^ (frame * 0x9E37U)), .draw = 1024U, .stream = frame + 1U};
 }
 
-constexpr auto default_projection(Extent extent, metal_projection_code kind = metal_projection_code_rectilinear, std::optional<metal_lens_distortion_parameters> distortion = {}) noexcept
-    -> metal_projection_parameters {
-    return metal_projection_parameters{
+constexpr auto default_projection(
+    Extent extent, shading_camera_projection kind = shading_camera_projection_rectilinear, std::optional<shading_camera_distortion> distortion = {}, float factor = 0.0F) noexcept
+    -> shading_camera_lens {
+    return shading_camera_lens{
         .kind = kind,
-        .upright = 1U,
         .width = extent.width,
         .height = extent.height,
-        .across = metal_wrap_mode_code_clamp,
-        .down = metal_wrap_mode_code_clamp,
         .center = {0.0F, 0.0F},
         .size = {2.0F, 2.0F},
-        .has_distortion = distortion.has_value() ? 1U : 0U,
-        .distortion = distortion.value_or(metal_lens_distortion_parameters{.k1 = -0.08F, .k2 = 0.02F, .p1 = 0.0F, .p2 = 0.0F, .k3 = 0.0F, .fold = 2.0F}),
-        .sweep = 2.2F,
-        .focal_ratio = 0.5F,
+        .factor = factor,
+        .sweep = 0.0F,
         .panini = {1.2F, 0.0F},
-        .alpha = 0.5F
+        .distortion = distortion.value_or(shading_camera_distortion{})
     };
 }
 
@@ -237,9 +233,15 @@ auto register_workload(const std::expected<std::shared_ptr<Bench_context>, std::
 
 auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
+auto register_film(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
+auto register_filters(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
 auto register_camera(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_focus(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
+auto register_video(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_warping(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
@@ -252,6 +254,8 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
 auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
+auto register_masks(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_print(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 

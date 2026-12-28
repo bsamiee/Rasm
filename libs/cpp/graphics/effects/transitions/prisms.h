@@ -69,7 +69,8 @@ struct Prism_form {
 
     static auto of(const effect_transition_scene& scene, const effect_transition_prisms& settings, const Transition_location at) -> Prism_form {
         const float2 heading = bearing(settings.angle);
-        const float2 count = metal::clamp(metal::floor(metal::abs(heading.y) > metal::abs(heading.x) ? settings.count.yx : settings.count), 1.0F, float(effect_transition_limit_prisms));
+        const float2 counted = effect_transition_counted(settings.count, at.extent);
+        const float2 count = metal::clamp(metal::floor(metal::abs(heading.y) > metal::abs(heading.x) ? counted.yx : counted), 1.0F, float(effect_transition_limit_prisms));
         const float2 half_size = extent_along(heading, at.half_size()) / count;
         const float half_angle = 0.5F * settings.turn;
         const float2 half_turn = bearing(half_angle);

@@ -15,18 +15,16 @@ typedef struct ROLE(finish, 0.1F) material_grain_structure {
     float twin PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Mean width of a twin over that of its crystal") USUAL(0.1F, 0.5F);
     float toning PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of the reflectance between crystals") USUAL(0.0F, 0.2F);
     float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Stretch of a highlight across ridges too fine to see");
-    float dull_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crystal standing upright that set last, on its low flank, and dulled") USUAL(0.0F, 0.7F);
+    float dull_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crystal standing upright that set last, on its low flank, and face.dull") USUAL(0.0F, 0.7F);
     float dull_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that flank") USUAL(0.3F, 0.6F);
     packed_float3 dull_tint COLOR("Share of its light the metal keeps there, linear Rec.709");
-#ifdef __METAL_VERSION__
-    auto bared(const struct Surface_state held, const float open) const -> struct Surface_state;
-#endif
     STAGE
 } material_grain_structure;
 
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -68,24 +66,21 @@ static inline auto low_flank(const Crystallite crystal, const material_crystal_h
             const Lamella branches = crystal.lamella(arm, 0.5F * habit.branching * habit.size, variation, 0.0F, at);
             const Dual<2> reach = along(crystal.along_axis(arm), at) * (fork.y / fork.x);
             const Dual<2> tooth = abs(branches.place * 2.0F - 1.0F) * 2.0F - 1.0F;
-            return coverage(border + reach * tooth * branches.resolved, reach.value * (1.0F - branches.resolved));
+            return shape_coverage(border + reach * tooth * branches.resolved, reach.value * (1.0F - branches.resolved));
         };
-        return (habit.branching > 0.0F ? feathered() : coverage(border)).value;
+        return (habit.branching > 0.0F ? feathered() : shape_coverage(border)).value;
     };
     return own == beside ? float(own) : bordered();
 }
 
-inline auto material_grain_structure::bared(const Surface_state held, const float open) const -> Surface_state {
+inline auto material_grain_structure::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.stock;
-    const auto ridges = with<&material_dendrite::relief, &material_dendrite::terrace, &material_dendrite::groove>(dendrite, dendrite.relief * open, dendrite.terrace * open, dendrite.groove * open);
-    const float steepest = slope * open;
-
     const auto faced = [&](const Crystallite crystal) -> Grain_face {
-        const Dendrite_ridge ridge = ridged(ridges, habit, crystal, at);
-        const float tone = exponential_draw(toning * open * metal::rsqrt(crystal.population), crystal.draw.z);
+        const Dendrite_ridge ridge = ridged(dendrite, habit, crystal, at);
+        const float tone = exponential_draw(toning * metal::rsqrt(crystal.population), crystal.draw.z);
         const auto single = [&]() -> Grain_face {
             const float3 up = at.normal() * crystal.frame;
-            const float3 fall = steepest * (metal::abs(up.z) * up - float3(0.0F, 0.0F, metal::copysign(1.0F, up.z)));
+            const float3 fall = slope * (metal::abs(up.z) * up - float3(0.0F, 0.0F, metal::copysign(1.0F, up.z)));
             const bool crossed = crystal.draw.y < twinning && twin > 0.0F;
             const Dual<2> facet = crossed ? twinned(crystal, fall, up, twin * habit.size, at) : along(crystal.along_axis(fall), at);
             return {ridge.relief + facet, ridge.grain, tone, dull_share > 0.0F ? low_flank(crystal, habit, up, dull_share, at) : 0.0F, 1.0F, crystal.key};
@@ -94,7 +89,7 @@ inline auto material_grain_structure::bared(const Surface_state held, const floa
             const float tilted = metal::sin(growth.inclination);
             const float power = metal::mix(2.0F / 3.0F, tilted * tilted, habit.alignment);
             const float leaning = metal::mix(M_PI_4_F, tilted, habit.alignment);
-            return {ridge.relief + at.hidden(power * steepest * steepest), ridge.grain, tone, dull_share * leaning, 1.0F, held.element};
+            return {ridge.relief + at.hidden(power * slope * slope), ridge.grain, tone, dull_share * leaning, 1.0F, held.element};
         };
         return crystal.reach > 0.0F ? single() : many();
     };
@@ -122,18 +117,15 @@ inline auto material_grain_structure::bared(const Surface_state held, const floa
         const material_crystal_phase phase{.habit = habit, .population = {.share = 1.0F, .affinity = 1.0F}};
         const Grain_face face = grown<2, 1U>(growth, [&](const uint) { return phase; }, at, fabric_setting(growth), Grain_face{.key = held.element}, met);
         const float4 conductor = held.surface.conductor;
-        const float2 ridging = slope_moment(anisotropy * open, 0.0F).x * (1.0F - metal::length(held.surface.anisotropy)) * face.ridges;
+        const float2 ridging = slope_moment(anisotropy, 0.0F).x * (1.0F - metal::length(held.surface.anisotropy)) * face.ridges;
         const auto bright = with<&metal_surface_properties::conductor, &metal_surface_properties::anisotropy>(
             held.surface, float4(metal::saturate(conductor.rgb * face.tone), conductor.a), held.surface.anisotropy + ridging);
         const auto dull = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(
             held.surface, float4(conductor.rgb * float3(dull_tint), conductor.a), metal::max(held.surface.roughness, dull_roughness));
-        const float dulled = face.dull * open;
-        const Band_spectrum kept = dulled > 0.0F ? mix(Band_spectrum(face.tone), Band_spectrum::reflecting(dull_tint), dulled) : Band_spectrum(face.tone);
-        return held.with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::element>(phase_mixed(bright, dull, dulled), held.conductor * kept, face.key).raised(face.relief);
+        const Band_spectrum kept = face.dull > 0.0F ? mix(Band_spectrum(face.tone), Band_spectrum::reflecting(dull_tint), face.dull) : Band_spectrum(face.tone);
+        return held.with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::element>(phase_mixed(bright, dull, face.dull), held.conductor * kept, face.key).raised(face.relief);
     };
-    return habit.size > 0.0F && open > 0.0F ? formed() : held;
+    return habit.size > 0.0F ? formed() : held;
 }
-
-inline auto material_grain_structure::operator()(const Surface_state held) const -> Surface_state { return bared(held, 1.0F); }
 
 #endif

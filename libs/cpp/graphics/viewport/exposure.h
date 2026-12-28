@@ -12,7 +12,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { viewport_exposure_most_rays = 8U };
+enum : uint32_t { viewport_exposure_most_rays MEANING("Rays or suns of one pass") = 8U, viewport_exposure_most_total MEANING("Rays or suns a plan takes, over as many passes as they need") = 4096U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,13 +28,13 @@ typedef struct viewport_sun {
 } viewport_sun;
 
 typedef struct viewport_exposure {
-    metal_depth_view camera;
+    shading_camera_view camera;
     packed_float3 up MEANING("Unit direction away from the ground, below which neither sun nor sky sends light");
     viewport_exposure_reading reading MEANING("Number written after each pass");
-    uint32_t suns PARAMETER(parameter_unit_one, 0U, viewport_exposure_most_rays, "Suns bound, a ray to each. 0 reads the sky");
+    uint32_t suns PARAMETER(parameter_unit_one, 0U, viewport_exposure_most_total, "Suns bound, a ray to each. 0 reads the sky");
     float rim PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cosine of the angle from the middle of a sun to its rim. 1 casts a hard edge, 0.99998917 is the sun");
     float falloff PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which light weakens as the surface turns from the sun. 0 counts hours, 1 the energy that lands");
-    uint32_t rays PARAMETER(parameter_unit_one, 1U, viewport_exposure_most_rays, "Rays toward the sky in this pass");
+    uint32_t rays PARAMETER(parameter_unit_one, 1U, viewport_exposure_most_total, "Rays toward the sky") USUAL(8U, 256U);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 0.995F, "Brightening of the sky from the horizon to the zenith, over their mean");
     float lift PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height above its surface a ray starts at") USUAL(0.0F, 0.05F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance after which nothing hides light");
@@ -43,8 +43,8 @@ typedef struct viewport_exposure {
 } viewport_exposure;
 
 static_assert(sizeof(viewport_sun) == 16U && alignof(viewport_sun) == 4U);
-static_assert(sizeof(viewport_exposure) == 228U && alignof(viewport_exposure) == 4U);
-static_assert(__builtin_offsetof(viewport_exposure, reading) == 188U && __builtin_offsetof(viewport_exposure, lift) == 212U);
+static_assert(sizeof(viewport_exposure) == 212U && alignof(viewport_exposure) == 4U);
+static_assert(__builtin_offsetof(viewport_exposure, reading) == 172U && __builtin_offsetof(viewport_exposure, lift) == 196U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -2,21 +2,25 @@
 
 #include "constituents.h"
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-#endif
+#include "ridges.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_sheet_ties = 8 };
+constexpr constant float wrinkle_spacing = 2.0155F;
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,9 +30,35 @@ typedef struct material_tie {
     float pull PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Stretch of the sheet at that radius, which eases with distance") USUAL(0.0F, 0.3F);
 } material_tie;
 
+ROWS(material_tie);
+
+typedef struct material_taut_line {
+    packed_float2 from PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point the line starts at, the side slack folds sag away from");
+    packed_float2 to PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point it ends at");
+#ifdef __METAL_VERSION__
+    auto run() const -> float2 { return float2(to) - float2(from); }
+
+    auto ridge(const Surface_location at, const float breadth) const -> Dual<2>;
+#endif
+} material_taut_line;
+
+typedef struct material_slack {
+    material_taut_line lines MEANING("Two lines pulled tight, the sheet hanging in folds between them")[2];
+    float excess PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Length of the sheet between the lines past the distance between them, 0 for a taut one") USUAL(0.0F, 0.05F);
+    float carried PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Stretch left along the folds, which crowds them as it grows") USUAL(0.005F, 0.1F);
+    float fullness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the distance between folds that each rises over, the sheet lying flat in the rest") USUAL(0.2F, 0.7F);
+    float broken PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Farthest a fold ends short of the other line, as a share of the distance between them") USUAL(0.0F, 0.7F);
+    float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the taut lines stand over the sheet") USUAL(0.0F, 0.0005F);
+#ifdef __METAL_VERSION__
+    auto hung(const Surface_location at, const float thickness, const uint field) const -> Dual<2>;
+#endif
+} material_slack;
+
+ROWS(material_slack);
+
 typedef struct ROLE(finish, 0.3F) material_tension {
-    material_tie ties MEANING("Places that hold the sheet")[material_sheet_ties];
-    uint32_t count PARAMETER(parameter_unit_one, 0, material_sheet_ties, "Ties in use");
+    material_tie_rows ties MEANING("Places that hold the sheet");
+    material_slack_rows slacks MEANING("Places where it was left loose");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of the sheet once drawn, which a wrinkle's width follows, 0 for a sheet left alone") USUAL(0.00001F, 0.001F);
     float opening PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Radius of the hole over that of its metal ring, 0 for ties without an eyelet") USUAL(0.0F, 0.7F);
     packed_float3 ring REFLECTANCE("Color of that ring, linear Rec.709");
@@ -60,21 +90,88 @@ struct Taut_sheet {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [SLACK]
+
+inline auto material_taut_line::ridge(const Surface_location at, const float breadth) const -> Dual<2> {
+    const float whole = metal::length(run());
+    const float2 heading = safe_normalize(run());
+    const float2 square(-heading.y, heading.x);
+    const Dual<2> along = (plane_axis(at, heading) - metal::dot(float2(from), heading)) / whole;
+    const auto standing = [&] {
+        return mound(plane_axis(at, square) - metal::dot(float2(from), square), Dual<2>(breadth), Dual<2>(at.footprint())) * smoothstep(0.0F, 1.0F, along * (1.0F - along) * 4.0F);
+    };
+    return whole > 0.0F && along.value > 0.0F && along.value < 1.0F ? standing() : Dual<2>();
+}
+
+inline auto material_slack::hung(const Surface_location at, const float thickness, const uint field) const -> Dual<2> {
+    constexpr float arc = 3.0F / 8.0F;
+    constexpr float bump = 105.0F / 128.0F;
+    const metal::array<float2, 2> starts{{float2(lines[0].from), float2(lines[1].from)}};
+    const metal::array<float2, 2> headings{{safe_normalize(lines[0].run()), safe_normalize(lines[1].run())}};
+    const float2 fall = safe_normalize(headings[0] + headings[1]);
+    const float2 middle = 0.5F * (starts[0] + starts[1]);
+    const float2 beside = starts[1] - starts[0] + 0.5F * (lines[1].run() - lines[0].run());
+    const float side = metal::sign(fall.x * beside.y - fall.y * beside.x);
+    const auto inward = [&](const float2 heading, const float turn) { return float2(-heading.y, heading.x) * turn; };
+    const metal::array<float2, 2> normals{{inward(headings[0], side), inward(headings[1], -side)}};
+    const auto distance = [&](const uint line) { return plane_axis(at, normals[line]) - metal::dot(starts[line], normals[line]); };
+    const Dual<2> first = distance(0U);
+    const Dual<2> gap = first + distance(1U);
+
+    const float opening = metal::dot(normals[0] + normals[1], fall);
+    const float width = metal::max(metal::dot(middle - starts[0], normals[0]) + metal::dot(middle - starts[1], normals[1]), 0.0F);
+    const float reach = metal::dot(0.5F * (lines[0].run() + lines[1].run()), fall);
+    const float stiffness = wrinkle_spacing * metal::sqrt(thickness) * metal::powr(carried, -0.25F);
+    const auto widened = [&](const auto place) {
+        using metal::max;
+        return max(place * opening + width, 0.0F);
+    };
+    const float rise = 0.5F * fullness;
+
+    const auto folded = [&] {
+        const Dual<2> across = first / gap;
+        const Dual<2> bow = across * (1.0F - across) * 4.0F;
+        const Dual<2> level = plane_axis(at, fall) - metal::dot(middle, fall) - gap * bow * metal::sqrt(arc * excess);
+        const Dual<2> spacing = sqrt(widened(level) + FLT_MIN) * stiffness;
+        const Dual<2> phase = level * 2.0F / (spacing + stiffness * metal::sqrt(width));
+        const float most = metal::floor(2.0F * reach / (stiffness * (metal::sqrt(widened(reach)) + metal::sqrt(width))));
+        const float number = metal::floor(phase.value);
+        const float seen = frequency_clamp(at.footprint() / (fullness * spacing.value));
+        const auto fold_at = [&] {
+            const float4 draw = unit_draws(field, as_type<uint>(int(number)), 0U);
+            const float missing = broken * draw.y;
+            const Dual<2> run = (across - missing * float(draw.z > 0.5F)) / (1.0F - missing);
+            const Dual<2> beyond = (phase - number - 0.5F - (0.5F - rise) * (2.0F * draw.x - 1.0F)) / rise;
+            const Dual<2> crest = squared(max(1.0F - squared(beyond), 0.0F));
+            const Dual<2> ending = smoothstep(0.0F, 1.0F, max(run * (1.0F - run) * 4.0F, 0.0F));
+            return crest * ending * spacing * (metal::sqrt(bump * excess * rise * (0.4F + 1.2F * draw.w)) * seen);
+        };
+        const float hanging = metal::smoothstep(0.0F, 1.0F, bow.value) * spacing.value;
+        const float lost = 2.0F * excess * (1.0F - 0.5F * broken) * hanging * hanging;
+        const bool inside = level.value > 0.0F && number < most;
+        return inside ? fold_at() + hidden(phase, lost, seen) : Dual<2>();
+    };
+    const bool between = first.value > 0.0F && first.value < gap.value;
+    const Dual<2> folds = excess * fullness > 0.0F && between ? folded() : Dual<2>();
+    const float breadth = rise * stiffness * metal::sqrt(widened(0.5F * reach));
+    return folds + (ridge > 0.0F ? max(lines[0].ridge(at, breadth), lines[1].ridge(at, breadth)) * ridge : Dual<2>());
+}
+
+// --- [TENSION]
+
 inline auto material_tension::pulled(const Surface_location at) const -> Taut_sheet {
     constexpr float narrowing = 0.45F;
-    constexpr float wavelength = 2.0155F;
     constexpr float amplitude = M_SQRT2_F * M_1_PI_F;
     constexpr float cell = 0.6F;
     constexpr float reach = 0.5F;
     constexpr float contrast = 0.6F;
     constexpr float lobes = 3.0F;
-    const float stiffness = wavelength * metal::sqrt(thickness);
+    const float stiffness = wrinkle_spacing * metal::sqrt(thickness);
     const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
     const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
     const auto stretched = [&]() -> Taut_sheet {
         const auto axis = rotation(-direction);
-        const auto into = [&](const float3 value) { return float3(axis * value.xy, value.z); };
-        const Surface_location own{into(at.point), into(at.dx), into(at.dy)};
+        const Surface_location own = metal::float3x3(float3(axis[0], 0.0F), float3(axis[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
         const float width = stiffness * metal::sqrt(span) * metal::powr(strain, -0.25F);
         const float height = amplitude * metal::sqrt(gathering * narrowing * strain) * width;
         const Dual<2> folds = height > 0.0F ? undulation(own, float3(reach * span, cell * width, 1.0F), branch(seed, 1U)) * (M_SQRT1_2_F * height) : Dual<2>();
@@ -82,7 +179,7 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
         return {folds, strain * uneven};
     };
     const auto tied = [&](const uint index, const Taut_sheet held) -> Taut_sheet {
-        const material_tie tie = ties[index];
+        const material_tie tie = ties.first[index];
         const Dual<2> dx = x - tie.place.x;
         const Dual<2> dy = y - tie.place.y;
         const Dual<2> away = length(dx, dy);
@@ -107,8 +204,8 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
         };
         const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
         const float hollow = opening * tie.radius;
-        const Dual<2> hole = opening > 0.0F ? coverage(away - hollow) : Dual<2>();
-        const Dual<2> metal_ring = opening > 0.0F ? coverage(away - tie.radius) * (1.0F - hole) : Dual<2>();
+        const Dual<2> hole = opening > 0.0F ? shape_coverage(away - hollow) : Dual<2>();
+        const Dual<2> metal_ring = opening > 0.0F ? shape_coverage(away - tie.radius) * (1.0F - hole) : Dual<2>();
         const Dual<2> crown = 1.0F - squared((away * 2.0F - (tie.radius + hollow)) / (tie.radius - hollow));
         const Dual<2> raised = opening > 0.0F ? max(crown, 0.0F) * (0.25F * (tie.radius - hollow)) : Dual<2>();
         return tie.radius > 0.0F ? Taut_sheet{held.rise + folds + raised, held.strain + tie.pull * eased, max(held.hole, hole), max(held.ring, metal_ring)} : held;
@@ -116,16 +213,20 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
     const auto hung = [&] {
         const Dual<2> middle = plane_axis(at, bearing(direction)) / span;
         const auto lowered = [&](const uint index, const Dual<2> hanging) {
-            const float2 place(ties[index].place);
+            const float2 place(ties.first[index].place);
             const Dual<2> away = (squared(x - place.x) + squared(y - place.y)) * (4.0F / (span * span));
-            return hanging * (1.0F - exp(-away));
+            return hanging * -expm1(-away);
         };
-        const Dual<2> between = count > 0U ? Dual<2>(1.0F) : 0.5F - 0.5F * cospi(middle * 2.0F);
-        return fold(Steps<material_sheet_ties>(count), between, lowered) * -sag;
+        const Dual<2> between = ties.count > 0U ? Dual<2>(1.0F) : 0.5F - 0.5F * cospi(middle * 2.0F);
+        return fold(Steps<field_rows_limit>(ties.count), between, lowered) * -sag;
     };
     const Taut_sheet drawn = strain * span > 0.0F ? stretched() : Taut_sheet{0.0F, strain};
-    const Taut_sheet held = fold(Steps<material_sheet_ties>(count), drawn, tied);
-    return span > 0.0F && sag != 0.0F ? with<&Taut_sheet::rise>(held, held.rise + hung()) : held;
+    const Taut_sheet held = fold(Steps<field_rows_limit>(ties.count), drawn, tied);
+    const Dual<2> loose = fold(Steps<field_rows_limit>(slacks.count), held.rise, [&](const uint index, const Dual<2> rise) {
+        const material_slack slack = slacks.first[index];
+        return rise + slack.hung(at, thickness, branch(branch(seed, 3U), index));
+    });
+    return with<&Taut_sheet::rise>(held, span > 0.0F && sag != 0.0F ? loose + hung() : loose);
 }
 
 inline auto material_tension::whitened(const metal_surface_properties sheet, const float reached) const -> metal_surface_properties {

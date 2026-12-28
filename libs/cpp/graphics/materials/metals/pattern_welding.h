@@ -1,6 +1,5 @@
 #pragma once
 
-#include "alloys.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
@@ -41,15 +40,10 @@ typedef struct ROLE(finish, 0.08F) material_pattern_weld {
     STAGE
 } material_pattern_weld;
 
-typedef struct ROLE(substance, 0.08F) material_pattern_welded_steel {
-    material_metal steel MEANING("Steel the acid leaves bright, ground and polished");
-    material_pattern_weld pattern;
-    STAGE
-} material_pattern_welded_steel;
-
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -161,7 +155,7 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
         const auto contrast = [&](const Layer band, const material_rhythm rhythm) {
             const float width = rhythm.gradation * rhythm.thickness / (1.0F + metal::abs(rhythm.fading));
             const float shift = width * rhythm.fading * (band.nearest == band.index ? 1.0F : -1.0F);
-            const Dual<2> across = coverage(along(band.contact, cut) - shift, metal::length(float2(undercut, 2.0F * width)));
+            const Dual<2> across = shape_coverage(along(band.contact, cut) - shift, metal::length(float2(undercut, 2.0F * width)));
             return (1.0F - 2.0F * across) * along((band.index & 1) != 0 ? -band.resolved : band.resolved, cut);
         };
         const Dual<2> order = contrast(stack.bed, billet.beds);
@@ -170,7 +164,7 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
     const Billet_place own = forging.undone(face, false);
     const Etched_steel seen = fold(Steps<2U>(own.weld.value < face.footprint() ? 2U : 1U), Etched_steel{}, [&](const uint index, const Etched_steel here) -> Etched_steel {
         const Etched_steel next = etched(index == 0U ? own.at : forging.undone(face, true).at);
-        return index == 0U ? next : Etched_steel{mix(next.share, here.share, coverage(-own.weld)), here.key};
+        return index == 0U ? next : Etched_steel{mix(next.share, here.share, shape_coverage(-own.weld)), here.key};
     });
     const float4 conductor = held.surface.conductor;
     const auto dark = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(
@@ -178,7 +172,5 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
     const Band_spectrum kept = mix(Band_spectrum(1.0F), Band_spectrum::reflecting(darkened), seen.share.value);
     return held.replaced(dark, seen.share, held.constituent + 1U).raised(seen.share * -etch).with<&Surface_state::conductor, &Surface_state::element>(held.conductor * kept, seen.key);
 }
-
-inline auto material_pattern_welded_steel::operator()(const Surface_state held) const -> Surface_state { return held >> steel >> pattern; }
 
 #endif

@@ -24,6 +24,36 @@ extension MTLDevice {
     }
 }
 
+// --- [DEPTH_STATES] --------------------------------------------------------------------
+
+private struct DepthKey: Hashable {
+    let device: ObjectIdentifier
+    let compare: MTLCompareFunction
+    let writes: Bool
+}
+
+private let depthStates = Mutex<[DepthKey: any MTLDepthStencilState]>([:])
+
+extension MTLDevice {
+    package func depthStencilState(_ compare: MTLCompareFunction, writes: Bool = false) throws(RenderingError) -> any MTLDepthStencilState {
+        try depthStates.withLock { states throws(RenderingError) in
+            let key = DepthKey(device: ObjectIdentifier(self), compare: compare, writes: writes)
+            switch states[key] {
+            case let state?: return state
+            case nil:
+                let descriptor = MTLDepthStencilDescriptor()
+                (descriptor.depthCompareFunction, descriptor.isDepthWriteEnabled) = (compare, writes)
+                switch makeDepthStencilState(descriptor: descriptor) {
+                case let state?:
+                    states[key] = state
+                    return state
+                case nil: throw .unavailable(.depthStencilState)
+                }
+            }
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTL4RenderPassDescriptor {

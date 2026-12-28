@@ -48,7 +48,9 @@ struct Pigment {
     Band_spectrum absorption;
     Band_spectrum scattering;
 
-    static auto from(const float3 color, const float scattering = 1.0F) -> Pigment;
+    static auto from(const Band_spectrum seen, const float scattering = 1.0F) -> Pigment;
+
+    static auto from(const float3 color, const float scattering = 1.0F) -> Pigment { return from(Band_spectrum::reflecting(color), scattering); }
 
     static auto from(const metal_colorant colorant, const float binder, const float solids) -> Pigment;
 
@@ -151,15 +153,10 @@ static inline auto grain_scattering(const float index, const float surrounding, 
     return metal::min3(regimes.x * contrast * (size * size) * (size * size), regimes.y * contrast * metal::sqrt(size), float4(regimes.z * metal::sqrt(contrast))) / grain;
 }
 
-static inline auto crowding(const float solids) -> float {
-    constexpr float densest = 0.64F;
-    return 1.0F - metal::powr(metal::min(solids, densest), 1.0F / 3.0F);
-}
-
 // --- [PIGMENTS]
 
-inline auto Pigment::from(const float3 color, const float scattering) -> Pigment {
-    return {Band_spectrum::reflecting(color).mapped([&](const float4 seen) { return kubelka_munk_ratio(seen) * scattering; }), scattering};
+inline auto Pigment::from(const Band_spectrum seen, const float scattering) -> Pigment {
+    return {seen.mapped([&](const float4 band) { return kubelka_munk_ratio(band) * scattering; }), scattering};
 }
 
 inline auto Pigment::from(const metal_colorant colorant, const float binder, const float solids) -> Pigment {
@@ -176,7 +173,7 @@ inline auto Pigment::from(const metal_colorant colorant, const float binder, con
     };
     const Band_spectrum absorption = ratio * (resolved ? turned(reference, body.grain) : Band_spectrum(1.0F)) * body.scattering;
     const Band_spectrum scattering = (resolved ? turned(binder, body.grain * coarser) : Band_spectrum(1.0F / coarser)) * body.scattering;
-    const float packed = body.packing > 0.0F ? crowding(solids) / crowding(body.packing) : 1.0F;
+    const float packed = body.packing > 0.0F ? metal::max(1.0F - solids, 0.0F) / (1.0F - body.packing) : 1.0F;
     const auto shadowed = [&](const float4 absorbed) {
         constexpr float meters = 1.0e-6F;
         return absorbed / (1.0F + metal::min(absorbed * (body.grain * meters / 3.0F), 1.0F) * (coarser - 1.0F));

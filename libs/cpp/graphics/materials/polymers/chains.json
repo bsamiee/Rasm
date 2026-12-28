@@ -4,915 +4,383 @@
             "source": "Twill plate under a sprayed clear coat, as a trim part is sold",
             "width": 0.3,
             "stages": [
-                {
-                    "stage": "material_composite",
-                    "base": "twill_carbon"
-                },
-                {
-                    "stage": "material_coating",
-                    "base": "lacquer"
-                }
+                { "stage": "material_composite", "base": "twill_carbon" },
+                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "lacquer" }] }
             ]
         },
         "sawn_boat_panel": {
             "source": "Edge square to the face",
             "width": 0.03,
             "stages": [
-                {
-                    "stage": "material_sawing",
-                    "base": "panel_edge"
-                },
-                {
-                    "stage": "material_composite",
-                    "base": "boat_panel"
-                }
+                { "stage": "material_sawing", "base": "panel_edge" },
+                { "stage": "material_composite", "base": "boat_panel" }
             ]
         },
         "routed_boat_panel": {
             "source": "Bevel of 45 degrees, as a router leaves for a closed corner",
             "width": 0.03,
             "stages": [
-                {
-                    "stage": "material_sawing",
-                    "base": "panel_edge",
-                    "angle": 0.7854
-                },
-                {
-                    "stage": "material_composite",
-                    "base": "boat_panel"
-                }
+                { "stage": "material_sawing", "base": "panel_edge", "angle": 0.7854 },
+                { "stage": "material_composite", "base": "boat_panel" }
             ]
         },
         "routed_carbon_panel": {
             "width": 0.03,
             "stages": [
-                {
-                    "stage": "material_sawing",
-                    "base": "panel_edge",
-                    "angle": 0.7854
-                },
-                {
-                    "stage": "material_composite",
-                    "base": "honeycomb_panel"
-                }
+                { "stage": "material_sawing", "base": "panel_edge", "angle": 0.7854 },
+                { "stage": "material_composite", "base": "honeycomb_panel" }
             ]
         },
         "wrapped_carton": {
             "source": "Kraft liner under hand film, as a wrapped pallet shows its cartons",
             "width": 0.8,
             "stages": [
-                {
-                    "stage": "material_paper",
-                    "base": "kraft"
-                },
-                {
-                    "stage": "material_sheeting",
-                    "base": "pallet_wrap"
-                },
-                {
-                    "stage": "material_tension",
-                    "base": "wound_film"
-                }
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_sheeting", "base": "pallet_wrap" },
+                { "stage": "material_tension", "base": "wound_film" }
             ]
         },
         "glossy_abs": {
-            "synonyms": [
-                "glossy plastic",
-                "piano white plastic"
-            ],
+            "synonyms": ["glossy plastic", "piano white plastic"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "abs_white"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "pinpoint_gate"
-                }
+                { "stage": "material_compound", "base": "abs_white" },
+                { "stage": "material_molding", "base": "pinpoint_gate" }
             ]
         },
         "worn_abs": {
-            "synonyms": [
-                "scuffed plastic",
-                "handled plastic"
-            ],
+            "synonyms": ["scuffed plastic", "handled plastic"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "abs_white"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_12"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "nicks",
-                    "name": "nicks"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "hairlines",
-                    "name": "hairlines"
-                },
-                {
-                    "stage": "material_bloom",
-                    "base": "rubbed",
-                    "name": "rubbed"
-                }
+                { "stage": "material_compound", "base": "abs_white" },
+                { "stage": "material_marks", "base": "vdi_12" },
+                { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
+                { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" },
+                { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
             ]
         },
         "yellowed_abs": {
-            "synonyms": [
-                "retro computer case",
-                "aged plastic"
-            ],
+            "synonyms": ["retro computer case", "aged plastic"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "abs_white"
-                },
-                {
-                    "stage": "material_etching",
-                    "base": "sand"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_12"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "pinpoint_gate"
-                },
-                {
-                    "stage": "material_photoaging",
-                    "base": "window_sill"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "nicks",
-                    "name": "nicks"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "hairlines",
-                    "name": "hairlines"
-                },
-                {
-                    "stage": "material_bloom",
-                    "base": "rubbed",
-                    "name": "rubbed"
-                }
+                { "stage": "material_compound", "base": "abs_white" },
+                { "stage": "material_etching", "base": "sand" },
+                { "stage": "material_marks", "base": "vdi_12" },
+                { "stage": "material_molding", "base": "pinpoint_gate" },
+                { "stage": "material_photoaging", "base": "window_sill" },
+                { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
+                { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" },
+                { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
             ]
         },
         "textured_abs": {
-            "synonyms": [
-                "spark-eroded plastic",
-                "VDI texture"
-            ],
+            "synonyms": ["spark-eroded plastic", "VDI texture"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "abs_black"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_30"
-                }
+                { "stage": "material_compound", "base": "abs_black" },
+                { "stage": "material_marks", "base": "vdi_30" }
             ]
         },
         "silver_abs": {
-            "synonyms": [
-                "metallic plastic",
-                "mold-in-color silver"
-            ],
+            "synonyms": ["metallic plastic", "mold-in-color silver"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "abs_silver"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "opposed_gates",
-                    "weld_loss": 0.85,
-                    "shrinkage": 0.0055
-                }
+                { "stage": "material_compound", "base": "abs_silver" },
+                { "stage": "material_molding", "base": "opposed_gates", "weld_loss": 0.85, "shrinkage": 0.0055 }
             ]
         },
         "stress_whitened_abs": {
-            "synonyms": [
-                "bent plastic",
-                "dented plastic"
-            ],
+            "synonyms": ["bent plastic", "dented plastic"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "abs_black"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_18"
-                },
-                {
-                    "stage": "material_stress_whitening",
-                    "base": "polystyrene"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "nicks",
-                    "name": "nicks"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "hairlines",
-                    "name": "hairlines"
-                }
+                { "stage": "material_compound", "base": "abs_black" },
+                { "stage": "material_marks", "base": "vdi_18" },
+                { "stage": "material_stress_whitening", "base": "polystyrene" },
+                { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
+                { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" }
             ]
         },
         "etched_polypropylene": {
-            "synonyms": [
-                "stippled plastic"
-            ],
+            "synonyms": ["stippled plastic"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polypropylene"
-                },
-                {
-                    "stage": "material_etching",
-                    "base": "stipple"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_24"
-                }
+                { "stage": "material_compound", "base": "polypropylene" },
+                { "stage": "material_etching", "base": "stipple" },
+                { "stage": "material_marks", "base": "vdi_24" }
             ]
         },
         "weld_lined_polypropylene": {
-            "synonyms": [
-                "knit lines"
-            ],
+            "synonyms": ["knit lines"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polypropylene"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "opposed_gates"
-                }
+                { "stage": "material_compound", "base": "polypropylene" },
+                { "stage": "material_molding", "base": "opposed_gates" }
             ]
         },
         "haircell_polypropylene": {
-            "synonyms": [
-                "equipment case plastic"
-            ],
+            "synonyms": ["equipment case plastic"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polypropylene"
-                },
-                {
-                    "stage": "material_embossing",
-                    "base": "haircell"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_18"
-                }
+                { "stage": "material_compound", "base": "polypropylene" },
+                { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
+                { "stage": "material_marks", "base": "vdi_18" }
             ]
         },
         "chalked_polypropylene": {
-            "synonyms": [
-                "garden chair",
-                "sun-bleached plastic"
-            ],
+            "synonyms": ["garden chair", "sun-bleached plastic"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polypropylene_green"
-                },
-                {
-                    "stage": "material_etching",
-                    "base": "sand"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "crate",
-                    "ejectors": {
-                        "radius": 0.0
-                    }
-                },
-                {
-                    "stage": "material_photoaging",
-                    "base": "garden"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "nicks",
-                    "name": "nicks"
-                }
+                { "stage": "material_compound", "base": "polypropylene_green" },
+                { "stage": "material_etching", "base": "sand" },
+                { "stage": "material_molding", "base": "crate", "ejectors": { "radius": 0.0 } },
+                { "stage": "material_photoaging", "base": "garden" },
+                { "stage": "material_scratches", "base": "nicks", "name": "nicks" }
             ]
         },
         "leather_grain_vinyl": {
-            "synonyms": [
-                "faux leather",
-                "PVC upholstery"
-            ],
+            "synonyms": ["faux leather", "PVC upholstery"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "vinyl"
-                },
-                {
-                    "stage": "material_embossing",
-                    "grain": "pebble"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_18"
-                }
+                { "stage": "material_compound", "base": "vinyl" },
+                { "stage": "material_embossing", "base": "grained", "flattening": 0.0, "with": [{ "stage": "material_hide", "base": "haircell", "grain": "pebble" }] },
+                { "stage": "material_marks", "base": "vdi_18" }
             ]
         },
         "frosted_acrylic": {
-            "synonyms": [
-                "matte plexiglass"
-            ],
+            "synonyms": ["matte plexiglass"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "acrylic"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_24"
-                }
+                { "stage": "material_compound", "base": "acrylic" },
+                { "stage": "material_marks", "base": "vdi_24" }
             ]
         },
         "crazed_acrylic": {
-            "synonyms": [
-                "old skylight"
-            ],
+            "synonyms": ["old skylight"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "acrylic"
-                },
-                {
-                    "stage": "material_photoaging",
-                    "base": "skylight"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "nicks",
-                    "name": "nicks"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "hairlines",
-                    "name": "hairlines"
-                }
+                { "stage": "material_compound", "base": "acrylic" },
+                { "stage": "material_photoaging", "base": "skylight" },
+                { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
+                { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" }
             ]
         },
         "frosted_polycarbonate": {
-            "synonyms": [
-                "lamp diffuser"
-            ],
+            "synonyms": ["lamp diffuser"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polycarbonate"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_30"
-                }
+                { "stage": "material_compound", "base": "polycarbonate" },
+                { "stage": "material_marks", "base": "vdi_30" }
             ]
         },
         "splayed_polystyrene": {
-            "synonyms": [
-                "silver streaks",
-                "wet molding"
-            ],
+            "synonyms": ["silver streaks", "wet molding"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polystyrene_amber"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "wet_granules"
-                }
+                { "stage": "material_compound", "base": "polystyrene_amber" },
+                { "stage": "material_molding", "base": "wet_granules" }
             ]
         },
         "molded_silicone": {
-            "synonyms": [
-                "silicone rubber"
-            ],
+            "synonyms": ["silicone rubber"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "silicone"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_18"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "split"
-                }
+                { "stage": "material_compound", "base": "silicone" },
+                { "stage": "material_marks", "base": "vdi_18" },
+                { "stage": "material_molding", "base": "split" }
             ]
         },
         "polyethylene_crate": {
-            "synonyms": [
-                "bottle crate",
-                "milk crate"
-            ],
+            "synonyms": ["bottle crate", "milk crate"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polyethylene_blue"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_24"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "crate"
-                },
-                {
-                    "stage": "material_stress_whitening",
-                    "base": "polypropylene",
-                    "marks": {
-                        "share": 0.004
-                    }
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "nicks",
-                    "name": "nicks"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "hairlines",
-                    "name": "hairlines"
-                }
+                { "stage": "material_compound", "base": "polyethylene_blue" },
+                { "stage": "material_marks", "base": "vdi_24" },
+                { "stage": "material_molding", "base": "crate" },
+                { "stage": "material_stress_whitening", "base": "polypropylene", "marks": { "share": 0.004 } },
+                { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
+                { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" }
             ]
         },
         "dimpled_polyethylene": {
-            "synonyms": [
-                "drainage membrane"
-            ],
+            "synonyms": ["drainage membrane"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polyethylene_black"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_18"
-                },
-                {
-                    "stage": "material_bosses",
-                    "base": "dimples"
-                }
+                { "stage": "material_compound", "base": "polyethylene_black" },
+                { "stage": "material_marks", "base": "vdi_18" },
+                { "stage": "material_bosses", "base": "dimples" }
             ]
         },
         "bubble_wrap": {
-            "synonyms": [
-                "air cushion film"
-            ],
+            "synonyms": ["air cushion film"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polyethylene"
-                },
-                {
-                    "stage": "material_bosses",
-                    "base": "bubbles"
-                },
-                {
-                    "stage": "material_tire_face",
-                    "tread": {
-                        "depth": 0.0012,
-                        "draft": 0.0016,
-                        "spacing": 0.0273,
-                        "width": [
-                            0.0006,
-                            0.0006
-                        ]
-                    }
-                }
+                { "stage": "material_compound", "base": "polyethylene" },
+                { "stage": "material_bosses", "base": "bubbles" },
+                { "stage": "material_tire_face", "tread": { "depth": 0.0012, "draft": 0.0016, "spacing": 0.0273, "width": [0.0006, 0.0006] } }
             ]
         },
         "printed_polylactide": {
-            "synonyms": [
-                "FDM print",
-                "3D-printed wall"
-            ],
+            "synonyms": ["FDM print", "3D-printed wall"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polylactide"
-                },
-                {
-                    "stage": "material_printing",
-                    "base": "side"
-                }
+                { "stage": "material_compound", "base": "polylactide" },
+                { "stage": "material_printing", "base": "side" }
             ]
         },
         "printed_slope": {
-            "synonyms": [
-                "stair-stepped print"
-            ],
+            "synonyms": ["stair-stepped print"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polylactide_white"
-                },
-                {
-                    "stage": "material_printing",
-                    "base": "slope"
-                }
+                { "stage": "material_compound", "base": "polylactide_white" },
+                { "stage": "material_printing", "base": "slope" }
             ]
         },
         "printed_top_layer": {
-            "synonyms": [
-                "3D print top surface"
-            ],
+            "synonyms": ["3D print top surface"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polylactide_white"
-                },
-                {
-                    "stage": "material_printing",
-                    "base": "top"
-                }
+                { "stage": "material_compound", "base": "polylactide_white" },
+                { "stage": "material_printing", "base": "top" }
             ]
         },
         "printed_resin": {
-            "synonyms": [
-                "SLA print"
-            ],
+            "synonyms": ["SLA print"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "photopolymer_gray"
-                },
-                {
-                    "stage": "material_printing",
-                    "base": "cured"
-                }
+                { "stage": "material_compound", "base": "photopolymer_gray" },
+                { "stage": "material_printing", "base": "cured" }
             ]
         },
         "sintered_nylon": {
-            "synonyms": [
-                "SLS print",
-                "PA12 print"
-            ],
+            "synonyms": ["SLS print", "PA12 print"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "nylon_powder"
-                },
-                {
-                    "stage": "material_printing",
-                    "base": "sintered"
-                }
+                { "stage": "material_compound", "base": "nylon_powder" },
+                { "stage": "material_printing", "base": "sintered" }
             ]
         },
         "molded_rubber": {
-            "synonyms": [
-                "black rubber"
-            ],
+            "synonyms": ["black rubber"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "natural_rubber"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_24"
-                },
-                {
-                    "stage": "material_bloom",
-                    "base": "wax",
-                    "name": "wax"
-                }
+                { "stage": "material_compound", "base": "natural_rubber" },
+                { "stage": "material_marks", "base": "vdi_24" },
+                { "stage": "material_bloom", "base": "wax", "name": "wax" }
             ]
         },
         "studded_rubber_floor": {
-            "synonyms": [
-                "coin floor",
-                "Pirelli floor"
-            ],
+            "synonyms": ["coin floor", "Pirelli floor"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "natural_rubber"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_36"
-                },
-                {
-                    "stage": "material_bosses",
-                    "base": "studs"
-                },
-                {
-                    "stage": "material_bloom",
-                    "base": "wax",
-                    "name": "wax"
-                }
+                { "stage": "material_compound", "base": "natural_rubber" },
+                { "stage": "material_marks", "base": "vdi_36" },
+                { "stage": "material_bosses", "base": "studs" },
+                { "stage": "material_bloom", "base": "wax", "name": "wax" }
             ]
         },
         "tire_tread": {
-            "synonyms": [
-                "car tire"
-            ],
+            "synonyms": ["car tire"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "styrene_butadiene"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_30"
-                },
-                {
-                    "stage": "material_tire_face",
-                    "base": "road"
-                },
-                {
-                    "stage": "material_bloom",
-                    "base": "wax",
-                    "name": "wax"
-                }
+                { "stage": "material_compound", "base": "styrene_butadiene" },
+                { "stage": "material_marks", "base": "vdi_30" },
+                { "stage": "material_tire_face", "base": "road" },
+                { "stage": "material_bloom", "base": "wax", "name": "wax" }
             ]
         },
         "worn_tire_tread": {
-            "synonyms": [
-                "old tire"
-            ],
+            "synonyms": ["old tire"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "styrene_butadiene"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_30"
-                },
-                {
-                    "stage": "material_tire_face",
-                    "base": "worn_road"
-                },
-                {
-                    "stage": "material_photoaging",
-                    "base": "sidewalk"
-                },
-                {
-                    "stage": "material_bloom",
-                    "base": "antiozonant",
-                    "name": "antiozonant"
-                }
+                { "stage": "material_compound", "base": "styrene_butadiene" },
+                { "stage": "material_marks", "base": "vdi_30" },
+                { "stage": "material_tire_face", "base": "worn_road" },
+                { "stage": "material_photoaging", "base": "sidewalk" },
+                { "stage": "material_bloom", "base": "antiozonant", "name": "antiozonant" }
             ]
         },
         "poured_epdm_floor": {
-            "synonyms": [
-                "playground rubber",
-                "wet-pour rubber"
-            ],
+            "synonyms": ["playground rubber", "wet-pour rubber"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "epdm_red"
-                },
-                {
-                    "stage": "material_granules",
-                    "base": "sports_floor"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_36"
-                }
+                { "stage": "material_compound", "base": "epdm_red" },
+                { "stage": "material_granules", "base": "sports_floor" },
+                { "stage": "material_marks", "base": "vdi_36" }
             ]
         },
         "expanded_polystyrene": {
-            "synonyms": [
-                "EPS foam",
-                "bead board"
-            ],
+            "synonyms": ["EPS foam", "bead board"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polystyrene"
-                },
-                {
-                    "stage": "material_granules",
-                    "base": "expanded_beads"
-                },
-                {
-                    "stage": "material_foaming",
-                    "base": "bead_voids"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_24"
-                },
-                {
-                    "stage": "material_stress_whitening",
-                    "base": "handling"
-                }
+                { "stage": "material_compound", "base": "polystyrene" },
+                { "stage": "material_granules", "base": "expanded_beads" },
+                { "stage": "material_foaming", "base": "bead_voids" },
+                { "stage": "material_marks", "base": "vdi_24" },
+                { "stage": "material_stress_whitening", "base": "handling" }
             ]
         },
         "recycled_polyethylene": {
-            "synonyms": [
-                "recycled plastic sheet",
-                "bottle-cap board"
-            ],
+            "synonyms": ["recycled plastic sheet", "bottle-cap board"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polyethylene",
-                    "body": {
-                        "color": [
-                            0.66,
-                            0.65,
-                            0.6
-                        ]
-                    }
-                },
-                {
-                    "stage": "material_granules",
-                    "base": "shredded_bottles"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_18"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "nicks",
-                    "name": "nicks"
-                },
-                {
-                    "stage": "material_scratches",
-                    "base": "hairlines",
-                    "name": "hairlines"
-                }
+                { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.66, 0.65, 0.6] } },
+                { "stage": "material_granules", "base": "shredded_bottles" },
+                { "stage": "material_marks", "base": "vdi_18" },
+                { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
+                { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" }
             ]
         },
         "polyurethane_foam": {
-            "synonyms": [
-                "foam rubber",
-                "mattress foam"
-            ],
+            "synonyms": ["foam rubber", "mattress foam"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polyurethane"
-                },
-                {
-                    "stage": "material_foaming",
-                    "base": "flexible_slab"
-                }
+                { "stage": "material_compound", "base": "polyurethane" },
+                { "stage": "material_foaming", "base": "flexible_slab" }
             ]
         },
         "reticulated_foam": {
-            "synonyms": [
-                "filter foam"
-            ],
+            "synonyms": ["filter foam"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polyurethane_charcoal"
-                },
-                {
-                    "stage": "material_foaming",
-                    "base": "reticulated"
-                }
+                { "stage": "material_compound", "base": "polyurethane_charcoal" },
+                { "stage": "material_foaming", "base": "reticulated" }
             ]
         },
         "silicone_sponge": {
-            "synonyms": [
-                "closed-cell silicone"
-            ],
+            "synonyms": ["closed-cell silicone"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "silicone"
-                },
-                {
-                    "stage": "material_foaming",
-                    "base": "closed_cell_rubber"
-                }
+                { "stage": "material_compound", "base": "silicone" },
+                { "stage": "material_foaming", "base": "closed_cell_rubber" }
             ]
         },
         "cellulose_sponge": {
-            "synonyms": [
-                "kitchen sponge"
-            ],
+            "synonyms": ["kitchen sponge"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "cellulose"
-                },
-                {
-                    "stage": "material_foaming",
-                    "base": "cellulose_sponge"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_45"
-                }
+                { "stage": "material_compound", "base": "cellulose" },
+                { "stage": "material_foaming", "base": "cellulose_sponge" },
+                { "stage": "material_marks", "base": "vdi_45" }
             ]
         },
         "handled_abs_housing": {
-            "synonyms": [
-                "polished-by-hand plastic",
-                "worn keyboard case"
-            ],
+            "synonyms": ["polished-by-hand plastic", "worn keyboard case"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "abs_black"
-                },
-                {
-                    "stage": "material_embossing",
-                    "base": "haircell"
-                },
-                {
-                    "stage": "material_marks",
-                    "base": "vdi_24"
-                },
-                {
-                    "stage": "material_molding",
-                    "base": "pinpoint_gate"
-                },
-                {
-                    "stage": "material_abrasion",
-                    "base": "handled"
-                }
+                { "stage": "material_compound", "base": "abs_black" },
+                { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
+                { "stage": "material_marks", "base": "vdi_24" },
+                { "stage": "material_molding", "base": "pinpoint_gate" },
+                { "stage": "material_abrasion", "base": "handled" }
             ]
         },
         "sanded_print": {
-            "synonyms": [
-                "sanded 3D print"
-            ],
+            "synonyms": ["sanded 3D print"],
             "width": 0.1,
             "stages": [
-                {
-                    "stage": "material_compound",
-                    "base": "polylactide_white"
-                },
-                {
-                    "stage": "material_printing",
-                    "base": "side"
-                },
-                {
-                    "stage": "material_abrasion",
-                    "base": "sanded_layers"
-                }
+                { "stage": "material_compound", "base": "polylactide_white" },
+                { "stage": "material_printing", "base": "side" },
+                { "stage": "material_abrasion", "base": "sanded_layers" }
             ]
         }
     }

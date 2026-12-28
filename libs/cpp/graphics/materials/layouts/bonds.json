@@ -1,5 +1,10 @@
 {
-    "material_unit_size": { "standard": { "source": "BS 3921, 215 by 102.5 by 65 mm", "size": [0.215, 0.065, 0.1025] }, "roman": { "size": [0.295, 0.041, 0.0925] }, "seljuk": { "source": "Bakirer 1980, METU JFA 6(2), p. 149, half bricks of the second group", "size": [0.19, 0.04, 0.09] } },
+    "material_unit_size": {
+        "standard": { "source": "BS 3921, 215 by 102.5 by 65 mm", "size": [0.215, 0.065, 0.1025] },
+        "roman": { "size": [0.295, 0.041, 0.0925] },
+        "barsian": { "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "size": [0.27, 0.055, 0.27] },
+        "seljuk": { "source": "Bakirer 1980, METU JFA 6(2), p. 149, half bricks of the first group", "size": [0.21, 0.04, 0.1] }
+    },
     "material_unit_kind": {
         "stretcher": { "name": "stretcher" },
         "header": { "name": "header" },
@@ -11,31 +16,41 @@
         "upright": { "name": "upright" },
         "glazed": { "name": "glazed" },
         "burnt": { "name": "burnt" },
+        "squint": { "name": "squint" },
+        "sunk": { "name": "sunk", "source": "Estimate, as no source states the depth", "projection": -0.03 },
         "raised": { "name": "raised", "projection": 0.009 },
         "plug": { "name": "plug", "projection": -0.008 },
         "cavity": { "name": "cavity", "vacant": 1 }
     },
-    "material_joint_width": { "perpend": { "source": "BS 8000-3, 10 mm within 3 mm", "name": "perpend", "width": 0.01, "least": 0.007, "most": 0.013, "depth": 0.02 }, "bed": { "base": "perpend", "name": "bed" }, "collar": { "base": "perpend", "name": "collar" }, "tight": { "name": "tight" } },
+    "material_joint_width": {
+        "perpend": { "source": "Guide to Standards and Tolerances 2015, Victoria: beds of 10 mm within 3 mm, perpends of 5 mm or more", "name": "perpend", "width": 0.01, "least": 0.005, "most": 0.015, "depth": 0.02 },
+        "bed": { "source": "Guide to Standards and Tolerances 2015, Victoria: beds of 10 mm within 3 mm, perpends of 5 mm or more", "name": "bed", "width": 0.01, "least": 0.007, "most": 0.013, "depth": 0.02 },
+        "collar": { "base": "perpend", "name": "collar" },
+        "tight": { "name": "tight" }
+    },
     "material_division_unit": {
         "stretcher": { "span": [1, 0, 0], "kind": "stretcher" },
         "header": { "span": [0, 0, 1], "kind": "header" },
         "three_quarter_bat": { "span": [0.75, 0, 0], "kind": "three_quarter_bat" },
+        "quoin_header": { "base": "header", "around": [1, 0, 0] },
         "queen_closer": { "span": [0.25, 0, 0], "kind": "queen_closer" },
+        "squint_stretcher": { "source": "AN.1.1 to AN.1.3 for corners of 150, 135 and 120 degrees, https://bespokebrick.com/brick-education/special-shapes/", "span": [0.75, 0, 0], "around": [0.25, 0, 0], "kind": "squint" },
+        "squint_header": { "source": "AN.1.1 to AN.1.3 for corners of 150, 135 and 120 degrees, https://bespokebrick.com/brick-education/special-shapes/", "span": [0.25, 0, 0], "around": [0.75, 0, 0], "kind": "squint" },
         "soldier": { "span": [0, 1, 0], "kind": "soldier", "quarters": 1 },
         "shiner": { "span": [1, 0, 0], "kind": "shiner" },
         "rowlock": { "span": [0, 1, 0], "kind": "rowlock", "quarters": 1 }
     },
     "material_division": {
-        "stretchers": { "name": "stretchers", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.25, 0, 0], "units": ["stretcher"] },
-        "lapped": { "name": "lapped", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.5, 0, 0], "least": [0.25, 0, 0], "first": ["header"], "units": ["stretcher"] },
-        "headers": { "name": "headers", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.25, 0, 0], "least": [0, 0, 0.5], "first": ["header", "queen_closer"], "units": ["header"] },
+        "stretchers": { "name": "stretchers", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.25, 0, 0], "endings": [{ "name": "squint", "units": ["squint_stretcher"] }], "units": ["stretcher"] },
+        "lapped": { "name": "lapped", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.5, 0, 0], "least": [0.25, 0, 0], "first": ["quoin_header"], "endings": [{ "name": "squint", "units": ["squint_header"] }], "units": ["stretcher"] },
+        "headers": { "name": "headers", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.25, 0, 0], "least": [0, 0, 0.5], "first": ["quoin_header", "queen_closer"], "units": ["header"] },
         "leaves": { "name": "leaves", "axis": "through", "joint": "collar", "units": [{ "span": [0, 0, 1] }] },
         "hollow": { "name": "hollow", "axis": "through", "joint": "tight", "first": [{ "span": [0, 0, 1] }], "units": [{ "kind": "cavity" }], "last": [{ "span": [0, 0, 1] }] }
     },
     "material_bond": {
         "running": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header"],
+            "kinds": ["stretcher", "header", "squint"],
             "joints": ["perpend", "bed"],
             "divisions": [
                 {
@@ -55,7 +70,7 @@
             "joints": ["perpend", "bed"],
             "divisions": [
                 { "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "inside": "stretchers" }] },
-                { "base": "stretchers", "cut": "last", "advance": [0.33333334, 0, 0] }
+                { "base": "stretchers", "cut": "last", "advance": [0.33333334, 0, 0], "endings": [] }
             ]
         },
         "quarter_raking": { "base": "third", "divisions": { "stretchers": { "advance": [0.25, 0, 0] } } },
@@ -72,8 +87,8 @@
                         { "span": [0, 1, 0], "count": 4, "inside": "falling" }
                     ]
                 },
-                { "base": "stretchers", "name": "rising", "cut": "last", "advance": [0.25, 0, 0] },
-                { "base": "stretchers", "name": "falling", "cut": "last", "advance": [-0.25, 0, 0] }
+                { "base": "stretchers", "name": "rising", "cut": "last", "advance": [0.25, 0, 0], "endings": [] },
+                { "base": "stretchers", "name": "falling", "cut": "last", "advance": [-0.25, 0, 0], "endings": [] }
             ]
         },
         "stack": { "base": "third", "divisions": { "stretchers": { "cut": "ends", "advance": [0, 0, 0] } } },
@@ -108,7 +123,7 @@
                     ]
                 },
                 { "name": "stretcher_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": ["stretcher", "header"] },
-                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["header", "queen_closer"], "units": ["stretcher", "header"] }
+                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["quoin_header", "queen_closer"], "units": ["stretcher", "header"] }
             ]
         },
         "flemish_diaper": {
@@ -142,7 +157,7 @@
                     ]
                 },
                 { "name": "stretcher_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": [{ "base": "stretcher", "count": 2 }, "header"] },
-                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["header", "queen_closer"], "units": ["header", { "base": "stretcher", "count": 2 }] }
+                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["quoin_header", "queen_closer"], "units": ["header", { "base": "stretcher", "count": 2 }] }
             ]
         },
         "sussex": {
@@ -159,7 +174,7 @@
                     ]
                 },
                 { "name": "stretcher_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": [{ "base": "stretcher", "count": 3 }, "header"] },
-                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [1.25, 0, 0], "least": [0.5, 0, 0], "first": ["header", "three_quarter_bat"], "units": ["header", { "base": "stretcher", "count": 3 }] }
+                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [1.25, 0, 0], "least": [0.5, 0, 0], "first": ["quoin_header", "three_quarter_bat"], "units": ["header", { "base": "stretcher", "count": 3 }] }
             ]
         },
         "english": {
@@ -175,7 +190,7 @@
                         { "span": [0, 1, 0], "inside": "headers" }
                     ]
                 },
-                "stretchers",
+                { "base": "stretchers", "endings": [] },
                 "headers"
             ]
         },
@@ -194,9 +209,9 @@
                         { "span": [0, 1, 0], "inside": "headers" }
                     ]
                 },
-                "stretchers",
+                { "base": "stretchers", "endings": [] },
                 "headers",
-                { "base": "lapped", "name": "crossed", "first": ["stretcher", "header"] }
+                { "base": "lapped", "name": "crossed", "first": ["stretcher", "header"], "endings": [] }
             ]
         },
         "dutch": {
@@ -214,9 +229,9 @@
                         { "span": [0, 1, 0], "inside": "headers" }
                     ]
                 },
-                { "base": "stretchers", "shift": [0.75, 0, 0], "first": ["three_quarter_bat"] },
-                { "base": "headers", "shift": [0, 0, 0], "first": [] },
-                { "base": "lapped", "name": "crossed", "shift": [0.25, 0, 0], "first": ["three_quarter_bat", "header"] }
+                { "base": "stretchers", "shift": [0.75, 0, 0], "first": ["three_quarter_bat"], "endings": [] },
+                { "base": "headers", "shift": [0, 0, 0], "first": [{ "base": "quoin_header", "around": [0.75, 0, 0] }] },
+                { "base": "lapped", "name": "crossed", "shift": [0.25, 0, 0], "first": ["three_quarter_bat", "header"], "endings": [] }
             ]
         },
         "english_garden_wall": {
@@ -234,8 +249,8 @@
                         { "span": [0, 1, 0], "inside": "headers" }
                     ]
                 },
-                "stretchers",
-                "lapped",
+                { "base": "stretchers", "endings": [] },
+                { "base": "lapped", "endings": [] },
                 "headers"
             ]
         },
@@ -256,8 +271,54 @@
                         { "span": [0, 1, 0], "inside": "headers" }
                     ]
                 },
-                "stretchers",
-                "lapped",
+                { "base": "stretchers", "endings": [] },
+                { "base": "lapped", "endings": [] },
+                "headers"
+            ]
+        },
+        "common_uneven": {
+            "source": "Lifts of four to six stretching courses in an order of their own",
+            "kinds": ["stretcher", "header", "queen_closer"],
+            "joints": ["perpend", "bed"],
+            "divisions": [
+                {
+                    "axis": "up",
+                    "joint": "bed",
+                    "shuffled": 1,
+                    "units": [
+                        { "span": [0, 5, 0], "inside": "lift_4" },
+                        { "span": [0, 6, 0], "inside": "lift_5" },
+                        { "span": [0, 7, 0], "inside": "lift_6" }
+                    ]
+                },
+                {
+                    "name": "lift_4",
+                    "axis": "up",
+                    "joint": "bed",
+                    "units": [
+                        { "span": [0, 1, 0], "count": 4, "inside": "broken" },
+                        { "span": [0, 1, 0], "inside": "headers" }
+                    ]
+                },
+                {
+                    "name": "lift_5",
+                    "axis": "up",
+                    "joint": "bed",
+                    "units": [
+                        { "span": [0, 1, 0], "count": 5, "inside": "broken" },
+                        { "span": [0, 1, 0], "inside": "headers" }
+                    ]
+                },
+                {
+                    "name": "lift_6",
+                    "axis": "up",
+                    "joint": "bed",
+                    "units": [
+                        { "span": [0, 1, 0], "count": 6, "inside": "broken" },
+                        { "span": [0, 1, 0], "inside": "headers" }
+                    ]
+                },
+                { "base": "stretchers", "name": "broken", "advance": [0.5, 0, 0], "endings": [] },
                 "headers"
             ]
         },
@@ -285,8 +346,8 @@
                         { "span": [1, 0, 0], "inside": "soldiers" }
                     ]
                 },
-                "stretchers",
-                "lapped",
+                { "base": "stretchers", "endings": [] },
+                { "base": "lapped", "endings": [] },
                 { "name": "soldiers", "axis": "along", "cut": "middle", "joint": "perpend", "units": ["soldier"] }
             ]
         },
@@ -326,9 +387,9 @@
                         { "span": [0, 1, 0], "count": 2, "size": "roman", "inside": "roman" }
                     ]
                 },
-                "stretchers",
-                "lapped",
-                { "base": "stretchers", "name": "roman", "advance": [0.5, 0, 0], "units": [{ "base": "stretcher", "size": "roman" }] }
+                { "base": "stretchers", "endings": [] },
+                { "base": "lapped", "endings": [] },
+                { "base": "stretchers", "name": "roman", "advance": [0.5, 0, 0], "units": [{ "base": "stretcher", "size": "roman" }], "endings": [] }
             ]
         },
         "one_brick_flemish": {
@@ -344,7 +405,7 @@
                     ]
                 },
                 { "name": "stretcher_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": [{ "base": "stretcher", "inside": "leaves" }, "header"] },
-                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["header", { "base": "queen_closer", "inside": "leaves" }], "units": [{ "base": "stretcher", "inside": "leaves" }, "header"] },
+                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["quoin_header", { "base": "queen_closer", "inside": "leaves" }], "units": [{ "base": "stretcher", "inside": "leaves" }, "header"] },
                 "leaves"
             ]
         },
@@ -380,7 +441,7 @@
                     "shift": [0.75, 0, 0],
                     "least": [0.5, 0, 0],
                     "first": [
-                        { "base": "header", "inside": "tie" },
+                        { "base": "quoin_header", "inside": "tie" },
                         { "base": "queen_closer", "inside": "hollow" }
                     ],
                     "units": [
@@ -475,6 +536,31 @@
                 }
             ],
             "divisions": [{ "drawing": "steps" }]
+        },
+        "barsian": {
+            "source": "Minaret of the Friday mosque at Barsian, 1097: Smith 1936, Manars, figs 207-208, and Smith 1937, Barsian, Ars Islamica 4, p. 16. Read from the photograph to one module",
+            "kinds": ["stretcher", "soldier", "sunk"],
+            "joints": [
+                { "base": "perpend", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.045, "least": 0.045, "most": 0.06 },
+                { "base": "bed", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.019, "least": 0.015, "most": 0.025 }
+            ],
+            "drawings": [
+                {
+                    "name": "lozenges",
+                    "columns": 16,
+                    "across": [0.33333334, 0, 0],
+                    "rise": [0, 1, 0],
+                    "perpend": "perpend",
+                    "bed": "bed",
+                    "letters": [
+                        { "name": "-", "inside": "ground", "joined": "along" },
+                        { "name": "|", "kind": "soldier", "quarters": 1, "joined": "up" },
+                        { "name": "o", "kind": "sunk", "joined": "along" }
+                    ],
+                    "marks": ["oo||---|||---||o", "o||---||-||---||", "||---||---||---|", "|---||-----||---", "---||---|---||--", "--||---|||---||-", "-||---||o||---||", "||---||ooo||---|", "-||---||o||---||", "--||---|||---||-", "---||---|---||--", "|---||-----||---", "||---||---||---|", "o||---||-||---||"]
+                }
+            ],
+            "divisions": [{ "drawing": "lozenges" }, { "name": "ground", "axis": "along", "joint": "perpend", "advance": [0, 0, 0], "least": [0.33333334, 0, 0], "units": ["stretcher"] }]
         },
         "herringbone": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",

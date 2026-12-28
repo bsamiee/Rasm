@@ -3,7 +3,7 @@
 #include "exposure.h"
 #include "fading.h"
 #include "frost.h"
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 #include "growth.h"
 #include "handling.h"
 #include "leaks.h"
@@ -16,15 +16,14 @@
 // --- [HANDLING]
 
 MATERIAL_LOSS(material_abrasion);
-MATERIAL_WEAR(material_scratches);
-MATERIAL_JOIN(material_stripping);
+MATERIAL_LOSS(material_scratches);
 MATERIAL_STAGE(material_fingerprints);
 MATERIAL_STAGE(material_dust);
 MATERIAL_LOSS(material_wiping);
 
 // --- [ENVIRONMENTAL_EXPOSURE]
 
-MATERIAL_STAGE(material_weathering);
+MATERIAL_LOSS(material_weathering);
 MATERIAL_STAGE(material_fading);
 MATERIAL_LOSS(material_rising_damp);
 MATERIAL_STAGE(material_frost);

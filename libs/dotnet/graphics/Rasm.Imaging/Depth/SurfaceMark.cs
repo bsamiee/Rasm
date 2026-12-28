@@ -26,6 +26,10 @@ public sealed record MarkPaper(MarkProjection Projection) {
     public float Least { get; init; }
 
     [Range(2, int.MaxValue)] public int Growth { get; init; } = 2;
+
+    [Description("Most steps a unit grows by, with none growing as far as the view asks")]
+    public Option<uint> Steps { get; init; }
+
     [Range(0f, 1f)] public float Aspect { get; init; } = 0.2f;
 
     [Description("Sharpness with which one plane gives way to the next, with zero using only the strongest projection")]
@@ -40,6 +44,10 @@ public sealed record MarkPaper(MarkProjection Projection) {
 [Description("Parallel lines, dashes, dots or strokes, with lengths in units of their pattern and widths as shares of their spacing")]
 public sealed record HatchLines(UnitsNet.Angle Angle, [property: Range(0f, 1.414214f)] float Width) {
     public Vector2 Origin { get; init; }
+
+    [Description("Numbers of the line and of the repeat at the origin, so a pattern started again nearer keeps its strays")]
+    public (int Line, int Repeat) First { get; init; }
+
     public float Spacing { get; init; } = 1f;
 
     [Description("Way along the line by which each next one begins later")]
@@ -63,7 +71,11 @@ public sealed record HatchLines(UnitsNet.Angle Angle, [property: Range(0f, 1.414
     [Range(0f, 1f)] public float Jitter { get; init; }
     [Range(0f, 1f)] public float Shortening { get; init; }
     [Range(0f, 1f)] public float Thinning { get; init; }
-    [Range(0f, 1f)] public float Taper { get; init; }
+
+    [Description("Share of the spacing in which a whole row of strokes lies away from its place")][Range(0f, 1f)] public float Unevenness { get; init; }
+    [Description("Farthest a stroke turns away from its row to either side")] public UnitsNet.Angle Leaning { get; init; } = UnitsNet.Angle.Zero;
+    [Description("Share of its width a stroke has where it begins and where it ends")] public Vector2 Pressure { get; init; }
+    [Description("Share of its length over which a stroke gains its full width, and over which it loses it")] public Vector2 Taper { get; init; }
 }
 
 [Description("Lines in one ink, on every surface or on those of one material and one cutting plane")]

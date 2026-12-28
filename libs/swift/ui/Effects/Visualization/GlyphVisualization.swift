@@ -10,33 +10,24 @@ public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
 public import Vector
+internal import VectorLayout
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct GlyphOutline: Sendable {
-    internal let curves: [shader_glyph_curve]
-    internal let bounds: SIMD4<Float>
+public struct GlyphOutline: Hashable, Sendable {
+    internal let contours: [[VectorSegment]]
+    internal let cubicTolerance: Float
+    private let cornerCosine: Float
 
     public init(contours: [[VectorSegment]], cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
-        let tolerance = cubicTolerance.isFinite && cubicTolerance > 0 ? cubicTolerance : 0.001
-        let cosine = cornerCosine.isFinite ? min(max(cornerCosine, -1), 1) : 0.85
-        let drawn = contours.map { Self.prepared($0, tolerance: tolerance, cornerCosine: cosine) }
-        let area = drawn.joined().reduce(Float.zero) { sum, edge in sum + 2 * simd_cross(edge.p0, edge.p1).z + 2 * simd_cross(edge.p1, edge.p2).z + simd_cross(edge.p0, edge.p2).z }
-        let oriented = drawn.flatMap { pieces in
-            let contour = area < 0 ? pieces.reversed().map { (p0: $0.p2, p1: $0.p1, p2: $0.p0, channels: $0.channels) } : pieces
-            return chain(contour, contour.prefix(1)).adjacentPairs().map { edge, next in
-                shader_glyph_curve(start: edge.p0, control: edge.p1, end: edge.p2, following: Self.tangent(next.p0, next.p1, next.p2), channels: edge.channels)
-            }
-        }
-        curves = oriented.sorted { first, second in min(first.start.x, first.end.x) < min(second.start.x, second.end.x) }
-        let lower = curves.reduce(SIMD2<Float>(repeating: .infinity)) { minimum, curve in simd_min(minimum, simd_min(curve.start, curve.end)) }
-        let upper = curves.reduce(SIMD2<Float>(repeating: -.infinity)) { maximum, curve in simd_max(maximum, simd_max(curve.start, curve.end)) }
-        bounds = curves.isEmpty ? .zero : SIMD4(lower.x, lower.y, upper.x - lower.x, upper.y - lower.y)
+        self.contours = contours.map { contour in contour.filter(\.isFinite) }.filter { contour in !contour.isEmpty }
+        self.cubicTolerance = cubicTolerance.isFinite && cubicTolerance > 0 ? cubicTolerance : 0.001
+        self.cornerCosine = cornerCosine.isFinite ? min(max(cornerCosine, -1), 1) : 0.85
     }
 
-    private static func closed(_ contour: [VectorSegment], tolerance: Float) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>, source: Int)] {
-        let pieces = contour.enumerated().flatMap { source, segment in segment.quadratics(within: tolerance).map { (p0: $0.p0, p1: $0.p1, p2: $0.p2, source: source) } }
+    private func closed(_ contour: [VectorSegment]) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>, source: Int)] {
+        let pieces = contour.enumerated().flatMap { source, segment in segment.quadratics(within: cubicTolerance).map { (p0: $0.p0, p1: $0.p1, p2: $0.p2, source: source) } }
         let edges = pieces.filter { edge in edge.p0 != edge.p2 || edge.p0 != edge.p1 }
         switch (edges.first, edges.last) {
         case (let first?, let last?) where last.p2 != first.p0:
@@ -56,28 +47,30 @@ public struct GlyphOutline: Sendable {
 
     private static func tangent(_ start: SIMD2<Float>, _ control: SIMD2<Float>, _ end: SIMD2<Float>) -> SIMD2<Float> { (start == control ? end : control) - start }
 
-    private static func prepared(_ contour: [VectorSegment], tolerance: Float, cornerCosine: Float) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>, channels: UInt32)] {
-        let edges = closed(contour, tolerance: tolerance)
-        let corners = chain(edges, edges.prefix(1)).adjacentPairs().map { prior, next in
-            let incoming = -tangent(prior.p2, prior.p1, prior.p0)
-            let outgoing = tangent(next.p0, next.p1, next.p2)
-            return prior.source != next.source && simd_dot(incoming, outgoing) < cornerCosine * simd_length(incoming) * simd_length(outgoing)
-        }
-        let (red, green, blue): (UInt32, UInt32, UInt32) = (1, 1 << 1, 1 << 2)
-        let pairs = [red | green, green | blue, blue | red]
-        let count = corners.count(where: { $0 })
-        let seam =
-            switch count {
-            case 0, 1: red | green | blue
-            case _ where (count - 1).isMultiple(of: pairs.count): pairs[1]
-            default: pairs[(count - 1) % pairs.count]
+    internal func arcs() -> [vector_arc] {
+        contours.flatMap { contour in
+            let edges = closed(contour)
+            let corners = chain(edges, edges.prefix(1)).adjacentPairs().map { prior, next in
+                let incoming = -Self.tangent(prior.p2, prior.p1, prior.p0)
+                let outgoing = Self.tangent(next.p0, next.p1, next.p2)
+                return prior.source != next.source && simd_dot(incoming, outgoing) < cornerCosine * simd_length(incoming) * simd_length(outgoing)
             }
-        let channels = [seam] + pairs.cycled().prefix(max(0, count - 1)) + [seam]
-        let runs = edges.indices.lazy.chunked { index, _ in !corners[index] }
-        return zip(runs, channels).flatMap { run, channel in
-            run.flatMap { index in
-                let edge = edges[index]
-                return VectorSegment.monotonicQuadratics(from: edge.p0, control: edge.p1, to: edge.p2).map { ($0.p0, $0.p1, $0.p2, channel) }
+            let (red, green, blue): (UInt32, UInt32, UInt32) = (1, 1 << 1, 1 << 2)
+            let pairs = [red | green, green | blue, blue | red]
+            let count = corners.count(where: { $0 })
+            let seam =
+                switch count {
+                case 0, 1: red | green | blue
+                case _ where (count - 1).isMultiple(of: pairs.count): pairs[1]
+                default: pairs[(count - 1) % pairs.count]
+                }
+            let channels = [seam] + pairs.cycled().prefix(max(0, count - 1)) + [seam]
+            let runs = edges.indices.lazy.chunked { index, _ in !corners[index] }
+            return zip(runs, channels).flatMap { run, channel in
+                run.flatMap { index in
+                    let edge = edges[index]
+                    return VectorSegment.monotonicQuadratics(from: edge.p0, control: edge.p1, to: edge.p2).map { part in vector_arc(start: part.p0, control: part.p1, end: part.p2, placed: channel) }
+                }
             }
         }
     }
@@ -97,27 +90,35 @@ public struct GlyphOutline: Sendable {
         let high = (outlines.count - 1) / wide + 1
         try RenderingError.require(high <= Int(Int32.max) / Int(tile.y), .capacity(high, limit: Int(Int32.max) / Int(tile.y)))
         let bounds = SIMD2(Int(tile.x), Int(tile.y))
-        let curves = outlines.map(\.curves)
-        let longest = curves.lazy.map(\.count).max() ?? 0
-        let limit = min(Int(shader_most_atlas_curves), (1 << 30) / (outlines.count * bounds.x * bounds.y))
-        try RenderingError.require(longest <= limit, .capacity(longest, limit: limit))
-        let spans = try RasterVisualization.spans(curves)
-        let texture = try RasterVisualization.scratch(on: device, .rgba16Float, width: wide * bounds.x, height: high * bounds.y, label: "GlyphAtlas")
         let size = SIMD2<Float>(tile)
-        let interior = size - 2 * pad
-        let maps = outlines.map { outline -> shader_glyph_placement in
-            let extent = simd_max(outline.bounds.highHalf, SIMD2<Float>(repeating: 1e-6))
-            let by = interior / extent
-            let scale = min(by.x, by.y)
-            let origin = (size - extent * scale) * 0.5 - outline.bounds.lowHalf * scale
-            return shader_glyph_placement(origin: origin, scale: scale)
+        let placed = outlines.map { outline -> [vector_arc] in
+            let arcs = outline.arcs()
+            let lower = arcs.reduce(SIMD2<Float>(repeating: .infinity)) { minimum, arc in simd_min(minimum, simd_min(arc.start, arc.end)) }
+            let upper = arcs.reduce(SIMD2<Float>(repeating: -.infinity)) { maximum, arc in simd_max(maximum, simd_max(arc.start, arc.end)) }
+            let extent = simd_max(upper - lower, SIMD2<Float>(repeating: 1e-6))
+            let scale = ((size - 2 * pad) / extent).min()
+            let origin = (size - extent * scale) * 0.5 - lower * scale
+            return arcs.map { arc in vector_arc(start: origin + scale * arc.start, control: origin + scale * arc.control, end: origin + scale * arc.end, placed: arc.placed) }
         }
-        let pass = EffectLibrary.pass(
-            "glyph_atlas", textures: [texture],
-            buffers: [
-                .buffer(try device.buffer(copying: curves.flatMap(\.self).span, label: "GlyphOutline")), .buffer(try device.buffer(copying: spans.span, label: "GlyphRanges")),
-                .buffer(try device.buffer(copying: maps.span, label: "GlyphMaps")), .value(shader_glyph_atlas(tile: SIMD2(UInt32(tile.x), UInt32(tile.y)), columns: UInt32(wide), reach: distanceRange))
-            ], grid: .threads(RasterVisualization.grid(bounds.x, bounds.y, outlines.count)))
+        let lengths = try placed.map { arcs throws(RenderingError) -> Int in
+            let length = unsafe vector_outline_tree_size(arcs, UInt32(arcs.count))
+            try RenderingError.require(length > 0, .capacity(arcs.count, limit: Int(field_tree_leaf_limit) / 2))
+            return length
+        }
+        let offsets = lengths.reductions(0) { offset, length in offset + length }
+        let written = offsets.last ?? 0
+        try RenderingError.require(written <= Int(UInt32.max), .capacity(written, limit: Int(UInt32.max)))
+        let trees = try device.buffer(of: UInt8.self, count: written, options: .storageModeShared, label: "GlyphTrees")
+        zip(placed, offsets).forEach { arcs, offset in unsafe vector_outline_tree_write(arcs, UInt32(arcs.count), trees.contents().advanced(by: offset).assumingMemoryBound(to: field_tree.self)) }
+        let texture = try RasterVisualization.scratch(on: device, .rgba16Float, width: wide * bounds.x, height: high * bounds.y, label: "GlyphAtlas")
+        let pass = Pass(
+            "vector_multichannel_distance",
+            bindings: Pass.bindings(
+                [texture],
+                buffers: [
+                    .buffer(trees), .buffer(try device.buffer(copying: offsets.dropLast().map { offset in UInt32(offset) }.span, label: "GlyphTreeOffsets")),
+                    .value(vector_distance_atlas(tile: SIMD2(UInt32(tile.x), UInt32(tile.y)), columns: UInt32(wide), reach: distanceRange))
+                ]), library: .bundle(VectorScene.shaders), grid: .threads(RasterVisualization.grid(bounds.x, bounds.y, outlines.count)))
         return (Self(texture: texture, tile: bounds, columns: wide, glyphCount: outlines.count, distanceRange: distanceRange), pass)
     }
 
@@ -255,13 +256,6 @@ public enum GlyphVisualization: Sendable {
     fileprivate enum Shape: Sendable {
         case outline(GlyphOutline)
         case bitmap(Bitmap)
-
-        var bounds: SIMD4<Float> {
-            switch self {
-            case .outline(let outline): outline.bounds
-            case .bitmap(let bitmap): bitmap.bounds
-            }
-        }
     }
 
     @MemberwiseInit(.fileprivate) public struct Instance: Sendable {
@@ -397,94 +391,59 @@ public enum GlyphVisualization: Sendable {
     // --- [DRAWING]
 
     public static func draw(
-        _ instances: [Instance], into target: any MTLTexture, bands: UInt8? = nil, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil, load: MTLLoadAction = .load
+        _ instances: [Instance], into target: any MTLTexture, embolden: Float = 0, reveal: GlyphRevealEffect? = nil, load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
-        let active = instances.compactMap { instance -> (Instance, Float)? in
+        let active = instances.compactMap { instance -> (instance: Instance, phase: Float)? in
             let phase = instance.sourceIndex.flatMap { reveal?.progress(at: $0) } ?? 1
-            return phase > 0 && instance.outline?.curves.isEmpty != true ? (instance, phase) : nil
+            return phase > 0 && instance.outline?.contours.isEmpty != true ? (instance, phase) : nil
         }
-        let outlined = active.map { $0.0.outline?.curves ?? [] }
-        let ranges = try RasterVisualization.spans(outlined, limit: Int(shader_glyph_entry_continued))
-        let bitmapOffsets = active.reductions(UInt64.zero) { offset, glyph in offset + UInt64(glyph.0.bitmap?.pixels.count ?? 0) }
-        let bitmapLimit = min(Int(UInt32.max), target.device.maxBufferLength / MemoryLayout<SIMD4<Float16>>.stride)
-        try RenderingError.require((bitmapOffsets.last ?? 0) <= UInt64(bitmapLimit), .capacity(Int(clamping: bitmapOffsets.last ?? 0), limit: bitmapLimit))
-        let count = bands.map { max(1, Int($0)) } ?? min(max(1, (outlined.lazy.map(\.count).max() ?? 0) / 16), Int(shader_most_glyph_bands))
-        let offset = max(1e-6, padding)
-        let bold = RasterVisualization.unit(embolden)
+        let outlines = Array(active.compactMap(\.instance.outline).uniqued())
+        let places = Dictionary(uniqueKeysWithValues: zip(outlines, UInt32.zero...))
+        let bitmaps = active.compactMap(\.instance.bitmap)
+        let pictures = active.reductions(UInt32.zero) { count, entry in entry.instance.bitmap == nil ? count : count + 1 }
+        let texels = bitmaps.reductions(0) { offset, bitmap in offset + bitmap.pixels.count }
+        let limit = min(Int(UInt32.max), target.device.maxBufferLength / MemoryLayout<SIMD4<Float16>>.stride)
+        try RenderingError.require((texels.last ?? 0) <= limit, .capacity(texels.last ?? 0, limit: limit))
         let (rise, blur, grain, softness) = (reveal?.profile ?? .fade).controls()
-        let direction: SIMD2<Float> = reveal?.axis == .vertical ? SIMD2(1, 0) : SIMD2(0, -1)
-        let pixel = 2 / RasterVisualization.extent(target)
-        let clipStep = direction * pixel
-        let corners = [SIMD2<Float>(0, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(1, 1)]
-        let extents = active.map { instance, phase in
-            let bounds = instance.shape.bounds + SIMD4(-offset, -offset, 2 * offset, 2 * offset)
-            let spread = blur * (1 - phase)
-            switch spread {
-            case _ where spread > 0 || bold > 0:
-                let transform = instance.transform
-                let project = simd_float3x3(
-                    SIMD3(transform[0].x, transform[0].y, transform[0].w), SIMD3(transform[1].x, transform[1].y, transform[1].w), SIMD3(transform[3].x, transform[3].y, transform[3].w))
-                let unproject = project.inverse
-                let reach = simd_abs(direction) * spread + bold
-                let shifts = corners.map { corner in SIMD3((2 * corner - 1) * reach * pixel, 0) }
-                let displaced = corners.flatMap { corner -> [SIMD2<Float>] in
-                    let point = bounds.lowHalf + bounds.highHalf * corner
-                    let clip = project * SIMD3(point.x, point.y, 1)
-                    return shifts.map { shift in
-                        let local = unproject * (clip + clip.z * shift)
-                        return SIMD2(local.x, local.y) / local.z
-                    }
-                }
-                let lower = displaced.reduce(bounds.lowHalf, simd_min)
-                let upper = displaced.reduce(bounds.lowHalf + bounds.highHalf, simd_max)
-                return SIMD4(lower.x, lower.y, upper.x - lower.x, upper.y - lower.y)
-            default: return bounds
-            }
-        }
-        try RenderingError.require(extents.allSatisfy { extent in extent.indices.allSatisfy { extent[$0].isFinite } && extent.z > 0 && extent.w > 0 }, .parameters)
-        let placement = zip(zip(active, extents), bitmapOffsets).map { placed, offset -> shader_glyph_instance in
-            let ((instance, phase), extent) = placed
+        let motion: SIMD2<Float> = reveal?.axis == .vertical ? SIMD2(1, 0) : SIMD2(0, 1)
+        let glyphs = zip(active, pictures).map { entry, picture -> vector_glyph in
+            let (instance, phase) = entry
             let axes = instance.transform.columns
-            var record = shader_glyph_instance()
-            record.transform = metal_packed_float4x4(rows: (axes.0, axes.1, axes.2, axes.3))
-            (record.color, record.extent, record.picture) = (instance.color, extent, instance.bitmap?.bounds ?? .zero)
-            (record.texels, record.first_texel) = (instance.bitmap?.size ?? .zero, UInt32(offset))
-            (record.phase, record.rise, record.blur) = (phase, (1 - phase) * rise, (1 - phase) * blur)
-            record.grain = grain
-            return record
+            return vector_glyph(
+                transform: metal_packed_float4x4(rows: (axes.0, axes.1, axes.2, axes.3)), color: instance.color, outline: instance.outline.flatMap { places[$0] } ?? vector_shape.absentIndex,
+                picture: picture, weight: RasterVisualization.nonnegative(embolden), shown: phase, grain: grain, softness: softness, shift: (1 - phase) * rise * motion,
+                blur: (1 - phase) * blur * motion)
         }
-        let rows = zip(zip(outlined, extents), ranges).map { glyph, span -> [[UInt32]] in
-            let (curves, extent) = glyph
-            let height = extent.w / Float(count)
-            return (0..<count).map { band -> [UInt32] in
-                let low = extent.y + Float(band) * height
-                let high = extent.y + Float(band + 1) * height
-                return curves.enumerated().compactMap { index, curve -> UInt32? in
-                    let (bottom, top) = (min(curve.start.y, curve.end.y), max(curve.start.y, curve.end.y))
-                    let continued = band > 0 && bottom <= low ? shader_glyph_entry_continued : 0
-                    return top >= low && bottom <= high ? (span.x + UInt32(index)) | continued : nil
-                }
-            }
-        }
-        let most = rows.lazy.map { glyph in glyph.reduce(0) { sum, row in sum + row.count } }.max() ?? 0
-        try RenderingError.require(most <= Int(shader_most_glyph_entries), .capacity(most, limit: Int(shader_most_glyph_entries)))
-        switch placement.count {
+        switch glyphs.count {
         case 0: return .render(into: target, load: load)
         case let copies:
-            let entries = rows.flatMap(\.self)
-            let spans = try RasterVisualization.spans(entries)
             let device = target.device
-            let arguments = Pass.bindings(buffers: [
-                .buffer(try device.buffer(copying: placement.span, label: "GlyphInstances")), .buffer(try device.buffer(copying: outlined.flatMap(\.self).span, label: "GlyphCurves")),
-                .buffer(try device.buffer(copying: spans.span, label: "GlyphBands")), .buffer(try device.buffer(copying: entries.flatMap(\.self).span, label: "GlyphBandEntries")),
-                .value(shader_glyph_drawing(step: clipStep, embolden: bold, softness: softness, bands: UInt32(count), reserved: 0)),
-                .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
+            let framed = zip(bitmaps, texels).map { bitmap, first in vector_glyph_picture(bounds: bitmap.bounds, width: bitmap.size.x, height: bitmap.size.y, first_texel: UInt32(first)) }
+            let shared = Pass.bindings(buffers: [
+                .buffer(try device.buffer(copying: glyphs.span, label: "Glyphs")), .buffer(try prepared(outlines, on: device)), .buffer(try device.buffer(copying: framed.span, label: "GlyphPictures"))
             ])
+            let pixels = try device.buffer(copying: bitmaps.flatMap(\.pixels).span, label: "GlyphTexels")
+            let viewport = RasterVisualization.extent(target)
             return Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: "glyph_vertex", fragment: "glyph_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
-                    .primitives(.triangleStrip, vertexCount: 4, instances: copies), sharedBindings: arguments)
+                    .functions(vertex: "vector_glyph_vertex", fragment: "vector_glyph_fragment", library: .bundle(VectorScene.shaders), blendModes: [.premultipliedAlpha]),
+                    .primitives(.triangleStrip, vertexCount: 4, instances: copies), vertexBindings: [.buffer(3): .value(viewport)], fragmentBindings: [.buffer(3): .buffer(pixels)],
+                    sharedBindings: shared)
             }
         }
+    }
+
+    private static func prepared(_ outlines: [GlyphOutline], on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
+        let drawn = outlines.flatMap(\.contours)
+        let curves = drawn.joined().map(\.curve)
+        let firsts = drawn.reductions(UInt32.zero) { first, contour in first + UInt32(contour.count) }
+        let contours = zip(drawn, firsts).map { contour, first in vector_contour(first_curve: first, curve_count: UInt32(contour.count), closed: 1) }
+        let counts = outlines.map { outline in UInt32(outline.contours.count) }
+        let tolerance = outlines.lazy.map(\.cubicTolerance).min() ?? 1
+        let count = UInt32(outlines.count)
+        let size = unsafe vector_glyph_set_write(curves, contours, counts, count, tolerance, nil, 0)
+        let set = try device.buffer(of: UInt8.self, count: size, options: .storageModeShared, label: "GlyphSet")
+        unsafe vector_glyph_set_write(curves, contours, counts, count, tolerance, set.contents(), size)
+        return set
     }
 }

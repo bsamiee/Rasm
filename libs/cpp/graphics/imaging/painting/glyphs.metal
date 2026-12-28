@@ -139,7 +139,9 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
             const float2 low = metal::max(float(page.side) * (0.5F + parts.shown * parts.middle(part)) - 0.5F * span, 0.0F);
             const uint2 first = uint2(low);
             const uint2 last = metal::min(uint2(metal::ceil(low + span)), page.side);
-            const float sum = fold_grid<uint(imaging_glyph_side)>(last - first, 0.0F, [&](const uint2 step, const float held) {
+            const uint2 texels = last - first;
+            const float sum = fold(Steps<uint(imaging_glyph_side) * uint(imaging_glyph_side)>(texels.x * texels.y), 0.0F, [&](const uint index, const float held) {
+                const uint2 step(index % texels.x, index / texels.x);
                 const float2 at = float2(first + step);
                 const float2 share = metal::saturate(metal::min(low + span, at + 1.0F) - metal::max(low, at));
                 const float stored = sheet.read(corner + first + step).a;
