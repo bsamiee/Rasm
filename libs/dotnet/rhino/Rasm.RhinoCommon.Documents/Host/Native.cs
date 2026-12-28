@@ -7,6 +7,7 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.ClangSharp;
+using Rhino;
 using Rhino.Display;
 using Rhino.Runtime;
 
@@ -141,6 +142,8 @@ public static unsafe class Native {
     public static Error Unavailable => Session.Native.Match(Succ: static _ => Fault.Of(RhinoReason.Unsupported, typeof(Native)), Fail: static error => error);
 
     // --- [VALUES]
+
+    internal static rhino_object Address(RhinoDoc doc, Guid id) => new() { document = doc.RuntimeSerialNumber, id = id };
 
     public static rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 
