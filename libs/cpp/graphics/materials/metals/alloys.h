@@ -54,7 +54,7 @@ inline auto material_tarnish::over(const Surface_state held, const float relief)
         const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
         const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_deposit::separation>(matter, separation), layer, reflected);
         const auto whole = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
-        const float gone = metal::saturate(safe_div(held.surroundings.worn.value, film));
+        const float gone = held.surroundings.bared(film);
         const auto surface = gone > 0.0F ? phase_mixed(whole, held.surface, gone) : whole;
         return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
     };

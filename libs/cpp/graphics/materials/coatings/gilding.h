@@ -65,7 +65,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         };
         const Layer_loss gone = loss.lost(stretched);
         const Dual<2> whole = (1.0F - (tears.active() ? cracked() : Dual<2>())) * (1.0F - gone.share) * (1.0F - leaf.wear);
-        const Dual<2> kept = shape_coverage(-leaf.unit.opening) * shape_coverage(held.surroundings.worn - gauge) * whole;
+        const Dual<2> kept = shape_coverage(-leaf.unit.opening) * (1.0F - held.surroundings.pierced(gauge)) * whole;
 
         const Application_sample hand = burnishing.laid(held.site, 0.0F, 0.0F, held.period, Application_ground::under(held));
         const float ground = metal::mix(held.surface.roughness, held.surface.coat_roughness, held.surface.coat.a);
