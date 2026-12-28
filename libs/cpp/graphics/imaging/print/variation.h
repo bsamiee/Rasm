@@ -182,6 +182,7 @@ static inline auto scattered(const Scattered_marks marks, const float2 point, co
         const Mark_law law{marks.size, marks.size_spread, 0.0F, marks.angle_spread};
         const Mark_bursts bursts{marks.clear, marks.burst};
         const metal::float2x2 frame = rotation(marks.angle);
+        const float2 laid = point * frame;
         const float length = law.longest();
         const float reach = 0.5F * length * (round ? 1.0F + frayed * marks.roughness : 1.0F);
         const float leaning = round ? 1.0F : law.leaning(marks.fork);
@@ -191,7 +192,7 @@ static inline auto scattered(const Scattered_marks marks, const float2 point, co
                                    : M_PI_4_F * marks.width * law.mean(1.0F);
         const float seen = frequency_clamp(texel / law.carrying(round ? 2.0F : 1.0F));
         const float2 cell = Poisson_points<2>::cell_of(box, marks.spacing);
-        const auto search = Poisson_points<2>::around(lattice_at(point * frame / cell), cell, box + texel, density * bursts.strongest() * cell.x * cell.y, crowd, own);
+        const auto search = Poisson_points<2>::around(lattice_at(laid / cell), cell, box + texel, density * bursts.strongest() * cell.x * cell.y, crowd, own);
         const Mark_cover near = fold(Steps<most_steps>(seen > 0.0F ? search.count() : 0U), Mark_cover{0.0F, 0.0F, 0.0F, float2(0.0F)}, [&](const uint step, const Mark_cover held) {
             const Poisson_point<2> mark = search(step);
             const auto met = [&] {
@@ -203,7 +204,17 @@ static inline auto scattered(const Scattered_marks marks, const float2 point, co
             };
             return search.near(mark) && mark.rank() < search.wanted(density * bursts(search.site(mark), branch(own, 1U))) ? met() : held;
         });
-        const float mean = Poisson_points<2>::mean_share(density, filled, seen) * (1.0F - 0.5F * marks.variation);
+        const auto unseen = [&] {
+            const float power = round ? 2.0F : 1.0F;
+            const float held = law.mean(power);
+            const float along = round ? metal::sqrt(filled) : held;
+            const float variance = law.mean(2.0F * power) / (held * held) * (1.0F + seen) / ((1.0F - seen) * density * filled);
+            const float number =
+                shot_noise(laid, texel * metal::transpose(frame), metal::float2x2(0.0F), float2(along, filled / along), variance, branch(own, 2U), leaning).share;
+            const float gathered = metal::mix(1.0F, bursts(laid, branch(own, 1U)), frequency_clamp(texel / marks.burst));
+            return Poisson_points<2>::mean_share(density * number * gathered, filled, seen) * (1.0F - 0.5F * marks.variation);
+        };
+        const float mean = seen < 1.0F && filled > 0.0F ? unseen() : 0.0F;
         return Mark_cover{mean + seen * near.covered, seen * near.rim, seen * near.level, seen * (frame * near.slope)};
     };
     return marks.spacing > 0.0F && marks.size > 0.0F ? found() : Mark_cover{0.0F, 0.0F, 0.0F, float2(0.0F)};
