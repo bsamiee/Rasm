@@ -406,21 +406,17 @@ internal sealed class CommandScope {
         static PlannedSource Stood(RunOutput held)
             => held switch { TextureLease lease => new PlannedSource((IMTLResource)lease.Texture), IMTLTexture texture => new PlannedSource((IMTLResource)texture), BufferRange rows => new PlannedSource(rows) };
 
-        static Made Alone(RunOutput result) => result switch { TextureLease lease => new Made(lease.Texture), IMTLTexture texture => new Made(texture), BufferRange rows => new Made(rows) };
-
         static Option<RunOutput> Written(IMTLResource resource, KernelOutput output)
             => output is KernelOutput.Rows ? resource.As<IMTLBuffer>().Map(static buffer => new RunOutput(new BufferRange(buffer))) : resource.As<IMTLTexture>().Map(static texture => new RunOutput(texture));
     }
 
     private Fin<Made> Claimed(Node node, Work.Output output)
         => (_made.TryGetValue(output.Run, out Made made) && made is Seq<RunOutput> outputs ? outputs.At(output.Index) : None).ToFin(Fault.Of(MetalReason.Missing, output))
-            .Bind(claimed => claimed switch {
-                TextureLease lease => node.Key.Match(
-                    Some: key => lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(kept => new Made(Stream.Resources.Made(key, kept, node.Ancestors, node.Stamps))),
-                    None: () => Fin.Succ(new Made(lease.Texture))),
-                IMTLTexture texture => Fin.Succ(new Made(texture)),
-                BufferRange rows => Fin.Succ(new Made(rows)),
-            });
+            .Bind(claimed => claimed is TextureLease lease ? node.Key.Match(
+                Some: key => lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(kept => new Made(Stream.Resources.Made(key, kept, node.Ancestors, node.Stamps))),
+                None: () => Fin.Succ(Alone(claimed))) : Alone(claimed));
+
+    private static Made Alone(RunOutput result) => result switch { TextureLease lease => new Made(lease.Texture), IMTLTexture texture => new Made(texture), BufferRange rows => new Made(rows) };
 
     private IO<RunOutput> Changed(KernelResource prior) {
         return prior switch {
