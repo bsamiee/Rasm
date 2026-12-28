@@ -18,7 +18,6 @@ using Rasm.Skia.Graph;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -399,7 +398,7 @@ public sealed class ControlsTests(RasterFixture ui) {
                 Wires = new Bound<Seq<Wire>>(parent, "Branches", Some(edges), static _ => unitIO),
             };
 
-            HashMap<Key, Vector2> positions = graph.Layered;
+            HashMap<Key, Vector2> positions = graph.AutomaticPositions;
             Assert.Equal(2f * width, float.Abs(positions[first].X - positions[second].X), 1e-4f);
         }, iter: 24);
 
@@ -419,12 +418,14 @@ public sealed class ControlsTests(RasterFixture ui) {
         Seq<Wire> wires = [originalSingle, originalMany];
         Atom<Seq<Edit<Seq<Wire>>>> rewired = Atom(Seq<Edit<Seq<Wire>>>());
         PlotPlane.Cartesian plane = new(new Axis.Linear(AxisRange.Validated(0f, 400f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 300f).ThrowIfFail()));
+        PortType number = new(new Key.Named("number"));
+        PortType text = new(new Key.Named("text"));
         Seq<GraphNode> nodes = [
-            new(n1, n1.Identifier) { Outputs = [new Port(outPort, new DataSeries(0))] },
+            new(n1, n1.Identifier) { Outputs = [new Port(outPort, number)] },
             new(n2, n2.Identifier) {
-                Inputs = [new Port(inSingle, new DataSeries(0)), new Port(inMany, new DataSeries(0)) { Cardinality = new PortCardinality.Unlimited() }, new Port(inOther, new DataSeries(1))],
+                Inputs = [new Port(inSingle, number), new Port(inMany, number) { Limit = None }, new Port(inOther, text)],
             },
-            new(n3, n3.Identifier) { Outputs = [new Port(outPort, new DataSeries(0))] },
+            new(n3, n3.Identifier) { Outputs = [new Port(outPort, number)] },
         ];
         NodeGraph Make(Seq<Wire> current)
             => new(nodes, new Vector2(80f, 24f), new Part.Navigate(new Bound<PlotPlane>(new Key.Named("view"), "View", Some<PlotPlane>(plane), static _ => unitIO))) {

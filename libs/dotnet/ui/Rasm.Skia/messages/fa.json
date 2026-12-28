@@ -85,7 +85,6 @@
     "Graph.Connections": "{count, plural, =0 {بدون اتصال} other {\u2068{count, number, integer}\u2069 اتصال}}",
     "Graph.Port": "{direction, select, input {ورودی} output {خروجی} other {ورودی و خروجی}}، {limit, select, none {\u2068{count, number, integer}\u2069 اتصال} other {\u2068{count, number, integer}\u2069 از \u2068{limit, number, integer}\u2069 اتصال}}",
     "Graph.Connection": "از \u2068{from}\u2069 به \u2068{to}\u2069",
-    "Graph.DataStyle": "{style, select, list {فهرست} tree {درخت} graft {درخت با یک شاخه برای هر مورد} flatten {فهرست تخت} other {یک مورد}}",
     "Graph.Focused": "تمرکز روی {kind, select, node {گره} port {درگاه} connection {اتصال} other {گروه}} \u2068{name}\u2069",
     "Graph.Overview": "نمای کلی نمودار",
     "Act.Press": "فشردن",

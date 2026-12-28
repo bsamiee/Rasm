@@ -85,7 +85,6 @@
     "Graph.Connections": "{count, plural, zero {لا توجد اتصالات} one {اتصال واحد} two {اتصالان} few {\u2068{count, number, integer}\u2069 اتصالات} many {\u2068{count, number, integer}\u2069 اتصالًا} other {\u2068{count, number, integer}\u2069 اتصال}}",
     "Graph.Port": "{direction, select, input {مدخل} output {مخرج} other {مدخل ومخرج}}، الاتصالات: {limit, select, none {\u2068{count, number, integer}\u2069} other {\u2068{count, number, integer}\u2069 من \u2068{limit, number, integer}\u2069}}",
     "Graph.Connection": "من \u2068{from}\u2069 إلى \u2068{to}\u2069",
-    "Graph.DataStyle": "{style, select, list {قائمة} tree {شجرة} graft {شجرة بفرع لكل عنصر} flatten {قائمة مسطّحة} other {عنصر واحد}}",
     "Graph.Focused": "التركيز على {kind, select, node {العقدة} port {المنفذ} connection {الاتصال} other {المجموعة}} \u2068{name}\u2069",
     "Graph.Overview": "نظرة عامة على المخطط",
     "Act.Press": "ضغط",
