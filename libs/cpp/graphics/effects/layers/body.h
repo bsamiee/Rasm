@@ -179,17 +179,17 @@ struct Layer_passage {
 
 template <typename Content>
 [[gnu::always_inline]] static inline auto seen_behind(
-    const thread effect_layer_body& body, const effect_layer_backing backing, const Layer_form form, const float2 point, const float pixel, const bool spreads, const Content content)
+    const thread metal_surface_properties& material, const effect_layer_backing backing, const Layer_form form, const float2 point, const float pixel, const bool spreads, const Content content)
     -> Layer_passage {
     constexpr float widest = 0.9F;
-    const Layer_crossing path{form, backing.distance, metal::max(body.material.ior, 1.0F)};
+    const Layer_crossing path{form, backing.distance, metal::max(material.ior, 1.0F)};
     const Layer_exit straight = path(path.index);
-    const auto front = shading::Microfacets::rough(body.material.roughness, body.material.anisotropy);
+    const auto front = shading::Microfacets::rough(material.roughness, material.anisotropy);
     const auto spread = path.spread(front, backing.roughness, pixel);
-    const auto indices = refractive_index(path.index, body.material.dispersion);
+    const auto indices = refractive_index(path.index, material.dispersion);
     const auto bent = [&](const float length) { return path(indices({float4(length), 0.0F}).x).offset; };
     const float smallest = metal::sqrt(metal::max(metal::determinant(spread), pixel * pixel));
-    const float lanes = body.material.dispersion > 0.0F ? metal::ceil(metal::length(bent(visible_light.shortest) - bent(visible_light.longest)) / smallest) : 0.0F;
+    const float lanes = material.dispersion > 0.0F ? metal::ceil(metal::length(bent(visible_light.shortest) - bent(visible_light.longest)) / smallest) : 0.0F;
     const auto split = [&]() __attribute__((always_inline)) {
         const float count = metal::min(lanes, float(visible_light.count));
         return dispersed(uint(count), [&](const float length) __attribute__((always_inline)) { return content(point + bent(length), spread, count); });
@@ -201,6 +201,23 @@ template <typename Content>
     return {through, spreads ? wide() : through, straight.passed, metal::min(narrow, widest)};
 }
 
+// --- [LEGIBILITY]
+
+template <typename Content>
+[[gnu::always_inline]] static inline auto lettered(const effect_layer_backing backing, const float2 point, const float pixel, const Content content) -> float {
+    const auto step = [&](const float2 offset) {
+        const float4 first = content(point + offset);
+        const float4 last = content(point - offset);
+        return metal::length(unpremultiply(first).rgb - unpremultiply(last).rgb) + metal::abs(first.a - last.a);
+    };
+    const float edge = metal::max(step(float2(pixel, 0.0F)), step(float2(0.0F, pixel)));
+    return backing.contrast.x < backing.contrast.y ? metal::smoothstep(backing.contrast.x, backing.contrast.y, edge) : metal::step(backing.contrast.x, edge);
+}
+
+static inline auto flattened(const Dual<2> height, const float share) -> Dual<2> {
+    return {height.value, share * height.slope, share * height.curvature, height.variance, share * share * height.slope_covariance};
+}
+
 // --- [LIGHT]
 
 static inline auto slope_moments(const Dual<2> height) -> shading::Slope_moments {
@@ -210,9 +227,9 @@ static inline auto slope_moments(const Dual<2> height) -> shading::Slope_moments
 
 template <typename Content>
 [[gnu::always_inline]] static inline auto lit_body(const thread effect_layer_body& body,
-    const effect_layer_backing backing,
     const device metal_light* const lamps,
-    const Layer_form form,
+    const Layer_form raised,
+    const float plain,
     const float2 point,
     const float pixel,
     const float4 own,
@@ -223,7 +240,11 @@ template <typename Content>
     const float3 toward(0.0F, 0.0F, 1.0F);
     const float4 upright(M_SQRT1_2_F, 0.0F, 0.0F, M_SQRT1_2_F);
     const Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
-    const auto placed = with<&metal_surface_properties::thickness, &metal_surface_properties::thin_wall>(body.material, form.depth(), 1.0F);
+    const Layer_form form{flattened(raised.front, plain), flattened(raised.back, plain)};
+    const float smoothed = metal::sqrt(plain);
+    const auto backing = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(body.backing, plain * body.backing.distance, smoothed * body.backing.roughness);
+    const auto placed =
+        with<&metal_surface_properties::thickness, &metal_surface_properties::thin_wall, &metal_surface_properties::roughness>(body.material, form.depth(), 1.0F, smoothed * body.material.roughness);
     const auto painted = [&](const float4 color) { return float4(metal::mix(color.rgb, own.rgb, own.a), color.a); };
     const auto pictured = [&]() -> metal_surface_properties {
         switch (body.content) {
@@ -244,7 +265,7 @@ template <typename Content>
     const float3 diffused = response.lobes.outgoing.downward;
     const bool spreads = material.haze.a > 0.0F || metal::any(diffused > faint);
     const bool clear = body.content == effect_layer_content_beneath && metal::any(passed + diffused > 0.0F);
-    const Layer_passage behind = clear ? seen_behind(body, backing, form, point, pixel, spreads, content) : Layer_passage{};
+    const Layer_passage behind = clear ? seen_behind(material, backing, form, point, pixel, spreads, content) : Layer_passage{};
     const float3 facing = slope_normal(form.front.slope);
     const float rim = body.light.surroundings.x * metal::saturate(2.0F - 2.0F * facing.z * facing.z);
     const auto bordering = [&]() __attribute__((always_inline)) {
@@ -265,23 +286,6 @@ template <typename Content>
     const float open = metal::saturate(metal::min3(further.r, further.g, further.b));
     const float3 shown = light + likeliest_backdrop * metal::max(further - open, 0.0F);
     return {float4((1.0F - open) * shown, 1.0F - open), open * shown};
-}
-
-// --- [LEGIBILITY]
-
-template <typename Content>
-[[gnu::always_inline]] static inline auto lettered(const effect_layer_backing backing, const float2 point, const float pixel, const Content content) -> float {
-    const auto step = [&](const float2 offset) {
-        const float4 first = content(point + offset);
-        const float4 last = content(point - offset);
-        return metal::length(unpremultiply(first).rgb - unpremultiply(last).rgb) + metal::abs(first.a - last.a);
-    };
-    const float edge = metal::max(step(float2(pixel, 0.0F)), step(float2(0.0F, pixel)));
-    return backing.contrast.x < backing.contrast.y ? metal::smoothstep(backing.contrast.x, backing.contrast.y, edge) : metal::step(backing.contrast.x, edge);
-}
-
-static inline auto flattened(const Dual<2> height, const float share) -> Dual<2> {
-    return {height.value, share * height.slope, share * height.curvature, height.variance, share * share * height.slope_covariance};
 }
 
 // --- [OUTLINES]
@@ -360,9 +364,7 @@ template <bool Bodied, typename Layer>
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
             const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, site.extent(), layer_place(point, site.pixel), read, site.payload);
-            const Layer_form form{flattened(raised.front, plain), flattened(raised.back, plain)};
-            const auto eased = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(backing, plain * backing.distance, metal::sqrt(plain) * backing.roughness);
-            return lit_body(body, eased, rows.lamps, form, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
+            return lit_body(body, rows.lamps, raised, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
         };
         const float share = opacity * cover;
         const Lit_layer seen = Bodied && share > 0.0F ? made() : Lit_layer{};

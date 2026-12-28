@@ -195,6 +195,21 @@ TEST_CASE("A pane with a rough back is clear on the page and clouds as far as it
     CHECK_THAT(lifted(2 * lift), WithinRel(2.0 * across, 0.2));
 }
 
+TEST_CASE("An edge of a letter stays sharp behind glass frosted on both faces where legibility is full", "[gpu][layers]") {
+    auto drawing = pane();
+    drawing.layer.body.material.roughness = 0.6F;
+    drawing.layer.body.backing.roughness = 0.6F;
+    drawing.layer.body.backing.distance = 40;
+    drawing.layer.body.backing.contrast = {0.1F, 0.4F};
+    const auto beside_edge = [&](float legibility) {
+        drawing.layer.body.backing.legibility = legibility;
+        const auto picture = drawn(drawing, [](std::uint32_t column, std::uint32_t) static -> std::array<float, 4> { return {column < side / 2U ? 0.0F : 1.0F, 0, 0, 1}; });
+        return at(picture, side / 2U, side / 2U)[0] / at(picture, side - 1U, side / 2U)[0];
+    };
+    CHECK(beside_edge(0) < 0.7);
+    CHECK(beside_edge(1) > 0.95);
+}
+
 TEST_CASE("Ribs on one face of a glass block bend the view across them, and crossed ribs on the other face bend it along as well", "[gpu][layers]") {
     auto drawing = pane();
     drawing.layer.body.backing.distance = 40;
