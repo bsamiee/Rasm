@@ -89,6 +89,7 @@ typedef enum parameter_unit : uint32_t {
     parameter_unit_kilogram_per_meter UCUM("kg.m-1"),
     parameter_unit_kilogram_per_square_meter UCUM("kg.m-2"),
     parameter_unit_kilogram_per_cubic_meter UCUM("kg.m-3"),
+    parameter_unit_kilogram_per_cubic_meter_second UCUM("kg.m-3.s-1"),
     parameter_unit_kilogram_per_meter_to_the_fourth UCUM("kg.m-4"),
     parameter_unit_square_meter_per_kilogram UCUM("m2.kg-1"),
     parameter_unit_milligram_per_square_meter_day UCUM("mg.m-2.d-1"),

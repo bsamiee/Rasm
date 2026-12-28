@@ -46,14 +46,14 @@ struct Volume_lighting {
 
 auto render_combustion(Schedule& schedule, const simulation_fluid& fluid, const fire_layer& layer, std::uint32_t light_cells, const Render_textures& images, id<MTLTexture> _Nullable spectrum_lut)
     -> std::expected<Volume_lighting, Failure> {
-    const auto fine = extent(fluid.quantity);
+    const auto fine = extent(fluid.standing.matter);
     const auto longest = longest_of(fine);
     const auto coarse = graphics::simulation::each_axis(fine, [&](std::size_t length) { return std::min(length, (length * light_cells + longest - 1U) / longest); });
     const auto light = volume(MTLPixelFormatRGBA32Float, coarse);
     return volumes(fluid.library.device(), std::array{light, light, volume(MTLPixelFormatRGBA16Float, coarse)}).and_then([&](const auto& made) {
         const auto& [blocks, fluence, depths] = made;
-        const auto hot = fluid.scene->fuel ? fluid.reaction : nil;
-        const auto quantity = fluid.quantity;
+        const auto hot = fluid.scene->fuel.rate > 0.0F ? fluid.standing.burning : nil;
+        const auto quantity = fluid.standing.matter;
         const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::size_t taps, std::optional<MTLSize> group = std::nullopt) {
             return Pass{
                 .kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = bytes(layer)}}, .group = group, .weight = static_cast<double>(taps)
@@ -167,7 +167,7 @@ auto simulation_draw(simulation_library* library, const simulation_drawing* draw
             .deflection = drawing->deflection
         };
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == lens.width && held.height == lens.height && held.textureType == MTLTextureType2D); };
-        const bool lit = fluid == nullptr || longest_of(extent(fluid->quantity)) <= std::size_t{fire_most_light_block} * drawing->light_cells;
+        const bool lit = fluid == nullptr || longest_of(extent(fluid->standing.matter)) <= std::size_t{fire_most_light_block} * drawing->light_cells;
         const bool wanted = images.target != nil || (fluid != nullptr && images.radiance != nil && images.transmission != nil);
         return valid(
             {

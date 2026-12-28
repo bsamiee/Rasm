@@ -59,7 +59,7 @@ auto simulation_waves_advance(simulation_waves* waves,
     const wave_step* step,
     METAL_OBJECT(MTLTexture) _Nullable forcing,
     METAL_OBJECT(MTLTexture) _Nullable depth,
-    const fluid_obstacle* _Nullable obstacles,
+    const simulation_body* _Nullable obstacles,
     size_t obstacle_count,
     scheduling_pace pace,
     void** error) noexcept -> scheduling_status {
@@ -86,7 +86,7 @@ auto simulation_waves_advance(simulation_waves* waves,
             const auto after = [&](std::size_t taken) { return taken == 0U ? state : drafts[(taken - 1U) % drafts.size()]; };
             return schedule
                 .finish([&] {
-                    return schedule.run(std::array{cleared(blank ? state : nil), walled(domain, standing, open, nil)})
+                    return schedule.run(std::array{cleared(blank ? state : nil), walled(domain, standing, {.faces = open})})
                         .and_then([&] { return each(std::views::indices(steps), [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, forcing, depth}); }); })
                         .and_then([&] { return run("wave_slopes", {surface_draft, after(steps), open, depth}); });
                 })

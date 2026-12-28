@@ -70,21 +70,22 @@ struct Conductance {
     template <typename Openness>
     static auto between(const Grid grid, const int3 cell, const float drain, const Openness openness) -> Conductance {
         constexpr float half_cell = 2.0F;
+        const float4 own = openness(uint3(cell));
         const auto beyond = [&](const uint axis) {
             const int3 next = grid.around(cell + axis_unit(axis));
-            return grid.holds(next) ? openness(uint3(next))[axis] : 1.0F;
+            return grid.holds(next) ? openness(uint3(next))[axis] : own.w;
         };
         const auto passing = [&](const float3 open, const bool3 outside, const bool3 opened) {
             const float3 walls = metal::select(metal::select(float3(0.0F), float3(half_cell), opened), float3(1.0F), grid.joined);
             return open * metal::select(float3(1.0F), walls, outside) / (grid.spacing * grid.spacing);
         };
-        return {grid, cell, passing(openness(uint3(cell)), cell == 0, grid.open_below), passing(along_axes(beyond), cell == grid.cells - 1, grid.open_above), drain};
+        return {grid, cell, passing(own.xyz, cell == 0, grid.open_below), passing(along_axes(beyond), cell == grid.cells - 1, grid.open_above), drain};
     }
 
     template <typename Cells>
     static auto of(const Grid grid, const int3 cell, const Cells faces, const Cells drains) -> Conductance {
         const float drain = metal::is_null_texture(drains) ? 0.0F : layered(drains).read(uint3(cell)).r;
-        return between(grid, cell, drain, [&](const uint3 at) { return metal::is_null_texture(faces) ? float3(1.0F) : layered(faces).read(at).xyz; });
+        return between(grid, cell, drain, [&](const uint3 at) { return metal::is_null_texture(faces) ? float4(1.0F) : layered(faces).read(at); });
     }
 
     auto total() const -> float { return metal::dot(below + above, 1.0F) + drain; }
@@ -286,7 +287,7 @@ template <typename Space>
     const uint3 index = grid_index();
     const Blocks blocks = Blocks::between(layered(faces), layered(coarse));
     const auto opened = [&](const uint axis) { return block_mean<2U>(blocks.face(axis), index, [&](const uint3 at) { return layered(faces).read(at)[axis]; }); };
-    layered(coarse).write(float4(along_axes(opened), 1.0F), index);
+    layered(coarse).write(float4(along_axes(opened), block_mean<2U>(blocks, index, [&](const uint3 at) { return layered(faces).read(at).w; })), index);
     metal::is_null_texture(pooled) ? void() : layered(pooled).write(float4(block_mean<2U>(blocks, index, [&](const uint3 at) { return layered(drains).read(at).r; })), index);
 }
 

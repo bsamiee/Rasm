@@ -61,7 +61,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
             auto& finer = levels.front();
             const auto solution = channels[at];
             finer.pressure = steered ? finer.pressure : solution;
-            const Multigrid grid{.domain = domain, .fenced = true, .levels = levels};
+            const Multigrid grid{.domain = domain, .levels = levels};
             const auto flat = [&](const char* kernel, std::vector<id<MTLTexture> _Nullable> textures) {
                 return Pass{.kernel = {.name = kernel}, .grid = finest, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = Range{.buffer = sums}}}};
             };

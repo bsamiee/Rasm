@@ -96,16 +96,16 @@ struct Fire {
         return metal::mix(spectrum.read(uint2(first, row)).rgb, spectrum.read(uint2(first + 1U, row)).rgb, place - float(first));
     }
 
-    auto emitted(const Burning_gas gas, const float rate) const -> float3 {
-        return gas.soot * glow(layer.ambient_temperature + gas.excess, fire_row_soot) + rate * spectrum.read(uint2(0U, fire_row_reaction)).rgb;
+    auto emitted(const Matter gas, const float rate) const -> float3 {
+        return gas.smoke * glow(layer.ambient_temperature + gas.excess, fire_row_soot) + rate * spectrum.read(uint2(0U, fire_row_reaction)).rgb;
     }
 
     auto operator()(const float3 point) const -> shading::Medium<> {
         constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
         const float3 at = across(point);
-        const Burning_gas gas = Burning_gas::of(metal::max(quantity.sample(bounded, at), 0.0F));
+        const Matter gas = Matter::of(metal::max(quantity.sample(bounded, at), 0.0F));
         const float rate = metal::is_null_texture(reaction) ? 0.0F : reaction.sample(bounded, at).g;
-        const float3 taken = gas.soot * extinction();
+        const float3 taken = gas.smoke * extinction();
         const float3 albedo(layer.medium.albedo);
         return {taken * (1.0F - albedo), taken * albedo, emitted(gas, rate)};
     }
@@ -119,7 +119,7 @@ struct Fire {
         return extinction()
                * shading::marched(
                    path, Steps<fire_most_shadow_samples>(samples), layer.shadow_growth, offset, 0.0F, [&](const uint, const float summed, const float, const float travelled, const float width) {
-                       return summed + width * Burning_gas::of(metal::max(quantity.sample(bounded, across(point + toward * travelled), metal::level(0.0F)), 0.0F)).soot;
+                       return summed + width * Matter::of(metal::max(quantity.sample(bounded, across(point + toward * travelled), metal::level(0.0F)), 0.0F)).smoke;
                    });
     }
 };

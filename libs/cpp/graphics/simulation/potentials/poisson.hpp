@@ -19,7 +19,6 @@ struct Level {
 
 struct Multigrid {
     simulation_domain domain;
-    bool fenced;
     std::span<const Level> levels;
 
     auto coarsened() const -> std::vector<scheduling::Pass>;
