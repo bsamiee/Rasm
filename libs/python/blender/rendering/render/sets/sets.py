@@ -39,6 +39,7 @@ from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.trees import Changed
 from rasm.render.sets.cameras import render_set_cameras
+from rasm.render.sets.contents import render_set_share_contents
 from rasm.render.sets.conversion import Converting, render_set_convert
 from rasm.render.sets.copies import render_set_add, render_set_adopt, render_set_remove, render_set_restore
 from rasm.render.sets.effects import Capture, SetupScope
@@ -89,6 +90,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         icons: tuple[tuple[Callable[[Members, Call], Outcome[OperatorResult]], rna_enums.IconItems], ...] = (
             (render_set_add, "ADD"),
             (render_set_cameras, "CAMERA_DATA"),
+            (render_set_share_contents, "LINKED"),
             (render_set_adopt, "IMPORT"),
             (render_set_restore, "SCENE_DATA"),
             (render_set_unsync, "LOOP_BACK"),
@@ -139,6 +141,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
             commands[render_set_cameras],
             commands[render_set_adopt],
             commands[render_set_restore],
+            commands[render_set_share_contents],
             *self.syncs,
             commands[render_set_unsync],
             commands[render_set_convert],
