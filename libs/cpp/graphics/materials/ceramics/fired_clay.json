@@ -176,7 +176,10 @@
                 [1473, [0.72, 0.75, 0.8]]
             ],
             "starved": [[1373, [0.9, 0.94, 1.0]]]
-        }
+        },
+        "gray_cement": { "name": "gray", "source": "Gray portland cement and sand, https://bongtiles.com/en/products/technical-specification/. Roughness is an estimate", "body": { "base": "cement_paste", "matrix": { "body": { "roughness": 0.6 } } } },
+        "white_cement": { "name": "white", "source": "White portland cement, marble dust and pigment, https://bongtiles.com/en/products/technical-specification/. Pores are an estimate", "body": { "matrix": { "body": "white_terrazzo_cement", "porosity": 0.15 } } },
+        "red_cement": { "base": "white_cement", "name": "red", "source": "The same with iron oxide. Color is an estimate", "body": { "matrix": { "body": { "color": [0.3, 0.1, 0.07] } } } }
     },
     "material_clay_mark": {
         "die": {
@@ -495,6 +498,17 @@
             "figures": [{ "name": "white", "motif": "marigold_petals", "clay": "pipe", "depth": 0.0025, "gape": 0.0002 }]
         },
         "printed_tile": { "base": "encaustic", "source": "White slip printed into the face, under 1 mm deep and worn off early, Norton 1976, groups 2 and 5. Estimates", "units": { "size": [0.145, 0.145] }, "figures": { "white": { "motif": { "wander": 0.0006 }, "depth": 0.0004, "gape": 0.0 } } },
+        "cement_tile": {
+            "source": "Tiles of 200 by 200 by 16 mm, a colored layer of 3 to 4 mm pressed on a gray body of 12 mm, https://bongtiles.com/en/products/technical-specification/. Pressed and never fired, so it states no kiln. Drawing is a choice",
+            "units": { "base": "wall_tile", "size": [0.2, 0.2], "breadth": 0.016 },
+            "clays": ["gray_cement", "white_cement", "red_cement"],
+            "formings": ["pressed_tile"],
+            "figures": [
+                { "name": "face", "clay": "white", "depth": 0.0035 },
+                { "name": "star", "motif": "eight_pointed_star", "clay": "red", "depth": 0.0035 },
+                { "name": "corners", "motif": "star_corners", "clay": "red", "depth": 0.0035 }
+            ]
+        },
         "slipped": { "base": "molded", "source": "White slip over a red body, which shows where an arris chipped. Thickness is an estimate", "clays": ["red", "pipe"], "figures": [{ "name": "slip", "clay": "pipe", "rise": 0.0003 }] },
         "barrel_tile": { "base": "handmade", "units": { "base": "barrel_tiles", "lots": ["red", "salmon", "brown", "burnt"], "gathering": "packs" } },
         "plain_tile": { "base": "molded", "units": { "base": "plain_tiles", "lots": ["red", "salmon", "brown", "burnt"], "gathering": "packs" }, "kiln": "clamp" },
@@ -750,6 +764,14 @@
                 { "stage": "material_pointing", "base": "lime", "joint": { "recess": 0.0005, "splay": 0.0 } }
             ],
             "source": "Winchester College about 1300, nine tiles measured: white clay 2.5 mm deep in a body of 127 mm, Norton 1976"
+        },
+        "cement_tile": {
+            "width": 1.2,
+            "synonyms": ["encaustic cement tile", "hydraulic tile", "Cuban tile", "carreaux de ciment"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "cement_tile" },
+                { "stage": "material_pointing", "base": "grey_grout" }
+            ]
         },
         "slipped_brick": {
             "width": 2.0,
