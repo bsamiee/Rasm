@@ -120,7 +120,10 @@ auto Record_blocks::write(std::span<std::byte> contents, std::uint64_t address) 
         const auto& [block, start] = entry;
         std::ranges::copy(block, contents.subspan(start).begin());
     });
-    std::ranges::for_each(links, [&](const List_link& link) { put(contents.subspan(place({.list = link.block, .offset = link.offset})), address + starts[link.target]); });
+    std::ranges::for_each(links, [&](const List_link& link) {
+        const auto first = blocks[link.target].empty() ? std::uint64_t{} : address + starts[link.target];
+        put(contents.subspan(place({.list = link.block, .offset = link.offset})), first);
+    });
 }
 
 auto settled(const field_graph& fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes {
