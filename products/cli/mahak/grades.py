@@ -217,14 +217,17 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
         apart = ", ".join(f"{self.readings.get(name, name)} ({value:.1f})" for name, value in ranked if value > 1.0)
         within = ", ".join(name for name, value in ranked if value <= 1.0)
         unjudged = not self.attributes and not self.reasons.get(State.UNUSABLE)
+        numbers = (
+            (apart, f"stands apart: {apart}, where two parts of the reference differ by 1"),
+            (within, f"no further than the reference from itself: {within}"),
+            (ranked, "numbers find faults and pass nothing"),
+            (not ranked, "nothing measured, as both sides share no flat picture of an even or sunny light"),
+        )
         rows = (
             (True, self.headline),
             (self.attributes, ", ".join(f"{attribute.label.casefold()} {self.attributes[attribute]:g}" for attribute in Attribute if attribute in self.attributes)),
             (self.scope, self.scope),
-            (unjudged and apart, f"stands apart: {apart}, where two parts of the reference differ by 1"),
-            (unjudged and within, f"no further than the reference from itself: {within}"),
-            (unjudged and ranked, "numbers find faults and pass nothing"),
-            (unjudged and not ranked, "nothing measured, as both sides share no flat picture of an even or sunny light"),
+            *(numbers if unjudged else ()),
             (self.hidden.of, f"not told from the real thing in {self.hidden}"),
             (own.of, f"wanted in {own}, {_contest(self, self.wanted)}"),
             *((True, str(finding)) for finding in self.findings[:1]),
@@ -372,7 +375,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         moved = ((name, comparison.motion.get(name, 0.0) / limit) for name, limit in (("drift", 0.03), ("flicker", 0.01)))
         yield from (f"{name} {times:.1f} times its limit" for name, times in moved if times > 1.0)
         yield from comparison.omitted if comparison.anchor else chain(self.claims(), self.memory())
-        yield from stated(((self.margin is not None and score >= _PASS and surest <= HALVES, f"spread of the judges reaches {surest:.1f}"),))
+        yield from stated(((score >= _PASS and surest <= HALVES, f"spread of the judges reaches {surest:.1f}"),))
 
     def claims(self) -> Iterator[str]:
         """States what a claim about a thing under study takes beside them."""
@@ -394,11 +397,10 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         yield from (f"{judge} {cause}" for judge in self.counted for cause in self.uncovered[judge])
 
         own, proves = wanted[Side.CANDIDATE], judges and Side.REFERENCE in comparison.origins and (not comparison.pairs or comparison.independent >= (FEWEST if real else CONTESTS))
+        told = untold.least <= 0.5, f"not told from the real thing in {untold}, which does not show that most cannot be told"
         contest = f"wanted in {own.held:.3g} of {own.of}, {_contest(comparison, wanted)}. To stand beside a made thing takes {_SHARE * CONTESTS:.0f} of {CONTESTS}"
-        yield from stated((
-            (proves and real and untold.least <= 0.5, f"not told from the real thing in {untold}, which does not show that most cannot be told"),
-            (proves and not real and own.held < _SHARE * max(own.of, CONTESTS), contest),
-        ))
+        applies, said = told if real else (own.held < _SHARE * max(own.of, CONTESTS), contest)
+        yield from stated(((proves and applies, said),))
 
     def memory(self) -> Iterator[str]:
         """States what earlier grades of the same two things hold against this one, so that nobody asks again until the answer pleases: each judge of this study whose answers it is without, and a lower one under another name or seed."""
@@ -418,7 +420,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def addable(self) -> Iterator[tuple[object, str]]:
         """States what a judge could still add to a grade that stands without it, and why the scale of one does not count beside settled ones."""
         for judge, causes in self.uncovered.items():
-            judgment, mean = self.judges[judge], _overall(self.judges[judge].candidate.values() or (0.0,))
+            judgment, mean = self.judges[judge], _overall(self.judges[judge].candidate.values())
             again = " in ".join(filter(None, (f"{judge} can look at the marks again beside the reference", judgment.folder)))
             yield judge not in self.counted and judgment.candidate, f"{judge} gives {mean:.1f} and is not counted beside settled judges: {'; '.join(causes)}"
             yield judgment.marks and not judgment.looked and self.comparison.anchor is None, ": ".join(filter(None, (again, "; ".join(judgment.refusals))))
@@ -470,8 +472,8 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def grade(self, at: datetime, /) -> Grade:
         """Grades the comparison from its blind ratings. It passes with settled judges and whole evidence for all ten attributes, where it stands beside the real thing untold, or is wanted over a made one whose route settles them."""
         comparison, grades = self.comparison, {item: statistics.median_low(scores) for item, scores in self.given.items()}
-        score = min((_overall(grades.values()), *self.caps.values())) if grades else None
-        reasons = {State.UNUSABLE: comparison.faults, State.CAPPED: tuple(self.caps), State.PROVISIONAL: tuple(self.rules(score or 0.0)), State.OPEN: stated(self.addable())}
+        score = min((_overall(grades.values()), *self.caps.values()))
+        reasons = {State.UNUSABLE: comparison.faults, State.CAPPED: tuple(self.caps), State.PROVISIONAL: tuple(self.rules(score)), State.OPEN: stated(self.addable())}
         stands = comparison.anchor is None and not any(said for state, said in reasons.items() if state is not State.OPEN)
         hidden, wanted = self.shares
         return Grade(
@@ -484,9 +486,9 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             samples=frozenset(frame.source for frame in comparison.frames if comparison.anchor),
             calibrations=self.scales,
             attributes=grades,
-            overall=score,
+            overall=score if grades else None,
             margin=self.margin,
-            passed=stands and grades.keys() == set(Attribute) and (score or 0.0) >= _PASS and min(grades.values()) >= 9.3,
+            passed=stands and grades.keys() == set(Attribute) and score >= _PASS and min(grades.values()) >= 9.3,
             reasons=reasons,
             hidden=hidden,
             wanted=wanted,
@@ -501,8 +503,8 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 def _overall(grades: Iterable[float], /) -> float:
-    """The overall grade of some attributes: their mean, at most the lowest and 1, cut to one decimal."""
-    held = tuple(grades)
+    """The overall grade of some attributes: their mean, at most the lowest and 1, cut to one decimal, and 0 without any."""
+    held = tuple(grades) or (0.0,)
     return math.floor(10.0 * min(statistics.fmean(held), min(held) + 1.0) + 1e-9) / 10.0
 
 

@@ -23,7 +23,7 @@ import msgspec
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
 from rasm.mahak.comparisons.comparison import Comparison, Role
-from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Recognition, schema, Session, stated
+from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Rating, Recognition, schema, Session, stated
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, SCALE, Severity, STEPS
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Side
@@ -118,24 +118,27 @@ class _Body(msgspec.Struct, frozen=True):
 
 
 class Client(FieldEnum):
-    """A service whose model judges, with the model asked unless one is named, the header each variable with a credential fills, and the variable of its base address with its own base and path."""
+    """A service whose model judges, with the model asked unless one is named, the header each variable with a credential fills, the variable of its base address with its own base and path, and the version it is asked by."""
 
     model: str
     credentials: Mapping[str, tuple[str, str]]
     address: tuple[str, str, str]
+    version: Mapping[str, str]
 
     CLAUDE = (
         "claude",
         "claude-opus-5-6",
         {"ANTHROPIC_API_KEY": ("x-api-key", ""), "ANTHROPIC_AUTH_TOKEN": ("authorization", "Bearer ")},
         ("ANTHROPIC_BASE_URL", "https://api.anthropic.com", "/v1/messages"),
+        {"anthropic-version": "2023-06-01"},
     )
-    GPT = "gpt", "gpt-6.3-astra", {"OPENAI_API_KEY": ("authorization", "Bearer ")}, ("OPENAI_BASE_URL", "https://api.openai.com/v1", "/responses")
+    GPT = "gpt", "gpt-6.3-astra", {"OPENAI_API_KEY": ("authorization", "Bearer ")}, ("OPENAI_BASE_URL", "https://api.openai.com/v1", "/responses"), {}
     GEMINI = (
         "gemini",
         "gemini-4-carbon",
         {"GEMINI_API_KEY": ("x-goog-api-key", ""), "GOOGLE_API_KEY": ("x-goog-api-key", "")},
         ("GOOGLE_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com", "/v1beta/interactions"),
+        {},
     )
 
     @property
@@ -175,7 +178,7 @@ class Service(Judge):
     async def replied(self, session: Session, /) -> Outcome[Option[Reply]]:
         """Asks up to five times while the service is busy, each in a connection of its own that carries nothing over from another, and nothing more once it refused for good."""
         (variable, base, path), later = self.client.address, frozenset((408, 409, 429))
-        headers = {"content-type": "application/json", **({"anthropic-version": "2023-06-01"} if self.client is Client.CLAUDE else {}), **self.client.key}
+        headers = {"content-type": "application/json", **self.client.version, **self.client.key}
 
         def ended(statuses: frozenset[int], error: BaseException, /) -> bool:
             """Whether the service or the way to it failed, whatever it was asked, or answered with one of some statuses."""
@@ -352,12 +355,15 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         trials = grouped((pair.role, (pair, *choices[pair.file])) for pair in comparison.pairs if pair.file in choices)
         turned = tuple((choices[pair.twin], choices[pair.file]) for pair, *_ in trials.get(Role.SWAPPED, ()) if pair.twin in choices)
 
-        rated = tuple((session, session.sides[rating.position], rating) for session, held in given if isinstance(held, Assessment) for rating in held.ratings)
-        scores = {(session.again, session.about, side, rating.attribute): score for session, side, rating in rated if (score := rating.score) is not None}
-        first = {side: tuple((item, score) for (again, _, own, item), score in scores.items() if own is side and not again) for side in Side}
-        moves = tuple(score - scores[False, *key] for (again, *key), score in scores.items() if again and (False, *key) in scores)
+        def rated(*, again: bool) -> tuple[tuple[Session, Side, Rating], ...]:
+            asked = ((session, held.ratings) for session, held in given if isinstance(held, Assessment) and session.again is again)
+            return tuple((session, session.sides[rating.position], rating) for session, ratings in asked for rating in ratings)
 
-        blind = ((rating, session.traced(defect, comparison)) for session, side, rating in rated if side is Side.CANDIDATE and not session.again for defect in rating.defects)
+        first, second = ({(session.about, side, rating.attribute): score for session, side, rating in rated(again=again) if (score := rating.score) is not None} for again in (False, True))
+        lowest = {side: {item: min(held) for item, held in grouped((item, score) for (_, own, item), score in first.items() if own is side).items()} for side in Side}
+        originals = tuple(score for (_, side, _), score in first.items() if side is Side.REFERENCE and comparison.real_reference)
+
+        blind = ((rating, session.traced(defect, comparison)) for session, side, rating in rated(again=False) if side is Side.CANDIDATE for defect in rating.defects)
         ranked = sorted(blind, key=lambda row: (row[1].severity.leaves, row[0].score or 0.0))
         marks = tuple(Difference(rating.attribute, defect, defect.loss, "", "", "", "") for rating, defect in ranked)
         apart = tuple(held[0] for held in grouped(((mark.defect.picture, mark.defect.x, mark.defect.y), mark) for mark in marks).values())
@@ -366,15 +372,15 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         return cls(
             model=" and ".join(said) or judge.model,
             models=frozenset(map(str.casefold, (judge.model, *said))),
-            candidate={item: min(held) for item, held in grouped(first[Side.CANDIDATE]).items()},
-            reference={item: min(held) for item, held in grouped(first[Side.REFERENCE]).items()},
+            candidate=lowest[Side.CANDIDATE],
+            reference=lowest[Side.REFERENCE],
             told=dict(Counter(max(before[2], after[2], key=lambda told: told.leaves) if before[1] is after[1] is Side.REFERENCE else Discrimination.NOT_AT_ALL for before, after in turned)),
             wanted={side: sum(before[0] is after[0] is side for before, after in turned) for side in Side},
             called={frame.side: held.substance for session, held in given if isinstance(held, Recognition) for frame in session.pictures.values()},
             missed=sum({wanted, real} - {None} != {Side.REFERENCE} for _, wanted, real, _ in trials.get(Role.DEGRADED, ())),
             invented=frozenset(pair.file for pair, _, real, _ in trials.get(Role.REFERENCE, ()) if real is not None),
-            original=statistics.fmean(score for _, score in first[Side.REFERENCE]) if comparison.real_reference and first[Side.REFERENCE] else None,
-            repeat=statistics.pstdev(moves or (0.0,), 0.0),
+            original=statistics.fmean(originals) if originals else None,
+            repeat=statistics.pstdev((score - first[key] for key, score in second.items() if key in first), 0.0) if second.keys() & first.keys() else 0.0,
             marks=marks,
             differences=borne,
             strengths=tuple(strength for _, held in looked for strength in held.strengths),
