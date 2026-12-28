@@ -794,20 +794,10 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
     const float cover = metal::max(film, thinnest);
     return fold(Steps<material_scratch_grades>(grades), Scratches{}, [&](const uint grade, const Scratches held) -> Scratches {
         const float scale = metal::exp2(-spacing * float(grade));
-        const auto grooves = with<&material_strands::length,
-            &material_strands::width,
-            &material_strands::depth,
-            &material_strands::curvature,
-            &material_strands::curvature_spread,
-            &material_strands::density,
-            &material_strands::seed>(scoring,
-            scoring.length * scale,
-            scoring.width * scale,
-            scoring.depth * scale,
-            scoring.curvature / scale,
-            scoring.curvature_spread / scale,
-            scoring.density * (grade > 0U ? metal::powr(grit.abundance, float(grade)) : 1.0F),
-            pcg(uint3(scoring.seed, path.key, grade)).x);
+        const auto shrunk = with<&material_strands::length, &material_strands::width, &material_strands::depth, &material_strands::curvature, &material_strands::curvature_spread>(
+            scoring, scoring.length * scale, scoring.width * scale, scoring.depth * scale, scoring.curvature / scale, scoring.curvature_spread / scale);
+        const float crowding = grade > 0U ? metal::powr(grit.abundance, float(grade)) : 1.0F;
+        const auto grooves = with<&material_strands::density, &material_strands::seed>(shrunk, scoring.density * crowding, pcg(uint3(scoring.seed, path.key, grade)).x);
         const Strand_sample marks = grooves.sampled(path.guide);
         const Dual<2> erased = scoring.effaced * (1.0F - held.untouched);
         const Dual<2> retained = 1.0F - erased;
