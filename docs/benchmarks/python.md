@@ -55,10 +55,10 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 
 `@rasm/nx-python` infers `bench` for members holding `bench_*.py`, and `@rasm/nx-blender` for `suites` rows. Merge-base checkouts install their own uv environments, and Blender checkouts pack their own archive:
 
-| [INDEX] | [CONFIGURATION] | [RUNS]                                                | [PROJECTS]           |
-| :-----: | :-------------- | :---------------------------------------------------- | :------------------- |
-|  [01]   | `gpu`           | Blender on the GPU backend of its OS, with Cycles log | Blender              |
-|  [02]   | `viewport`      | Windowed Blender                                      | Rows with `ui: true` |
+| [INDEX] | [CONFIGURATION] | [RUNS]                                                | [PROJECTS] |
+| :-----: | :-------------- | :---------------------------------------------------- | :--------- |
+|  [01]   | `gpu`           | Blender on the GPU backend of its OS, with Cycles log | Blender    |
+|  [02]   | `viewport`      | Windowed Blender                                      | Blender    |
 
 - Executor pins `PYTHONHASHSEED`, and `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, and `VECLIB_MAXIMUM_THREADS` at 1
 - Reports go to `<benchmarkPath>/<member>.bench.json`, or to the mode's folder under the Blender suite's artifact folder
