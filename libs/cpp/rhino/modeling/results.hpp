@@ -53,12 +53,10 @@ auto piece_of(const ON_Geometry* _Nullable lent [[clang::lifetimebound]]) -> std
 }
 
 template <std::derived_from<ON_Geometry> Geometry>
-auto pieces_of(const ON_Geometry* _Nonnull const* _Nullable first [[clang::lifetimebound]], std::size_t count) -> std::expected<ON_SimpleArray<const Geometry*>, values::Rhino_error> {
-    return values::elements_of(first, count)
-        .and_then([](std::span<const ON_Geometry* const> lent) static { return data::outcomes::traverse(lent, piece_of<Geometry>); })
-        .and_then([](const std::vector<std::reference_wrapper<const Geometry>>& held) static {
-            return values::simple_array_of(held, [](std::reference_wrapper<const Geometry> piece) static { return &piece.get(); });
-        });
+auto pieces_of(std::span<const ON_Geometry* const> lent [[clang::lifetimebound]]) -> std::expected<ON_SimpleArray<const Geometry*>, values::Rhino_error> {
+    return data::outcomes::traverse(lent, piece_of<Geometry>).and_then([](const std::vector<std::reference_wrapper<const Geometry>>& held) static {
+        return values::simple_array_of(held, [](std::reference_wrapper<const Geometry> piece) static { return &piece.get(); });
+    });
 }
 
 }

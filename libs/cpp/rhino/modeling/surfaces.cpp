@@ -320,7 +320,8 @@ auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino_multi_
 extern "C" rhino_status rhino_multi_blend_create(const ON_Geometry* _Nonnull const* _Nullable boundaries, size_t count, const rhino_multi_blend* blend, rhino_rows surfaces) noexcept {
     return values::boundary(
         [boundaries, count](const rhino_multi_blend& options, const rhino_rows& receiver) {
-            return pieces_of<ON_Curve>(boundaries, count)
+            return values::elements_of(boundaries, count)
+                .and_then(pieces_of<ON_Curve>)
                 .and_then([&options](const ON_SimpleArray<const ON_Curve*>& loop) { return modeling::blend(loop, options); })
                 .and_then([&receiver](std::vector<std::unique_ptr<ON_NurbsSurface>> made) { return values::deliver(receiver, std::span{made}); });
         },
