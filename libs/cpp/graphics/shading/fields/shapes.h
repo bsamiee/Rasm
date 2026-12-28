@@ -1216,12 +1216,6 @@ static inline auto blurred_coverage(const float distance, const float feather) -
 
 static inline auto quad_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
 
-static inline auto segment_corner(const float2 start, const float2 end, const float reach, const float2 side) -> float2 {
-    const float2 heading = safe_normalize(end - start);
-    const float2 along = metal::any(heading != 0.0F) ? heading : float2(1.0F, 0.0F);
-    return metal::mix(start - reach * along, end + reach * along, side.x) + reach * (2.0F * side.y - 1.0F) * float2(-along.y, along.x);
-}
-
 // --- [DASHES]
 
 MEANING("Shape drawn once in each turn along an outline. Turns hold the place in them and its change, period the length of one") template <typename Shape>
