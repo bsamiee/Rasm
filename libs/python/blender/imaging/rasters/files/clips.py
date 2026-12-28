@@ -319,9 +319,9 @@ def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uin
             shown = applied(display, numpy.divide(stored, numpy.iinfo(numpy.uint16).max, dtype=numpy.float32), alpha_channel=-1)
             codes = numpy.rint(shown.clip(0.0, 1.0) * numpy.iinfo(numpy.uint8).max).astype(numpy.uint8)
         case _:
-            codes = frame.to_ndarray(format="rgb24", width=width, height=height, src_colorspace=stated, interpolation=smooth)
+            codes = frame.to_ndarray(format="rgb24", width=width, height=height, src_colorspace=stated, interpolation=smooth).astype(numpy.uint8, copy=False)
     clear = any(part.is_alpha for part in frame.format.components)
-    laid = _over_gray(codes, frame.to_ndarray(format="rgba", width=width, height=height, interpolation=smooth)[..., 3:]) if clear else codes
+    laid = _over_gray(codes, frame.to_ndarray(format="rgba", width=width, height=height, interpolation=smooth)[..., 3:].astype(numpy.uint8, copy=False)) if clear else codes
     return numpy.ascontiguousarray(numpy.rot90(laid, round(frame.rotation / 90)))
 
 

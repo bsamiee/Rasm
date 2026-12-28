@@ -28,8 +28,6 @@ from rasm.render.resolution.framing import pixel_region
 NAMESPACE: Final = "window"
 MOST: Final = 1024
 CHECKED: Final = 16
-BOUNCES: Final = 256
-"""Most turns of a path of any kind, as many as Cycles gives one below a skin. By default it stops one after 5 in a cloudy body or off matte walls, which leaves opal glass dark. Paths end by their light long before that elsewhere."""
 BOUND: Final = 0.6 * NormalDist().inv_cdf(0.5 + 0.5 ** (10.0 / 9.0)) * (float(srgb_eotf(srgb_oetf(GRAY) + 0.5 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
 """Threshold that leaves a mid gray with half a step of eight bits of noise.
 
@@ -42,7 +40,11 @@ times under the limit.
 
 
 def staged(name: str, /) -> bpy.types.Scene:
-    """Makes an empty scene that Cycles samples to one error everywhere, from twice `CHECKED` samples a pixel up to `MOST`."""
+    """Makes an empty scene that Cycles samples to one error everywhere, from twice `CHECKED` samples a pixel up to `MOST`.
+
+    A path of any kind can turn 256 times, as many as Cycles gives one below a skin. By default it stops one after 5 in a cloudy
+    body or off matte walls, which leaves opal glass dark. Elsewhere paths end by their light long before that.
+    """
     scene = bpy.data.scenes.new(name)
     unwrap(
         write(
@@ -57,7 +59,7 @@ def staged(name: str, /) -> bpy.types.Scene:
                 "cycles.adaptive_threshold": BOUND,
                 "cycles.adaptive_min_samples": CHECKED,
                 "cycles.use_denoising": False,
-                **{f"cycles.{kind}_bounces": BOUNCES for kind in ("max", "diffuse", "glossy", "transmission", "volume", "transparent_max")},
+                **{f"cycles.{kind}_bounces": 256 for kind in ("max", "diffuse", "glossy", "transmission", "volume", "transparent_max")},
             },
         )
     )

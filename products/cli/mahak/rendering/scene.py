@@ -39,7 +39,6 @@ from rasm.textures.materials.surfaces import SurfaceLibrary
 
 TEXELS: Final = 2**23
 RULING: Final = 0.01
-STATED: Final = ("cycles.device", "cycles.samples", "cycles.max_bounces", "cycles.adaptive_threshold", "cycles.adaptive_min_samples", "cycles.use_denoising")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -160,11 +159,12 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
                 passed("drawing")
         for name, codes in canvases.items():
             unwrap(write_codes(out / f"{name}.png", codes))
+    stated = "device", "samples", "max_bounces", "adaptive_threshold", "adaptive_min_samples", "use_denoising"
     return msgspec.structs.replace(
         surface.found(maps, limits),
         pictures={frame.source: (frame.columns, frame.rows) for frame in taken},
         output_transform="sRGB",
-        settings={**{path.rpartition(".")[2].removeprefix("use_"): f"{scene.path_resolve(path)}" for path in STATED}, "parts": f"{max(parts)}"},
+        settings={**{name.removeprefix("use_"): f"{scene.path_resolve(f'cycles.{name}')}" for name in stated}, "parts": f"{max(parts)}"},
         samples=dict(samples),
         seconds=dict(spent),
     )

@@ -101,7 +101,7 @@ def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -
         ends = (numpy.array(((0.0, 0.0), whole[frame.source])) for frame in pairs[0])
         spans = found.overlap(*((corners - middle) / across for corners, middle, across in zip(ends, middles, width, strict=True)))
         for frame, span, middle, across in zip(pairs[0], spans, middles, width, strict=True):
-            (x, y), (right, down) = numpy.rint(span * across + middle).astype(int).tolist()
+            x, y, right, down = map(int, numpy.rint(span * across + middle).flat)
             yield frame.source, (x, y, right - x, down - y)
 
     def cut(planes: tuple[NDArray[numpy.float64], ...], /) -> Mapping[Side, Evidence]:

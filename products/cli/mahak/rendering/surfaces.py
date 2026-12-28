@@ -3,7 +3,7 @@
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 import math
 from pathlib import Path
-from typing import Final, Self
+from typing import Self
 
 import msgspec
 import numpy
@@ -21,10 +21,6 @@ from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Raster, Tile
 from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import TextureSet
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-DARKEST: Final = 1e-5
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -192,7 +188,7 @@ def settled(maps: MaterialMaps, /) -> MaterialMaps:
 def crossed(maps: MaterialMaps, /) -> tuple[NDArray[numpy.bool], Plane, Plane]:
     """Tells which texels have a body to cross, which a thin wall has not, and what it absorbs and scatters per meter and band."""
     depth = maps["transmission_depth"] * (maps["geometry_thin_walled"] < 0.5)
-    lost = numpy.where(depth > 0.0, -numpy.log(numpy.clip(maps["transmission_color"][..., :3], DARKEST, 1.0)) / numpy.maximum(depth, numpy.finfo(numpy.float32).tiny), 0.0)
+    lost = numpy.where(depth > 0.0, -numpy.log(numpy.clip(maps["transmission_color"][..., :3], 1e-5, 1.0)) / numpy.maximum(depth, numpy.finfo(numpy.float32).tiny), 0.0)
     return depth > 0.0, lost * (1.0 - maps["scattering"]), lost * maps["scattering"]
 
 
