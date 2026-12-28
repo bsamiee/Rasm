@@ -45,7 +45,7 @@ function(target_listing target)
 endfunction()
 
 function(target_presets target)
-    set(include "${CMAKE_CURRENT_BINARY_DIR}/presets")
+    set(include "${CMAKE_CURRENT_BINARY_DIR}/${target}/presets")
     set(headers "")
     foreach(package IN LISTS ARGN)
         set(header "${include}/${package}/presets.h")
