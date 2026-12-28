@@ -48,9 +48,7 @@ internal struct Resolution: Sendable {
         return sources
     }
 
-    internal func vectorScene(_ nodes: [VectorNode]) throws(RenderingError) -> VectorScene {
-        VectorScene(try VectorDrawing(nodes), view: VectorView(extent: SIMD2(UInt32(width), UInt32(height))))
-    }
+    internal func vectorScene(_ nodes: [VectorNode]) throws(RenderingError) -> VectorScene { VectorScene(try VectorDrawing(nodes), view: VectorView(extent: SIMD2(UInt32(width), UInt32(height)))) }
 }
 
 internal enum Subject: Sendable {
@@ -64,11 +62,13 @@ internal enum Subject: Sendable {
         case .photograph: SIMD4(color, 1)
         case .cutout: SIMD4(color, 1) * simd_clamp((frame.isMultiple(of: 2) ? 0.42 : 0.36) * extent.y - simd_distance(point, extent / 2) + 0.5, 0, 1)
         case .gradient: SIMD4((ramp * 200).rounded(.down) / 200, 1)
-        case .slope: SIMD4(SIMD3(repeating: (point.y + 0.5 < Self.slope(at: point.x + 0.5, height: extent.y)) == frame.isMultiple(of: 2) ? 1 : 0), 1)
+        case .slope: SIMD4(SIMD3(repeating: Self.isAboveSlope(point, height: extent.y) == frame.isMultiple(of: 2) ? 1 : 0), 1)
         }
     }
 
     private static func slope(at across: Float, height: Float) -> Float { height / 3 + across / 10 }
+
+    private static func isAboveSlope(_ point: SIMD2<Float>, height: Float) -> Bool { point.y + 0.5 < slope(at: point.x + 0.5, height: height) }
 
     internal static func shareAboveSlope(_ x: Int, _ y: Int, height: Int) -> Float {
         let area = { (depth: Float) in depth < 1 ? 0.5 * max(depth, 0) * max(depth, 0) : depth - 0.5 }
