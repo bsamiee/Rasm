@@ -391,7 +391,7 @@ public static class MaterialEditor {
 
     [Description("Fields a control can follow, each lane of a reading by itself, then what is measured and no field reads yet, and the one it follows now where it reads another lane or reads it elsewhere")]
     private static Seq<Driver> Drivers(MaterialStep step, string path, MaterialParameter parameter, Seq<MeasuredProperty> measures) {
-        field_reach reach = parameter is MaterialParameter.Valued { PerPiece: true } ? field_reach.piece : field_reach.texel;
+        FieldReach reach = parameter is MaterialParameter.Valued { PerPiece: true } ? FieldReach.Piece : FieldReach.Texel;
         Seq<Driver> offered = (step.Fields.Filter(field => field.Name.IsSome && !ReferenceEquals(field, step)).Bind(field => Lanes(field).Map(lane => Drive(field, FieldDriver.Of(field.Key, lane, reach), lane)))
             + measures.Filter(measure => !step.Fields.Exists(field => string.Equals(field.Key, measure.Name, StringComparison.Ordinal) || Read(field) == Some(measure.Property)))
                 .Map(measure => Reading(FieldDriver.Of(measure.Name, (FieldLane)measure.Lane, reach), measure.Name, measure) with { Section = "Measured here", Help = measure.Help })).Strict();

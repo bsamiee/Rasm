@@ -246,13 +246,13 @@ public sealed unsafe class MaterialStep {
 
     private Option<(StepCurve Curve, Seq<double> Extent)> Curved(nint at, MaterialParameter parameter) {
         return parameter switch {
-            MaterialParameter.Response => Some((Curve(Driver(0u, FieldLane.X, field_reach.texel), *(field_response*)at, 0, int.Max(1, parameter.Lanes), inUse: true), Seq<double>())),
+            MaterialParameter.Response => Some((Curve(Driver(0u, FieldLane.X, FieldReach.Texel), *(field_response*)at, 0, int.Max(1, parameter.Lanes), inUse: true), Seq<double>())),
             MaterialParameter.Guide => Some(Guided(*(material_guide*)at)),
             MaterialParameter.Valued or MaterialParameter.Part or MaterialParameter.Rows or MaterialParameter.Picture => None,
         };
 
         (StepCurve Curve, Seq<double> Extent) Guided(material_guide guide)
-            => (Curve(Driver(guide.field, guide.lane, field_reach.texel), guide.response, 0, int.Max(1, parameter.Lanes), inUse: guide.field is not 0u), [guide.extent.X, guide.extent.Y]);
+            => (Curve(Driver(guide.field, guide.lane, FieldReach.Texel), guide.response, 0, int.Max(1, parameter.Lanes), inUse: guide.field is not 0u), [guide.extent.X, guide.extent.Y]);
     }
 
     // --- [FOLLOWING]
@@ -308,7 +308,7 @@ public sealed unsafe class MaterialStep {
                 .Map(knot => (At: (double)knot.at, Value: toSeq(Enumerable.Range(first, lanes)).Map(lane => (double)knot.value[lane]).Strict())).Strict(),
             ResponseBlend.Get(response.blend.ToString()), ResponseMeasure.Get(response.measure.ToString()), inUse);
 
-    private Key Driver(uint field, FieldLane lane, field_reach reach) => FieldDriver.Of(Counted(_design.Fields, field).Map(static step => step.Key).IfNone(""), lane, reach);
+    private Key Driver(uint field, FieldLane lane, FieldReach reach) => FieldDriver.Of(Counted(_design.Fields, field).Map(static step => step.Key).IfNone(""), lane, reach);
 
     // --- [MEMORY]
 

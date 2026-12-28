@@ -71,7 +71,7 @@ internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<dou
             ]),
             None: () => MaterialEdit.Json(place, () => Json(value.Value)));
 
-    internal Seq<(string Key, Option<JsonNode> Value)> Followed(Option<(string Field, Option<FieldLane> Lane, field_reach Reach)> driver, Response<T> response)
+    internal Seq<(string Key, Option<JsonNode> Value)> Followed(Option<(string Field, Option<FieldLane> Lane, FieldReach Reach)> driver, Response<T> response)
         => [
             ("field", MaterialEdit.Text(driver.Map(static held => held.Field).Filter(static field => field.Length > 0 && !field.Contains('.', StringComparison.Ordinal)))),
             ("lane", MaterialEdit.Text(driver.Bind(static held => held.Lane).Map(static lane => lane.ToString()))),
@@ -214,7 +214,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
     public MaterialEdit Follow(string field, params ReadOnlySpan<(double At, T Value)> knots)
         => Follow(field, new Response<T>(toSeq(knots.ToArray()).Map(static knot => new Knot<T>(knot.At, knot.Value)).Strict()));
 
-    public MaterialEdit Follow(string field, Response<T> response, Option<FieldLane> lane = default, field_reach reach = default)
+    public MaterialEdit Follow(string field, Response<T> response, Option<FieldLane> lane = default, FieldReach reach = default)
         => Driving((place, held) => MaterialEdit.Stated(place, held.Followed(Some((field, lane, reach)), response)));
 
     [Description("Goes back to the number and keeps the field and its points")]
@@ -444,12 +444,12 @@ internal static class MaterialValue {
 
 [Description("Key an editor knows a field by, with the lane of it a control reads and where it reads")]
 internal static class FieldDriver {
-    internal static Key Of(string field, FieldLane lane, field_reach reach) => new Key.Path([new Key.Named(field), new Key.Ordinal((uint)lane), new Key.Ordinal((uint)reach)]);
+    internal static Key Of(string field, FieldLane lane, FieldReach reach) => new Key.Path([new Key.Named(field), new Key.Ordinal((uint)lane), new Key.Ordinal((uint)reach)]);
 
-    internal static Option<(string Field, Option<FieldLane> Lane, field_reach Reach)> Read(Key driver)
+    internal static Option<(string Field, Option<FieldLane> Lane, FieldReach Reach)> Read(Key driver)
         => driver switch {
-            Key.Path { Segments: [Key.Named { Name: var field }, Key.Ordinal { Index: var lane }, Key.Ordinal { Index: var reach }] } => Some((field, Some((FieldLane)lane), (field_reach)reach)),
-            Key.Named { Name: var field } => Some((field, Option<FieldLane>.None, field_reach.texel)),
+            Key.Path { Segments: [Key.Named { Name: var field }, Key.Ordinal { Index: var lane }, Key.Ordinal { Index: var reach }] } => Some((field, Some((FieldLane)lane), (FieldReach)reach)),
+            Key.Named { Name: var field } => Some((field, Option<FieldLane>.None, FieldReach.Texel)),
             _ => None,
         };
 }

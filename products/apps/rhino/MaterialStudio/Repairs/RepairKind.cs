@@ -95,7 +95,7 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
         Option<double> course = Course;
         double edge = course.Map(static height => height / 2d).IfNone(0d);
         return Design.Control(Name, share).Follow(Named(Strokes), new Response<float>(new Knot<float>(edge - Border, 1f), new Knot<float>(edge + Border, 0f)) { Blend = ResponseBlend.Linear },
-            FieldLane.X, course.IsSome ? field_reach.piece : field_reach.texel);
+            FieldLane.X, course.IsSome ? FieldReach.Piece : FieldReach.Texel);
     }
 
     internal MaterialEdit Covered<TStage>(MaterialMember<TStage, float> amount, float most) where TStage : unmanaged
