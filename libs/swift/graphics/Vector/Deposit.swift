@@ -24,26 +24,18 @@ public import VectorLayout
 
     // --- [PASSES]
 
-    public func drawn(_ stroke: Stroke, over earlier: (any MTLTexture)? = nil, into picture: any MTLTexture, deposits: (any MTLTexture)? = nil) throws(RenderingError) -> Pass {
-        try pass(stroke, over: earlier, into: picture, writing: [picture, deposits, nil])
-    }
-
-    public func painted(_ stroke: Stroke, over earlier: (any MTLTexture)? = nil, into deposits: any MTLTexture, contacts: any MTLTexture) throws(RenderingError) -> Pass {
-        try pass(stroke, over: earlier, into: deposits, writing: [nil, deposits, contacts])
-    }
-
-    private func pass(_ stroke: Stroke, over earlier: (any MTLTexture)?, into target: any MTLTexture, writing outputs: [(any MTLTexture)?]) throws(RenderingError) -> Pass {
-        let written = outputs.compactMap(\.self)
-        let aligned = written + [stroke.places, earlier].compactMap(\.self)
-        let read = [stroke.coverage, stroke.places, earlier, heights].compactMap(\.self)
-        try RenderingError.require(aligned.allSatisfy { texture in texture.width == target.width && texture.height == target.height }, .matchingExtent)
-        try RenderingError.require(!read.contains { input in written.contains { output in StorageIdentity.overlaps(input, output) } }, .disjointStorage)
-        let request = vector_deposit_request(frame: frame, color: color, length: stroke.length, stroke: stroke.number, sample_count: UInt32(stroke.samples.count))
-        let samples = stroke.samples.isEmpty ? [vector_pen_sample()] : stroke.samples
-        let inputs: [(any MTLTexture)?] = [try stroke.pressed(), stroke.places, earlier, heights]
-        return Pass(
-            "vector_deposit", bindings: Pass.bindings(outputs + inputs, buffers: [.value(medium), .value(page), .value(request), .array(samples)]), library: .bundle(VectorScene.shaders),
-            grid: .threads(MTLSize(width: target.width, height: target.height, depth: 1)))
+    public func plan(
+        _ stroke: Stroke, over earlier: (any MTLTexture)? = nil, into results: [vector_deposit_role: any MTLTexture], making made: Set<vector_deposit_role> = []
+    ) throws(RenderingError) -> Pass.Plan {
+        let sources: [vector_deposit_role: (any MTLTexture)?] = [.strokes: try stroke.pressed(), .places: stroke.places, .earlier: earlier, .heights: heights]
+        let deposit = vector_deposit_request(frame: frame, color: color, length: stroke.length, stroke: stroke.number, sample_count: UInt32(stroke.samples.count))
+        return Pass.Plan(reading: sources.mapValues { $0.map { .texture($0) } }, writing: results.mapValues { .texture($0) }, making: made, library: .bundle(VectorScene.shaders)) {
+            [medium, page] request, storage, size, refusal in
+            stroke.samples.withUnsafeBufferPointer { samples in
+                let record = unsafe vector_deposit(medium: medium, page: page, request: deposit, samples: samples.baseAddress)
+                return unsafe withUnsafePointer(to: record) { value in unsafe vector_deposit_plan(value, request, storage, size, refusal) }
+            }
+        }
     }
 
     public static func heights(of picture: any MTLTexture, into heights: any MTLTexture) throws(RenderingError) -> [Pass] {

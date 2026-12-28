@@ -2,8 +2,10 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paper.h"
 #include "graphics/shading/primitives.h"
+#include "outlines.h"
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
@@ -73,7 +75,7 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_page_space : uin
     vector_page_space_stroke MEANING("Along each stroke and across it, in units of the drawing")
 } vector_page_space;
 
-typedef struct vector_page {
+typedef struct SUBJECT(relief) vector_page {
     packed_float3 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Point of its space at the corner of the page");
     packed_float3 across PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Distance to the right on the page for a unit along each axis of that space");
     packed_float3 down PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Distance down the page for a unit along each axis of that space");
@@ -95,7 +97,7 @@ typedef struct vector_page {
 
 // --- [MEDIUM]
 
-typedef struct vector_medium {
+typedef struct SUBJECT(form) vector_medium {
     float compliance PARAMETER(parameter_unit_one,
         0.0F,
         1000.0F,
@@ -120,6 +122,8 @@ typedef struct vector_medium {
     float rim_reach PARAMETER(parameter_unit_meter, 1.0e-6F, 1.0F, "Width of the dark edge it leaves") USUAL(5.0e-5F, 1.0e-3F);
     float sides PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pressure lost at the sides of a mark, as a round brush presses hardest in its middle, so a dry stroke opens from there");
     uint32_t seed SEED("Draw of the point's face");
+    float bite PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Full width added by one immersion in acid, zero for a continuous width") USUAL(0.0F, 0.0002F);
+    float burr PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the soft ink fringe held by the raised edge of a drypoint groove") USUAL(0.0F, 0.0002F);
 #ifdef __METAL_VERSION__
     auto face(const Page_place place, const uint stroke) const -> Paper_relief {
         constexpr float persistence = 0.5F;
@@ -133,6 +137,15 @@ typedef struct vector_medium {
     auto deposit(const Pen_place pen, const Paper_relief& relief) const -> Deposit {
         constexpr float rarest = 0x1p-24F;
         constexpr float meters = 1.0e-6F;
+        const auto printed = [&] {
+            const float pixel = 0.5F * (metal::length(pen.drawing.step[0]) + metal::length(pen.drawing.step[1]));
+            const float bitten = bite > 0.0F ? 0.5F * bite * metal::floor(2.0F * pen.half_width / bite) : pen.half_width;
+            const float inset = metal::max(pen.half_width - bitten, 0.0F);
+            const float inside = pen.inside() - inset;
+            const float cut = inset > 0.0F ? metal::saturate(0.5F + safe_div(inside, pixel)) : 1.0F;
+            return bitten > 0.0F ? cut * (burr > 0.0F ? metal::smoothstep(0.0F, burr, inside + 0.5F * pixel) : 1.0F) : 0.0F;
+        };
+        const float coverage = (bite > 0.0F || burr > 0.0F) && metal::isfinite(pen.half_width) ? printed() : 1.0F;
         const float outward = 1.0F - metal::saturate(safe_div(pen.inside(), pen.half_width));
         const float force = metal::powr(metal::saturate(pen.pressure), response) * (1.0F - tilt_loss * metal::saturate(metal::length(pen.lean))) * (1.0F - sides * outward * outward);
         const float load = spending > 0.0F ? metal::exp(-metal::max(pen.along, 0.0F) / spending) : 1.0F;
@@ -147,7 +160,7 @@ typedef struct vector_medium {
             const float level = -metal::sqrt(spread) * normal_quantile(share) - meters * water * film;
             return normal_survival((level - relief.seen.value) * metal::rsqrt(metal::max(relief.seen.variance + blunted, FLT_MIN)));
         };
-        const float touched = force <= 0.0F ? 0.0F : spread > 0.0F ? touching() : 1.0F;
+        const float touched = force <= 0.0F ? 0.0F : coverage * (spread > 0.0F ? touching() : 1.0F);
         const auto carried = [&] {
             const float reach = 0.25F * (metal::length(pen.drawing.step[0]) + metal::length(pen.drawing.step[1]));
             const float near = metal::max(pen.inside() - reach, 0.0F);
@@ -181,6 +194,32 @@ typedef struct vector_deposit_request {
 } vector_deposit_request;
 
 static_assert(sizeof(vector_page) == 44U + sizeof(shading_paper_tooth) && alignof(vector_page) == 4U && __builtin_offsetof(vector_page, unit) == 36U && __builtin_offsetof(vector_page, tooth) == 44U);
-static_assert(sizeof(vector_medium) == 84U && alignof(vector_medium) == 4U);
+static_assert(sizeof(vector_medium) == 92U && alignof(vector_medium) == 4U);
 static_assert(__builtin_offsetof(vector_medium, grain_size) == 24U && __builtin_offsetof(vector_medium, pooling) == 56U && __builtin_offsetof(vector_medium, seed) == 80U);
 static_assert(sizeof(vector_deposit_request) == 52U && alignof(vector_deposit_request) == 4U);
+
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_deposit_role : uint32_t {
+    vector_deposit_role_picture,
+    vector_deposit_role_deposits,
+    vector_deposit_role_contacts,
+    vector_deposit_role_strokes,
+    vector_deposit_role_places,
+    vector_deposit_role_earlier,
+    vector_deposit_role_heights
+} vector_deposit_role;
+
+typedef struct vector_deposit {
+    vector_medium medium;
+    vector_page page;
+    vector_deposit_request request;
+    const vector_pen_sample* _Nullable samples;
+} vector_deposit;
+
+#ifdef __cplusplus
+extern "C"
+#endif
+    [[gnu::nothrow]] MEANING("Draws from coverage, pressure and lean, and optional stroke places, in the stated medium. Deposits and contacts feed a step of a painting") size_t vector_deposit_plan(
+        const vector_deposit* _Nonnull deposit, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+#endif

@@ -23,7 +23,7 @@
 
     <ItemGroup Label="Typed Records">
         <_RecordInput Include="$(NativeSources)vector/hands.json" />
-        <RecordHeader Include="$(NativeSources)vector/drawings.h;$(NativeSources)vector/outlines.h;$(NativeSources)vector/paths.h" Namespace="Rasm.Imaging" />
+        <RecordHeader Include="$(NativeSources)vector/drawings.h;$(NativeSources)vector/media.h;$(NativeSources)vector/outlines.h;$(NativeSources)vector/paths.h" Namespace="Rasm.Imaging" />
         <RecordHeader Include="$(NativeSources)imaging/color/dither.h;$(NativeSources)shading/color/spaces.h;$(NativeSources)shading/color/transfers.h" Namespace="Rasm.Imaging.Color" />
         <RecordHeader Include="$(NativeSources)imaging/color/grading.h;$(NativeSources)imaging/color/matching.h;$(NativeSources)imaging/color/tone.h" Namespace="Rasm.Imaging.Color.Grading" />
         <RecordHeader Include="$(NativeSources)imaging/color/measures.h;$(NativeSources)imaging/filters/resizing.h;$(NativeSources)imaging/potentials/gradients.h" Namespace="Rasm.Imaging.Pixels" />
@@ -89,6 +89,7 @@
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkForm" Declaration="vector_mark_form" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkOrigin" Declaration="vector_mark_origin" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkSite" Declaration="vector_mark_site" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorPageSpace" Declaration="vector_page_space" />
         <RecordEnumeration Include="Rasm.Imaging.VectorProcess" Declaration="vector_process" />
         <RecordEnumeration Include="Rasm.Imaging.VectorTarget" Declaration="vector_target" />
         <RecordEnumeration Include="Rasm.Imaging.VectorUnit" Declaration="vector_unit" />

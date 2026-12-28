@@ -48,6 +48,8 @@
         "crayon": { "source": "Estimated for wax, whose face is dragged into streaks", "compliance": 0.35, "response": 0.8, "softness": 2e-6, "tilt_loss": 0.4, "grain": 1.2e-5, "grain_size": [0.03, 0.00015], "grain_detail": 2.0, "pigment": 18.0, "hiding": 10.0 },
         "ballpoint": { "source": "Estimated for an oil paste rolled on by a ball", "compliance": 0.3, "response": 0.8, "softness": 5e-7, "grain": 1.5e-6, "grain_size": [0.004, 3e-5], "grain_detail": 1.0, "pigment": 0.8, "hiding": 0.5 },
         "technical_pen": { "source": "Estimated", "compliance": 10.0, "response": 0.2, "pigment": 1.2, "hiding": 0.35, "water": 12.0, "speed": 0.05, "pooling": [0.1, 0.2], "pool_reach": 0.0003 },
+        "etching": { "base": "technical_pen", "source": "Estimated print widths in discrete bites, after Goltzius, Cleveland 2022.137, CC0", "bite": 0.00005, "pigment": 2.0, "water": 0.0, "speed": 0.0, "pool_reach": 0.0 },
+        "drypoint": { "base": "etching", "source": "Estimated soft edge of a drypoint line, after Rembrandt, Cleveland 2024.64, CC0", "bite": 0.0, "burr": 0.000075 },
         "dip_pen": { "source": "Estimated for a steel nib and India ink", "compliance": 2.0, "response": 0.5, "pigment": 2.2, "hiding": 0.5, "water": 25.0, "spending": 0.9, "speed": 0.08, "pooling": [0.2, 0.6], "pool_reach": 0.0008, "rim": 0.15, "rim_reach": 0.00012 },
         "marker": { "source": "Estimated for an alcohol marker, which stays wet and darkens where it rests", "compliance": 5.0, "response": 0.3, "pigment": 0.5, "hiding": 0.45, "water": 14.0, "speed": 0.1, "pooling": [0.5, 0.7], "pool_reach": 0.0012, "rim": 0.1, "rim_reach": 0.0002 },
         "ink_brush": {
