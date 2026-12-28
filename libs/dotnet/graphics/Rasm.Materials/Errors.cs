@@ -52,8 +52,8 @@ public sealed record MaterialRefusal(string Place) {
             material_refusal.circular => MaterialReason.Circular,
             material_refusal.approved => MaterialReason.Approved,
         };
-        object at = error.refusal is material_refusal.none ? place.Length == 0 ? subject : place : new MaterialRefusal(place) {
-            Row = error.row == 0 ? None : Some(error.row - 1u),
+        object at = error.refusal is material_refusal.none ? place.Length is 0 ? subject : place : new MaterialRefusal(place) {
+            Row = error.row is 0 ? None : Some(error.row - 1u),
             Value = error.refusal is material_refusal.outside or material_refusal.approved ? Some(error.value) : None,
             Limits = error.refusal is material_refusal.outside ? Some((error.least, error.most)) : None,
             Approved = error.refusal is material_refusal.approved ? Approval(error.value) : None,

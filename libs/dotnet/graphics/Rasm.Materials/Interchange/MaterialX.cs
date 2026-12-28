@@ -221,9 +221,9 @@ public sealed record MaterialX : MaterialFormat {
 
         private Option<MaterialExpression> Scalar(MaterialProperty property, int index = 0)
             => Found(property, index).Map(signal => signal.Range switch {
-                (0f, 1f) => Component(signal),
-                (-1f, 1f) when IsNormal(property) => Component(signal),
-                var (low, high) => Named("ND_remap_float", string.Create(CultureInfo.InvariantCulture, $"{signal.Picture.Name}_{signal.Component}_range"),
+                { Low: 0f, High: 1f } => Component(signal),
+                { Low: -1f, High: 1f } when IsNormal(property) => Component(signal),
+                { Low: var low, High: var high } => Named("ND_remap_float", string.Create(CultureInfo.InvariantCulture, $"{signal.Picture.Name}_{signal.Component}_range"),
                     ("in", Component(signal)), ("outlow", Value(low)), ("outhigh", Value(high))),
             }) || Constant(property, index).Map(value => Value(IsNormal(property) ? (1f + value) / 2f : value));
 

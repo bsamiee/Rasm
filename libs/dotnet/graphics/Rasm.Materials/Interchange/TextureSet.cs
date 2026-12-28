@@ -92,9 +92,9 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 
     internal PackedPicture Packed(MaterialMaps maps, Seq<MaterialProperty> sources, Func<material_texel, material_texel> folded, Seq<LevelRange> ranges) {
         ImmutableArray<(MaterialProperty Property, int Index, float Gain, float Offset)> lanes = [.. Channels.Map((lane, index) => {
-            (float low, float high) = ranges[index];
-            float gain = high > low ? (lane.Inverted ? -1f : 1f) / (high - low) : 0f;
-            return (lane.Property, lane.Index, gain, (lane.Inverted ? 1f : 0f) - low * gain);
+            LevelRange range = ranges[index];
+            float gain = range.High > range.Low ? (lane.Inverted ? -1f : 1f) / (range.High - range.Low) : 0f;
+            return (lane.Property, lane.Index, gain, (lane.Inverted ? 1f : 0f) - range.Low * gain);
         })];
         return new(Suffix, maps, sources, texel => Values(folded(texel)), Each(static lane => lane.Gain, 0f), Each(static lane => lane.Offset, 1f)) { Color = Color, Alpha = lanes.Length is 4, Depth = Depth };
 
