@@ -206,10 +206,14 @@ public sealed class EffectCatalog {
             ["torn clip", "motion", "packet loss", "video codec", "pixel bleeding"], static (CodecStream state) => state.Damage.CorrectionsLight) with { Preset = nameof(CodecStream.Datamosh), State = CodecStream.Datamosh },
         Registered("glitch", EffectStage.Display, EffectFamily.Video,
             ["rgb split", "tear", "corrupt"], static (Glitch state) => state.Blocks.Density.Value),
-        Registered<AnalogVideo>("analog-video", EffectStage.Display, EffectFamily.Video, ["vhs", "tape", "ntsc", "pal", "secam", "tracking", "static", "antenna"]),
-        Registered("screen-display", EffectStage.Display, EffectFamily.Video,
-            ["crt", "scanlines", "phosphor", "tv", "retro", "monitor", "terminal", "lcd", "oled", "led wall", "e-ink", "dot matrix", "handheld", "segment digits", "subpixels"],
-            static (ScreenDisplay state) => state.View.zoom),
+        Registered<PlayedVideo>("analog-video", EffectStage.Display, EffectFamily.Video, ["vhs", "tape", "ntsc", "pal", "secam", "tracking", "static", "antenna"]) with { Preset = "Analog Video" },
+        Registered<PlayedVideo>("screen-display", EffectStage.Display, EffectFamily.Video,
+            ["crt", "scanlines", "phosphor", "tv", "retro", "monitor", "terminal", "lcd", "oled", "led wall", "e-ink", "dot matrix", "handheld", "segment digits", "subpixels"]) with {
+            Preset = "Screen Display",
+            State = new() { Display = Display.Pvm20m4u },
+            Main = Effect.Setting(Property.Of(static (DisplayView view) => view.Zoom).Under<PlayedVideo>(
+                static video => video.View || video.Display.Map(DisplayView.Of), static (video, view) => video with { View = view })),
+        },
         Registered("gradient-fill", EffectStage.Display, EffectFamily.Patterns,
             ["gradient", "ramp", "wash", "backdrop"], static (GradientFill state) => state.Width) with { Exposure = 0f },
         Registered<CornerGradient>("corner-gradient", EffectStage.Display, EffectFamily.Patterns, ["4-color", "mesh gradient", "corners"]) with { Exposure = 0f },

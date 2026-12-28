@@ -6,7 +6,6 @@ using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
@@ -21,29 +20,32 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Videos {
-    internal static Work Played(PlayedVideo video, PixelExtent extent)
-        => Work.Draw(video, extent, Drawn, stable: video.Interval.IsNone);
+    internal static Work Played(PlayedFrame played, PixelExtent extent)
+        => Work.Draw(played, extent, Drawn, stable: played.Interval.IsNone);
 
-    private static IO<Unit> Drawn(CommandScope scope, PlayedVideo video, MPSImage destination)
+    private static IO<Unit> Drawn(CommandScope scope, PlayedFrame played, MPSImage destination)
         => from size in IO.lift(destination.Dimensions)
-           from source in scope.Image(video.Picture)
+           from source in scope.Image(played.Picture)
            from given in IO.lift(source.Dimensions)
-           from later in video.Later.Traverse(scope.Image).As()
-           from drives in video.Drives.MapM(scope.Image).As()
-           from wall in video.Wall.Traverse(scope.Image).As()
-           from tile in video.Tile.Traverse(scope.Image).As()
-           from stream in video.Interval.Traverse(_ => scope.Kept(nameof(PlayedVideo))).As()
-           let sent = video.Path.standard.raster.lines > 0u
-           from played in scope.Record(nameof(Planners.imaging_video_plan), _ => new imaging_video {
-               seconds = video.Time.TotalSeconds, path = video.Path, display = video.Display, view = video.View,
-               interval = (float)video.Interval.Map(static held => held.TotalSeconds).IfNone(0d), wear = video.Wear,
+           from later in played.Later.Traverse(scope.Image).As()
+           from drives in played.Drives.MapM(scope.Image).As()
+           from wall in played.Wall.Traverse(scope.Image).As()
+           from tile in played.Tile.Traverse(scope.Image).As()
+           from stream in played.Interval.Traverse(_ => scope.Kept(typeof(PlayedFrame))).As()
+           let video = played.Settings
+           let sent = video.Path.Exists(static path => path.Standard.Raster.Lines > 0)
+           from drawn in scope.Record(nameof(Planners.imaging_video_plan), _ => new imaging_video {
+               seconds = played.Time.TotalSeconds, interval = (float)played.Interval.Map(static held => held.TotalSeconds).IfNone(0d), wear = video.Wear,
+               path = video.Path.Map(static path => path.Parameters()).IfNone(default(Video_path)),
+               display = video.Display.Map(static display => display.Parameters(Gamut.StandardRgb)).IfNone(default(imaging_display)),
+               view = video.View.Map(static view => view.Parameters(refresh: 0u)).IfNone(default(Display_view)),
                width = sent ? 0u : (uint)given.Width, height = sent ? 0u : (uint)given.Height,
            }, size, ((uint)imaging_video_role.seen, destination), [
                ((uint)(sent ? imaging_video_role.picture : imaging_video_role.shown), Some(source)), ((uint)imaging_video_role.later, later),
                ((uint)imaging_video_role.wall, wall), ((uint)imaging_video_role.tile, tile),
                .. drives.Map(static (drive, index) => ((uint)imaging_video_role.first_drive + (uint)index, Some(drive))),
            ], stream)
-           select played;
+           select drawn;
 
     // --- [DAMAGE]
 

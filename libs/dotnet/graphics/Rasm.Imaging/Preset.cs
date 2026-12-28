@@ -10,14 +10,17 @@ public sealed record Preset<T>(string Key, string Title, T Value) where T : notn
     public Option<string> Family { get; init; }
     public Option<string> Source { get; init; }
     public Seq<string> Synonyms { get; init; }
+
+    [Description("The same preset of something its value is a part of")]
+    public Preset<TWhole> Map<TWhole>(Func<T, TWhole> whole) where TWhole : notnull => new(Key, Title, whole(Value)) { Family = Family, Source = Source, Synonyms = Synonyms };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PresetChoices {
     extension<T>(Seq<Preset<T>> presets) where T : notnull {
-        [Description("Values to choose between, with the one in use among them")]
-        public Seq<T> Offered(T held) => presets.Map(static preset => preset.Value).Add(held).Distinct();
+        [Description("Values to choose between, with the one in use and any other among them")]
+        public Seq<T> Offered(params Seq<T> held) => (presets.Map(static preset => preset.Value) + held).Distinct();
 
         [Description("Title of the preset a value is, or the name of its type for one that is no preset")]
         public string Titled(T value) => presets.Find(preset => preset.Value.Equals(value)).Map(static preset => preset.Title).IfNone(static () => StateShape.Worded(typeof(T).Name));

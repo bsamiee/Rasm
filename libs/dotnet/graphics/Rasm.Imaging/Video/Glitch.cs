@@ -11,10 +11,31 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Video;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum<string>]
+public sealed partial class MatrixCoefficients {
+    public static readonly MatrixCoefficients Rec601 = new("rec601", YbrConfiguration.Rec601);
+    public static readonly MatrixCoefficients Rec709 = new("rec709", YbrConfiguration.Rec709);
+
+    public YbrConfiguration Ybr { get; }
+
+    public Vector3 Luminance => new((float)Ybr.Kr, (float)Ybr.Kg, (float)Ybr.Kb);
+
+    [Description("A picture whose planes of luma and color differences were worked on apart")]
+    public Fin<Picture> Decomposed(Picture input, EffectContext context, Func<Picture, Fin<Picture>> planes)
+        => context.Transmitted(input, light => {
+            Configuration signal = new(ybrConfig: Ybr);
+            ColorTransform forward = ColorTransform.Of([context.Codes.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))]);
+            return from back in forward.Inverse()
+                   from processed in planes(new Picture.Point(light.Straight, forward))
+                   select light.Recolored(new Picture.Point(processed.Opaque, back));
+        });
+}
 
 public sealed record Glitch(
     [property: Description("Spacing, size, and probability of damaged blocks")] Scatter Blocks,
@@ -23,7 +44,7 @@ public sealed record Glitch(
     Angle SplitDirection,
     [property: Description("Share by which split reach varies from one held frame to the next")][property: Range(0f, 1f)] float SplitJitter,
     [property: Description("Share of split reach the red and blue channels smear across")][property: Range(0f, 1f)] float Slide,
-    [property: Description("Luma matrix separating the planes that corruption bends")] VideoStandard Matrix,
+    [property: Description("Luma matrix separating the planes that corruption bends")] MatrixCoefficients Matrix,
     [property: Description("Bend of luma inside a corrupted block")][property: Usual(-1d, 1d)] float LumaCorruption,
     [property: Description("Bend of chroma inside a corrupted block")][property: Usual(-1d, 1d)] float ChromaCorruption,
     [property: Description("Edge rule where moved blocks and split channels read past the picture")] WrapMode Wrap,
@@ -42,7 +63,7 @@ public sealed record Glitch(
             },
             Evenness = 0.75f, Sizes = Patterns.Distribution.PerLevel(1f, 3), Levels = 3,
         },
-        Factor.Unit, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, VideoStandard.Rec601, 0f, 0f, WrapMode.Periodic, 0) {
+        Factor.Unit, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, MatrixCoefficients.Rec601, 0f, 0f, WrapMode.Periodic, 0) {
         BlockShift = ShortSideLength.Create(0.02f),
     };
 
@@ -145,7 +166,7 @@ public sealed record Glitch(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from blocks in context.Scattered(input, Blocks with { Seed = Seed ^ Blocks.Seed }, Clock.At(context).Time, draw: Clock.At(context).Period)
            from motion in Clip.Traverse(clip => context.Clip(clip).Map(held => clip.Motion(context, held))).As()
-           let transfer = VideoStandard.Encoding(context)
+           let transfer = context.Codes
            let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
            let damaged = context.Field(new ProceduralField.DamagedSignal(
                codes, blocks, (float)Aspect, TearPeriod, Strip, Wrap, Matrix.Luminance) {

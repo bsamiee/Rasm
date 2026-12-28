@@ -19,6 +19,8 @@ def plain: sub("^(imaging|effect|shading|metal|simulation)_"; ""; "i") | sub("_p
 
 def bare: plain as $name | ($name | sub("_code$"; "") | pascal) as $short | if ($name | endswith("_code")) and any($records[]; .name | plain | pascal == $short) then $name | pascal else $short end;
 
+def look($record): .name | pascal | if test("^\\d") then ($record | bare | [scan("[A-Z][^A-Z]*")][-1]) + . else . end;
+
 def typed: $types[.] // "\($spaces[.] // error("\(.) stands in a header no RecordHeader row names")).\(bare)";
 
 def escaped: if IN("as", "base", "checked", "event", "fixed", "in", "is", "lock", "new", "object", "operator", "out", "params", "ref", "string") then "@\(.)" else . end;
@@ -43,7 +45,9 @@ def quantities: def held($type; $unit): {type: "UnitsNet.\($type)", from: "Units
 
 def plain_units: {"kg.m-4": "kg/m⁴", "kg.m-3.s-1": "kg/(m³·s)", "m2.kg-1": "m²/kg", "W.m-2.sr-1": "W/(m²·sr)", "W.m-3.sr-1": "W/(m³·sr)"};
 
-def quantity: (.code // "1") as $code | if $code == "1" or ($code | startswith("{")) or plain_units[$code] != null then null else quantities[$code] // error("\(.path) is in \($code), which no quantity holds") end;
+def stored_units: {"a": "UnitsNet.Units.DurationUnit.JulianYear"};
+
+def quantity: (.code // "1") as $code | if $code == "1" or ($code | startswith("{")) or plain_units[$code] != null or stored_units[$code] != null then null else quantities[$code] // error("\(.path) is in \($code), which no quantity holds") end;
 
 # --- [SHAPES]
 
@@ -116,7 +120,7 @@ def texts($look; $prefix): def changed($look; $prefix): . as $record | ([texts(.
         | [$record | texts($look; $prefix) | select(.text != $first[.name]) | "\(.name) = \(.text)"];
     def part($look; $prefix; $place): .shape.type as $type | $records[.member.part] as $part | ($part | changed($look; $prefix)) as $changes
         | (($look.bases // {})[$place] | strings | ltrimstr("\($part.name)_") | . as $name | first($part.presets[]? | select(.name == $name))) // null
-        | if $changes == [] then "new()" elif . != null and (. as $base | $part | changed($base; "")) == $changes then "\($type).\(.name | pascal)" else "new() { \($changes | join(", ")) }" end;
+        | if $changes == [] then "new()" elif . != null and (. as $base | $part | changed($base; "")) == $changes then "\($type).\(look($part.name))" else "new() { \($changes | join(", ")) }" end;
     def chosen: ($look.values["\($prefix)\(.member.path)"][0]? // 0) as $value | first(.member.cases | to_entries[] | select(.value.value == $value) | .key) as $index | .shape.cases[$index]
         | {member: ., shape: shape} | "\($prefix)\(.member.path)" as $at | .shape.type as $type | part($look; "\($at)."; $at) | if startswith("new()") then "new \($type)()\(.[5:])" else . end;
     def stated($at): .shape.type as $type | if any($look.values | keys[]; startswith("\($at).")) then $records[.member.part] | "\($type).Of(\(native($look; "\($at).")))" else "\($type).Default" end;
@@ -140,7 +144,7 @@ def limits: .member as $member | .shape as $shape
       else "Range(\($member.least | bound($shape.quantity) // "double.NegativeInfinity"), \($member.most | bound($shape.quantity) // "double.PositiveInfinity"))",
           (if $member.usual_least == null then empty else "Usual(\($member.usual_least | bound($shape.quantity)), \($member.usual_most | bound($shape.quantity)))" end) end;
 
-def record: . as $record | (.name | bare) as $name | [properties] as $properties | [.presets // [] | .[].name | pascal] as $looks
+def record: . as $record | (.name | bare) as $name | [properties] as $properties | [.presets[]? | look($record.name)] as $looks
     | ([texts(.presets[0] // {values: {}}; "")] | map({key: .name, value: .text}) | from_entries) as $first
     | ([$properties[].name, "Default", "Presets"] | . - (. - $looks)) as $shared
     | if $shared != [] then error("\(.name) gives a look and a control the name \($shared | join(", "))") else . end
@@ -148,13 +152,13 @@ def record: . as $record | (.name | bare) as $name | [properties] as $properties
       "public sealed partial record \($name) {",
       "    public static \($name) Default { get; } = new();",
       (.presets[]? as $look | $record | [texts($look; "") | select(.text != $first[.name]) | "\(.name) = \(.text)"]
-          | "    public static \($name) \($look.name | pascal) { get; } = \(if . == [] then "Default" else "new() { \(join(", ")) }" end);"),
+          | "    public static \($name) \($look | look($record.name)) { get; } = \(if . == [] then "Default" else "new() { \(join(", ")) }" end);"),
       (if $looks == [] then empty else "    public static Seq<Preset<\($name)>> Presets { get; } = [",
-          (.presets[] | "        new(\(.name | tojson), \(.title | tojson), \(.name | pascal))"
+          (.presets[] | "        new(\(.name | tojson), \(.title | tojson), \(look($record.name)))"
               + ([(select(.family != null) | "Family = \(.family | tojson)"), (select(.source != null) | "Source = \(.source | tojson)"), (select(.synonyms != null) | "Synonyms = [\(.synonyms | map(tojson) | join(", "))]")] | if . == [] then "" else " { \(join(", ")) }" end) + ","),
           "    ];" end),
       "",
-      ($properties[] | "    \([(.member | described), (.title | strings | "Display(Name = \(tojson))"), limits, (.member.count | numbers | "MaxLength(\(.))")] | attributes)public \(.type) \(.name) { get; init; } = \($first[.name]);"),
+      ($properties[] | "    \([(.member | described), (.title | strings | "Display(Name = \(tojson))"), (stored_units[.member.code // "1"] | strings | "Unit(\(.))"), limits, (.member.count | numbers | "MaxLength(\(.))")] | attributes)public \(.type) \(.name) { get; init; } = \($first[.name]);"),
       "}", "";
 
 def union($record): "public readonly union \(.enumeration | bare)(\(cased($record) | map(shape.type) | join(", ")));", "";

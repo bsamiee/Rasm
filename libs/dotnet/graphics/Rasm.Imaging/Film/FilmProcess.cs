@@ -65,7 +65,7 @@ public sealed partial record FilmProcess : IDomains<FilmProcess> {
 public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograph>, IDomains<FilmPhotograph> {
     public static Seq<DomainRule<FilmPhotograph>> Domains { get; } = [
         DomainRule.Of(static (FilmPhotograph state) => state.Gauge, static state => FilmGauge.Presets.Offered(state.Gauge)),
-        DomainRule.Of(static (FilmPhotograph state) => state.PrintGauge, static state => (FilmGauge.Presets.Map(static preset => preset.Value) + state.PrintGauge.ToSeq()).Distinct()),
+        DomainRule.Of(static (FilmPhotograph state) => state.PrintGauge, static state => FilmGauge.Presets.Offered(state.PrintGauge.ToSeq())),
     ];
 
     public static FilmPhotograph Default { get; } = new(FilmProcess.Default);

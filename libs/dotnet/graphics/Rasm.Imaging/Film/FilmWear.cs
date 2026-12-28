@@ -46,7 +46,7 @@ public sealed partial record LightLeak {
 public sealed record FilmWear : IDomains<FilmWear> {
     public static Seq<DomainRule<FilmWear>> Domains { get; } = [
         DomainRule.Of(static (FilmWear state) => state.Damage, static state => FilmDamage.Presets.Offered(state.Damage)),
-        DomainRule.Of(static (FilmWear state) => state.Gate, static state => (FilmGate.Presets.Map(static preset => preset.Value) + state.Gate.ToSeq()).Distinct()),
+        DomainRule.Of(static (FilmWear state) => state.Gate, static state => FilmGate.Presets.Offered(state.Gate.ToSeq())),
     ];
 
     public static FilmWear Default { get; } = new() { Gate = FilmGate.Projector, Marks = [FilmMarks.Dust, FilmMarks.Lint, FilmMarks.Scratches, FilmMarks.Abrasion] };

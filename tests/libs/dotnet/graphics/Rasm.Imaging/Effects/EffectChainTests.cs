@@ -89,13 +89,18 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [Fact]
     public void AColorOfAWideGamutAndTheRowsOfAMaskReadBackWhole() {
         GlareScene bloom = GlareScene.Bloom with { Glare = GlareScene.Bloom.Glare with { Tint = new Unicolour(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d) } };
-        ScreenDisplay tube = ScreenDisplay.Of(DisplayTypes.display_tube_1084s);
+        PlayedVideo digits = new() { Path = VideoPath.Vhs, Display = Display.DigitsRed };
 
-        EffectChain opened = Opened(Saved(EffectSamples.Chain(bloom, tube)));
+        EffectChain opened = Opened(Saved(EffectSamples.Chain(bloom, digits)));
 
         Assert.Equal(bloom.Glare.Tint.Xyz.Triplet.ToArray(), Assert.Single(opened.Effects.OfType<Effect<GlareScene>>()).State.Glare.Tint.Xyz.Triplet.ToArray(),
             static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
-        Assert.Equal(tube, Assert.Single(opened.Effects.OfType<Effect<ScreenDisplay>>()).State);
+        PlayedVideo read = Assert.Single(opened.Effects.OfType<Effect<PlayedVideo>>()).State;
+        Assert.Equal(8, Openings(read).Count);
+        Assert.Equal(Openings(digits), Openings(read));
+
+        static Seq<(float Right, float Down, float Corner)> Openings(PlayedVideo video)
+            => video.Display.ToSeq().Bind(static display => display.Screen.Layout.Apertures).Map(static hole => (hole.CenterRight, hole.CenterDown, hole.Corner)).Strict();
     }
 
     // --- [EDITING]
