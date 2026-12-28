@@ -595,7 +595,7 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
 
 // --- [BREAKS]
 
-inline auto material_strand_break::ended(const Dual<2> apart, const float across, const uint key, const float way, const float pixel) const -> Strand_state {
+[[gnu::always_inline]] inline auto material_strand_break::ended(const Dual<2> apart, const float across, const uint key, const float way, const float pixel) const -> Strand_state {
     constexpr float splinters = 4.0F;
     const float torn = 0.5F * fray * unit_draws(key, as_type<uint>(int(metal::floor(splinters * across))), uint(way > 0.0F), 13U).x;
     const Dual<2> loose = fray > 0.0F ? 1.0F - smoothstep(0.0F, fray, apart) : Dual<2>();

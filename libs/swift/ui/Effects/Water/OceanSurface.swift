@@ -42,7 +42,7 @@ public import SimulationLayout
             let seen = try scene.pictures(over: textures, in: frame, into: &graph)
             let foam = try foam.map { foam throws(RenderingError) in try spread(foam, over: bands, to: frame.context.time, session: textures.session, into: &graph) }
             let fields: [effect_water_role: (any MTLTexture)?] = [
-                .scene: light, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .waves: try raised(over: bands, at: frame.context.time, into: &graph), .foam: foam?.age,
+                .scene: light, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .waves: try raised(at: frame.context.time, into: &graph), .foam: foam?.age,
                 .sunlight: try graph.texture(laying: sunlight?.holding(.data), over: textures, in: frame), .surroundings: seen.surroundings
             ]
             let laid = try laid(of: textures, in: frame, into: &graph)
@@ -67,8 +67,8 @@ public import SimulationLayout
 
     // --- [WAVES]
 
-    private func raised(over bands: effect_water_bands, at time: Double, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let frame = simulation_ocean_frame(sea: sea, bands: bands, side: UInt32(clamping: resolution), time: time)
+    private func raised(at time: Double, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let frame = simulation_ocean_frame(sea: sea, side: UInt32(clamping: resolution), time: time)
         let plan = Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves], library: .bundle(EffectLibrary.bundle))
         switch try graph.encode(plan)[simulation_ocean_role.waves]?.texture {
         case let waves?: return waves
@@ -106,7 +106,7 @@ public import SimulationLayout
             plan: { step, notes, stream, graph throws(RenderingError) in
                 let before = notes.before.value(at: step.index - 1) ?? window(at: step.time - step.seconds)
                 notes.after.keep(window(at: step.time), at: step.index)
-                return plan(of: step, after: before, on: stream, under: try raised(over: bands, at: step.time, into: &graph))
+                return plan(of: step, after: before, on: stream, under: try raised(at: step.time, into: &graph))
             })
         let (ages, last) = (try run.states(of: simulation_foam_role.age), run.last)
         return run.share > 0

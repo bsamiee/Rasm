@@ -1,7 +1,7 @@
 internal import Foundation
 internal import MaterialsLayout
 internal import OrderedCollections
-public import Rendering
+internal import Rendering
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

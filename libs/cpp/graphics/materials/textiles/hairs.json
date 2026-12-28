@@ -29,6 +29,14 @@
             "fuzz": 0.08,
             "lie": 0.6
         },
+        "frayed_edge": {
+            "source": "Warp ends round a torn knee, 2 to 4.5 mm long and white within, from a CC0 photograph good to a fifth. How they curl and how many are left is an estimate",
+            "base": "cotton",
+            "strands": { "length": 0.003, "length_spread": 0.6, "width": 0.0003, "depth": 0.00015, "curvature_spread": 180.0, "orientation_spread": 0.45, "pitch": 0.00037, "density": 0.85, "taper": 0.7 },
+            "fiber": { "tuft": 12.0, "clumping": 0.72 },
+            "color": { "sections": [{ "color": [0.03, 0.045, 0.08], "end": 0.25 }, { "color": [0.36, 0.38, 0.39] }] },
+            "paling": 0.9
+        },
         "twine": { "base": "brushed_cotton", "strands": { "orientation": 0.52, "density": 0.08 }, "fuzz": 0.11 }
     },
     "material_pilling": {

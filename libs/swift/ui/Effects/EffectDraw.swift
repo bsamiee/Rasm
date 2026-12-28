@@ -58,7 +58,7 @@ public struct EffectDraw: Sendable {
     }
 
     internal static let unchanged = Self(effect_image())
-    internal static let plain = Shader(function: ShaderFunction(library: .bundle(EffectLibrary.bundle.resources), name: unchanged.function.view), arguments: [])
+    internal static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: unchanged.function.view), arguments: [])
     internal static let blank =
         unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
         .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")

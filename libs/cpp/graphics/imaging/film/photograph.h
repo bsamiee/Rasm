@@ -126,8 +126,8 @@ MEANING("Burn of a picture that fills a frame of the gauge, from its start. befo
 [[gnu::nothrow]] MEANING("Passes that burn a frame of film, or a picture as though it were one") size_t imaging_film_burn_plan(
     const Imaging_film_burning* burning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") size_t imaging_film_table_plan(
-    const Film_process* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") RECORD(imaging_film_role) size_t
+    imaging_film_table_plan(const Film_process* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

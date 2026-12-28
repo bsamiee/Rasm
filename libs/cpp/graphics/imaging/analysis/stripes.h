@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { stripes_constant_stage = 0, stripes_rounds = 2, stripes_most_texels = 1 << 14 };
+enum { stripes_most_texels = 1 << 14 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,14 +32,6 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_stripes_role : ui
     imaging_stripes_role_tone MEANING("Picture whose darkness moves rows and marks closer"),
     imaging_stripes_role_guides MEANING("What the rows follow, a role for each imaging_guide in its order. Straight rows where all are absent")
 } imaging_stripes_role;
-
-typedef enum Stripes_stage : uint32_t {
-    stripes_stage_descent MEANING("Phases of one level from the level above, or the first texel of all where none is bound"),
-    stripes_stage_round MEANING("Each phase moved to what its neighbors expect of it"),
-    stripes_stage_finish MEANING("Turns the phases one way up, adds what each corner holds and starts the mean of the row wave along x"),
-    stripes_stage_waves MEANING("Turns the waves the same way up"),
-    stripes_stage_mean MEANING("Ends the mean of the row wave along y, from the finished phases and the turned waves")
-} Stripes_stage;
 
 typedef struct SUBJECT(pattern) imaging_course {
     float hand PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the form is taken to have where nothing shows it") USUAL(-3.1415927F, 3.1415927F);
@@ -58,9 +50,24 @@ typedef struct SUBJECT(pattern) imaging_course {
     motion_field motion SUPPLIED("What the picture of motion holds");
 } imaging_course;
 
+typedef struct SUBJECT(pattern) imaging_rows {
+    float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in pieces") USUAL(0.0F, 0.5F);
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it") USUAL(-3.1415927F, 3.1415927F);
+    float finest PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Times smaller than stated a piece is in full detail, and most times a piece at a point departs from its size") USUAL(1.0F, 10.0F);
+    packed_float2 crowding LANES("rows", "pieces") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that by which rows close up, and by which pieces do along a row");
+    packed_float4 weights PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Weights of the four channels of the picture of detail, whose sum with the ground is 1 in full detail");
+    float ground PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Detail where all four channels are 0");
+} imaging_rows;
+
+typedef struct imaging_site {
+    packed_float2 middle MEANING("Middle of a tessera or a letter in shares of the whole picture");
+    uint16_t half_extent MEANING("Bits of 16-bit floats: half its length and its width in shares of the shorter side. One without either is left out")[2];
+    uint16_t turn MEANING("Direction of its length from the right toward the bottom, out of 65,536 for a whole turn");
+    uint16_t key MEANING("Key of its draws, which stays with it as it moves");
+} imaging_site;
+
 typedef struct Stripes {
-    float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between rows in pixels of the picture, and in texels of the solved one for the passes that write it")
-        USUAL(1.0F, 4096.0F);
+    float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between rows in pixels of the picture") USUAL(1.0F, 4096.0F);
     float pitch PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between marks along a row, in spacings") USUAL(0.05F, 256.0F);
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in marks");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it") USUAL(-3.1415927F, 3.1415927F);
@@ -70,11 +77,11 @@ typedef struct Stripes {
     packed_float4 tone MEANING("Weights of the four lanes of the tone picture whose sum with the ground is its darkness");
     float ground MEANING("Darkness where all four are 0");
     imaging_course course;
-    uint32_t level MEANING("Halvings of the picture this pass solves");
 } Stripes;
 
 static_assert(sizeof(imaging_course) == 64U && alignof(imaging_course) == 4U && __builtin_offsetof(imaging_course, motion) == 32U);
-static_assert(sizeof(Stripes) == 120U && alignof(Stripes) == 4U && __builtin_offsetof(Stripes, course) == 52U);
+static_assert(
+    sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U && sizeof(imaging_rows) == 40U && sizeof(Stripes) == 116U && alignof(Stripes) == 4U && __builtin_offsetof(Stripes, course) == 52U);
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -111,10 +118,11 @@ struct Stripe_wave {
     float trust;
     uint closed;
 
-    static auto of(const float4 stored, const float stagger) -> Stripe_wave {
+    static auto of(const float4 stored, const float stagger, const float aspect = 1.0F) -> Stripe_wave {
         const float2 across = stored.xy;
+        const float2 course = metal::sqrt(aspect) * float2(across.y * aspect, -across.x / aspect);
         const uint closed = uint(stored.w) >> 1U;
-        return {across, safe_div(stored.z, metal::length(across)) * float2(across.y, -across.x) - stagger * across, stored.w - float(2U * closed), closed};
+        return {across, safe_div(stored.z, metal::length(across * float2(1.0F, aspect))) * course - stagger * across, stored.w - float(2U * closed), closed};
     }
 
     static auto stored(const float3 rates, const float trust, const bool4 closed) -> float4 { return float4(rates, trust + metal::dot(float4(closed), float4(2.0F, 4.0F, 8.0F, 16.0F))); }
@@ -239,7 +247,8 @@ static inline auto stripe_beside(const float2 own, const float2 other, const flo
     const float2 uv,
     const float2 pixel,
     const float stagger,
-    const Outline_marks outlines = {}) -> Solved_rows {
+    const Outline_marks outlines = {},
+    const float aspect = 1.0F) -> Solved_rows {
     struct Corner {
         float4 held;
         Stripe_wave wave;
@@ -262,7 +271,7 @@ static inline auto stripe_beside(const float2 own, const float2 other, const flo
         const float2 step = metal::abs(near - float2(uint2(index, index >> 1U) & 1U));
         const int2 cell = metal::clamp(int2(base + step), int2(0), int2(extent) - 1);
         const float2 shares = 1.0F - metal::abs(at - base - step);
-        return Corner{stripes.read(uint2(cell)), Stripe_wave::of(waves.read(uint2(cell)), stagger), cell, metal::max(shares.x * shares.y, FLT_EPSILON)};
+        return Corner{stripes.read(uint2(cell)), Stripe_wave::of(waves.read(uint2(cell)), stagger, aspect), cell, metal::max(shares.x * shares.y, FLT_EPSILON)};
     });
     const auto parted = [&](const uint from, const uint to) { return corners[from].wave.parted(corners[to].wave, corners[to].cell - corners[from].cell); };
     const bool split = parted(0U, 1U) || parted(0U, 2U) || parted(1U, 3U) || parted(2U, 3U);

@@ -51,8 +51,7 @@ typedef struct SUBJECT(motion) simulation_wave_scene {
     float damping PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Rate at which motion dies") USUAL(0.0F, 5.0F);
     float absorption PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the layer before an open side that takes in waves");
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
-    const simulation_body* _Nullable bodies MEANING("What stands in the waves and reflects them");
-    size_t body_count PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies given");
+    simulation_body_rows bodies MEANING("What stands in the waves and reflects them, simulation_most_bodies at most");
     simulation_fields follows MEANING("Fields that shapes and numbers of the bodies follow");
     METAL_OBJECT(MTLTexture) _Nullable forcing MEANING("Volume texture of the acceleration of the height, in m/s2");
     METAL_OBJECT(MTLTexture) _Nullable speeds MEANING("Volume texture of the share of the speed at each place, from 0 to 1");
@@ -77,8 +76,8 @@ extern "C" {
 
 // --- [PASS_ORDER]
 
-[[gnu::nothrow]] MEANING("Divides a frame into steps its fastest wave cannot outrun, and refuses one that needs more than 4,096") size_t simulation_waves_plan(
-    const simulation_wave_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Divides a frame into steps its fastest wave cannot outrun, and refuses one that needs more than 4,096") RECORD(simulation_wave_role) size_t
+    simulation_waves_plan(const simulation_wave_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 // --- [SOLVER]
 

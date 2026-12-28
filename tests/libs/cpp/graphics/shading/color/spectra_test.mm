@@ -42,10 +42,10 @@ TEST_CASE_METHOD(shading::Probes, "A color returns from the spectrum rebuilt fro
 }
 
 TEST_CASE_METHOD(shading::Probes, "A chip of a chart takes under each lamp the color its measured spectrum has there", "[gpu][shading][spectra]") {
-    constexpr std::array blue_sky{0.3264F, 0.3252F, 0.2909F, 0.2408F, 0.1951F, 0.1568F, 0.1425F, 0.1432F};
-    constexpr std::array purplish_blue{0.3528F, 0.3911F, 0.2856F, 0.1554F, 0.1029F, 0.0862F, 0.084F, 0.0924F};
-    constexpr std::array orange_yellow{0.0641F, 0.0666F, 0.0741F, 0.1726F, 0.3895F, 0.5264F, 0.6255F, 0.6442F};
-    constexpr std::array cyan{0.2817F, 0.3752F, 0.4405F, 0.3595F, 0.2198F, 0.118F, 0.0821F, 0.0738F};
+    constexpr std::array blue_sky{0.3264F, 0.3202F, 0.2798F, 0.2346F, 0.1879F, 0.1528F, 0.1415F, 0.1432F};
+    constexpr std::array purplish_blue{0.3561F, 0.3786F, 0.2536F, 0.1451F, 0.0977F, 0.0849F, 0.0847F, 0.0926F};
+    constexpr std::array orange_yellow{0.0643F, 0.0667F, 0.087F, 0.1969F, 0.4179F, 0.5463F, 0.6352F, 0.6447F};
+    constexpr std::array cyan{0.289F, 0.3938F, 0.4354F, 0.3432F, 0.1996F, 0.1079F, 0.0784F, 0.0736F};
     const std::array rows{
         Shown{.chip = cyan, .lamp = lamp_incandescent, .color = {0.0904F, 0.1836F, 0.0986F, 1.0F}},
         Shown{.chip = cyan, .lamp = lamp_led_warm, .color = {0.1073F, 0.1675F, 0.1069F, 1.0F}},

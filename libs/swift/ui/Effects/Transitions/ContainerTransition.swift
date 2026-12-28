@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+internal import Rendering
 internal import ShadingLayout
 internal import SwiftUI
 

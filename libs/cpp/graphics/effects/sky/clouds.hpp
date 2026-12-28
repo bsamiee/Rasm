@@ -989,36 +989,4 @@ struct Cloud_shades {
     }
 };
 
-// --- [PICTURE]
-
-template <typename Depth>
-[[gnu::always_inline]] static inline auto clouds_before(const metal::texture2d<float> clouds, const uint2 position, const uint2 size, const uint2 bounds, const Depth depth) -> float4 {
-    constexpr float same = 0.1F;
-
-    struct Laid {
-        float4 sum;
-        float weight;
-        float4 thinnest;
-    };
-
-    const uint2 extent = texture_extent(clouds);
-    const auto behind = [&](const uint2 texel, const uint2 within) { return depth(metal::min(uint2(shading::sample_position(texel) * float2(bounds) / float2(within)), bounds - 1U)); };
-    const float own = behind(position, size);
-    const auto laid = [&] {
-        const float2 at = shading::sample_position(position) * float2(extent) / float2(size) - 0.5F;
-        const float2 first = metal::floor(at);
-        const Laid found = fold(Steps<4U>(), Laid{float4(0.0F), 0.0F, float4(INFINITY)}, [&](const uint index, const Laid held) {
-            const float2 corner(float(index & 1U), float(index >> 1U));
-            const uint2 texel = uint2(metal::clamp(first + corner, float2(0.0F), float2(extent) - 1.0F));
-            const float beside = behind(texel, extent);
-            const float2 near = 1.0F - metal::abs(at - first - corner);
-            const float weight = near.x * near.y * (own == beside ? 1.0F : 1.0F - metal::smoothstep(0.5F * same, same, metal::abs(own - beside) / metal::min(own, beside)));
-            const float4 color = clouds.read(texel);
-            return Laid{weight > 0.0F ? held.sum + weight * color : held.sum, held.weight + metal::max(weight, 0.0F), color.a < held.thinnest.a ? color : held.thinnest};
-        });
-        return found.weight > 0.01F ? found.sum / found.weight : metal::isfinite(own) ? found.thinnest : clouds.read(metal::min(uint2(at + 0.5F), extent - 1U));
-    };
-    return metal::all(extent == size) ? clouds.read(position) : laid();
-}
-
 #endif

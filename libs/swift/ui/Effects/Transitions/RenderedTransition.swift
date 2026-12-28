@@ -1,4 +1,4 @@
-public import CoreGraphics
+internal import CoreGraphics
 internal import EffectsLayout
 internal import Imaging
 internal import MemberwiseInit
@@ -84,7 +84,8 @@ extension PictureTransition: RenderedTransition {
         let scattered = try (Geometry.code == .shatter && record.shatter.sites > 0 ? density : nil).map { field throws(RenderingError) in
             Pass.Plan.Resource.texture(try laid(field, at: 0, over: pair, label: "Transition.Density", into: &graph), version: UInt64(bitPattern: Int64(field.hashValue)))
         }
-        let drift = try maps.motion ?? motion.map { grid throws(RenderingError) in try grid.texture(on: output.device) }
+        let gridded = try (maps.motion == nil ? motion : nil).map { grid throws(RenderingError) in try grid.texture(on: output.device) }
+        let drift = maps.motion ?? gridded
         record.scene.motion = (maps.motion == nil ? motion?.field : nil) ?? record.scene.motion.stated(over: 1)
         record.scene.returning = record.scene.returning.stated(over: -1)
         record.scene.frame.window = stage.frame.window ?? record.scene.frame.window
@@ -103,9 +104,10 @@ extension PictureTransition: RenderedTransition {
         let overlaps = fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }
         let target = try overlaps ? graph.effectTexture(like: output, label: "Transition.Picture") : output
         let reading = fields.compactMapValues(\.self).mapValues { image in Pass.Plan.Resource.texture(image) }
+        let dense: [effect_transition_role: Pass.Plan.Resource] = scattered.map { field in [.density: field] } ?? [:]
         let written: [effect_transition_role: (any MTLTexture)?] = [.picture: target, .arrival: moments]
         let plan = unsafe Pass.Plan(
-            effect_transition_plan, record, size: SIMD2(output.width, output.height), reading: reading.merging(scattered.map { field in [.density: field] } ?? [:]) { given, _ in given },
+            effect_transition_plan, record, size: SIMD2(output.width, output.height), reading: reading.merging(dense) { given, _ in given },
             writing: written.compactMapValues(\.self).mapValues { image in Pass.Plan.Resource.texture(image) }, library: .bundle(EffectLibrary.bundle))
         _ = try graph.encode(plan)
         try graph.encode(overlaps ? ImagePresentation.copy(target, into: output) : [])

@@ -2,7 +2,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 internal import Foundation
 internal import Imaging
-public import MaterialsLayout
+internal import MaterialsLayout
 internal import Meshes
 @unsafe @preconcurrency internal import Metal
 internal import OrderedCollections

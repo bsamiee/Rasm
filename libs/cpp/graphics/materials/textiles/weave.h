@@ -405,7 +405,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
 
     // --- [THREADS]
 
-    const auto tapped = [&](const float2 straight, const metal::float2x2 footprint, const bool afar) -> Crossed_sample {
+    const auto tapped = [&](const float2 straight, const metal::float2x2 footprint, const bool afar) __attribute__((always_inline)) -> Crossed_sample {
         const auto point = strained(straight);
         const float2 place = point.value();
         const float width = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));

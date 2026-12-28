@@ -56,6 +56,8 @@ typedef struct SUBJECT(form) simulation_body {
     float warming PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly matter beside it takes that temperature. 0 for a body that gives no heat") USUAL(0.0F, 50.0F);
 } simulation_body;
 
+ROWS(simulation_body);
+
 static_assert(sizeof(simulation_domain) == 48U && alignof(simulation_domain) == 4U);
 static_assert(__builtin_offsetof(simulation_domain, size) == 12U && __builtin_offsetof(simulation_domain, lower) == 24U && __builtin_offsetof(simulation_domain, upper) == 36U);
 
@@ -113,6 +115,12 @@ struct Grid {
     auto wrapped(const int3 cell) const -> int3 { return metal::select(cell, cell - cells * int3(metal::floor((float3(cell) + 0.5F) / float3(cells))), joined); }
 
     auto around(const int3 cell) const -> int3 { return metal::select(cell, cell + metal::select(int3(0), cells, cell < 0) - metal::select(int3(0), cells, cell >= cells), joined); }
+
+    template <typename Value, typename Read>
+    auto beside(const int3 cell, const int3 step, const Value otherwise, const Read read) const -> Value {
+        const int3 next = around(cell + step);
+        return holds(next) ? read(next) : otherwise;
+    }
 
     auto point(const float3 place) const -> float3 { return metal::fma(place, spacing, origin); }
 

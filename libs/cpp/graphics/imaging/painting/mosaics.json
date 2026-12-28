@@ -2,20 +2,25 @@
     "imaging_mosaic_face": {
         "level": { "source": "Chosen, as cut stone ground level", "tilt": 0.02, "roughness": 0.5 },
         "hand_set": { "source": "Chosen, as cubes pressed into mortar by hand", "tilt": 0.12, "roughness": 0.3 },
-        "gilded": { "source": "Emerson H. Swift, Byzantine Gold Mosaic, AJA 38, 1934: gold set tilted out and down toward the viewer. Amounts chosen", "facing": 0.7, "tilt": 0.1, "roughness": 0.15 }
+        "gilded": {
+            "source": "Narthex lunette of Hagia Sophia, faces turned down from an upright wall by 9 to 15 degrees as a rule and 26 at most, slopes of 0.16 to 0.27, taken here as one deviation to either side, and set by free hand for no one viewer: Hawkins, Further Observations on the Narthex Mosaic, quoted at https://www.pallasweb.com/deesis/leo-hagia-sophia.html. In arches and vaults gold lies parallel to the face, a lean of 0. Roughness chosen",
+            "lean": [0.0, -0.21],
+            "tilt": 0.06,
+            "roughness": 0.15
+        }
     },
     "imaging_mosaic_setting": {
         "flat": { "title": "Colors alone", "source": "Defaults of the C# and Swift mosaics, without their rim", "grout": [0.0, 0.0, 0.0], "covering": 1.0, "joint_roughness": 1.0, "stone": "level", "gold": "level", "lamp": { "toward": [0.0, 0.0, 1.0], "ambient": 1.0 } },
         "floor": {
             "title": "Floor under a lamp",
-            "source": "Joint of 1 mm and rim of 0.3 mm in a panel 3 m high, chosen",
+            "source": "Joints of about 2 mm by eye and one white marble that varies by 4.6 to 4.9 L* around 79, 0.22 stops, on the bath floor of Homs, 537/538, Met 40.185, public domain, https://www.metmuseum.org/art/collection/search/470267, 2.64 m on its shorter side. Rim of 0.3 mm, light and roughness chosen",
             "grout": [0.3, 0.28, 0.25],
             "covering": 1.0,
-            "joint": 0.00033,
+            "joint": 0.00076,
             "crown": -0.3,
             "bevel": 0.0001,
             "incline": 0.6,
-            "variation": 0.1,
+            "variation": 0.22,
             "joint_roughness": 0.9,
             "stone": "hand_set",
             "gold": "gilded",
@@ -23,6 +28,7 @@
             "distance": 1.6,
             "lamp": { "toward": [-0.6, -0.6, 0.6], "ambient": 0.4, "spread": 0.05 }
         },
+        "laid_floor": { "title": "Floor of tesserae under a lamp", "source": "The floor, with the joints its tesserae leave", "base": "floor", "joint": 0.0 },
         "miniature": { "title": "Miniature under a lamp", "source": "Joint of about 0.08 mm in a field 45 mm wide, by eye on Met 2008.352. The rest as the floor", "base": "floor", "joint": 0.0018 },
         "leaded": { "title": "Glass between leads", "source": "Round came, chosen", "grout": [0.08, 0.08, 0.09], "covering": 1.0, "crown": 1.0, "joint_roughness": 0.6, "joint_metal": 1.0, "stone": "level", "gold": "level", "lamp": { "toward": [-0.6, -0.6, 0.6], "ambient": 0.6, "spread": 0.1 } }
     },
@@ -31,15 +37,15 @@
         "palladianum": { "title": "Opus palladianum", "source": "Broken pieces without rows. Spacing as the cellular mosaic of C#", "base": "regulatum", "cuts": { "scatter": 1.0, "exponent": 2.0 } },
         "tessellatum": {
             "title": "Opus tessellatum",
-            "source": "Cubes over 4 mm, 5 to 15 mm as a rule: Wikipedia, Opus tessellatum, and World History Encyclopedia, Mosaic. Here 10 mm in a panel 3 m high",
+            "source": "Bath floor of Homs, 537/538, Met 40.185, picture in the public domain, https://www.metmuseum.org/art/collection/search/470267. 24,000 to 26,000 pieces counted over its middle 2.17 by 1.87 m, one for every 12.4 to 13.0 mm squared with its joint, here 12.7 mm on the shorter side of 2.64 m. Stagger, smoothing and fitting chosen",
             "arrangement": "rows",
-            "size": 0.0033,
+            "size": 0.0048,
             "proportion": 1.0,
             "rows": { "stagger": 0.5, "finest": 1.0 },
             "course": { "following": 1.0, "smoothing": 0.008, "faint": 0.01, "contrast": 0.1, "slack": 0.5 },
             "rounds": 2,
-            "fitting": { "settled": 1.0, "fitted": 0.5, "slack": 0.15 },
-            "setting": "floor"
+            "fitting": { "settled": 1.0, "fitted": 0.5, "slack": 0.15, "parting": [0.16, 0.16] },
+            "setting": "laid_floor"
         },
         "vermiculatum": {
             "title": "Opus vermiculatum",
@@ -57,7 +63,17 @@
             "size": 0.0149,
             "proportion": 1.93,
             "course": { "bordering": 1.0, "smoothing": 0.015 },
+            "fitting": { "parting": [0.0, 0.0] },
             "setting": "miniature"
+        },
+        "gold_ground": {
+            "title": "Gold ground of a wall",
+            "source": "Narthex lunette of Hagia Sophia, ten rows in 135 mm with up to 10 mm of mortar between them, which their lean hides from below, and cubes of 6 by 4 mm: Hawkins, Further Observations on the Narthex Mosaic, quoted at https://www.pallasweb.com/deesis/leo-hagia-sophia.html, which prints them as .06 by .04 m. Here 13.5 mm in a wall 1.5 m high. The gap along a row is chosen",
+            "base": "tessellatum",
+            "size": 0.009,
+            "proportion": 0.5,
+            "course": { "bordering": 1.0 },
+            "fitting": { "fitted": 0.0, "slack": 0.0, "parting": [0.1, 0.65] }
         },
         "stained_glass": { "title": "Stained glass", "source": "Lead of 6 mm in a window 1 m wide, chosen", "arrangement": "drawing", "leading": { "line": 0.006 }, "setting": "leaded" }
     }

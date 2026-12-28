@@ -25,11 +25,15 @@ internal import Synchronization
         public let isApproved: Bool
     }
 
+    private struct Compiled: Sendable { weak var program: MaterialProgram? }
+
     let handle: material_design
     public let library: MaterialLibrary
     let directory: URL?
     let held: [String: FieldPicture]
     private let shown = Mutex<[String: MaterialDesign]>([:])
+    private let compiled = Mutex(Compiled())
+    private let compiling = SharedTasks<Int, MaterialProgram, RenderingError>()
     public let images: [Image]
     public let variants: [Variant]
 
@@ -125,6 +129,20 @@ internal import Synchronization
             let made = try applying(.take(variant: name))
             shown.withLock { held in held[name] = made }
             return made
+        }
+    }
+
+    public var program: MaterialProgram {
+        get async throws(RenderingError) {
+            switch compiled.withLock({ held in held.program }) {
+            case let program?: return program
+            case nil:
+                return try await compiling.value(for: 0) { [self] () async throws(RenderingError) in
+                    let program = try await MaterialProgram(self)
+                    compiled.withLock { held in held.program = program }
+                    return program
+                }
+            }
         }
     }
 

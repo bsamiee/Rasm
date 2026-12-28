@@ -29,14 +29,14 @@ struct Ocean {
     std::uint32_t side;
 
     auto scene(const simulation_ocean_sea& sea, double) const -> std::expected<Scene, scheduling::Failure> {
-        const simulation_ocean_frame frame{.sea = sea, .bands = {}, .side = side, .time = 0.0};
+        const simulation_ocean_frame frame{.sea = sea, .side = side, .time = 0.0};
         return accepted(operation_of<simulation_ocean_plan>(frame)).transform([&](std::optional<std::int64_t> memory) {
             return Scene{.sea = sea, .bands = simulation_ocean_bands(&sea, side), .needs = {.memory = memory}};
         });
     }
 
     auto stepped(Step& step, const Scene& scene, const State&) const -> std::expected<State, scheduling::Failure> {
-        const simulation_ocean_frame frame{.sea = scene.sea, .bands = scene.bands, .side = side, .time = step.moment.end()};
+        const simulation_ocean_frame frame{.sea = scene.sea, .side = side, .time = step.moment.end()};
         std::vector<scheduling::Bound> resources(simulation_ocean_role_spectrum + 1U);
         return step.run(operation_of<simulation_ocean_plan>(frame, resources, roles(simulation_ocean_role_waves, simulation_ocean_role_motion))).transform([&](Results made) {
             return State{.made = std::move(made), .bands = scene.bands};

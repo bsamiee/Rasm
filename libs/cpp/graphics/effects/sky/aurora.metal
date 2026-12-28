@@ -1,10 +1,12 @@
 #include <metal_stdlib>
 
+#include "air.h"
 #include "aurora.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/transport.h"
@@ -15,6 +17,134 @@
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Aurora {
+    static constexpr constant float reference = 1.0e+5F;
+    static constexpr constant float2 energies = float2(0.1F, 100.0F);
+
+    effect_aurora_drawing record;
+
+    // --- [FOOTPRINT]
+
+    struct Cell {
+        float2 offset;
+        float2 outward;
+        float2 texel;
+
+        auto across(const float2 direction) const -> float {
+            const float leaning = metal::dot(direction, outward);
+            return metal::length(texel * float2(metal::sqrt(metal::saturate(1.0F - leaning * leaning)), leaning));
+        }
+    };
+
+    static auto footprint_uv(const float2 offset) -> float2 {
+        const float away = metal::length(float3(offset, reference));
+        return 0.5F + 0.5F * offset / metal::sqrt(away * (away + reference));
+    }
+
+    static auto cell_at(const float2 uv, const float side) -> Cell {
+        const float2 place = 2.0F * uv - 1.0F;
+        const float sunk = metal::min(metal::length_squared(place), 1.0F - 2.0F / side);
+        const float level = 1.0F - sunk;
+        const float root = metal::sqrt(2.0F - sunk);
+        const float2 steps(root / level, root / level + sunk * (3.0F - sunk) / (root * level * level));
+        return {reference * steps.x * place, safe_normalize(place), 2.0F * reference / side * steps};
+    }
+
+    auto swayed(const float2 point, const effect_aurora_sway sway, const float phase, const float texel, const uint field) const -> float2 {
+        const float4 noise = perlin_noise<float4>(float3(point / sway.length, phase), field);
+        return point + sway.depth * sway.length * frequency_clamp(2.0F * texel / sway.length) * float2(-noise.y, noise.x);
+    }
+
+    auto hung(const float2 point, const Cell cell, const Path_tree way) const -> float4 {
+        constexpr float half_light = 1.17741F;
+        constexpr float dark = 3.5F;
+        const effect_aurora_curtains curtains = record.curtains;
+        const float3 phases(record.phases);
+        const uint field = seeded(record.seed);
+        const float texel = metal::sqrt(cell.texel.x * cell.texel.y);
+        const float2 folded = swayed(point, curtains.folds, phases.x, texel, branch(field, 0U));
+        const float2 sheet = swayed(folded, curtains.curls, phases.y, texel, branch(field, 1U));
+        const float3 asked(sheet.x, 0.0F, sheet.y);
+        const field_nearest found = way.answer(asked, way.nearest(asked, Path_search{}, Path_place::beyond(INFINITY)));
+        const float2 heading = float3(found.heading).xz;
+        const float length = way.extents()[found.source].length;
+        const bool ends = found.along <= 0.0F || found.along >= length * (1.0F - 0x1p-20F);
+        const float past = ends ? found.distance * metal::dot(float3(found.direction).xz, heading) : 0.0F;
+        const float beside = metal::copysign(metal::sqrt(metal::max(found.distance * found.distance - past * past, 0.0F)), found.distance);
+        const float thin = found.width / half_light;
+        const float breadth = metal::length(float2(thin, 0.5F * cell.across(float2(-heading.y, heading.x))));
+        const float parted = frequency_clamp(2.0F * cell.across(heading) / curtains.ray_length);
+        const float2 seen = fold(Steps<effect_aurora_curtain_limit>(curtains.count), float2(0.0F, INFINITY), [&](const uint index, const float2 held) {
+            const float away = metal::length(float2(beside - curtains.spacing * (float(index) - 0.5F * float(curtains.count - 1U)), past));
+            const float gap = 0.5F + parted * perlin_noise(float2(found.along / curtains.ray_length + phases.z, phases.y), branch(field, 2U + index));
+            const float light = metal::exp(-0.5F * away * away / (breadth * breadth)) * (1.0F - curtains.ray_depth * metal::saturate(gap));
+            return float2(held.x + light, metal::min(held.y, away));
+        });
+        const float stretched = 1.0F + 6.0F * (curtains.folds.depth + curtains.curls.depth);
+        return float4(seen.x * found.pressure * thin / breadth, 1.0F, 1e-3F * metal::max(seen.y - dark * breadth, 0.0F) / stretched, 1e-3F * breadth);
+    }
+
+    // --- [HEIGHTS]
+
+    static auto height_uv(const float energy, const float altitude) -> float2 {
+        constexpr float lowest = effect_aurora_lowest;
+        constexpr float highest = effect_aurora_highest;
+        return metal::saturate(float2(metal::log(energy / energies.x) / metal::log(energies.y / energies.x), metal::sqrt(metal::saturate((altitude - lowest) / (highest - lowest)))));
+    }
+
+    // --- [RAY]
+
+    template <typename Footprint, typename Heights>
+    auto light(const Ray ray, const Footprint footprint, const Heights heights) const -> float4 {
+        struct Walk {
+            float at;
+            float3 light;
+        };
+
+        constexpr float finest = 250.0F;
+        constexpr float slowest = 0x1p-20F;
+        const float3 eye(0.0F, ray.origin.y, 0.0F);
+        const Air_level seen = Air_level::of(eye, ray.direction, record.radius);
+        const float2 lean(record.lean);
+        const auto above = [&](const float along) { return over_ground(eye + along * ray.direction, record.radius); };
+        const float first = metal::max(seen.crossing(float(effect_aurora_lowest), record.radius).last, 0.0F);
+        const float last = seen.crossing(float(effect_aurora_highest), record.radius).last;
+        const float rate = metal::max(metal::length(ray.direction.xz) + metal::length(lean), slowest);
+        const Steps<effect_aurora_sample_limit> steps(record.samples);
+        const auto ground = [&](const float along) {
+            const float3 level = above(along);
+            return footprint(footprint_uv(level.xz - lean * (level.y - reference)));
+        };
+        const auto step = [&](const uint index, const Walk held) {
+            const float left = last - held.at;
+            const float4 here = ground(held.at);
+            const float clear = 1e+3F * here.z;
+            const float even = 4U * index > 3U * steps.count ? left / float(steps.count - index) : 0.0F;
+            const float half_breadth = 500.0F * here.w;
+            const float run = metal::min(metal::max(metal::max(clear, half_breadth) / rate, even), left);
+            const auto lit = [&] {
+                const Steps<effect_aurora_reading_limit> readings(metal::max(metal::ceil(run * rate / half_breadth - 0.01F), 1.0F));
+                const float4 middle = fold(readings, float4(0.0F), [&](const uint reading, const float4 sum) { return sum + ground(held.at + run * (float(reading) + 0.5F) / float(readings.count)); })
+                                      / float(readings.count);
+                const float2 ends(above(held.at).y, above(held.at + run).y);
+                const float low = metal::min(ends.x, 0.5F * (ends.x + ends.y) - finest);
+                const float high = metal::max(ends.y, low + 2.0F * finest);
+                const auto sent = [&](const effect_aurora_electrons electrons) {
+                    const float energy = metal::clamp(electrons.energy * middle.y, energies.x, energies.y);
+                    return electrons.flux * (heights(height_uv(energy, high)) - heights(height_uv(energy, low)));
+                };
+                return (run * middle.x / (high - low)) * (sent(record.curtains.fast) + sent(record.curtains.slow));
+            };
+            return Walk{held.at + run, run * rate > clear ? held.light + lit() : held.light};
+        };
+        const auto traced = [&] {
+            const float3 lines = fold(steps, Walk{first, float3(0.0F)}, step, [&](const Walk held) { return held.at < last; }).light;
+            return lines.x * float4(record.light[0]) + lines.y * float4(record.light[1]) + lines.z * float4(record.light[2]);
+        };
+        return metal::isinf(seen.landing()) ? traced() : float4(0.0F);
+    }
+};
 
 struct Air_row {
     float altitude;

@@ -201,8 +201,7 @@ auto checked(const simulation_ocean_frame& frame) -> std::expected<void, schedul
         within("side", frame.side, power, power),
         within("sea.wind.velocity", double{std::hypot(sea.wind.velocity.x, sea.wind.velocity.z)}, 0.0, greatest_finite),
         within("sea.swell_count", sea.swell_count, 0U, +simulation_ocean_most_swells),
-        within("sea.gain_count", sea.gain_count, 0U, +simulation_ocean_most_gains),
-        checked_bands(frame.bands))
+        within("sea.gain_count", sea.gain_count, 0U, +simulation_ocean_most_gains))
         .and_then([&] {
             return each_row(std::span{sea.swells}.first(sea.swell_count),
                 [](const simulation_ocean_swell& swell, std::uint32_t row) static { return entry_within_limits<&simulation_ocean_sea::swells>(swell, row); });
@@ -291,7 +290,7 @@ auto planned(const simulation_foam_frame& frame, const scheduling_request& reque
 auto planned(const simulation_ocean_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return checked(frame).transform([&] {
         const auto systems = systems_of(frame.sea);
-        const auto bands = frame.bands.count > 0U ? frame.bands : laddered(systems, frame.sea, frame.side);
+        const auto bands = laddered(systems, frame.sea, frame.side);
         Plan plan{request, simulation_ocean_role_waves};
         const scheduling_resource amplitudes{.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba32_float, .extent = {frame.side, frame.side, bands.count}};
         const auto spectrum = plan.prepared(simulation_ocean_role_spectrum, amplitudes, [&](Plan& apart) {

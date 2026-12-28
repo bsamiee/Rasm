@@ -124,10 +124,10 @@ auto Member::scene_at(std::int64_t frame) const -> std::optional<const Scene_ent
     return early && forgotten_ ? std::nullopt : std::optional<const Scene_entry&>{(early ? next : std::prev(next))->second};
 }
 
-auto Member::join(std::int64_t frame) -> void {
+auto Member::join(std::int64_t frame, Scene_entry first) -> void {
     made_ = frame;
     spent_ = frame - 1;
-    change(frame, std::move(first_));
+    change(frame, std::move(first));
 }
 
 auto Member::opens(std::int64_t standing, std::int64_t target) const -> std::int64_t { return std::max(made_, target > standing && states_.contains(standing) ? standing + 1 : standing); }

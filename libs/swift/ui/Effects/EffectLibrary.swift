@@ -1,5 +1,5 @@
 internal import Concurrency
-internal import CoreGraphics
+public import CoreGraphics
 internal import EffectsLayout
 public import Foundation
 internal import Imaging
@@ -18,6 +18,7 @@ public enum EffectLibrary: Sendable {
     private enum Filter<Owner> {}
 
     public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
+    internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
 
     // --- [PIPELINES]
 

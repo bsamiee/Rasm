@@ -208,10 +208,10 @@ protected:
         std::size_t bytes;
     };
 
-    Member(std::uint64_t order, Scene_entry first)
-        : order_{order}, first_{std::move(first)} {}
+    explicit Member(std::uint64_t order)
+        : order_{order} {}
 
-    auto join(std::int64_t frame) -> void;
+    auto join(std::int64_t frame, Scene_entry first) -> void;
     auto opens(std::int64_t standing, std::int64_t target) const -> std::int64_t;
     auto change(std::int64_t frame, Scene_entry next) -> void;
 
@@ -226,7 +226,6 @@ private:
 
     std::uint64_t order_;
     bool forgotten_{};
-    Scene_entry first_;
     std::int64_t made_{};
     std::int64_t spent_{};
     std::int64_t settled_{};
@@ -278,8 +277,8 @@ auto merged(const Solver& solver, const typename Solver::Scene& held, const type
 template <typename Solver>
 class Track final : public Member {
 public:
-    Track(std::uint64_t order, Solver solver, typename Solver::Scene first)
-        : Member{order, stored(std::move(first))}, solver_{std::move(solver)} {}
+    Track(std::uint64_t order, Solver solver)
+        : Member{order}, solver_{std::move(solver)} {}
 
     auto solver() const -> const Solver& { return solver_; }
 
@@ -345,9 +344,9 @@ public:
     template <Solves Solver>
     auto make(Solver solver, typename Solver::Scene scene) -> std::shared_ptr<Track<Solver>> {
         const std::unique_lock held{access_};
-        auto track = std::make_shared<Track<Solver>>(orders_++, std::move(solver), std::move(scene));
-        pending_.push_back([this, track](std::int64_t) {
-            track->join(standing_);
+        auto track = std::make_shared<Track<Solver>>(orders_++, std::move(solver));
+        pending_.push_back([this, track, first = Track<Solver>::stored(std::move(scene))](std::int64_t) {
+            track->join(standing_, first);
             members_.push_back(track);
         });
         return track;
