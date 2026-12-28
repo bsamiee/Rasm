@@ -230,7 +230,7 @@ struct Sprite {
         const auto carried = [&] {
             const float3 place(site / drawn.wind.eddy, drawn.wind.evolution);
             const uint field = seeded(drawn.style.seed);
-            return drawn.wind.strength * metal::clamp(float2(gradient_noise(place, branch(field, 0U)), gradient_noise(place, branch(field, 1U))), -M_SQRT1_2_F, M_SQRT1_2_F);
+            return drawn.wind.strength * metal::clamp(float2(perlin_noise(place, branch(field, 0U)), perlin_noise(place, branch(field, 1U))), -M_SQRT1_2_F, M_SQRT1_2_F);
         };
         return drawn.wind.strength > 0.0F && drawn.wind.eddy > 0.0F ? carried() : float2(0.0F);
     }

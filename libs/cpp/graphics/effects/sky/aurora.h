@@ -195,7 +195,7 @@ struct Aurora {
     }
 
     auto swayed(const float2 point, const effect_aurora_sway sway, const float phase, const float texel, const uint field) const -> float2 {
-        const float4 noise = gradient_noise<float4>(float3(point / sway.length, phase), field);
+        const float4 noise = perlin_noise<float4>(float3(point / sway.length, phase), field);
         return point + sway.depth * sway.length * frequency_clamp(2.0F * texel / sway.length) * float2(-noise.y, noise.x);
     }
 
@@ -220,7 +220,7 @@ struct Aurora {
         const float parted = frequency_clamp(2.0F * cell.across(heading) / curtains.ray_length);
         const float2 seen = fold(Steps<effect_aurora_curtain_limit>(curtains.count), float2(0.0F, INFINITY), [&](const uint index, const float2 held) {
             const float away = metal::length(float2(beside - curtains.spacing * (float(index) - 0.5F * float(curtains.count - 1U)), past));
-            const float gap = 0.5F + parted * gradient_noise(float2(found.along / curtains.ray_length + phases.z, phases.y), branch(field, 2U + index));
+            const float gap = 0.5F + parted * perlin_noise(float2(found.along / curtains.ray_length + phases.z, phases.y), branch(field, 2U + index));
             const float light = metal::exp(-0.5F * away * away / (breadth * breadth)) * (1.0F - curtains.ray_depth * metal::saturate(gap));
             return float2(held.x + light, metal::min(held.y, away));
         });

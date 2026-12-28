@@ -23,7 +23,7 @@ static inline auto border_level(const overlay_border_look look,
     const metal::float4x3 places(turn / math_tau, float3(track.along, track.slope) / metal::max(track.length, pixel), sweep, float3(stroke.distance, stroke.slope) / thickness);
     const auto bent = [&] {
         const float rate = look.grain / side;
-        const float4 noise = gradient_noise<float4>(local * rate + bearing(math_tau * phase), 0U);
+        const float4 noise = perlin_noise<float4>(local * rate + bearing(math_tau * phase), 0U);
         return look.bend * float3(noise.w, noise.xy * rate);
     };
     const float3 wave = places * float4(look.waves.x, look.period > 0.0F ? count : look.waves.y, look.waves.zw) + (look.bend != 0.0F ? bent() : float3(0.0F));

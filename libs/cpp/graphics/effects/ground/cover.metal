@@ -102,7 +102,7 @@ struct Patch_batch {
     const uint selected = partition_point(0U, frame.plants - 1U, [&](const uint index) { return draw.w >= plants[index].share; });
     const constant effect_ground_plant& plant = plants[selected];
     const float gathered =
-        cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, gradient_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
+        cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, perlin_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
     const float share = gathered * (metal::is_null_texture(density) ? 1.0F : metal::saturate(density.sample(linear, uv, metal::level(0.0F)).r));
     const auto distant = [&](const float distance) { return metal::smoothstep(0.25F * cover.distance, cover.distance, distance); };
     const auto standing = [&](const float away) { return lane < frame.blades && draw.x < share * (1.0F - cover.thinning * away); };

@@ -351,7 +351,7 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
         };
 
         const Tile hit = placed(float4(point, 0.0F, 0.0F), cells.dimensions, step, [&](const auto place) __attribute__((always_inline)) {
-            const auto stray = gradient_noise(branch(field, 0U)).vector(cells.distortion);
+            const auto stray = perlin_noise(branch(field, 0U)).vector(cells.distortion);
             const auto strayed = cells.distortion != 0.0F ? place.moved(place.at + stray(place)) : place;
             const auto at = strayed.branched(field);
             const auto found = Cells<Minkowski_norm>{{euclidean ? 2.0F : voronoi.exponent}, voronoi.randomness, 0.0F}(at.branched(0U));
@@ -402,7 +402,7 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
     const auto scattered = [&] {
         const uint field = seeded(cuts.seed);
         const auto place = placed(point, metal::float2x2(float2(rate.x, 0.0F), float2(0.0F, rate.y)));
-        const auto stray = gradient_noise(branch(field, 0U)).vector(cuts.wander);
+        const auto stray = perlin_noise(branch(field, 0U)).vector(cuts.wander);
         const auto at = (cuts.wander > 0.0F ? place.moved(place.at + stray(place)) : place).branched(field);
         const auto found = Cells<Minkowski_norm>{{cuts.exponent}, cuts.scatter, 0.0F}(at);
         const auto wall = found.lifted(found.nearest_wall().gap);

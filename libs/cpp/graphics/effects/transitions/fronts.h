@@ -68,7 +68,7 @@ static inline auto travel_of(const effect_transition_flow& flow, const uint seed
     };
     const auto stirred = [&] {
         const float2 place = at.point() / metal::max(flow.eddy, at.step().y);
-        return metal::clamp(float2(gradient_noise(place, branch(seed, 5U)), gradient_noise(place, branch(seed, 6U))), -1.0F, 1.0F);
+        return metal::clamp(float2(perlin_noise(place, branch(seed, 5U)), perlin_noise(place, branch(seed, 6U))), -1.0F, 1.0F);
     };
     const auto graded = [&] {
         const auto level = [&](const float2 offset) {

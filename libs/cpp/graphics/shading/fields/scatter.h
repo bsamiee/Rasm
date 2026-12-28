@@ -526,7 +526,7 @@ template <typename Read>
 
 [[gnu::noinline]] static inline auto wander_offset(const float time, const float rate, const uint key) -> float2 {
     const auto phase = lattice_at(time, rate);
-    return metal::clamp(float2(gradient_noise(phase, key), gradient_noise(phase, ~key)), -M_SQRT1_2_F, M_SQRT1_2_F);
+    return metal::clamp(float2(perlin_noise(phase, key), perlin_noise(phase, ~key)), -M_SQRT1_2_F, M_SQRT1_2_F);
 }
 
 template <typename Read, typename Keep = Scatter_everywhere, typename Place = Scatter_even>

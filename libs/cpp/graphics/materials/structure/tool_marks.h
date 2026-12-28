@@ -292,7 +292,7 @@ static inline auto hidden_across(const Strand_guide guide, const float power) ->
 
 static inline auto undulating(const Strand_guide lay, const float wavelength, const float stretch, const uint field) -> Dual<2> {
     const Dual_vector<2, 2> point{{{lay.along / (wavelength * stretch), lay.across / wavelength}}};
-    return gradient_noise(field)(placed(float2(0.0F), 1.0F).moved(point));
+    return perlin_noise(field)(placed(float2(0.0F), 1.0F).moved(point));
 }
 
 [[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const float wavelength, const float stretch, const uint field, const Pattern_period period)
@@ -303,7 +303,7 @@ static inline auto undulating(const Strand_guide lay, const float wavelength, co
     const int area = metal::abs(tile.steps[0].x * tile.steps[1].y - tile.steps[0].y * tile.steps[1].x);
     const int2 alone = metal::any(taken == 0) ? taken : int2(0);
     const Dual_vector<2, 2> point{{{plane_axis(at, axes[0]), plane_axis(at, axes[1])}}};
-    return gradient_noise(field)(placed(float2(0.0F), 1.0F).tiled(area > 0 ? area / int2(tile.rows(), tile.columns()) : alone).moved(point));
+    return perlin_noise(field)(placed(float2(0.0F), 1.0F).tiled(area > 0 ? area / int2(tile.rows(), tile.columns()) : alone).moved(point));
 }
 
 [[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const material_waviness wave, const uint field, const Pattern_period period) -> Dual<2> {

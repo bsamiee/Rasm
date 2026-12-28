@@ -274,7 +274,7 @@ struct Strata_point {
     }
 
     auto drift(const float reach, const uint field) const -> Dual<3> {
-        const auto wave = gradient_noise(field).scaled(safe_div(1.0F, reach));
+        const auto wave = perlin_noise(field).scaled(safe_div(1.0F, reach));
         const auto flat = surface(0U);
         return metal::any(bulge.slope != 0.0F) ? wave(Place<3, 3, true>{{{{flat.at[0], flat.at[1], bulge}}}, pixel, int3(0), 0U, 0U}) : wave(flat);
     }
@@ -357,15 +357,15 @@ struct Split_face {
     const auto unfolded = [&] {
         const float2 heading = rotation(bearing)[0];
         const auto place = flat.turned(heading).place().scaled(safe_div(float3(1.0F), float3(wavelength, persistence, hinge)));
-        const auto crests = gradient_noise(field).then([bent = cuspation](const auto level, const auto at) {
-            const auto cusped = [&] { return (noise_deviation * metal::sqrt(M_2_PI_F) - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), bent); };
+        const auto crests = perlin_noise(field).then([bent = cuspation](const auto level, const auto at) {
+            const auto cusped = [&] { return (metal::sqrt(M_2_PI_F) / noise_reach - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), bent); };
             return bent != 0.0F ? mix(level, cusped(), metal::abs(bent)) : level;
         });
         const Octaves<> halved{.spectrum = {.detail = float(steps.count) - 1.0F, .roughness = roughness, .lacunarity = lacunarity, .turn = math_golden_angle}};
-        const Dual<3> swell = crests.octaves(halved)(place) * (amplitude * summed_octaves(roughness, float(steps.count)));
+        const Dual<3> swell = crests.octaves(halved)(place) * (amplitude * metal::sqrt(summed_octaves(roughness * roughness, float(steps.count))));
         const auto zoned = [&] {
-            const float still = noise_deviation * normal_quantile(calm);
-            return swell * gradient_noise(field).scaled(1.0F / lacunarity).shaped(smooth_step(still, still + noise_deviation))(place);
+            const float still = normal_quantile(calm);
+            return swell * gradient_noise(field).scaled(1.0F / lacunarity).shaped(smooth_step(still, still + 1.0F))(place);
         };
         const Dual<3> rise = calm > 0.0F ? zoned() : swell;
         const Dual<3> slip = rise * vergence;
@@ -495,7 +495,7 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
         .key = branch(field, as_type<uint>(int(first)))
     };
 
-    const float wedge = sequence.pinching * noise_deviation;
+    const float wedge = sequence.pinching / noise_reach;
     const float gain = metal::rsqrt(1.0F + wedge * wedge);
     const auto halved = [&](const uint step, const Layer_group held) {
         const Dual<3> body = held.roof - held.base;
@@ -639,14 +639,14 @@ inline auto material_seam::laid(const Stratigraphy_sample layers, const uint fie
         const auto rate = float3(safe_div(1.0F, reach));
         const auto toothed = [&] {
             const float2 pitch(safe_div(1.0F, tooth), 0.0F);
-            return (gradient_noise(branch(field, 1U)).scaled(pitch.xyx).shaped(smooth_step(-noise_deviation, noise_deviation))(place) - 0.5F) * suture;
+            return (gradient_noise(branch(field, 1U)).scaled(pitch.xyx).shaped(smooth_step(-1.0F, 1.0F))(place) - 0.5F) * suture;
         };
         const auto parted = [&] {
             const Dual<3> inside = min(2.0F * Cells<Euclidean_norm, 1U>{{}, 1.0F, 0.0F}(at.surface(branch(field, as_type<uint>(host.nearest))).scaled(rate.xy)).border(), 1.0F);
             return inside * (2.0F - inside) * (2.0F * draw.y * (1.0F + swelling));
         };
         const Dual<3> distance = suture > 0.0F ? host.above() - toothed() : host.above();
-        const Dual<3> swelled = necking < 1.0F ? draw.y + gradient_noise(field).scaled(rate)(place) * swelling : Dual<3>();
+        const Dual<3> swelled = necking < 1.0F ? draw.y + perlin_noise(field).scaled(rate)(place) * swelling : Dual<3>();
         const Dual<3> level = necking > 0.0F && reach > 0.0F ? mix(swelled, parted(), necking) : swelled;
         const Dual<3> half_width = max(level, 0.0F) * thickness;
         const auto transition = smooth_step(-0.5F * gradation, 0.5F * gradation);

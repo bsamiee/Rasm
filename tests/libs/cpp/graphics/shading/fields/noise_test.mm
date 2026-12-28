@@ -284,6 +284,7 @@ TEST_CASE_METHOD(shading::Probes, "Dual operations carry the slope, curvature an
 
 TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the energy of their slopes at any distance, and repeat over their period", "[gpu][shading][noise]") {
     constexpr auto patterns = magic_enum::enum_values<shading_pattern_case>();
+    constexpr std::array standard{shading_pattern_case_gradient, shading_pattern_case_gradient_volume, shading_pattern_case_fbm, shading_pattern_case_wavelets};
     constexpr float step = 0x1p-11F;
     constexpr int period = 7;
     const auto pixel = GENERATE(std::array{0.25F, 0.0F, 0.0F, 0.25F}, std::array{0.9F, 0.3F, -0.05F, 0.15F}, std::array{4.0F, 0.0F, 0.0F, 4.0F});
@@ -324,6 +325,7 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
         const double kept = averaged([=](const auto& item) { return std::pow(double(item.value) - mean, 2) + double(item.variance); });
         CHECK(std::abs(averaged([](const auto& item) { return double(item.value); }) - mean) <= 0.15 * std::sqrt(total));
         CHECK(std::abs(kept - total) <= 0.2 * total);
+        CHECK((!std::ranges::contains(standard, Pattern) || std::abs(total - 1.0) <= 0.1));
         CHECK(gathered([](const auto& item, double seen, double) static { return std::pow(double(item.value) - seen, 2); })
               <= 0.5 * gathered([](const auto&, double, double spread) static { return spread; }));
     };

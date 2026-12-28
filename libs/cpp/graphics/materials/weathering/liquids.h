@@ -228,7 +228,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
             const float trail = longest * draw.z;
             const Dual<2> aside = place[1] - float(cell.y) - draw.x;
             const Dual<2> down = (place[0] - float(cell.x)) * span + aside * lean;
-            const Dual<2> stray = gradient_noise(branch(seed, 2U))(Place<2, 2>{{{{down * (1.0F / bend), float(words.x % 4096U) + 0.5F}}}, metal::float2x2(0.0F), int2(0), 0U, 0U});
+            const Dual<2> stray = perlin_noise(branch(seed, 2U))(Place<2, 2>{{{{down * (1.0F / bend), float(words.x % 4096U) + 0.5F}}}, metal::float2x2(0.0F), int2(0), 0U, 0U});
             const Dual<2> across = aside * pitch - stray * (meander * bend);
             const Dual<2> beyond = down - metal::mix(trail + widest * tail, metal::max(span - widest, trail + widest * tail), draw.y);
             const Dual<2> behind = beyond * (beyond.value < 0.0F ? 1.0F / tail : 1.0F);

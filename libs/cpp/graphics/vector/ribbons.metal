@@ -168,7 +168,7 @@ struct Ribbon_hand {
     }
 
     auto stray(const float along) const -> float {
-        const float wander = sketch.wavelength > 0.0F ? gradient_noise(float2(along / sketch.wavelength, draws.x), key) / noise_deviation : 0.0F;
+        const float wander = sketch.wavelength > 0.0F ? gradient_noise(float2(along / sketch.wavelength, draws.x), key) : 0.0F;
         return sketch.wobble * metal::clamp(M_SQRT1_2_F * (wander + 3.4641016F * (draws.y - 0.5F)), -farthest_stray, farthest_stray);
     }
 

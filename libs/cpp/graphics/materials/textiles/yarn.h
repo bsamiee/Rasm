@@ -305,7 +305,7 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
         const auto strayed = [&] {
             const Fiber_cells cells = fibers.cells(tuft.x, tuft.y);
             const auto at = placed(float2(0.0F), footprint).moved({{{cells.across, cells.along}}}).tiled(cells.count);
-            return (parted * metal::rsqrt(20.0F) / noise_deviation) * gradient_noise(key)(at).without_unresolved_variance();
+            return (parted * metal::rsqrt(20.0F)) * gradient_noise(key)(at).without_unresolved_variance();
         };
         const Dual<2> stray = parted.value > 0.0F ? strayed() : Dual<2>();
         const Dual<2> coverage = smoothstep(-0.5F, 0.5F, (gap + stray) / sqrt(1.0F - squared(parted)));

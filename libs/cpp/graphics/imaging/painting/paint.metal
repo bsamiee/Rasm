@@ -203,7 +203,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     };
     const auto pooled = [&] {
         const float2 point = shading::sample_position(at) * sheet.pixel;
-        return metal::max(1.0F + wash.unevenness * gradient_noise(point / wash.pooling, wash.seed) / (2.0F * noise_deviation), 0.0F);
+        return metal::max(1.0F + 0.5F * wash.unevenness * gradient_noise(point / wash.pooling, wash.seed), 0.0F);
     };
 
     const Painted before = painted_at(painting, at);
@@ -267,7 +267,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         const float width = metal::max(stated, 2.0F * sheet.pixel);
         const float inside = (metal::max(metal::distance(float2(at), float2(edge)), 1.0F) - 0.5F) * sheet.pixel / width;
         const float uneven = 2.0F * liquid.straying;
-        const float strayed = gradient_noise(shading::sample_position(at) * sheet.pixel / (10.0F * stated), liquid.seed) / noise_deviation;
+        const float strayed = gradient_noise(shading::sample_position(at) * sheet.pixel / (10.0F * stated), liquid.seed);
         return liquid.rim * sheet.sizing * stated / width * metal::exp2(-4.0F * (inside - 0.5F) * (inside - 0.5F)) * metal::exp(uneven * (strayed - 0.5F * uneven));
     };
     output.write(float4(bed.xy, edge.x >= 0 && bed.w > 0.0F ? gathered() : 0.0F, bed.w), at);

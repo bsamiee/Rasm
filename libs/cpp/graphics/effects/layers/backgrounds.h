@@ -331,10 +331,10 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
         const float crest = record.altitude - record.spacing * index + record.ripple * metal::sinpi(2.0F * (record.ripple_rate * uv.x + record.phase)) - uv.y;
         const auto hung = [&] {
             const uint field = branch(record.seed, place);
-            const auto sheet = fbm(field, record.octaves)(float3(uv.x * record.folds, loop));
+            const auto sheet = perlin_noise(field, record.octaves)(float3(uv.x * record.folds, loop));
             const float height = crest + record.noise * sheet.value;
             const float edgewise = metal::length(float2(1.0F, record.noise * record.folds * sheet.slope.x));
-            const float shade = 1.0F - record.ray_depth * metal::saturate(0.5F + 0.5F * gradient_noise(float3(uv.x * record.folds * record.rays, loop), branch(field, 1U)));
+            const float shade = 1.0F - record.ray_depth * metal::saturate(0.5F + 0.5F * perlin_noise(float3(uv.x * record.folds * record.rays, loop), branch(field, 1U)));
             const float light = edgewise * shade * metal::smoothstep(record.hem.x, record.hem.y, height) * metal::exp(-metal::max(height, 0.0F) / record.height) / (1.0F + record.attenuation * index);
             return height > record.hem.x ? premultiply(Background_mixing{record.mixing}(at.ink(1U), at.ink(2U), metal::saturate(height / record.height)), light) : float4(0.0F);
         };
@@ -349,7 +349,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
     const float2 plane = frame * ((at.uv() - 0.5F) * float2(at.extent().x / at.extent().y, 1.0F));
     const float2 loop = bearing(math_tau * record.phase);
     const auto bent = [&](const effect_background_bend bend, const uint seed) {
-        const float4 noise = gradient_noise<float4>(float3(plane * bend.rate, 0.0F) + bend.drift * float3(loop, 0.0F), seed);
+        const float4 noise = perlin_noise<float4>(float3(plane * bend.rate, 0.0F) + bend.drift * float3(loop, 0.0F), seed);
         return bend.depth * float3(bend.rate * noise.xy, noise.w);
     };
     const float3 wide = bent(record.wide, record.seed);
@@ -377,7 +377,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
 static inline auto drawn(const thread effect_background_strands& record, const Site at) -> Lit_layer {
     const float2 uv = at.uv();
     const auto wave = [&](const float2 bends, const uint seed) {
-        const float4 noise = gradient_noise<float4>(float3(uv.x * bends.x, bends.y * bearing(math_tau * record.phase)), seed);
+        const float4 noise = perlin_noise<float4>(float3(uv.x * bends.x, bends.y * bearing(math_tau * record.phase)), seed);
         return float2(noise.w, bends.x * noise.x);
     };
     const float2 first = wave(record.first, record.seed);
@@ -409,7 +409,7 @@ static inline auto drawn(const thread effect_background_strands& record, const S
         const float rate = 1.0F + record.parallax * depth;
         const float2 place((uv.x * rate + record.travel / rate) * record.frequency, float(index));
         const float height =
-            gradient_noise(branch(record.seed, index))
+            perlin_noise(branch(record.seed, index))
                 .octaves(Octaves<metal_fractal_code_ridged_multifractal>{.spectrum = {.detail = 2.0F, .roughness = record.roughness, .lacunarity = 2.0F}, .offset = 1.0F, .gain = 1.0F})(place)
                 .value;
         const float ridge = record.horizon - depth * record.rise - record.relief * height;

@@ -408,7 +408,7 @@ template <typename Show>
     const float3 stain = float3(burn.dyes.browning) * before.browned() + float3(burn.emulsion.soot) * (burn.emulsion.opacity * before.charred() * (1.0F - dark));
     const float passed = metal::dot(metal::saturate(light_through(show, state(place + pass.crept() / pitch, 1U), dyes_left(burn, before.cooked), 1.0F - dark, stain)), float3(1.0F / 3.0F));
     const auto drawn = [&](const float finer, const uint stream) { return gradient_noise(finer * at / burn.lamp.unevenness_size, branch(field, stream)); };
-    const float strays = (drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U)) / (metal::sqrt(1.25F) * noise_deviation);
+    const float strays = (drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U)) / metal::sqrt(1.25F);
     const float uneven = metal::max(1.0F + burn.lamp.unevenness * strays, 0.0F);
     const float2 apart = (at - float2(burn.lamp.center)) / burn.lamp.beam;
     const float film = metal::saturate(0.5F + before.edge);
@@ -535,10 +535,10 @@ template <typename Cooked, typename Thick>
             const float weight = metal::exp(-24.0F * apart / support.shards);
             return held + weight * float2(metal::min(grid.pitch() * state(grid.cell(site)).w, smooth + apart), 1.0F);
         });
-        return metal::mix(smooth, pieces.x / pieces.y, support.facets) + 0.02F * support.shards * gradient_noise(at / (0.2F * support.shards), branch(field, 21U));
+        return metal::mix(smooth, pieces.x / pieces.y, support.facets) + 0.02F * support.shards * perlin_noise(at / (0.2F * support.shards), branch(field, 21U));
     };
     const float edge = smooth < 2.0F * support.shards + support.roll ? torn() : smooth;
-    const float hanging = support.lip * (0.1F + 2.6F * metal::max(gradient_noise(0.7F * at / support.shards, branch(field, 15U)), 0.0F));
+    const float hanging = support.lip * (0.1F + 2.6F * metal::max(perlin_noise(0.7F * at / support.shards, branch(field, 15U)), 0.0F));
     return {edge, shape_coverage(edge, window), metal::exp(metal::min(edge, 0.0F) / hanging)};
 }
 
@@ -557,7 +557,7 @@ template <typename Dyes, typename Show>
     const auto shown = [&]() __attribute__((always_inline)) {
         constexpr float flattest = 0.25F;
         const uint field = pass.field();
-        const auto noise = [&](const float size, const uint stream) { return pixel < size ? frequency_clamp(pixel / size) * gradient_noise(at / size, branch(field, stream)) : 0.0F; };
+        const auto noise = [&](const float size, const uint stream) { return pixel < size ? frequency_clamp(pixel / size) * perlin_noise(at / size, branch(field, stream)) : 0.0F; };
         const float level = film.cooked;
         const float size = burn.blisters.size;
         const float shards = burn.support.shards;
@@ -600,11 +600,11 @@ template <typename Dyes, typename Show>
         const float crumbled = burn.blisters.crumbling * net * (1.0F - formed) * smootherstep(burn.blisters.boiling, burn.emulsion.loosening, level);
         const float2 outward = at - float2(burn.lamp.center);
         const float reach = metal::max(metal::length(outward), FLT_MIN);
-        const float streak = gradient_noise(float3(burn.lamp.beam / size * outward / reach, reach / (6.0F * size)), branch(field, 32U)) / noise_deviation;
+        const float streak = gradient_noise(float3(burn.lamp.beam / size * outward / reach, reach / (6.0F * size)), branch(field, 32U));
         const float streaked = metal::max(1.0F + burn.dyes.streaks * streak, 0.0F);
 
         const float line = (level - burn.emulsion.loosening) / metal::max(metal::length(rise), FLT_MIN) / (0.35F * size * (0.6F + metal::saturate(0.5F + noise(1.4F * size, 28U))));
-        const float4 fold_line = gradient_noise<float4>(at / (3.5F * shards) + 0.12F * buckle, branch(field, 5U));
+        const float4 fold_line = perlin_noise<float4>(at / (3.5F * shards) + 0.12F * buckle, branch(field, 5U));
         const float across = 3.5F * shards * metal::abs(fold_line.w) / metal::max(metal::length(fold_line.xy), 0.05F) / burn.support.crease_width;
         const float creased = smootherstep(burn.support.softening, burn.blisters.boiling + 0.3F * burn.support.softening, level) * metal::smoothstep(0.0F, 0.15F, noise(2.2F * shards, 6U))
                               * (1.0F - film.charred()) * metal::exp(-across * across);

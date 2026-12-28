@@ -58,7 +58,7 @@ struct Suspension {
     const Paper_sample laid{-color.a * metal::log(metal::clamp(color.rgb, FLT_MIN, 1.0F)), paper.sample(tiled, place, metal::level(metal::log2(metal::max(scale, 1.0F)))).r};
     const bool painted = laid.level() > record.bare;
     const auto pooled = [&] {
-        const float variation = record.unevenness > 0.0F ? record.unevenness * gradient_noise(at / record.wavelength, record.seed) : 0.0F;
+        const float variation = record.unevenness > 0.0F ? record.unevenness * perlin_noise(at / record.wavelength, record.seed) : 0.0F;
         return color.a * record.water * metal::max(1.0F + variation, 0.0F);
     };
     const float water = painted && record.water > 0.0F ? pooled() : 0.0F;

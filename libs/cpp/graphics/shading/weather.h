@@ -222,7 +222,7 @@ static inline float shading_weather_extinction(const shading_weather_precipitati
 inline auto shading_weather_wind::operator()(const float3 point, const float time, const float footprint) const -> float3 {
     constexpr float finer = 3.0F;
     constexpr float falloff = 0.6934F;
-    constexpr float evened = 0.8218F / noise_deviation;
+    constexpr float evened = 0.8218F;
     constexpr float3 narrower(1.0F, 3.0F, 3.0F);
     constexpr float3 weights(1.0F, 0.8F, 0.5F);
     const float3 travel(velocity);
@@ -327,7 +327,7 @@ struct Rain_rings {
             };
             const float pitch = 0.594F * wavelength;
             const Dual<3> churned = lattice_gradient<3>(Lattice<3>::at(float3(point / pitch, crests * time)), branch(seed, 2U));
-            const Dual<2> crowded = along(churned, float3(1.0F / pitch, 0.0F, 0.0F), float3(0.0F, 1.0F / pitch, 0.0F)) * (crowd / noise_deviation);
+            const Dual<2> crowded = along(churned, float3(1.0F / pitch, 0.0F, 0.0F), float3(0.0F, 1.0F / pitch, 0.0F)) * crowd;
             return visible * fold(Steps<around.x * around.y * around.z>(), crowded, [&](const uint index, const Dual<2> held) { return held + ring(index); });
         };
         const float lost = hidden * (1.0F - visible * visible);

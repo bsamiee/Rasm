@@ -18,7 +18,7 @@ constexpr constant float resolve_contrast = 4.0F;
 constexpr constant float least_agreement = 1e-4F;
 constexpr constant float2 stroke_coherence(0.15F, 0.6F);
 constexpr constant uint bristle_field = 0x42727368U;
-constexpr constant float bristle_contrast = 0.54F / noise_deviation;
+constexpr constant float bristle_contrast = 0.54F;
 
 namespace {
 

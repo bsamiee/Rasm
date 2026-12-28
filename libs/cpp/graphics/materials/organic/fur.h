@@ -129,7 +129,7 @@ inline auto material_hair_lie::toward(const Coat_frame& body, const float2 step,
     const float2 rearward = safe_normalize(Coat_frame::rise(body.along, step));
     const float2 outward = safe_normalize(Coat_frame::rise(body.across, step));
     const float2 place = body.place(step);
-    const float swayed = flow * sway > 0.0F ? sway / noise_deviation * gradient_noise(place / flow, field) : 0.0F;
+    const float swayed = flow * sway > 0.0F ? sway * gradient_noise(place / flow, field) : 0.0F;
     const float2 combed = bearing(fall * body.region(step).x * metal::sign(place.y) + swayed);
     const float2 turned = fold(Steps<field_rows_limit>(whorls.count), combed, [&](const uint index, const float2 held) {
         const material_whorl own = whorls.first[index];

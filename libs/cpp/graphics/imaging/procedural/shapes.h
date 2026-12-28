@@ -84,7 +84,7 @@ struct Bolt_subfork {
 
 static inline auto bolt_draw(const Bolt_path parameters, const int3 cell) -> float {
     const uint field = hashed(cell, seeded(parameters.seed)).x;
-    return metal::saturate(0.5F + 0.5F * gradient_noise(parameters.clock, field));
+    return metal::saturate(0.5F + 0.5F * perlin_noise(parameters.clock, field));
 }
 
 template <int Levels>

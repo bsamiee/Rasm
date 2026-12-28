@@ -161,7 +161,7 @@ static inline auto groove_turns(const thread effect_foil_relief& relief, const f
         return covered * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
     };
     const float woven = (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.crossed != 0.0F ? relief.crossed * wavy(turned.y * relief.cross_lines, relief.cross_lines) : 0.0F);
-    return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * gradient_noise(place, seed) : 0.0F)
+    return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * perlin_noise(place, seed) : 0.0F)
            + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
 }
 

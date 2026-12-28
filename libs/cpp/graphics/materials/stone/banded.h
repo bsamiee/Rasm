@@ -250,7 +250,7 @@ static inline auto gathered(const material_inclusion kind, const Strata_point at
     const float breadth = extremes.x + kind.elongation * extremes.y;
     const float3 cell = kind.spacing * float3(kind.elongation, breadth, kind.elongation);
     const float sites = metal::max(kind.cluster, 1.0F);
-    const auto common = [&](const uint lane, const float3 lengths) { return gradient_noise(branch(field, lane)).scaled(1.0F / (lengths * cell))(at.place()) * (1.0F / noise_deviation); };
+    const auto common = [&](const uint lane, const float3 lengths) { return gradient_noise(branch(field, lane)).scaled(1.0F / (lengths * cell))(at.place()); };
     const auto crowd = [&] {
         const Dual<3> growth = common(1U, float3(sites, 1.0F, sites));
         return exp(M_LN2_F * kind.gathering * (growth - 0.5F * M_LN2_F * kind.gathering * metal::saturate(1.0F - growth.variance)));
@@ -370,7 +370,7 @@ static inline auto included(const Rock_texture host, const Inclusion_population 
                 const float span = metal::mix(1.0F, kind.elongation, kind.alignment);
                 const auto place = kind.alignment > 0.0F ? at.place().moved(found.local) : at.place();
                 const auto scaled = place.moved(place.at * (1.0F / radius)).scaled(1.0F / float3(span, 1.0F, span));
-                return gradient_noise(branch(found.stream, 2U))(scaled) * (kind.raggedness * radius);
+                return perlin_noise(branch(found.stream, 2U))(scaled) * (kind.raggedness * radius);
             };
             const Dual<3> ragged = kind.raggedness > 0.0F ? irregular() : Dual<3>();
             const auto ribbed = [&] {

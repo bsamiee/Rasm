@@ -296,7 +296,7 @@ template <uint Octaves>
     const float size = cloud_mixing.air_size * cloud.turbulence;
     const float3 at = point / (size * float3(cloud.stretch, 1.0F, cloud.stretch));
     const float kept = frequency_clamp(2.0F * width / size);
-    const auto eddy = [&](const uint index) { return kept * gradient_noise<float4>(at, branch(0U, cloud_field(cloud, Cloud_stream::eddies) + index)).xyz; };
+    const auto eddy = [&](const uint index) { return kept * perlin_noise<float4>(at, branch(0U, cloud_field(cloud, Cloud_stream::eddies) + index)).xyz; };
     const float3 carried = cloud.curl * kept != 0.0F ? at + cloud.curl * metal::cross(eddy(0U), eddy(1U)) : at;
 
     struct Octave {
@@ -317,7 +317,7 @@ template <uint Octaves>
 inline auto metal_cloud_parameters::operator()(const float3 point, const float width) const -> Cloud_sample {
     constexpr Mixing_law law = cloud_mixing;
     const metal_cloud_parameters cloud = *this;
-    const auto wave = [&](const Cloud_stream stream, const float size) { return gradient_noise(point / size, branch(0U, cloud_field(cloud, stream))) / noise_deviation; };
+    const auto wave = [&](const Cloud_stream stream, const float size) { return gradient_noise(point / size, branch(0U, cloud_field(cloud, stream))); };
     const Updraft updraft = updrafts(point, cloud);
     const float outside = updraft.distance - cloud_reach(cloud);
 

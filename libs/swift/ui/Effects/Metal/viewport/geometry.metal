@@ -119,7 +119,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float depth_delta = line_occlusion ? viewport::depth_delta(settings.camera.depth, ndc_depth - scene.read(uint2(pixel))) - settings.bias : -INFINITY;
     const bool hidden = depth_delta > 0.0F;
     const shader_draft_stroke pen = hidden ? settings.hidden : settings.visible;
-    const float wobble = pencil_line ? settings.wobble * gradient_noise(float2(world_distance * settings.frequency, in.variation.x), branch(settings.seed, in.edge)) : 0.0F;
+    const float wobble = pencil_line ? settings.wobble * perlin_noise(float2(world_distance * settings.frequency, in.variation.x), branch(settings.seed, in.edge)) : 0.0F;
     const float extension = settings.overshoot * in.variation.x;
     const float2 shift = normal * (wobble + (in.variation.y - 0.5F) * settings.wobble);
     const float pressure =

@@ -98,7 +98,7 @@ struct Caustics {
         const auto warped = [&] {
             const float2 tide(metal::cospi(record.phase.x), metal::sinpi(record.phase.y));
             const float2 place = 0.5F * raw * frequency + 0.25F * tide;
-            return raw + float2(gradient_noise(place, branch(record.seed, 0U)), gradient_noise(place, branch(record.seed, 1U))) * (record.turbulence / frequency);
+            return raw + float2(perlin_noise(place, branch(record.seed, 0U)), perlin_noise(place, branch(record.seed, 1U))) * (record.turbulence / frequency);
         };
         const auto lit = [&] {
             const float2 point = record.turbulence > 0.0F ? warped() : raw;

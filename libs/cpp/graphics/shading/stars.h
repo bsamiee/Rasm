@@ -82,15 +82,15 @@ static inline auto air_mass(const float zenith) -> float {
 [[gnu::noinline]] static inline auto star_swing(const float time, const float rate, const uint key, const float parting) -> float3 {
     const auto phase = lattice_at(time, rate);
     const float2 step(parting, 0.0F);
-    const float middle = gradient_noise(phase, key);
-    return parting == 0.0F ? float3(middle) : float3(gradient_noise(phase.shifted(-step), key), middle, gradient_noise(phase.shifted(step), key));
+    const float middle = perlin_noise(phase, key);
+    return parting == 0.0F ? float3(middle) : float3(perlin_noise(phase.shifted(-step), key), middle, perlin_noise(phase.shifted(step), key));
 }
 
 template <typename Stars>
 static inline auto star_twinkle(const Stars stars, const float time, const uint key, const float air) -> float3 {
     constexpr float depth_power = 11.0F / 12.0F;
     const float swing = stars.twinkle * metal::powr(air, depth_power) * metal::rsqrt(1.0F + 2.0F * stars.twinkle_rate * stars.shutter);
-    const float deviation = noise_deviation * swing;
+    const float deviation = swing / noise_reach;
     return metal::exp2(swing * star_swing(time, stars.twinkle_rate, key, stars.twinkle_color * (air - 1.0F)) - 0.5F * M_LN2_F * deviation * deviation);
 }
 

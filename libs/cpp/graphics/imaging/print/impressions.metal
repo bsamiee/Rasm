@@ -60,7 +60,7 @@ constexpr constant metal::sampler bounded_picture(metal::coord::normalized, meta
         };
         const auto standing = [&](const float edge) {
             const Film_variation chatter = press.chatter;
-            const float ridge = gradient_noise(rotation(-chatter.angle) * point / float2(chatter.length, chatter.width), branch(own, 3U)) / noise_deviation;
+            const float ridge = gradient_noise(rotation(-chatter.angle) * point / float2(chatter.length, chatter.width), branch(own, 3U));
             const float gap = (normal_quantile(1.0F - chatter.amount) - ridge) * chatter.width / texel;
             return metal::min(edge, metal::max(gap, chatter.width / texel - edge));
         };

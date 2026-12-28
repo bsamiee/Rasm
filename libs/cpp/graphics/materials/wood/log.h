@@ -461,15 +461,14 @@ static inline auto sample_buds(const material_buds buds, const Stem_point stem, 
     const Dual<3> seen = smootherstep(saturate(2.0F * (1.0F - width / metal::min(buds.spacing, buds.size))));
     const auto clustered = [&] {
         const auto crowd = gradient_noise(field).scaled(1.0F / buds.cluster)(bark);
-        const float odds = buds.share * metal::exp(buds.clustering * (crowd.value / noise_deviation - 0.5F * buds.clustering));
+        const float odds = buds.share * metal::exp(buds.clustering * (crowd.value - 0.5F * buds.clustering));
         const float share = odds / (1.0F - buds.share + odds);
-        const float gain = buds.clustering / noise_deviation;
-        const float rate = gain * share * (1.0F - share);
-        return crowd.mapped(share, rate, gain * rate * (1.0F - 2.0F * share));
+        const float rate = buds.clustering * share * (1.0F - share);
+        return crowd.mapped(share, rate, buds.clustering * rate * (1.0F - 2.0F * share));
     };
     const Dual<3> likely = buds.cluster * buds.clustering > 0.0F && buds.share < 1.0F ? clustered() : Dual<3>(buds.share);
     const Dual<3> blur = min(span(likely), 2.0F * min(likely, 1.0F - likely));
-    const float lobed = buds.raggedness * buds.core > 0.0F ? buds.raggedness * gradient_noise(branch(field, 1U)).scaled(2.0F / buds.size)(bark).value / noise_deviation : 0.0F;
+    const float lobed = buds.raggedness * buds.core > 0.0F ? buds.raggedness * gradient_noise(branch(field, 1U)).scaled(2.0F / buds.size)(bark).value : 0.0F;
     const float core = buds.core * metal::max(1.0F + lobed, 0.0F);
     constexpr uint cells = 3U;
     constexpr float cutoff = float(cells * cells);
@@ -624,7 +623,7 @@ static inline auto sample_stem(const material_log tree, const Wood_cut cut, cons
     const metal::float2x3 pixel(at.dx, at.dy);
     const Dual<3> x = Dual<3>::variable(at.point.x, 0);
     const Place<1, 3, true> height{{{{x * safe_div(1.0F, stem.sweep_span), Dual<3>()}}}, pixel, int2(0), 0U, 0U};
-    const auto strayed = [&](const int axis) { return Dual<3>::variable(cut.point[axis].value, axis) - gradient_noise(branch(field, uint(axis)))(height) * (stem.sweep / noise_deviation); };
+    const auto strayed = [&](const int axis) { return Dual<3>::variable(cut.point[axis].value, axis) - gradient_noise(branch(field, uint(axis)))(height) * stem.sweep; };
     const Dual<3> y = strayed(1);
     const Dual<3> z = strayed(2);
     const Dual<3> through = z + cut.pith;
@@ -642,7 +641,7 @@ static inline auto sample_stem(const material_log tree, const Wood_cut cut, cons
     const Dual<3> reach = max(length(bent.along, dimpled.through), FLT_EPSILON);
     const auto swung = [&] {
         const Dual<3> layers = dimpled.growth * (1.0F / tree.wood.interlock_span);
-        const Dual<3> drift = gradient_noise(branch(field, 7U))(Place<1, 3, true>{{{{layers, Dual<3>()}}}, pixel, int2(0), 0U, 0U});
+        const Dual<3> drift = perlin_noise(branch(field, 7U))(Place<1, 3, true>{{{{layers, Dual<3>()}}}, pixel, int2(0), 0U, 0U});
         return cospi(2.0F * (layers + drift) - 0.5F);
     };
     const Dual<3> swing = tree.wood.interlock_span > 0.0F ? swung() : Dual<3>(0.0F);

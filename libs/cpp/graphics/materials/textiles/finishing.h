@@ -38,10 +38,10 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
 
     const Surface_location at = held.stock;
     const float strand = 3.0F * fiber;
-    const Dual<2> noise = gradient_noise(branch(seed, 5U))(at.point.xy / strand, at.footprint() / strand);
+    const Dual<2> noise = perlin_noise(branch(seed, 5U))(at.point.xy / strand, at.footprint() / strand);
     const Dual<2> wound = noise.pulled_back(metal::float2x2(at.dx.xy / strand, at.dy.xy / strand));
     const auto rolled = [&](const Pills over, const Boolean_element<2> pill) -> Pills {
-        const Dual<2> peer = gradient_noise(branch(seed, 3U))(pill.local.value() + 9.0F * pill.draw.xy);
+        const Dual<2> peer = perlin_noise(branch(seed, 3U))(pill.local.value() + 9.0F * pill.draw.xy);
         const Dual<2> lump = 1.0F + raggedness * (composed<2>(peer, pill.local) - 0.5F);
         const Dual<2> inside = 1.0F - length_squared(pill.local) / squared(lump);
         const auto ball = [&] { return max(over.rise, sqrt(inside) * (1.0F + wound * height) * (2.0F * height * pill.radius)); };

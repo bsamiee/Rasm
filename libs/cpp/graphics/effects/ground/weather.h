@@ -260,8 +260,8 @@ struct Ground_storm {
         const float2 ahead = metal::any(wind != 0.0F) ? metal::normalize(wind) : float2(1.0F, 0.0F);
         const float2 ground(metal::dot(at.point.xz, ahead), wedge(ahead, at.point.xz));
         const float seen = frequency_clamp(at.footprint / snow.drift);
-        const float ridge = seen > 0.0F ? seen * gradient_noise(float2(0.4F, 1.0F) * ground / snow.drift, seed) / noise_deviation : 0.0F;
-        const float ragged = snow.raggedness * (seen > 0.0F ? seen * gradient_noise(at.point * (3.0F / snow.drift), branch(seed, 1U)) / noise_deviation : 0.0F);
+        const float ridge = seen > 0.0F ? seen * gradient_noise(float2(0.4F, 1.0F) * ground / snow.drift, seed) : 0.0F;
+        const float ragged = snow.raggedness * (seen > 0.0F ? seen * gradient_noise(at.point * (3.0F / snow.drift), branch(seed, 1U)) : 0.0F);
         const float lee = metal::dot(at.normal.xz, ahead);
         const float gathered = metal::max(1.0F + snow.drifting * held.blowing * (1.5F * lee + 0.5F * ridge - 0.4F * height), 0.0F);
         const float holds = metal::smoothstep(metal::cos(snow.repose.y), metal::cos(snow.repose.x), at.normal.y + 0.1F * ragged);
@@ -270,7 +270,7 @@ struct Ground_storm {
         const float depth = held.snowed * landed * at.reached.y * gathered * holds * above;
         const float grit = weather.soil.roughness;
         const float fine = grit > 0.0F ? frequency_clamp(at.footprint / (4.0F * grit)) : 0.0F;
-        const float stone = fine > 0.0F ? fine * gradient_noise(at.point / (4.0F * grit), branch(seed, 2U)) / noise_deviation : 0.0F;
+        const float stone = fine > 0.0F ? fine * gradient_noise(at.point / (4.0F * grit), branch(seed, 2U)) : 0.0F;
         const float over = safe_div(depth, grit, depth > 0.0F ? INFINITY : 0.0F);
         const float cover = (1.0F - normal_survival((over - 1.0F - 0.5F * stone) / metal::mix(0.6F, 0.2F, fine))) * metal::saturate(4.0F * over);
         return float2(depth, metal::isfinite(over) ? cover : 1.0F);
@@ -283,7 +283,7 @@ struct Ground_storm {
         const effect_ground_soil soil = weather.soil;
         const auto uneven = [&](const float finer, const uint octave) {
             const float seen = frequency_clamp(at.footprint * finer / soil.spacing);
-            return seen > 0.0F ? seen * gradient_noise(at.point.xz * (finer / soil.spacing), branch(soil.seed, octave)) / noise_deviation : 0.0F;
+            return seen > 0.0F ? seen * gradient_noise(at.point.xz * (finer / soil.spacing), branch(soil.seed, octave)) : 0.0F;
         };
         const float height = 0.85F * uneven(1.0F, 0U) + 0.45F * uneven(2.7F, 1U) + 0.25F * uneven(7.1F, 2U);
         const float4 water = watered(at, height);
@@ -300,7 +300,7 @@ struct Ground_storm {
 
         const effect_ground_snow lying = weather.snow;
         const float waved = lying.relief > 0.0F ? lying.relief * frequency_clamp(2.0F * at.footprint / lying.drift) : 0.0F;
-        const float3 waves = waved > 0.0F ? waved * gradient_noise<float4>(at.point * (2.0F / lying.drift), branch(weather.fall.seed, 4U)).yzw : float3(0.0F);
+        const float3 waves = waved > 0.0F ? waved * perlin_noise<float4>(at.point * (2.0F / lying.drift), branch(weather.fall.seed, 4U)).yzw : float3(0.0F);
         return {
             water.x,
             water.y,

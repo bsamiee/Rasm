@@ -411,7 +411,7 @@ static inline auto level_waves(const float2 lengths, const float across, const f
             return meniscus * (metal::exp(metal::min(wall.distance, 0.0F) / meniscus) * metal::abs(metal::dot(safe_normalize(wall.slope), sideways)) - 2.0F * meniscus / span);
         };
         const float climbed = meniscus > 0.0F && wall.distance < INFINITY ? climbing() : 0.0F;
-        const auto stirred = [&] { return record.noise * gradient_noise(float3(across / metal::max(lengths.x, lengths.y), bearing(math_tau * record.phase[0])), record.seed); };
+        const auto stirred = [&] { return record.noise * perlin_noise(float3(across / metal::max(lengths.x, lengths.y), bearing(math_tau * record.phase[0])), record.seed); };
         const float shift = record.noise > 0.0F && amplitude > 0.0F ? stirred() : 0.0F;
         const auto above = [&](const float2 waves) { return (surface.height - waves.x - climbed - fallen) * metal::rsqrt(1.0F + waves.y * waves.y); };
         const float near = above(level_waves(lengths, across, span, float2(record.phase), shift, amplitude));
@@ -501,7 +501,7 @@ template <typename Layer>
     const float2 around = rotation(record.swirl * (1.0F + record.agitation) * (1.0F - radius) + loop.y) * at.xz;
     const float3 spun = record.frequency * (1.0F + record.agitation) * float3(around.x, at.y, around.y);
     const float3 drift(0.0F, loop);
-    const float2 waves(gradient_noise(spun + drift, record.seed), gradient_noise(spun.yzx - drift, branch(record.seed, 1U)));
+    const float2 waves(perlin_noise(spun + drift, record.seed), perlin_noise(spun.yzx - drift, branch(record.seed, 1U)));
     const float2 across = waves * safe_div(record.turbulence, record.sheet);
     const float2 sheets = record.sheet > 0.0F ? metal::exp(-across * across) : float2(0.0F);
     const float3 shells = metal::saturate(1.0F - metal::abs(2.0F * radius - float3(0.0F, 1.0F, 2.0F)));

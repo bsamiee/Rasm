@@ -320,7 +320,7 @@ inline auto simulation_particle_turbulence::operator()(const Particle_flight hel
         const float share = metal::smoothstep(0.0F, 1.0F, turned.y);
         const auto slope = [&](const uint layer) {
             const uint field = branch(seed, 2U * octave + layer);
-            const auto stage = [&](const float moment) { return gradient_noise<float4>(at / sum.width, branch(field, uint(int(moment)))).yzw; };
+            const auto stage = [&](const float moment) { return perlin_noise<float4>(at / sum.width, branch(field, uint(int(moment)))).yzw; };
             return metal::mix(stage(turn), stage(turn + 1.0F), share) / metal::sqrt(share * share + (1.0F - share) * (1.0F - share));
         };
         const float3 other = around.flat ? float3(0.0F, 0.0F, 1.0F) : slope(1U);

@@ -159,7 +159,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const auto swept = [&] {
         constexpr float upright = 0.2F;
         const float3 place = (point - float3(wind.velocity) * air.time) * float3(1.0F, upright, 1.0F) / wind.gust_length;
-        const float deviation = gradient_noise(float4(place, safe_div(air.time, wind.gust_life)), branch(wind.seed, 6U)) / noise_deviation;
+        const float deviation = gradient_noise(float4(place, safe_div(air.time, wind.gust_life)), branch(wind.seed, 6U));
         return metal::exp(air.curtains * (deviation - 0.5F * air.curtains));
     };
     output.write(float4(wind.gustiness > 0.0F ? wind(point, air.time) - mean : float3(0.0F), air.curtains > 0.0F ? swept() : 1.0F), cell);

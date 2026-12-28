@@ -280,7 +280,7 @@ static inline auto screen_place(const Print_screen screen, const float2 point, c
         return screen.wave.amplitude * metal::mix(round, sharp, screen.wave.sharpness) / float2(1.0F, screen.wave.length);
     };
     const auto wandered = [&] {
-        const float4 noise = gradient_noise<float4>(float2((followed ? point : axes.local) / screen.wander.size), field) * screen.wander.amplitude / noise_deviation;
+        const float4 noise = gradient_noise<float4>(float2((followed ? point : axes.local) / screen.wander.size), field) * screen.wander.amplitude;
         const float2 slope = noise.xy / screen.wander.size;
         return float3(noise.w, followed ? slope : slope.x * axes.right + slope.y * axes.up);
     };

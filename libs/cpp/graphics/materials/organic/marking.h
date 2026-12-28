@@ -111,7 +111,7 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
         constexpr float repeats = 2.0F;
         const float scale = 1.0F / (repeats * stripe);
         const Wavelets<Steady_heading, 3U> waves{.frequency = repeats, .spread = breaking, .impulses = 3U, .heading = {turn}};
-        const Dual<2> level = gabor_noise(waves, branch(seed, 3U))(root.point.xy * scale, footprint * scale) * (1.0F / noise_deviation);
+        const Dual<2> level = gabor_noise(waves, branch(seed, 3U))(root.point.xy * scale, footprint * scale);
         const float wave = math_tau * repeats;
         const float run = repeats * stripe * metal::rsqrt(metal::length_squared(level.slope) + wave * wave * (level.value * level.value + level.variance) + FLT_MIN);
         return classed((level.value + normal_quantile(share)) * run, metal::sqrt(level.variance) * run, border);

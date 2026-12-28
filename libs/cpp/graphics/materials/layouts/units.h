@@ -419,11 +419,10 @@ static inline auto outline_variation(const material_tolerance tolerance, const f
         const float reach = metal::max(tolerance.reach, finest_relief);
         const float detail = metal::log2(reach / finest_relief);
         const float keep = tolerance.raggedness;
-        const float gain = tolerance.wander * summed_octaves(keep, detail + 1.0F) / (noise_deviation * metal::sqrt(summed_octaves(keep * keep, detail + 1.0F)));
         const metal::float2x2 pixel(at.dx.xy, at.dy.xy);
         const auto field = [&](const int lane) {
             const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).repeating(period, reach);
-            return wave(at.point.xy, pixel).pulled_back(pixel) * gain;
+            return wave(at.point.xy, pixel).pulled_back(pixel) * tolerance.wander;
         };
         return Dual_vector<2, 2>::made(field);
     };

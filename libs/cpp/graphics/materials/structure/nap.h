@@ -58,7 +58,7 @@ inline auto material_nap::lying(const float2 point, const float width) const -> 
     const auto stroked = [&](const uint layer) -> Nap_lie {
         const auto axes = rotation(direction + fan * (float(layer) - 0.5F));
         const float2 size(stroke_length, stroke_width);
-        const Dual<2> mark = gradient_noise(branch(seed, layer))(point * axes / size, width / metal::min(stroke_length, stroke_width));
+        const Dual<2> mark = perlin_noise(branch(seed, layer))(point * axes / size, width / metal::min(stroke_length, stroke_width));
         const float2 part = smooth_step(-0.3F, 0.3F).shape.integral(mark.value).zw;
         const float2 along = axes[0] * strokes;
         return {along * (part.x - 0.5F), Dual<2>::outer(along * part.y, axes * (mark.slope / size))};
@@ -80,7 +80,7 @@ inline auto material_nap::lying(const float2 point, const float width) const -> 
 
 inline auto material_nap::tufted(const float2 point, const float width, const Nap_lie swept) const -> Nap_tuft {
     const auto gathered = [&]() -> Nap_tuft {
-        const Dual<2> tuft = gradient_noise(branch(seed, 2U))(point / clump, width / clump);
+        const Dual<2> tuft = perlin_noise(branch(seed, 2U))(point / clump, width / clump);
         return {{swept.lean + disorder * tuft.slope, swept.change + (disorder / clump) * tuft.curvature}, tuft.pulled_back(metal::float2x2(1.0F / clump))};
     };
     return clump > 0.0F ? gathered() : Nap_tuft{swept, 0.0F};

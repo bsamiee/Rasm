@@ -275,7 +275,7 @@ static inline auto cloud_age(const device Cloud_row& row, const int2 cell) -> Cl
 
 template <typename Point>
 static inline auto cloud_wave(const device Cloud_row& row, const Point at, const Cloud_stream stream) -> float {
-    return gradient_noise(at, branch(0U, stream_of(row, stream))) / noise_deviation;
+    return gradient_noise(at, branch(0U, stream_of(row, stream)));
 }
 
 struct Lobe {
@@ -660,7 +660,7 @@ template <uint Octaves>
     const float size = 0.45F * edge.turbulence;
     const float3 at = point / (size * float3(edge.stretch, 1.0F, edge.stretch));
     const float kept = edge.curl * frequency_clamp(finest / size);
-    const auto eddy = [&](const uint index) { return gradient_noise<float4>(at, branch(0U, seed + uint(Cloud_stream::eddies) + index)).xyz; };
+    const auto eddy = [&](const uint index) { return perlin_noise<float4>(at, branch(0U, seed + uint(Cloud_stream::eddies) + index)).xyz; };
     const auto carried = [&] { return at + kept * metal::cross(eddy(0U), eddy(1U)); };
     const float3 place = kept > 0.0F ? carried() : at;
 

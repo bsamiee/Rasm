@@ -198,7 +198,7 @@ inline auto material_crests::reached(const float supply) const -> float {
         const float2 across = kept.value();
         const Dual<2> beyond = (side.trough + side.run - sure) * safe_div(1.0F, metal::length_squared(across));
         const auto brink = Dual_vector<2, 2>::made([&](const int axis) { return local.at[axis] + beyond * across[axis]; });
-        const Dual<2> lobes = gradient_noise(branch(seed, impulses))(local.moved(brink).scaled(cell.pitch / tongue)) * (flows / noise_deviation);
+        const Dual<2> lobes = gradient_noise(branch(seed, impulses))(local.moved(brink).scaled(cell.pitch / tongue)) * flows;
         const Dual<2> middle = (up + ridge.top - 1.0F) * safe_div(1.0F, ridge.top);
         const Dual<2> shown = side.run < 0.0F && side.climb > 0.0F ? lobes.without_unresolved_variance() * (4.0F * middle * (1.0F - middle)) : Dual<2>();
         const float share = carried * ridge.feature();

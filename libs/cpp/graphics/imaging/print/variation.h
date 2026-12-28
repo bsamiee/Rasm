@@ -55,7 +55,7 @@ static_assert(sizeof(Film_variation) == 16U && alignof(Film_variation) == 4U && 
 
 static inline auto varied(const Film_variation variation, const float2 point, const float texel, const uint field) -> float {
     const float2 along = rotation(-variation.angle) * point;
-    const auto drawn = [&] { return gradient_noise(along / float2(variation.length, variation.width), field) / noise_deviation * frequency_clamp(texel / variation.width); };
+    const auto drawn = [&] { return gradient_noise(along / float2(variation.length, variation.width), field) * frequency_clamp(texel / variation.width); };
     return variation.amount > 0.0F ? drawn() : 0.0F;
 }
 
@@ -67,7 +67,7 @@ static inline auto roughened(const float2 point, const float size, const float t
         const float seen = frequency_clamp(texel * finer / size);
         return held + float4(seen > 0.0F ? weight * seen * gradient_noise(point * finer / size, branch(field, octave)) : 0.0F, weight * weight, 0.0F, 0.0F);
     });
-    return sums.x / (noise_deviation * metal::sqrt(sums.y));
+    return sums.x * metal::rsqrt(sums.y);
 }
 
 static inline auto tide_mark(const float distance, const float width) -> float { return metal::exp(-metal::abs(distance) / width); }
@@ -139,7 +139,7 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
     };
     const auto ran = [&] {
         const float passed = local.x + reach;
-        const float wander = marks.roughness * marks.width * gradient_noise(float2(local.x / (14.0F * marks.width), 0.5F), key) / noise_deviation;
+        const float wander = marks.roughness * marks.width * gradient_noise(float2(local.x / (14.0F * marks.width), 0.5F), key);
         const float half_width = 0.5F * marks.width * metal::mix(0.5F, 1.0F, draw.z) * (0.65F + 0.35F * metal::smoothstep(0.75F, 1.0F, passed / size));
         const float2 beyond(metal::max(passed - size + half_width, 0.0F) - metal::max(half_width - passed, 0.0F), local.y - wander);
         return spread_mark(half_width - metal::length(beyond), safe_normalize(beyond), texel, 1.0F, rim_width, texel);

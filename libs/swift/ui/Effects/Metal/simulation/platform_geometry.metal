@@ -126,7 +126,7 @@ struct Cover_batch {
     const float2 dimensions = float2(density.get_width(), density.get_height());
     const float placed = covered(cover.cover, {float4(0.0F, 0.0F, dimensions), uv * dimensions, 1.0F, shading_color_encoding{}, {}}, [&] { return plant.tint; });
     const float mass =
-        cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, gradient_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
+        cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, perlin_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
     const float share = metal::saturate(density.sample(linear, uv, metal::level(0.0F)).r) * placed * mass;
     const auto distant = [&](const float distance) { return metal::smoothstep(0.25F * cover.detail_distance, cover.detail_distance, distance); };
     const auto standing = [&](const float lod) { return draw.x < share * (1.0F - cover.thinning * lod); };
@@ -151,7 +151,7 @@ struct Cover_batch {
         const float3 heading = float3(bearing(math_tau * draw.y), 0.0F).xzy;
         const float3 across = safe_normalize(heading - metal::dot(heading, axis) * axis);
         const float3 air((plane - cover.gust_origin) / cover.gust_wavelength, cover.gust_phase);
-        const float sway = metal::mix(cover.sway, 1.0F, 0.5F + 0.5F * gradient_noise(air, branch(cover.seed, 2U)));
+        const float sway = metal::mix(cover.sway, 1.0F, 0.5F + 0.5F * perlin_noise(air, branch(cover.seed, 2U)));
         const float3 wind = cover.wind - metal::dot(cover.wind, axis) * axis;
         const float3 bend = height * (sway * plant.flexibility * wind + metal::cross(across, axis) * metal::mix(plant.lean.x, plant.lean.y, draw.x));
         const float droop = metal::min(plant.droop * metal::length(bend.xz), plant.most_droop * height);

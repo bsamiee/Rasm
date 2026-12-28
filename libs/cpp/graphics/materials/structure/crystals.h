@@ -701,7 +701,7 @@ static inline auto ridged(const material_dendrite dendrite, const material_cryst
     constexpr float2 gaps(1.0F - variation, 1.0F + variation);
     const float terrace_power = metal::dot(gaps, metal::log(gaps)) / (variation * variation);
     const auto combed = [&] {
-        const Dual<3> bend = dendrite.wander > 0.0F ? gradient_noise(crystal.key).scaled(1.0F / (bend_length * dendrite.ridge))(at) * dendrite.wander : Dual<3>(0.0F);
+        const Dual<3> bend = dendrite.wander > 0.0F ? perlin_noise(crystal.key).scaled(1.0F / (bend_length * dendrite.ridge))(at) * dendrite.wander : Dual<3>(0.0F);
         const auto profile = [&](const float3 axis, const bool terraced) {
             const Dual<2> across = along(crystal.along_axis(axis) + bend * dendrite.ridge, at);
             const float width = metal::length(across.slope) / dendrite.ridge;

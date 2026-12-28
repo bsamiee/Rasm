@@ -95,7 +95,7 @@ inline auto material_printing::step() const -> float {
     const auto strayed = [&]() -> Dual<2> {
         const auto offset = [&](const float line) {
             const uint name = as_type<uint>(courses.row(line));
-            const auto strayed_off = [&] { return along(gradient_noise(pcg(uint3(name, seed, 1U)).x).repeating(held.period.length, reach)(at), at) * (wobble / noise_deviation); };
+            const auto strayed_off = [&] { return along(gradient_noise(pcg(uint3(name, seed, 1U)).x).repeating(held.period.length, reach)(at), at) * wobble; };
             const Dual<2> wandered = wobble * reach > 0.0F ? strayed_off() : Dual<2>();
             const auto dropped = [&] {
                 const float start = scatter * normal_quantile(unit_draws(name, seed, 2U).x);

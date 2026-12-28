@@ -52,8 +52,8 @@ static inline float effect_layer_bleed_reach(const effect_layer_bleed bleed) {
         const float2 point = (at.position - at.bounds.xy) / bleed.fiber;
         const float2 along(metal::dot(point, heading) / bleed.length, heading.x * point.y - heading.y * point.x);
         const float footprint = frequency_clamp(at.pixel / bleed.fiber);
-        const float run = 1.0F - metal::abs(gradient_noise<float>(along, bleed.seed)) * footprint;
-        const float hollow = gradient_noise<float>(point, branch(bleed.seed, 1U)) * footprint;
+        const float run = 1.0F - metal::abs(perlin_noise<float>(along, bleed.seed)) * footprint;
+        const float hollow = perlin_noise<float>(point, branch(bleed.seed, 1U)) * footprint;
         const float middle = metal::saturate(-2.0F * contour.distance / width);
         const float kept = metal::saturate(bleed.settled + bleed.grain * hollow - bleed.depletion * bleed.age * middle);
         const float steepness = metal::max(metal::length(contour.slope), 0x1p-4F);

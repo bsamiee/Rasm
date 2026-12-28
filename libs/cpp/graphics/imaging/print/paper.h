@@ -296,14 +296,14 @@ static inline auto tooth_of(const thread Paper_stock& stock, const float2 point,
         const float4 noise = gradient_noise<float4>(float2(frame * point / size), branch(field, index));
         return held + Dual<2>(noise.w, metal::transpose(frame) * (noise.xy / size));
     };
-    return seen > 0.0F ? fold(Steps<directions>(), Dual<2>(0.0F), strand) * Dual<2>(seen / (noise_deviation * metal::sqrt(float(directions)))) : Dual<2>(0.0F);
+    return seen > 0.0F ? fold(Steps<directions>(), Dual<2>(0.0F), strand) * Dual<2>(seen * metal::rsqrt(float(directions))) : Dual<2>(0.0F);
 }
 
 // --- [WAVES]
 
 static inline auto swell(const float2 point, const float2 size, const float angle, const uint field) -> Dual<2> {
     const metal::float2x2 frame = rotation(-angle);
-    const float4 noise = gradient_noise<float4>(float2(frame * point / size), field) / noise_deviation;
+    const float4 noise = gradient_noise<float4>(float2(frame * point / size), field);
     return {noise.w, metal::transpose(frame) * (noise.xy / size)};
 }
 
@@ -511,7 +511,7 @@ template <typename Paths>
     const uint field = seeded(sheet.seed);
     const float tooth_size = stock.tooth_size;
     const float2 grain = bearing(stock.grain);
-    const auto fibers_at = [&](const float2 point) { return gradient_noise(point / tooth_size, branch(field, 0U)) / noise_deviation * frequency_clamp(texel / tooth_size); };
+    const auto fibers_at = [&](const float2 point) { return gradient_noise(point / tooth_size, branch(field, 0U)) * frequency_clamp(texel / tooth_size); };
     const auto strands_at = [&](const float2 point) { return roughened(point, 12.0F * tooth_size, texel, branch(field, 1U)); };
     const auto cut_at = [&](const float2 point) { return sheet_cut(rows, paths, grain, point, fibers_at(point), strands_at(point), tooth_size, texel, branch(field, 2U)); };
 
@@ -546,14 +546,14 @@ template <typename Paths>
         const float fallen = burn.charring * metal::exp(-behind / burn.char_reach * (1.0F + 0.3F * strands));
         const auto toothed = [&] {
             const float2 along(metal::dot(point, grain), wedge(grain, point));
-            const float line = burn.plateau_reach + burn.tooth * gradient_noise(along / float2(metal::max(burn.tooth, tooth_size), 2.0F * tooth_size), branch(field, 6U)) / noise_deviation;
+            const float line = burn.plateau_reach + burn.tooth * gradient_noise(along / float2(metal::max(burn.tooth, tooth_size), 2.0F * tooth_size), branch(field, 6U));
             return burn.plateau * (shape_coverage(behind - line, metal::max(texel, tooth_size)) + 1.2F * tide_mark(behind - line, tooth_size));
         };
         return float2(fallen, burn.tar * metal::exp(-behind / burn.tar_reach) + (burn.plateau > 0.0F ? toothed() : 0.0F));
     };
     const float2 fire = burns ? charred() : float2(0.0F);
     const auto flaked = [&] {
-        const float turn = cut.along / burn.flake + 0.35F * gradient_noise(float2(cut.along / burn.flake, 0.5F), branch(field, 7U)) / noise_deviation;
+        const float turn = cut.along / burn.flake + 0.35F * gradient_noise(float2(cut.along / burn.flake, 0.5F), branch(field, 7U));
         const float split = metal::fract(turn) - 0.5F;
         const float deep = metal::exp(-metal::max(cut.front, 0.0F) / (2.0F * burn.char_reach));
         return float3(4.0F * split * split * deep, 8.0F * split / burn.flake * deep, (0.5F - metal::abs(split)) * burn.flake - 0.12F * burn.flake * deep * deep);

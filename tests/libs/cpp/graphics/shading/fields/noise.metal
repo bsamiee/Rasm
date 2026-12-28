@@ -16,6 +16,7 @@ constant uint probe_case [[function_constant(0)]];
 typedef enum shading_pattern_case : uint32_t {
     shading_pattern_case_gradient,
     shading_pattern_case_gradient_volume,
+    shading_pattern_case_fbm,
     shading_pattern_case_octaves,
     shading_pattern_case_eroded,
     shading_pattern_case_ridged,
@@ -91,6 +92,7 @@ template <typename Then>
 static inline auto with_pattern(const shading_pattern_case pattern, const Then then) -> decltype(then(gradient_noise(0U))) {
     constexpr uint seed = 0x9E3779B9U;
     const auto noise = gradient_noise(seed);
+    const auto swell = perlin_noise(seed);
     const Wavelets<> wavelets{3.0F, 0.2F, 8U, {0.4F}};
     switch (pattern) {
     case shading_pattern_case_gradient:
@@ -100,14 +102,16 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
             const auto depth = at.at[1] * 0.25F + 0.3F;
             return noise(Place<3, 2, decltype(at)::filtered, decltype(at)::repeats>{{{{at.at[0], at.at[1], depth}}}, at.pixel, int3(at.period, 0), at.stream, at.phase});
         }));
+    case shading_pattern_case_fbm:
+        return then(fbm(seed, cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 0.0F).spectrum));
     case shading_pattern_case_octaves:
-        return then(noise.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 0.0F)));
+        return then(swell.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 0.0F)));
     case shading_pattern_case_eroded:
-        return then(noise.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 2.0F)));
+        return then(swell.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 2.0F)));
     case shading_pattern_case_ridged:
-        return then(noise.octaves(cascade(metal_fractal_code_ridged_multifractal, 1.0F, 2.0F, 0.0F)));
+        return then(swell.octaves(cascade(metal_fractal_code_ridged_multifractal, 1.0F, 2.0F, 0.0F)));
     case shading_pattern_case_turbulence:
-        return then(noise.octaves(cascade(metal_fractal_code_turbulence, 0.0F, 0.0F, 0.0F)));
+        return then(swell.octaves(cascade(metal_fractal_code_turbulence, 0.0F, 0.0F, 0.0F)));
     case shading_pattern_case_white:
         return then(white_noise(seed));
     case shading_pattern_case_wavelets:
@@ -115,7 +119,7 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
     case shading_pattern_case_phasor:
         return then(phasor_noise(wavelets, seed).shaped(Profile<Sine_shape>{}));
     case shading_pattern_case_threshold:
-        return then(noise.shaped(smooth_step(0.05F, 0.25F)));
+        return then(swell.shaped(smooth_step(0.05F, 0.25F)));
     case shading_pattern_case_distance:
         return then(Cells<>{{}, 1.0F, 0.0F}.distance());
     case shading_pattern_case_smooth_distance:

@@ -171,8 +171,8 @@
     const float coverage = sky * metal::saturate(snow.tint.a) * snow.amount;
     const auto settled = [&] {
         const float3 normal = safe_normalize(normals.read(at).xyz);
-        const float coarse = gradient_noise(point.xyz * snow.grain, snow.seed);
-        const float erosion = gradient_noise(point.xyz * (3.0F * snow.grain), branch(snow.seed, 1U));
+        const float coarse = perlin_noise(point.xyz * snow.grain, snow.seed);
+        const float erosion = perlin_noise(point.xyz * (3.0F * snow.grain), branch(snow.seed, 1U));
         const float rim = (0.7F * coarse + 0.3F * erosion) * snow.erosion;
         const float elevation = metal::smoothstep(-snow.feather, snow.feather, point.y - snow.height + rim * snow.feather);
         const float slope = metal::smoothstep(snow.slope.x, snow.slope.y, normal.y + rim);

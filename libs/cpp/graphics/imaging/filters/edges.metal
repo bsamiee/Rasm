@@ -316,7 +316,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const float2 pixel = float2(position);
     const auto wandering = [&] {
         const float2 site = pixel / parameters.spacing;
-        return pixel + parameters.wobble * float2(gradient_noise(site, branch(seed, 0U)), gradient_noise(site, branch(seed, 1U)));
+        return pixel + parameters.wobble * float2(perlin_noise(site, branch(seed, 0U)), perlin_noise(site, branch(seed, 1U)));
     };
     const float2 at = parameters.wobble > 0.0F ? wandering() : pixel;
     const float4 held = read_or(layer, position, float4(0.0F));
@@ -346,7 +346,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
             const float aligned = 0.5F * (reach.x + reach.y) + (behind ? -0.5F : 0.5F) * parameters.alignment * width;
             const float coverage = stroke_coverage(across, metal::abs(paired ? aligned : metal::min(reach.x, reach.y)), width);
             const auto unbroken = [&] {
-                const float shade = normal_survival(-gradient_noise(float2(site) / parameters.spacing, branch(seed, 2U)) / noise_deviation);
+                const float shade = normal_survival(-gradient_noise(float2(site) / parameters.spacing, branch(seed, 2U)));
                 const float feather = metal::min(1.0F / parameters.spacing, 0.25F);
                 return metal::smoothstep(parameters.breaks - feather, parameters.breaks + feather, shade);
             };

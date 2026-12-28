@@ -1108,7 +1108,7 @@ template <typename Display, typename Masked, typename Read, typename Zones>
         };
         const float2 inset = metal::min(seen.center, size - seen.center);
         const float edge = backlight.edge_width > 0.0F ? backlight.edge_glow * metal::exp(-metal::max(metal::min(inset.x, inset.y), 0.0F) / backlight.edge_width) : 0.0F;
-        const auto uneven = [&] { return 1.0F + backlight.unevenness * gradient_noise(seen.center / backlight.patch + 17.0F * float2(face.index), branch(screen->wall.seed, 2U)) / noise_deviation; };
+        const auto uneven = [&] { return 1.0F + backlight.unevenness * gradient_noise(seen.center / backlight.patch + 17.0F * float2(face.index), branch(screen->wall.seed, 2U)); };
         const float even = backlight.unevenness > 0.0F && backlight.patch > 0.0F ? metal::max(uneven(), 0.0F) : 1.0F;
         const float3 light = metal::mix(indexed ? resolved : spread(), zone, screen->leak) + edge;
         return cells->emission * even * metal::powr(upright, cells->falloff) * colored(display->phosphor.primaries, light);

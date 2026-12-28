@@ -240,8 +240,8 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Tuft_canopy canopy = trod.canopy(center, across, grid, growth, crown * metal::mix(tufts.trodden, 1.0F, nap.cover), spun);
         const auto variation = [&](const uint stream, const float size, const float deviation) {
             const Dual<2> dye = gradient_noise(branch(seed, stream))(center / size, width / size);
-            const float visible = metal::saturate(1.0F - dye.variance / (noise_deviation * noise_deviation));
-            return deviation * (dye.value / noise_deviation - 0.5F * deviation * visible);
+            const float visible = metal::saturate(1.0F - dye.variance);
+            return deviation * (dye.value - 0.5F * deviation * visible);
         };
         const float tone = variation(5U, metal::max(nap.clump, narrow), yarn.shade) + variation(4U, narrow, yarn.fiber.mottle);
         const float rows_seen = metal::max(1.0F, (metal::abs(held.stock.dx.y) + metal::abs(held.stock.dy.y)) / grid.pitch.y);
@@ -255,7 +255,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float whole = safe_div(1.0F, filled);
         const float strand = trod.width(yarn.diameter);
         const float dome = 0.5F * strand * (1.0F - tufts.compression) * (0.95F - 0.165F / metal::max(canopy.layers, 1.0F));
-        const Dual<2> rise = canopy.stand * (shown.height * whole) * max(1.0F + tuft.rise * (tufts.unevenness / noise_deviation), 0.0F) + dome;
+        const Dual<2> rise = canopy.stand * (shown.height * whole) * max(1.0F + tuft.rise * (tufts.unevenness * noise_reach), 0.0F) + dome;
         const float slope = metal::length(lean);
         const float2 way = safe_normalize(lean);
         const float coherence = (1.0F - growth.looped) * slope * metal::rsqrt(slope * slope + 2.0F * trod.disorder * trod.disorder + growth.disorder * growth.disorder + FLT_MIN);

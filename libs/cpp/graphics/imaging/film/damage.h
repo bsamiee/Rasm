@@ -557,7 +557,7 @@ struct Film_mark {
     auto waver(const Point at, const uint stream) const -> float {
         constexpr float finer = 5.5F;
         constexpr float weaker = 0.45F;
-        const auto noise = [&](const float rate, const uint octave) { return gradient_noise(at * rate, branch(key, 2U * stream + octave)) / noise_deviation; };
+        const auto noise = [&](const float rate, const uint octave) { return gradient_noise(at * rate, branch(key, 2U * stream + octave)); };
         return (noise(1.0F, 0U) + weaker * noise(finer, 1U)) * metal::rsqrt(1.0F + weaker * weaker);
     }
 
@@ -887,7 +887,7 @@ template <typename Marks>
     const auto uneven = [&] {
         constexpr float cells = 4096.0F;
         const float2 place = frame.strip(point, cells * damage.unevenness_size).at / damage.unevenness_size;
-        return gradient_noise(place, frame.draws(0x756E6576U)) / noise_deviation;
+        return gradient_noise(place, frame.draws(0x756E6576U));
     };
     const float developed = metal::max(damage.unevenness > 0.0F ? 1.0F + damage.unevenness * uneven() : 1.0F, 0.0F);
     const float3 aged = film.rgb * (1.0F - float3(damage.fading)) * developed + float3(0.0F, 0.0F, damage.stain);

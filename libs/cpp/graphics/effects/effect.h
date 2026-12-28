@@ -341,7 +341,7 @@ template <typename Color>
         constexpr uint most_octaves = 8U;
         const float2 place = (point - field.shape.zw) / field.shape.x;
         const float2 level = octave_fold<most_octaves>(float2(0.0F), {.detail = field.shape.y - 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}, [&](const float2 sum, const Octave octave) {
-            return sum + octave.weight * octave.amplitude * float2(gradient_noise(place * octave.frequency, branch(branch(0U, octave.index), field.seed)), 1.0F);
+            return sum + octave.weight * octave.amplitude * float2(perlin_noise(place * octave.frequency, branch(branch(0U, octave.index), field.seed)), 1.0F);
         });
         return metal::smoothstep(-0.16F, 0.16F, safe_div(level.x, level.y));
     };

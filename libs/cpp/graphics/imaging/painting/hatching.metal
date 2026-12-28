@@ -40,7 +40,7 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
             const float2 area = metal::is_null_texture(areas[index]) ? float2(1.0F) : metal::saturate(bilinear(areas[index], point * pixel * float2(texture_extent(areas[index]))).xy);
             const float swell = layer.spacing * layer.tremor_length;
             const auto trembled = [&] {
-                return layer.tremor * area.y * frequency_clamp(1.0F / swell) * gradient_noise(float2(point / swell), branch(record.seed, hatch_most_layers + index)) / noise_deviation;
+                return layer.tremor * area.y * frequency_clamp(1.0F / swell) * gradient_noise(float2(point / swell), branch(record.seed, hatch_most_layers + index));
             };
             return float2(area.x, layer.tremor > 0.0F ? 1.0F + trembled() : 1.0F);
         };

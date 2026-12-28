@@ -212,7 +212,7 @@ static inline auto hatch_repeat(const hatch_family family) -> float {
             return held.shifted(float2(travel, 0.0F)).shifted(float2(metal::fma(steps, step, -travel), 0.0F));
         };
         const Lattice<2> near = lattice_at(float2(at.x / wave, metal::round(at.y))).shifted(float2(0.0F, float(family.line)));
-        return family.wander * gradient_noise(onward(onward(near, family.repeat, repeat / wave), family.line, skew / wave), field);
+        return family.wander * perlin_noise(onward(onward(near, family.repeat, repeat / wave), family.line, skew / wave), field);
     };
     const float strayed = family.wander > 0.0F ? wandered() : 0.0F;
     const float2 drawn(at.x, at.y + strayed);

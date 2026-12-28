@@ -487,7 +487,7 @@ struct Particle_window {
 
     auto inverse_volume(const material_packing& stock, const float3 center, const float draw) const -> float {
         const float depth = behind - metal::dot(center, column.normal);
-        const auto richness = [&] { return stock.segregation * stock.patch > 0.0F ? 1.0F + stock.segregation * gradient_noise((lookup + center) / stock.patch, stock.seed) : 1.0F; };
+        const auto richness = [&] { return stock.segregation * stock.patch > 0.0F ? 1.0F + stock.segregation * perlin_noise((lookup + center) / stock.patch, stock.seed) : 1.0F; };
         return depth > 0.0F ? grade.inverse_volume(draw, grade.occupancy * richness() * (1.0F + (grade.rise - 1.0F) * stock.rolled.fading(depth, grade.sizes.halvings))) : INFINITY;
     }
 
@@ -1004,7 +1004,7 @@ template <bool Pores, typename Finish, typename... Around>
         const float scatter = (1.0F - volume) * section / (volume * (section + metal::length(area)));
         const Dual<2> crowd = undulation(cut, spacing, branch(seed, material_packing_grades));
         const Dual<2> count = Unevenness<Dual<2>>{crowd, metal::saturate(1.0F - crowd.variance)}(metal::sqrt(metal::log(1.0F + scatter)));
-        const Dual<2> local = patch * segregation > 0.0F ? 1.0F + segregation * noise_deviation * undulation(cut, patch, seed) : Dual<2>(1.0F);
+        const Dual<2> local = patch * segregation > 0.0F ? 1.0F + segregation / noise_reach * undulation(cut, patch, seed) : Dual<2>(1.0F);
         return min(count * local, available / fine_area);
     };
     const Dual<2> density = Pores && fine_area.value > 0.0F ? porosity() : Dual<2>(1.0F);

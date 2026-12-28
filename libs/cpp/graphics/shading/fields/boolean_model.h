@@ -116,7 +116,7 @@ struct Mark_bursts {
 
     auto operator()(const float2 site, const uint field) const -> float {
         constexpr float ramp = 0.25F;
-        const auto level = [&] { return normal_survival(-gradient_noise(site / size, field) / noise_deviation); };
+        const auto level = [&] { return normal_survival(-gradient_noise(site / size, field)); };
         return clear > 0.0F ? metal::saturate((level() - clear) / (ramp * (1.0F - clear))) * strongest() : 1.0F;
     }
 };

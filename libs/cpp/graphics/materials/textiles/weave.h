@@ -314,7 +314,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const auto at = placed(float2(0.0F), pixel).moved(surface);
             return Dual_vector<2, 2>::made([&](const int axis) {
                 const auto wave = gradient_noise(branch(seed, uint(axis) + 1U)).repeating(held.period.length, distortion_reach)(at);
-                return surface[axis] + wave.without_unresolved_variance() * (distortion / noise_deviation);
+                return surface[axis] + wave.without_unresolved_variance() * distortion;
             });
         };
         return distortion * distortion_reach > 0.0F ? moved() : surface;
@@ -329,7 +329,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.75F * reach, border) : Dual<2>(1.0F);
             const auto at = placed(float2(0.0F), pixel).moved(point);
             const auto wave = gradient_noise(branch(seed, 3U)).repeating(held.period.length, reach)(at);
-            return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / (M_PI_F * noise_deviation));
+            return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / M_PI_F);
         };
         return yarns->slack * yarns->pucker > 0.0F ? gathered() : Dual<2>();
     };

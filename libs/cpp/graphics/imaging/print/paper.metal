@@ -142,8 +142,8 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
         const float2 pull = drawn.point + ahead * stride * drawn.heading - tip.point;
         const float2 aim = safe_normalize(pull);
         const float2 fiber = metal::dot(aim, grain) < 0.0F ? -grain : grain;
-        const float flocs = gradient_noise(tip.point / rip.straying, branch(field, 0U)) / noise_deviation;
-        const float strands = gradient_noise(tip.point / metal::max(4.0F * tooth, stride), branch(field, 1U)) / noise_deviation;
+        const float flocs = gradient_noise(tip.point / rip.straying, branch(field, 0U));
+        const float strands = gradient_noise(tip.point / metal::max(4.0F * tooth, stride), branch(field, 1U));
         const float strayed = metal::saturate(metal::distance(tip.point, drawn.point) / rip.straying);
         const float caught = metal::saturate(rip.following * (1.0F + 0.5F * flocs) * (1.0F - strayed * strayed));
         const float2 heading = safe_normalize(metal::mix(aim, fiber, caught) + 0.35F * strands * float2(-aim.y, aim.x));

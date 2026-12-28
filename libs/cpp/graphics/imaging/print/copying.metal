@@ -99,7 +99,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
 
     const bool wavers = scan.drag > 0.0F || scan.sway > 0.0F;
     const auto slipped = [&](const float row) {
-        const auto drift = [&](const uint axis) { return gradient_noise(row / scan.drag_length, branch(field, 11U + axis)) / noise_deviation; };
+        const auto drift = [&](const uint axis) { return gradient_noise(row / scan.drag_length, branch(field, 11U + axis)); };
         return keyed(row).xy + (wavers ? float2(scan.sway, scan.drag) * float2(drift(0U), drift(1U)) : float2(0.0F));
     };
     const auto placed = [&](const float row) { return (straightened * (point + float2(hidden, 0.0F) + slipped(row))) / float2(scan.size) + 0.5F; };
@@ -129,7 +129,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const auto line = [&](const float at, const float width, const uint stream) {
         const auto octave = [&](const uint index) {
             const float finer = metal::exp2(2.0F * float(index));
-            return gradient_noise(at * finer / width, branch(machine, stream + index)) * frequency_clamp(texel * finer / width) / noise_deviation;
+            return gradient_noise(at * finer / width, branch(machine, stream + index)) * frequency_clamp(texel * finer / width);
         };
         return (octave(0U) + octave(1U) + octave(2U)) / metal::sqrt(3.0F);
     };
@@ -265,7 +265,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const float near = spread(copier.blur);
     const float wide = copier.starvation > 0.0F ? spread(copier.starvation_reach) : 0.0F;
     const float held = near * (1.0F - copier.starvation * wide);
-    const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) / noise_deviation * frequency_clamp(texel / copier.grain_size);
+    const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) * frequency_clamp(texel / copier.grain_size);
     const Film_variation fading = copier.fading;
     const float supplied = copier.supply + fading.amount * varied(fading, point, texel, branch(field, 2U));
     const float toner = metal::saturate(0.5F + copier.contrast * (held * supplied - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));

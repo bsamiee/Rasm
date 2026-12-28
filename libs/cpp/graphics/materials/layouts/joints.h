@@ -153,7 +153,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
             const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) / run;
             const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) / run;
             const Place<3, 2, true> path{.at = {{{x, y, held.edge / width}}}, .pixel = metal::float2x2(1.0F)};
-            return gradient_noise(branch(seed, 3U))(path) * pressure * (mortar.exposure.recess * mortar.aggregate.packing.volume / noise_deviation);
+            return gradient_noise(branch(seed, 3U))(path) * pressure * (mortar.exposure.recess * mortar.aggregate.packing.volume);
         };
         const Dual<2> drag = pressure.value * mortar.exposure.recess * mortar.aggregate.packing.volume * grain > 0.0F ? tooled() : Dual<2>();
         const Surface_state filling = mortar.formed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(drag);
