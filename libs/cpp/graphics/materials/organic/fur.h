@@ -263,8 +263,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             const float3 shown = dyed(point - heading * (place * reach * sideways), place * kept, stretch * kept, 0U, 0.0F);
             const float flatness = 1.0F - coat.tufts.compression;
             const float fan = metal::length(float3(guard.disorder, lie.disorder * uniform, coat.tufts.disorder / metal::max(coat.slope, 1.0F)));
-            const Dual<2> stand =
-                canopy.stand * (sum.height * inside) + hidden(Dual<2>(0.0F, float2(-heading.y, heading.x)), 4.0F / 3.0F * flatness * flatness) + hidden(Dual<2>::diagonal(canopy.hidden));
+            const Dual<2> stand = canopy.stand * (sum.height * inside) + hidden(Dual<2>(0.0F, float2(-heading.y, heading.x)), 4.0F / 3.0F * flatness * flatness) + hidden(float3(canopy.hidden, 0.0F));
             const Cloth_sample laid = Cloth_sample::lying(
                 with<&material_fiber::disorder>(guard, fan), shown, float3(heading * canopy.lay.x, canopy.lay.y), float3(0.0F, 0.0F, 1.0F), stand, 0.5F * guard.roundness * guard.roundness, 0U);
             return with<&Cloth_sample::open>(laid, sum.open * inside);

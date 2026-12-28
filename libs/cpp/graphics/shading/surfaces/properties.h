@@ -192,14 +192,14 @@ struct Highlight {
         const float4 widths(first.roughness, second.roughness, first.haze_roughness, second.haze_roughness);
         const metal::float2x4 moments = metal::transpose(metal::float4x2(first.anisotropy, second.anisotropy, first.haze_anisotropy, second.haze_anisotropy));
         const float4 own(1.0F - haze, haze);
-        const auto apart = [&](const uint lobe) {
+        const auto crossed = [&](const uint lobe) {
             constexpr float slightest = 1.0F / 16.0F;
             constexpr float farthest = 0.5F;
             const float2 width(widths[lobe], widths[lobe + 1U]);
             const float2 turned = width.x * float2(moments[0][lobe], moments[1][lobe]) - width.y * float2(moments[0][lobe + 1U], moments[1][lobe + 1U]);
             return metal::min(own[lobe], own[lobe + 1U]) > slightest && metal::length_squared(turned) > farthest * metal::length_squared(width);
         };
-        const bool slotted = matched && !apart(0U) && !apart(2U);
+        const bool slotted = matched && !crossed(0U) && !crossed(2U);
         const float4 lobes(returned.weights * (slotted ? float2(1.0F) : 1.0F - haze), returned.weights * haze);
         const auto alike = [&] {
             const metal::float3x4 shapes(widths, widths * moments[0], widths * moments[1]);

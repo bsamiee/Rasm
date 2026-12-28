@@ -302,7 +302,7 @@ static inline auto empty_strands() -> Strand_sample { return {}; }
 
 // --- [UNRESOLVED_SLOPES]
 
-static inline auto hidden(const metal::float2x2 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, slopes}; }
+static inline auto hidden(const float3 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(slopes.x, slopes.z, slopes.z, slopes.y)}; }
 
 MEANING("Widens each highlight by the slopes in meters hidden under it, the coat by all of them and the body where it is bare")
 
@@ -323,8 +323,6 @@ MEANING("Widens each highlight by the slopes in meters hidden under it, the coat
         &metal_surface_properties::coat_roughness,
         &metal_surface_properties::coat_anisotropy>(surface, core.roughness, float2(core.moment), broad.roughness, float2(broad.moment), coat.roughness, float2(coat.moment));
 }
-
-static inline auto hidden(const float3 spread) -> Dual<2> { return hidden(metal::float2x2(spread.x, spread.z, spread.z, spread.y)); }
 
 // --- [ONE_STRAND]
 
