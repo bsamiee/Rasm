@@ -83,6 +83,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     [Description("""
         A finished print as a material: the sheet once in each repeat at its true size, margins included, and nothing around it, with a texel for each of its pixels.
+        Its lower left corner lies where a placement starts, so a panel of its size takes it whole from that corner.
         It takes a graphics processor to draw the print, and none to show it later
         """)]
     public static IO<MaterialFinish> Of(string name, PrintedSheet print)
@@ -91,8 +92,9 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
             from edit in MaterialEdit.Add(name, print with { Window = view }, renderer)
             from design in IO.lift(MaterialDesign.Of(edit))
+            let side = double.Max(view.Size.X, view.Size.Y)
             select new MaterialFinish(design) {
-                Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(double.Max(view.Size.X, view.Size.Y)))), Texels = int.Max(view.Extent.Width, view.Extent.Height),
+                Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(side))), Up = 1d - (view.Size.Y / side), Texels = int.Max(view.Extent.Width, view.Extent.Height),
             }).Bracket().OffMainThread;
 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
