@@ -78,7 +78,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const float renewed = metal::exp(-renewal * safe_div(piece.foot, toes.depth));
         const float hours = cooling * renewed / hour;
         const Dual<2> streamed = spread ? (lobe * drag > 0.0F ? undulation(at, float3(lobe), branch(seed, 1U)) : Dual<2>()) : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
-        const Surface_location flow = flat_location(along - streamed * drag, across, spread ? float3(0.0F) : apart * piece.drawn(4U).xyz);
+        const Surface_location flow = Surface_location::of({{{along - streamed * drag, across, Dual<2>()}}}).shifted(spread ? float3(0.0F) : apart * piece.drawn(4U).xyz);
         const auto ropes =
             with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * metal::sqrt(renewed), 0.0F, branch(folds.seed, piece.name));
         const Dual<2> crest = ropes.active() ? ropes(flow) : Dual<2>(1.0F);
