@@ -20,7 +20,7 @@ s/^( +)(as|base|checked|decimal|event|explicit|fixed|implicit|in|internal|is|loc
 :matrix
 N
 /(\n *\},){2}\n *\}[^\n]*$/!b matrix
-s/new System\.Numerics\.Matrix4x4\n *\{\n *rows = new System\.Numerics\.Vector4\[4\]\n *\{/System.Numerics.Matrix4x4.Create(/
+s/new System\.Numerics\.Matrix4x4\n *\{\n *GetRow = new System\.Numerics\.Vector4\[4\]\n *\{/System.Numerics.Matrix4x4.Create(/
 s/(\n *\},)\n *\},(\n *\}[^\n]*)$/\1\2/
 s/new System\.Numerics\.Vector4\n *\{/new System.Numerics.Vector4(/g
 s/\n *[xyzwXYZW] = ([^,]*),/ \1,/g
@@ -40,6 +40,8 @@ s/^( +)([A-Za-z0-9_.]+)\[\] (@?[A-Za-z0-9_]+ = )new (\2\[[0-9]+\])$/\1\2* \3stac
 s/\) \? 1 : 0 \? /) ? /g
 /^ *[A-Za-z0-9_.]+\*+ @?[A-Za-z0-9_]+ = &/!s/&(([A-Za-z0-9_@]+(->|\.))+[A-Za-z0-9_@]+\[)/\1/g
 s/((->|\.)[A-Za-z0-9_@]+\[)([^][]*[A-Za-z_][^][]*)\]/\1(int)(\3)]/g
+s/\.GetRow\[([^]]*)\]/.GetRow(\1)/g
+s/float\.PositiveInfinity\(\)/float.PositiveInfinity/g
 :hexadecimal
 s/(0x[0-9A-Fa-f]+)\.([0-9A-Fa-f])([0-9A-Fa-f]*p[-+0-9 ]+)F/\1\2.\3 - 4F/
 t hexadecimal
