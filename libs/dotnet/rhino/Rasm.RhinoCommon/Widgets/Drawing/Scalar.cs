@@ -20,6 +20,7 @@ public closed record Scalar {
     internal sealed record Projected(WidgetPart Of, int Axis) : Scalar;
     internal sealed record Pane(Key Owner, Key Control, UnitPoint At, int Axis) : Scalar;
     internal sealed record ViewportPoint(UnitPoint At, int Axis) : Scalar;
+    internal sealed record ViewportPlace(UnitPoint At, int Axis) : Scalar;
     internal sealed record PointAt(WidgetPart Of) : Scalar;
     internal sealed record Proximity(WidgetPart Of) : Scalar {
         internal Option<ScalarPoint> At { get; init; }
@@ -146,7 +147,7 @@ public closed record Scalar {
             rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested or rhino_operation_kind.placed
                 or rhino_operation_kind.point_at or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier or rhino_operation_kind.point_size
                 or rhino_operation_kind.screen or rhino_operation_kind.proximity or rhino_operation_kind.taken or rhino_operation_kind.projected or rhino_operation_kind.viewport_point
-                or rhino_operation_kind.state_weight => double.NaN,
+                or rhino_operation_kind.state_weight or rhino_operation_kind.viewport_place => double.NaN,
         };
 
     internal double Value(ScalarScope scope) {
@@ -156,8 +157,9 @@ public closed record Scalar {
             _ when ReferenceEquals(scalar, known.Source) => known.Value,
             Constant { Amount: var value } => value,
             Read read => scope.Read(read),
-            Pane pane => scope.Control(pane.Owner, pane.Control, pane.At)[pane.Axis],
+            Pane pane => scope.Place(scope.Control(pane.Owner, pane.Control, pane.At))[pane.Axis],
             ViewportPoint point => scope.Viewport(point.At)[point.Axis],
+            ViewportPlace place => scope.Place(scope.Viewport(place.At))[place.Axis],
             Placed { Of: var part, Axis: var axis } => scope.Placed(scope, part, axis),
             Projected { Of: var part, Axis: var axis } => scope.Projected(part, axis),
             Proximity { Of: var part, At: var at } => at.Match(
@@ -185,6 +187,9 @@ public closed record Scalar {
 public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
     [Description("A place over a control of the panel beside the widget, as far from the eye as the part that reads it")]
     public static ScalarPoint AtPane(Key pane, Key control, UnitPoint at) => new(new Scalar.Pane(pane, control, at, 0), new Scalar.Pane(pane, control, at, 1), new Scalar.Pane(pane, control, at, 2));
+
+    [Description("A share of the viewport from its top left that holds still while the camera moves. A facing part with its origin there is pinned to the view and laid out from it in points, y up")]
+    public static ScalarPoint AtViewport(UnitPoint at) => new(new Scalar.ViewportPlace(at, 0), new Scalar.ViewportPlace(at, 1), new Scalar.ViewportPlace(at, 2));
 
     public static ScalarPoint Origin { get; } = Point3d.Origin;
 
@@ -235,8 +240,12 @@ internal sealed record ScalarScope(Func<Bound, int, double> Component, Func<Scal
     internal Func<Bound, int, double> InitialComponent { get => field ?? Component; init; }
     internal Func<Bound, int, double> RequestedComponent { get => field ?? Component; init; }
     internal Option<(double Value, ReadoutFormat Format)> Displacement { get; init; }
-    internal Func<Key, Key, UnitPoint, Point3d> Control { get; init; } = static (_, _, _) => Point3d.Unset;
+    internal Func<Key, Key, UnitPoint, Point2d> Control { get; init; } = static (_, _, _) => Point2d.Unset;
     internal Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
+
+    [Description("A place in the model under a point of the screen, halfway through what the camera sees. None stands without a viewport")]
+    internal Func<Point2d, Point3d> Place { get; init; } = static _ => new Point3d(double.NaN, double.NaN, double.NaN);
+
     internal Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;
     internal Func<WidgetPart, Point3d, double> ProximityAt { get; init; } = static (_, _) => double.MaxValue;
     internal Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;

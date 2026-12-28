@@ -65,17 +65,23 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private ScalarScope In(RhinoViewport viewport, double dpi, Option<Point2d> contact, double pointSize, DisplayPipeline? pipeline, bool complete = false) {
         Option<ViewportScreen> screen = Viewports.Screen(viewport);
         Size size = viewport.Size;
+        ScalarScope standing = Scope with {
+            Viewport = at => new Point2d((float)at.X * size.Width / dpi, (float)at.Y * size.Height / dpi),
+            Place = at => (from projection in screen.Filter(_ => at.IsValid)
+                           from sight in Viewports.Sight(viewport, Viewports.ToParent(projection.Port, dpi * at))
+                           select sight.PointAt(0.5d)).IfNone(() => Scope.Place(at)),
+        };
+        Option<Point3d> Origin(WidgetPart part) => part.Placed(standing).ToOption().Map(static moved => moved * Point3d.Origin);
         Option<Point2d> Client(Point3d place) => screen.Bind(projection => projection.Project(place));
         double Distance(WidgetPart part, Point3d at)
             => (from pointing in contact
-                from model in Placed(part, Scope, viewport, dpi).ToOption()
+                from model in Placed(part, standing, viewport, dpi).ToOption()
                 from place in Client(model * at)
                 select place.DistanceTo(pointing) / dpi).IfNone(double.MaxValue);
         bool Fits(WidgetPart part) => Origin(part).Exists(viewport.IsVisible);
-        return Scope with {
+        return standing with {
             PointSize = pointSize,
             In = (part, state) => (!complete || state == WidgetStyleState.Disabled || state == WidgetStyleState.Selected) && stated(viewport.Id, part, state),
-            Viewport = at => new Point2d((float)at.X * size.Width / dpi, (float)at.Y * size.Height / dpi),
             Projected = (part, axis) => Origin(part).Bind(Client).Map(place => place[axis] / dpi).IfNone(double.NaN),
             Proximity = part => Distance(part, Point3d.Origin),
             ProximityAt = Distance,
@@ -107,14 +113,19 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             ScalarScope evaluated = In(frame, part, viewport.Id);
             return Visible(part, evaluated)
                 ? (from model in Placed(part, evaluated, viewport, dpi).ToOption()
+                   from inverse in model.TryGetInverse(out Transform back) ? Some(back) : Option<Transform>.None
+                   let within = evaluated with {
+                       Placed = (_, other, axis) => (inverse * new Point3d(evaluated.Placed(evaluated, other, 0), evaluated.Placed(evaluated, other, 1), evaluated.Placed(evaluated, other, 2)))[axis],
+                       Place = at => inverse * evaluated.Place(at),
+                   }
                    let idle = Shown.SheetFor(part, Presence.StyleSheet).For(part)
                    let style = idle.ForState(evaluated.Resolved(part))
                    let reveal = style.Revealed(part, evaluated)
                    where reveal > 0d
                    let focused = part.Group.IsNone && evaluated.In(part, WidgetStyleState.Focused)
-                       ? Some(idle.ForState(Some(WidgetStyleState.Focused)).Painted(evaluated, Resolved, dpi * Presence.EffectiveScale, Some(idle), reveal))
+                       ? Some(idle.ForState(Some(WidgetStyleState.Focused)).Painted(within, Resolved, dpi * Presence.EffectiveScale, Some(idle), reveal))
                        : None
-                   select new Placement(part, style.Painted(evaluated, Resolved, dpi * Presence.EffectiveScale, Some(idle), reveal), focused, reveal, model))
+                   select new Placement(part, style.Painted(within, Resolved, dpi * Presence.EffectiveScale, Some(idle), reveal), focused, reveal, model))
                 : None;
         });
 
@@ -131,7 +142,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     internal BoundingBox Bounds
         => !Presence.Visible ? BoundingBox.Empty : Shown.Parts.Filter(part => Visible(part, Scope))
-            .Choose(part => part.Placed(Scope).ToOption().Map(model => BoundsOf(part, model, Scope)))
+            .Choose(part => part.Placed(Scope).ToOption().Map(model => BoundsOf(part, model, Scope))).Filter(static box => box.IsValid)
             .Fold(BoundingBox.Empty, BoundingBox.Union);
 
     internal Option<BoundingBox> BoundsIn(RhinoViewport viewport)
@@ -139,15 +150,13 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
            where Presence.Visible && pipeline.DpiScale > 0f
            let dpi = pipeline.DpiScale
            let evaluated = In(viewport, dpi, Pointing(viewport), pipeline.DisplayPipelineAttributes.PointRadius, pipeline: null)
-           let bounds = Placed(viewport, dpi, evaluated).Map(row => BoundsOf(row.Part, row.Model, row.Appearance.Scope))
+           let bounds = Placed(viewport, dpi, evaluated, part => part.Placed(Scope).Exists(static model => (model * Point3d.Origin).IsValid)).Map(row => BoundsOf(row.Part, row.Model, row.Appearance.Scope))
                .Filter(box => box.IsValid && viewport.IsVisible(box)).Fold(BoundingBox.Empty, BoundingBox.Union)
            where bounds.IsValid
            select bounds;
 
     private Option<Point2d> Pointing(RhinoViewport viewport)
         => pointer.Value.Filter(held => held.Viewport == viewport.Id).Map(static held => held.Client);
-
-    private Option<Point3d> Origin(WidgetPart part) => part.Placed(Scope).ToOption().Map(static moved => moved * Point3d.Origin);
 
     private Fin<Transform> Placed(WidgetPart part, ScalarScope scope, RhinoViewport viewport, double dpi)
         => part.Placed(scope).Bind(Fin<Transform> (Transform model) => (part.Frame, Origin: model * Point3d.Origin) switch {
@@ -222,7 +231,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         return Scope with {
             PointSize = live.PointSize,
             In = (held, state) => Measured(held).Exists(measured => measured.States.Contains(state)),
-            Viewport = point => new Point2d((float)point.X * screen.Port.Width / dpi, (float)point.Y * screen.Port.Height / dpi),
+            Viewport = live.Viewport,
+            Place = live.Place,
             PointAt = held => Measured(held).Map(static measured => measured.Units).IfNone(0d),
             Proximity = held => Distance(held, Point3d.Origin),
             ProximityAt = Distance,
