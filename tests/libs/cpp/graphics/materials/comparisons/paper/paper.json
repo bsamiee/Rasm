@@ -5,8 +5,8 @@
         "width": 0.4,
         "source": "Width estimated at the scale of the corrugated cardboard scan",
         "formed": [
-            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.476, 0.267, 0.078], "mottle": 0.018, "grade": { "weight": 0.6, "density": 500, "formation": 0.03, "floc": 0.035 } } },
-            { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0034, 0], "depth": -0.00012 }, "residue": 0.19 }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.476, 0.267, 0.078], "mottle": 0.31, "grade": { "weight": 0.6, "density": 500, "formation": 0.225, "floc": 0.028 } } },
+            { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0034, 0], "depth": -0.00007 }, "residue": 0.19 }
         ]
     },
     {
@@ -124,8 +124,8 @@
         "reference": "Cardboard Bottom Layer_Textures",
         "width": 0.3,
         "formed": [
-            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.285, 0.179, 0.087], "grade": { "weight": 0.16, "floc": 0.0037, "formation": 0.065 }, "mottle": 0.072 }, "roughness": 0.88, "tooth": { "amplitude": 0.000019, "wavelength": 0.00125 } },
-            { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0042, 0], "depth": -0.00046 }, "residue": 0.37, "unevenness": 0.29 }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.285, 0.179, 0.087], "grade": { "weight": 0.16, "floc": 0.0037, "formation": 0.15 }, "mottle": 0.27 }, "roughness": 0.88, "tooth": { "amplitude": 0.000047, "wavelength": 0.00125 } },
+            { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0042, 0], "depth": -0.00046 }, "residue": 0.94, "unevenness": 0.29, "wander": 0.00019, "reach": 0.054 }
         ]
     },
     {
@@ -143,8 +143,8 @@
         "width": 0.3,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.479, 0.287, 0.125], "grade": { "weight": 0.125, "floc": 0.00125, "formation": 0.129 }, "mottle": 0.128 }, "roughness": 0.88, "tooth": { "amplitude": 0.000023, "wavelength": 0.00061 } },
-            { "stage": "material_corrugation", "base": "washboard_c", "residue": 0.09, "flutes": { "depth": -0.00041, "turn": 0.067 }, "unevenness": 0.38, "wander": 0.00084, "reach": 0.052 }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.435, 0.284, 0.161], "grade": { "weight": 0.125, "floc": 0.0071, "formation": 0.18 }, "mottle": 0.31 }, "roughness": 0.88, "tooth": { "amplitude": 0.000023, "wavelength": 0.00061 } },
+            { "stage": "material_corrugation", "base": "washboard_c", "residue": 0.43, "flutes": { "depth": -0.00028, "turn": 0.067 }, "unevenness": 0.38, "wander": 0.00084, "reach": 0.052 }
         ]
     },
     {
@@ -153,22 +153,22 @@
         "width": 0.5,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.303, 0.175, 0.081], "grade": { "weight": 0.16, "floc": 0.0065, "formation": 0.04 }, "mottle": 0.076 }, "roughness": 0.84, "tooth": { "amplitude": 0.000014 } },
-            { "stage": "material_corrugation", "base": "washboard_e", "residue": 0, "flutes": { "pitch": [0.00574, 0], "depth": -0.00041 }, "unevenness": 0.65 },
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.303, 0.175, 0.081], "grade": { "weight": 0.16, "floc": 0.0065, "formation": 0.17 }, "mottle": 0.29 }, "roughness": 0.84, "tooth": { "amplitude": 0.000014 } },
+            { "stage": "material_corrugation", "base": "washboard_e", "residue": 0.82, "flutes": { "pitch": [0.00574, 0], "depth": -0.00041 }, "unevenness": 0.65, "wander": 0.00041, "reach": 0.072 },
             {
                 "stage": "material_dust",
                 "base": "city_sill",
                 "years": {
                     "field": { "stage": "field_noise", "wavelength": [0.0036, 0.104, 0], "seed": 73, "octaves": { "detail": 2, "roughness": 0.51, "lacunarity": 2 } },
                     "knots": [
-                        [-0.62, 0.047],
-                        [0.51, 0.164],
-                        [1.36, 0.48]
+                        [-0.62, 0.024],
+                        [0.51, 0.116],
+                        [1.36, 0.177]
                     ],
                     "blend": "smooth"
                 },
                 "preference": { "pit": 5, "reach": 0.002 },
-                "sizes": { "least": 0.0003281, "most": 0.042, "exponent": 1.24, "reach": 0.042, "contrast": 1.39, "bare": 0 }
+                "sizes": { "least": 0.0003281, "most": 0.042, "exponent": 1.24, "reach": 0.042, "contrast": 0.52, "bare": 0 }
             }
         ]
     }
