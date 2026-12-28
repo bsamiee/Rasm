@@ -482,7 +482,7 @@ inline auto material_bearing::lying(const thread Surface_state& held, const Dual
         const float stands = metal::max(bound, metal::saturate(airy / bonded));
         return {
             .pressure = softest * metal::exp(hardness_growth * hardness + softened * held.moisture.value - collapsing * airy),
-            .stiffening = metal::mix(1.1F, 0.5F, bound),
+            .stiffening = metal::mix(1.1F, 0.5F, metal::saturate(cohesion)),
             .softening = softened,
             .packing = 2.5F * metal::saturate(airy / bonded),
             .repose = 0.6F,
