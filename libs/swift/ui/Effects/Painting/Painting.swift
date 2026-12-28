@@ -38,7 +38,8 @@ internal import ShadingLayout
                 let given = try graph.textures(of: pictures, over: textures, in: frame) { role in
                     switch role {
                     case .picture: .picture()
-                    case .labels, .numbers: .labels
+                    case .labels: .integers
+                    case .numbers: .labels
                     case .form, .outlines, .air: .map()
                     default: .table
                     }

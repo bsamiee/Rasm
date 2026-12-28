@@ -54,8 +54,9 @@ internal import Synchronization
         let placed = placed(in: frame.context.straight(joints, in: working), over: frame).held
         let laid = try graph.textures(of: self.laid, over: textures, in: frame) { role in
             switch role {
-            case .detail, .distances, .edges: .map()
-            case .drawing, .pieces: .labels
+            case .detail: .map(atAnySize: true)
+            case .edges: .map()
+            case .drawing, .pieces: .integers
             case .glasses, .borders, .colors: .swatch(metal_pixel_encoding(space: working, alpha: .straight))
             default: .table
             }
@@ -173,7 +174,7 @@ internal import Synchronization
         let set = placed.held
         let held = try graph.textures(of: self.laid, over: textures, in: frame) { role in
             switch role {
-            case .detail: .map()
+            case .detail: .map(atAnySize: true)
             case .inks: .swatch(metal_pixel_encoding(space: working, alpha: .straight))
             default: .table
             }

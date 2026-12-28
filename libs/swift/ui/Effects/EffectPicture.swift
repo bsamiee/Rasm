@@ -58,6 +58,7 @@ internal enum PictureUse {
     case swatch(_ encoding: metal_pixel_encoding? = nil)
     case map(atAnySize: Bool = false)
     case labels
+    case integers
     case table
 }
 
@@ -249,9 +250,16 @@ extension PassGraph {
             case .swatch(let encoding): try texture(of: picture, as: encoding, over: textures, in: frame)
             case .map(let isFree): try texture(laying: picture?.holding(.data), atAnySize: isFree, over: textures, in: frame)
             case .labels: try texture(laying: picture?.holding(.data), sampling: .nearest, over: textures, in: frame)
+            case .integers: try integers(of: picture, over: textures, in: frame)
             case .table: try texture(of: picture?.holding(.data), over: textures, in: frame)
             }
         }
+    }
+
+    private mutating func integers(of picture: FieldPicture?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
+        let held = try texture(of: picture?.holding(.data), over: textures, in: frame)
+        try RenderingError.require(held?.pixelFormat.laid == nil, .pixelFormat(.r32Uint))
+        return held
     }
 
     private mutating func cut(_ picture: any MTLTexture, to part: CGRect) throws(RenderingError) -> any MTLTexture {
