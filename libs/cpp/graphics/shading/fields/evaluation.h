@@ -95,8 +95,18 @@ struct Field_textures {
     }
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
-        const float3 share(1.0F / metal::max(size, FLT_MIN), 1.0F);
-        return basis == field_basis_frame ? Field_site(at.location() * share, at.time, at.shutter) : at;
+        const float2 whole = metal::max(size, FLT_MIN);
+        const auto shown = [&](const float3 origin, const float3 share) { return Field_site(with<&Field_site::point>(at, at.point - origin).location() * share, at.time, at.shutter); };
+        switch (basis) {
+        case field_basis_site:
+        case field_basis_stock:
+        case field_basis_piece:
+            return at;
+        case field_basis_frame:
+            return shown(float3(0.0F), float3(1.0F / whole, 1.0F));
+        case field_basis_side:
+            return shown(float3(0.5F * size, 0.0F), float3(1.0F / metal::min(whole.x, whole.y)));
+        }
     }
 };
 

@@ -120,6 +120,7 @@ struct Material_host {
         case field_basis_piece:
             return Field_site(held.unit.within, at.time, at.shutter);
         case field_basis_frame:
+        case field_basis_side:
             return textures.placed(at, basis);
         }
     }

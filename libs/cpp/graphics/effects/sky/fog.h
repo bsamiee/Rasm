@@ -87,9 +87,8 @@ struct Fog_fields {
     auto picture(const uint slot) const -> Texture_picture { return textures.picture(slot); }
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
-        const float2 texel = 1.0F / extent();
-        const Surface_location shown{float3(uv, 0.0F), float3(texel.x, 0.0F, 0.0F), float3(0.0F, texel.y, 0.0F)};
-        return basis == field_basis_frame ? Field_site(shown, at.time, at.shutter) : at;
+        const Surface_location seen{float3(uv * extent(), 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)};
+        return basis == field_basis_frame || basis == field_basis_side ? textures.placed(Field_site(seen, at.time, at.shutter), basis) : at;
     }
 };
 
