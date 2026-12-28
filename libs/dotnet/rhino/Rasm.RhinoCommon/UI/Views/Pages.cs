@@ -18,12 +18,11 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private readonly HostView.Page _page;
+    private readonly Option<RhinoDoc> _document;
     private readonly Settlements _held = new();
-    private readonly PageFrame _frame;
 
     internal DefinedOptionsPage(HostView.Page page, Option<RhinoDoc> document) : base(page.Presentation.Name) {
-        _page = page;
-        _frame = new PageFrame(() => Mounting(new RowScope(page.Identity, document) { Mode = page.Commit, Held = _held }));
+        (_page, _document) = (page, document);
         (NavigationTextIsBold, NavigationTextColor) = (page.NavigationBold, Conversions.Unset(page.NavigationColor));
     }
 
@@ -37,7 +36,8 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
                 None: () => IO.lift(() => Session.PlugIn.Map(plugIn => (System.Drawing.Image?)plugIn.Icon(pixels))))))
             .IfFail((System.Drawing.Image?)null);
 
-    public override HostFrame PageControl => _frame.Control;
+    public override HostFrame PageControl
+        => field ??= new(() => Mounting(new RowScope(_page.Identity, _document) { Mode = _page.Commit, Held = _held }).Bind(static mounted => mounted.Styled));
 
     public override bool ShowApplyButton => _page.Commit is CommitMode.Deferred;
 
@@ -45,7 +45,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     // --- [CALLBACKS]
 
-    public override bool OnActivate(bool active) => _frame.Activated(active);
+    public override bool OnActivate(bool active) => Session.Run(PageControl.Hosted.Showing(active)).IsSucc;
 
     public override void OnHelp() => ignore(Session.Run(_page.ShowHelp));
 
@@ -53,7 +53,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override void OnCancel() => ignore(Session.Run(Settled(_held.Discard)));
 
-    public override void OnDefaults() => ignore(_frame.Run(static mounted => mounted.Reset));
+    public override void OnDefaults() => ignore(PageControl.Hosted.Run(static mounted => mounted.Reset));
 
     public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_page, new RowScope(_page.Identity, Some(doc)));
 
@@ -65,7 +65,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
         => from mounted in _page.Open(scope)
            from discarded in Scopes.Released(_held.Discard.OnMainThread)
            from closed in OperatingSystem.IsMacOS()
-               ? HostedView.Loaded(_frame.Control, WindowClosed)
+               ? HostedView.Loaded(PageControl, WindowClosed)
                : unitIO
            select mounted with {
                Listen = mounted.Listen
@@ -85,7 +85,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     // --- [CLEANUP]
 
-    public void Dispose() => _frame.Dispose();
+    public void Dispose() => PageControl.Dispose();
 }
 
 internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable {
@@ -96,15 +96,10 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     }
 
     private readonly HostView.PropertiesPage _page;
-    private readonly PageFrame _frame;
     private Option<PageContext> _context;
     private bool _editing;
 
-    internal DefinedPropertiesPage(HostView.PropertiesPage page) {
-        _page = page;
-        _frame = new PageFrame(() => page.Open(Scope(IO.lift(() => _context)))
-            .Map(mounted => page.PageType is PropertyPageType.View ? mounted : mounted with { Listen = mounted.Listen >> Changes }));
-    }
+    internal DefinedPropertiesPage(HostView.PropertiesPage page) => _page = page;
 
     // --- [PAGE]
 
@@ -125,7 +120,9 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     public override System.Drawing.Icon? PageIcon(System.Drawing.Size sizeInPixels)
         => Session.Run(_page.Presentation.Icon.Traverse(icon => Icons.DrawingIcon(icon, sizeInPixels)).As()).ToOption().Flatten().ValueUnsafe();
 
-    public override HostFrame PageControl => _frame.Control;
+    public override HostFrame PageControl
+        => field ??= new(() => _page.Open(Scope(IO.lift(() => _context)))
+            .Bind(mounted => (PageType is PropertyPageType.View ? mounted : mounted with { Listen = mounted.Listen >> Changes }).Styled));
 
     // --- [CALLBACKS]
 
@@ -139,7 +136,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     public override void UpdatePage(ObjectPropertiesPageEventArgs e) => Refresh(Capture(e));
 
-    public override bool OnActivate(bool active) => _frame.Activated(active);
+    public override bool OnActivate(bool active) => Session.Run(PageControl.Hosted.Showing(active)).IsSucc;
 
     public override void OnHelp() => ignore(Session.Run(_page.ShowHelp));
 
@@ -164,7 +161,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     private void Refresh(PageContext current) {
         _context = Some(current);
-        ignore(Conversions.Present(!_editing, _frame).Iter(static frame => frame.Reread()));
+        ignore(Conversions.Present(!_editing, PageControl).Iter(static frame => frame.Hosted.Reread()));
     }
 
     private IO<Unit> Changes
@@ -185,6 +182,6 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     public void Dispose() {
         _context = None;
-        _frame.Dispose();
+        PageControl.Dispose();
     }
 }
