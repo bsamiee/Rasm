@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -71,6 +72,8 @@ struct Artwork {
         return nodes.emplace_back(vector_node{.transform = in_place, .opacity = 1, .kind = kind, .blend_mode = blending_mode_code_normal, .item = static_cast<std::uint32_t>(item)});
     }
 };
+
+using Act = std::expected<void, std::string> (*)(test::metal::Picture_run&, id<MTLTexture>, const Artwork&);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -152,7 +155,21 @@ auto page_tile(Extent extent) -> vector_view {
     return view;
 }
 
-[[gnu::aligned(128)]] auto pictured(benchmark::State& state, Artwork (*make)(Extent, std::uint32_t), vector_view (*look)(Extent), bool counts) -> void {
+auto again(test::metal::Picture_run& picture, id<MTLTexture> target, const Artwork& /*drawn*/) -> std::expected<void, std::string> { return picture.draw(vector_picture_role_color, target); }
+
+auto first(test::metal::Picture_run& picture, id<MTLTexture> target, const Artwork& drawn) -> std::expected<void, std::string> {
+    picture.forget();
+    return again(picture, target, drawn);
+}
+
+auto picked(test::metal::Picture_run& picture, id<MTLTexture> /*target*/, const Artwork& drawn) -> std::expected<void, std::string> {
+    const auto topmost = drawn.nodes.back().transform.rows[2];
+    return picture.hits(std::span{&topmost, 1UZ}, 1U, 0).and_then([&](const std::vector<vector_hit>& hits) -> std::expected<void, std::string> {
+        return hits.front().node + 2U == drawn.nodes.size() ? std::expected<void, std::string>{} : std::unexpected{std::string{"A click named another node than the topmost"}};
+    });
+}
+
+[[gnu::aligned(128)]] auto pictured(benchmark::State& state, Artwork (*make)(Extent, std::uint32_t), vector_view (*look)(Extent), Act act) -> void {
     @autoreleasepool {
         const Extent extent = extent_of(state);
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
@@ -163,10 +180,11 @@ auto page_tile(Extent extent) -> vector_view {
                                   .and_then([&] { return test::metal::block_of(artwork.stated()); })
                                   .and_then([&](const std::vector<std::byte>& block) {
                                       test::metal::Picture_run picture{session.get(), device, block, {look(extent)}, extent.width, extent.height};
-                                      return measure_gpu(state, [&] {
-                                          const auto before = graphics_session_usage_read(session.get()).seconds;
-                                          std::ranges::for_each(std::views::repeat(&picture, counts ? 1 : 0), &test::metal::Picture_run::forget);
-                                          return picture.draw(vector_picture_role_color, target).transform([&] { return graphics_session_usage_read(session.get()).seconds - before; });
+                                      return again(picture, target, artwork).and_then([&] {
+                                          return measure_gpu(state, [&] {
+                                              const auto before = graphics_session_usage_read(session.get()).seconds;
+                                              return act(picture, target, artwork).transform([&] { return graphics_session_usage_read(session.get()).seconds - before; });
+                                          });
                                       });
                                   })
                                   .transform([&] {
@@ -175,6 +193,19 @@ auto page_tile(Extent extent) -> vector_view {
                                   });
         verify(state, measured.value_or(false), measured.error_or("The drawing left the picture blank"));
     }
+}
+
+[[gnu::aligned(128)]] auto moved(benchmark::State& state) -> void {
+    const auto extent = extent_of(state);
+    auto artwork = scattered(extent, static_cast<std::uint32_t>(state.range(2)));
+    const auto stated = artwork.stated();
+    const auto before = test::metal::block_of(stated).value_or(std::vector<std::byte>{});
+    artwork.nodes.back().transform.rows[2].x += 8;
+    vector_change change{};
+    std::vector<std::byte> room(before.size());
+    const auto used = measure(state, [&] { return vector_drawing_write(&stated, before.data(), &change, room.data(), room.size(), nullptr); });
+    const auto place = vector_view_changed(whole_view(extent), change);
+    verify(state, used == before.size() && place.extent[0] > 0U && place.extent[0] < extent.width / 16U, "The change of one node is lost or covers the page");
 }
 
 }
@@ -188,13 +219,15 @@ auto register_benchmarks() -> void {
     constexpr std::array<std::int64_t, 2> documents{1'024, 100'000};
     constexpr std::array<std::int64_t, 1> folds{1'001};
     const auto registered =
-        [](const std::string& name, Artwork (*make)(Extent, std::uint32_t), vector_view (*look)(Extent), bool counts, std::span<const Extent> sizes, std::span<const std::int64_t> shapes) static {
-            sized(*benchmark::RegisterBenchmark(name, pictured, make, look, counts), sizes, Parameter{.name = "shapes", .values = shapes});
+        [](const std::string& name, Artwork (*make)(Extent, std::uint32_t), vector_view (*look)(Extent), Act act, std::span<const Extent> sizes, std::span<const std::int64_t> shapes) static {
+            sized(*benchmark::RegisterBenchmark(name, pictured, make, look, act), sizes, Parameter{.name = "shapes", .values = shapes});
         };
-    registered("vector/scattered/first", scattered, whole_view, true, frame, documents);
-    registered("vector/scattered/again", scattered, whole_view, false, frame, documents);
-    registered("vector/page_tile", scattered, page_tile, true, tile, std::span{documents}.last(1U));
-    registered("vector/folded", folded, whole_view, true, tile, folds);
+    registered("vector/scattered/first", scattered, whole_view, first, frame, documents);
+    registered("vector/scattered/again", scattered, whole_view, again, frame, documents);
+    registered("vector/scattered/picked", scattered, whole_view, picked, frame, std::span{documents}.last(1U));
+    registered("vector/page_tile", scattered, page_tile, first, tile, std::span{documents}.last(1U));
+    registered("vector/folded", folded, whole_view, first, tile, folds);
+    benchmark::RegisterBenchmark("vector/moved", moved)->ArgNames({"width", "height", "shapes"})->Args({frame.front().width, frame.front().height, documents.back()})->Unit(benchmark::kMicrosecond);
 }
 
 }
