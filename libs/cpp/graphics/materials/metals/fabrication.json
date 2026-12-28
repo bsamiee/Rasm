@@ -477,6 +477,9 @@
         "turquoise_enamel": { "base": "blue_enamel", "filler": { "color": [0.05, 0.32, 0.34] } },
         "soiled_bed": { "source": "Dirt and corrosion that settled in an empty cell, a skin over its floor, estimated", "filler": { "color": [0.045, 0.032, 0.022], "roughness": 0.95, "ior": 1.5 }, "place": { "share": 1.0 }, "grooves": 0.05 }
     },
-    "material_layer": { "gilding": { "source": "Fire gilding of a few micrometers, assumed. Cuts and rubbed edges go through it", "share": 1.0, "thickness": 5e-6 } },
+    "material_layer": {
+        "gilding": { "source": "Fire gilding of a few micrometers, assumed. Cuts and rubbed edges go through it", "share": 1.0, "thickness": 5e-6 },
+        "tinning": { "source": "Molten tin wiped over a pan with a cloth, 30 um, estimated. Scouring and stirring go through it", "share": 1.0, "thickness": 3e-5, "leveling": 0.5 }
+    },
     "material_mounting": { "hammered_wire": { "source": "Gold wire hammered into hatched iron, 0.12 mm proud with a round edge, estimated", "share": 1.0, "returning": 1.0, "thickness": 6e-5, "roll": 0.0003 } }
 }

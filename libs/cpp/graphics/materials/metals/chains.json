@@ -311,6 +311,22 @@
                 { "stage": "material_abrasion", "base": "carried", "years": 50.0 }
             ]
         },
+        "tinned_lining": {
+            "synonyms": ["tin-lined copper", "tinned pan", "retinned copper"],
+            "source": "Lining of a copper pan or a bowl of brass, on any metal. Years of use are a choice",
+            "width": 0.12,
+            "stages": [
+                {
+                    "stage": "material_layer",
+                    "base": "tinning",
+                    "with": [
+                        { "stage": "material_alloy", "base": "tin" },
+                        { "stage": "material_metal_finish", "base": "wiped" }
+                    ]
+                },
+                { "stage": "material_abrasion", "base": "handled", "years": 18.0, "name": "scoured" }
+            ]
+        },
         "crest_screws": {
             "synonyms": ["roofing screws"],
             "source": "Through every third crest over each purlin",
