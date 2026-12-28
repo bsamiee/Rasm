@@ -114,6 +114,15 @@
         "resolved": "8.0.0",
         "contentHash": "BOTEJsSzwVGM4ovknAtOwY0SlfHQ2C4rjEhVPX6JeshVYzxr3iJiDHH4e\u002BjX0iSujgqHuByOudIrXiHMgQabWA=="
       },
+      "Wacton.Unicolour.Datasets": {
+        "type": "Direct",
+        "requested": "[5.0.0, )",
+        "resolved": "5.0.0",
+        "contentHash": "as/MNZG8GXeU14Jbm6YQ4Z6mA0K6V6TYFJ2ZE/j7J6OqAGYdGpiQVNWyaQSRb9\u002BvmArLtuP4Oj5ysADrVLhqvA==",
+        "dependencies": {
+          "Wacton.Unicolour": "8.0.0"
+        }
+      },
       "ExCSS": {
         "type": "Transitive",
         "resolved": "4.3.2",
@@ -1381,15 +1390,6 @@
         "requested": "[4.2.4, )",
         "resolved": "4.2.4",
         "contentHash": "TXeYy1K3/O8235YDD4vIhsNSHmJWC\u002Bl9dxm/ltT5J1enT7ykytt25PKgbbxSuCXga9CVK5fBlHepqiVLW7T8BA=="
-      },
-      "Wacton.Unicolour.Datasets": {
-        "type": "CentralTransitive",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "as/MNZG8GXeU14Jbm6YQ4Z6mA0K6V6TYFJ2ZE/j7J6OqAGYdGpiQVNWyaQSRb9\u002BvmArLtuP4Oj5ysADrVLhqvA==",
-        "dependencies": {
-          "Wacton.Unicolour": "8.0.0"
-        }
       }
     }
   }

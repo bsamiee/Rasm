@@ -58,7 +58,7 @@ internal static class StudioTools {
         new Tool<StudioState>(nameof(Find), MaterialGallery.Groups) {
             Key = Find, Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
         },
-        new Tool<StudioState>(nameof(Edit), [s_material, .. PhysicalEditor.Groups, MaterialForm.Steps.Under(Finish).Under(Finished)]) {
+        new Tool<StudioState>(nameof(Edit), [s_material, .. PhysicalEditor.Groups, Building.Guide, MaterialForm.Steps.Under(Finish).Under(Finished)]) {
             Key = Edit, Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
         new Tool<StudioState>("Compare", Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
