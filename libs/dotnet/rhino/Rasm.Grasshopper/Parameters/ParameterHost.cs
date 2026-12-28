@@ -243,7 +243,7 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     }
 
     public PinHost(GrasshopperIO.IReader reader) : base(reader) {
-        ModifyNameAndInfo(info: s_definition.Label.Info);
+        ModifyNameAndInfo(s_definition.Label.Name, s_definition.Label.Info);
         _stored = StoredTree<T>.Open(this, reader, tree => tree.ItemCount > 0 ? tree : Garden.TreeFromList([reader.HasItemOrNode(s_value)
             ? StoredForm.Of<T>().Read(reader, s_value).IfFail(static error => Session.Failed(error).Return(s_definition.Fallback))
             : s_definition.Fallback]));

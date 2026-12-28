@@ -35,7 +35,7 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
 
     public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
 
-    public CanvasObjectHost(IReader reader) : base(reader) => s_definition.Attach(this);
+    public CanvasObjectHost(IReader reader) : base(reader) => s_definition.Renamed(this, typeof(TMarker)).Return(s_definition.Attach(this));
 
     public Guid CustomIoId => s_definition.Id;
 

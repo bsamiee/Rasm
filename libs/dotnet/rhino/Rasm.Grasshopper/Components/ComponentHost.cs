@@ -44,14 +44,14 @@ internal sealed class ComponentHost {
     private readonly Atom<Option<(Document Document, SolutionData Result, DisplayRules Baseline, WidgetPreview Preview)>> _widgetRules =
         Atom(Option<(Document, SolutionData, DisplayRules, WidgetPreview)>.None);
 
-    internal ComponentHost(Component owner, ComponentDefinition definition, PortSet ports, bool created) {
+    internal ComponentHost(Component owner, Type marker, ComponentDefinition definition, PortSet ports, bool created) {
         (Owner, _definition, Ports) = (owner, definition, ports);
         _kept = definition.Keeps(ports) ? Some(new KeptIterations(owner)) : None;
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
         _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (seat.Id, seat.Widget.Shown(owner, seat, _pose)))
             + (ports.HasPreview || ports.Outputs.Exists(static port => TypeAssistantServer.FindByType(port.Codec.Item) is IModelParts { Shades: true })
                 ? Seq<(string, WidgetInstances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
-        _ = created && owner.Parameters is not null ? Initialized() : unit;
+        _ = owner.Parameters is null ? unit : Declared(marker, created);
         _ = owner is ModularComponent { ModularInputs: not null } modular ? ParameterLayout.Remembered(modular) : unit;
         _ = owner.Parameters is null ? unit : definition.Attach(owner, () =>
             from cleared in Scopes.Released(_pose.SwapIO(static _ => None).Map(unit))
@@ -63,12 +63,14 @@ internal sealed class ComponentHost {
 
     internal HashMap<string, WidgetInstances> Widgets => _widgets.Value;
 
-    private Unit Initialized() {
-        Owner.Threading = _definition.Threading;
-        Owner.IconMode = _definition.IconMode;
+    private Unit Declared(Type marker, bool created) {
+        _ = _definition.Renamed(Owner, marker);
+        (Owner.Threading, Owner.IconMode) = (_definition.Threading, _definition.IconMode);
         Seq<IParameter> parameters = [.. Owner.Parameters.Inputs, .. Owner.Parameters.Outputs];
-        return _definition.Mixing.Applied(Owner, key => parameters.Find(parameter => PortCodec.Keyed(parameter) == key)
-            .Map(static parameter => parameter.InstanceId).IfNone(Guid.Empty));
+        return created
+            ? _definition.Mixing.Applied(Owner, key => parameters.Find(parameter => PortCodec.Keyed(parameter) == key)
+                .Map(static parameter => parameter.InstanceId).IfNone(Guid.Empty))
+            : unit;
     }
 
     // --- [CHOICES]

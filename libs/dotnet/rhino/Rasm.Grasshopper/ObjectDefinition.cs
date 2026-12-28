@@ -41,6 +41,13 @@ public abstract record ObjectDefinition(Guid Id) {
                 var named => marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>() is { Title: var title } ? named.WithChapter(title) : named,
             };
 
+    [System.ComponentModel.Description("Gives an object from a file the name and the description this version of the plug-in states. The name a person typed stays, as Grasshopper stores it apart")]
+    internal Unit Renamed(IDocumentObject owner, Type marker) {
+        Nomen named = Named(marker);
+        owner.ModifyNameAndInfo(named.Name, named.Info);
+        return unit;
+    }
+
     internal IAttributes Bodied(Func<IAttributes> inner, Seq<Func<IDocumentObject, Body>> added = default)
         => (Body + added) switch {
             { IsEmpty: true } => inner(),
