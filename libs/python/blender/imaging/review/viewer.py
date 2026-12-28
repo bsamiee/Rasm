@@ -35,14 +35,12 @@ from rasm.editors.drawing.overlays import HandlerTrigger, Overlay, RedrawTrigger
 from rasm.editors.drawing.textures import TextureCache
 from rasm.editors.icons import Icon
 from rasm.editors.image_editor.viewers import draw_masks, image_editors, reveal_render, shown_image
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import even, grouped
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.galleries import Gallery
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.text import Label
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.items import Layout, separator
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import icon_view, Property
+from rasm.editors.interface.text import Label
 from rasm.editors.previews import PREVIEWS
 from rasm.editors.screens.areas import EditorArea
 from rasm.editors.screens.arrangements import EditorState
@@ -419,17 +417,18 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
-    def section(self) -> Section:
-        """Returns the Render History section: the before frame source, the gallery, the picked render's note, the difference tint, and the command groups."""
-        return Section(
+    def panel(self) -> Panel:
+        """Returns the Render History panel: the before frame source, the gallery, the picked render's note, the difference tint, and the command groups."""
+        return Panel(
             key="render_history",
-            rows=(
-                Layout(rows=(Property(target=Member(root=self.browsing, path=("baseline",)), keywords={"expand": True}),), container=Some(even)),
-                Gallery(target=Member(root=self.browsing, path=("shown",))),
-                Layout(builder=Some(lambda addon: Ok((Label(text=partial(self.note, addon)),)))),
-                Property(target=Member(root=self.browsing, path=("difference",))),
-                *(Layout(rows=tuple(OperatorButton(target=command) for command in group), container=Some(grouped)) for group in self.commands),
+            items=(
+                Layout.grid(Property(DataPath(self.browsing, "baseline"), expand=True), use_property_split=False),
+                Property(DataPath(self.browsing, "shown"), draw=icon_view),
+                Label(self.note),
+                Property(DataPath(self.browsing, "difference")),
+                *(Layout(separator("LINE"), Layout.grid(*map(Button, group), align=True)) for group in self.commands),
             ),
+            default_closed=True,
         )
 
     # --- [REGISTRATION]

@@ -26,15 +26,13 @@ from rasm.editors.drawing.geometry import Geometry
 from rasm.editors.drawing.overlays import Overlay, RedrawTrigger
 from rasm.editors.drawing.shaders import Shader
 from rasm.editors.drawing.text import Shadow
-from rasm.editors.elements.gizmos.groups import GizmoGroup
-from rasm.editors.elements.gizmos.handles import point_handle
-from rasm.editors.elements.gizmos.targets import TargetHandler
 from rasm.editors.icons import Icon
 from rasm.editors.image_editor.quads import HANDLE_SCALE
 from rasm.editors.image_editor.viewers import image_editors, image_rect, image_shown
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout, native_row
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.gizmos import GizmoGroup, point_handle, TargetHandler
+from rasm.editors.interface.items import Layout, separator
+from rasm.editors.interface.properties import Property
 from rasm.editors.rectangles import Rect
 from rasm.editors.theme import display_color, hdr_active, Metrics
 from rasm.records.faults import combined, Outcome
@@ -148,12 +146,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Layout and swap buttons for an Image Editor header."""
         return (
             Layout(
-                rows=(
-                    Property(target=Member(root=self.settings, path=("mode",)), icon=Some(self.icon)),
-                    native_row(lambda layout: layout.separator(type="SPACE")),
-                    Property(target=Member(root=self.settings, path=("swapped",)), keywords={"icon_only": True}, icon=Some("ARROW_LEFTRIGHT")),
-                ),
-                visible=Some(self.shown),
+                Property(DataPath(self.settings, "mode"), icon=self.icon), separator("SPACE"), Property(DataPath(self.settings, "swapped"), icon_only=True, icon="ARROW_LEFTRIGHT"), visible=self.shown
             ),
         )
 
@@ -220,12 +213,12 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     case _:
                         return Ok(NOTHING)
 
-            handle = point_handle(TargetHandler[_Split].vector(read=_Split.offset, write=_Split.moved), size=HANDLE_SCALE, origin=_Split.origin)
+            handle = point_handle(TargetHandler(get=_Split.offset, set=_Split.moved), size=HANDLE_SCALE, origin=_Split.origin)
             return (
                 self.showing,
                 self.mirroring,
                 self.swapping,
-                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(split(context)), condition=Some(self.shown)),
+                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda _addon, context: Ok(split(context)), condition=self.shown),
                 Overlay(area=image_editors(self.shown), read=read, draw=_draw_comparison, triggers=triggers),
             )
 

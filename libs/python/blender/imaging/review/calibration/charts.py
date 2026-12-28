@@ -26,13 +26,12 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import grouped
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout, RowContent
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.items import Content, Layout, separator
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import Property
 from rasm.editors.screens.node_editor import NodeEditor
 from rasm.materials.surfaces.color import color_matrix
 from rasm.rasters.color.calibration import Calibration, Colors
@@ -99,7 +98,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Scene calibration over the sampled charts `charts` edits, its fit warned past `ceiling` condition, `actions` drawn beside its file commands, its scene values seeded by `seed`."""
 
     charts: ChartEditing
-    actions: tuple[RowContent, ...] = ()
+    actions: tuple[Content, ...] = ()
     ceiling: float = 1e4
     seed: Callable[[Addon], Outcome[Snapshot]] | None = None
     shader: ClassVar[AllOf] = Equals(
@@ -239,21 +238,22 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
-    def section(self) -> Section:
-        """Image editor calibration section: the shown image's chart, the consumer's actions and the file commands, then the scene's calibration fields."""
-        return Section(
+    def panel(self) -> Panel:
+        """Image editor calibration panel: the shown image's chart, the consumer's actions and the file commands, then the scene's calibration fields."""
+        return Panel(
             key=KEY,
-            rows=(*self.charts.rows, Layout(rows=(*self.actions, OperatorButton(target=self.baking), OperatorButton(target=self.writing)), container=Some(grouped))),
-            store=Some(Store(attachment=self.calibrations)),
+            items=(*self.charts.rows, Layout(separator("LINE"), Layout.grid(*self.actions, Button(self.baking), Button(self.writing), align=True)), Form(self.calibrations)),
+            default_closed=True,
         )
 
-    def node_section(self) -> Section:
-        """Node editor matrix splice section, inactive outside an editable shader tree."""
-        return Section(
+    def node_panel(self) -> Panel:
+        """Node editor matrix splice panel, inactive outside an editable shader tree."""
+        return Panel(
             key=f"{KEY}_node",
-            title=Some(label(KEY)),
-            rows=(*(Property(target=Member(root=self.calibrations, path=(name,))) for name in ("source", "direction")), OperatorButton(target=self.inserting)),
-            condition=Some(self.shader),
+            title=label(KEY),
+            items=(*(Property(DataPath(self.calibrations, name)) for name in ("source", "direction")), Button(self.inserting)),
+            active=self.shader,
+            default_closed=True,
         )
 
     # --- [REGISTRATION]

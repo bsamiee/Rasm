@@ -27,15 +27,13 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
 from rasm.editors.drawing.overlays import HandlerTrigger
-from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.icons import Icon
 from rasm.editors.image_editor.quads import Corners, HANDLE_SCALE, QuadEdit, QuadHandles
 from rasm.editors.image_editor.viewers import image_aspect, image_rect
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import grouped
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout, RowContent
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.gizmos import Gizmo, GizmoGroup
+from rasm.editors.interface.items import Content, Layout, separator
+from rasm.editors.interface.properties import properties
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.controls.images import Generated
 from rasm.rasters.camera.panoramas import PanoramaView
@@ -317,24 +315,22 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return ((Mirror.HORIZONTAL, self.horizontal, (0, 1)), (Mirror.VERTICAL, self.vertical, (0, 3)))
 
     @property
-    def rows(self) -> tuple[RowContent, ...]:
+    def rows(self) -> tuple[Content, ...]:
         """Shown image's chart fields and the chart command groups."""
 
-        def properties(addon: Addon) -> Outcome[tuple[RowContent, ...]]:
-            def owner(context: bpy.types.Context) -> Option[bpy.types.Image]:
-                return self.charting.shown(addon, context).map(lambda images: images[0])
-
-            return Ok(tuple(Property(target=Member(root=self.charting.charts, path=(name,), reach=Some(owner))) for name in property_definitions(ChartImage)))
+        def shown(addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Image]:
+            return self.charting.shown(addon, context).map(lambda images: images[0])
 
         return (
-            Layout(builder=Some(properties)),
-            Layout(rows=tuple(OperatorButton(target=command) for command in self.sampling_commands), container=Some(grouped)),
+            *properties(self.charting.charts, *property_definitions(ChartImage), owner=shown),
+            Layout(separator("LINE"), Layout.grid(*map(Button, self.sampling_commands), align=True)),
             Layout(
-                rows=(
-                    *(OperatorButton(target=OperatorCall(self.flipping, {"mirror": mirror.name}), keywords={"text": ""}, icon=Some(icon)) for mirror, icon, _ in self.mirrors),
-                    *(OperatorButton(target=command, keywords={"text": ""}) for command in self.framing_commands),
+                separator("LINE"),
+                Layout.grid(
+                    *(Button(OperatorCall(self.flipping, {"mirror": mirror.name}), text="", icon=icon) for mirror, icon, _ in self.mirrors),
+                    *(Button(command, text="") for command in self.framing_commands),
+                    align=True,
                 ),
-                container=Some(grouped),
             ),
         )
 
@@ -351,11 +347,11 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         flips = tuple(
             Gizmo(
                 kind="GIZMO_GT_button_2d",
-                place=partial(self.edge, addon, corners),
-                bind=(OperatorCall(self.flipping, {"mirror": mirror.name}),),
-                icon=Some(icon),
+                matrix=partial(self.edge, addon, corners),
+                target=(OperatorCall(self.flipping, {"mirror": mirror.name}),),
+                icon=icon,
                 properties={"scale_basis": HANDLE_SCALE, "draw_options": frozenset({"OUTLINE", "BACKDROP"})},
-                role=lambda ui: (ui.wcol_tool.inner, ui.wcol_tool.inner_sel),
+                colors=lambda ui: (ui.wcol_tool.inner, ui.wcol_tool.inner_sel),
             )
             for mirror, icon, corners in self.mirrors
         )
@@ -371,7 +367,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 shown=imaged,
                 triggers=(HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)),),
             ),
-            GizmoGroup(key="chart", space="IMAGE_EDITOR", read=lambda context: Ok(Some(context)), gizmos=flips, condition=Some(imaged)),
+            GizmoGroup(key="chart", space="IMAGE_EDITOR", read=lambda _addon, context: Ok(Some(context)), gizmos=flips, condition=imaged),
         )
 
 
