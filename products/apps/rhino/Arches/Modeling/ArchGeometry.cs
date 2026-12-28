@@ -149,7 +149,7 @@ internal static class ArchGeometry {
                from solid in new BrepConversion { SplitKinkyFaces = true }.Run(conditions, extruded)
                select solid).Bracket()
             : (from faces in Scopes.Acquired(Scopes.Transfer(Seq(through.T0, through.T1).Map(face)))
-               from sides in Scopes.Acquired(new Loft.Ruled().Single(conditions, faces))
+               from sides in Scopes.Acquired(new Loft.Ruled().Single(conditions, [.. faces]))
                from solid in new EditSequence<Brep>(new BrepEdit.SplitKinks(), BrepCleanup.CapHoles).Run(conditions, sides)
                select solid).Bracket());
 

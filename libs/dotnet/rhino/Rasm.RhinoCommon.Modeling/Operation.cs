@@ -170,10 +170,10 @@ public static class Operations {
 
     // --- [ERRORS]
 
-    internal static unsafe Fin<T> Refusing<T>(SentEntry<int, Fin<T>> call) {
+    internal static unsafe Fin<T> Refusing<T>(SentEntry<int, Fin<T>> call, int lead = 0) {
         int refused = -1;
         Fin<T> answer = call(&refused);
-        Option<int> index = Conversions.Present(refused);
+        Option<int> index = Conversions.Present(refused).Map(at => at + lead);
         return answer.MapFail(error => index.Fold(error, static (held, at) => held.Indexed(at)));
     }
 

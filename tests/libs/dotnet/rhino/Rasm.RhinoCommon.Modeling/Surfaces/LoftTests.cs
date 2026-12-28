@@ -44,14 +44,26 @@ public sealed class LoftTests {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
         using Brep face = surface.ToBrep();
         Assert.NotNull(face);
-        BrepTrim trim = face.Trims[0];
-        BrepEdge edge = Assert.IsType<BrepEdge>(trim.Edge);
+        BrepEdge edge = face.Edges[0];
         using LineCurve other = new(edge.PointAtStart + 3d * Vector3d.ZAxis, edge.PointAtEnd + 3d * Vector3d.ZAxis);
-        LoftEnd.Tangent tangent = new(trim) { Direction = (EdgeTangentMode)int.MaxValue };
-        Loft.Sections loft = atStart ? new() { Start = tangent } : new() { End = tangent };
-        Seq<Curve> sections = atStart ? [edge, other] : [other, edge];
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(loft.Run(ModelGrid.Model, sections), RhinoReason.Unsupported);
-        Assert.Equal(tangent.Direction, Assert.IsType<EdgeTangentMode>(fault.Subject));
+        BoundaryCurve smooth = new(edge) { Continuity = BlendContinuity.Tangency };
+        const EdgeTangentMode Unknown = (EdgeTangentMode)int.MaxValue;
+        Loft.Sections loft = new() { Tangents = atStart ? (Unknown, EdgeTangentMode.Automatic) : (EdgeTangentMode.Automatic, Unknown) };
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(loft.Run(ModelGrid.Model, atStart ? [smooth, other] : [other, smooth]), RhinoReason.Unsupported);
+        Assert.Equal(Unknown, Assert.IsType<EdgeTangentMode>(fault.Subject));
+    }
+
+    [Fact]
+    public async Task ACellKeepsItsStandingFacetsAndNamesTheOneThatCannotBeMade() {
+        using LineCurve foot = new(Point3d.Origin, new Point3d(4, 0, 0));
+        using LineCurve head = new(new Point3d(0, 3, 2), new Point3d(4, 3, 2));
+        Point3d crown = new(2, 6, 5);
+        using Batch<Shapes<Brep>> facets = await RhinoHost.RunAsync(new Loft.Ruled().Each(ModelGrid.Model, [[foot, head], [foot, head, foot], [head, crown]]));
+        Assert.Equal(Seq(0, 2), facets.Made.Map(static row => row.Source));
+        Assert.Equal(Seq(1), facets.Refused.Map(static row => row.Source));
+        using Brep body = await RhinoHost.RunAsync(BrepCombination.Joined.Single(ModelGrid.Model, facets.Made.Map(static row => row.Made.Values[0])));
+        Assert.Equal(4d * double.Hypot(3d, 2d) + 2d * double.Hypot(3d, 3d), body.GetArea(), 20d * ModelGrid.Model.Absolute);
+        Assert.Equal(5, body.Edges.Count(static edge => edge.Valence is EdgeAdjacency.Naked));
     }
 
     [Fact]
