@@ -52,7 +52,10 @@ struct Gathering {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto lobes(const imaging_glare_spread& spread) -> std::span<const imaging_glare_lobe> { return std::span{spread.lobes}.first(spread.count); }
+auto lobes(const imaging_glare_spread& spread [[clang::lifetimebound]]) -> std::span<const imaging_glare_lobe> {
+    const auto all = std::span{spread.lobes};
+    return all.first(std::min<std::size_t>(all.size(), spread.count));
+}
 
 auto causes_of(const imaging_glare_scene& scene) { return borrowed(scene.causes.first, scene.causes.count); }
 
@@ -177,6 +180,26 @@ auto planned(const imaging_glare_scene& scene, const scheduling_request& request
 }
 
 // --- [INTERFACE]
+
+extern "C" auto imaging_glare_share(imaging_glare_spread spread) noexcept -> packed_float3 {
+    return std::ranges::fold_left(
+        lobes(spread), packed_float3{}, [](packed_float3 sum, const imaging_glare_lobe& lobe) static { return packed_float3{sum.x + lobe.share.x, sum.y + lobe.share.y, sum.z + lobe.share.z}; });
+}
+
+extern "C" auto imaging_glare_with(imaging_glare_spread held, imaging_glare_spread added) noexcept -> imaging_glare_spread {
+    const auto taken = imaging_glare_share(held);
+    const auto asked = imaging_glare_share(added);
+    const auto room = std::span{held.lobes}.subspan(lobes(held).size());
+    const auto source = lobes(added);
+    const auto next = source.first(std::min(room.size(), source.size()));
+    const packed_float3 part{(1.0F - taken.x) / std::max(asked.x, 1.0F), (1.0F - taken.y) / std::max(asked.y, 1.0F), (1.0F - taken.z) / std::max(asked.z, 1.0F)};
+    std::ranges::transform(next, room.begin(), [part](imaging_glare_lobe lobe) {
+        lobe.share = {lobe.share.x * part.x, lobe.share.y * part.y, lobe.share.z * part.z};
+        return lobe;
+    });
+    held.count = static_cast<std::uint32_t>(lobes(held).size() + next.size());
+    return held;
+}
 
 extern "C" auto imaging_glare_plan(const imaging_glare_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
