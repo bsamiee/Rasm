@@ -419,7 +419,7 @@ let layouts: [Target] = [
             "filters/distance_transform.metal", "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal",
             "filters/neural_network.metal", "filters/repair.metal", "filters/restoration.metal", "filters/sharpening.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal",
             "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.json", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.json", "painting/mosaics.metal", "painting/paint.json",
-            "painting/paint.metal", "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/ornament.metal", "patterns/patches.metal", "presentation.metal",
+            "painting/paint.metal", "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/ornament.metal", "presentation.metal",
             "print/copying.json", "print/copying.metal", "print/halftones.metal", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.metal",
             "print/proof.json", "print/tearing.json", "procedural/atmosphere.metal", "procedural/embers.metal", "procedural/fields.metal", "procedural/normals.metal",
             "procedural/particles.metal", "procedural/patterns.metal", "procedural/relief.metal", "procedural/shapes.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal",
@@ -445,7 +445,7 @@ let layouts: [Target] = [
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
-        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["fields/ornament.json", "fields/patches.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json"],
+        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["fields/ornament.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json"],
         sources: ["color/spectra.cpp", "fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(

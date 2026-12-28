@@ -1,16 +1,19 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
 #include "cellular.h"
 #include "filtered.h"
+#include "gaussian_field.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/surfaces/location.h"
+#include "repeats.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -144,6 +147,42 @@ typedef struct metal_tiled_parameters {
     metal_seed_parameters seed;
 } metal_tiled_parameters;
 
+typedef struct LANES("level", "rank", "phase", "draw") field_noise {
+    field_placement place;
+    packed_float3 wavelength PARAMETER(parameter_unit_drawing,
+        0.0F,
+        INFINITY,
+        "Distance from one swell, cell or wave to the next along each axis of its place, 0 to leave an axis out so the pattern runs on along it. Where the place repeats it is fitted to close at the "
+        "edge") SUBJECT(pattern);
+    packed_float3 drift PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length it travels a second along each axis") SUBJECT(motion);
+    float evolution PARAMETER(parameter_unit_hertz, 0.0F, INFINITY, "Times a second it turns into another pattern, 0 to keep one") USUAL(0.0F, 4.0F) SUBJECT(motion);
+    float period PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which its patterns come back to the first, 0 for never") USUAL(0.0F, 30.0F) SUBJECT(motion);
+    uint32_t clock FIELD("Field whose seconds it moves by, counted from 1, 0 for the time of the picture");
+    uint32_t seed SEED("Another draw of the same pattern");
+    float distortion PARAMETER(
+        parameter_unit_one, 0.0F, INFINITY, "How far another noise pulls it out of place, as a standard deviation in wavelengths. Magic noise bends each of its turns by it instead") USUAL(0.0F, 1.0F)
+        SUBJECT(pattern);
+    uint32_t stages PARAMETER(parameter_unit_one, 0, metal_noise_limit_stages, "Times the pull is bent by itself. 0 and 1 bend once") SUBJECT(pattern);
+    metal_noise_basis_code basis MEANING("Perlin, Gabor and shards answer with a level in standard deviations about 0 and its rank, the share of the area that lies below it");
+    metal_octaves_parameters octaves;
+    metal_perlin_parameters perlin;
+    metal_voronoi_parameters voronoi;
+    uint32_t drawn MEANING("1 for the draw of the nearest Voronoi cell in the fourth lane too, which takes a second search");
+    metal_gabor_parameters gabor;
+    uint32_t impulses PARAMETER(parameter_unit_one, 1, 8, "Gabor wavelets in a cell, few leave it patchy") SUBJECT(quality);
+    metal_magic_parameters magic;
+    metal_wave_noise_parameters wave;
+    metal_shard_parameters shard;
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto placed(Field_site at, Read read) const -> struct Noise_place;
+    template <metal_noise_basis_code Basis, typename At>
+    auto answered(At at, uint field) const -> Field_sample;
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
+#endif
+} field_noise;
+
 static_assert(sizeof(metal_octaves_parameters) == 24U && alignof(metal_octaves_parameters) == 4U);
 static_assert(sizeof(metal_perlin_parameters) == 12U && alignof(metal_perlin_parameters) == 4U);
 static_assert(sizeof(metal_voronoi_parameters) == 16U && alignof(metal_voronoi_parameters) == 4U);
@@ -152,6 +191,7 @@ static_assert(sizeof(metal_shard_parameters) == 8U && alignof(metal_shard_parame
 static_assert(sizeof(metal_magic_parameters) == 4U && alignof(metal_magic_parameters) == 4U);
 static_assert(sizeof(metal_wave_noise_parameters) == 16U && alignof(metal_wave_noise_parameters) == 4U);
 static_assert(sizeof(metal_noise_source_parameters) == 128U && alignof(metal_noise_source_parameters) == 4U);
+static_assert(sizeof(field_noise) == 180U && alignof(field_noise) == 4U && __builtin_offsetof(field_noise, clock) == 60U);
 static_assert(sizeof(metal_noise_parameters) == 168U && alignof(metal_noise_parameters) == 4U);
 static_assert(sizeof(metal_normals_parameters) == 20U && alignof(metal_normals_parameters) == 4U);
 static_assert(sizeof(metal_tiled_parameters) == 48U && alignof(metal_tiled_parameters) == 8U);
@@ -1000,19 +1040,19 @@ template <typename Value, metal_noise_basis_code Basis, int Rank>
 }
 
 template <typename Then>
-[[gnu::always_inline]] static inline auto with_noise(const metal_noise_source_parameters source, const Then then) {
+[[gnu::always_inline]] static inline auto with_basis(const metal_noise_basis_code basis, const int dimensions, const Then then) {
     return chosen<metal_noise_basis_code_perlin,
         metal_noise_basis_code_voronoi,
         metal_noise_basis_code_gabor,
         metal_noise_basis_code_magic,
         metal_noise_basis_code_wave,
         metal_noise_basis_code_shard,
-        metal_noise_basis_code_white>(source.basis, [&](const auto basis) { return chosen<1, 2, 3, 4>(metal::max(source.dimensions, 1), [&](const auto rank) { return then(basis, rank); }); });
+        metal_noise_basis_code_white>(basis, [&](const auto known) { return chosen<1, 2, 3, 4>(metal::max(dimensions, 1), [&](const auto rank) { return then(known, rank); }); });
 }
 
 template <typename Value = Dual<2>, typename Pixel = float>
 [[gnu::always_inline]] static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const Pixel pixel = 0.0F) -> Value {
-    return with_noise(source, [&](const auto basis, const auto rank) {
+    return with_basis(source.basis, source.dimensions, [&](const auto basis, const auto rank) {
         constexpr int axes = decltype(rank)::value;
         const float distance = source.wave.type == metal_wave_type_code_rings ? metal::length(point.xy) : point.x;
         return source_level<Value, decltype(basis)::value, axes>(source, point, float3(distance, point.z, axes == 4 ? point.w : 0.0F), field, metal::float2x2(pixel));
@@ -1042,11 +1082,13 @@ template <typename Value, metal_noise_basis_code Basis, int Rank>
 
 template <typename Value = Dual<2>, typename Pixel = float>
 [[gnu::always_inline]] static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const Pixel pixel = 0.0F) -> Value {
-    return with_noise(source, [&](const auto basis, const auto rank) { return noise_sample<Value, decltype(basis)::value, decltype(rank)::value>(source, point, field, metal::float2x2(pixel)); });
+    return with_basis(source.basis, source.dimensions, [&](const auto basis, const auto rank) {
+        return noise_sample<Value, decltype(basis)::value, decltype(rank)::value>(source, point, field, metal::float2x2(pixel));
+    });
 }
 
 [[gnu::always_inline]] static inline auto noise_pair(const metal_noise_source_parameters source, const float4 point, const uint2 fields, const float footprint = 0.0F) -> float2 {
-    return with_noise(source, [&](const auto basis, const auto rank) {
+    return with_basis(source.basis, source.dimensions, [&](const auto basis, const auto rank) {
         constexpr auto code = decltype(basis)::value;
         const auto sample = [&](const uint field) { return noise_sample<float, code, decltype(rank)::value>(source, point, field, metal::float2x2(footprint)); };
         const float first = sample(fields.x);
@@ -1268,4 +1310,86 @@ static inline auto self_affine_fields(const Surface_location at,
 static inline auto uneven(const float3 at, const float size, const float hurst, const float deviation, const float blur, const uint seed) -> float {
     return deviation > 0.0F && size > 0.0F ? wander(at, size, hurst, 1.0F, blur, seed).uneven(0)(deviation) : 1.0F;
 }
+
+// --- [NOISE_FIELDS]
+
+struct Noise_place {
+    float4 at;
+    metal::float2x4 steps;
+    float4 hidden;
+    int4 period;
+    int rank;
+
+    template <int Rank>
+    [[gnu::always_inline]] auto place() const -> Place<Rank, 2, true, true> {
+        constexpr int L = Place<Rank, 2>::lanes;
+        const auto axes =
+            Dual_vector<L, 2>::made([&](const int axis) { return axis < Rank ? Dual<2>(at[axis], float2(steps[0][axis], steps[1][axis]), metal::float2x2(0.0F), hidden[axis]) : Dual<2>(); });
+        return {axes, metal::float2x2(1.0F), lanes_of<L, int>([&](const int axis) { return axis < Rank ? period[axis] : 0; }), 0U, 0U};
+    }
+};
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_noise::placed(const Field_site at, const Read read) const -> Noise_place {
+    const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
+    const float4 rate(safe_div(float3(1.0F), float3(wavelength)), evolution);
+    const float4 whole(laid.period, period);
+    const float4 laps = whole * rate;
+    const float4 cells = lanes_of<4, float>([&](const int axis) { return laps[axis] > 0.0F ? metal::max(pattern_repeat_count(laps[axis], metal::floor(laps[axis])), 1.0F) : 0.0F; });
+    const float4 fitted = metal::select(rate, safe_div(cells, whole), cells > 0.0F);
+    const uint4 varying = uint4(fitted > 0.0F);
+    const uint4 before(0U, varying.x, varying.x + varying.y, varying.x + varying.y + varying.z);
+    const auto packed = [&](const float4 along) { return lanes_of<4, float>([&](const int lane) { return metal::dot(along, float4(varying * uint4(before == uint(lane)))); }); };
+    const float4 travel(float3(drift), -1.0F);
+    const float4 swept = travel * laid.shutter * fitted;
+    return {
+        packed((float4(laid.point, 0.0F) - travel * laid.time) * fitted),
+        metal::float2x4(packed(float4(laid.dx, 0.0F) * fitted), packed(float4(laid.dy, 0.0F) * fitted)),
+        packed(swept * swept / 12.0F),
+        int4(packed(cells)),
+        metal::max(int(before.w + varying.w), 1)
+    };
+}
+
+template <metal_noise_basis_code Basis, typename At>
+[[gnu::always_inline]] inline auto field_noise::answered(const At at, const uint field) const -> Field_sample {
+    const auto ranked_level = [](const Dual<2> level) { return Field_sample(beyond_slope(level), beyond_slope(ranked(level))); };
+    if constexpr (Basis == metal_noise_basis_code_perlin) {
+        return ranked_level(gradient_noise(field).octaves(Cascade{octaves, perlin})(at));
+    } else if constexpr (Basis == metal_noise_basis_code_gabor) {
+        const Wavelets<> wavelets{.frequency = gabor.frequency, .spread = 1.0F - gabor.anisotropy, .impulses = impulses, .heading = {gabor.orientation}};
+        const auto waves = wavelets(at.branched(field));
+        return Field_sample(beyond_slope(waves[1]), beyond_slope(ranked(waves[1])), beyond_slope(phase_of(waves)));
+    } else if constexpr (Basis == metal_noise_basis_code_shard) {
+        constexpr float dullest = 0x1p-6F;
+        return ranked_level(shard_noise(metal::max(shard.sharpness, dullest), field, shard.count).octaves(Octaves<metal_fractal_code_fbm, metal_octaves_limit_cells>{octaves})(at));
+    } else if constexpr (Basis == metal_noise_basis_code_voronoi) {
+        const auto own = [&] {
+            return Cells<Minkowski_norm, 1U>{{voronoi.exponent}, voronoi.randomness, 0.0F}(at.branched(field).branched(0U).moved(at.at + 0.5F * (1.0F - voronoi.randomness))).level();
+        };
+        return Field_sample(beyond_slope(voronoi_noise(voronoi, octaves, field)(at)), Dual<2>(), Dual<2>(), drawn != 0U ? own() : Dual<2>());
+    } else if constexpr (Basis == metal_noise_basis_code_wave) {
+        const float bending = safe_div(distortion * math_tau * noise_reach, normalized_deviation(octaves));
+        return beyond_slope(wave_noise(wave, octaves, bending, field)(at));
+    } else if constexpr (Basis == metal_noise_basis_code_magic) {
+        constexpr float repeat = math_tau / 5.0F;
+        return beyond_slope(magic_noise(magic.depth, distortion)(at.moved(at.at * repeat)));
+    } else {
+        return white_noise(field)(at);
+    }
+}
+
+template <metal_noise_basis_code Basis, int Rank>
+[[gnu::noinline]] static inline auto noise_answer(const thread field_noise& noise, const thread Noise_place& laid) -> Field_sample {
+    constexpr bool bends = Basis != metal_noise_basis_code_wave && Basis != metal_noise_basis_code_magic;
+    const uint field = branch(noise.seed, 0U);
+    return noise.template answered<Basis>(domain_warped(laid.template place<Rank>(), bends ? noise.distortion : 0.0F, noise.stages, field), branch(field, 1U));
+}
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_noise::operator()(const Field_site at, const Read read) const -> Field_sample {
+    const Noise_place laid = placed(at, read);
+    return with_basis(basis, laid.rank, [&](const auto known, const auto rank) { return noise_answer<decltype(known)::value, decltype(rank)::value>(*this, laid); });
+}
+
 #endif

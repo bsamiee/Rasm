@@ -7,6 +7,7 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "noise.h"
 #include "pictures.h"
 #include "pressing.h"
 #include "scatter.h"
@@ -24,6 +25,7 @@
     APPLY(pressing) \
     APPLY(shape) \
     APPLY(stroke) \
+    APPLY(noise) \
     APPLY(scatter)
 
 #define FIELD_KIND(name) field_kind_##name,

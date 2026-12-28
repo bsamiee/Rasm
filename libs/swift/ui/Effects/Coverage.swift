@@ -273,12 +273,14 @@ extension Coverage {
             return .following(Following(shape, at: Self.knots(from: -edge, to: edge) { share in 1 - share.eased }))
         case (.clouds(let scale, let octaves, let drift, let seed), nil):
             let wavelength = Float(max(scale, 0.01)) * side
-            let domain = field_noise_domain(
-                place: place(.center), wavelength: .init(x: wavelength, y: wavelength, z: 0), drift: .init(x: Float(drift.dx) * side, y: Float(drift.dy) * side, z: 0), evolution: 0, period: 0,
-                clock: 0, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self), distortion: 0, stages: 0)
-            let waves = metal_octaves_parameters(detail: Float(min(max(octaves, 1), 8) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
-            let noise = Field(field_noise(domain: domain, octaves: waves, law: metal_perlin_parameters(fractal: .fbm, offset: 0, gain: 0)))
-            return .following(Following(noise, at: Self.knots(from: -0.16, to: 0.16, \.eased)))
+            var noise = field_noise()
+            noise.place = place(.center)
+            noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
+            noise.drift = .init(x: Float(drift.dx) * side, y: Float(drift.dy) * side, z: 0)
+            noise.seed = seed
+            noise.basis = .perlin
+            noise.octaves = metal_octaves_parameters(detail: Float(min(max(octaves, 1), 8) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+            return .following(Following(Field(noise), at: Self.knots(from: -0.57, to: 0.57, \.eased)))
         case (.clusters(let spacing, let size, let share, let seed), nil):
             let cell = Double(max(spacing, 0.02))
             let points = Double(side)
