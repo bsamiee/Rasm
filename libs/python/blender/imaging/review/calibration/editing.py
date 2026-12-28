@@ -361,14 +361,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *self.sampling_commands,
             self.flipping,
             *self.framing_commands,
-            QuadHandles(
-                key="chart_corners",
-                read=partial(self.quad_edit, addon),
-                transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}),
-                corners=True,
-                condition=imaged,
-                triggers=(bpy.types.Scene, bpy.types.Image),
-            ),
+            QuadHandles(key="chart_corners", read=self.quad_edit, transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}), corners=True, condition=imaged, triggers=(bpy.types.Scene, bpy.types.Image)),
             GizmoGroup(key="chart", space="IMAGE_EDITOR", read=lambda _addon, context: Ok(Some(context)), gizmos=flips, condition=imaged),
         )
 

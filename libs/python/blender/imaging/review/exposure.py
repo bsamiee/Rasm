@@ -252,7 +252,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
             addon.scheduler.repeat(step)
             return Ok(None)
 
-        def region(context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
+        def region(_addon: Addon, context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
             def edit(scene: bpy.types.Scene, metering: Metering) -> Option[QuadEdit]:
                 handle = IdReference.of(scene)
 
