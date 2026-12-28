@@ -14,7 +14,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(relief) material_engraving {
         MEANING("Tools in the order they cut, pointed, round or flat, each with its burr and the deepest it goes. The feed steps the passes that clear what is wider than the edge, "
                 "and a tool that stays straight across the line counts its depth from the ground, so a later one finishes what an earlier one cleared");
     material_lay lay MEANING("Way all of them follow, the line that was drawn");
-    material_shapes figure MEANING("What is cleared whole in place of a line: a figure drawn as the distance from its edge, shapes in rows, or both");
+    material_shapes figure MEANING("What is cleared whole in place of a line, from the front of the plane it lies on: a figure drawn as the distance from its edge, shapes in rows, or both");
     material_chipping chips MEANING("Chips the edges of the cut lose in a body that breaks before it bends, as stone, concrete and glass do. Metal and wax turn up the burr of a tool in their place");
     float breakout PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance the edge of a line breaks back where a later one runs out into it, in the bodies that chip") USUAL(0.0F, 0.01F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the face the edge leaves, a bright cut in metal lying below that of the ground") USUAL(0.05F, 0.7F);
@@ -86,7 +86,8 @@ struct Engraved_face {
     const float lip = fold(passes, 0.0F, [&](const uint index, const float widest) { return metal::max(widest, 2.0F * tools.first[index].cut.burr_width); });
     const float beside = metal::max(chipping ? chips.reach() + breakout : 0.0F, lip) + at.footprint();
     const auto cutting = [&]() -> Engraved_face {
-        const Drawn_stroke way = drawn ? led(0U).drawn(at, beside) : Drawn_stroke{.edge = figure.nearest(held).outside};
+        const float front = drawn ? 0.0F : metal::saturate(figure.located(held).normal().z);
+        const Drawn_stroke way = drawn ? led(0U).drawn(at, beside) : front > 0.0F ? Drawn_stroke{.edge = figure.nearest(held).outside, .upright = front} : Drawn_stroke{};
         const auto engraved = [&]() -> Engraved_face {
             const Abraded made = fold(passes, Abraded{.relief = Worked_relief::found(held), .roughness = roughness}, [&](const uint index, const Abraded& before) {
                 const material_tool_marks tool = led(index);
@@ -130,9 +131,8 @@ struct Engraved_face {
     const Surface_state face = metal::isfinite(own.edge.value) ? engraved() : held;
     const auto opened = [&](const Surface_state left, const Abraded made) { return pierced(left, Impression{.rise = -made.loss, .pressed = made.renewed}); };
     const auto through = [&] {
-        const Surface_location behind = held.site.moved(-held.site.normal(), thickness);
-        const Engraved_face other = figure.stated(held) ? Engraved_face{} : cut(held.with<&Surface_state::site>(with<&Surface_location::outward>(behind, -behind.outward)));
-        return opened(opened(face, own.made), other.made);
+        const auto behind = [&](const Surface_location at) { return with<&Surface_location::outward>(at.moved(-at.normal(), thickness), -at.outward); };
+        return opened(opened(face, own.made), cut(held.with<&Surface_state::site, &Surface_state::stock>(behind(held.site), behind(held.stock))).made);
     };
     return thickness > 0.0F ? through() : face;
 }
