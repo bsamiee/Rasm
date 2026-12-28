@@ -79,7 +79,7 @@ internal static class ProceduralKernels {
             ProceduralField.Tiled tiled => new Work.Kernel(KernelRecord.Of(bind => new metal_tiled_parameters {
                 tile = bind(tiled.Tile), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag,
                 seed = tiled.Seed.Map(static seed => seed.Parameters()).IfNone(new metal_seed_parameters()),
-            })),
+            }).Called(ShaderFunction.Tiled)),
             ProceduralField.NoiseMask mask => Work.Draw(mask, generated.Extent, static (scope, held, destination) =>
                 scope.Record(nameof(Planners.imaging_noise_mask_plan), _ => new imaging_noise_mask {
                     domain = held.Domain, frames = (uint)held.Frames, seed = held.Seed, spread = held.Deviation, persistence = held.Persistence,
@@ -87,7 +87,7 @@ internal static class ProceduralKernels {
             ProceduralField.Patches patches => Selections.Patched(patches, generated.Extent),
             ProceduralField.Distance distance => Interpreted(distance.Field, distance.Frame, static header => KernelRecord.Of(header).Called(ShaderFunction.Distance)),
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
-                KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
+                KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap }).Called(ShaderFunction.Focus)),
             ProceduralField.Spread spread => Work.Draw(spread, generated.Extent, Lenses.Spread),
             ProceduralField.Noise noise => Selections.Shown(noise, generated.Extent),
             ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, nameof(ProceduralField.STMap)),
@@ -118,7 +118,7 @@ internal static class ProceduralKernels {
         => KernelRecord.Of(new metal_normals_parameters {
             seed = normals.Seed.Parameters(),
             has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0),
-        });
+        }).Called(ShaderFunction.Normals);
 
     private static Work Formed(ProceduralField.DensityLayer layer, PixelExtent extent) {
         VortexField vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) });
