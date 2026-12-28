@@ -327,8 +327,7 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     const auto broad = [&] { return highlight(material_property_haze_roughness, material_property_haze_anisotropy); };
     const auto joined = [&] {
         const float4 haze = held(material_property_haze);
-        const float2 share = haze.a * metal::dot(haze.rgb, float3(1.0F / 3.0F)) * float2(1.0F, held(material_property_haze_within).x);
-        return material_highlight_joined(core(), broad(), safe_div(share.x - share.y, 1.0F - share.y));
+        return material_highlight_joined(core(), broad(), haze.a * metal::dot(haze.rgb, float3(1.0F / 3.0F)) * (1.0F - held(material_property_haze_within).x));
     };
     const auto coat = [&] {
         return material_highlight_resolved(

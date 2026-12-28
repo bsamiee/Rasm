@@ -74,11 +74,10 @@ static inline packed_float2 material_exchange_leaning(const packed_float2 moment
 }
 
 static inline material_highlight material_exchange_highlight(const metal_surface_properties surface) {
-    const float haze = (surface.haze.x + surface.haze.y + surface.haze.z) / 3.0F * surface.haze.w;
-    const float within = haze * surface.haze_within;
+    const float faced = (surface.haze.x + surface.haze.y + surface.haze.z) / 3.0F * surface.haze.w * (1.0F - surface.haze_within);
     const material_highlight core = {surface.roughness, {surface.anisotropy.x, surface.anisotropy.y}};
     const material_highlight broad = {surface.haze_roughness, {surface.haze_anisotropy.x, surface.haze_anisotropy.y}};
-    return material_highlight_joined(core, broad, within < 1.0F ? (haze - within) / (1.0F - within) : 0.0F);
+    return material_highlight_joined(core, broad, faced);
 }
 
 MEANING("Surface as a file holds it that knows one body, one metal, one highlight and one coat, as glTF and USD Preview Surface do") static inline material_exchange material_exchanged(
