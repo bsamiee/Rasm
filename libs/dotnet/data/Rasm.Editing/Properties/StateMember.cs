@@ -182,36 +182,29 @@ internal sealed record Making<T, TArgs>(Seq<Argument> Arguments, Lazy<Func<TArgs
     private readonly Lazy<Seq<Assignment<TArgs>>> _assignments = new(() =>
         Arguments.Map(static argument => StateShape.Opened(argument.Shape.ParameterType, new Assigning<TArgs>(argument))).Strict());
 
-    internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values)
-        => Try.lift(() => {
+    internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values) => Construct(Some(values));
+
+    internal override Fin<T> Bare() => Construct(None);
+
+    private Fin<T> Construct(Option<Seq<(bool Stated, object? Value)>> values)
+        => Try.lift(Fin<T> () => {
             TArgs args = Start.Value();
             try {
-                return _assignments.Value.Zip(values).FoldM(unit, (_, row) => row.First(ref args, row.Second.Stated, row.Second.Value)).As() switch {
-                    Fin<LanguageExt.Unit>.Fail { Error: var error } => error,
-                    _ when args.AreRequiredArgumentsSet => Finished(ref args),
-                    _ => Fault.Of(EditingReason.Missing, typeof(T)),
-                };
+                return values.Match<Fin<LanguageExt.Unit>>(
+                    Some: supplied => _assignments.Value.Zip(supplied).FoldM(unit, (_, row) => row.First(ref args, row.Second.Stated, row.Second.Value)).As(),
+                    None: static () => unit) switch {
+                        Fin<LanguageExt.Unit>.Fail { Error: var error } => error,
+                        _ when values.IsSome && !args.AreRequiredArgumentsSet => Fault.Of(EditingReason.Missing, typeof(T)),
+                        _ => Finish.Value switch {
+                            Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Left(var invoke) => invoke(ref args),
+                            Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Right(var construct) => construct(ref args),
+                            _ => Fault.Of(EditingReason.Unfit, typeof(T)),
+                        },
+                    };
             } finally {
                 args.Return();
             }
         }).Run();
-
-    internal override Fin<T> Bare()
-        => Try.lift(() => {
-            TArgs args = Start.Value();
-            try {
-                return Finished(ref args);
-            } finally {
-                args.Return();
-            }
-        }).Run();
-
-    private Fin<T> Finished(ref TArgs args)
-        => Finish.Value switch {
-            Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Left(var invoke) => invoke(ref args),
-            Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Right(var construct) => construct(ref args),
-            _ => Fault.Of(EditingReason.Unfit, typeof(T)),
-        };
 }
 
 internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Shape, Option<IPropertyShape> Property, Seq<Argument> Related,
@@ -302,8 +295,10 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
         Option<T> Seeded() => declared.Bind(static read => read())
             || makers.Choose(static make => make.Made(make.Arguments.Map(static _ => Option<object>.None)).ToOption()).Head;
 
-        Option<StateMember> Find(Key key) => properties.Find(key).Map(property => members.GetOrAdd(key, named => new Lazy<StateMember>(
-            () => Member(named, property.Name, property.PropertyType, Some(property), makers.Bind(static make => make.Arguments).Filter(argument => argument.Reads(property))))).Value);
+        Option<StateMember> Find(Key key) => properties.Find(key).Map(property => members.GetOrAdd(key, Open, property).Value);
+
+        Lazy<StateMember> Open(Key named, IPropertyShape property)
+            => new(() => Member(named, property.Name, property.PropertyType, Some(property), makers.Bind(static make => make.Arguments).Filter(argument => argument.Reads(property))));
 
         StateMember Member(Key key, string name, ITypeShape type, Option<IPropertyShape> property, Seq<Argument> related)
             => StateShape.Opened(type, new MemberOpening<T>(key, name, type, property, related, rebuilding, (at, owner) => Find(at).Bind(member => member.Held(owner)), () => defaults.Value));
