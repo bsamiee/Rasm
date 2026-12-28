@@ -9,20 +9,40 @@
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
-                "depth": 0.028,
-                "loss": 0.081,
-                "cycles": 4,
-                "curl": 0.58,
+                "depth": 0.0225,
+                "loss": 0.038,
+                "cycles": 0,
+                "curl": 0.71,
                 "pattern": {
-                    "network": { "walls": { "amplitude": 0.022, "wavelength": 1.32, "hurst": 0.73, "finest": 0.24, "ductility": 0.54 }, "maturity": 0.93, "attitude": { "strike": 0.64 }, "spread": 0.93, "aperture_spread": 0.44, "spacing": 1, "length": 1, "rounding": 0.08 },
-                    "motion": { "rise": 0.0044, "tilt": 0.034 },
-                    "filling": { "body": { "color": [0.452, 0.281, 0.143] }, "open": 0.52, "batter": 0.66, "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0017, "opacity": 0.86, "margin_spread": 0.24 },
-                    "chips": { "size": 0.014, "share": 0.095, "gathering": 0.007 }
+                    "network": {
+                        "walls": { "amplitude": 0.008, "wavelength": 0.41, "hurst": 0.73, "finest": 0.092, "ductility": 0.54 },
+                        "maturity": 0.42,
+                        "attitude": { "strike": 0.38 },
+                        "spread": 0.84,
+                        "aperture_spread": 0.19,
+                        "spacing": 1.16,
+                        "length": 1.19,
+                        "rounding": 0.058,
+                        "finest": 0.278,
+                        "division": 0.82,
+                        "turn": 0.5,
+                        "bend": 0.19,
+                        "scaling": 1.34,
+                        "share": 0.96,
+                        "sheets": 1,
+                        "ratio": 0.31,
+                        "taper": 0.55,
+                        "ligament": 0.44,
+                        "curving": 0.21
+                    },
+                    "motion": { "rise": 0.0034, "tilt": 0.034 },
+                    "filling": { "body": { "color": [0.452, 0.281, 0.143] }, "open": 0.57, "batter": 0.66, "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0017, "opacity": 0.86, "margin_spread": 0.24 },
+                    "chips": { "size": 0.012, "share": 0.095, "gathering": 0.007 }
                 },
-                "loosened": 1.8,
+                "loosened": 1.44,
                 "curl_spread": 0.22,
-                "curl_patch": 0.12,
-                "spacing": 0.16
+                "curl_patch": 0.038,
+                "spacing": 0.046
             }
         ]
     },
@@ -75,34 +95,22 @@
         "reference": "Cracked Clay Ground_12358_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.068, 0.041, 0.029] }, "relief": 0.00014, "speckle": 0.14, "pitch": 0.009, "moisture": 0.21 }, "swell": { "amplitude": 0.00083 } },
+            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.068, 0.041, 0.029] }, "relief": 0.00023, "speckle": 0.14, "pitch": 0.009, "moisture": 0.21 }, "swell": { "amplitude": 0.00043 }, "stones": { "aggregate": { "packing": { "grading": "gravel" } } } },
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
-                "depth": 0.016,
-                "loss": 0.046,
-                "cycles": 5,
+                "depth": 0.011,
+                "loss": 0.036,
+                "cycles": 2,
                 "curl": 0.19,
                 "pattern": {
-                    "network": {
-                        "walls": { "amplitude": 0.018, "wavelength": 0.85, "hurst": 0.72, "finest": 0.027 },
-                        "maturity": 1,
-                        "attitude": { "strike": 0.64 },
-                        "bend": 0.34,
-                        "turn": 1.2,
-                        "spread": 0.95,
-                        "division": 0.11,
-                        "coarsening": 0,
-                        "aperture_spread": 0.95,
-                        "spacing": 1.17,
-                        "length": 1.24,
-                        "rounding": 0.083
-                    },
-                    "motion": { "rise": 0.00052, "tilt": 0.0046 },
-                    "filling": { "body": { "color": [0.021, 0.012, 0.01] }, "open": 0.27, "margin": { "color": [0.184, 0.121, 0.079] }, "margin_width": 0.0018, "opacity": 0.92, "margin_spread": 1.25 },
-                    "chips": { "size": 0.007, "share": 0.18, "gathering": 0.008 }
+                    "network": { "walls": { "amplitude": 0.026, "wavelength": 0.85, "finest": 0.066 }, "maturity": 0.44, "attitude": { "strike": 0.64 }, "bend": 0.34, "spread": 0.81, "division": 0.71, "aperture_spread": 0.95, "spacing": 1.17, "length": 1.24, "rounding": 0.072, "finest": 0.56 },
+                    "motion": { "rise": 0.00025, "tilt": 0.0046 },
+                    "filling": { "body": { "color": [0.021, 0.012, 0.01] }, "open": 0.21, "margin": { "color": [0.117, 0.081, 0.053] }, "margin_width": 0.00067, "opacity": 0.66, "margin_spread": 1.08 },
+                    "chips": { "size": 0.009, "share": 0.19, "gathering": 0.008 }
                 },
-                "drying": 0.36
+                "drying": 0.4,
+                "spacing": 0.096
             }
         ]
     },
@@ -112,33 +120,21 @@
         "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.259, 0.188, 0.152] }, "speckle": 0.135, "relief": 0.00035, "pitch": 0.008, "mottle": 0.15 } },
+            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.259, 0.188, 0.152] }, "speckle": 0.135, "relief": 0.00022, "pitch": 0.008, "mottle": 0.117 }, "swell": { "amplitude": 0.00112 } },
             {
                 "stage": "material_shrinkage",
                 "base": "lake_bed",
-                "depth": 0.024,
-                "loss": 0.021,
-                "cycles": 24,
+                "depth": 0.017,
+                "loss": 0.017,
+                "cycles": 10,
                 "curl": 0.19,
                 "pattern": {
-                    "network": {
-                        "walls": { "amplitude": 0.046, "wavelength": 0.85, "hurst": 0.52, "finest": 0.027 },
-                        "maturity": 1,
-                        "attitude": { "strike": 0.64 },
-                        "bend": 0.34,
-                        "turn": 1.2,
-                        "spread": 0.95,
-                        "division": 0.11,
-                        "coarsening": 0,
-                        "aperture_spread": 0.61,
-                        "spacing": 1.17,
-                        "length": 1.24,
-                        "rounding": 0.083
-                    },
-                    "motion": { "rise": 0.00052, "tilt": 0.0046 },
-                    "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.34, "margin": { "color": [0.17, 0.119, 0.083] }, "margin_width": 0.0022, "opacity": 0.59 },
+                    "network": { "walls": { "amplitude": 0.024, "wavelength": 0.85, "hurst": 0.65, "finest": 0.084 }, "maturity": 0.81, "attitude": { "strike": 0.64 }, "spread": 0.81, "aperture_spread": 0.61, "spacing": 1.25, "length": 1.33, "rounding": 0.11, "finest": 0.63, "scaling": 1.24 },
+                    "motion": { "rise": 0.00042, "tilt": 0.0046 },
+                    "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.31, "margin": { "color": [0.17, 0.119, 0.083] }, "margin_width": 0.0011, "opacity": 0.56 },
                     "chips": { "size": 0.002, "share": 0.26, "gathering": 0.002 }
-                }
+                },
+                "spacing": 0.095
             },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.069, 0.07, 0.074] } } }
         ]

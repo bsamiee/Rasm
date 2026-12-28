@@ -9,7 +9,7 @@
             {
                 "stage": "material_rock",
                 "base": "onyx",
-                "layering": { "folds": { "swell": { "amplitude": 0.078, "wavelength": 1.21, "hinge": 0.83 }, "dome": { "amplitude": 0.006 } }, "laminae": { "thickness": 0.0017 }, "beds": { "gradation": 0.42, "thickness": 0.013 } },
+                "layering": { "folds": { "swell": { "amplitude": 0.078, "wavelength": 1.21, "hinge": 0.83 }, "dome": { "amplitude": 0.006 } }, "laminae": { "thickness": 0.0017 }, "beds": { "gradation": 0.72, "thickness": 0.013 } },
                 "veils": { "size": 0.012, "stretch": 2, "contrast": 0.086, "hurst": 0.41 },
                 "minerals": { "clear": { "body": { "color": [0.767, 0.746, 0.753] } }, "gray": { "body": { "color": [0.636, 0.612, 0.593] } }, "blue": { "body": { "color": [0.663, 0.636, 0.621] } }, "milk": { "body": { "color": [0.828, 0.817, 0.824] } } },
                 "mottle": { "contrast": 0.17 },
@@ -28,8 +28,8 @@
                 "stage": "material_rock",
                 "base": "onyx_green",
                 "slabs": { "turn": 0.63 },
-                "minerals": { "clear": { "body": { "color": [0.249, 0.315, 0.201] } }, "green": { "body": { "color": [0.122, 0.194, 0.123] } }, "iron": { "body": { "color": [0.239, 0.158, 0.085] } }, "milk": { "body": { "color": [0.468, 0.506, 0.363] } } },
-                "layering": { "folds": { "swell": { "amplitude": 0.068, "wavelength": 1.14, "hinge": 1.22, "persistence": 0.89, "roughness": 0.39, "octaves": 3 } }, "beds": { "thickness": 0.016 } },
+                "minerals": { "clear": { "body": { "color": [0.249, 0.315, 0.201] } }, "green": { "body": { "color": [0.107, 0.157, 0.094] } }, "iron": { "body": { "color": [0.243, 0.104, 0.043] } }, "milk": { "body": { "color": [0.39, 0.453, 0.336] } } },
+                "layering": { "folds": { "swell": { "amplitude": 0.09, "wavelength": 1.14, "hinge": 1.22, "persistence": 0.89, "roughness": 0.39, "octaves": 3 } }, "beds": { "thickness": 0.019, "gradation": 0.87 } },
                 "veils": { "size": 0.023, "stretch": 3, "contrast": 0.32, "hurst": 0.52 },
                 "growth": { "relief": 0.019 },
                 "veins": { "healed": { "fractures": { "filling": { "opacity": 0.24 } } } }
@@ -46,8 +46,11 @@
             {
                 "stage": "material_rock",
                 "base": "onyx_amber",
-                "layering": { "folds": { "swell": { "amplitude": 0.228, "wavelength": 1.06 } }, "attitude": { "strike": -1.02, "lean": 0.21 } },
-                "veins": { "healed": { "width": 0.0025, "spacing": 0.4, "fractures": { "filling": { "opacity": 0.66 }, "motion": { "offset": 0.006 } } } }
+                "layering": { "folds": { "swell": { "amplitude": 0.196, "wavelength": 0.954, "roughness": 0.296 } }, "attitude": { "strike": -1.02, "lean": 0.205 }, "beds": { "variation": 0.49, "pinching": 0.77 } },
+                "veins": { "healed": { "width": 0.0025, "spacing": 0.4, "fractures": { "filling": { "opacity": 0.39 }, "motion": { "offset": 0.006 } } } },
+                "minerals": { "amber": { "body": { "color": [0.644, 0.135, 0.021] } }, "milk": { "body": { "color": [0.667, 0.684, 0.705] } } },
+                "veils": { "contrast": 0.38 },
+                "partings": { "break in growth": { "mineral": "amber" } }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -58,7 +61,15 @@
         "reference": "Polished Red Onyx Stone, Amber_13161_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_rock", "base": "onyx_amber", "layering": { "folds": { "swell": { "amplitude": 0.287, "wavelength": 0.76 } }, "attitude": { "strike": -0.86, "lean": 0.24 } }, "veins": { "healed": { "width": 0, "fractures": { "network": { "aperture": 0 } } } } },
+            {
+                "stage": "material_rock",
+                "base": "onyx_amber",
+                "layering": { "folds": { "swell": { "amplitude": 0.212, "wavelength": 0.795 }, "dome": { "amplitude": 0.0141 } }, "attitude": { "strike": -0.86, "lean": 0.266 }, "beds": { "pinching": 0.86, "thickness": 0.02 } },
+                "veins": { "healed": { "width": 0, "fractures": { "network": { "aperture": 0 } } } },
+                "minerals": { "clear": { "body": { "color": [0.749, 0.218, 0.032] } }, "milk": { "body": { "color": [0.649, 0.629, 0.567] } } },
+                "strata": { "milky": { "content": [0.152, 0.027, 0.516], "share": 2.14 } },
+                "veils": { "contrast": 0.49 }
+            },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     }

@@ -5,7 +5,22 @@
         "reference": "Lava 004_ambientCG#procedural",
         "width": 2.5,
         "source": "Width estimated at the scale of the volcanic flow",
-        "formed": [{ "stage": "material_lava", "base": "streaming", "cooling": 7.6, "renewal": 2.05, "core": 1540, "folds": { "wavelength": 0.023, "steepness": 0.102, "run": 16, "spread": 0.084 }, "crossflow": 0.087, "drag": 0.107, "refolding": 10 }]
+        "formed": [
+            {
+                "stage": "material_lava",
+                "base": "streaming",
+                "cooling": 9.8,
+                "renewal": 2.61,
+                "core": 1925,
+                "folds": { "wavelength": 0.021, "steepness": 0.103, "run": 32, "spread": 0.031, "sharpness": -0.81, "direction": 1.55 },
+                "crossflow": 0.039,
+                "drag": 0.107,
+                "refolding": 9,
+                "lobe": 1.51,
+                "crust": { "body": { "free_path": [0.00104, 0.00057, 0.00034] } },
+                "swell": { "wavelength": 0.85, "finest": 0.231, "amplitude": 0.0133, "hurst": 0.87 }
+            }
+        ]
     },
     {
         "name": "ambientcg-lava-005",
@@ -13,6 +28,20 @@
         "reference": "Lava 005_ambientCG#procedural",
         "width": 2.5,
         "source": "Width estimated at the scale of the volcanic flow",
-        "formed": [{ "stage": "material_lava", "base": "streaming", "cooling": 15.63, "renewal": 4.39, "core": 1506, "crossflow": 0.31, "folds": { "run": 12, "spread": 0.142 } }]
+        "formed": [
+            {
+                "stage": "material_lava",
+                "base": "streaming",
+                "cooling": 9.4,
+                "renewal": 3.24,
+                "core": 1630,
+                "crossflow": 0.086,
+                "folds": { "run": 28, "spread": 0.095, "steepness": 0.081, "sharpness": -0.84, "wavelength": 0.017 },
+                "drag": 0.117,
+                "crust": { "body": { "free_path": [0.00086, 0.00038, 0.00046] } },
+                "swell": { "wavelength": 0.455, "finest": 0.438, "amplitude": 0.0127, "hurst": 0.86 },
+                "lobe": 0.96
+            }
+        ]
     }
 ]

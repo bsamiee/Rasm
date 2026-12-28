@@ -9,7 +9,7 @@
                 "stage": "material_rock",
                 "base": "sandstone_cliff",
                 "slabs": { "turn": -0.035 },
-                "splitting": { "walls": { "amplitude": 0.061, "wavelength": 5.82, "hurst": 0.89, "stretch": 5.1, "direction": 1.49, "skew": -1.76, "finest": 0.72, "ductility": 0.73 }, "riser": 0.5, "raggedness": 0.006, "contact": "bed" },
+                "splitting": { "walls": { "amplitude": 0.072, "wavelength": 5.82, "hurst": 0.89, "stretch": 5.1, "direction": 1.49, "skew": -1.76, "finest": 0.72, "ductility": 0.73 }, "riser": 0.48, "raggedness": 0.006, "contact": "bed" },
                 "recession": 0.041,
                 "veils": { "size": 0.2236, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
                 "mottle": { "size": 1.183, "stretch": 1.56, "contrast": 0.42, "hurst": 0.56 },
@@ -21,10 +21,10 @@
                         "mineral": "iron",
                         "bodies": {
                             "grading": { "sieves": [{ "opening": 1.27, "passing": 1 }, { "opening": 0.64, "passing": 0.56 }, { "opening": 0.16 }] },
-                            "volume": 0.032,
+                            "volume": 0.023,
                             "alignment": 0.69,
                             "shape": { "flatness": 0.63, "elongation": 0.87, "roundness": 0.62, "raggedness": 0.24, "fraying": 0.44 },
-                            "clustering": { "reach": [3.8, 2.6, 3.7], "contrast": 2.91 }
+                            "clustering": { "reach": [3.8, 2.6, 3.7], "contrast": 3.27 }
                         },
                         "openness": 0.44,
                         "concentration": 0.59,
@@ -37,26 +37,31 @@
                 "stage": "material_fractures",
                 "base": "joints",
                 "network": {
-                    "walls": { "amplitude": 0.084, "wavelength": 4.8, "hurst": 0.76, "finest": 0.17, "ductility": 0.76 },
-                    "spacing": 6.68,
-                    "length": 21,
+                    "walls": { "amplitude": 0.085, "wavelength": 4.8, "hurst": 0.76, "finest": 0.099, "ductility": 0.76 },
+                    "spacing": 6.1,
+                    "length": 23,
                     "attitude": { "strike": 0.023 },
-                    "aperture": 0.045,
-                    "depth": 0.085,
-                    "turn": 0.072,
-                    "bend": 0.07,
+                    "aperture": 0.108,
+                    "depth": 0.194,
+                    "turn": 0.21,
+                    "bend": 0.093,
                     "share": 0.86,
                     "segment": 1.4,
-                    "sheets": 1,
-                    "ratio": 0.47,
-                    "finest": 6,
-                    "maturity": 0.42,
-                    "division": 0.03,
-                    "spread": 0.08,
-                    "rounding": 0.014
+                    "sheets": 2,
+                    "ratio": 0.53,
+                    "finest": 0,
+                    "spread": 0.83,
+                    "step": 0.41,
+                    "arrest": 0.82,
+                    "ligament": 0.045
                 },
-                "chips": { "base": "crumbled_lip", "size": 0.163, "share": 0.32 },
-                "motion": { "rise": 0.037, "tilt": 0.006, "curl": -0.027, "curl_reach": 0.19 }
+                "chips": { "size": 0.163, "share": 0.32 },
+                "motion": { "curl": -0.027, "curl_reach": 0.19 }
+            },
+            {
+                "stage": "material_fractures",
+                "base": "joints",
+                "network": { "finest": 0, "attitude": { "strike": 1.41 }, "spacing": 6.3, "length": 6.8, "turn": 0.38, "spread": 0.91, "bend": 0.18, "aperture": 0.08, "depth": 0.17, "arrest": 0.85, "step": 0.27, "segment": 1.42, "ligament": 0.22, "seed": 71, "aperture_spread": 0.32 }
             },
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.006, "wavelength": 1.07, "finest": 0.22, "hurst": 0.74, "skew": -4.7, "ductility": 0.76 }, "splitting": 0, "bruising": 0.075 }
         ]
