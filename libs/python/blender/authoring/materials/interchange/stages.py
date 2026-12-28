@@ -241,9 +241,9 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         prim = shade.Material.GetPrim(material)
 
         def read() -> Outcome[MaterialPlan]:
-            (document, native, candela), stage = stage_document(material), prim.GetStage()
+            (document, native), stage = stage_document(material), prim.GetStage()
             size = float(geom.GetStageMetersPerUnit(stage))
-            receiving = partial(Scene, meters_per_unit=meters, scene_meters=size, lengths=size if native else None, charts=charts(stage), white_luminance=REFERENCE_WHITE / candela, load=loaded)
+            receiving = partial(Scene, meters_per_unit=meters, scene_meters=size, lengths=size if native else None, charts=charts(stage), white_luminance=1.0, load=loaded)
             return material_plan(document, document.getMaterialNodes()[0], receiving)
 
         return bpy_call(prim.GetPath(), read).bind(lambda plan: plan)
@@ -293,11 +293,11 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
     return _hook(addon.name(bpy.types.USDHook, "materialx_import"), "MaterialX Import", material_import_poll=poll, on_material_import=install, on_import=completed)
 
 
-def stage_document(material: object, /) -> tuple[Document, bool, float]:
-    """Restates the MaterialX network of a composed material as a document, connections through plain node graphs made direct.
+def stage_document(material: object, /) -> tuple[Document, bool]:
+    """Restates the MaterialX network of a composed material as a document, connections through plain node graphs made direct and light counted as Blender does.
 
     Returns:
-        The document, whether Blender's own exporter wrote it, which counts every length in scene units, and the light in cd/m² its emission of 1 stands for, that of Blender where it states none.
+        The document, and whether Blender's own exporter wrote it, which counts every length in scene units.
 
     Raises:
         MaterialXError: The material has no such network, or one that varies in time or names a missing definition.
@@ -305,7 +305,7 @@ def stage_document(material: object, /) -> tuple[Document, bool, float]:
     prim = shade.Material.GetPrim(material)
     document = createDocument()
     document.setDataLibrary(data_library())
-    native, candela = list[bool](), list[float]()
+    native = list[bool]()
 
     def source(port: object, /) -> tuple[object, str] | object:
         """Follows an input or output to the shader or recorded graph that feeds it, or to the attribute that holds its value."""
@@ -335,16 +335,19 @@ def stage_document(material: object, /) -> tuple[Document, bool, float]:
                 node.setAttribute(name, text)
             for port in definition.getActiveInputs():
                 if held := shade.ConnectableAPI(holder).GetInput(port.getName()):
-                    linked(node, port, held)
-                    candela.extend(filter(None, (held.GetAttr().GetCustomDataByKey(CANDELA),)))
+                    linked(node, port, held, _candela(held.GetAttr()) / REFERENCE_WHITE if port.getName() == "emission_luminance" else 1.0)
             return node
 
-        def linked(node: Node, port: Input, held: object, /) -> None:
+        def linked(node: Node, port: Input, held: object, gain: float = 1.0, /) -> None:
             infos, _ = held.GetConnectedSources()
             if interface is not None and infos and infos[0].source.GetPrim() == interface and infos[0].sourceType == shade.AttributeType.Input:
                 node.addInput(port.getName(), port.getType()).setInterfaceName(str(infos[0].sourceName))
                 return
             match source(held):
+                case (_, _) if gain != 1.0:
+                    dimmed = network.node("multiply", "float", in2=gain)
+                    linked(dimmed, network.definition("multiply", "float").getActiveInputs()[0], held)
+                    made = network.connect(node, port, dimmed)
                 case (holder, name):
                     made = network.connect(node, port, placed(holder))
                     if len(defined(holder).getActiveOutputs()) > 1:
@@ -352,7 +355,7 @@ def stage_document(material: object, /) -> tuple[Document, bool, float]:
                 case attribute:
                     if (value := literal(attribute)) is None:
                         return
-                    made = network.connect(node, port, value)
+                    made = network.connect(node, port, value * gain if isinstance(value, float) and gain != 1.0 else value)
                     native.append(_written_by_blender(attribute))
                     if space := _space(attribute, shade.ConnectableAPI(usd.Attribute.GetPrim(attribute))):
                         made.setColorSpace(materialx_space(space))
@@ -429,7 +432,7 @@ def stage_document(material: object, /) -> tuple[Document, bool, float]:
             case attribute:
                 output.setValue(float(usd.Attribute.Get(attribute)))
     worn.setAttribute("blender_displacement_method", (prim.GetCustomDataByKey(_RECORD) or {}).get("blender_displacement_method", ""))
-    return document, any(native) and not prim.GetCustomDataByKey(_LOSSES), float(candela[0]) if candela else REFERENCE_WHITE
+    return document, any(native) and not prim.GetCustomDataByKey(_LOSSES)
 
 
 def _layer(attribute: object, /) -> object:
@@ -439,7 +442,13 @@ def _layer(attribute: object, /) -> object:
 
 
 def _written_by_blender(attribute: object, /) -> bool:
-    return str(sdf.Layer.documentation.__get__(_layer(attribute))).startswith("Blender v")
+    """Whether Blender's exporter stated an attribute first, whatever a layer above it says now."""
+    return any(str(spec.layer.documentation).startswith("Blender v") for spec in usd.Attribute.GetPropertyStack(attribute))
+
+
+def _candela(attribute: object, /) -> float:
+    """Light in cd/m² that a luminance of 1 stands for: what the file states, Blender's own white where Blender wrote it, and 1 as OpenPBR defines it."""
+    return float(usd.Attribute.GetCustomDataByKey(attribute, CANDELA) or (REFERENCE_WHITE if _written_by_blender(attribute) else 1.0))
 
 
 def _space(attribute: object, shader: object, /) -> str:
