@@ -424,11 +424,20 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
     public Option<AccessibilityNode> SelectionOwner(Key key)
         => Find(key).Bind(item => Ancestors(item.FullPath).Find(owner => owner.SelectsItems && owner.Items.Exists(held => held.FullPath == item.FullPath)));
 
+    public bool CanSelect(Key key, SelectionChange change)
+        => Find(key).Exists(item => item.CanSelect && SelectionOwner(item.FullPath).ForAll(owner =>
+            change == SelectionChange.Include ? item.Selected || owner.Properties.MultiSelectable || owner.SelectedCount is 0
+                : change != SelectionChange.Exclude || !item.Selected || !owner.SelectionRequired || owner.SelectedCount > 1));
+
+    [Description("No event where the item is already as the change leaves it, so neither focus nor the anchor of a range moves")]
     public Option<InputEvent> Select(Key key, SelectionChange change)
-        => Find(key).Filter(item => item.CanSelect && SelectionOwner(item.FullPath).ForAll(owner =>
-                change == SelectionChange.Include ? item.Selected || owner.Properties.MultiSelectable || owner.SelectedCount is 0
-                    : change != SelectionChange.Exclude || !item.Selected || !owner.SelectionRequired || owner.SelectedCount > 1))
+        => Find(key).Filter(item => CanSelect(item.FullPath, change) && change != (item.Selected ? SelectionChange.Include : SelectionChange.Exclude))
             .Map<InputEvent>(item => new InputEvent.Assign(item.FullPath, change));
+
+    [Description("An item joins the others where its list holds many, and takes their place where it holds one")]
+    public Option<InputEvent> Select(Key key, bool selected)
+        => Find(key).Filter(item => item.Selected != selected).Bind(item => Select(item.FullPath, !selected ? SelectionChange.Exclude
+            : SelectionOwner(item.FullPath).Exists(static owner => owner.Properties.MultiSelectable) ? SelectionChange.Include : SelectionChange.Replace));
 
     public Seq<AccessibilityNode> TitledBy(Key key) => Find(key).Bind(node => Indexed.Titles.Value.Find(node.FullPath)).IfNone([]);
 
@@ -471,13 +480,13 @@ public sealed record AccessibilityPeers<TPeer, TControl>(AccessibilityTree Tree)
     public Option<AccessibilityNode> Current(Key path, TPeer peer)
         => Peers.Find(path).Filter(held => ReferenceEquals(held, peer)).Bind(_ => Tree.FindByPath(path));
 
-    [Description("Keeps the peer of each element that is still there. The same value comes back where neither the tree nor a control changed")]
-    public (AccessibilityPeers<TPeer, TControl> Next, Seq<TPeer> Retired) Reconciled(
+    [Description("Keeps the peer of each element that is still there. None where neither the tree nor a control changed")]
+    public Option<(AccessibilityPeers<TPeer, TControl> Next, Seq<TPeer> Retired)> Reconciled(
         AccessibilityTree tree, HashMap<Key, TControl> controls, Func<TControl, bool> speaks, Func<Key, TPeer> create) {
         return ReferenceEquals(Tree, tree) && Controls.Count == controls.Count
-            && controls.ForAll((key, control) => Controls.Find(key).Exists(prior => ReferenceEquals(prior, control))) ? (this, []) : Replaced();
+            && controls.ForAll((key, control) => Controls.Find(key).Exists(prior => ReferenceEquals(prior, control))) ? None : Some(Replaced());
 
-        (AccessibilityPeers<TPeer, TControl>, Seq<TPeer>) Replaced() {
+        (AccessibilityPeers<TPeer, TControl> Next, Seq<TPeer> Retired) Replaced() {
             HashMap<Key, TPeer> peers = toHashMap(tree.Flattened.Filter(node => !node.NativeControl.Bind(controls.Find).Exists(speaks)).DistinctBy(static node => node.FullPath)
                 .Select(node => (node.FullPath, Tree.FindByPath(node.FullPath).Filter(prior => prior.Identity == node.Identity)
                     .Bind(prior => Peers.Find(prior.FullPath)).IfNone(() => create(node.FullPath)))));

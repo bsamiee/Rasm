@@ -73,6 +73,7 @@ public sealed class FormTests(RasterFixture raster) {
         Assert.Contains(amount.Name, Texts(Flattened(plain, raster.Context)), StringComparer.Ordinal);
         Assert.DoesNotContain(amount.Name, Texts(Flattened(refused, raster.Context)), StringComparer.Ordinal);
         Assert.Equal(Some(amount.Name), control.Properties.Label);
+        Assert.Equal(Some(refusal.Message), note.Text().Content);
     }
 
     [Fact]

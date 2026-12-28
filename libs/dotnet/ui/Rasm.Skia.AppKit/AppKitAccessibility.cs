@@ -64,7 +64,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         AccessibilityServesAsTitleForUIElements = [.. tree.Tree.TitledBy(node.FullPath).Choose(tree.Element)];
         AccessibilityLinkedUIElements = [.. properties.Linked.Choose(tree.Find)];
         AccessibilitySharedFocusElements = [.. properties.ActiveDescendant.Bind(tree.Find).ToSeq()];
-        AccessibilityHelp = AccessibilityProperties.Joined(properties.Description.ToSeq() + properties.StatusText.ToSeq(), distinct: true).ValueUnsafe();
+        AccessibilityHelp = AccessibilityProperties.Joined(properties.Description.ToSeq()
+            + properties.StatusText.Filter(status => properties.Label != Some(status) && node.Text().Content != Some(status)).ToSeq(), distinct: true).ValueUnsafe();
         AccessibilityRequired = properties.Required;
         AccessibilityEnabled = node.Enabled;
         AccessibilityHidden = node.VisibleFrame.IsNone;
@@ -132,7 +133,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     private Option<string> Words
         => Current.Filter(static held => !held.Node.Properties.Secret)
-            .Bind(static held => held.Node.Text(held.Tree.Entering).Spoken(held.Tree.Tree.Format) || held.Node.Properties.StatusText);
+            .Bind(static held => held.Node.Text(held.Tree.Entering).Spoken(held.Tree.Tree.Format));
 
     public override NSObject? AccessibilityValue {
         get => Node.Bind(node => AppKitAccessibilityTree.Checkable(node)
@@ -152,10 +153,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     public override bool AccessibilitySelected {
         get => Node.Exists(static node => node.Selected);
-        set => ignore(Current.Filter(held => held.Node.Selected != value).Exists(held => held.Tree.Tree.Select(held.Node.FullPath,
-            !value ? SelectionChange.Exclude
-                : held.Tree.Tree.SelectionOwner(held.Node.FullPath).Exists(static owner => owner.Properties.MultiSelectable) ? SelectionChange.Include : SelectionChange.Replace)
-            .Exists(held.Tree.Send)));
+        set => ignore(Current.Exists(held => held.Tree.Tree.Select(held.Node.FullPath, value).Exists(held.Tree.Send)));
     }
 
     public override NSObject? GetAccessibilityCellForColumn(nint column, nint row)
@@ -352,13 +350,11 @@ internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool
 
     internal Unit Published(AccessibilityTree tree, Seq<AccessibilityNotice> notices, Option<TextSession> entering, HashMap<Key, NSView> controls) {
         Entering = entering;
-        (AccessibilityPeers<AppKitAccessibility, NSView> next, Seq<AppKitAccessibility> retired) =
-            _elements.Reconciled(tree, controls, static _ => true, key => new AppKitAccessibility(this, key));
-        if (!ReferenceEquals(next, _elements)) {
-            _elements = next;
-            retired.Iter(static peer => peer.Dispose());
-            next.Peers.Iter((key, peer) => tree.FindByPath(key).Iter(node => ignore(peer.Update(node, this))));
-        }
+        _elements.Reconciled(tree, controls, static _ => true, key => new AppKitAccessibility(this, key)).Iter(held => {
+            _elements = held.Next;
+            held.Retired.Iter(static peer => peer.Dispose());
+            held.Next.Peers.Iter((key, peer) => tree.FindByPath(key).Iter(node => ignore(peer.Update(node, this))));
+        });
 
         return notices.Iter(notice => ignore(Posted(notice)));
     }

@@ -31,13 +31,13 @@ internal static class WpfAccessibility {
             System.Windows.Controls.Canvas.SetTop(this, seat.Top);
             (Width, Height) = (seat.Width, seat.Height);
             AccessibilityPeers<WpfElementPeer, Control> prior = _elements;
-            (_elements, _) = prior.Reconciled(tree, placed, static control => NativePeer(control).IsSome, path => new WpfElementPeer(this, path));
-            if (!ReferenceEquals(prior, _elements)) {
-                bool replaced = prior.Controls != _elements.Controls;
+            prior.Reconciled(tree, placed, static control => NativePeer(control).IsSome, path => new WpfElementPeer(this, path)).Iter(held => {
+                _elements = held.Next;
+                bool replaced = prior.Controls != held.Next.Controls;
                 Optional(UIElementAutomationPeer.FromElement(this)).Filter(_ => replaced || !AccessibilityNode.SameElements(prior.Tree.Roots, tree.Roots))
                     .Iter(static peer => peer.ResetChildrenCache());
-                _elements.Peers.Iter((key, peer) => prior.Current(key, peer).Iter(node => ignore(peer.Revised(node, replaced))));
-            }
+                held.Next.Peers.Iter((key, peer) => prior.Current(key, peer).Iter(node => ignore(peer.Revised(node, replaced))));
+            });
 
             return notices.Iter(notice => ignore(Posted(notice, prior)));
         }
