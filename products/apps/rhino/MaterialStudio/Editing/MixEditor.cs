@@ -39,8 +39,10 @@ internal sealed record SelectedWalls(
 }
 
 internal sealed record WallOrder(SelectedWalls Of, Fin<(Seq<MaterialOrder> Orders, int Left)> Found) {
+    internal Seq<(string Name, int Count)> Specials => LaidRun.Specials(Found.Map(static found => found.Orders).IfFail([]));
+
     internal Seq<(Option<string> Lot, int Count)> Lots
-        => toSeq(Found.Map(static found => found.Orders).IfFail([]).Bind(static order => order.Bought).GroupBy(static bought => bought.Lot.Bind(static lot => lot.Name))
+        => toSeq(Found.Map(static found => found.Orders).IfFail([]).Bind(static order => order.Bought).Filter(static bought => bought.Kind.IsNone).GroupBy(static bought => bought.Lot.Bind(static lot => lot.Name))
             .Select(static lot => (lot.Key, lot.Sum(static bought => bought.Count)))).Strict();
 }
 
@@ -322,11 +324,12 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     private static string Told(StudioState state)
         => state.Bench.Order.Bind(static held => held.Found.Match(Succ: static _ => Option<string>.None, Fail: static error => error.Message))
-            .IfNone(() => (Count(state), state.Bench.Order.Bind(static held => held.Found.ToOption()).Map(static found => found.Left).IfNone(0)) switch {
-                (0, 0) => "Select walls to see what to buy for them.",
-                (0, var left) => LaidSurface.Told(left, Unread).TrimStart(),
-                var (count, left) => LocalText.Write("{count, number} for the selected walls: {lots}.",
-                    ("count", count), ("lots", Listed(Counts(state).Map(static lot => (lot.Lot.IfNone("of no lot"), lot.Count))))) + LaidSurface.Told(left, Unread),
+            .IfNone(() => (Count(state), state.Bench.Order.Map(static held => held.Specials).IfNone([]), state.Bench.Order.Bind(static held => held.Found.ToOption()).Map(static found => found.Left).IfNone(0)) switch {
+                (0, [], 0) => "Select walls to see what to buy for them.",
+                (0, [], var left) => LaidSurface.Told(left, Unread).TrimStart(),
+                var (count, specials, left) => LocalText.Write("{count, number} for the selected walls: {lots}.",
+                        ("count", count), ("lots", Listed(Counts(state).Map(static lot => (lot.Lot.IfNone("of no lot"), lot.Count)))))
+                    + (specials.IsEmpty ? "" : LocalText.Write(" Specials, bought by the piece: {kinds}.", ("kinds", Listed(specials)))) + LaidSurface.Told(left, Unread),
             });
 
     private string Packed(StudioState state) {

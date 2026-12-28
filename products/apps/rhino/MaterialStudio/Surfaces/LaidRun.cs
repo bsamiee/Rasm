@@ -212,10 +212,11 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
     private MaterialOrder Counted(MaterialPieces read) {
         NetTopologySuite.Index.Strtree.STRtree<MaterialPiece> units = new();
         _ = toSeq(read.Pieces.DistinctBy(static piece => (piece.Element, piece.Place))).Iter(piece => units.Insert(new Envelope(Middle(piece)), piece));
+        FrozenSet<LayoutEntry> special = read.Order.Bought.Choose(static bought => bought.Kind).ToFrozenSet();
         return new([], toSeq(Facets.Bind(facet => {
             IPreparedGeometry face = PreparedGeometryFactory.Prepare(facet.Region);
             return toSeq(units.Query(facet.Region.EnvelopeInternal)).Filter(unit => face.Contains(GeometryFactory.Default.CreatePoint(Middle(unit))));
-        }).GroupBy(static unit => (unit.Lot, unit.Kind, Size: unit.Stock.IfNone(unit.Size)))).Map(static alike => new BoughtUnits(alike.Key.Lot, alike.Key.Kind,
+        }).GroupBy(unit => (unit.Lot, Kind: unit.Kind.Filter(special.Contains), Size: unit.Stock.IfNone(unit.Size)))).Map(static alike => new BoughtUnits(alike.Key.Lot, alike.Key.Kind,
             (UnitsNet.Length.FromMeters(alike.Key.Size.Length), UnitsNet.Length.FromMeters(alike.Key.Size.Height), UnitsNet.Length.FromMeters(alike.Key.Size.Depth)), alike.Count())).Strict(), 0);
 
         static Coordinate Middle(MaterialPiece piece) => Corner(piece.Middle + new Complex(Aside, 2d * Aside));
@@ -381,6 +382,10 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
     internal double Narrowest => Cuts.Map(static cut => cut.Length).Min(double.PositiveInfinity);
 
     internal int Bought => Orders.Bind(static order => order.Bought).Sum(static bought => bought.Count);
+
+    internal static Seq<(string Name, int Count)> Specials(Seq<MaterialOrder> orders)
+        => toSeq(orders.Bind(static order => order.Bought).Choose(static bought => bought.Kind.Map(kind => (Name: kind.Name.Map(static name => name.Replace('_', ' ')).IfNone("special"), bought.Count)))
+            .GroupBy(static bought => bought.Name).Select(static alike => (alike.Key, alike.Sum(static bought => bought.Count)))).Strict();
 
     internal static double Width(Seq<LayoutJoint> joints, bool beside)
         => joints.Filter(joint => (joint.First.Place.Course == joint.Second.Place.Course) == beside).Map(static joint => joint.Width).DefaultIfEmpty().Average();

@@ -43,15 +43,21 @@ internal static class BrickSolids {
         Shown = static state => state.Finish.Exists(static finish => !UnitLayout.Of(finish.Design).IsEmpty),
     };
 
-    private static IO<Unit> Model(StudioState state, MaterialFinish finish)
-        => (from walls in state.Laid.MapM(held => Read(state, finish, held.Placed))
-            from made in walls.MapM(wall => Scopes.Acquired(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid.Run(state.Units.Tolerances, brick.Piece.Outline)).Strict()).OffMainThread)
-                .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(state, finish.Design, brick.Piece)))).Strict())))
-            from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
-            from told in Notice.Tell(LocalText.Write(
-                "{count, plural, =0 {There is no brick to model on these walls.} one {{count, number} brick is on the layer Bricks. Hide the wall to see it alone.} other {{count, number} bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
-                + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are modeled on flat faces alone"))
-            select unit).Bracket();
+    private static IO<Unit> Model(StudioState state, MaterialFinish finish) {
+        FrozenSet<uint> molded = UnitLayout.Of(finish.Design).Bind(static layout => layout.Molded).ToFrozenSet();
+        return (from walls in state.Laid.MapM(held => Read(state, finish, held.Placed))
+                from made in walls.MapM(wall => Scopes.Acquired(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid.Run(state.Units.Tolerances, brick.Piece.Outline)).Strict()).OffMainThread)
+                    .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(state, finish.Design, brick.Piece)))).Strict())))
+                from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
+                from told in Notice.Tell(LocalText.Write(
+                    "{count, plural, =0 {There is no brick to model on these walls.} one {{count, number} brick is on the layer Bricks. Hide the wall to see it alone.} other {{count, number} bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
+                    + (walls.Sum(wall => wall.Bricks.Count(brick => brick.Piece.Kind.Exists(kind => molded.Contains(kind.Number)))) switch {
+                        0 => "",
+                        var count => LocalText.Write(" {count, plural, one {One molded brick stands as a plain block, without its section.} other {{count, number} molded bricks stand as plain blocks, without their sections.}}", ("count", count)),
+                    })
+                    + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are modeled on flat faces alone"))
+                select unit).Bracket();
+    }
 
     // --- [READING]
 

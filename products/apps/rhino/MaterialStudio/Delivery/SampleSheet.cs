@@ -358,7 +358,7 @@ internal static class SampleSheet {
         string narrow = Sized(joints.Head.IfNone(0d));
         string wide = Sized(joints.Last.IfNone(0d));
         FrozenDictionary<string, int> bought = wall.ToSeq().Bind(static run => run.Orders).Bind(static order => order.Bought)
-            .Choose(static units => units.Lot.Bind(static lot => lot.Name).Map(name => (Name: name, units.Count))).GroupBy(static lot => lot.Name, StringComparer.OrdinalIgnoreCase)
+            .Filter(static units => units.Kind.IsNone).Choose(static units => units.Lot.Bind(static lot => lot.Name).Map(name => (Name: name, units.Count))).GroupBy(static lot => lot.Name, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(static lot => lot.Key, static lot => lot.Sum(static units => units.Count), StringComparer.OrdinalIgnoreCase);
         return [
             string.Equals(narrow, wide, StringComparison.Ordinal)
@@ -369,6 +369,7 @@ internal static class SampleSheet {
             .. Mix(finish.Design).Map(lot => bought.TryGetValue(lot.Entry, out int count)
                 ? LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to buy", ("name", lot.Name), ("share", lot.Share), ("count", count))
                 : LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to a square meter", ("name", lot.Name), ("share", lot.Share), ("count", double.Round(lot.Share * perArea, 1, MidpointRounding.ToEven)))),
+            .. LaidRun.Specials(wall.ToSeq().Bind(static run => run.Orders)).Map(static kind => LocalText.Write("{name}: {count, number} to buy", ("name", kind.Name), ("count", kind.Count))),
         ];
 
         string Sized(double meters) => state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(meters * finish.Scale)));
@@ -380,7 +381,8 @@ internal static class SampleSheet {
                 ("area", double.Round(square * run.Faces.Sum(static face => face.Area), 2, MidpointRounding.ToEven)), ("whole", run.Whole), ("cut", run.Cuts.Count))).ToSeq()
             + Conversions.Present(!run.Meshes.IsEmpty, LocalText.Write("Faces on which it bends: {area, number} m², about {count, number} units",
                 ("area", double.Round(square * run.Meshes.Sum(static mesh => mesh.Area), 2, MidpointRounding.ToEven)), ("count", run.Meshes.Bind(static mesh => mesh.Order.Bought).Sum(static units => units.Count)))).ToSeq()
-            + Conversions.Present(!run.Orders.IsEmpty, LocalText.Write("{count, number} units to buy before breakage", ("count", run.Bought))).ToSeq()
+            + Conversions.Present(!run.Orders.IsEmpty, LocalText.Write("{special, plural, =0 {{count, number} units to buy before breakage} other {{count, number} units to buy before breakage, {special, number} of them specials}}",
+                ("count", run.Bought), ("special", LaidRun.Specials(run.Orders).Sum(static kind => kind.Count)))).ToSeq()
             + Conversions.Present(LaidSurface.Told(run.Left, "nothing says how the bond runs over it").Trim()).ToSeq();
     }
 

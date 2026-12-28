@@ -68,6 +68,10 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
         }
     }
 
+    internal Seq<uint> Molded
+        => _bond.Rows(static (ref material_bond bond) => ref bond.kinds).In<material_unit_kind>(Design).Map(static kind => kind.Row)
+            .Filter(static kind => kind.section.corners.count > 1u || (kind.section.corners.count is 1u && kind.section.mirrored is not 0u)).Map(static kind => kind.name).Strict();
+
     internal (Option<(double Low, double High)> Beside, Option<(double Low, double High)> Above) Give {
         get {
             return (Taken(Bed.Map(static _ => 0), Numbers.Beside), Taken(Bed, Numbers.Above));
