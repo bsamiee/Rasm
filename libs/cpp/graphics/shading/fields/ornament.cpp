@@ -95,7 +95,7 @@ struct Lattice {
     auto window(double reach) const -> std::vector<simd_int2> {
         const auto times = [&](std::size_t axis) { return open[axis] ? 0 : static_cast<int>(std::clamp(std::ceil(reach / height(axis)), 1.0, 100.0)); };
         const std::array most{times(0UZ), times(1UZ)};
-        const auto row = [&](int up) { return std::views::iota(-most[0], most[0] + 1) | std::views::transform([up](int along) { return simd_make_int2(along, up); }); };
+        const auto row = [&](int y) { return std::views::iota(-most[0], most[0] + 1) | std::views::transform([y](int x) { return simd_make_int2(x, y); }); };
         return std::views::iota(-most[1], most[1] + 1) | std::views::transform(row) | std::views::join | std::ranges::to<std::vector>();
     }
 };
