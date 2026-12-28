@@ -17,8 +17,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { volume_most_crossed = effect_volume_most_filled + 8, volume_stored_grids = effect_volume_most_grids + effect_volume_most_filled, volume_levels = 4U, volume_level_cells = 8U };
-
 #ifdef __METAL_VERSION__
 constexpr constant float3 flame_foot(0.5F, 0.0F, 0.5F);
 constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -31,6 +29,8 @@ constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+enum { volume_most_crossed = effect_volume_most_filled + 8, volume_stored_grids = effect_volume_most_grids + effect_volume_most_filled, volume_levels = 4U, volume_level_cells = 8U };
 
 struct Volume_box {
     packed_float3 corner;

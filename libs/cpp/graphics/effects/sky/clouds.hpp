@@ -26,6 +26,10 @@ PRESET float cloud_lifting = 0.3F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 struct Cloud_row {
     effect_cloud_deck deck;
     metal_table_texture_3d grid;
@@ -74,6 +78,10 @@ struct Cloud_frame {
 static_assert(sizeof(Cloud_row) == sizeof(effect_cloud_deck) + 96U && alignof(Cloud_row) == 8U && __builtin_offsetof(Cloud_row, places) == sizeof(effect_cloud_deck) + 8U
               && __builtin_offsetof(Cloud_row, scale) == sizeof(effect_cloud_deck) + 56U);
 static_assert(sizeof(Cloud_march) == 32U && sizeof(Cloud_shade) == 64U && sizeof(Cloud_frame) == sizeof(effect_sky_lens) + 100U);
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
 
 #ifdef __METAL_VERSION__
 
