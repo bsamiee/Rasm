@@ -176,7 +176,7 @@ public sealed class CustomObjectDefinition<T>(
                     return touched + others;
                 },
                 None: () => owners)).OnMainThread;
-        return StateSource.Keyed(
+        return new(
             selected.Map(owners => owners.Map(row => new Target<TRow>(row.Identity, shown(row.Owner.Id, row.State))).Strict()),
             (DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
                 + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal() + CopiedGroups(doc).Signal()).PerTurn().Signal().Feed,
@@ -188,8 +188,7 @@ public sealed class CustomObjectDefinition<T>(
                     from changed in owners.Filter(row => commit.Selection.ForAll(expected => expected.Contains(row.Identity)))
                         .IterM(row => Changed(doc, row.Owner, row.State, state => commit.Change(row.Identity, shown(row.Owner.Id, state)).Map(kept), edit))
                     select unit),
-                new Redraw.AllViews(Deferred: true), echo: true).Map(unit),
-            atomic: true);
+                new Redraw.AllViews(Deferred: true), echo: true).Map(unit)) { Atomic = true };
     }
 
     // --- [STORAGE]

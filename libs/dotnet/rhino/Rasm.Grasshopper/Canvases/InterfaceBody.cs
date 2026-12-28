@@ -511,7 +511,7 @@ public static class InterfaceBody {
         };
 
     private static StateSource<T> Persisted<T>(IParameter<T> parameter) where T : notnull
-        => new(
+        => StateSource.Of(
             IO.lift(() => toSeq(parameter.PersistentData.NonNullItems).Strict()).OnMainThread,
             Changes(parameter),
             commit => (from document in IO.lift(() => Conversions.Required(parameter.Document, subject: parameter.InstanceId))
@@ -519,7 +519,7 @@ public static class InterfaceBody {
                        from applied in DocumentEdit.Apply(document, (commit.Name, parameter.Nomen.Name), () =>
                            DocumentEdit.Assign.Updated(parameter, before => before.NonNullPears.Any(static pear => pear.Meta.HasReferenceId())
                                ? Fault.Of(RhinoReason.Unwritable, parameter.InstanceId) : before.MapItems(commit.Change, environment.Token)))
-                       select unit).OnMainThread) { Atomic = true };
+                       select unit).OnMainThread) with { Atomic = true };
 
     private static StateSource<Solved<TInput, TOutput>> Solving<TInput, TOutput>(ComponentHost host, Func<Port, Option<Site>>? focus)
         where TInput : notnull where TOutput : notnull {
@@ -568,8 +568,8 @@ public static class InterfaceBody {
             from shown in IO.lift(held.Input.Match(Some: static value => value, None: () => current))
             select (Shown: new Solved<TInput, TOutput>(shown, held.Output) { Progress = status, Notices = notices }, Inputs: inputs);
 
-        return new(
-            read.Map(static current => Seq(current.Shown)).OnMainThread,
+        return StateSource.Of(
+            read.Map(static current => current.Shown).OnMainThread,
             Changes(owner),
             commit => (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
                        from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name),
@@ -577,7 +577,7 @@ public static class InterfaceBody {
                        from next in IO.lift(commit.Change(current.Shown))
                        from edits in IO.lift(Assigned(members, current.Inputs, current.Shown.Input, next.Input))
                        select edits)
-                       select unit).OnMainThread) {
+                       select unit).OnMainThread) with {
             Atomic = true,
             Locked = layout.Map(ports => Bindings(ports, members)).Map(inputs => toHashSet(s_results + members.Filter(member => inputs.Find(member.Path).ForAll(static bound => bound.Locked))
                 .Map(static member => member.Path))).OnMainThread,

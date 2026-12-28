@@ -38,7 +38,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<Point3d> changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        StateSource<Point3d> source = new(IO.pure(Seq(Point3d.Origin)), Source.empty<Unit>(), commit => IO.lift(() => commit.Change(Point3d.Origin)).Bind(point => IO.lift(() => {
+        StateSource<Point3d> source = StateSource.Of(IO.pure(Point3d.Origin), Source.empty<Unit>(), commit => IO.lift(() => commit.Change(Point3d.Origin)).Bind(point => IO.lift(() => {
             changed.SetResult(point);
             Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
             Assert.True(doc.Objects.Delete(id, quiet: true));

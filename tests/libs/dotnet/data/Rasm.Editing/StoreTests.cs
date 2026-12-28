@@ -148,10 +148,10 @@ public sealed class StoreTests {
         TaskCompletionSource<Unit> resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
         StateSource<int> held = StateSource.Held(0);
         StateSource<int> slow = held with {
-            Read = IO.liftAsync(env => {
+            Targets = IO.liftAsync(env => {
                 entered.TrySetResult();
                 return resume.Task.WaitAsync(env.Token);
-            }).Bind(_ => held.Read),
+            }).Bind(_ => held.Targets),
         };
         StateSource<int> source = deferred ? StateSource.Deferred(slow) : StateSource.Revertible(slow);
         Task<Unit> first = source.Write(new Commit<int>("Add", static value => value + 1)).RunAsync(token).AsTask();

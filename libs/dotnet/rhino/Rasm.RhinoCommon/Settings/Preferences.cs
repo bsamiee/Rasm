@@ -78,7 +78,7 @@ public sealed class Preference<T> where T : notnull {
     internal HostEvent<Unit> Signal { get; }
 
     public StateSource<T> State
-        => new(Read.Map(static value => Seq(value)), Signal.Feed,
+        => StateSource.Of(Read, Signal.Feed,
             commit => Read.Bind(held => IO.lift(commit.Change(held)).Bind(next => Swap(held, next))).Map(unit));
 
     public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) where TOut : notnull

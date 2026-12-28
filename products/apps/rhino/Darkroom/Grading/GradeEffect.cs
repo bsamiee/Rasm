@@ -28,7 +28,7 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
     internal static DictionaryCodec<Option<Guid>> Active { get; } = DictionaryCodec.Json<Option<Guid>>(nameof(ActiveLook), 1);
 
     internal static StateSource<DocumentGrade> Of(RhinoDoc doc, Option<Redraw> redraw = default)
-        => new(Read(doc).Map(static snapshot => Seq(snapshot)), EffectList.Changed(doc).Feed,
+        => StateSource.Of(Read(doc), EffectList.Changed(doc).Feed,
             commit => Commits.Commit(doc, commit.Name,
                 from prior in Read(doc)
                 from next in IO.lift(commit.Change(prior))

@@ -283,13 +283,13 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
         .Map(value => Conversions.Cast<string>(value, PostEffectId).Bind(_definition.Decoded)).IfNone(() => _definition.Start)).Map(static held => Seq(held));
 
     private StateSource<TState> State
-        => new(
-            Read: Read,
-            Changed: Edited.Feed,
-            Write: commit => from values in Read
-                             from next in IO.lift(values.Traverse(commit.Change).As())
-                             from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, _definition.Encoded(value)))).As()
-                             select unit);
+        => StateSource.Of(
+            Read,
+            Edited.Feed,
+            commit => from values in Read
+                      from next in IO.lift(values.Traverse(commit.Change).As())
+                      from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, _definition.Encoded(value)))).As()
+                      select unit);
 
     // --- [IDENTITY]
 

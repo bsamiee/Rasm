@@ -36,10 +36,7 @@ public sealed class CanvasObjectScope<TState> where TState : notnull {
     internal CanvasObjectScope(IDocumentObject owner, TState initial) {
         Owner = owner;
         State = ObjectValue.Of(owner, s_key, initial, owner.Nomen);
-        Source = State.State with {
-            Write = commit => Updated((commit.Name, Owner.Nomen.Name), commit.Change, None),
-            Atomic = true,
-        };
+        Source = StateSource.Of(State.Read, State.State.Changed, commit => Updated((commit.Name, Owner.Nomen.Name), commit.Change, None)) with { Atomic = true };
     }
 
     public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Option<Guid> gesture = default)

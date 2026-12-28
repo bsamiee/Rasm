@@ -58,10 +58,9 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
 
     private static StateSource<TState> Bound(Canvas canvas, Document document, StateSource<TState> source) {
         IO<Unit> active = IO.lift(() => Fault.Unless(ReferenceEquals(canvas.Document, document), RhinoReason.Mismatched, document.Identity));
-        return source.Through(boundary => boundary with {
-            Read = (active >> boundary.Read).OnMainThread,
-            Write = commit => (active >> boundary.Write(commit)).OnMainThread,
-        }) with {
+        return source with {
+            Targets = (active >> source.Targets).OnMainThread,
+            Write = commit => (active >> source.Write(commit)).OnMainThread,
             Settlement = source.Settlement with { Accept = (active >> source.Settlement.Accept).OnMainThread },
         };
     }

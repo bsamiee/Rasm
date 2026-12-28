@@ -153,10 +153,10 @@ public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, ID
 [SupportedOSPlatform("macos")]
 public static class StackEffect {
     public static StateSource<EffectChain> Of<TSelf>(RhinoDoc doc) where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new()
-        => new(
-            Read: EffectList.State<TSelf, EffectChain>(doc).Map(static stack => Seq(stack)),
-            Changed: EffectList.Changed(doc).Feed,
-            Write: commit => Commits.Commit(doc, commit.Name,
+        => StateSource.Of(
+            EffectList.State<TSelf, EffectChain>(doc),
+            EffectList.Changed(doc).Feed,
+            commit => Commits.Commit(doc, commit.Name,
                     from current in EffectList.State<TSelf, EffectChain>(doc)
                     from next in IO.lift(commit.Change(current))
                     from written in Write<TSelf>(doc, next)

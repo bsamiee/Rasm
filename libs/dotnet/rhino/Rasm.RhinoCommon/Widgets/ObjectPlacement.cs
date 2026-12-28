@@ -16,7 +16,7 @@ namespace Rasm.RhinoCommon.Widgets;
 public static class ObjectPlacement {
     public static StateSource<Plane> Of(RhinoDoc doc, params Seq<Guid> objects) {
         IO<Seq<Plane>> read = IO.lift(() => Framed(doc, objects).ToSeq()).OnMainThread;
-        return new(read, Touched(doc, objects).PerTurn().Signal().Feed, commit =>
+        return StateSource.Of(read, Touched(doc, objects).PerTurn().Signal().Feed, commit =>
             from frames in read
             from held in IO.lift(frames.Head.ToFin(Fault.Of(RhinoReason.Missing, objects)))
             from next in IO.lift(commit.Change(held))

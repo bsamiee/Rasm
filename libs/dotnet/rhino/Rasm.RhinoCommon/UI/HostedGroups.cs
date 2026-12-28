@@ -51,8 +51,10 @@ public static class HostedGroups {
            from source in scope.Mode.Over(state)
            from refreshed in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
            from edited in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
-           let tracked = source.Through(boundary => boundary with { Write = commit => boundary.Write(commit) >> edited.Post(unit) })
-               with { Changed = Source.merge(source.Changed, refreshed.Source) }
+           let tracked = source with {
+               Changed = Source.merge(source.Changed, refreshed.Source),
+               Write = commit => source.Write(commit) >> edited.Post(unit),
+           }
            let reset = Reset(groups)
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
            from appearance in host.Appearance
@@ -61,7 +63,7 @@ public static class HostedGroups {
                new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
            from actions in commands.MapM(identity)
            from session in use(new Interface<TState>(new Tool<TState>(scope.Identity.Name, groups) {
-               Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change(commit.Name, commit.Change)).ToSeq(),
+               Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change<TState>(commit.Name, commit.Change)).ToSeq(),
            }).Open(host, store, layout, clock))
            select new Mounted(control) {
                Fills = true,

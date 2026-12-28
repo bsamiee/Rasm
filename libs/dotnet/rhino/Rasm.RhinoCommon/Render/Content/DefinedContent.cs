@@ -36,7 +36,7 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
 
 public static class ContentDefinition {
     public static StateSource<TState> Selected<TState>(RowScope scope) where TState : notnull
-        => new(
+        => StateSource.Of(
             Held<TState>(scope).Bind(static held => IO.lift(() => held.Traverse(static defined => defined.Read()).As()).OnMainThread),
             scope.Document.Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
                 .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed)).Signal().Feed,

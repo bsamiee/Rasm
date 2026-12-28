@@ -25,7 +25,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
     private IO<TState> Now => Source.Read.Bind(static states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered)
-        => (from store in Editing.Store.Scoped(Source, RhinoQuantities.Of(doc)).OnMainThread
+        => (from store in use(Editing.Store.Open(Source, RhinoQuantities.Of(doc))).OnMainThread
             from shown in Definition.Shown(
                 new WidgetSource<TState>.State(Source, new WidgetHost.Overlay { Document = Some(doc) }) { Held = Holding.Map(static value => value.Key) }, doc, store)
             from answer in Holding.Match(Some: value => Held(doc, asked, answered, value, shown, store), None: () => Asking(doc, asked, answered, shown))

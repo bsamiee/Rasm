@@ -421,12 +421,13 @@ internal sealed class WidgetInstances<TState>(
     // --- [EDITS]
 
     private static StateSource<TState> Edits(Component owner, Seq<EditScope> scopes, Source<Unit> changed)
-        => StateSource.Keyed(IO.lift(() => scopes.Bind(static scope => scope.Rows.Map(static row => new Target<TState>(row.Selection, row.State))).Strict()).OnMainThread,
-            changed, commit => Committed(owner, scopes, commit), atomic: true) with {
+        => new(IO.lift(() => scopes.Bind(static scope => scope.Rows.Map(static row => new Target<TState>(row.Selection, row.State))).Strict()).OnMainThread,
+            changed, commit => Committed(owner, scopes, commit)) {
+            Atomic = true,
             Locked = IO.lift(() => toHashSet(scopes.Bind(static scope => scope.Locked))).OnMainThread,
         };
 
-    private static IO<Unit> Committed(Component owner, Seq<EditScope> scopes, KeyedCommit<TState> commit) {
+    private static IO<Unit> Committed(Component owner, Seq<EditScope> scopes, Commit<TState> commit) {
         HashSet<Key> requested = commit.Selection.IfNone(() => toHashSet(scopes.Bind(static scope => scope.Rows.Map(static row => row.Selection))));
         return (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
                 from applied in DocumentEdit.Apply(document, new VerbNoun(commit.Name, owner.Nomen.Name), () => {
@@ -442,7 +443,7 @@ internal sealed class WidgetInstances<TState>(
     }
 
     private Fin<Seq<DocumentEdit>> Planned(
-        Seq<Instance<TState>> rows, KeyedCommit<TState> commit, Func<Instance<TState>, bool> owns, Guid gesture)
+        Seq<Instance<TState>> rows, Commit<TState> commit, Func<Instance<TState>, bool> owns, Guid gesture)
         => from admitted in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, Owner.InstanceId)
            from states in rows.Traverse(row => commit.Change(row.Selection, row.State).Map(after => (Before: row, After: after))).As()
            let changes = states.Filter(static row => !Equals(row.Before.State, row.After)).Strict()

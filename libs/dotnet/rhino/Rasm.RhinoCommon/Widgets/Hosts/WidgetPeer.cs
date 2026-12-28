@@ -676,12 +676,9 @@ internal sealed unsafe class WidgetPeer<TState>(
             select rhino_status.done).OnMainThread;
 
     private IO<(Option<TState>, IO<Unit>)> Deleted(Seq<uint> parts)
-        => IO.lift(source.Responses.GripsDeleted.ToFin(Fault.Of(RhinoReason.Unsupported, parts))).Bind(remove => source.Source.Keyed.Match(
-               Some: boundary => boundary.Read.Bind(targets => IO.lift(Single(targets))).Bind(target =>
-                   PreparedDeletion(remove, parts, target.Value, change => boundary.Write(new KeyedCommit<TState>("Delete grips",
-                       (key, value) => key == target.Identity ? change(value) : value) { Selection = Some(HashSet(target.Identity)) }))),
-               None: () => source.Source.Read.Bind(states => IO.lift(Single(states))).Bind(before =>
-                   PreparedDeletion(remove, parts, before, change => source.Source.Apply(new Commit<TState>("Delete grips", change))))));
+        => IO.lift(source.Responses.GripsDeleted.ToFin(Fault.Of(RhinoReason.Unsupported, parts))).Bind(remove => source.Source.Targets.Bind(targets => IO.lift(Single(targets))).Bind(target =>
+               PreparedDeletion(remove, parts, target.Value, change =>
+                   source.Source.Write(new Commit<TState>("Delete grips", change) { Selection = Some(HashSet(target.Identity)) }))));
 
     private static Fin<T> Single<T>(Seq<T> values)
         => values.Take(2).Strict() switch {

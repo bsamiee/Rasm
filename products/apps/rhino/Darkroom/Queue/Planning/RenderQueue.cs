@@ -50,8 +50,8 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     // --- [DOCUMENTS]
 
     public static StateSource<RenderQueue> Of(RhinoDoc doc)
-        => new(
-            Read(doc).Map(static queue => Seq(queue)),
+        => StateSource.Of(
+            Read(doc),
             Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed,
             commit =>
                 from held in Read(doc)

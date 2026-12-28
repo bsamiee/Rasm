@@ -106,8 +106,8 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
             + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
             + DocumentEvents.UnitsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()).PerTurn().Signal();
         IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
-        StateSource<bool> thrust = new(
-            scope.Map(ids => Seq(ids.Exists(pinned.Value.Contains))),
+        StateSource<bool> thrust = StateSource.Of(
+            scope.Map(ids => ids.Exists(pinned.Value.Contains)),
             HostEvent.Of(pinned).Signal().Feed,
             commit => from ids in scope
                       from visible in IO.lift(commit.Change(ids.Exists(pinned.Value.Contains)))

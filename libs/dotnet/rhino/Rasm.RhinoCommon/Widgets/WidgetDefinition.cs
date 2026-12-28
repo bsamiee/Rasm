@@ -74,7 +74,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     internal IO<ShownWidget> Shown(WidgetSource<TState>.State source)
         => (from document in IO.lift(() => source.Host.Active)
-            from store in Editing.Store.Scoped(source.Source, RhinoQuantities.Of(document))
+            from store in use(Editing.Store.Open(source.Source, RhinoQuantities.Of(document)))
             from shown in Shown(source, document, store)
             select shown).OnMainThread;
 

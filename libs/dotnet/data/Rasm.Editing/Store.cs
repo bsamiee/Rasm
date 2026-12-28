@@ -95,8 +95,8 @@ public sealed class Store<T> : IDisposable where T : notnull {
         };
 
     private static IO<SourceState> Read(StateSource<T> source)
-        => source.Boundary.Read.Map(targets => new SourceState(
-            targets.Map(static target => target.Value).Strict(), source.Keyed.Map(_ => toHashSet(targets.Map(static target => target.Identity)))));
+        => source.Targets.Map(targets => new SourceState(
+            targets.Map(static target => target.Value).Strict(), source.Positional ? None : Some(toHashSet(targets.Map(static target => target.Identity)))));
 
     // --- [LIFETIME]
 
@@ -137,10 +137,9 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     // --- [EDITS]
 
-    public IO<Unit> Together(IO<Unit> edits) => IO.liftVAsync(env => CollectedAsync(edits, env)).Bind(Together);
-
-    public IO<Unit> Together(Seq<(Property<T> Property, Edit<T> Edit)> edits)
-        => IO.lift(() => Combined(edits)).Bind(combined => combined.Match(Some: row => Edited(row.Property, row.Edit), None: () => unitIO));
+    public IO<Unit> Together(IO<Unit> edits)
+        => IO.liftVAsync(env => CollectedAsync(edits, env)).Bind(rows => IO.lift(Combined(rows)))
+            .Bind(combined => combined.Match(Some: row => Edited(row.Property, row.Edit), None: () => unitIO));
 
     private async ValueTask<Seq<(Property<T> Property, Edit<T> Edit)>> CollectedAsync(IO<Unit> edits, EnvIO env) {
         Atom<(bool Open, Seq<(Property<T> Property, Edit<T> Edit)> Rows)>? outer = _batch.Value;
@@ -233,7 +232,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
     private IO<Held> Saved(Held settled, Property<T> property, Seq<T> candidate, Func<T, Fin<T>> change, bool exact = false)
         => candidate == settled.Source.Values ? IO.pure(settled) :
             from name in IO.lift(() => candidate.Head.Map(next => property.Said(next, _format)).IfNone(property.Name))
-            from written in _source.Apply(new Commit<T>(name, change), settled.Source.Selection, exact)
+            from written in _source.Write(new Commit<T>(name, change) { Selection = settled.Source.Selection, Exact = exact })
             from refreshed in Read(_source) | @catch(static _ => true, _ => IO.pure(settled.Source with { Values = candidate }))
             from locked in _source.Locked | @catch(static _ => true, _ => IO.pure(settled.Locked))
             select settled.Updated(refreshed, written: true).WithLocks(locked);
@@ -249,21 +248,16 @@ public sealed class Store<T> : IDisposable where T : notnull {
     // --- [PREPARATION]
 
     public IO<(T Candidate, IO<Unit> Publish)> Prepare(Seq<StagedEdit> edits)
-        => Prepared(source => edits.TraverseM(edit =>
-            edit is Staged held && ReferenceEquals(held.Owner, this) && ReferenceEquals(held.Source, source)
-                ? Fin.Succ((held.Property, held.Edit))
-                : Fault.Of(EditingReason.Order, edit.Field)).As().Bind(Combined));
-
-    public IO<(T Candidate, IO<Unit> Publish)> Prepare(Seq<(Property<T> Property, Edit<T> Edit)> edits) => Prepared(_ => Combined(edits));
-
-    private IO<(T Candidate, IO<Unit> Publish)> Prepared(Func<SourceState, Fin<Option<(Property<T> Property, Edit<T> Edit)>>> edits)
         => _edits.Run(
             from baseline in Current
             from open in IO.lift(Fault.Unless(!baseline.Closed, EditingReason.Order, typeof(T)))
             from source in Read(_source)
             from locked in _source.Locked
             let held = baseline.Updated(source).WithLocks(locked)
-            from combined in IO.lift(edits(held.Source))
+            from combined in IO.lift(edits.TraverseM(edit =>
+                edit is Staged staged && ReferenceEquals(staged.Owner, this) && ReferenceEquals(staged.Source, held.Source)
+                    ? Fin.Succ((staged.Property, staged.Edit))
+                    : Fault.Of(EditingReason.Order, edit.Field)).As().Bind(Combined))
             from plan in IO.lift(Plan(baseline, held, combined))
             select plan);
 
@@ -326,7 +320,4 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
 public static class Store {
     public static IO<Store<T>> Open<T>(StateSource<T> source, QuantityFormat format) where T : notnull => Store<T>.Opened(source, format);
-
-    public static IO<Store<T>> Scoped<T>(StateSource<T> source, QuantityFormat format) where T : notnull
-        => use(Store<T>.Opened(source, format));
 }
