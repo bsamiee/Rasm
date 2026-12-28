@@ -175,26 +175,26 @@ auto together(const std::uint32_t count, const Work& work) -> void {
 
 }
 
-auto emulation_lane_current() -> const emulation_lane* { return seat.lane != nullptr ? &seat.lane->place : nullptr; }
+auto emulation_lane_current() noexcept -> const emulation_lane* { return seat.lane != nullptr ? &seat.lane->place : nullptr; }
 
 #pragma clang unsafe_buffer_usage begin
 
-auto emulation_lanes_exchange(const emulation_scope scope, const void* const value, const std::size_t size, void* const gathered) -> std::uint64_t {
+auto emulation_lanes_exchange(const emulation_scope scope, const void* const value, const std::size_t size, void* const gathered) noexcept -> std::uint64_t {
     return seat.group->meet(*seat.lane, {scope, __builtin_return_address(0), {static_cast<const std::byte*>(value), size}, {static_cast<std::byte*>(gathered), size * most_lanes}});
 }
 
 #pragma clang unsafe_buffer_usage end
 
-auto emulation_lanes_wait(const emulation_scope scope) -> void { seat.group->meet(*seat.lane, {scope, __builtin_return_address(0), {}, {}}); }
+auto emulation_lanes_wait(const emulation_scope scope) noexcept -> void { seat.group->meet(*seat.lane, {scope, __builtin_return_address(0), {}, {}}); }
 
-auto emulation_group_memory(const void* const key, const std::size_t size) -> void* { return seat.group->memory(key, size); }
+auto emulation_group_memory(const void* const key, const std::size_t size) noexcept -> void* { return seat.group->memory(key, size); }
 
-auto emulation_lane_absent(const char* const function, const std::uint32_t lane) -> void {
+auto emulation_lane_absent(const char* const function, const std::uint32_t lane) noexcept -> void {
     std::println(stderr, "Metal emulation: {} reads lane {}, and this kernel runs one thread at a time. Run it through emulation_groups_dispatch, in groups of the size it states", function, lane);
     std::abort();
 }
 
-auto emulation_rows_dispatch(const std::uint32_t count, const std::uint32_t workers, void (*const form)(const void* kernel, std::uint32_t row), const void* const kernel) -> void {
+auto emulation_rows_dispatch(const std::uint32_t count, const std::uint32_t workers, void (*const form)(const void* kernel, std::uint32_t row), const void* const kernel) noexcept -> void {
     std::atomic<std::uint32_t> next{0U};
     const auto wanted = workers > 0U ? workers : std::thread::hardware_concurrency();
     together(std::clamp(wanted, 1U, std::max(count, 1U)), [&](std::uint32_t) {
@@ -211,7 +211,7 @@ auto emulation_groups_dispatch(const std::uint32_t groups,
     const std::uint32_t workers,
     std::uint32_t (*const counted)(const void* kernel, std::uint32_t group),
     void (*const form)(const void* kernel, std::uint32_t group, std::uint32_t index),
-    const void* const kernel) -> bool {
+    const void* const kernel) noexcept -> bool {
     std::atomic<std::uint32_t> next{0U};
     std::atomic<std::uint32_t> parted{0U};
     const auto team = [&](std::uint32_t) {
