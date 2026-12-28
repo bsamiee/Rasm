@@ -548,6 +548,14 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
     return excess > 0.0F ? standing() : Scattered{};
 }
 
+template <typename Read>
+[[gnu::always_inline]] static inline auto scatter_element(const Scatter_population drawn, const float2 point, const float rank, const float finest, const Read read) -> Scattered {
+    const float levels = float(scatter_levels(drawn.scatter));
+    const float level = metal::min(-0.5F * metal::log2(1.0F - rank * (1.0F - metal::exp2(-2.0F * levels))), levels - 1.0F);
+    const Scatter_lattice lattice = scatter_lattice(drawn.scatter, int(level));
+    return scatter_element(drawn, lattice, int2(metal::floor((point - lattice.origin) / lattice.cell)), finest, read);
+}
+
 // --- [EXPECTATIONS]
 
 static inline auto scatter_presence(const metal_scatter_parameters scatter, const float density) -> float {
