@@ -1,6 +1,16 @@
 {
     "material_tension": {
-        "wound_film": { "source": "Film of 11.7 um pre-stretched by 200 %, udpackaging.com. Yield, gathering and banding assumed", "thickness": 1.17e-5, "strain": 2.0, "span": 0.8, "gathering": 0.003, "banding": 0.03, "yielding": 1.6, "whitening": 9000.0, "seed": 71 },
+        "wound_film": {
+            "source": "Film of 11.7 um pre-stretched by 200 %, udpackaging.com. Low density polyethylene opened no voids as it was drawn, Polymers 17, 2025, so only places stretched to twice that pale. The linear kind was not measured. Gathering, banding and strength of whitening assumed",
+            "thickness": 1.17e-5,
+            "strain": 2.0,
+            "span": 0.8,
+            "gathering": 0.003,
+            "banding": 0.03,
+            "yielding": 4.0,
+            "whitening": 9000.0,
+            "seed": 71
+        },
         "shrunk_box": {
             "source": "Film of 19 um over a box of 0.25 by 0.18 m. Pull and radius of a sealed corner assumed",
             "ties": [
