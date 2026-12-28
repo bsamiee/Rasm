@@ -256,6 +256,6 @@ auto holds(const warp_content content) -> bool {
             const auto widened = [&] { return Bounds{metal::min(held.places, float4(seen.at - around, -seen.at - around)), metal::min(held.delays, float2(seen.delay, -seen.delay))}; };
             return seen.coverage > 0.0F ? widened() : held;
         });
-    output.write(float4(bounds.places.xy, -bounds.places.zw), tile);
+    write_bound(output, float4(bounds.places.xy, -bounds.places.zw), tile);
     write_bound(delays, float4(bounds.delays.x, -bounds.delays.y, 0.0F, 1.0F), tile);
 }
