@@ -27,7 +27,8 @@ typedef struct material_girth {
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Age of the outermost thick bark still on the stem, once the stem is old enough") USUAL(1.0F, 80.0F);
     float laid PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thick bark laid under it in a year") USUAL(0.0001F, 0.003F);
     float stretch PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Width thick bark gains around the stem before it splits, over its own") USUAL(0.0F, 0.3F);
-    float closing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Width a wound heals from each side for each unit the radius grows") USUAL(0.5F, 1.6F);
+    float closing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Width a wound heals from each side for each unit the radius grows") USUAL(0.3F, 1.1F);
+    float sealing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width it heals from each side in a year besides, however little the stem grows") USUAL(0.0005F, 0.012F);
 #ifdef __METAL_VERSION__
     auto at(const Dual<2> height) const -> Dual<2> { return max(radius - height * taper, metal::min(radius, 0.002F)); }
 
@@ -130,6 +131,7 @@ typedef struct material_bark_stripping {
     material_bark_face mother MEANING("Layer the cork was stripped from, which dries, darkens and lays new cork beneath it");
     float height PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height above the foot up to which the bark was stripped, 0 for a stem left alone") USUAL(0.0F, 3.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Time since it was stripped") USUAL(0.0F, 12.0F);
+    float laid PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "New cork it has laid in each of those years, more than an old stem lays") USUAL(0.002F, 0.006F);
     float wander PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance the cut strays from level around the stem") USUAL(0.0F, 0.03F);
 #ifdef __METAL_VERSION__
     auto cut(const Dual<2> height, const Surface_location stem, const Dual<2> step, const uint field) const -> struct Stripped_bark;
@@ -140,6 +142,7 @@ typedef struct material_bark_stripping {
 
 typedef struct material_bark_damp {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its open pores water keeps filled on the shaded side at the foot, 0 for a dry stem");
+    float pull PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that water the side decides, 0 for a stem as damp all around") USUAL(0.3F, 1.0F);
     float north PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Place of the shaded side around the stem, to the right from the origin of the material");
     float height PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Height above the foot over which that share falls to 1/e") USUAL(0.5F, 10.0F);
 #ifdef __METAL_VERSION__
@@ -155,7 +158,7 @@ typedef struct ROLE(substance, 1.0F) material_bark {
     material_matrix wood MEANING("Dead wood in an open wound, its grain along the stem");
     material_spots lenticels MEANING("Breathing pores of smooth bark as they are on a shoot 25 mm thick, which lengthen around the stem as it grows");
     material_fracture_network furrows MEANING(
-        "Cracks the growing stem opens along it, spaced around it and then along it, no divisions and no sheets for bark that never splits. Their aperture is what drying alone would open");
+        "Cracks the growing stem opens along it, spaced around it and then along it, no finest distance and no sheets for bark that never splits. Their aperture is what drying alone would open");
     material_section furrow MEANING(
         "Section of a furrow from its floor at -1, half its mean opening away from its lip at 0, to the ridge at 1, a reach away, its heights running from -1 to 0 over its depth");
     material_fracture_motion motion MEANING("Movement of the plates between the furrows and lift of their lips");
@@ -238,21 +241,22 @@ inline auto material_girth::built(const Dual<2> thick, const Dual<2> stray) cons
 
 inline auto material_girth::split(const material_fracture_network& furrows, const Dual<2> thick, const Dual<2> since) const -> Split_bark {
     constexpr float driest = 0.5F;
-    const float tension = (1.0F + stretch) * (1.0F - metal::min(safe_div(furrows.aperture, furrows.across), driest));
+    const float tension = (1.0F + stretch) * (1.0F - metal::min(safe_div(furrows.aperture, furrows.spacing), driest));
     const auto gap = [&](const Dual<2> age) { return saturate(1.0F - max(1.0F - age * ring / thick, 0.0F) * tension); };
     const Dual<2> open = gap(since);
     const Dual<2> widest = gap(years);
     const Dual<2> whole = thick * metal::max(safe_div(1.0F - 1.0F / tension, ring), 0.0F);
-    return {sqrt(open * widest) * furrows.across, min(max(since - whole, 0.0F) * laid, thick), metal::sqrt(safe_div(open.value, widest.value))};
+    return {sqrt(open * widest) * furrows.spacing, min(max(since - whole, 0.0F) * laid, thick), metal::sqrt(safe_div(open.value, widest.value))};
 }
 
 [[gnu::always_inline]] inline auto material_girth::healed(const Dual<2> inside, const float breadth, const float since, const float cut, const float lip) const -> Healing {
     constexpr float squarest = 0.02F;
-    const float grown = ring * since;
-    const float closed = closing * grown;
+    const float pace = closing * ring + sealing;
+    const float closed = pace * since;
+    const float gaping = metal::min(since, safe_div(breadth, pace, since));
     const float reach = metal::max(metal::min(closed, breadth), FLT_EPSILON);
     const Dual<2> across = inside * (1.0F / reach);
-    const float sunk = (cut + grown) * metal::exp(-metal::max(closed - breadth, 0.0F) / breadth);
+    const float sunk = (cut + ring * gaping) * metal::exp(-ring * (since - gaping) / breadth);
     const Dual<2> fall = 1.0F - sqrt(max(1.0F - squared(saturate(across)), squarest));
     const Dual<2> cover = shape_coverage(-inside);
     return {cover, cover, closed < breadth ? shape_coverage(closed - inside) : Dual<2>(), exp(-squared(across - 0.5F)) * (lip * reach) - fall * sunk};
@@ -438,7 +442,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
 // --- [DAMP]
 
 inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, const float thick) const -> Dual<2> {
-    const auto soaked = [&] { return squared(0.5F + 0.5F * cos(right * (1.0F / thick) - north)) * exp(-max(above, 0.0F) / height) * share; };
+    const auto soaked = [&] { return (1.0F - pull + squared(0.5F + 0.5F * cos(right * (1.0F / thick) - north)) * pull) * exp(-max(above, 0.0F) / height) * share; };
     return share > 0.0F ? soaked() : Dual<2>();
 }
 
@@ -462,9 +466,9 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const auto place = stem.coordinates();
     const Dual<2> above = girth.foot - place[0];
     const Dual<2> thick = girth.at(above);
-    const auto strayed = [&] { return undulation(stem, 2.0F * float3(furrows.along, furrows.across, furrows.across), branch(seed, uneven_change)); };
-    const Dual<2> built = girth.built(thick, girth.unevenness * furrows.across > 0.0F ? strayed() : Dual<2>());
-    const Stripped_bark harvest = stripping.cut(above, stem, max(built - stripping.years, 0.0F) * girth.laid, branch(seed, harvested));
+    const auto strayed = [&] { return undulation(stem, 2.0F * float3(furrows.length, furrows.spacing, furrows.spacing), branch(seed, uneven_change)); };
+    const Dual<2> built = girth.built(thick, girth.unevenness * furrows.spacing > 0.0F ? strayed() : Dual<2>());
+    const Stripped_bark harvest = stripping.cut(above, stem, max(built * girth.laid - stripping.years * stripping.laid, 0.0F), branch(seed, harvested));
     const Dual<2> since = harvest.bare ? min(built, stripping.years) : built;
     const float2 tile = metal::abs(down.y) > metal::abs(down.x) ? held.period.length.yx : held.period.length;
     const Lattice_repeat grid = Lattice_repeat::fitted(Pattern_period(tile, held.period.stretch), float2(scars.spacing));
@@ -477,9 +481,10 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     // --- [FURROWS]
 
     const Surface_location grown = Surface_location::of(scar.point);
-    const Split_bark parting = since.value > 0.0F && furrows.active() ? girth.split(furrows, thick, since) : Split_bark{};
+    const material_girth covering = harvest.bare ? with<&material_girth::laid>(girth, stripping.laid) : girth;
+    const Split_bark parting = since.value > 0.0F && furrows.active() ? covering.split(furrows, thick, since) : Split_bark{};
     const material_fractures cracks{
-        .network = with<&material_fracture_network::aperture, &material_fracture_network::share, &material_fracture_network::down, &material_fracture_network::closing>(
+        .network = with<&material_fracture_network::aperture, &material_fracture_network::share, &material_fracture_network::depth, &material_fracture_network::closing>(
             furrows, parting.opening.value, furrows.share * parting.share, parting.depth.value, 1.0F),
         .motion = motion,
         .filling = {.open = 1.0F}
@@ -510,8 +515,8 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const auto bared = [&] {
         constexpr float sharpness = 3.0F;
         constexpr float beside = 2.0F;
-        const material_detachment loss{.share = 0.5F, .size = packed_float2(0.5F * float2(furrows.along, furrows.across)), .raggedness = 0.6F, .seed = branch(seed, lost)};
-        return loss.torn(grown, (since * (1.0F / lasting) - 1.0F) * sharpness + (split ? crack.influence(0.25F * furrows.across) * beside : Dual<2>())).share;
+        const material_detachment loss{.share = 0.5F, .size = packed_float2(0.5F * float2(furrows.length, furrows.spacing)), .raggedness = 0.6F, .seed = branch(seed, lost)};
+        return loss.torn(grown, (since * (1.0F / lasting) - 1.0F) * sharpness + (split ? crack.influence(0.25F * furrows.spacing) * beside : Dual<2>())).share;
     };
     const Dual<2> old = harvest.bare || since.value <= 0.0F ? Dual<2>() : lasting > 0.0F ? bared() * sound : sound;
 
@@ -530,7 +535,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
         const uint kind = harvest.bare ? 2U : youthful ? index : 1U;
         const material_bark_face face = kind == 0U ? smooth : kind == 1U ? rough : stripping.mother;
         const uint field = branch(branch(seed, scales), kind);
-        const Strata_point worn = face.scales.shedding.restored(upright, branch(field, folds));
+        const Strata_point worn = unfolded(face.scales.shedding, upright, branch(field, folds));
         const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(worn, worn.depth - upright.depth + spread(sunk + max(held.surroundings.worn, 0.0F))), plate, face.turning, field);
         const Shed_bark dropped = face.plates.active() ? face.plates.fallen(seated, face.turning, branch(field, lost)) : Shed_bark{0.0F};
         const auto aged = [&] {
