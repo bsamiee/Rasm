@@ -13,7 +13,6 @@
 #include "design.h"
 #include "geometry/meshes/body.h"
 #include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/queue.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/sources.h"
@@ -122,7 +121,7 @@ typedef struct SUBJECT(form) material_shape {
     size_t segment_count;
     uint64_t contents MEANING("Number of what the pointers of this shape and its surfaces lead to, programs and instances aside, which are always compared. The same number means the same contents "
                               "wherever they lie, 0 compares the textures and lists by their places");
-    metal_fiber fiber MEANING("How light crosses each strand. The maps color it, scales open toward its last control point");
+    metal_fiber fiber MEANING("How light crosses each strand. The maps color it, say what glows in it and how open the pile is there. Scales open toward its last control point");
     uint32_t object MEANING("Number the caller gives this object, to which the identity plane adds the part of a mesh");
     uint32_t cut PARAMETER(parameter_unit_one, 0U, 15U, "Cutting plane that opened this surface, counted from 1. 0 for a surface of the model");
 } material_shape;
@@ -148,7 +147,10 @@ typedef enum __attribute__((enum_extensibility(closed))) material_method : uint3
     MEANING("One frame of a moving view, a few paths cleaned and enlarged to the size of the picture. While nothing changes from call to call the frames gather as well, and lead over to the "
             "true light without a jump"),
     material_method_formed MEANING("As shaded, with each program formed at the pixels of the picture, sharp however near the camera comes. Rain, wash and regions stay as coarse as one look over the "
-                                   "whole surface finds them, and strands, given rows and drawn units show their maps")
+                                   "whole surface finds them, and strands, given rows and drawn units show their maps"),
+    material_method_surfaces MEANING("What a filter reads beside a traced picture, seen through clear panes: the color of the surfaces in the radiance and their normals in the reflected part. Both "
+                                     "gather over the samples, 32 for a "
+                                     "still")
 } material_method;
 
 typedef struct material_sampling {
@@ -171,18 +173,9 @@ typedef struct material_shot {
     uint32_t restarts MEANING("1 to forget what the texture holds, as for one whose pixels came from elsewhere");
 } material_shot;
 
-typedef struct denoising_filter denoising_filter;
-
-typedef struct denoising_request denoising_request;
-
-typedef struct material_cleaning {
-    denoising_filter* filter MEANING("Filter of rasm-denoising. The call waits for it");
-    scheduling_status (*execute MEANING("denoising_filter_execute, or that function of its interface"))(denoising_filter* filter, const denoising_request* request, void* _Nullable* _Nullable error);
-} material_cleaning;
-
 typedef struct material_picture {
     void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
-                           "denoised picture takes a format MetalFX writes, in a texture shaders write too");
+                           "denoised picture takes any format shaders write");
     void* _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "
                                       "kind. A denoised picture has none");
     void* _Nullable normals MEANING("Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, "
@@ -201,8 +194,6 @@ typedef struct material_picture {
     void* _Nullable follows
         MEANING("Radiance texture this view was drawn into before, null for the same one. Motion counts from there, and a denoised view keeps its frames across textures, so it can go through a ring "
                 "of them. Shaded and traced light gathers in the texture itself and starts anew in another");
-    void* _Nullable cleaned MEANING("Finished picture without its grain, in a texture of any format the filter takes, written once a traced picture holds all samples of the call");
-    const material_cleaning* _Nullable cleaning MEANING("What cleans it, required with that texture. Pictures too large for the memory at hand are cleaned in windows");
 } material_picture;
 
 // --- [PRESETS]
