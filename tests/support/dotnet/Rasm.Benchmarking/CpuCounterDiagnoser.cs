@@ -45,7 +45,7 @@ public sealed class CpuCounterHandler : IterationHandler<ImmutableArray<(string 
         CancellationToken cancellationToken) {
         ImmutableSortedDictionary<string, ImmutableArray<double>> series = iterations
             .SelectMany(static iteration => iteration.Start.Zip(iteration.Stop, (start, stop) => (start.Metric, Spent: (stop.Value - start.Value) / iteration.Operations)))
-            .Where(static sample => sample.Spent.HasValue)
+            .Where(static sample => sample.Spent is not null)
             .GroupBy(static sample => sample.Metric, static sample => sample.Spent.GetValueOrDefault(), StringComparer.Ordinal)
             .ToImmutableSortedDictionary(static metric => metric.Key, static metric => metric.ToImmutableArray(), StringComparer.Ordinal);
         return ValueTask.FromResult(series.TryGetValue(Cycles, out ImmutableArray<double> cycles) && series.TryGetValue(PerformanceCycles, out ImmutableArray<double> performance)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Xunit;
 using Xunit.v3;
 
@@ -24,12 +25,12 @@ public sealed class FixturesTests(Fixtures fixtures) {
         Fixtures own = await StartedAsync();
         foreach (int fixture in Enumerable.Range(0, 4))
             _ = await own.TakeAsync(IO.pure(new Fixture<int>(fixture, _ => settled.SwapIO(prior => prior.Add(fixture))
-                .Bind(_ => fixture % 2 is 0 ? unitIO : throw new InvalidOperationException($"{fixture}")))));
+                .Bind(_ => fixture % 2 is 0 ? unitIO : throw new InvalidOperationException(fixture.ToString(CultureInfo.InvariantCulture))))));
 
         AggregateException refused = await Assert.ThrowsAsync<AggregateException>(() => own.OnTestFinishedAsync(Current).AsTask());
         await own.OnTestFinishedAsync(Current);
 
-        Assert.Equal(["3", "1"], refused.InnerExceptions.Select(static failure => failure.Message));
+        Assert.Equal(["3", "1"], refused.InnerExceptions.Select(static failure => failure.Message), StringComparer.Ordinal);
         Assert.Equal([3, 2, 1, 0], settled.Value);
     }
 
