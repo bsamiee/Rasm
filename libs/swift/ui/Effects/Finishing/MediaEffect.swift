@@ -15,19 +15,21 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum MediaFunction: String, EffectFunction {
-    case grain = "film_grain"
+    case grain = "effect_picture_grain"
     case damage = "film_damage"
     case phosphor
-    case tape = "tape_static"
     case glitch
     case dither
     case mosaic
     case glyphs = "glyph_mosaic"
 
+    var name: String { self == .grain ? "\(rawValue)_view" : rawValue }
+    var textureName: String? { self == .grain ? rawValue : nil }
+
     var usage: Shader.UsageType {
         switch self {
         case .grain, .damage, .dither: .colorEffect
-        case .phosphor, .tape, .glitch, .mosaic, .glyphs: .layerEffect
+        case .phosphor, .glitch, .mosaic, .glyphs: .layerEffect
         }
     }
 }
@@ -84,14 +86,6 @@ public enum MediaEffect: Sendable {
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
             EffectDraw(MediaFunction.grain, record(width: Int((frame.bounds.size.width / frame.context.pixelLength).rounded()), at: frame.context))
-        }
-
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            let record = record(width: source.width, at: frame.context)
-            let step = ColorDrawing.Step(record) { _ throws(RenderingError) in try .grain(record) }
-            try ColorDrawing(MediaFunction.grain.name, in: .linear, steps: [step]).encode(
-                source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
         }
     }
 
@@ -211,32 +205,19 @@ public enum MediaEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct VHSStatic: DrawnEffect {
+    @MemberwiseInit(.public) public struct VHSStatic: ComputeEffect, Equatable {
         public var path: Video_path = .vhs
-        public var generations: Int = 1
-        public var dropouts: Varying? = nil
 
-        public var drivers: EffectDriver { EffectDriver.clock.union(losses.modulation?.drivers ?? []) }
+        public var drivers: EffectDriver { .clock }
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.path, rhs.path) && (lhs.generations, lhs.dropouts) == (rhs.generations, rhs.dropouts) }
+        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.path, rhs.path) }
 
-        private var copies: Int { path.tape.deviation > 0 ? min(max(0, generations), Video_path.generationLimit) : 0 }
-        private var losses: Varying { copies == 0 ? 0 : dropouts ?? Varying(Double(path.tape.dropouts)) }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let shown = path.advanced(by: frame.context.time)
-            let record = shader_tape_static(dropouts: losses.record(at: frame.context.time), path: shown)
-            return EffectDraw(MediaFunction.tape, record, payload: Data(elements: [UInt32(copies)]), images: [losses.modulation?.picture(in: frame.bounds.size)?.image], reach: frame.bounds.size)
-        }
-
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let lost = losses.record(at: frame.context.time, textured: image != nil)
-            var shown = path.advanced(by: frame.context.time)
-            shown.tape.dropouts = lost.value
-            let coverage = try lost.mask(over: source, image: image, context: frame.context, session: textures.session, into: &graph).map { (texture: $0, least: lost.least) }
+            var shown = path
+            shown.seconds = frame.context.time
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                [shown] input, output, _ throws(RenderingError) in try shown.passes(from: input, into: output, generations: copies, dropoutCoverage: coverage)
+                [shown] input, output, _ throws(RenderingError) in try shown.passes(from: input, into: output)
             }
         }
     }
