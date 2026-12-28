@@ -1,7 +1,7 @@
 #include "graphics/effects/effect.h"
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
-#include "graphics/imaging/warping/displacements.h"
+#include "graphics/imaging/warping/maps.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
@@ -74,7 +74,7 @@ template <typename Layer>
         const auto color = [&] { return at.clamped(point); };
         return record.from_alpha != 0U ? float(color().a) : covered(record.field, with<&Site::position>(site, point), color);
     };
-    const float2 slope = relief_slope(level, site.position, record.smoothness) * (record.glass.thickness / (relief_slope_gain * record.smoothness));
+    const float2 slope = record.glass.thickness * rise_per_texel(level, site.position, record.smoothness);
     const Lens_surface surface{safe_normalize(float3(-slope, 1.0F)), record.glass.thickness * level(site.position)};
     return Glazing{Glass_form{-FLT_MAX, float2(0.0F), surface, 0.0F, 1.0F}, frosted(at, record.glass.frost)};
 }
