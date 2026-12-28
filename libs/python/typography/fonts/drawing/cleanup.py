@@ -99,8 +99,8 @@ def _cut(join: tuple[float, float] | None, glyph: Glyph, whole: Outline, /) -> O
     match join, glyph:
         case (low, high), Glyph(role=Role.LETTER, name=GlyphName(form=Form(left=True))):
             under = whole & copy.replace(ink, ymax=low).outline if (ink := whole.bounds) and ink.ymin < low else Outline()
-            spurs = sum((piece for piece in under.pieces if (extent := piece.bounds) and extent.width < (high - low) / 2), start=Outline())
-            return whole - spurs if under else Outline.union(whole)
+            spurs = tuple(copy.replace(extent.grown(1.0), ymax=low).outline for piece in under.pieces if (extent := piece.bounds) and extent.width < (high - low) / 2)
+            return Outline.union(whole) - Outline.union(*spurs) if spurs else Outline.union(whole)
         case _:
             return whole
 
