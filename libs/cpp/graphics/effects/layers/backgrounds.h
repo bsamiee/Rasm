@@ -52,6 +52,9 @@ typedef struct SUBJECT(variation) effect_background_grain {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the grain in stored values. 0.002 hides banding, 0.06 shows as paper does") USUAL(0.0F, 0.1F);
     float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across a grain, a pixel at least") USUAL(0.0F, 4.0F);
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which red, green and blue vary apart");
+    float scatter PARAMETER(
+        parameter_unit_drawing, 0.0F, INFINITY, "Points a grain strays before it takes its color, as a standard deviation. Two colors then meet in dots, and an even one stays clean")
+        USUAL(0.0F, 40.0F);
     uint32_t seed;
 } effect_background_grain;
 
@@ -191,9 +194,9 @@ typedef struct SUBJECT(pattern) effect_background_ridges {
     effect_background_mixing mixing;
 } effect_background_ridges;
 
-static_assert(sizeof(effect_background_grain) == 16U && sizeof(effect_background_points) == 28U && sizeof(effect_background_wave) == 16U);
-static_assert(sizeof(effect_background_ornament) == 128U && sizeof(effect_background_studio) == 56U && sizeof(effect_background_curtains) == 100U);
-static_assert(sizeof(effect_background_silk) == 112U && sizeof(effect_background_strands) == 72U && sizeof(effect_background_ridges) == 60U);
+static_assert(sizeof(effect_background_grain) == 20U && sizeof(effect_background_points) == 32U && sizeof(effect_background_wave) == 16U);
+static_assert(sizeof(effect_background_ornament) == 128U && sizeof(effect_background_studio) == 60U && sizeof(effect_background_curtains) == 100U);
+static_assert(sizeof(effect_background_silk) == 116U && sizeof(effect_background_strands) == 72U && sizeof(effect_background_ridges) == 60U);
 
 #ifdef __METAL_VERSION__
 
@@ -238,10 +241,17 @@ struct Background_mixing {
     }
 };
 
+static inline auto grain_draws(const thread effect_background_grain& grain, const Site at, const int use) -> float4 {
+    return normal_draws(int4(int2(metal::floor((at.position - at.bounds.xy) / metal::max(grain.size, at.pixel))), use, 0), grain.seed);
+}
+
+static inline auto strayed(const thread effect_background_grain& grain, const Site at) -> Site {
+    return grain.scatter > 0.0F ? with<&Site::position>(at, at.position + grain.scatter * grain_draws(grain, at, 1).xy) : at;
+}
+
 static inline auto grained(const thread effect_background_grain& grain, const Site at, const float4 color) -> float4 {
     const auto drawn = [&] {
-        const int2 cell = int2(metal::floor((at.position - at.bounds.xy) / metal::max(grain.size, at.pixel)));
-        const float4 spread = normal_draws(int4(cell, 0, 0), grain.seed);
+        const float4 spread = grain_draws(grain, at, 0);
         const float3 noise = metal::sqrt(1.0F - grain.color) * spread.w + metal::sqrt(grain.color) * spread.xyz;
         return float4(srgb_decoded(metal::max(srgb_encoded(color.rgb) + grain.strength * noise, 0.0F)), color.a);
     };
@@ -250,7 +260,9 @@ static inline auto grained(const thread effect_background_grain& grain, const Si
 
 static inline auto laid(const Site at, const float4 color) -> Lit_layer { return {at.color.a * premultiply(color), float3(0.0F)}; }
 
-[[gnu::always_inline]] static inline auto drawn(const thread effect_background_points& record, const Site at) -> Lit_layer {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_background_points& record, const Site site) -> Lit_layer {
+    const Site at = strayed(record.grain, site);
+
     struct Sum {
         float4 moments;
         float weight;
@@ -269,7 +281,7 @@ static inline auto laid(const Site at, const float4 color) -> Lit_layer { return
     });
     const float opacity = sum.moments.w;
     const float4 mixed = opacity > 0.0F ? float4(mixing.left(sum.moments.xyz / opacity), opacity / sum.weight) : float4(0.0F);
-    return laid(at, grained(record.grain, at, mixed));
+    return laid(site, grained(record.grain, site, mixed));
 }
 
 // --- [ORNAMENT]
@@ -320,7 +332,8 @@ static inline auto laid(const Site at, const float4 color) -> Lit_layer { return
     return at.shown(density_layer(at.linear(at.color), at.texel(), record, Table_texels::of(at.payload, 0), Table_texels::of(at.payload, 1)));
 }
 
-static inline auto drawn(const thread effect_background_studio& record, const Site at) -> Lit_layer {
+static inline auto drawn(const thread effect_background_studio& record, const Site site) -> Lit_layer {
+    const Site at = strayed(record.grain, site);
     const float2 uv = at.uv();
     const float2 plane = (uv - float2(record.pool)) * float2(at.extent().x / at.extent().y, 1.0F);
     const float y = uv.y - record.horizon;
@@ -329,7 +342,7 @@ static inline auto drawn(const thread effect_background_studio& record, const Si
     const float2 contact(plane.x, record.flattening * plane.y);
     const float shadow = record.contact * metal::exp(-metal::dot(contact, contact) / (record.radius * record.radius * record.spread));
     const float4 fill = Background_mixing{record.mixing}(at.ink(0U), at.ink(1U), metal::mix(sweep, pool, record.blend));
-    return laid(at, grained(record.grain, at, float4(fill.rgb * (1.0F - shadow), fill.a)));
+    return laid(site, grained(record.grain, site, float4(fill.rgb * (1.0F - shadow), fill.a)));
 }
 
 static inline auto drawn(const thread effect_background_curtains& record, const Site at) -> Lit_layer {
@@ -353,7 +366,8 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
     return {at.color.a * float4(light.rgb, metal::saturate(light.a)), float3(0.0F)};
 }
 
-[[gnu::always_inline]] static inline auto drawn(const thread effect_background_silk& record, const Site at) -> Lit_layer {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_background_silk& record, const Site site) -> Lit_layer {
+    const Site at = strayed(record.grain, site);
     const auto frame = rotation(record.angle);
     const float2 plane = frame * ((at.uv() - 0.5F) * float2(at.extent().x / at.extent().y, 1.0F));
     const float2 loop = bearing(math_tau * record.phase);
@@ -380,7 +394,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
         return shading::viewed(silk, {float3(0.0F, 0.0F, 1.0F)}).evaluate(float4(record.lamp).xyz, record.lamp.w).value;
     };
     const float3 glint = record.highlight > 0.0F ? metal::min(record.highlight * glinting(), record.limit) : float3(0.0F);
-    return laid(at, grained(record.grain, at, float4(color.rgb * record.ambient + glint, color.a)));
+    return laid(site, grained(record.grain, site, float4(color.rgb * record.ambient + glint, color.a)));
 }
 
 static inline auto drawn(const thread effect_background_strands& record, const Site at) -> Lit_layer {
