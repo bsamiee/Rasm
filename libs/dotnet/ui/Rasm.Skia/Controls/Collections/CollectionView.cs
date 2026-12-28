@@ -58,8 +58,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<IO<Unit>> Added { get; init; }
     public Option<Func<T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public Option<Func<Seq<Seq<T>>, DataTransfer>> Lifted { get; init; }
-    [Description("Follows lifted items beyond the panes, as Lift does")]
-    public Option<Func<DataTransfer, Func<EditPhase, IO<bool>>>> Outside { get; init; }
+    [Description("Follows items carried beyond the panes, as Lift does")]
+    public Option<Func<Seq<T>, Func<EditPhase, IO<bool>>>> Carried { get; init; }
     public Option<Drop> Dropped { get; init; }
     public Option<IO<Unit>> Cancelled { get; init; }
     public bool Disabled { get; init; }
@@ -134,6 +134,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Followed = None,
             Added = None,
             Lifted = None,
+            Carried = None,
             Dropped = None,
             Cancelled = None,
         } : this) with {
@@ -249,17 +250,21 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         => Removable && Items.Settable && (row.Depth is 0 || WithChildren.IsSome) && !row.Item.Index.Pinned
             ? Some(Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))) : None;
 
-    internal Behavior Transfers(CollectionRows<T> rows, Option<Interaction> choice = default)
-        => Behavior.None with {
+    internal Behavior Transfers(CollectionRows<T> rows, Option<Interaction> choice = default) {
+        Lazy<HashMap<Key, Seq<T>>> chains = new(() => Keyed.Index(rows.Rows.Zip(
+            rows.Rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item.Item)).Tail,
+            static (row, chain) => (row.Key, chain))));
+        return Behavior.None with {
             Interaction = choice,
-            Lift = Lifted.Map(lift => {
-                Lazy<HashMap<Key, Seq<T>>> chains = new(() => Keyed.Index(rows.Rows.Zip(
-                    rows.Rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item.Item)).Tail,
-                    static (row, chain) => (row.Key, chain))));
-                return Lift.Of(moving => lift(moving.Choose(key => chains.Value.Find(key)))) with { Outside = Outside };
-            }),
+            Lift = Lifted.IsNone && Carried.IsNone ? None
+                : Some(Lift.Of(moving => Lifted.Map(lift => lift(Chained(moving))).IfNone(() => new DataTransfer.Keys(moving.Map(static key => Seq(key))))) with {
+                    Outside = Carried.Map<Func<Seq<Key>, Func<EditPhase, IO<bool>>>>(carry => moving => carry(Chained(moving).Choose(static chain => chain.Last))),
+                }),
             Drop = Dropped,
         };
+
+        Seq<Seq<T>> Chained(Seq<Key> moving) => moving.Choose(key => chains.Value.Find(key)).Strict();
+    }
 
     internal Accessible CollectionSpeech(Interaction.Choose choose, AccessRole role, PhysicalAxis axis)
         => Accessible.Derived with {

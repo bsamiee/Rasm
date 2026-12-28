@@ -113,7 +113,7 @@ internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Un
     internal CursorShape Cursor { get; init; } = CursorShape.Default;
     internal Option<Vector2> Detent { get; init; }
     internal Option<Figure> Preview { get; init; }
-    internal Option<IO<DataTransfer>> Lifted { get; init; }
+    internal Option<(Seq<Key> Keys, IO<DataTransfer> Transfer)> Lifted { get; init; }
     internal Option<TextSession> Entering { get; init; }
 }
 

@@ -382,7 +382,7 @@ public closed record Interaction {
     // --- [ANSWERS]
 
     internal static Reply Carried(IO<DataTransfer> lifted)
-        => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Lifted = Some(lifted) }));
+        => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Lifted = Some((Keys: Seq<Key>(), Transfer: lifted)) }));
 
     internal Option<Reply> Began(Gesture gesture, HitTarget aim)
         => (this, gesture) switch {

@@ -275,7 +275,7 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
         };
         return new(effects + (tells ? Enter.Selection.Map(bound => bound.Write(EditPhase.Preview, state.Selection)).ToSeq() : []), Some(Held()));
 
-        Track Held() => new(Moved, static _ => [], static () => []) { Cursor = CursorShape.Text, Lifted = lifted, Entering = Some(session) };
+        Track Held() => new(Moved, static _ => [], static () => []) { Cursor = CursorShape.Text, Lifted = lifted.Map(static transfer => (Keys: Seq<Key>(), Transfer: transfer)), Entering = Some(session) };
 
         Reply Moved(Gesture moved)
             => (from drag in moved is Gesture.Press press ? Some(press) : None

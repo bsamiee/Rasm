@@ -72,6 +72,7 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
             Activated = Bind(items.Activated),
             Renamed = target.Bind(head => items.Renamed.Map(rename => par(rename, head))),
             Viewed = Bind(items.Viewed),
+            Carried = Bind(items.Carried),
             Ordered = items.Ordered,
             Removable = items.Removable,
             Added = items.Added.Bind(command => CommandState.Resolve(command, State, items.Member).Action),

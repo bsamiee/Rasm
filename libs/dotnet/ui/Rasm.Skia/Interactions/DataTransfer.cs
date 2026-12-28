@@ -33,8 +33,8 @@ public sealed partial class Placement {
 public sealed record Lift(Func<Seq<Key>, IO<DataTransfer>> Payload) {
     public Option<Func<Vector2, View>> Preview { get; init; }
 
-    [Description("Follows what was lifted beyond the panes, and answers whether it can land there. Step comes as the pointer moves, Commit where it is let go, Cancel when the drag is given up or something else takes it")]
-    public Option<Func<DataTransfer, Func<EditPhase, IO<bool>>>> Outside { get; init; }
+    [Description("Follows the lifted keys beyond the panes, and answers whether they can land there. Step comes as the pointer moves, Commit where it is let go, Cancel when the drag is given up or something else takes it")]
+    public Option<Func<Seq<Key>, Func<EditPhase, IO<bool>>>> Outside { get; init; }
 
     public static Lift Of(Func<Seq<Key>, DataTransfer> payload) => new(keys => IO.pure(payload(keys)));
 
