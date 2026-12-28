@@ -14,7 +14,7 @@
         "matted_undercoat": { "base": "undercoat", "length": 0.01, "curvature_spread": 320.0, "orientation_spread": 0.9, "density": 3.0 },
         "sleek_undercoat": { "base": "undercoat", "length": 0.006, "curvature_spread": 60.0, "orientation_spread": 0.3 }
     },
-    "material_anatomy": { "cat": { "heading": 0.0, "spine": -0.08, "breadth": 0.025, "transition": 0.1, "nape": -0.14, "neck": 0.06, "limbs": [-0.08, 0.17], "reach": 0.035, "gathering": 0.35, "softness": 0.7, "drift": 0.004, "region": 0.12 } },
+    "material_anatomy": { "cat": { "heading": 0.0, "spine": -0.08, "breadth": 0.025, "transition": 0.1, "nape": -0.14, "neck": 0.06, "limbs": [-0.08, 0.17], "reach": 0.035, "gathering": 0.35, "softness": 0.7, "drift": 0.002, "region": 0.12 } },
     "material_hairs": {
         "fox_down": { "strands": "undercoat", "fiber": "down", "color": { "sections": [{ "color": [0.21, 0.16, 0.13], "end": 0.55 }, { "color": [0.44, 0.29, 0.15] }], "softness": 0.4, "white": [0.763, 0.696, 0.583], "shade": 0.15 }, "paling": 1.0, "lift": 0.006, "fuzz": 0.5, "lie": 0.45 },
         "grey_down": { "base": "fox_down", "color": { "sections": [{ "color": [0.3, 0.26, 0.22], "end": 0.5 }, { "color": [0.5, 0.43, 0.34] }] } },
@@ -48,7 +48,7 @@
     },
     "material_fur": {
         "red_fox": {
-            "anatomy": { "heading": 1.5708, "softness": 0.7, "drift": 0.003, "region": 0.12 },
+            "anatomy": { "heading": 1.5708, "softness": 0.7, "drift": 0.0015, "region": 0.12 },
             "nap": { "length": 0.05, "lean": 1.1, "flow": 0.16, "sway": 0.18, "turning": 0.35, "clump": 0.01, "hollow": 1.0, "cover": 1.0, "seed": 1 },
             "wool": "fox_down",
             "guard": "fox_guard",

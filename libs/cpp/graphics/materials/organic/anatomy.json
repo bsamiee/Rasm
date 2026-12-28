@@ -1,11 +1,11 @@
 {
     "material_anatomy": {
-        "side": { "heading": 0.2, "softness": 0.7, "drift": 0.012, "region": 0.12 },
-        "bend": { "heading": 1.5708, "spine": -0.25, "breadth": 0.35, "transition": 0.5, "nape": -0.9, "neck": 0.35, "limbs": [-0.7, 0.75], "reach": 0.2, "gathering": 0.35, "softness": 0.7, "drift": 0.012, "region": 0.12 },
+        "side": { "heading": 0.2, "softness": 0.7, "drift": 0.006, "region": 0.12 },
+        "bend": { "heading": 1.5708, "spine": -0.25, "breadth": 0.35, "transition": 0.5, "nape": -0.9, "neck": 0.35, "limbs": [-0.7, 0.75], "reach": 0.2, "gathering": 0.35, "softness": 0.7, "drift": 0.006, "region": 0.12 },
         "shoulder": { "base": "bend", "spine": -0.15, "nape": -0.05, "limbs": [0.2, 1.65] },
         "belly": { "base": "bend", "spine": -0.75, "nape": -0.6, "limbs": [-0.35, 1.05] },
-        "goat": { "heading": 0.2, "spine": -0.1, "breadth": 0.12, "transition": 0.2, "flank": 1.2, "nape": -0.35, "neck": 0.15, "limbs": [-0.25, 0.35], "reach": 0.08, "gathering": 0.3, "softness": 0.7, "drift": 0.012, "region": 0.12 },
-        "crocodile_belly": { "heading": 0.06, "spine": 0.1, "breadth": 0.07, "transition": 0.09, "flank": -0.57, "bow": 3.0, "softness": 0.7, "drift": 0.005, "region": 0.12 },
+        "goat": { "heading": 0.2, "spine": -0.1, "breadth": 0.12, "transition": 0.2, "flank": 1.2, "nape": -0.35, "neck": 0.15, "limbs": [-0.25, 0.35], "reach": 0.08, "gathering": 0.3, "softness": 0.7, "drift": 0.006, "region": 0.12 },
+        "crocodile_belly": { "heading": 0.06, "spine": 0.1, "breadth": 0.07, "transition": 0.09, "flank": -0.57, "bow": 3.0, "softness": 0.7, "drift": 0.0025, "region": 0.12 },
         "whole": { "base": "bend", "spine": -1.0, "nape": 0.1, "limbs": [0.5, 1.75] },
         "crocodile": { "base": "crocodile_belly", "heading": 1.5708, "spine": -0.25, "nape": 0.05, "neck": 0.15, "limbs": [0.22, 0.85], "reach": 0.08, "gathering": 0.35 }
     }

@@ -216,7 +216,7 @@
         "ostrich": {
             "synonyms": ["quill leather"],
             "body": "crust",
-            "anatomy": { "heading": 0.2, "breadth": 0.05, "transition": 0.18, "flank": 0.68, "softness": 0.7, "drift": 0.012, "region": 0.15 },
+            "anatomy": { "heading": 0.2, "breadth": 0.05, "transition": 0.18, "flank": 0.68, "softness": 0.7, "drift": 0.006, "region": 0.15 },
             "grain": "ostrich",
             "follicles": [{ "name": "ostrich", "base": "ostrich" }],
             "uptake": 0.6,
