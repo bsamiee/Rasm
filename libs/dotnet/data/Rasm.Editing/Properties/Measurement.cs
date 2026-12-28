@@ -45,23 +45,23 @@ public sealed record Measurement<T> where T : notnull {
 
     private bool Discrete => Scale.Step is > 0d and < double.PositiveInfinity;
 
-    private Option<double> Refinement(Gear gear) => Fine.Filter(_ => gear == Gear.Fine).Map(factor => (float)factor / gear.Factor);
+    private Option<double> Refinement(StepSize size) => Fine.Filter(_ => size == StepSize.Fine).Map(factor => (float)factor / size.Factor);
 
-    private Scale Tuned(Gear gear) => Refinement(gear).Filter(_ => Discrete).Map(finer => Scale with { Step = Scale.Step * finer }).IfNone(Scale);
+    private Scale Tuned(StepSize size) => Refinement(size).Filter(_ => Discrete).Map(finer => Scale with { Step = Scale.Step * finer }).IfNone(Scale);
 
-    public double At(double share, Gear gear)
-        => gear == Gear.Fine ? Fine.IsSome && !Discrete ? Scale.AtShare(share) : Tuned(gear).Positioned(share, gear)
-            : Stops.Find(stop => double.Abs((float)Scale.Share(stop) - share) <= float.BitIncrement(1f) - 1f).IfNone(() => Scale.Positioned(share, gear));
+    public double At(double share, StepSize size)
+        => size == StepSize.Fine ? Fine.IsSome && !Discrete ? Scale.AtShare(share) : Tuned(size).Positioned(share, size)
+            : Stops.Find(stop => double.Abs((float)Scale.Share(stop) - share) <= float.BitIncrement(1f) - 1f).IfNone(() => Scale.Positioned(share, size));
 
-    public Option<double> Reach(double number, Gear gear)
-        => (Discrete ? Seq(Scale.Step * gear.Factor) : Seq(1, -1).Map(sign => double.Abs(Scale.Nudged(number, sign, gear) - number)))
+    public Option<double> Reach(double number, StepSize size)
+        => (Discrete ? Seq(Scale.Step * size.Factor) : Seq(1, -1).Map(sign => double.Abs(Scale.Nudged(number, sign, size) - number)))
             .Find(static step => step is > 0d and < double.PositiveInfinity);
 
-    public double Stepped(double number, int steps, Gear gear)
-        => Refinement(gear).Filter(_ => !Discrete && steps is not 0).Map(finer => Scale.HasStep
-                ? double.Lerp(number, Scale.Nudged(number, steps, gear), finer)
-                : Scale.Moved(number, steps * Scale.Percent.Step * finer, gear))
-            .IfNone(() => Tuned(gear).Nudged(number, steps, gear));
+    public double Stepped(double number, int steps, StepSize size)
+        => Refinement(size).Filter(_ => !Discrete && steps is not 0).Map(finer => Scale.HasStep
+                ? double.Lerp(number, Scale.Nudged(number, steps, size), finer)
+                : Scale.Moved(number, steps * Scale.Percent.Step * finer, size))
+            .IfNone(() => Tuned(size).Nudged(number, steps, size));
 
     // --- [CHANGES]
 
@@ -84,7 +84,7 @@ public sealed record Measurement<T> where T : notnull {
            from changed in Numbers.Written(value, values.Map((held, at) => at == index ? number : held)).ToOption()
            select changed;
 
-    public Option<T> Stepped(T value, int index, int steps, Gear gear) => Adjusted(value, index, (number, _) => Stepped(number, steps, gear));
+    public Option<T> Stepped(T value, int index, int steps, StepSize size) => Adjusted(value, index, (number, _) => Stepped(number, steps, size));
 
     public Option<T> Ended(T value, int index, int sign)
         => Scale.Curve is ScaleCurve.Periodic ? None : Adjusted(value, index, (_, limits) => sign < 0 ? limits.Low : limits.High);
@@ -97,12 +97,12 @@ public sealed record Measurement<T> where T : notnull {
         return Numbers.Read(value).Strict() switch {
             [] => value,
             [var first, _, ..] values when Ordered => Together(values, double.Min(first, values[^1]), double.Max(first, values[^1])),
-            var values => Numbers.Written(value, values.Map((held, at) => index.ForAll(only => only == at) ? Stepped(held, steps, Gear.Normal) : held)),
+            var values => Numbers.Written(value, values.Map((held, at) => index.ForAll(only => only == at) ? Stepped(held, steps, StepSize.Normal) : held)),
         };
 
         Fin<T> Together(Seq<double> values, double from, double to) {
             double delta = steps * Some(to - from).Filter(span => span > 0d && !Discrete && (Scale.Endless || !Scale.HasStep))
-                .IfNone(() => Reach(from, Gear.Normal).IfNone(0d));
+                .IfNone(() => Reach(from, StepSize.Normal).IfNone(0d));
             return low - from <= high - to
                 ? Numbers.Written(value, values.Map(held => held + double.Clamp(delta, low - from, high - to)))
                 : Fault.Of(EditingReason.Range, (from, to));

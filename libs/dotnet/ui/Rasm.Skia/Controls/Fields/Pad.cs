@@ -39,13 +39,13 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         }).Showing(Value);
 
         View Draw<TValue>(Bound<TValue> bound, Grips<TValue> grips, Seq<Vector2> detents) where TValue : notnull
-            => new Part.Drag<TValue>(bound, FieldGrips.Geared(grips)) { Fine = Fine, Snaps = Snaps, Detents = detents }.Drawn(PlotPlane.Cartesian.Unit, ground) with {
+            => new Part.Drag<TValue>(bound, FieldGrips.Latticed(grips)) { Fine = Fine, Snaps = Snaps, Detents = detents }.Drawn(PlotPlane.Cartesian.Unit, ground) with {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
             };
 
         View Numeric(Measurement<T> measured) {
             Option<AccessValue> spoken = measured.Text.Map<AccessValue>(static text => new AccessValue.Text(text));
-            View face = Kind == ControlKind.Sphere ? new Part.Drag<T>(Value, FieldGrips.Geared(Directed(measured.Numbers), new Vector2(24f, 10f))) {
+            View face = Kind == ControlKind.Sphere ? new Part.Drag<T>(Value, FieldGrips.Latticed(Directed(measured.Numbers), new Vector2(24f, 10f))) {
                 Fine = Fine,
                 Snaps = Snaps,
                 Detents = Vector2.Zero.Cons(Fraction.Partition(5).Init.Map(static turn => new Vector2(turn, 1f))),
@@ -85,17 +85,17 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
 
         static Option<int> Paired(Key key, Seq<double> numbers) => FieldGrips.Channel(key).Filter(pair => pair < numbers.Count / 2);
 
-        Option<T> Place(T value, Key key, Vector2 at, Gear gear)
+        Option<T> Place(T value, Key key, Vector2 at, StepSize size)
             => from numbers in Some(measured.Numbers.Read(value).Strict())
                from pair in Paired(key, numbers)
                from written in measured.Numbers.Written(value, numbers.Map((held, index) => (index - 2 * pair) switch {
-                   0 => At(held, at.X, gear),
-                   1 => At(held, at.Y, gear),
+                   0 => At(held, at.X, size),
+                   1 => At(held, at.Y, size),
                    _ => held,
                })).ToOption()
                select written;
 
-        double At(double current, float share, Gear gear) => (float)scale.Share(current) == share ? current : measured.At(share, gear);
+        double At(double current, float share, StepSize size) => (float)scale.Share(current) == share ? current : measured.At(share, size);
     }
 
     private static Grips<T> Directed(Numbers<T> numbers)

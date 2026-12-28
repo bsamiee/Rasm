@@ -385,7 +385,7 @@ public static class Form {
         };
         return new(width, Grips.Along(plane, Lens.identity<float>()) with {
             Placed = None,
-            Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((held, _, steps, gear, _) => axis.Constrained(held + steps * (float)gear.Factor * 8f)),
-        }) { Gearing = Some<float>(MathF.Sign(axis.Domain.Span)), Arranges = true };
+            Incremented = Some<Func<float, Key, int, StepSize, KeyModifiers, Option<float>>>((held, _, steps, size, _) => axis.Constrained(held + steps * (float)size.Factor * 8f)),
+        }) { Ratio = Some<float>(MathF.Sign(axis.Domain.Span)), Arranges = true };
     }
 }

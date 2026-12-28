@@ -41,7 +41,7 @@ public abstract record Bound(Key Key, string Name) {
             Settable = true,
         };
 
-    public abstract IO<Unit> Stepped(int steps, Gear gear);
+    public abstract IO<Unit> Stepped(int steps, StepSize size);
 
     public abstract Bound Rescaled(double factor);
 
@@ -104,10 +104,10 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
         }
     }
 
-    public override IO<Unit> Stepped(int steps, Gear gear)
+    public override IO<Unit> Stepped(int steps, StepSize size)
         => steps is 0 || !Settable || Domain is not Domain<T>.Measured
             ? unitIO
-            : Edited(new Edit<T>(EditPhase.Step, value => Domain.Nudged(value, steps, gear).IfNone(() => value)));
+            : Edited(new Edit<T>(EditPhase.Step, value => Domain.Nudged(value, steps, size).IfNone(() => value)));
 
     public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
 

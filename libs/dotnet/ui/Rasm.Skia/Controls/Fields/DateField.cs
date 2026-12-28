@@ -119,7 +119,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 bool Fits(YearMonth value) => low.ForAll(first => value >= first) && high.ForAll(last => value <= last);
 
                 Option<YearMonth> Destination(YearMonth current, int sign)
-                    => Try.lift(() => Clock.Months.Shifted(current, sign, Gear.Coarse)).Run().ToOption()
+                    => Try.lift(() => Clock.Months.Shifted(current, sign, StepSize.Coarse)).Run().ToOption()
                         .Map(held => low.Fold(held, static (value, first) => value < first ? first : value))
                         .Map(held => high.Fold(held, static (value, last) => value > last ? last : value))
                         .Filter(held => Fits(held) && int.Sign(held.Year.CompareTo(current.Year)) == sign);
@@ -152,8 +152,8 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
 
 file sealed record Clock<TDate>(
     Func<TDate, double> Share,
-    Func<TDate, double, Gear, TDate> Positioned,
-    Func<TDate, int, Gear, TDate> Shifted) where TDate : notnull, IComparable<TDate> {
+    Func<TDate, double, StepSize, TDate> Positioned,
+    Func<TDate, int, StepSize, TDate> Shifted) where TDate : notnull, IComparable<TDate> {
     internal Option<Lens<TDate, LocalDate>> Days { get; init; }
 
     internal View Dated(Bound<TDate> bound, ControlKind kind, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
@@ -180,14 +180,14 @@ file sealed record Clock<TDate>(
 
         Option<TDate> End(TDate held, int sign)
             => (sign < 0 ? min : max).Filter(Fits)
-                || Bounded(Positioned(held, sign < 0 ? 0d : 1d, Gear.Normal));
+                || Bounded(Positioned(held, sign < 0 ? 0d : 1d, StepSize.Normal));
 
         View Scrub() => FieldGrips.Scrubbed(
             new Part.Drag<TDate>(bound, FieldGrips.Fixed<TDate>(
                 held => [new Grip(Grips.Keyed(0), FieldGrips.OnTrack(PhysicalAxis.Horizontal, Share(held)))],
-                (held, _, at, gear) => Bounded(Positioned(held, double.Clamp(at.X, 0d, 1d), gear))) with {
-                Incremented = Some<Func<TDate, Key, int, Gear, KeyModifiers, Option<TDate>>>((held, _, steps, gear, _) =>
-                    Try.lift(() => Shifted(held, steps, gear)).Run().Match(Succ: Bounded, Fail: _ => End(held, steps))),
+                (held, _, at, size) => Bounded(Positioned(held, double.Clamp(at.X, 0d, 1d), size))) with {
+                Incremented = Some<Func<TDate, Key, int, StepSize, KeyModifiers, Option<TDate>>>((held, _, steps, size, _) =>
+                    Try.lift(() => Shifted(held, steps, size)).Run().Match(Succ: Bounded, Fail: _ => End(held, steps))),
                 Endpoint = Some<Func<TDate, Key, int, Option<TDate>>>((held, _, sign) => End(held, sign)),
             }) {
                 Fine = fine,
@@ -294,34 +294,34 @@ file static class Clock {
 
     internal static Clock<LocalDate> Dates { get; } = new(
         static held => (double)(held.Day - 1) / (Slots(held) - 1),
-        static (held, share, gear) => {
-            int stride = gear == Gear.Coarse ? NodaConstants.DaysPerWeek : 1;
+        static (held, share, size) => {
+            int stride = size == StepSize.Coarse ? NodaConstants.DaysPerWeek : 1;
             int last = Slots(held) - 1;
             int slot = (int)double.Min(Slot(share, (double)last / stride) * stride, last);
             return new LocalDate(held.Year, held.Month, slot + 1, held.Calendar);
         },
-        static (held, units, gear) => gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
+        static (held, units, size) => size == StepSize.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
         Days = Some(Lens.identity<LocalDate>()),
     };
 
     internal static Clock<LocalDateTime> Moments { get; } = new(
         static held => ((held.Day - 1) * NodaConstants.HoursPerDay + (double)held.Hour) / (Slots(held.Date) * NodaConstants.HoursPerDay - 1),
-        static (held, share, gear) => {
+        static (held, share, size) => {
             int days = Slots(held.Date);
             double hour = share * (days * NodaConstants.HoursPerDay - 1d);
-            return gear == Gear.Fine
+            return size == StepSize.Fine
                 ? held.PlusHours((long)double.Round(hour, MidpointRounding.ToEven) - (held.Day - 1L) * NodaConstants.HoursPerDay - held.Hour)
-                : Dates.Positioned(held.Date, double.Clamp((hour - held.Hour) / ((days - 1d) * NodaConstants.HoursPerDay), 0d, 1d), gear).At(held.TimeOfDay);
+                : Dates.Positioned(held.Date, double.Clamp((hour - held.Hour) / ((days - 1d) * NodaConstants.HoursPerDay), 0d, 1d), size).At(held.TimeOfDay);
         },
-        static (held, units, gear) => gear == Gear.Fine ? held.PlusHours(units)
-            : gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
+        static (held, units, size) => size == StepSize.Fine ? held.PlusHours(units)
+            : size == StepSize.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
         Days = Some(Lens<LocalDateTime, LocalDate>.New(static held => held.Date, static day => held => day + held.TimeOfDay)),
     };
 
     internal static Clock<YearMonth> Months { get; } = new(
         static held => (double)(held.Month - 1) / (held.Calendar.GetMonthsInYear(held.Year) - 1),
         static (held, share, _) => new YearMonth(held.Year, (int)Slot(share, held.Calendar.GetMonthsInYear(held.Year) - 1) + 1, held.Calendar),
-        static (held, units, gear) => gear == Gear.Coarse ? held.OnDayOfMonth(1).PlusYears(units).ToYearMonth() : held.PlusMonths(units));
+        static (held, units, size) => size == StepSize.Coarse ? held.OnDayOfMonth(1).PlusYears(units).ToYearMonth() : held.PlusMonths(units));
 
     internal static Fin<LocalDate> InCalendar(LocalDate day, CalendarSystem calendar)
         => day.Calendar == calendar ? day : Try.lift(() => day.WithCalendar(calendar)).Run()
@@ -351,12 +351,12 @@ file static class Clock {
 
     internal static Clock<LocalTime> Times(bool cyclic) {
         long last = LocalTime.MaxValue.NanosecondOfDay;
-        static long Unit(Gear gear) => gear == Gear.Fine ? NodaConstants.NanosecondsPerSecond
-            : gear == Gear.Coarse ? NodaConstants.NanosecondsPerHour : NodaConstants.NanosecondsPerMinute;
+        static long Unit(StepSize size) => size == StepSize.Fine ? NodaConstants.NanosecondsPerSecond
+            : size == StepSize.Coarse ? NodaConstants.NanosecondsPerHour : NodaConstants.NanosecondsPerMinute;
         return new(held => (double)held.NanosecondOfDay / last,
-            (_, share, gear) => LocalTime.FromNanosecondsSinceMidnight((long)Slot(share, last / Unit(gear)) * Unit(gear)),
-            (held, units, gear) => cyclic
-                ? held.PlusNanoseconds(units % (NodaConstants.NanosecondsPerDay / Unit(gear)) * Unit(gear))
-                : LocalTime.FromNanosecondsSinceMidnight((long)double.Clamp(held.NanosecondOfDay + units * (double)Unit(gear), 0d, last)));
+            (_, share, size) => LocalTime.FromNanosecondsSinceMidnight((long)Slot(share, last / Unit(size)) * Unit(size)),
+            (held, units, size) => cyclic
+                ? held.PlusNanoseconds(units % (NodaConstants.NanosecondsPerDay / Unit(size)) * Unit(size))
+                : LocalTime.FromNanosecondsSinceMidnight((long)double.Clamp(held.NanosecondOfDay + units * (double)Unit(size), 0d, last)));
     }
 }

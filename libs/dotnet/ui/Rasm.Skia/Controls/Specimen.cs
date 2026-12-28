@@ -34,8 +34,8 @@ namespace Rasm.Skia.Controls;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Specimen(
-    bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, Gear Gear,
-    Option<double> Optional, HashSet<Gear> Gears, Unicolour Color, ColorRamp Ramp, ResponseCurve Curve, string Text,
+    bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, StepSize StepSize,
+    Option<double> Optional, HashSet<StepSize> StepSizes, Unicolour Color, ColorRamp Ramp, ResponseCurve Curve, string Text,
     FileInfo File, LocalDate Date, Shortcut Chord, Seq<string> Items) {
     private static readonly Key s_root = new Key.Named(nameof(Specimen));
 
@@ -48,9 +48,9 @@ public sealed record Specimen(
             At: UnitPoint.Center,
             Line: new UnitLine(UnitPoint.Start, UnitPoint.Center),
             Region: new UnitRect(UnitPoint.Start, UnitPoint.Center),
-            Gear: Gear.Normal,
+            StepSize: StepSize.Normal,
             Optional: Some((double)Fraction.Half),
-            Gears: [Gear.Fine, Gear.Coarse],
+            StepSizes: [StepSize.Fine, StepSize.Coarse],
             Color: Colourmaps.Viridis.Map(Fraction.Half),
             Ramp: new ColorRamp.Mapped(Colourmaps.Viridis),
             Curve: ResponseCurve.Identity,
@@ -125,7 +125,7 @@ public sealed record Specimen(
                     Caption = place, MarksDefault = true, Band = AxisRange.Validated(0.25f, 0.75f).ToOption(),
                 }), Item.Of(place).Name)),
                 .. Editors(static held => held.Color, (bound, kind) => new ColorPicker(bound) { Kind = kind, Swatches = swatches }, ControlKind.Wheel, ControlKind.Swatches),
-                .. Editors(static held => held.Gear, static (bound, kind) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Kind = kind },
+                .. Editors(static held => held.StepSize, static (bound, kind) => new ChoiceField<StepSize>(new Chosen<StepSize>.One(bound)) { Kind = kind },
                     ControlKind.Menu, ControlKind.Text, ControlKind.Radio, ControlKind.Radial),
                 .. Editors(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = kind == ControlKind.Search },
                     ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),

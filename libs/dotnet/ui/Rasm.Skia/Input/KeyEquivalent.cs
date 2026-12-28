@@ -93,9 +93,9 @@ public static class ModifierFlags {
             return canonical.HasFlag(expected) && (canonical & ~(expected | (allowed & All))) is KeyModifiers.None;
         }
 
-        internal Gear Gear
-            => modifiers.HasFlag(KeyModifiers.Option) ? Gear.Fine
-                : modifiers.HasFlag(KeyModifiers.Shift) ? Gear.Coarse : Gear.Normal;
+        internal StepSize StepSize
+            => modifiers.HasFlag(KeyModifiers.Option) ? StepSize.Fine
+                : modifiers.HasFlag(KeyModifiers.Shift) ? StepSize.Coarse : StepSize.Normal;
 
         internal bool Includes(KeyModifiers flags) => flags is not KeyModifiers.None && modifiers.HasFlag(flags);
     }

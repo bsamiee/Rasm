@@ -20,7 +20,7 @@ public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyMod
     public Option<Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>>> Removed { get; init; }
     public bool DraggedOut { get; init; }
     public Func<T, Key, float, Option<T>> Spread { get; init; } = static (_, _, _) => None;
-    public Option<Func<T, Key, int, Gear, KeyModifiers, Option<T>>> Incremented { get; init; }
+    public Option<Func<T, Key, int, StepSize, KeyModifiers, Option<T>>> Incremented { get; init; }
     public Option<Func<T, Key, int, Option<T>>> Endpoint { get; init; }
     public Option<Func<T, Key, double, Option<T>>> Assigned { get; init; }
 
@@ -57,25 +57,25 @@ public static class Grips {
         => Listed(
             static (Response<double> response) => response.Knots,
             knot => new Vector2(along.Share(knot.At), up.Share(knot.Value)),
-            (_, to) => Some(new Knot<double>(along.Positioned(to.X, Gear.Fine), up.Positioned(to.Y, Gear.Fine))),
+            (_, to) => Some(new Knot<double>(along.Positioned(to.X, StepSize.Fine), up.Positioned(to.Y, StepSize.Fine))),
             Reknotted,
-            (response, at) => Knotted(response, along.Positioned(at.X, Gear.Fine)),
+            (response, at) => Knotted(response, along.Positioned(at.X, StepSize.Fine)),
             Some<Comparison<Knot<double>>>(static (left, right) => left.At.CompareTo(right.At)));
 
     public static Grips<Response<T>> Knots<T>(PhysicalAxis axis, Scale along) where T : notnull
         => Listed(
             static (Response<T> response) => response.Knots,
             knot => axis.With(UnitPoint.Center.Vector, along.Share(knot.At)),
-            (knot, to) => Some(knot with { At = along.Positioned(axis.Of(to), Gear.Fine) }),
+            (knot, to) => Some(knot with { At = along.Positioned(axis.Of(to), StepSize.Fine) }),
             Reknotted,
-            (response, at) => Knotted(response, along.Positioned(axis.Of(at), Gear.Fine)),
+            (response, at) => Knotted(response, along.Positioned(axis.Of(at), StepSize.Fine)),
             Some<Comparison<Knot<T>>>(static (left, right) => left.At.CompareTo(right.At)));
 
     public static Grips<Shares> Shares(PhysicalAxis along)
         => new(
             shares => Numbered(shares.Edges.Tail.Init.Map(edge => along.With(UnitPoint.Center.Vector, (float)edge))),
             (shares, targets, _) => (targets.Fold(shares, (held, target) => Traded(held, target.Key, edge => along.Of(target.At) - edge).IfNone(held)), [])) {
-            Incremented = Some<Func<Shares, Key, int, Gear, KeyModifiers, Option<Shares>>>((shares, key, steps, gear, _) => Traded(shares, key, _ => steps * Scale.Percent.Step * gear.Factor)),
+            Incremented = Some<Func<Shares, Key, int, StepSize, KeyModifiers, Option<Shares>>>((shares, key, steps, size, _) => Traded(shares, key, _ => steps * Scale.Percent.Step * size.Factor)),
             Assigned = Some<Func<Shares, Key, double, Option<Shares>>>((shares, key, target) => Traded(shares, key, edge => target - edge)),
         };
 
@@ -160,10 +160,10 @@ public static class Grips {
                 HashMap<Key, float> moved = targets.Fold(HashMap<Key, float>(), (map, target) => map.AddOrUpdate(target.Key, along.Of(target.At)));
                 return (Divided(weights, minShare, (index, _) => moved.Find(Keyed(index))).IfNone(weights), []);
             }) {
-            Incremented = Some<Func<Seq<Factor>, Key, int, Gear, KeyModifiers, Option<Seq<Factor>>>>((weights, key, steps, gear, _) =>
+            Incremented = Some<Func<Seq<Factor>, Key, int, StepSize, KeyModifiers, Option<Seq<Factor>>>>((weights, key, steps, size, _) =>
                 DivisionAt(weights, key, minShare, edge => {
-                    double step = minShare is > 0f and < float.PositiveInfinity ? Math.Min(minShare, 1d / weights.Count) : 1d / (weights.Count * Gear.Coarse.Factor);
-                    return (float)(edge + steps * gear.Factor * step);
+                    double step = minShare is > 0f and < float.PositiveInfinity ? Math.Min(minShare, 1d / weights.Count) : 1d / (weights.Count * StepSize.Coarse.Factor);
+                    return (float)(edge + steps * size.Factor * step);
                 })),
             Endpoint = Some<Func<Seq<Factor>, Key, int, Option<Seq<Factor>>>>((weights, key, sign) =>
                 sign is 0 ? None : DivisionAt(weights, key, minShare, _ => sign > 0 ? 1f : 0f)),

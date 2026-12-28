@@ -32,9 +32,9 @@ public sealed class TokenFieldTests(RasterFixture ui) {
     [InlineData("fine", "Fine")]
     [InlineData("coa", "Coarse")]
     public void AnOfferedTokenIsAddedByItsNameOrItsFirstLettersOnlyOnceConfirmed(string typed, string added) {
-        Atom<Seq<Edit<Seq<Gear>>>> edits = Atom(Seq<Edit<Seq<Gear>>>());
-        Seq<Gear> held = [Gear.Normal];
-        TokenField<Gear> tokens = new(new Bound<Seq<Gear>>(Pane, "Steps", Some(held), Observe(edits)) { Settable = true });
+        Atom<Seq<Edit<Seq<StepSize>>>> edits = Atom(Seq<Edit<Seq<StepSize>>>());
+        Seq<StepSize> held = [StepSize.Normal];
+        TokenField<StepSize> tokens = new(new Bound<Seq<StepSize>>(Pane, "Steps", Some(held), Observe(edits)) { Settable = true });
         Part.Enter entry = Assert.Single(Flattened(tokens, ui.Context).Choose(static view => view.Behavior.Part).OfType<Part.Enter>());
 
         _ = entry.Text.Write(EditPhase.Preview, typed).Run();

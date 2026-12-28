@@ -119,7 +119,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             return new Vector2(x.Share(ColorChannels.At(coord, axes.X)), axes.FlipY ? height.Complement : height);
         }
 
-        Grips<Unicolour> grips = FieldGrips.Geared(FieldGrips.Fixed<Unicolour>(
+        Grips<Unicolour> grips = FieldGrips.Latticed(FieldGrips.Fixed<Unicolour>(
             held => [new Grip(Grips.Keyed(0), Point(model.Read(held)))],
             (held, _, target, _) => {
                 (double, double, double) current = model.Read(held);

@@ -93,8 +93,8 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
                 insert(_lane, Frame.Domain.Quantize(Frame.Along.Of(at), Frame.Display, Frame.Total, Scrubber.Snaps(modifiers)))
                     .Map(item => (current.Add(item), Timeline.Identity(item)))),
             Removed = Some<Func<Seq<T>, Seq<Key>, Option<(Seq<T> Value, HashMap<Key, Option<Key>> Renames)>>>(Removed).Filter(_ => Timeline.Removable),
-            Incremented = Some<Func<Seq<T>, Key, int, Gear, KeyModifiers, Option<Seq<T>>>>((current, key, steps, gear, modifiers) =>
-                Adjusted(current, key, at => Frame.Domain.StepBy(at, steps, gear, Frame.Display, Frame.Total, Scrubber.Snaps(modifiers)))),
+            Incremented = Some<Func<Seq<T>, Key, int, StepSize, KeyModifiers, Option<Seq<T>>>>((current, key, steps, size, modifiers) =>
+                Adjusted(current, key, at => Frame.Domain.StepBy(at, steps, size, Frame.Display, Frame.Total, Scrubber.Snaps(modifiers)))),
             Endpoint = Some<Func<Seq<T>, Key, int, Option<Seq<T>>>>((current, key, sign) =>
                 Adjusted(current, key, at => Frame.Domain.EndOf(at, sign, Frame.Display, Frame.Total), sign)),
             Assigned = Some<Func<Seq<T>, Key, double, Option<Seq<T>>>>((current, key, value) =>

@@ -138,7 +138,7 @@ public sealed record Slider<T>(Bound<T> Value) : Slider where T : notnull {
                 + center.ToSeq();
             Part.Drag<T> drag = measured.Drag(
                 number => track.At((float)scale.Share(number), track is ValueTrack.Arc ? 1f : (float)Fraction.Half),
-                (at, gear) => measured.At(track.Share(at), gear), held);
+                (at, size) => measured.At(track.Share(at), size), held);
             View drawn = (drag with {
                 Snaps = Snaps,
                 Face = (key, at) => drag.Face(key, at) with {
@@ -174,7 +174,7 @@ public sealed record Slider<T>(Bound<T> Value) : Slider where T : notnull {
             select new Func<Vector2, Vector2>(delta => scale.Scrubbed(start, delta.X, -delta.Y, steps.Pitch, steps.Spacing, steps.Steps)
                 .Map(step => PhysicalAxis.Horizontal.With(Vector2.Zero, (float)scale.Share(step.Value.At) - (float)scale.Share(start))).IfFail(Vector2.Zero));
         Part.Drag<T> drag = measured.Drag(number => track.At((float)scale.Share(number), (float)Fraction.Half),
-            (at, gear) => travel.IsSome && gear != Gear.Coarse ? scale.AtShare(track.Share(at)) : measured.At(track.Share(at), gear), index);
+            (at, size) => travel.IsSome && size != StepSize.Coarse ? scale.AtShare(track.Share(at)) : measured.At(track.Share(at), size), index);
         return FieldGrips.Scrubbed(
             drag with { Grips = drag.Grips.Grasped(), Snaps = Snaps, Travel = travel },
             measured.Entry,

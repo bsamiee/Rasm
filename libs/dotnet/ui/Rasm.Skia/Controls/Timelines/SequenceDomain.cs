@@ -173,15 +173,15 @@ public closed record SequenceDomain {
     public float Quantize(double raw, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
         => At(double.IsNaN(raw) ? display.From : raw, EditingLimits(bounds), snap || this is Sampled ? Grid.Step : 0d);
 
-    public float StepBy(float current, int steps, Gear gear, AxisRange display, Option<AxisRange> bounds = default, bool snap = true) {
+    public float StepBy(float current, int steps, StepSize size, AxisRange display, Option<AxisRange> bounds = default, bool snap = true) {
         (double Low, double High) limits = EditingLimits(bounds);
-        double quantum = snap ? Grid.Step * double.Min(gear.Factor, 1d) : 0d;
-        double stride = (Grid.Step > 0d ? Grid.Step : double.Abs((double)display.Span) * Scale.Percent.Step) * gear.Factor;
+        double quantum = snap ? Grid.Step * double.Min(size.Factor, 1d) : 0d;
+        double stride = (Grid.Step > 0d ? Grid.Step : double.Abs((double)display.Span) * Scale.Percent.Step) * size.Factor;
         return (steps, float.IsFinite(current), this) switch {
             (0, true, _) => current,
             (_, false, _) => Quantize(current, display, bounds, snap),
             (_, true, Sampled sampled) => At(sampled.Coordinate(sampled.Advance(sampled.IndexOf(current),
-                long.CreateSaturating(steps * double.Max(1d, gear.Factor)))), limits, 1d),
+                long.CreateSaturating(steps * double.Max(1d, size.Factor)))), limits, 1d),
             (_, true, Continuous or Timed) => At(double.FusedMultiplyAdd(steps, stride, Rounded(current, quantum)), limits, quantum),
         };
     }
@@ -334,8 +334,8 @@ internal static class SequenceProjection {
             (current, targets, modifiers) => (targets.Head.Map(grip => Place(track.Along.Of(grip.At), !modifiers.HasFlag(KeyModifiers.Option))).IfNone(current), [])) {
             Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>((_, at, _, modifiers) =>
                 Some((Place(track.Along.Of(at), !modifiers.HasFlag(KeyModifiers.Option)), key))),
-            Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((current, _, steps, gear, modifiers) =>
-                Some(domain.StepBy(current, steps, gear, display, bounds, snap: !modifiers.HasFlag(KeyModifiers.Option)))),
+            Incremented = Some<Func<float, Key, int, StepSize, KeyModifiers, Option<float>>>((current, _, steps, size, modifiers) =>
+                Some(domain.StepBy(current, steps, size, display, bounds, snap: !modifiers.HasFlag(KeyModifiers.Option)))),
             Endpoint = Some<Func<float, Key, int, Option<float>>>((current, _, sign) => Some(domain.EndOf(current, sign, display, bounds))),
             Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => double.IsFinite(value) ? Some(Place(value)) : None),
         };

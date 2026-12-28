@@ -39,9 +39,9 @@ public static class MeasurementViews {
                 }).Describing(measured.Value),
             } : measured.Reading;
 
-        public Part.Drag<T> Drag(Func<double, Vector2> project, Func<Vector2, Gear, double> place, params Seq<int> indices) {
-            return new(measured.Value, FieldGrips.Fixed<T>(Placed, (value, key, at, gear) => At(key, index => measured.Adjusted(value, index, (_, _) => place(at, gear)))) with {
-                Incremented = Some<Func<T, Key, int, Gear, KeyModifiers, Option<T>>>((value, key, steps, gear, _) => At(key, index => measured.Stepped(value, index, steps, gear))),
+        public Part.Drag<T> Drag(Func<double, Vector2> project, Func<Vector2, StepSize, double> place, params Seq<int> indices) {
+            return new(measured.Value, FieldGrips.Fixed<T>(Placed, (value, key, at, size) => At(key, index => measured.Adjusted(value, index, (_, _) => place(at, size)))) with {
+                Incremented = Some<Func<T, Key, int, StepSize, KeyModifiers, Option<T>>>((value, key, steps, size, _) => At(key, index => measured.Stepped(value, index, steps, size))),
                 Endpoint = Some<Func<T, Key, int, Option<T>>>((value, key, sign) => At(key, index => measured.Ended(value, index, sign))),
                 Assigned = Some<Func<T, Key, double, Option<T>>>((value, key, number) => At(key, index => measured.Assigned(value, index, number))),
             }) {
@@ -71,9 +71,9 @@ public static class MeasurementViews {
                    Role = AccessRole.Slider,
                    Label = Numbered(measured.Value, measured.Format.Culture, index, numbers.Count),
                    Value = Some<AccessValue>(new AccessValue.Ranged(number, limits.Low, limits.High) { Description = measured.Written(number) }),
-                   Range = measured.Reach(number, Gear.Normal).Map(step => new AccessRange(number, limits.Low, limits.High) {
+                   Range = measured.Reach(number, StepSize.Normal).Map(step => new AccessRange(number, limits.Low, limits.High) {
                        SmallStep = step,
-                       LargeStep = measured.Reach(number, Gear.Coarse),
+                       LargeStep = measured.Reach(number, StepSize.Coarse),
                    }),
                }).Describing(measured.Value);
     }
@@ -85,16 +85,16 @@ public static class MeasurementViews {
 internal static class FieldGrips {
     private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new StyleLength())] })]);
 
-    internal static Grips<T> Fixed<T>(Func<T, Seq<Grip>> read, Func<T, Key, Vector2, Gear, Option<T>> place) where T : notnull
+    internal static Grips<T> Fixed<T>(Func<T, Seq<Grip>> read, Func<T, Key, Vector2, StepSize, Option<T>> place) where T : notnull
         => new(read, (value, targets, modifiers) => (targets.Fold(value, (held, target) =>
-            place(held, target.Key, target.At, modifiers.Gear).IfNone(held)), [])) {
+            place(held, target.Key, target.At, modifiers.StepSize).IfNone(held)), [])) {
             Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, at, nearest, modifiers) =>
                 from key in nearest
-                from moved in place(value, key, at, modifiers.Gear)
+                from moved in place(value, key, at, modifiers.StepSize)
                 select (moved, key)),
         };
 
-    internal static Grips<T> Geared<T>(Grips<T> grips, Option<Vector2> divisions = default) where T : notnull {
+    internal static Grips<T> Latticed<T>(Grips<T> grips, Option<Vector2> divisions = default) where T : notnull {
         Vector2 lattice = divisions.IfNone(new Vector2(20f));
         return grips with {
             Moved = (value, targets, modifiers) => {
@@ -108,7 +108,7 @@ internal static class FieldGrips {
         };
 
         Vector2 Quantized(Option<Vector2> from, Vector2 to, KeyModifiers modifiers)
-            => modifiers.Gear == Gear.Coarse
+            => modifiers.StepSize == StepSize.Coarse
                 ? Vector2.ConditionalSelect(Vector2.Equals(from.IfNone(new Vector2(float.NaN)), to), to, Vector2.Round(to * lattice) / lattice)
                 : to;
     }
