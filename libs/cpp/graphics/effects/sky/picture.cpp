@@ -354,8 +354,11 @@ auto planned(const effect_sky_scene& scene, const Cloud_sky& above, const schedu
     const bool dark = scene.night != nullptr && is_dark(sight);
     const auto night = dark ? *scene.night : effect_sky_night{};
     const bool starred = dark && star_count(plan, night) > 0U;
-    const bool bare = scene.air.count == 0U && scene.count == 0U && scene.town_count == 0U && !dark;
-    const Stage open{.function = "effect_sky", .reads = {.resources = {depths, supplied(effect_sky_role_cover), light_of(plan, medium, sight)}, .records = {matter, seen, Record{night}}}};
+    const bool bare = scene.air.count == 0U && scene.count == 0U && scene.town_count == 0U && !dark && !plan.holds(effect_sky_role_aurora);
+    const Stage open{
+        .function = "effect_sky",
+        .reads = {.resources = {depths, supplied(effect_sky_role_cover), light_of(plan, medium, sight), supplied(effect_sky_role_aurora)}, .records = {matter, seen, Record{night}}}
+    };
     const auto clear = [&] {
         const auto target = starred ? picture(scheduling_format_rgba16_float) : as_role(effect_sky_role_sky, picture(read ? scheduling_format_any : scheduling_format_rgba16_float));
         return plan.run(whole(open.function), target, reads_of(open, Resource::none, layer));
