@@ -17,6 +17,7 @@ from rasm.blend_files.libraries import LibraryFile
 from rasm.blend_files.session import loaded
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.records.faults import Fault, Outcome, present, Reason, typed
 from rasm.records.files import copy_files
 from rasm.records.iterables import grouped
@@ -119,7 +120,7 @@ def missing_data(*, data: bpy.types.BlendData | None = None, optional: Callable[
     wanted = dict.fromkeys((file.owner, file.path) for file in external_files(data=database))
     files = (Fault.of(Reason.ABSENT, (owner.parent or owner) if isinstance(owner, bpy.types.Library) else owner, member=path) for owner, path in wanted if not (path.exists() or optional(path)))
     linked = ((block, block.library) for block in database.all_ids if block.is_missing)
-    blocks = (Fault.of(Reason.ABSENT, library, member=f"{block.bl_rna.name} {block.name}") for block, library in linked if library is not None and not library.is_missing)
+    blocks = (Fault.of(Reason.ABSENT, library, member=f"{rna_definition(block).name} {block.name}") for block, library in linked if library is not None and not library.is_missing)
 
     def unread(library: bpy.types.Library) -> tuple[Fault, ...]:
         path, version = absolute_path(library, library.filepath, data=database), tuple(library.version)
