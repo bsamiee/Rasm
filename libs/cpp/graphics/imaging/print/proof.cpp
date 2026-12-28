@@ -705,13 +705,13 @@ auto surfaced(Plan& plan, const Shop& shop, const Sheet_view& view, const Sheet_
 
 auto light_sheet(Plan& plan, const Shop& shop, const Sheet_view& view, Resource paths, const Sheet_planes& form, const Printed_films& films) -> void {
     constexpr float lowest = 0.02F;
-    constexpr float texels = 256.0F;
+    constexpr float shadow_samples = 256.0F;
     const auto surface = surfaced(plan, shop, view, form, films);
     const auto& light = shop.proof.light;
     const float tall = highest(shop);
     const float level = std::hypot(light.toward.x, light.toward.y);
     const float cast = level > 0.0F && light.ambient < 1.0F ? tall * level / std::max(light.toward.z, lowest * std::hypot(level, light.toward.z)) : 0.0F;
-    const auto around = windowed(shop, view, cast, std::max(view.texel, cast / texels));
+    const auto around = windowed(shop, view, cast, std::max(view.texel, cast / shadow_samples));
     const auto beyond = cast > 0.0F && !shown_whole(shop, view) ? formed(plan, shop, around, paths, false).bare : Resource::none;
     plan.output({.function = "imaging_sheet_light"},
         as_role(imaging_print_role_sheet, plan.picture(scheduling_format_any)),
