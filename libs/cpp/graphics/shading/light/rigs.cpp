@@ -127,20 +127,20 @@ auto shading_gel_color(float temperature, light_gel gel) noexcept -> packed_floa
     return stored(level > 0.0F ? light / level : simd_float3{});
 }
 
-auto shading_rig_place(const light_rig* rig, const light_daylight* daylight, metal_packed_float4x4 stand, metal_light* lamps, lamp_emitter* emitters, light_mask* _Nullable cards) noexcept
+auto shading_rig_place(const light_rig* rig, const light_daylight* days, metal_packed_float4x4 stand, metal_light* lamps, lamp_emitter* emitters, light_mask* _Nullable cards) noexcept
     -> light_rig_placed {
     const Stand frame{stand};
-    const auto exposure = light_rig_exposed(rig, daylight);
+    const auto exposure = light_rig_exposed(rig, days);
     const auto standing = std::views::indices(rig->lamps.count + light_rig_added_lamps)
-                          | std::views::transform([&](std::uint32_t index) { return light_rig_lamp_at(rig, daylight, index); })
+                          | std::views::transform([&](std::uint32_t index) { return light_rig_lamp_at(rig, days, index); })
                           | std::views::filter([](const light_rig_lamp& lamp) static { return std::isfinite(lamp.stops); })
                           | std::ranges::to<std::vector>();
     const auto spectral = [](const light_rig_lamp& lamp) static {
-        const auto [red, green, blue] = lamp.gel.color;
-        return lamp.temperature > 0.0F && red == green && green == blue;
+        const auto [least, most] = std::minmax({lamp.gel.color.x, lamp.gel.color.y, lamp.gel.color.z});
+        return lamp.temperature > 0.0F && !(least < most);
     };
-    std::ranges::for_each(std::views::zip(std::views::iota(1U), standing, borrowed(lamps, standing.size()), borrowed(emitters, standing.size())), [&](const auto& entry) {
-        const auto& [place, lamp, light, emitter] = entry;
+    std::ranges::for_each(std::views::zip(std::views::iota(1U), standing, borrowed(lamps, standing.size()), borrowed(emitters, standing.size())), [&](auto entry) {
+        auto& [place, lamp, light, emitter] = entry;
         emitter = {.spectrum = spectral(lamp) ? lamp_spectrum_thermal : lamp_spectrum_color, .temperature = lamp.temperature};
         light = placed(lamp, frame, spectral(lamp) ? place : 0U);
     });

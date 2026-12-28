@@ -365,7 +365,7 @@ auto library_of(id<MTLDevice>, const scheduling_shaders& shaders) -> std::expect
             .transform([](std::reference_wrapper<const emulation::Kernel> first) static { return id<MTLLibrary>{std::make_shared<MTLLibrary>(first.get())}; })
             .transform_error([](std::string reason) static { return Failure{.cause = Cause::missing, .message = std::move(reason)}; });
     };
-    return shaders.path != nullptr ? open(shaders.path) : failure(Cause::unsupported, "a processor opens a library of kernels from a file");
+    return borrowed(shaders.path).transform([&](const char& first) { return open(&first); }).value_or(failure(Cause::unsupported, "a processor opens a library of kernels from a file"));
 }
 
 // --- [RESOURCES]
