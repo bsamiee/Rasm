@@ -201,34 +201,12 @@ imaging_warp_reach(const imaging_warp_sampling* _Nonnull sampling, const void* _
 
 #else
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Warp_exposure {
     float4 light;
     float covered;
 };
-
-inline auto imaging_warp_sampling::filter(const bool colored) const -> Texture_filter {
-    return {sampling, reach, across, down, colored, colored ? float2(softness, overshoot) : float2(catmull_rom_bend)};
-}
-
-inline auto imaging_warp_sampling::period(const float2 extent) const -> float2 { return extent * float2(across == shading_texture_wrap_periodic, down == shading_texture_wrap_periodic); }
-
-inline auto imaging_warp_sampling::shows(const metal::float2x2 stretch) const -> bool {
-    return sides == imaging_warp_sides_both || (metal::determinant(stretch) < 0.0F) == (sides == imaging_warp_sides_back);
-}
-
-inline auto imaging_warp_sampling::knot(const float light, const float2 place) const -> float {
-    const float first = imaging_warp_moment(*this, 0U);
-    const float last = imaging_warp_moment(*this, metal::max(moments, 1U) - 1U);
-    return metal::saturate(safe_div(imaging_shutter_moment(shutter, light, packed_float2(place)) - first, last - first, 0.5F)) * float(metal::max(moments, 1U) - 1U);
-}
-
-inline auto imaging_warp_sampling::parted(const float2 at, const float2 still, const float2 extent) const -> float2 {
-    const float2 offset = at - float2(axis) * extent;
-    const float distance = 2.0F * metal::length(offset) / metal::min(extent.x, extent.y);
-    return dispersion * (still - at) + (fringe != 0.0F ? share * fringe * metal::powr(distance, fringe_power) : 0.0F) * offset;
-}
-
-// --- [EXPOSURES]
 
 struct Warp_path {
     metal::array<float4, imaging_warp_most_moments> knots;
@@ -286,6 +264,32 @@ struct Warp_path {
         return spectral ? spread() : summed(lit);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto imaging_warp_sampling::filter(const bool colored) const -> Texture_filter {
+    return {sampling, reach, across, down, colored, colored ? float2(softness, overshoot) : float2(catmull_rom_bend)};
+}
+
+inline auto imaging_warp_sampling::period(const float2 extent) const -> float2 { return extent * float2(across == shading_texture_wrap_periodic, down == shading_texture_wrap_periodic); }
+
+inline auto imaging_warp_sampling::shows(const metal::float2x2 stretch) const -> bool {
+    return sides == imaging_warp_sides_both || (metal::determinant(stretch) < 0.0F) == (sides == imaging_warp_sides_back);
+}
+
+inline auto imaging_warp_sampling::knot(const float light, const float2 place) const -> float {
+    const float first = imaging_warp_moment(*this, 0U);
+    const float last = imaging_warp_moment(*this, metal::max(moments, 1U) - 1U);
+    return metal::saturate(safe_div(imaging_shutter_moment(shutter, light, packed_float2(place)) - first, last - first, 0.5F)) * float(metal::max(moments, 1U) - 1U);
+}
+
+inline auto imaging_warp_sampling::parted(const float2 at, const float2 still, const float2 extent) const -> float2 {
+    const float2 offset = at - float2(axis) * extent;
+    const float distance = 2.0F * metal::length(offset) / metal::min(extent.x, extent.y);
+    return dispersion * (still - at) + (fringe != 0.0F ? share * fringe * metal::powr(distance, fringe_power) : 0.0F) * offset;
+}
+
+// --- [EXPOSURES]
 
 static inline auto warp_moment_at(const device uchar* const first, const uint index) -> const device uchar* {
     return fold(Steps<uint(imaging_warp_most_moments)>(index), first, [](const uint, const device uchar* const held) { return next_record(held); });

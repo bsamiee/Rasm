@@ -70,8 +70,6 @@ typedef struct imaging_canvas {
 static_assert(sizeof(imaging_key) == 44U && alignof(imaging_key) == 4U && __builtin_offsetof(imaging_key, light) == 12U && __builtin_offsetof(imaging_key, low) == 32U);
 static_assert(sizeof(imaging_canvas) == 16U && alignof(imaging_canvas) == 4U && __builtin_offsetof(imaging_canvas, time) == 8U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -87,6 +85,8 @@ typedef struct imaging_selection {
     const void* _Nullable fields MEANING("Chain whose first result is the selection, as field_graph_lower writes it with imaging_key_type as its first added type. Null selects everything");
 } imaging_selection;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [[gnu::nothrow]] MEANING("Type of imaging_key, for the graph of the fields a selection joins") const field_type* imaging_key_type(void);
 
 [[gnu::nothrow]] MEANING("Pass that prepares a selection as a matte, once for everything that follows it") size_t imaging_selection_plan(
@@ -99,6 +99,42 @@ typedef struct imaging_selection {
 #endif
 
 #else
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Selection_picture {
+    Texture_picture bound;
+    float4 color;
+    bool held;
+
+    auto get_width(const uint level = 0U) const -> uint { return held ? 1U : bound.get_width(level); }
+
+    auto get_height(const uint level = 0U) const -> uint { return held ? 1U : bound.get_height(level); }
+
+    auto get_num_mip_levels() const -> uint { return held ? 1U : bound.get_num_mip_levels(); }
+
+    auto read(const uint2 at, const uint level = 0U) const -> float4 { return held ? color : bound.read(at, level); }
+};
+
+struct Selection_host {
+    Field_textures textures;
+    float4 under;
+    metal::float3x2 piece = metal::float3x2(float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(0.0F));
+
+    auto extent() const -> float2 { return textures.extent(); }
+
+    auto picture(const uint slot) const -> Selection_picture { return {textures.picture(slot), under, slot == 0U}; }
+
+    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+        const auto turned = [&](const float3 way) { return float3(piece[0] * way.x + piece[1] * way.y, way.z); };
+        const auto within = [&]() __attribute__((always_inline)) {
+            return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, turned(at.point) + float3(piece[2], 0.0F), turned(at.dx), turned(at.dy));
+        };
+        return basis == field_basis_piece ? within() : textures.placed(at, basis);
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [KEYS]
 
@@ -163,38 +199,6 @@ inline auto imaging_canvas::lengths(const float2 pixels) const -> float2 { retur
 }
 
 // --- [SELECTIONS]
-
-struct Selection_picture {
-    Texture_picture bound;
-    float4 color;
-    bool held;
-
-    auto get_width(const uint level = 0U) const -> uint { return held ? 1U : bound.get_width(level); }
-
-    auto get_height(const uint level = 0U) const -> uint { return held ? 1U : bound.get_height(level); }
-
-    auto get_num_mip_levels() const -> uint { return held ? 1U : bound.get_num_mip_levels(); }
-
-    auto read(const uint2 at, const uint level = 0U) const -> float4 { return held ? color : bound.read(at, level); }
-};
-
-struct Selection_host {
-    Field_textures textures;
-    float4 under;
-    metal::float3x2 piece = metal::float3x2(float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(0.0F));
-
-    auto extent() const -> float2 { return textures.extent(); }
-
-    auto picture(const uint slot) const -> Selection_picture { return {textures.picture(slot), under, slot == 0U}; }
-
-    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
-        const auto turned = [&](const float3 way) { return float3(piece[0] * way.x + piece[1] * way.y, way.z); };
-        const auto within = [&]() __attribute__((always_inline)) {
-            return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, turned(at.point) + float3(piece[2], 0.0F), turned(at.dx), turned(at.dy));
-        };
-        return basis == field_basis_piece ? within() : textures.placed(at, basis);
-    }
-};
 
 template <typename Host>
 [[gnu::always_inline]] static inline auto selected(const device uchar* const chain, const Field_site at, const Host host) -> float {

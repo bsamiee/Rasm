@@ -9,6 +9,12 @@
 #include "program.h"
 #include "tone.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto part_drawn(const imaging_color_part part, const uint2 extent) -> uint4 {
+    return uint4(part.origin.x, part.origin.y, part.whole.x > 0U ? part.whole.x : extent.x, part.whole.y > 0U ? part.whole.y : extent.y);
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [STEPS]
@@ -34,10 +40,6 @@ IMAGING_PICTURE_STEPS(INSTANTIATE_COLOR_STEP)
 // --- [PROGRAMS]
 
 [[visible]] auto imaging_color_steps(float4 color, uint2 position, uint4 part, const device uchar* step) -> float4;
-
-static inline auto part_drawn(const imaging_color_part part, const uint2 extent) -> uint4 {
-    return uint4(part.origin.x, part.origin.y, part.whole.x > 0U ? part.whole.x : extent.x, part.whole.y > 0U ? part.whole.y : extent.y);
-}
 
 [[kernel]] void imaging_color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],

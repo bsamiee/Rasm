@@ -166,14 +166,7 @@ static_assert(sizeof(imaging_restoring_filter) == 16U && alignof(imaging_restori
 static_assert(sizeof(imaging_area_step) == 8U && alignof(imaging_area_step) == 4U);
 static_assert(sizeof(imaging_deconvolution) == 76U && alignof(imaging_deconvolution) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
-[[gnu::nothrow]] size_t imaging_convolution_plan(
-    const imaging_convolution* _Nonnull convolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] size_t imaging_deconvolution_plan(
-    const imaging_deconvolution* _Nonnull deconvolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_correlation_role : uint32_t { imaging_correlation_role_picture, imaging_correlation_role_answer } imaging_correlation_role;
 
@@ -187,6 +180,14 @@ typedef struct imaging_correlation {
     shading_texture_wrap across MEANING("What lies beyond the sides of the picture");
     shading_texture_wrap down;
 } imaging_correlation;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] size_t imaging_convolution_plan(
+    const imaging_convolution* _Nonnull convolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] size_t imaging_deconvolution_plan(
+    const imaging_deconvolution* _Nonnull deconvolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that weigh the neighbors of each pixel by the taps of filters. A lone filter whose rows are multiples of one row runs along rows, then along columns") size_t
 imaging_correlation_plan(const imaging_correlation* _Nonnull correlation, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

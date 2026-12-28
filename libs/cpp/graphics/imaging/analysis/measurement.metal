@@ -15,12 +15,6 @@
 #include "measurement.h"
 #include "measurement.hxx"
 
-struct Palette_sums {
-    uint words[palette_lanes][2];
-};
-
-static_assert(sizeof(Palette_sums) == palette_lanes * sizeof(ulong));
-
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -42,7 +36,17 @@ constexpr constant uint tone_steps MEANING("Of display code from black to white"
 constexpr constant uint tone_bins MEANING("Steps in all, up to 100 times the light of white") = 512U;
 constexpr constant float tone_gamma = 2.2F;
 
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Palette_sums {
+    uint words[palette_lanes][2];
+};
+
+static_assert(sizeof(Palette_sums) == palette_lanes * sizeof(ulong));
+
+namespace {
 
 // --- [READINGS]
 

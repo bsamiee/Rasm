@@ -296,11 +296,13 @@ static_assert(sizeof(imaging_selective_color) == 96U && alignof(imaging_selectiv
 static_assert(sizeof(imaging_wheels) == 84U && alignof(imaging_wheels) == 4U);
 static_assert(sizeof(imaging_ramp) == 40U && alignof(imaging_ramp) == 8U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
-[[gnu::nothrow]] MEANING("Writes the curves of the zones that change anything to rows of imaging_tone_table_width texels, imaging_tone_table_rows at most, and gives the zone_count of imaging_tone")
-uint32_t imaging_tone_zones_table(imaging_tone_zones zones, imaging_grading_style style, packed_float4* _Nonnull texels);
+[[gnu::nothrow]]
+MEANING("Writes the curves of the zones that change anything to rows of imaging_tone_table_width texels, imaging_tone_table_rows at most, and gives the zone_count of imaging_tone") uint32_t
+imaging_tone_zones_table(imaging_tone_zones zones, imaging_grading_style style, packed_float4* _Nonnull texels);
 
 #ifdef __cplusplus
 }
@@ -308,11 +310,8 @@ uint32_t imaging_tone_zones_table(imaging_tone_zones zones, imaging_grading_styl
 #endif
 
 #ifdef __METAL_VERSION__
-template <typename T>
-inline auto smooth_edge(const T low, const T high, const T x) -> T {
-    const auto ramp = high > low;
-    return metal::select(T(x > low), metal::smoothstep(low, metal::select(low + 1.0F, high, ramp), x), ramp);
-}
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Curve_table {
     Step_texels texels;
@@ -382,6 +381,14 @@ private:
             .base;
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename T>
+inline auto smooth_edge(const T low, const T high, const T x) -> T {
+    const auto ramp = high > low;
+    return metal::select(T(x > low), metal::smoothstep(low, metal::select(low + 1.0F, high, ramp), x), ramp);
+}
 
 [[gnu::always_inline]] inline auto tone_applied(const float3 color, const imaging_tone parameters, const Step_payload payload) -> float3 {
     const auto graded = [&] {

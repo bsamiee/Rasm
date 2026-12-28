@@ -34,9 +34,22 @@ typedef struct imaging_warp_pinned {
 static_assert(sizeof(imaging_warp_shake) == 48U && alignof(imaging_warp_shake) == 4U);
 static_assert(sizeof(imaging_warp_corners) == 32U && sizeof(imaging_warp_pinned) == 68U && alignof(imaging_warp_pinned) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
+
+typedef struct imaging_warp_row {
+    double x;
+    double y;
+    double w;
+} imaging_warp_row;
+
+typedef struct imaging_warp_outline {
+    double first MEANING("Turn at each corner, above 0 to the right. Together they are the shape of the outline as any lens sees it");
+    double second;
+    double third;
+    double fourth;
+} imaging_warp_outline;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SHAKE]
 
@@ -73,19 +86,6 @@ MEANING("Takes a pixel of the shaken picture to the still one, so many seconds i
 }
 
 // --- [CORNERS]
-
-typedef struct imaging_warp_row {
-    double x;
-    double y;
-    double w;
-} imaging_warp_row;
-
-typedef struct imaging_warp_outline {
-    double first MEANING("Turn at each corner, above 0 to the right. Together they are the shape of the outline as any lens sees it");
-    double second;
-    double third;
-    double fourth;
-} imaging_warp_outline;
 
 static inline double imaging_warp_corner_turn(const packed_float2 before, const packed_float2 at, const packed_float2 after) {
     return (STATIC_CAST(double, at.x) - STATIC_CAST(double, before.x)) * (STATIC_CAST(double, after.y) - STATIC_CAST(double, at.y))

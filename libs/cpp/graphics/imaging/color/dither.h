@@ -186,9 +186,8 @@ static_assert(sizeof(imaging_diffusion_pass) == 28U && sizeof(imaging_dither_pal
 static_assert(sizeof(imaging_dither_thresholds) == 40U && alignof(imaging_dither_thresholds) == 8U);
 static_assert(sizeof(imaging_quantized) == 296U && alignof(imaging_quantized) == 8U && __builtin_offsetof(imaging_quantized, dither) == 256U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_role : uint32_t {
     imaging_dither_role_scene MEANING("Picture to round, as codes of the stated curve, premultiplied by its coverage"),
     imaging_dither_role_picture MEANING("The finished picture"),
@@ -196,13 +195,15 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_role : u
     imaging_dither_role_thresholds MEANING("Screen, picture or noise mask the thresholds come from. A mask nobody supplies is made once and kept")
 } imaging_dither_role;
 
-[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(
-    const imaging_dither* _Nonnull dither, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
 typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_mask_role : uint32_t {
     imaging_noise_mask_role_mask MEANING("Four independent masks in the channels, or directions, with the frames one below the other. It repeats at its edges and over its frames"),
     imaging_noise_mask_role_ranks MEANING("Order of the texels, which masks of any domain are made from")
 } imaging_noise_mask_role;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(
+    const imaging_dither* _Nonnull dither, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Makes noise whose neighbors differ as much as they can, so the eye finds no grain or pattern in it") size_t imaging_noise_mask_plan(
     const imaging_noise_mask* _Nonnull mask, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -213,6 +214,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_mask_role
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PALETTES]
 

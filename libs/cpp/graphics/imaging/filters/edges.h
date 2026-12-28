@@ -149,20 +149,13 @@ static_assert(sizeof(imaging_coherent_lines) == 88U && alignof(imaging_coherent_
 static_assert(sizeof(imaging_edge_matte) == 56U && alignof(imaging_edge_matte) == 4U);
 static_assert(sizeof(imaging_adaptive_sharpen) == 28U && alignof(imaging_adaptive_sharpen) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
-[[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(
-    const imaging_edge_trace* _Nonnull trace, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_coherent_lines_role : uint32_t {
     imaging_coherent_lines_role_picture,
     imaging_coherent_lines_role_form MEANING("Structure tensor of another form for the lines to join along, over the whole picture at any size"),
     imaging_coherent_lines_role_drawing
 } imaging_coherent_lines_role;
-
-[[gnu::nothrow]] MEANING("Passes that draw where a picture is darker than its surroundings, as lines that join along its form") size_t imaging_coherent_lines_plan(
-    const imaging_coherent_lines* _Nonnull lines, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_contour_role : uint32_t {
     imaging_contour_role_drawing MEANING("The lines over what lies under them"),
@@ -185,6 +178,14 @@ typedef struct imaging_contours {
     imaging_contour_sheet sheet;
 } imaging_contours;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(
+    const imaging_edge_trace* _Nonnull trace, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that draw where a picture is darker than its surroundings, as lines that join along its form") size_t imaging_coherent_lines_plan(
+    const imaging_coherent_lines* _Nonnull lines, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 [[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") RECORD(imaging_contour_role) size_t
     imaging_contours_plan(const imaging_contours* _Nonnull contours, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -200,6 +201,8 @@ typedef struct imaging_contours {
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MATTES]
 

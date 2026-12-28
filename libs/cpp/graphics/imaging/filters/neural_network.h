@@ -59,6 +59,29 @@ static_assert(sizeof(imaging_neural_layer) == 44U && alignof(imaging_neural_laye
 static_assert(sizeof(imaging_neural_pass) == 52U && alignof(imaging_neural_pass) == 4U);
 static_assert(sizeof(imaging_neural_grade) == 40U && alignof(imaging_neural_grade) == 4U);
 
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(open))) imaging_neural_role : uint32_t {
+    imaging_neural_role_picture MEANING("Picture a grid grades"),
+    imaging_neural_role_graded MEANING("That picture, graded"),
+    imaging_neural_role_guide MEANING("First picture the layers read, of any size. The other 15 take the roles after it"),
+    imaging_neural_role_target MEANING("First picture the last layer writes. The other 15 take the roles after it") = imaging_neural_role_guide + imaging_neural_pictures,
+    imaging_neural_role_weights MEANING("Weights of the first layer as its passes read them, made once and kept while they stay the same. The other layers take the roles after it") =
+            imaging_neural_role_target
+        + imaging_neural_pictures
+} imaging_neural_role;
+
+typedef struct imaging_neural_network {
+    const imaging_neural_layer* _Nonnull layers;
+    size_t layer_count;
+    const float* _Nonnull weights MEANING("Weights of the layers one after another, each as many as imaging_neural_weight_count states");
+    size_t weight_count;
+    const imaging_neural_grade* _Nullable grade
+        MEANING("Grid of gains and offsets the last layer writes, half of its targets for each slice of light, by which the picture is graded. Null where its targets are the answer");
+} imaging_neural_network;
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline uint32_t imaging_neural_columns(const imaging_neural_pass pass) { return pass.inputs + pass.layer.hidden * pass.layer.width; }
@@ -80,25 +103,6 @@ MEANING("Weights a layer takes: the rows of its products side by side, then a bi
     const imaging_neural_pass pass) {
     return (imaging_neural_columns(pass) + pass.layer.hidden + 1U) * pass.layer.width;
 }
-
-typedef enum __attribute__((enum_extensibility(open))) imaging_neural_role : uint32_t {
-    imaging_neural_role_picture MEANING("Picture a grid grades"),
-    imaging_neural_role_graded MEANING("That picture, graded"),
-    imaging_neural_role_guide MEANING("First picture the layers read, of any size. The other 15 take the roles after it"),
-    imaging_neural_role_target MEANING("First picture the last layer writes. The other 15 take the roles after it") = imaging_neural_role_guide + imaging_neural_pictures,
-    imaging_neural_role_weights MEANING("Weights of the first layer as its passes read them, made once and kept while they stay the same. The other layers take the roles after it") =
-            imaging_neural_role_target
-        + imaging_neural_pictures
-} imaging_neural_role;
-
-typedef struct imaging_neural_network {
-    const imaging_neural_layer* _Nonnull layers;
-    size_t layer_count;
-    const float* _Nonnull weights MEANING("Weights of the layers one after another, each as many as imaging_neural_weight_count states");
-    size_t weight_count;
-    const imaging_neural_grade* _Nullable grade
-        MEANING("Grid of gains and offsets the last layer writes, half of its targets for each slice of light, by which the picture is graded. Null where its targets are the answer");
-} imaging_neural_network;
 
 [[gnu::nothrow]] MEANING("Passes that evaluate a small network at every pixel, layer by layer, or over a coarse grid that grades a picture") size_t imaging_neural_plan(
     const imaging_neural_network* _Nonnull network, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

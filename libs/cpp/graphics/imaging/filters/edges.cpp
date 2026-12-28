@@ -65,6 +65,11 @@ struct Drawn {
     std::uint32_t picture{};
 };
 
+struct Line_reach {
+    std::uint16_t stray{};
+    std::uint16_t site{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [NEIGHBORHOODS]
@@ -179,11 +184,6 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
         .and_then([&] { return each_row(strokes, drawable); })
         .and_then([&] { return each_row(marks, guided); });
 }
-
-struct Line_reach {
-    std::uint16_t stray{};
-    std::uint16_t site{};
-};
 
 auto line_reach(const imaging_contour_stroke& stroke, float widest) -> std::optional<Line_reach> {
     constexpr auto noisiest = 1.5F;

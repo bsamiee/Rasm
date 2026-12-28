@@ -105,6 +105,8 @@ extern "C" {
 
 #else
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Density_sample {
     float density;
     float kept MEANING("Share the bank leaves, which thins opacity and leaves the tone");

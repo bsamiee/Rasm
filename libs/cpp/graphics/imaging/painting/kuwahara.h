@@ -49,9 +49,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_kuwahara_role :
 
 static_assert(sizeof(imaging_kuwahara) == 32U && alignof(imaging_kuwahara) == 4U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] size_t imaging_kuwahara_plan(
     const imaging_kuwahara* _Nonnull kuwahara, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -59,6 +60,9 @@ static_assert(sizeof(imaging_kuwahara) == 32U && alignof(imaging_kuwahara) == 4U
 }
 #endif
 #else
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Brush_taps {
     metal::float2x3 light;
     float2 share;
@@ -124,6 +128,8 @@ struct Brush_reader {
 
 template <typename Tap>
 Brush_reader(Tap, float4, float3) -> Brush_reader<Tap>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto imaging_kuwahara::reach(const Orientation flow) const -> float2 {
     const float stretch = 1.0F + eccentricity * flow.coherence;

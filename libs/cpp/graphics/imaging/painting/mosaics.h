@@ -143,9 +143,10 @@ static_assert(sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fittin
 static_assert(sizeof(imaging_mosaic_face) == 20U && sizeof(imaging_mosaic_setting) == 120U + sizeof(imaging_sheet_light) && alignof(imaging_mosaic_setting) == 4U);
 static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __builtin_offsetof(imaging_mosaic_setting, lamp) == 120U);
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] size_t imaging_mosaic_plan(
     const imaging_mosaic* _Nonnull mosaic, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -153,6 +154,9 @@ static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __buil
 }
 #endif
 #else
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 // --- [PIECES]
 
 struct Mosaic_piece {

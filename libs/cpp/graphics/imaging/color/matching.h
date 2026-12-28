@@ -61,8 +61,6 @@ static_assert(sizeof(imaging_color_match) == 44U && alignof(imaging_color_match)
 static_assert(sizeof(imaging_match_fit) == 32U && sizeof(imaging_match_round) == 36U && sizeof(imaging_match_pass) == 8U);
 static_assert(sizeof(imaging_match_row) == 52U && alignof(imaging_match_row) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -94,6 +92,8 @@ typedef struct imaging_match {
         MEANING("Oklab color in the picture, the color it is in the reference, and how far around it the rest follows. An infinite reach carries the whole region. No protection holds an anchor back");
     size_t anchor_count;
 } imaging_match;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Gives each region of a picture the colors of its own references, in one pass over the picture") size_t imaging_match_plan(
     const imaging_match* match, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

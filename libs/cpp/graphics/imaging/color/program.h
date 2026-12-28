@@ -148,30 +148,7 @@ static_assert(sizeof(imaging_color_part) == 16U && alignof(imaging_color_part) =
 static_assert(sizeof(imaging_color_program_limit) == 4U && sizeof(imaging_working_space) == 4U && sizeof(imaging_color_step_code) == 4U);
 static_assert(sizeof(imaging_color_step) == sizeof(parameter_step) && alignof(imaging_color_step) == alignof(parameter_step));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
-MEANING("Name of the stitched function of a step") static inline const char* _Nonnull imaging_color_step_name(const imaging_color_step_code code) {
-#define IMAGING_COLOR_STEP_NAME(step, ...) code == imaging_color_step_code_##step ? IMAGING_STEP_NAME(step):
-    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_NAME) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_NAME) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_NAME) "";
-#undef IMAGING_COLOR_STEP_NAME
-}
-
-MEANING("Form of the color that function takes and leaves. Unpremultiplied and premultiplied set it, so a color that has it stays as it is. Opaque takes either and keeps its red, green and blue, and "
-        "present_step finds both forms in its record") static inline shading_color_alpha
-imaging_color_step_alpha(const imaging_color_step_code code) {
-#define IMAGING_COLOR_STEP_ALPHA(step, alpha, ...) code == imaging_color_step_code_##step ? shading_color_alpha_##alpha:
-    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_ALPHA) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_ALPHA) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_ALPHA) shading_color_alpha_straight;
-#undef IMAGING_COLOR_STEP_ALPHA
-}
-
-MEANING("Whether a function that runs any program knows a step. The others run stitched alone") static inline bool imaging_color_step_runs(const imaging_color_step_code code) {
-    return code <= imaging_color_step_code_vignette;
-}
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 typedef struct imaging_color_function {
     const char* _Nullable name MEANING("Step of another library, by its stitchable function. Null for one of the codes");
@@ -202,6 +179,30 @@ typedef struct imaging_color_work {
     imaging_color_part part;
 } imaging_color_work;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Name of the stitched function of a step") static inline const char* _Nonnull imaging_color_step_name(const imaging_color_step_code code) {
+#define IMAGING_COLOR_STEP_NAME(step, ...) code == imaging_color_step_code_##step ? IMAGING_STEP_NAME(step):
+    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_NAME) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_NAME) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_NAME) "";
+#undef IMAGING_COLOR_STEP_NAME
+}
+
+MEANING("Form of the color that function takes and leaves. Unpremultiplied and premultiplied set it, so a color that has it stays as it is. Opaque takes either and keeps its red, green and blue, and "
+        "present_step finds both forms in its record") static inline shading_color_alpha
+imaging_color_step_alpha(const imaging_color_step_code code) {
+#define IMAGING_COLOR_STEP_ALPHA(step, alpha, ...) code == imaging_color_step_code_##step ? shading_color_alpha_##alpha:
+    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_ALPHA) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_ALPHA) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_ALPHA) shading_color_alpha_straight;
+#undef IMAGING_COLOR_STEP_ALPHA
+}
+
+MEANING("Whether a function that runs any program knows a step. The others run stitched alone") static inline bool imaging_color_step_runs(const imaging_color_step_code code) {
+    return code <= imaging_color_step_code_vignette;
+}
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 [[gnu::nothrow]] MEANING("Pass that works a list of color steps on a picture, stitched into one function, and writes the last into its target") size_t imaging_color_plan(
     const imaging_color_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -213,6 +214,9 @@ typedef struct imaging_color_work {
 #endif
 
 #else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 inline auto film_applied(const float3 color, const imaging_film parameters, const Step_payload payload) -> float3 { return Film_table{payload.texels(parameters.table)}(color); }
 
 // --- [STEPS]

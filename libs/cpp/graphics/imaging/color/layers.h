@@ -52,8 +52,6 @@ typedef struct imaging_color_fill {
 static_assert(sizeof(imaging_layer) == 120U && alignof(imaging_layer) == 8U && __builtin_offsetof(imaging_layer, blending) == 24U && __builtin_offsetof(imaging_layer, frame) == 80U);
 static_assert(sizeof(imaging_color_fill) == 52U && alignof(imaging_color_fill) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -76,6 +74,8 @@ typedef struct imaging_layers {
     uint32_t onto MEANING("1 lays them over what the finished picture already holds. 0 starts from the ground, or from a clear picture");
 } imaging_layers;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [[gnu::nothrow]] MEANING("Pass that lays every layer of a stack in one draw") size_t imaging_layers_plan(
     const imaging_layers* stack, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -86,6 +86,8 @@ typedef struct imaging_layers {
 #endif
 
 #else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto color_fill_applied(const float4 color, const float2 point, const imaging_color_fill fill) -> float4 {
     return composite(fill.blending, shading_blend_operator_source_over, color, packed_layer(float4(fill.color)), 1.0F, [&] { return dissolve_threshold(uint2(point), fill.seed); });

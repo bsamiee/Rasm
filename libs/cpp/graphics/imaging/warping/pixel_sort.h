@@ -73,8 +73,6 @@ typedef struct imaging_sort_frame {
 static_assert(sizeof(imaging_spans) == 72U && alignof(imaging_spans) == 4U && __builtin_offsetof(imaging_spans, low) == 24U && __builtin_offsetof(imaging_spans, seed) == 60U);
 static_assert(sizeof(imaging_sort_frame) == 36U && alignof(imaging_sort_frame) == 4U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_role : uint32_t {
@@ -97,6 +95,8 @@ typedef struct SUBJECT(pattern) imaging_sort {
     float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the frame before");
     shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. A run without a length can cross the whole picture, so its lines want all of it");
 } imaging_sort;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Passes that sort the pixels of a picture in runs along lines or along a field") size_t imaging_sort_plan(
     const imaging_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

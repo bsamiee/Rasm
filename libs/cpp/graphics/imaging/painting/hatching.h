@@ -135,9 +135,9 @@ PRESET(imaging_hatch_layer, engraved_dots) SOURCE(
     .counted = 1U
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Number = Stroke_numbers>
 struct Hatched_rows {
@@ -145,6 +145,12 @@ struct Hatched_rows {
     Number number;
     float length MEANING("Spacings from end to end of the stroke that crosses its patch, 0 for rows that run on") = 0.0F;
 };
+
+struct Even_ground {
+    auto operator()(const uint, const imaging_hatch_layer) const -> float2 { return float2(1.0F); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Spacings by which the rows stray to their sides at a point of the page") [[gnu::always_inline]] static inline auto row_stray(
     const imaging_hatch_layer layer, const float2 point, const float pixel, const uint field) -> Dual<2> {
@@ -225,10 +231,6 @@ template <typename Tap>
     };
     return layer.patch > 0.0F ? patched_hatching(record, layer, point, pixel, shift, strayed, [&](const float2) { return bearing(record.course.hand); }) : ruled();
 }
-
-struct Even_ground {
-    auto operator()(const uint, const imaging_hatch_layer) const -> float2 { return float2(1.0F); }
-};
 
 template <typename Layers, typename Rows, typename Ground = Even_ground>
 [[gnu::always_inline]] static inline auto hatched(const imaging_hatching record, const Layers stated_layers, const Rows rows, const float2 shift, const float darkness, const Ground ground = {})
@@ -317,6 +319,8 @@ typedef struct SUBJECT(pattern) imaging_hatching_work {
     const imaging_hatch_layer* _Nullable layers;
     uint32_t layer_count;
 } imaging_hatching_work;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] size_t imaging_hatching_plan(
     const imaging_hatching_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

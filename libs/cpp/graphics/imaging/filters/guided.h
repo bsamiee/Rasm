@@ -73,9 +73,10 @@ static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_fil
 
 PRESET(imaging_guide_measure, light_and_color) = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
 
+#ifndef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
 [[gnu::nothrow]] RECORD(imaging_guided_role) size_t
     imaging_guided_filter_plan(const imaging_guided_filter* _Nonnull filter, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -84,6 +85,8 @@ PRESET(imaging_guide_measure, light_and_color) = {.light = {.rgb = {0.212639006F
 #endif
 #else
 namespace guided {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Moments {
     metal::float4x4 joint;
@@ -123,6 +126,8 @@ struct Moments {
         return metal::float4x4(slopes[0], slopes[1], slopes[2], input - slopes * middle);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto color_at(const metal::float4x4 line, const float3 guide) -> float4 {
     const float4 value = line * float4(guide, 1.0F);

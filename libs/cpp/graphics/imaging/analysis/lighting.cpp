@@ -88,13 +88,13 @@ struct Parts {
     Part outer;
 };
 
-struct Leaning {
+struct Light_gradient {
     simd_float2 slope;
     float explained;
     float split;
 };
 
-struct Way {
+struct Light_direction {
     simd_float3 toward;
     float spread;
     float turn_spread;
@@ -209,7 +209,7 @@ auto parted(const Reading& all, const Reading& inward) -> Parts {
 
 // --- [PICTURE_ALONE]
 
-auto leaning(const Reading& present, const Reading& place) -> Leaning {
+auto light_gradient(const Reading& present, const Reading& place) -> Light_gradient {
     constexpr auto narrowest = 1e-6F;
     const simd_float2 spread = 2.0F * present.place.zw;
     const simd_float2 variance = simd_max(spread * spread, simd_make_float2(narrowest, narrowest));
@@ -222,7 +222,7 @@ auto leaning(const Reading& present, const Reading& place) -> Leaning {
     };
 }
 
-auto alone(const imaging_lighting& settings, const Leaning& layout, const Reading& slopes) -> Way {
+auto picture_direction(const imaging_lighting& settings, const Light_gradient& layout, const Reading& slopes) -> Light_direction {
     constexpr std::array turns{Knot{0.0F, 180.0F}, Knot{0.05F, 38.0F}, Knot{0.1F, 23.0F}, Knot{0.14F, 13.0F}, Knot{0.21F, 10.0F}};
     constexpr std::array ways{Knot{0.0F, 85.0F}, Knot{0.05F, 31.0F}, Knot{0.1F, 22.0F}, Knot{0.37F, 19.0F}};
     constexpr auto height_spread = 0.35F;
@@ -345,7 +345,7 @@ auto shaded_by(std::span<const Facing> faces) -> Shaded {
     };
 }
 
-auto joined(const Way& picture, const Shaded& shape) -> Way {
+auto joined(const Light_direction& picture, const Shaded& shape) -> Light_direction {
     constexpr auto flattest = 0.1F;
     const auto trust = [](float spread) static { return 1.0F / (spread * spread); };
     const auto toward = unit(trust(picture.spread) * picture.toward + trust(shape.spread) * shape.toward);
@@ -404,8 +404,8 @@ auto answered(const imaging_lighting& settings, std::span<const float> table, st
     const auto span = read(table, imaging_light_row_span);
     const auto [inner, outer] = parted(whole, read(table, imaging_light_row_middle));
     const auto slopes = read(table, imaging_light_row_slopes);
-    const auto layout = leaning(read(table, imaging_light_row_present), read(table, imaging_light_row_place));
-    const auto picture = alone(settings, layout, slopes);
+    const auto layout = light_gradient(read(table, imaging_light_row_present), read(table, imaging_light_row_place));
+    const auto picture = picture_direction(settings, layout, slopes);
     const auto faces = faces_of(settings.light, facings);
     const auto shape = faces.empty() ? Shaded{.half_angle = std::ranges::fold_left(half_angles, 0.0F, std::plus{}) / static_cast<float>(half_angles.size()),
                                            .lamp = simd_max(simd_make_float3(key.mean - fill.mean), simd_float3{}),

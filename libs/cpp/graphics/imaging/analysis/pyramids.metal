@@ -7,12 +7,6 @@
 #include "graphics/shading/textures.h"
 #include "pyramids.h"
 
-struct Pyramid_tile {
-    float4 even[imaging_pyramid_tile_reach * imaging_pyramid_tile_reach];
-    float4 odd[imaging_pyramid_tile_threads * imaging_pyramid_tile_threads];
-    uint finished;
-};
-
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,7 +19,17 @@ constexpr constant uint upper_side = imaging_pixel_maximum_texture_side >> (2U *
 
 static_assert(imaging_pixel_maximum_texture_side >> (imaging_pyramid_level_slots - 1U) == 1U, "The last level of the largest texture is one texel");
 
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Pyramid_tile {
+    float4 even[imaging_pyramid_tile_reach * imaging_pyramid_tile_reach];
+    float4 odd[imaging_pyramid_tile_threads * imaging_pyramid_tile_threads];
+    uint finished;
+};
+
+namespace {
 
 struct Weighed {
     float4 sum;
