@@ -64,6 +64,7 @@ public struct MaterialUnits: Sendable {
         public var tile: material_tile = .init(width: 0, height: 0, stretch: 1)
         public var state: material_unit_state = .set_out
         public var saw: Float = 0
+        public var beyond: [material_unit_crossing] = []
     }
 
     public struct Tally: Sendable {
@@ -215,7 +216,7 @@ extension MaterialUnits.Request {
     @unsafe fileprivate func record(in arena: RecordArena) -> material_unit_request {
         unsafe material_unit_request(
             regions: arena.buffer(regions), region_count: regions.count, node: step.map { step in step + 1 } ?? 0, tile: packed_float2(x: tile.width, y: tile.height), stretch: tile.stretch,
-            state: state, saw: saw, reserved: 0)
+            state: state, saw: saw, reserved: 0, beyond: arena.buffer(beyond), beyond_count: beyond.count)
     }
 }
 
