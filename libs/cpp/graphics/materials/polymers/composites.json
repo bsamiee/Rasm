@@ -29,35 +29,35 @@
             "source": "Hexcel 43200 with Toray T300 3K: 200 g/m2, 5 ends per cm, 2/2 twill, tows up to 2 mm wide",
             "warp": { "yarn": "carbon_3k", "pitch": 0.002, "crimp": 0.5, "compression": 0.945 },
             "weft": { "yarn": "carbon_3k", "pitch": 0.002, "crimp": 0.5, "compression": 0.945 },
-            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
+            "ground": { "base": "squared", "columns": 4, "squares": ["xx..", ".xx.", "..xx", "x..x"] },
             "seed": 1
         },
         "carbon_plain": {
             "source": "193 g/m2 of 3K at 4.8 ends per cm, FiberMax C193",
             "warp": { "yarn": "carbon_3k", "pitch": 0.00208, "crimp": 0.5, "compression": 0.9475 },
             "weft": { "yarn": "carbon_3k", "pitch": 0.00208, "crimp": 0.5, "compression": 0.9475 },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "seed": 2
         },
         "carbon_satin": {
             "source": "HexForce 584: 373 g/m2 of 3K at 24 ends per inch, 8 harness satin, 0.34 mm",
             "warp": { "yarn": { "base": "carbon_3k", "diameter": 0.00042 }, "pitch": 0.00106, "crimp": 0.5, "compression": 0.8365 },
             "weft": { "yarn": { "base": "carbon_3k", "diameter": 0.00042 }, "pitch": 0.00106, "crimp": 0.5, "compression": 0.8365 },
-            "ground": { "crossings": [4257216510, 3757801455], "ends": 8, "picks": 8 },
+            "ground": { "base": "squared", "columns": 8, "squares": [".xxxxxxx", "xxx.xxxx", "xxxxxx.x", "x.xxxxxx", "xxxx.xxx", "xxxxxxx.", "xx.xxxxx", "xxxxx.xx"] },
             "seed": 3
         },
         "carbon_spread_tow": {
             "source": "TeXtreme XT3004 HS: 80 g/m2, tapes 20 mm wide, 0.080 mm a ply at 60 % fiber. The tape is thicker than that at the limit of compression",
             "warp": { "yarn": { "base": "carbon_12k", "diameter": 0.002, "unevenness": 0.01, "reach": 0.4, "wander": 0.0 }, "pitch": 0.0201, "crimp": 0.5, "compression": 0.99 },
             "weft": { "yarn": { "base": "carbon_12k", "diameter": 0.002, "unevenness": 0.01, "reach": 0.4, "wander": 0.0 }, "pitch": 0.0201, "crimp": 0.5, "compression": 0.99 },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "seed": 4
         },
         "carbon_unidirectional": {
             "source": "12K tows of 800 tex laid for 300 g/m2, 2.67 mm apart, held by thin polyester threads. Spacing of the threads assumed",
             "warp": { "yarn": "carbon_12k", "pitch": 0.00267, "crimp": 0.03, "compression": 0.8885 },
             "weft": { "yarn": "stitching_polyester", "pitch": 0.0095, "crimp": 0.97, "compression": 0.4 },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "distortion": 0.0002,
             "distortion_reach": 0.06,
             "seed": 5
@@ -66,7 +66,7 @@
             "source": "Style 284: 171 g/m2 of Kevlar 49 at 127 tex and 6.5 ends per cm, 2/2 twill, 0.32 mm dry",
             "warp": { "yarn": "aramid_1270", "pitch": 0.00154, "crimp": 0.5, "compression": 0.92 },
             "weft": { "yarn": "aramid_1270", "pitch": 0.00154, "crimp": 0.5, "compression": 0.92 },
-            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
+            "ground": { "base": "squared", "columns": 4, "squares": ["xx..", ".xx.", "..xx", "x..x"] },
             "distortion": 0.0001,
             "distortion_reach": 0.03,
             "seed": 6
@@ -76,7 +76,7 @@
             "source": "600 g/m2 of E glass, 0.6 to 0.8 mm a ply, at 1200 tex and so 4 mm apart",
             "warp": { "yarn": "glass_roving", "pitch": 0.004, "crimp": 0.5, "compression": 0.913 },
             "weft": { "yarn": "glass_roving", "pitch": 0.004, "crimp": 0.5, "compression": 0.913 },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "distortion": 0.0003,
             "distortion_reach": 0.05,
             "seed": 8
