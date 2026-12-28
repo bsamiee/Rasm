@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
@@ -34,11 +35,37 @@ struct Strand_guide {
     }
 };
 
+struct Repeating_guide {
+    Strand_guide path;
+    float2 step MEANING("Meters along and across it after which its pattern comes round, as the tile took them");
+    int rows MEANING("Steps across that differ before the tile comes round, 0 where they never do");
+
+    auto row(const float index) const -> int { return Repeating_lines{metal::float2x2(1.0F), rows}.wrapped(int(index)); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto straight_guide(const Surface_location at, const float angle) -> Strand_guide {
     const float2 heading = bearing(angle);
     return {plane_axis(at, heading), plane_axis(at, float2(-heading.y, heading.x)), false};
+}
+
+MEANING("Guide whose pattern closes the tile, step holding the meters along and across it after which that pattern comes round, 0 where it never does")
+
+static inline auto straight_guide(const Surface_location at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
+    const auto crossed = [&]() -> Repeating_lines {
+        const Repeating_lattice tile = repeating(metal::float2x2(float2(step.x, 0.0F), float2(0.0F, step.y)), period, angle);
+        return {tile.stated, tile.rows()};
+    };
+    const auto beside = [&]() -> Repeating_lines {
+        const Repeating_lines lines = repeating_lines(step.y, period, angle + M_PI_2_F);
+        return {rotation(float2(0.0F, 1.0F)) * lines.stated, lines.count};
+    };
+    const auto ahead = [&]() -> Repeating_lines { return {repeating_lines(step.x, period, angle).stated, 0}; };
+    const Repeating_lines fitted = metal::all(step > 0.0F) ? crossed() : step.y > 0.0F ? beside() : ahead();
+    const metal::float2x2 axes = metal::transpose(fitted.stated);
+    const float2 change(metal::length(axes[0]), metal::length(axes[1]));
+    return {{plane_axis(at, axes[0] / change.x), plane_axis(at, axes[1] / change.y), false}, step / change, fitted.count};
 }
 
 static inline auto round_guide(const Surface_location at, const float2 center) -> Strand_guide {
