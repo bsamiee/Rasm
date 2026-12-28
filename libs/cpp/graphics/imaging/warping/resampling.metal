@@ -58,7 +58,7 @@ struct Source {
 
     auto nearest(const Warp_point point) const -> float4 {
         const float3 seen = wrapped_point(sampling.across, sampling.down, metal::floor(placed(point.at) / held * size), size, float2(0.5F));
-        const uint2 place(metal::clamp(seen.xy, float2(0.0F), size - 0.5F));
+        const uint2 place = uint2(metal::clamp(seen.xy, float2(0.0F), size - 0.5F));
         const uint back = uint(metal::clamp(metal::rint(point.delay), 0.0F, float(sampling.frames - 1U)));
         return present(point.at) && point.coverage * seen.z >= 0.5F ? frames[back].picture.read(place) : float4(frames[0].absent);
     }
