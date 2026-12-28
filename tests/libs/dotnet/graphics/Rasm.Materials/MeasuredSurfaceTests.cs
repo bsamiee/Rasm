@@ -2,15 +2,13 @@ using System.Numerics;
 using Rasm.Imaging.Pixels;
 using Xunit;
 
-using UnitsNet;
-
 namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeasuredSurfaceTests {
     private static MeasuredSurface Measured(params Seq<(MaterialProperty Property, float[] Values)> planes)
-        => new(Row(1f, 1f, 1f), Length.FromCentimeters(1), planes.Map(static plane => new MeasuredPlane(plane.Property, Row(plane.Values))).Strict());
+        => new(Row(1f, 1f, 1f), UnitsNet.Length.FromCentimeters(1), planes.Map(static plane => new MeasuredPlane(plane.Property, Row(plane.Values))).Strict());
 
     private static PixelFrame Row(params float[] values) => PixelFrame.Row([.. values.Select(static value => new Vector4(value))], new PixelContent.Values()).ThrowIfFail();
 
