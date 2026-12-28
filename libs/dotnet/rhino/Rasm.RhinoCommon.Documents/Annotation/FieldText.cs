@@ -1,10 +1,13 @@
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
+using Rasm.Typography;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
@@ -28,84 +31,109 @@ file sealed class FieldCalls : ExpressionVisitor {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+public sealed partial record FieldText {
+    private sealed record Hole(Func<string?, string> Written) : IFormattable {
+        public string ToString(string? format, IFormatProvider? formatProvider) => Written(format);
+    }
 
-public static partial class FieldText {
     private const char Mark = '\uffff';
 
-    private static readonly Seq<string> s_refused = ["import", "exec", "clr"];
+    private static readonly Regex s_escaped = new(
+        $"""[\x00-\x1f"\\%]|(?=import|exec|clr|{string.Join('|', typeof(TextFields).GetMethods(BindingFlags.Public | BindingFlags.Static).Select(static field => field.Name).Distinct())})[a-z]""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly string s_percent = $"%<{Quoted("%")}>%";
     private static readonly HashMap<ExpressionType, string> s_operators = HashMap(
-        (ExpressionType.Add, "+"), (ExpressionType.Subtract, "-"), (ExpressionType.Multiply, "*"), (ExpressionType.Divide, "/"));
+        (ExpressionType.Add, "+"), (ExpressionType.AddChecked, "+"), (ExpressionType.Subtract, "-"), (ExpressionType.SubtractChecked, "-"),
+        (ExpressionType.Multiply, "*"), (ExpressionType.MultiplyChecked, "*"), (ExpressionType.Divide, "/"));
 
-    // --- [FORMULAS]
+    private FieldText(string formula) => Formula = formula;
 
-    public static Fin<string> Of(Expression<Func<FormattableString>> text)
-        => from written in text.Body is MethodCallExpression { Arguments: [ConstantExpression { Value: string format }, var values] }
+    public string Formula { get; }
+
+    public override string ToString() => Formula;
+
+    public static implicit operator string(FieldText text) => text.Formula;
+
+    // --- [WRITING]
+
+    public static Fin<FieldText> Of(Expression<Func<FormattableString>> text)
+        => from written in text.Body is MethodCallExpression { Arguments: [ConstantExpression { Value: string format }, var values] } && !Padding.IsMatch(format)
                ? Fin.Succ((Format: format, Holes: values is NewArrayExpression array ? toSeq(array.Expressions) : Seq<Expression>()))
                : Fault.Of(RhinoReason.Unsupported, text.ToString())
-           from formulas in written.Holes.Traverse(static hole => FieldCalls.In(hole) ? Formula(hole).Map(Some) : Option<string>.None).As()
-           select string.Format(CultureInfo.InvariantCulture, written.Format, [
-                   .. written.Holes.Zip(formulas, static (hole, formula) => formula.Match<object>(Some: static found => $"{Mark}<{found}>{Mark}", None: () => Value(hole) ?? "")),
-               ])
-               .Replace("%", s_percent, StringComparison.Ordinal)
-               .Replace(Mark, '%');
+           from holes in written.Holes.Traverse(Held).As()
+           select new FieldText(Ordered(string.Format(CultureInfo.InvariantCulture, written.Format, [.. holes])));
 
-    public static IO<string> Follow<TArgs>(RhinoDoc doc, string key, HostEvent<TArgs> changed, Func<RhinoDoc, string> read) {
-        IO<Unit> write = IO.lift(() => read(doc)).OnMainThread
-            .Bind(value => UserText.Write(doc, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, Some(value)))));
+    public static IO<FieldText> Follow(RhinoDoc doc, string key, Func<RhinoDoc, Option<string>> read, Option<HostEvent<Unit>> changed = default) {
+        IO<Unit> write = IO.lift(() => read(doc).Map(static value => VisualOrder.Of(value, CultureInfo.InvariantCulture)))
+            .Bind(value => (Scopes.Changed(() => doc.UndoRecordingEnabled, enabled => doc.UndoRecordingEnabled = enabled, value: false)
+                >> UserText.Write(doc, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, value)))).Bracket()).OnMainThread;
         return from text in IO.lift(Of(() => $"{TextFields.DocumentText(key)}"))
+               from followed in (changed.IfNone(() => DocumentEvents.ModelChanged(doc))
+                       + DocumentEvents.UserTextChanged.In(doc).Choose(args => Conversions.Present(key.Equals(args.Key, StringComparison.OrdinalIgnoreCase), unit)))
+                   .PerTurn().Within(_ => write)
+               from saved in DocumentEvents.Saving.In(doc).Within(_ => write)
                from written in write
-               from followed in changed.PerTurn().Within(_ => write)
                select text;
     }
 
-    private static Fin<string> Formula(Expression node)
+    private static Fin<Hole> Held(Expression node) {
+        Expression hole = node is UnaryExpression { NodeType: ExpressionType.Convert, Operand: var operand } && node.Type == typeof(object) ? operand : node;
+        return FieldCalls.In(hole)
+            ? Formulated(hole).Map(formula => new Hole(format =>
+                $"{Mark}%<{(format is null || hole.Type == typeof(string) ? formula : $"({formula}).ToString({Quoted(format)})")}>%{Mark}"))
+            : Value(hole).Map(value => new Hole(format => value.Map(held => held switch {
+                FieldText field => $"{Mark}{field.Formula}{Mark}",
+                IFormattable number => Isolated(number.ToString(format, CultureInfo.InvariantCulture)),
+                _ => Isolated($"{held}"),
+            }).IfNone("")));
+    }
+
+    private static string Ordered(string composed) {
+        Seq<(string Text, Option<string> Place)> parts = toSeq(composed.Split(Mark))
+            .Map(static (part, index) => (Text: part, Place: int.IsOddInteger(index) ? Some(char.ConvertFromUtf32(0x100000 + index)) : None)).Strict();
+        return parts.Fold(
+            VisualOrder.Of(string.Concat(parts.Map(static part => part.Place.Map(Isolated).IfNone(part.Text))), CultureInfo.InvariantCulture)
+                .Replace("%<", $"{s_percent}<", StringComparison.Ordinal),
+            static (text, part) => part.Place.Map(place => text.Replace(place, part.Text, StringComparison.Ordinal)).IfNone(text));
+    }
+
+    private static string Isolated(string text) => $"\u2068{text}\u2069";
+
+    // --- [FORMULAS]
+
+    private static Fin<string> Formulated(Expression node)
         => node switch {
-            UnaryExpression { NodeType: ExpressionType.Convert, Operand: var operand, Type: var type } =>
-                Formula(operand).Map(value => type == typeof(double) ? $"float({value})" : value),
-            MethodCallExpression { Method: var method, Arguments: var arguments } when method.DeclaringType == typeof(TextFields) =>
-                toSeq(arguments).Traverse(Formula).As().Map(values => $"{method.Name}({string.Join(',', values)})"),
-            BinaryExpression { NodeType: var kind, Left: var left, Right: var right } when s_operators.ContainsKey(kind) =>
-                (Formula(left), Formula(right)).Apply((first, second) => $"({first}{s_operators[kind]}{second})").As(),
-            _ when FieldCalls.In(node) => Fault.Of(RhinoReason.Unsupported, node.ToString()),
-            _ => Value(node) switch {
-                null => "None",
+            _ when !FieldCalls.In(node) => Value(node).Map(static value => value.Map(static held => held switch {
                 string text => Quoted(text),
                 IFormattable number => number.ToString(format: null, CultureInfo.InvariantCulture),
-                var other => Quoted($"{other}"),
-            },
+                _ => Quoted($"{held}"),
+            }).IfNone("None")),
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand } when node.Type == typeof(double) =>
+                Formulated(operand).Map(static value => $"float({value})"),
+            MethodCallExpression { Method: var field, Arguments: var arguments } when field.DeclaringType == typeof(TextFields) =>
+                toSeq(arguments).Traverse(Formulated).As().Map(values => $"{field.Name}({string.Join(',', values)})"),
+            BinaryExpression { NodeType: var kind, Left: var left, Right: var right } when s_operators.ContainsKey(kind) =>
+                (Formulated(left), Formulated(right)).Apply((first, second) => $"({first}{s_operators[kind]}{second})").As(),
+            _ => Fault.Of(RhinoReason.Unsupported, node.ToString()),
         };
 
-    private static object? Value(Expression node) => Expression.Lambda<Func<object?>>(Expression.Convert(node, typeof(object))).Compile(preferInterpretation: true)();
+    private static Fin<Option<object>> Value(Expression node)
+        => Try.lift(() => Optional(Expression.Lambda<Func<object?>>(Expression.Convert(node, typeof(object))).Compile(preferInterpretation: true)())).Run();
 
-    private static string Quoted(string text)
-        => s_refused.Fold($"u\"{string.Concat(text.Select(static unit => unit switch {
-            '\\' => @"\\",
-            '"' => "\\\"",
-            '%' => @"\x25",
-            '\r' => @"\r",
-            '\n' => @"\n",
-            '\t' => @"\t",
-            < ' ' => $"\\x{(int)unit:x2}",
-            _ => unit.ToString(CultureInfo.InvariantCulture),
-        }))}\"", static (held, word) => held.Replace(word, $"\\x{(int)word[0]:x2}{word[1..]}", StringComparison.Ordinal));
+    private static string Quoted(string text) => $"u\"{s_escaped.Replace(text, static found => $"\\{Convert.ToString((int)found.Value[0], 8).PadLeft(3, '0')}")}\"";
 
-    // --- [EVALUATION]
+    [GeneratedRegex(@"(?<!\{)(?:\{\{)*\{\d+,", RegexOptions.CultureInvariant)]
+    private static partial Regex Padding { get; }
+
+    // --- [READING]
 
     public static IO<string> Format(RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
         => Calls.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result)).OnMainThread;
 
-    public static IO<Option<string>> Evaluate(
-        RhinoDoc doc, string formula, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
-        => Format(doc, formula, obj, topParent, immediateParent).Map(static text => Some(text).Filter(Known));
-
-    public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, string text)
-        => Calls.Accepted(() => (TextFields.TryParse(string.Concat(Fields.Matches(text).Select(static field => field.Value).Where(static field => field != s_percent)),
-                doc, out System.Collections.Generic.List<string> values), values))
-            .Map(static values => toSeq(values).Map(static value => Optional(value).Filter(Known)).Strict()).OnMainThread;
-
-    private static bool Known(string value) => value is not ("####" or "#####");
+    public static IO<Seq<Option<string>>> Values(
+        RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
+        => toSeq(Fields.Matches(text).Select(static field => field.Value)).Filter(static field => field != s_percent).Strict()
+            .MapM(field => Format(doc, field, obj, topParent, immediateParent).Map(static value => Conversions.Present(value is not ("####" or "#####"), value)));
 
     [GeneratedRegex("%<.*?>%", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex Fields { get; }

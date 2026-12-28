@@ -160,7 +160,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             .Distinct().Bind(static content => Files(content).Map(asset => (asset.Path, asset.Texture, Objects: Seq<Guid>(), Owner: Conversions.Present(content.Name)))).Strict()))
             .Map(assets => Missing(plan.Document, assets, Some(index))));
 
-    public static RenderCheck FontsFound { get; } = new(static plan => Fonts.Missing(plan.Document).Map(static fonts =>
+    public static RenderCheck FontsFound { get; } = new(static plan => Annotations.MissingFonts(plan.Document).Map(static fonts =>
         fonts.RhinoCount.Filter(static count => count > 0u).Map(static count => Found(CheckGrade.Caution, RhinoReason.Missing, count)).ToSeq()
         + fonts.CandidateNames.Map(static name => Found(CheckGrade.Caution, RhinoReason.Missing, name))));
 

@@ -1,8 +1,9 @@
 using Rasm.Drafting.Linework;
-using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
@@ -15,12 +16,7 @@ namespace Rasm.RhinoCommon.Documents.Annotation;
 public sealed record DrawnCurve(Curve Curve, Option<LineRole> Role) {
     public Option<StrokeStyle> Stroke { get; init; }
 
-    public Option<(RhinoObject Source, ClippingPlaneObject Clipper)> Section { get; init; }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class HiddenLineObjects {
+    public Option<(PlacedObject Source, ClippingPlaneObject Clipper)> Section { get; init; }
 
     // --- [DRAWING]
 
@@ -37,10 +33,11 @@ public static class HiddenLineObjects {
                  + (cuts.IsEmpty ? Seq<StrokeStyle>() : Seq(cutStroke))).Distinct().Strict()
              from styles in strokes.MapM(stroke => Styled(doc, stroke, attributes).Map(style => (stroke, style)))
              let byStroke = toHashMap(styles)
+             let view = viewport || Conversions.Present(attributes.ViewportId)
              from sections in cuts.MapM(cut =>
-                 from style in use(Calls.Of(() => cut.Key.Source.Attributes.ComputedSectionStyle(
-                     doc, cut.Key.Clipper.Attributes, computeColors: true, viewport.IfNone(attributes.ViewportId))))
-                 from boundary in BoundaryAttributes(style, byStroke[cutStroke])
+                 from worn in cut.Key.Source.Attributes(doc, view)
+                 from style in use(Calls.Of(() => worn.ComputedSectionStyle(doc, cut.Key.Clipper.Attributes, computeColors: true, Conversions.Unset(view))))
+                 from boundary in Edged(style, byStroke[cutStroke])
                  select (cut.Key, Style: style, Boundary: boundary, Curves: toSeq(cut).Strict()))
              let bySection = toHashMap(sections.Map(static cut => (cut.Key, (cut.Style, cut.Boundary))))
              let needsSolid = sections.Exists(static cut => Conversions.Present(cut.Style.HatchIndex).IsNone && cut.Style.BackgroundFillMode is SectionBackgroundFillMode.SolidColor)
@@ -55,7 +52,7 @@ public static class HiddenLineObjects {
              from fills in sections.IsEmpty
                  ? IO.pure(Seq<Seq<GeometryPair>>())
                  : Tolerances.Read(doc).Bind(tolerances => sections.MapM(cut =>
-                     Sectioned(cut.Style, solidPattern, cut.Curves, tolerances.Absolute, placement, attributes)))
+                     Filled(cut.Style, solidPattern, cut.Curves, tolerances.Absolute, placement, attributes)))
              from marks in points.MapM(item => use(() => new Point(placement * item.At))
                  .Map(point => new GeometryPair(point, Some(byStroke[lineGroup.Stroke(item.Role)]))))
              from ids in ObjectEdits.Add(doc, lines + fills.Flatten() + marks)
@@ -70,67 +67,52 @@ public static class HiddenLineObjects {
            })
            select held;
 
-    private static IO<ObjectAttributes> BoundaryAttributes(SectionStyle style, ObjectAttributes fallbackCut)
-        => from held in use(fallbackCut.Duplicate)
+    // --- [SECTIONS]
+
+    private static IO<ObjectAttributes> Edged(SectionStyle style, ObjectAttributes cut)
+        => from held in use(cut.Duplicate)
            from applied in IO.lift(() => {
-               if (!style.BoundaryColor.IsEmpty)
-                   (held.ColorSource, held.ObjectColor) = (ObjectColorSource.ColorFromObject, style.BoundaryColor);
-               if (!style.BoundaryPrintColor.IsEmpty)
-                   (held.PlotColorSource, held.PlotColor) = (ObjectPlotColorSource.PlotColorFromObject, style.BoundaryPrintColor);
-               ApplyPlotWeight(held, style.BoundaryPlotWeightMillimeters);
+               Dress(held, style.BoundaryColor, style.BoundaryPrintColor, style.BoundaryPlotWeightMillimeters);
                using Linetype? custom = style.GetBoundaryLinetype();
-               if (custom is not null) {
+               if (custom is not null || style.BoundaryLinetypeIndex != RhinoMath.UnsetIntIndex) {
                    held.LinetypeSource = ObjectLinetypeSource.LinetypeFromObject;
                    held.SetCustomLinetype(custom);
-               } else if (style.BoundaryLinetypeIndex != RhinoMath.UnsetIntIndex) {
-                   held.RemoveCustomLinetype();
-                   held.LinetypeSource = ObjectLinetypeSource.LinetypeFromObject;
-                   held.LinetypeIndex = style.BoundaryLinetypeIndex;
+                   if (custom is null) held.LinetypeIndex = style.BoundaryLinetypeIndex;
                }
            })
            select held;
 
-    // --- [SECTIONS]
-
-    private static IO<Seq<GeometryPair>> Sectioned(
+    private static IO<Seq<GeometryPair>> Filled(
         SectionStyle style, Option<int> solidPattern, Seq<Curve> cuts, double tolerance, Transform placement, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)
            let background = style.BackgroundFillMode is SectionBackgroundFillMode.SolidColor
            let pattern = Conversions.Present(style.HatchIndex).Match(
                Some: index => {
-                   ApplyHatchStyle(held, style);
+                   Dress(held, style.HatchPatternColor, style.HatchPatternPrintColor, style.HatchPatternPlotWeightMillimeters);
                    if (background)
                        (held.HatchBackgroundFillColor, held.HatchBackgroundFillPrintColor) = (style.BackgroundFillColor, style.BackgroundFillPrintColor);
                    return Some(index);
                },
                None: () => !background ? None : solidPattern.Map(solid => {
-                   (held.ColorSource, held.ObjectColor, held.PlotColorSource, held.PlotColor) = (
-                       ObjectColorSource.ColorFromObject, style.BackgroundFillColor,
-                       style.BackgroundFillPrintColor.IsEmpty ? ObjectPlotColorSource.PlotColorFromDisplay : ObjectPlotColorSource.PlotColorFromObject, style.BackgroundFillPrintColor);
+                   Dress(held, style.BackgroundFillColor, style.BackgroundFillPrintColor, RhinoMath.UnsetValue);
+                   if (Conversions.Present(style.BackgroundFillPrintColor).IsNone)
+                       held.PlotColorSource = ObjectPlotColorSource.PlotColorFromDisplay;
                    return solid;
                }))
-           from areas in pattern.Traverse(index => Hatched((index, held), style, cuts, tolerance, placement)).As()
+           from areas in pattern.Traverse(index =>
+               from loops in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(cuts, tolerance)))
+               let closed = loops.Filter(static loop => loop.IsClosed).Strict()
+               from hatches in closed.IsEmpty ? IO.pure(Seq<Hatch>()) : Scopes.Acquired(Calls.Many(() => Hatch.Create(
+                   closed, index, style.HatchRotationRadians, style.HatchScale, tolerance), minimum: 0))
+               from transformed in hatches.MapM(hatch => Calls.Accepted(() => hatch.Transform(placement))
+                   >> IO.lift(() => hatch.ScalePattern(placement))
+                   >> IO.pure(new GeometryPair(hatch, Some(held))))
+               select transformed).As()
            select areas.IfNone(Seq<GeometryPair>());
 
-    private static IO<Seq<GeometryPair>> Hatched((int Pattern, ObjectAttributes Attributes) filled, SectionStyle style, Seq<Curve> cuts, double tolerance, Transform placement)
-        => from loops in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(cuts, tolerance)))
-           let closed = loops.Filter(static loop => loop.IsClosed).Strict()
-           from hatches in closed.IsEmpty ? IO.pure(Seq<Hatch>()) : Scopes.Acquired(Calls.Many(() => Hatch.Create(
-               closed, filled.Pattern, style.HatchRotationRadians, style.HatchScale, tolerance), minimum: 0))
-           from transformed in hatches.MapM(hatch => Calls.Accepted(() => hatch.Transform(placement))
-               >> IO.lift(() => hatch.ScalePattern(placement))
-               >> IO.pure(new GeometryPair(hatch, Some(filled.Attributes))))
-           select transformed;
-
-    private static void ApplyHatchStyle(ObjectAttributes held, SectionStyle style) {
-        if (!style.HatchPatternColor.IsEmpty)
-            (held.ColorSource, held.ObjectColor) = (ObjectColorSource.ColorFromObject, style.HatchPatternColor);
-        if (!style.HatchPatternPrintColor.IsEmpty)
-            (held.PlotColorSource, held.PlotColor) = (ObjectPlotColorSource.PlotColorFromObject, style.HatchPatternPrintColor);
-        ApplyPlotWeight(held, style.HatchPatternPlotWeightMillimeters);
+    private static void Dress(ObjectAttributes held, System.Drawing.Color drawn, System.Drawing.Color printed, double millimeters) {
+        _ = Conversions.Present(drawn).Iter(color => (held.ColorSource, held.ObjectColor) = (ObjectColorSource.ColorFromObject, color));
+        _ = Conversions.Present(printed).Iter(color => (held.PlotColorSource, held.PlotColor) = (ObjectPlotColorSource.PlotColorFromObject, color));
+        _ = PlotWeight.FromSection(millimeters).Iter(weight => (held.PlotWeightSource, held.PlotWeight) = (ObjectPlotWeightSource.PlotWeightFromObject, weight.ToHost()));
     }
-
-    private static void ApplyPlotWeight(ObjectAttributes held, double hostWeight)
-        => PlotWeight.FromSection(hostWeight).Iter(weight =>
-            (held.PlotWeightSource, held.PlotWeight) = (ObjectPlotWeightSource.PlotWeightFromObject, weight.ToHost()));
 }

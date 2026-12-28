@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -33,27 +35,14 @@ public enum RichTextRunKind {
     ListItemEnd = 16,
 }
 
-public sealed record RichTextFont(
-    string Family,
-    string PostScriptName = "",
-    uint ManagedFontSerial = 0u,
-    Font.FontWeight Weight = Font.FontWeight.Normal,
-    Font.FontStyle Style = Font.FontStyle.Upright,
-    Font.FontStretch Stretch = Font.FontStretch.Medium,
-    bool Underlined = false,
-    bool Strikeout = false);
-
-public enum ScriptPosition { Superscript, Subscript }
-
-public sealed record StackedFraction(string Top, string Bottom, Option<Rune> Separator = default);
-
-public readonly union StackedText(StackedFraction, ScriptPosition);
+[Description("Text above and below a fraction. An empty bottom raises the run and an empty top lowers it")]
+public sealed record StackedText(string Top, string Bottom, Option<Rune> Separator = default);
 
 public sealed record RichTextRun(
     RichTextRunKind Kind,
     string Text,
     string Display = "",
-    Option<RichTextFont> Font = default,
+    Option<Font> Font = default,
     Option<System.Drawing.Color> Color = default,
     double TextHeight = 0d,
     double LineSpaceScale = 0d,
@@ -64,6 +53,17 @@ public sealed record RichTextRun(
     int ListDepth = 0,
     bool ListOrdered = false,
     int ListItemNumber = 0);
+
+public sealed record FontMetrics(
+    double Ascent,
+    double Descent,
+    double AscentOfCapital,
+    double LineSpace,
+    double GlyphScale,
+    int UnitsPerEm,
+    uint ManagedFontSerial,
+    bool IsSubstituted,
+    Option<string> SubstituteName);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -129,15 +129,12 @@ public static class Annotations {
             ObjectEdits.Edit<AnnotationBase>(doc, annotations, _ => [Step.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy))]).Map(static _ => unit)).Map(static _ => unit).OnMainThread;
 
     public static Step<AnnotationBase> WrapText(Option<double> width = default)
-        => Step.Write<AnnotationBase>(annotation => WrapText(annotation, width));
-
-    public static IO<Unit> WrapText(AnnotationBase annotation, Option<double> width = default)
-        => width.Match(
+        => Step.Write<AnnotationBase>(annotation => width.Match(
             Some: value => IO.lift(() => Fault.Unless(value is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, value).Map(_ => {
                 annotation.WrapText(value);
                 return unit;
             })),
-            None: () => IO.lift(() => annotation.WrapText())).OnMainThread;
+            None: () => IO.lift(() => annotation.WrapText())));
 
     // --- [LAYERS]
 
@@ -180,37 +177,19 @@ public static class Annotations {
 
     // --- [OUTLINES]
 
-    public static IO<Seq<Seq<T>>> Outlines<T>(RhinoDoc doc, TextEntity text, Option<Transform> placement, Func<TextEntity, DimensionStyle, IO<Seq<Seq<T>>>> create) where T : GeometryBase
-        => IO.env.Bind(caller =>
-            (from copy in use(Calls.Copied(text))
-             from transformed in placement.Traverse(xform =>
-                 from placing in DimensionStyles.Effective(doc, copy, None)
-                 from moved in Calls.Accepted(() => copy.Transform(xform, placing))
-                 from released in release(placing)
-                 select released).As()
-             from style in DimensionStyles.Effective(doc, copy, None)
-             from backward in IO.lift(() => { style.DrawForward = false; })
-             from created in create(copy, style).Scoped(Some(caller))
-             select created).Bracket()).OnMainThread;
-
-    public static IO<Seq<Seq<Curve>>> Curves(
-        RhinoDoc doc, TextEntity text, bool allowOpen = false, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
-        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateCurvesGrouped(style, allowOpen, smallCaps.IsSome, smallCaps.IfNone(1d), spacing)));
-
-    public static IO<Seq<Seq<Brep>>> Surfaces(
-        RhinoDoc doc, TextEntity text, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
-        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateSurfacesGrouped(style, smallCaps.IsSome, smallCaps.IfNone(1d), spacing)));
-
-    public static IO<Seq<Seq<Brep>>> Polysurfaces(
-        RhinoDoc doc, TextEntity text, double height, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
-        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreatePolysurfacesGrouped(style, smallCaps.IsSome, smallCaps.IfNone(1d), height, spacing)));
-
-    public static IO<Seq<Seq<Extrusion>>> Extrusions(
-        RhinoDoc doc, TextEntity text, double height, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
-        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateExtrusionsGrouped(style, smallCaps.IsSome, smallCaps.IfNone(1d), height, spacing)));
-
-    private static IO<Seq<Seq<T>>> Grouped<T>(Func<System.Collections.Generic.List<T[]>?> create, [CallerArgumentExpression(nameof(create))] string expression = "") where T : GeometryBase
-        => IO.lift(() => Conversions.Required(create(), expression: expression).Map(static groups => toSeq(groups).Map(static group => Conversions.Rows(group)).Strict()));
+    public static IO<Seq<Seq<T>>> Outlines<T>(
+        RhinoDoc doc, TextEntity text, Func<TextEntity, DimensionStyle, System.Collections.Generic.List<T[]>?> create, Option<Transform> placement = default,
+        [CallerArgumentExpression(nameof(create))] string expression = "") where T : GeometryBase
+        => (from copy in use(Calls.Copied(text))
+            from transformed in placement.Traverse(xform =>
+                from placing in DimensionStyles.Effective(doc, copy, None)
+                from moved in Calls.Accepted(() => copy.Transform(xform, placing))
+                from released in release(placing)
+                select released).As()
+            from style in DimensionStyles.Effective(doc, copy, None)
+            from backward in IO.lift(() => { style.DrawForward = false; })
+            from groups in IO.lift(() => Conversions.Required(create(copy, style), expression: expression))
+            select toSeq(groups).Map(static glyph => Conversions.Rows(glyph)).Strict()).Bracket().OnMainThread;
 
     // --- [RICH_TEXT_RUNS]
 
@@ -222,15 +201,8 @@ public static class Annotations {
                 Native.Text(row.text),
                 Native.Text(row.display),
                 row.has_font
-                    ? Some(new RichTextFont(
-                        Native.Text(row.font_family),
-                        Native.Text(row.postscript_name),
-                        row.managed_font_serial,
-                        (Font.FontWeight)row.font_weight,
-                        (Font.FontStyle)row.font_style,
-                        (Font.FontStretch)row.font_stretch,
-                        row.underlined,
-                        row.strikeout))
+                    ? Some(new Font(Native.Text(row.font_family), (Font.FontWeight)row.font_weight, (Font.FontStyle)row.font_style,
+                        (Font.FontStretch)row.font_stretch, row.underlined, row.strikeout))
                     : None,
                 row.has_color ? Some(Native.Argb(row.color)) : None,
                 row.text_height,
@@ -238,12 +210,10 @@ public static class Annotations {
                 row.height_scale_factor,
                 row.stack_height_fraction,
                 (row.superscript ? StackRole.Top : row.subscript ? StackRole.Bottom : (StackRole)row.stacked) switch {
-                    StackRole.Stacked => Some<StackedText>(new StackedFraction(
-                        Native.Text(row.stacked_top),
-                        Native.Text(row.stacked_bottom),
-                        row.stacked_separator is 0u ? None : Some(new Rune(row.stacked_separator)))),
-                    StackRole.Top => Some<StackedText>(ScriptPosition.Superscript),
-                    StackRole.Bottom => Some<StackedText>(ScriptPosition.Subscript),
+                    StackRole.Stacked => Some(new StackedText(
+                        Native.Text(row.stacked_top), Native.Text(row.stacked_bottom), row.stacked_separator is 0u ? None : Some(new Rune(row.stacked_separator)))),
+                    StackRole.Top => Some(new StackedText(Native.Text(row.text), "")),
+                    StackRole.Bottom => Some(new StackedText("", Native.Text(row.text))),
                     StackRole.None => None,
                 },
                 row.apply_kerning,
@@ -256,8 +226,8 @@ public static class Annotations {
     public static unsafe IO<Unit> WriteRichTextRuns(AnnotationBase annotation, Seq<RichTextRun> runs)
         => IO.lift(() => {
             Seq<string> texts = runs.Bind(static run => (run.Kind is RichTextRunKind.Field ? Seq(run.Text, run.Display) : Seq(run.Text))
-                + run.Font.ToSeq().Bind(static font => Seq(font.Family, font.PostScriptName))
-                + run.Stack.ToSeq().Bind(static stack => stack is StackedFraction fraction ? Seq(fraction.Top, fraction.Bottom) : Seq<string>())).Distinct().Strict();
+                + run.Font.ToSeq().Bind(static font => Seq(font.FamilyName, font.PostScriptName))
+                + run.Stack.ToSeq().Bind(static stack => Seq(stack.Top, stack.Bottom))).Distinct().Strict();
             FrozenDictionary<string, int> starts = texts.Zip(texts.Scan(0, static (at, text) => checked(at + text.Length)), static (text, at) => (text, at))
                 .ToFrozenDictionary(static row => row.text, static row => row.at, StringComparer.Ordinal);
             return Native.Sent(string.Concat(texts), joined => {
@@ -269,14 +239,13 @@ public static class Annotations {
                 rhino_text Held(string text) => new() { units = joined.units + starts[text], count = (nuint)text.Length };
 
                 rhino_text_run Lowered(RichTextRun run) {
-                    RichTextFont? font = run.Font.ValueUnsafe();
+                    Font? font = run.Font.ValueUnsafe();
                     rhino_text_run row = new() {
                         text = Held(run.Text),
                         display = run.Kind is RichTextRunKind.Field ? Held(run.Display) : default,
                         has_font = font is not null,
-                        font_family = font is null ? default : Held(font.Family),
+                        font_family = font is null ? default : Held(font.FamilyName),
                         postscript_name = font is null ? default : Held(font.PostScriptName),
-                        managed_font_serial = font?.ManagedFontSerial ?? 0u,
                         font_weight = (uint)(font?.Weight ?? default),
                         font_style = (uint)(font?.Style ?? default),
                         font_stretch = (uint)(font?.Stretch ?? default),
@@ -295,15 +264,13 @@ public static class Annotations {
                         list_ordered = run.ListOrdered,
                     };
                     return run.Stack.Match(None: () => row, Some: stack => stack switch {
-                        StackedFraction fraction => row with {
+                        { Bottom: "" } => row with { stacked = (uint)StackRole.Top, superscript = true },
+                        { Top: "" } => row with { stacked = (uint)StackRole.Bottom, subscript = true },
+                        _ => row with {
                             stacked = (uint)StackRole.Stacked,
-                            stacked_top = Held(fraction.Top),
-                            stacked_bottom = Held(fraction.Bottom),
-                            stacked_separator = fraction.Separator.Map(static rune => (uint)rune.Value).IfNone(0u),
-                        },
-                        ScriptPosition script => script switch {
-                            ScriptPosition.Superscript => row with { stacked = (uint)StackRole.Top, superscript = true },
-                            ScriptPosition.Subscript => row with { stacked = (uint)StackRole.Bottom, subscript = true },
+                            stacked_top = Held(stack.Top),
+                            stacked_bottom = Held(stack.Bottom),
+                            stacked_separator = stack.Separator.Map(static rune => (uint)rune.Value).IfNone(0u),
                         },
                     });
                 }
@@ -319,6 +286,55 @@ public static class Annotations {
             }
         }
     }
+
+    // --- [FONTS]
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
+    private static extern nint ConstPointer(Font font);
+
+    public static unsafe IO<FontMetrics> Metrics(Font font)
+        => IO.lift(() => Native.Rows<rhino_font_metrics, FontMetrics>(
+                font.FamilyName,
+                static row => new FontMetrics(
+                    row.ascent, row.descent, row.ascent_of_capital, row.line_space, row.glyph_scale, row.units_per_em, row.managed_font_serial, row.is_substituted,
+                    row.is_substituted ? Conversions.Present(Native.Text(row.substitute_name)) : None),
+                rows => DocumentNative.rhino_font_metrics_read((void*)ConstPointer(font), *rows),
+                font)
+            .Bind(rows => Conversions.Required(rows.Head, subject: font.FamilyName))).OnMainThread;
+
+    public static unsafe IO<(Option<uint> RhinoCount, Seq<string> CandidateNames)> MissingFonts(RhinoDoc doc)
+        => iff(IO.lift(static () => Native.Available),
+            IO.lift(() => Native.Rows<uint, rhino_text, string>(doc.RuntimeSerialNumber, Native.Text,
+                (missing, rows) => DocumentNative.rhino_missing_fonts_read(doc.RuntimeSerialNumber, missing, rows))
+                .Map(static read => (RhinoCount: Some(read.Value), CandidateNames: Candidates(read.Rows)))),
+            from objects in ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.TextDot).In(doc)
+            let geometry = objects.Choose(static item => Optional(item.Geometry)).Strict()
+            let styles = DimensionStyles.Table.Live(doc).Map(static style => style.Font)
+            let fonts = styles + toSeq(geometry.OfType<AnnotationBase>()).Bind(static annotation => Seq(annotation.Font, annotation.FirstCharFont))
+            let missing = fonts.Filter(static font => font is { IsInstalled: false })
+                .Map(static font => Conversions.Present(font.PostScriptName).IfNone(() => font.FamilyName))
+            let dots = Candidates(toSeq(geometry.OfType<TextDot>()).Map(static dot => dot.FontFace))
+            let installed = dots.IsEmpty ? Seq<Font>() : Conversions.Rows(Font.InstalledFonts())
+            let names = installed.Bind(static font => Seq(font.FamilyName, font.EnglishFamilyName, font.LogfontName, font.PostScriptName,
+                font.FamilyPlusFaceName, font.QuartetName, font.EnglishQuartetName, font.RichTextFontName)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            let unknown = dots.Filter(candidate => !names.Contains(candidate))
+            select (RhinoCount: Option<uint>.None, CandidateNames: Candidates(missing + unknown))).As().OnMainThread;
+
+    private static Seq<string> Candidates(Seq<string> names) => toSeq(names.Filter(static name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase)).Strict();
+
+    public static unsafe IO<(Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings)> TextMesh(
+        Font font, string text, double height, Tolerances tolerances, bool shaped = true, bool kerning = true, double lineSpaceScale = 1d, Option<uint> managedFontSerial = default)
+        => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => Native.Value<rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(text, sent => {
+            rhino_text_mesh_parameters parameters = new() {
+                height = height,
+                tolerance = tolerances.Absolute,
+                line_space_scale = lineSpaceScale,
+                layout = shaped ? rhino_text_layout.shaped : rhino_text_layout.code_points,
+                managed_font_serial = Conversions.Unset(managedFontSerial),
+                kerning = kerning,
+            };
+            return DocumentNative.rhino_font_mesh_create((void*)ConstPointer(font), sent, &parameters, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics);
+        }), mesh, font).Map(found => (Geometry: mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings)))).OnMainThread;
 
     // --- [DISPLAY]
 
@@ -336,28 +352,14 @@ public static class Annotations {
                 OrdinateDimension ordinate when ordinate.GetTextRectangle(out Point3d[] text) && ordinate.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
                     => Drawing(lines, text, []),
                 Centermark mark when mark.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines) => Drawing(lines, [], []),
-                AngularDimension angular => AngularDisplay(angular, style, scale),
+                AngularDimension angular when angular.GetTextRectangle(out Point3d[] text) && angular.GetDisplayLines(style, scale, out Line[] lines, out Arc[] arcs)
+                    => Drawing(lines.Where(static line => line.Length > 0d), text, arcs.Where(static arc => arc.Radius > 0d)),
                 Leader leader => LeaderDisplay(leader, style, scale),
                 TextEntity note => TextDisplay(note),
-                LinearDimension or RadialDimension or OrdinateDimension or Centermark => Fault.Of(RhinoReason.Declined, annotation.AnnotationType),
+                Dimension => Fault.Of(RhinoReason.Declined, annotation.AnnotationType),
                 _ => Fault.Of(RhinoReason.Unsupported, annotation.AnnotationType),
             });
         }).OnMainThread;
-
-    private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> AngularDisplay(AngularDimension angular, DimensionStyle style, double scale) {
-        Point3d[] text = angular.GetTextRectangle(out Point3d[] corners) ? corners : [];
-        return Native.Available
-            ? Native.Value<rhino_angular_display>(angular.AnnotationType, display =>
-                    DocumentNative.rhino_dim_angular_display_lines_read((void*)Interop.NativeGeometryConstPointer(angular), (void*)Native.ConstPointer(style), scale, display), angular, style)
-                .Map(display => (
-                    Lines: Seq(display.has_line[0] ? Some(display.lines[0]) : None, display.has_line[1] ? Some(display.lines[1]) : None).Somes().Filter(static line => line.IsValid).Strict(),
-                    Arcs: Seq(display.has_arc[0] ? Some(display.arcs[0]) : None, display.has_arc[1] ? Some(display.arcs[1]) : None).Somes().Filter(static arc => arc.IsValid).Strict(),
-                    Text: toSeq(text)))
-            : angular.Get3dPoints(out _, out Point3d first, out Point3d second, out Point3d start, out Point3d end, out Point3d through, out _)
-                ? (toSeq<Line>([new Line(first, start), new Line(second, end)]).Filter(static line => line.IsValid).Strict(),
-                    toSeq<Arc>([new Arc(start, through, end)]).Filter(static arc => arc.IsValid).Strict(), toSeq(text))
-                : Fault.Of(RhinoReason.Declined, angular.AnnotationType);
-    }
 
     private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> LeaderDisplay(Leader leader, DimensionStyle style, double scale) {
         Seq<Point3d> points = Conversions.Rows(leader.Points3D);
