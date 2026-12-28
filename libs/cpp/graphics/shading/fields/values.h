@@ -148,7 +148,66 @@ static inline packed_float4 field_time_moved(const field_time timing, const floa
     return found;
 }
 
+// --- [RAMPS]
+
+MEANING("Length and share a ramp measures at a number, as along another field that is the same everywhere") static inline packed_float4 field_ramp_measured(const field_ramp ramp, const float level) {
+    const float across = ramp.end.x - ramp.start.x;
+    const float down = ramp.end.y - ramp.start.y;
+    const float outward = ramp.end.z - ramp.start.z;
+    const float whole = SCALAR(sqrt)(across * across + down * down + outward * outward);
+    const float share = whole > 0.0F ? level / whole : level >= 0.0F ? 1.0F : 0.0F;
+    const float back = share - 2.0F * SCALAR(floor)(0.5F * share) - 1.0F;
+    const float passed = ramp.past == field_repeat_held       ? (share < 0.0F ? 0.0F : share > 1.0F ? 1.0F : share)
+                         : ramp.past == field_repeat_repeated ? share - SCALAR(floor)(share)
+                         : ramp.past == field_repeat_mirrored ? 1.0F - SCALAR(fabs)(back)
+                                                              : share;
+    const packed_float4 found = {ramp.past == field_repeat_continued || whole <= 0.0F ? level : passed * whole, passed, 0.0F, 0.0F};
+    return found;
+}
+
+// --- [COMBINATIONS]
+
+MEANING("What two numbers make, a comparison turning and a least or a greatest rounding its corner over a width") static inline float field_combination_joined(
+    const field_operation operation, const float a, const float b, const float width) {
+    const float apart = SCALAR(fabs)(a - b);
+    const float overlap = width > apart ? 1.0F - apart / width : 0.0F;
+    const float corner = 0.25F * width * overlap * overlap;
+    const float level = width > 0.0F ? SCALAR(fmin)(SCALAR(fmax)((a - b) / width + 0.5F, 0.0F), 1.0F) : a > b ? 1.0F : a < b ? 0.0F : 0.5F;
+    const float turned = PRECISE(atan2)(b, a) / 6.2831853F;
+    switch (operation) {
+    case field_operation_over:
+        return b;
+    case field_operation_sum:
+        return a + b;
+    case field_operation_difference:
+        return a - b;
+    case field_operation_product:
+        return a * b;
+    case field_operation_quotient:
+        return b != 0.0F ? a / b : 0.0F;
+    case field_operation_power:
+        return SCALAR(pow)(SCALAR(fmax)(a, 0.0F), b);
+    case field_operation_least:
+        return SCALAR(fmin)(a, b) - corner;
+    case field_operation_greatest:
+        return SCALAR(fmax)(a, b) + corner;
+    case field_operation_apart:
+        return apart;
+    case field_operation_above:
+        return level * level * (3.0F - 2.0F * level);
+    case field_operation_united:
+        return a + b - a * b;
+    case field_operation_length:
+        return SCALAR(sqrt)(a * a + b * b);
+    case field_operation_heading:
+        return turned < 0.0F ? turned + 1.0F : turned;
+    }
+    return b;
+}
+
 #ifdef __METAL_VERSION__
+
+// --- [NUMBERS]
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_value::operator()(const Field_site, const Read) const -> Field_sample {
@@ -199,81 +258,90 @@ template <typename Read>
         const auto seen = past == field_repeat_held ? ramp_form().averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
         return beyond_slope(seen.applied(periods));
     };
-    const Dual<2> passed = past == field_repeat_continued ? share : cycled();
-    return Field_sample(past == field_repeat_continued || whole <= 0.0F ? level : passed * whole, passed);
+    const auto drawn = [&] {
+        const Dual<2> passed = past == field_repeat_continued ? share : cycled();
+        return Field_sample(past == field_repeat_continued || whole <= 0.0F ? level : passed * whole, passed);
+    };
+    const bool still = along != 0U && level.variance == 0.0F && metal::all(level.slope == 0.0F);
+    return still ? Field_sample(float4(field_ramp_measured(*this, level.value))) : drawn();
 }
 
 // --- [COMBINATIONS]
 
 inline auto field_combination::rates(const float4 a, const float4 b, const float4 hidden) const -> Joined_rates {
-    const auto cornered = [&](const float side) {
+    const auto level = [&](const field_operation by, const float4 width = 0.0F) {
+        return float4(field_combination_joined(by, a.x, b.x, width.x),
+            field_combination_joined(by, a.y, b.y, width.y),
+            field_combination_joined(by, a.z, b.z, width.z),
+            field_combination_joined(by, a.w, b.w, width.w));
+    };
+    const auto cornered = [&](const field_operation by, const float side) {
         constexpr float normal_mean = 8.0F / M_PI_F;
         const float4 rounding = metal::sqrt(softness * softness + normal_mean * hidden);
         const float4 apart = side * (a - b);
         const float4 overlap = metal::select(float4(0.0F), metal::saturate(1.0F - safe_div(metal::abs(apart), rounding)), rounding > 0.0F);
         const float4 taken = metal::select(0.5F * overlap, 1.0F - 0.5F * overlap, apart < 0.0F);
         const float4 bend = -side * metal::select(float4(0.0F), safe_div(float4(0.5F), rounding), overlap > 0.0F);
-        return Joined_rates{side * (metal::min(side * a, side * b) - 0.25F * rounding * overlap * overlap), taken, 1.0F - taken, bend, bend, -bend};
+        return Joined_rates{level(by, rounding), taken, 1.0F - taken, bend, bend, -bend};
     };
     const auto compared = [&] {
         const float4 width = metal::sqrt(softness * softness + 12.0F * hidden) + FLT_MIN;
         const float4 part = metal::saturate((a - b) / width + 0.5F);
-        const float4 level = part * part * (3.0F - 2.0F * part);
+        const float4 found = level(field_operation_above, width);
         const float4 rate = 6.0F * part * (1.0F - part) / width;
         const float4 bend = metal::select(float4(0.0F), (6.0F - 12.0F * part) / (width * width), part > 0.0F && part < 1.0F);
-        return Joined_rates{level, rate, -rate, bend, bend, -bend, level * (1.0F - level) * (12.0F * hidden / (width * width))};
+        return Joined_rates{found, rate, -rate, bend, bend, -bend, found * (1.0F - found) * (12.0F * hidden / (width * width))};
     };
     const auto divided = [&] {
         const float4 inverse = safe_div(float4(1.0F), b);
-        const float4 level = a * inverse;
-        return Joined_rates{level, inverse, -level * inverse, float4(0.0F), 2.0F * level * inverse * inverse, -inverse * inverse};
+        const float4 found = level(field_operation_quotient);
+        return Joined_rates{found, inverse, -found * inverse, float4(0.0F), 2.0F * found * inverse * inverse, -inverse * inverse};
     };
     const auto raised = [&] {
         const float4 base = metal::max(a, 0.0F);
-        const float4 level = metal::powr(base, b);
-        const float4 rate = safe_div(b * level, base);
+        const float4 found = level(field_operation_power);
+        const float4 rate = safe_div(b * found, base);
         const float4 growth = metal::select(float4(0.0F), metal::log(metal::max(base, FLT_MIN)), base > 0.0F);
-        return Joined_rates{level, rate, level * growth, safe_div((b - 1.0F) * rate, base), level * growth * growth, safe_div(level * (1.0F + b * growth), base)};
+        return Joined_rates{found, rate, found * growth, safe_div((b - 1.0F) * rate, base), found * growth * growth, safe_div(found * (1.0F + b * growth), base)};
     };
     const float4 power = a * a + b * b;
     const auto measured = [&] {
-        const float4 level = metal::sqrt(power);
-        const float4 inverse = safe_div(float4(1.0F), level);
+        const float4 found = level(field_operation_length);
+        const float4 inverse = safe_div(float4(1.0F), found);
         const float4 across = a * inverse;
         const float4 down = b * inverse;
-        return Joined_rates{level, across, down, down * down * inverse, across * across * inverse, -across * down * inverse};
+        return Joined_rates{found, across, down, down * down * inverse, across * across * inverse, -across * down * inverse};
     };
     const auto headed = [&] {
-        const float4 turned = metal::precise::atan2(b, a) / math_tau;
         const float4 inverse = safe_div(float4(1.0F), power);
         const float4 across = a * inverse;
         const float4 down = b * inverse;
         const float4 bend = 2.0F * across * down / math_tau;
-        return Joined_rates{metal::select(turned, turned + 1.0F, turned < 0.0F), -down / math_tau, across / math_tau, bend, -bend, (down * down - across * across) / math_tau};
+        return Joined_rates{level(field_operation_heading), -down / math_tau, across / math_tau, bend, -bend, (down * down - across * across) / math_tau};
     };
     switch (operation) {
     case field_operation_over:
-        return {b, float4(0.0F), float4(1.0F)};
+        return {level(operation), float4(0.0F), float4(1.0F)};
     case field_operation_sum:
-        return {a + b, float4(1.0F), float4(1.0F)};
+        return {level(operation), float4(1.0F), float4(1.0F)};
     case field_operation_difference:
-        return {a - b, float4(1.0F), float4(-1.0F)};
+        return {level(operation), float4(1.0F), float4(-1.0F)};
     case field_operation_product:
-        return {a * b, b, a, float4(0.0F), float4(0.0F), float4(1.0F)};
+        return {level(operation), b, a, float4(0.0F), float4(0.0F), float4(1.0F)};
     case field_operation_quotient:
         return divided();
     case field_operation_power:
         return raised();
     case field_operation_least:
-        return cornered(1.0F);
+        return cornered(operation, 1.0F);
     case field_operation_greatest:
-        return cornered(-1.0F);
+        return cornered(operation, -1.0F);
     case field_operation_apart:
-        return {metal::abs(a - b), metal::sign(a - b), metal::sign(b - a)};
+        return {level(operation), metal::sign(a - b), metal::sign(b - a)};
     case field_operation_above:
         return compared();
     case field_operation_united:
-        return {a + b - a * b, 1.0F - b, 1.0F - a, float4(0.0F), float4(0.0F), float4(-1.0F)};
+        return {level(operation), 1.0F - b, 1.0F - a, float4(0.0F), float4(0.0F), float4(-1.0F)};
     case field_operation_length:
         return measured();
     case field_operation_heading:

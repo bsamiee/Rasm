@@ -46,8 +46,8 @@ typedef struct field_type {
     uint32_t derived MEANING("1 for a field that varies with the fields it reads and with nothing else");
     const field_member* _Nullable members;
     size_t member_count;
-    uint32_t (*_Nullable constant MEANING("Gives the value of a record that is the same everywhere, and 0 for one that varies. The clock holds the seconds and, in its third lane, the shutter"))(
-        const void* record, packed_float4 clock, packed_float4* value);
+    uint32_t (*_Nullable constant MEANING("Gives the value of a record that is the same everywhere, and 0 for one that varies. Asked once every field it reads is, with what each of them gives in the order of its "
+                                          "members, and for one it names none for the time of the picture, seconds first and the shutter third"))(const void* record, const packed_float4* inputs, packed_float4* value);
     uint32_t (*_Nullable moving MEANING("1 where the record changes with the time of the picture"))(const void* record);
     float (*_Nullable reach MEANING("Farthest from its point it reads the picture under an effect, for a picture of this width and height"))(const void* record, packed_float2 extent);
     field_made (*_Nullable made MEANING("Makes the rows a shader reads from what the author wrote, as a tree from a path or bands from a tiling and an angle. Bytes of null ask for the length alone"))(

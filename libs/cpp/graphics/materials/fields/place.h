@@ -104,7 +104,7 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Makes the standings of a setting from its places") field_made material_setting_made(const void* _Nonnull setting, void* _Nullable bytes);
 
 [[gnu::nothrow]] MEANING("Gives the answer of a setting that is the same all over, and 0 where the face decides it: light by its relief, drying and rain on an object") uint32_t
-material_setting_constant(const void* _Nonnull setting, packed_float4 clock, packed_float4* _Nonnull value);
+material_setting_constant(const void* _Nonnull setting, const packed_float4* _Nullable inputs, packed_float4* _Nonnull value);
 
 #ifdef __cplusplus
 }

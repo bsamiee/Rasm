@@ -1099,8 +1099,8 @@ struct Writer {
                     return refused(material_refusal_unfit, spot, std::format("{}, and {} reads {}", needs, laid[reader - 1U].place, reading));
                 };
                 const auto measure = follower.response.measure;
-                return at.list != 0U && (number == 0U || laid[number - 1U].stage != constant_field)
-                           ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow a field_value")
+                return at.list != 0U && varies(laid, number)
+                           ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow what is the same all over")
                        : whole && reads.reader != 0U                         ? refuse("takes one number for the whole surface", reads.reader, "the surface or its pieces")
                        : once && reads.uneven != 0U                          ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
                        : measure == field_measure_piece                      ? refused(material_refusal_unfit, spot, "has a knot at a share of the pieces, which no bake counts yet")

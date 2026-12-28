@@ -212,6 +212,12 @@ auto reads_of(std::span<const field_node> fields) -> std::vector<Surface_reads> 
     return reads;
 }
 
+auto nodes_of(std::span<const Node> fields) -> std::vector<field_node> {
+    return field_nodes(fields | std::views::transform([](const Node& node) static {
+        return material_node{.stage = node.stage.c_str(), .record = node.made.record.data(), .controls = node.made.controls.data(), .control_count = node.made.controls.size()};
+    }) | std::ranges::to<std::vector>());
+}
+
 auto shares_of(std::span<const field_node> fields, std::span<const material_node> stages) -> std::vector<Field_share> {
     std::vector<Field_share> shares{};
     const auto gather = [&](std::span<const field_control> held) {
@@ -298,11 +304,11 @@ auto reads_picture(std::string_view stage, std::span<const std::byte> record) ->
 }
 
 auto reads_of(std::span<const Node> fields, std::uint32_t number) -> Surface_reads {
-    const auto described = fields | std::views::take(number) | std::views::transform([](const Node& node) static {
-        return material_node{.stage = node.stage.c_str(), .record = node.made.record.data(), .controls = node.made.controls.data(), .control_count = node.made.controls.size()};
-    }) | std::ranges::to<std::vector>();
-    return described.empty() ? Surface_reads{} : reads_of(field_nodes(described)).back();
+    const auto described = nodes_of(fields.first(number));
+    return described.empty() ? Surface_reads{} : reads_of(described).back();
 }
+
+auto varies(std::span<const Node> fields, std::uint32_t number) -> bool { return number == 0U || varies(nodes_of(fields.first(number)), field_control{.field = number, .lanes = 1U}); }
 
 auto lays_out(std::string_view stage, std::size_t offset) -> bool {
     const auto lays = [&](const field_member& held) { return held.kind == field_member_kind_laid && offset - held.offset < held.size; };
