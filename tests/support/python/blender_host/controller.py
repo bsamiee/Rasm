@@ -188,7 +188,8 @@ class _Run:
     def _fail(self, cases: Iterable[str], text: str, phase: Literal["setup", "call"], /) -> None:
         """Log cases that wrote no report of their own as failed."""
         for nodeid in cases:
-            location, names = self.items[nodeid].location, dict[str, Literal[1]].fromkeys(self.items[nodeid].keywords, 1)
+            location = self.items[nodeid].location
+            names: dict[str, Literal[1]] = dict.fromkeys(self.items[nodeid].keywords, 1)
             self._log(nodeid, (pytest.TestReport(nodeid, location, names, "failed", text, phase), pytest.TestReport(nodeid, location, names, "passed", None, "teardown")))
 
     def _log(self, nodeid: str, reports: Sequence[pytest.TestReport], /) -> None:

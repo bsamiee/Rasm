@@ -35,7 +35,7 @@ class Window:
         self.step()
         shown: object = self.native.screenshot(region=((region.x, region.y), (region.x + region.width, region.y + region.height)))
         assert isinstance(shown, memoryview)
-        return numpy.asarray(shown, dtype=numpy.float32)[::-1] / numpy.float32(255)
+        return (numpy.asarray(shown)[::-1] / 255).astype(numpy.float32)
 
     @staticmethod
     def step(interval: float = 0.0, /) -> None:

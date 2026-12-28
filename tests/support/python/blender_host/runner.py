@@ -356,7 +356,7 @@ def open_display(scope: ExitStack, /) -> Mapping[str, str]:
         FileNotFoundError: Where the machine shows none and has no Weston.
         TimeoutError: Where Weston opens none.
     """
-    if sys.platform != "linux" or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+    if sys.platform != "linux" or any(os.environ.get(name, "") for name in ("WAYLAND_DISPLAY", "DISPLAY")):
         return {}
     if (weston := shutil.which("weston")) is None:
         raise FileNotFoundError("This machine shows no display for cases that take `window`. Install weston, which gives them one in memory, or leave them out with --mode headless")
@@ -370,7 +370,6 @@ def open_display(scope: ExitStack, /) -> Mapping[str, str]:
     while not socket.exists():
         if ended_within(server, 0.02) is not None or monotonic() > deadline:
             raise TimeoutError(f"Weston opened no display\n{log.read_text(encoding='utf-8', errors='replace')}")
-        sleep(0.02)
     return variables
 
 
