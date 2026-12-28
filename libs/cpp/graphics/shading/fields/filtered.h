@@ -59,11 +59,7 @@ struct Blur {
         return (near * (1.0F - 3.0F * shoulder) + far * shoulder) * (1.0F / width);
     }
 
-    template <typename Window>
-    auto mean(const Window window) const {
-        const float reach = 0.5F * width;
-        return averaged(window(-reach, reach), window(-3.0F * reach, 3.0F * reach));
-    }
+    MEANING("Reach to either side of its narrow and of its wide window") auto windows() const -> float2 { return width * float2(0.5F, 1.5F); }
 };
 
 template <typename T>
@@ -286,8 +282,6 @@ struct Section_moments {
         return {level, level * level + lost * rate * rate, rate * rate + lost * turning * turning, rate, rate * (level + lost * turning), turning};
     }
 
-    auto stepped(const Section_moments next) const -> Section_moments { return {0.0F, 0.0F, 0.0F, next.height - height, 0.5F * (next.square - square), next.slope - slope}; }
-
     friend auto operator+(const Section_moments a, const Section_moments b) -> Section_moments {
         return {a.height + b.height, a.square + b.square, a.power + b.power, a.slope + b.slope, a.leaning + b.leaning, a.bend + b.bend};
     }
@@ -296,11 +290,37 @@ struct Section_moments {
         return {a.height * share, a.square * share, a.power * share, a.slope * share, a.leaning * share, a.bend * share};
     }
 
-    friend auto operator-(const Section_moments a, const Section_moments b) -> Section_moments { return a + b * -1.0F; }
+    MEANING("Of the same section with its heights drawn out") auto stretched(const float factor) const -> Section_moments {
+        const float squared_factor = factor * factor;
+        return {height * factor, square * squared_factor, power * squared_factor, slope * factor, leaning * squared_factor, bend * factor};
+    }
 
     auto response(const float2 blur_rate = 0.0F) const -> Response<float> {
 #pragma METAL fp contract(off)
         return {height, slope, bend, metal::fdim(square, height * height), metal::fdim(power, slope * slope), blur_rate};
+    }
+};
+
+struct Section_window {
+    float x;
+    float from;
+    float to;
+
+    static auto around(const float x, const float2 reach) -> metal::array<Section_window, 2> { return {{{x, -reach.x, reach.x}, {x, -reach.y, reach.y}}}; }
+};
+
+struct Section_span {
+    float3 sum MEANING("Height, its square and the squared slope, each summed across the window");
+    float3 left MEANING("Height, half its square and slope at the left end of the window");
+    float3 right MEANING("The same at its right end");
+
+    static auto end(const float height, const float slope) -> float3 { return float3(height, 0.5F * height * height, slope); }
+
+    auto ends() const -> float { return left.x + right.x; }
+
+    auto moments() const -> Section_moments {
+        const float3 change = right - left;
+        return {sum.x, sum.y, sum.z, change.x, change.y, change.z};
     }
 };
 
@@ -311,18 +331,36 @@ struct Alternated_moments {
     friend auto operator+(const Alternated_moments a, const Alternated_moments b) -> Alternated_moments { return {a.even + b.even, a.turned + b.turned}; }
 
     friend auto operator*(const Alternated_moments a, const float share) -> Alternated_moments { return {a.even * share, a.turned * share}; }
+
+    auto stretched(const float factor) const -> Alternated_moments { return {even.stretched(factor), turned.stretched(factor)}; }
 };
+
+struct Alternated_span {
+    Section_span even;
+    Section_span turned;
+
+    auto moments() const -> Alternated_moments { return {even.moments(), turned.moments()}; }
+};
+
+template <uint Count, typename Read, uint... Index>
+static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read, const metal::integer_sequence<uint, Index...>) -> metal::array<Section_span, Count> {
+    return {{(windows[Index].to > windows[Index].from ? read(windows[Index]) : Section_span{})...}};
+}
+
+template <uint Count, typename Read>
+static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read) -> metal::array<Section_span, Count> {
+    return each_window(windows, read, metal::make_integer_sequence<uint, Count>{});
+}
 
 template <typename Section>
 static inline auto section_mean(const Section section, const float x, const Blur blur) -> Response<float> {
     const auto blurred = [&]() -> Response<float> {
-        const float reach = 0.5F * blur.width;
-        const Section_moments near = section.over(x, -reach, reach);
-        const Section_moments far = section.over(x, -3.0F * reach, 3.0F * reach);
-        const Section_moments mean = blur.averaged(near, far);
-        const auto ends = [&](const float away) { return section.at(x - away).height + section.at(x + away).height; };
-        const float width_rate = 0.5F * blur.averaged(ends(reach), 3.0F * ends(3.0F * reach)) - mean.height / blur.width;
-        return mean.response(float2(width_rate, (far.height - 3.0F * near.height) / blur.width));
+        const auto seen = section.over(Section_window::around(x, blur.windows()));
+        const Section_span near = seen[0];
+        const Section_span far = seen[1];
+        const Section_moments mean = blur.averaged(near.moments(), far.moments());
+        const float width_rate = 0.5F * blur.averaged(near.ends(), 3.0F * far.ends()) - mean.height / blur.width;
+        return mean.response(float2(width_rate, (far.sum.x - 3.0F * near.sum.x) / blur.width));
     };
     return blur.width > section.finest(x) ? blurred() : section.at(x, blur.variance()).response();
 }
@@ -341,14 +379,14 @@ struct Profile {
         return Section_moments::at(met.z, met.w, shape.bend(x), lost);
     }
 
-    auto ending(const float x) const -> Section_moments { return at(x); }
-
-    auto over(const float x, const float from, const float to) const -> Section_moments {
-        const auto until = [&](const float place) -> Section_moments {
-            const float4 met = shape.integral(place);
-            return {met.x, met.y, shape.steepness(place), met.z, 0.5F * met.z * met.z, met.w};
-        };
-        return until(x + to) - until(x + from);
+    template <uint Count>
+    auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
+        return each_window(windows, [&](const Section_window window) -> Section_span {
+            const float2 reach = window.x + float2(window.from, window.to);
+            const float4 left = shape.integral(reach.x);
+            const float4 right = shape.integral(reach.y);
+            return {float3(right.xy - left.xy, shape.steepness(reach.y) - shape.steepness(reach.x)), Section_span::end(left.z, left.w), Section_span::end(right.z, right.w)};
+        });
     }
 
     auto averaged(const float x, const Blur blur) const -> Response<float> { return section_mean(*this, x, blur); }
@@ -373,23 +411,27 @@ struct Sampled_section {
         return x < ends.x || x > ends.y ? Section_moments{.height = met.x, .square = met.x * met.x} : Section_moments::at(met.x, met.y, met.z, lost);
     }
 
-    auto ending(const float x) const -> Section_moments { return at(x); }
-
-    auto over(const float x, const float from, const float to) const -> Section_moments {
-        constexpr float2 node(0.4305681558F, 0.1699905218F);
-        constexpr float2 weight(0.1739274226F, 0.3260725774F);
-        const float2 whole = x + float2(from, to);
-        const float2 ends = shape.ends();
-        const float2 inside = metal::clamp(whole, ends.x, ends.y);
-        const float width = inside.y - inside.x;
-        const float middle = 0.5F * (inside.x + inside.y);
-        const Section_moments left = at(inside.x);
-        const Section_moments right = at(inside.y);
-        const auto tap = [&](const uint pair, const float side) { return at(middle + side * node[pair] * width) * (weight[pair] * width); };
-        const Section_moments held = tap(0U, -1.0F) + tap(0U, 1.0F) + tap(1U, -1.0F) + tap(1U, 1.0F);
-        const float2 level = metal::max(float2(metal::min(whole.y, ends.x) - whole.x, whole.y - metal::max(whole.x, ends.y)), 0.0F);
-        const Section_moments step = left.stepped(right);
-        return {held.height + level.x * left.height + level.y * right.height, held.square + level.x * left.square + level.y * right.square, held.power, step.slope, step.leaning, step.bend};
+    template <uint Count>
+    auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
+        return each_window(windows, [&](const Section_window window) -> Section_span {
+            constexpr float2 node(0.4305681558F, 0.1699905218F);
+            constexpr float2 weight(0.1739274226F, 0.3260725774F);
+            const float2 whole = window.x + float2(window.from, window.to);
+            const float2 ends = shape.ends();
+            const float2 inside = metal::clamp(whole, ends.x, ends.y);
+            const float width = inside.y - inside.x;
+            const float middle = 0.5F * (inside.x + inside.y);
+            const Section_moments left = at(whole.x);
+            const Section_moments right = at(whole.y);
+            const auto tap = [&](const uint pair, const float side) { return at(middle + side * node[pair] * width) * (weight[pair] * width); };
+            const Section_moments held = tap(0U, -1.0F) + tap(0U, 1.0F) + tap(1U, -1.0F) + tap(1U, 1.0F);
+            const float2 level = metal::max(float2(metal::min(whole.y, ends.x) - whole.x, whole.y - metal::max(whole.x, ends.y)), 0.0F);
+            return {
+                float3(held.height + level.x * left.height + level.y * right.height, held.square + level.x * left.square + level.y * right.square, held.power),
+                Section_span::end(left.height, left.slope),
+                Section_span::end(right.height, right.slope)
+            };
+        });
     }
 
     auto averaged(const float x, const Blur blur) const -> Response<float> { return section_mean(*this, x, blur); }
@@ -414,33 +456,46 @@ struct Repeated {
 
     auto at(const float x, const float lost = 0.0F) const -> Section_moments { return section.at(x - lap(x) * period, lost); }
 
-    auto over(const float x, const float from, const float to) const -> Section_moments { return alternated_over(x, from, to).even; }
+    auto over(const metal::array<Section_window, 2> windows) const -> metal::array<Section_span, 2> {
+        const auto seen = alternated_over(windows);
+        return {{seen[0].even, seen[1].even}};
+    }
 
-    auto alternated_over(const float x, const float from, const float to) const -> Alternated_moments {
-        const float own = lap(x);
-        const float place = x - own * period;
-        const float first = lap(place + from);
-        const float laps = lap(place + to) - first;
-        const float local = place - first * period;
-        const auto within = [&]() -> Alternated_moments {
-            const Section_moments part = section.over(local, from, to);
-            return {part, part};
+    auto alternated_over(const metal::array<Section_window, 2> windows) const -> metal::array<Alternated_span, 2> {
+        struct Laps {
+            Section_window opening;
+            Section_window closing;
+            float crossed;
+            float facing;
         };
-        const auto crossed = [&]() -> Alternated_moments {
-            const float last = local - laps * period;
-            const float turned = side(laps);
-            const Section_moments opening = section.over(local, from, start + period - local);
-            const Section_moments closing = section.over(last, start - last, to);
-            const Section_moments whole = laps > 1.0F ? section.over(start, 0.0F, period) : Section_moments{};
-            const Section_moments left = section.ending(start + period);
-            const Section_moments right = section.at(start);
+
+        const auto lapped = [&](const Section_window window) -> Laps {
+            const float own = lap(window.x);
+            const float place = window.x - own * period;
+            const float first = lap(place + window.from);
+            const float crossed = lap(place + window.to) - first;
+            const float local = place - first * period;
+            const float last = local - crossed * period;
+            const bool within = crossed <= 0.0F;
+            return {{local, window.from, within ? window.to : start + period - local}, {last, start - last, within ? start - last : window.to}, crossed, side(own + first)};
+        };
+        const Laps near = lapped(windows[0]);
+        const Laps far = lapped(windows[1]);
+        const auto parts = section.over(metal::array<Section_window, 4>{{near.opening, near.closing, far.opening, far.closing}});
+        const float3 whole = metal::max(near.crossed, far.crossed) > 1.0F ? every() : float3(0.0F);
+        const auto joined = [&](const Laps laps, const Section_span opening, const Section_span closing) -> Alternated_span {
+            const float beyond = side(laps.crossed);
+            const float3 right = laps.crossed > 0.0F ? closing.right : opening.right;
             return {
-                opening + closing + whole * (laps - 1.0F) + left.stepped(right) * laps,
-                opening + closing * turned + whole * (-0.5F * (1.0F + turned)) + left.stepped(right * -1.0F) * (0.5F * (1.0F - turned))
+                {opening.sum + closing.sum + whole * metal::max(laps.crossed - 1.0F, 0.0F), opening.left, right},
+                {laps.facing * (opening.sum + closing.sum * beyond - whole * (laps.crossed > 0.0F ? 0.5F * (1.0F + beyond) : 0.0F)), laps.facing * opening.left, laps.facing * beyond * right}
             };
         };
-        const Alternated_moments met = laps > 0.0F ? crossed() : within();
-        return {met.even, met.turned * side(own + first)};
+        return {{joined(near, parts[0], parts[1]), joined(far, parts[2], parts[3])}};
+    }
+
+    MEANING("Height, its square and the squared slope, each summed across one period") auto every() const -> float3 {
+        return section.over(metal::array<Section_window, 1>{{{start, 0.0F, period}}})[0].sum;
     }
 
     auto alternated(const float x, const Blur blur) const -> Alternated_moments {
@@ -448,7 +503,11 @@ struct Repeated {
             const Section_moments own = at(x, blur.variance());
             return {own, own * side(lap(x))};
         };
-        return blur.width > finest(x) ? blur.mean([&](const float from, const float to) { return alternated_over(x, from, to); }) : sharp();
+        const auto blurred = [&]() -> Alternated_moments {
+            const auto seen = alternated_over(Section_window::around(x, blur.windows()));
+            return blur.averaged(seen[0].moments(), seen[1].moments());
+        };
+        return blur.width > finest(x) ? blurred() : sharp();
     }
 
     auto averaged(const float x, const Blur blur) const -> Response<float> {
@@ -459,8 +518,8 @@ struct Repeated {
     auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
 
     auto whole() const -> Response<float> {
-        const Section_moments mean = section.over(start, 0.0F, period) * (1.0F / period);
-        return {mean.height, 0.0F, 0.0F, metal::fdim(mean.square, mean.height * mean.height), mean.power};
+        const float3 mean = every() / period;
+        return {mean.x, 0.0F, 0.0F, metal::fdim(mean.y, mean.x * mean.x), mean.z};
     }
 };
 

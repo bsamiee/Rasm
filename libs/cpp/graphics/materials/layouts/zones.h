@@ -50,6 +50,8 @@ typedef struct SUBJECT(pattern) material_ring {
 ROWS(material_ring);
 
 typedef struct SUBJECT(pattern) material_zone {
+    uint32_t name WORD("Name its units are drawn and chosen by, whatever joins the list before it. Its place in the list where none is stated. Two of one name count as one") OWN_NAME;
+    uint32_t reserved;
     material_curve_corner_rows curve MEANING("Corners the soffit runs through in turn, from the left springing to the right, clockwise where it closes");
     material_ring_rows rings MEANING("Rings on the curve, from the soffit out. The units around are cut to the back of the last");
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of its springing line on the wall, y up");
@@ -123,8 +125,12 @@ struct Placed_zone {
 
     auto key() const -> uint { return number.x + first.copies().x * number.y; }
 
-    MEANING("Number its units carry, from its place among the zones, counted from 0, and the copy it is") auto numbered(const uint index) const -> uint {
-        return index + 1U + uint(material_zone_stride) * key();
+    MEANING("Number its units carry, from the copy it is and its name, or its place among the zones, counted from 0, where it has none") auto numbered(const uint index) const -> uint {
+        return first.name != 0U ? 0x80000000U | (first.name + 0x9E3779B1U * key()) : index + 1U + uint(material_zone_stride) * key();
+    }
+
+    MEANING("What tells its voussoirs from those of other zones in their address, 0 where its name does") auto apart(const uint index) const -> uint {
+        return first.name != 0U ? 0U : index * 64U + 0x40000U * key();
     }
 };
 
@@ -234,8 +240,8 @@ struct Zone_rings {
         return uint2(own, below ? own - metal::min(own, 1U) : own + 1U);
     }
 
-    auto address(const uint index, const uint copy, const uint ring, const uint voussoir, const uint count, const uint brick) const -> int3 {
-        return int3(2 * int(voussoir) + 1 - int(count), int(index * 64U + ring + 4096U * spanned(ring, voussoir, brick).x + 0x40000U * copy), material_leaf_voussoir);
+    auto address(const uint apart, const uint ring, const uint voussoir, const uint count, const uint brick) const -> int3 {
+        return int3(2 * int(voussoir) + 1 - int(count), int(apart + ring + 4096U * spanned(ring, voussoir, brick).x), material_leaf_voussoir);
     }
 
     [[gnu::always_inline]] auto brick(const uint ring, const uint index, const uint count, const uint number, const metal::float2x2 stated) const -> Unit_wedge {

@@ -225,6 +225,14 @@ MEANING("Lobes of one cause in pixels, for a picture whose shorter side holds so
     return stated;
 }
 
+MEANING("Lobes of both, up to the most one spread holds") static inline imaging_glare_spread imaging_glare_with(imaging_glare_spread held, const imaging_glare_spread added) {
+    for (uint32_t index = 0U; index < added.count && held.count < imaging_glare_lobe_limit; ++index) {
+        held.lobes[held.count] = added.lobes[index];
+        held.count += 1U;
+    }
+    return held;
+}
+
 // --- [PLAN]
 
 #pragma clang assume_nonnull begin

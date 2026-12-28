@@ -171,6 +171,8 @@ public:
     NSObject(NSObject&&) = delete;
 
     virtual ~NSObject() = default;
+
+    static auto handle() -> void* _Nullable { return nullptr; }
 };
 
 class NSURL;

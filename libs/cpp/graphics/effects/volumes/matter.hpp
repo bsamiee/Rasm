@@ -331,8 +331,8 @@ struct Volumes {
             const float level = given(held, point);
             const float stored = held.surface() != 0U ? billowing(held, share, level, drawn > 0.0F ? drawn : width) : level;
             const auto swung = [&] {
-                const float level = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.noise(), share).x;
-                return modulated(level, own.variation * (own.calm > 0.0F ? metal::smoothstep(0.0F, own.calm, height) : 1.0F));
+                const float swing = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.noise(), share).x;
+                return modulated(swing, own.variation * (own.calm > 0.0F ? metal::smoothstep(0.0F, own.calm, height) : 1.0F));
             };
             return own.amount * faded * risen * stored * (own.variation > 0.0F ? swung() : 1.0F);
         };

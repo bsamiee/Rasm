@@ -53,7 +53,7 @@
             "nap": { "direction": -1.57, "lean": 0.2, "disorder": 0.1, "strokes": 0.15, "stroke_length": 0.08, "stroke_width": 0.03, "length": 0.0015, "clump": 0.0011, "hollow": 0.5, "cover": 1.0, "seed": 7 },
             "hairs": { "fiber": "pile", "color": { "sections": [{ "color": [1.0, 1.0, 1.0] }] }, "paling": 0.25, "fuzz": 0.3, "lie": 0.25 },
             "seed": 5,
-            "wale": { "corners": [{}, { "place": 0.1 }, { "place": 0.333, "height": 1.0, "rounding": 0.06 }, { "place": 0.667, "height": 1.0, "rounding": 0.06 }, { "place": 0.9 }], "pitch": [0.00234, 0.0], "depth": 0.0015 }
+            "wale": { "corners": [{}, { "place": 0.1 }, { "place": 0.333, "height": 1.0, "radius": 0.134 }, { "place": 0.667, "height": 1.0, "radius": 0.134 }, { "place": 0.9 }], "pitch": [0.00234, 0.0], "depth": 0.0015 }
         },
         "terry": {
             "source": "Rows 1.58 mm apart, heads 1.64 mm along the row and runs of 3 to 5 loops with one turn, read from a flatbed scan at 1,200 dpi. Legs wound into a rope of 3 to 5 turns that lies almost flat, patches of 15 to 20 mm lying one way and the next another, read from the CC0 scan polyhaven.com/a/terry_cloth. 13 ends and 17 picks per cm, a loop on every third pick, pile of 5.4 to 9.0 mm in single cotton of 36.9 tex and 582 turns per meter: Sekerden 2012, tables 1 to 3 (wfs.swst.org/index.php/wfs/article/download/335/335/0)",

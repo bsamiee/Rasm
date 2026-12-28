@@ -4,9 +4,7 @@
 #include <objc/objc.h>
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -76,7 +74,7 @@ struct Delivery {
 
     Stages& stages;
     id<MTLBuffer> _Nullable range{};
-    std::map<std::array<std::uint64_t, 2U>, id<MTLTexture>> row_tiles MEANING("By the mask of their rows and their side"){};
+    id<MTLTexture> held_rows MEANING("Rows of one tile on their way into planes, as many as any output has read"){};
 
     auto begin(const Output& output) -> void;
 
@@ -90,7 +88,7 @@ struct Delivery {
 
     auto pad(const Output& output, const Padded_output& padded) -> void;
 
-    auto forget() -> void { row_tiles.clear(); }
+    auto forget() -> void { held_rows = nil; }
 
 private:
     auto pads(const Output& output) const -> bool;

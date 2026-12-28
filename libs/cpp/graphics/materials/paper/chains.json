@@ -92,7 +92,7 @@
                         {
                             "stage": "material_displacement",
                             "height": {
-                                "field": { "stage": "field_pressing", "base": "basket", "pitch": [0.0007, 0.0007], "depth": 8.8e-6, "fillet": 5e-5 },
+                                "field": { "stage": "field_pressing", "base": "basket", "pitch": [0.0007, 0.0007], "depth": 8.8e-6, "fillet": 0.001 },
                                 "knots": [
                                     [-8.8e-6, 1.76e-5],
                                     [8.8e-6, 0.0]

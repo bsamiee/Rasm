@@ -30,7 +30,7 @@ internal import simd
     private func lines(in frame: EffectFrame, over working: PixelColorSpace = .extendedLinearSRGB) -> imaging_coherent_lines {
         imaging_coherent_lines(
             ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: frame.pixels(width), threshold: threshold,
-            softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: frame.pixels(smoothing)))
+            softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: frame.pixels(smoothing)), origin: .init(), whole: .init())
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { lines(in: frame).refusals }

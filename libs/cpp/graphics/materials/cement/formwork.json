@@ -3,7 +3,7 @@
         "cast_in_place": { "source": "Layers a vibrator still reaches through. Every number is an estimate", "height": 0.45, "variation": 0.3, "slump": 0.05, "reach": 0.7, "tone": 0.025, "bleed": 0.18, "depth": 0.05, "seed": 2 },
         "cold_jointed": {
             "base": "cast_in_place",
-            "source": "A pour that waited until the lift below had stiffened. studies/evidence/references/concrete-and-ground.md [11] and [16]: a level band of wrinkled skin where concrete met a layer that had begun to set, up to 0.15 m high with up to 3 mm of relief. Every number is an estimate",
+            "source": "A pour that waited until the lift below had stiffened. studies/evidence/references/concrete-and-ground.md [11]: a level band of wrinkled skin where concrete met a layer that had begun to set, up to 0.15 m high with up to 3 mm of relief. Every number is an estimate",
             "height": 0.75,
             "slump": 0.09,
             "reach": 0.9,

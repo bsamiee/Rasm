@@ -2,13 +2,19 @@
 
 #include <algorithm>
 #include <compare>
+#include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <set>
+#include <span>
 #include <tuple>
 #include <utility>
+#include <vector>
+
+#include "graphics/materials/loss.h"
 
 namespace graphics::materials {
 
@@ -123,7 +129,7 @@ private:
         std::set<Placed> needed{};
         const auto visit = [&](this const auto& self, Placed at) -> void {
             const bool fresh = at.surface > 0U && needed.insert(at).second;
-            std::ranges::for_each(fresh ? inputs_of(chain, at) : std::vector<Placed>{}, self);
+            std::ranges::for_each(std::views::indices(fresh ? 1 : 0), [&](int) { std::ranges::for_each(inputs_of(chain, at), self); });
         };
         std::ranges::for_each(ends, visit);
         std::ranges::for_each(needed | std::views::filter([&](Placed at) { return !chain.states.contains(at); }), [&](Placed at) { form(chain, at); });
@@ -183,7 +189,7 @@ private:
 
     auto show(Formed_chain& chain, Placed end) -> void {
         const bool unseen = chain.shows && end.surface != 0U && stage_at(end).loss != material_loss_none && chain.shown.insert(end).second;
-        std::ranges::for_each(unseen ? std::optional{end} : std::nullopt, [&](Placed event) { form_again(chain, event, rows_under(chain, event)); });
+        std::ranges::for_each(std::views::indices(unseen ? 1 : 0), [&](int) { form_again(chain, end, rows_under(chain, end)); });
     }
 
     auto rows_under(Formed_chain& chain, Placed end) -> std::vector<Exposed> {
@@ -191,7 +197,7 @@ private:
         const auto read = [&](this const auto& self, Placed at, Material_reading reading, bool fresh) -> std::size_t {
             const auto opened = [&] {
                 const auto& stage = stage_at(at);
-                const auto& step = chain.steps.at(at);
+                const auto& step = chain.steps[at];
                 const auto ground = ground_of(chain, at);
                 const auto second = beside(at, stage.second);
                 const auto unseen = [&](Placed input) { return fresh && !chain.shown.contains(input); };
@@ -219,7 +225,7 @@ private:
         const auto first = plan_.readings.size() - rows.size();
         const auto events = std::ranges::count_if(rows, [&](const Exposed& row) { return stage_at(row.at).loss != material_loss_none; });
         const auto marks = std::min(static_cast<std::size_t>(events), std::size_t{material_mark_depths});
-        auto& shown = chain.steps.at(end);
+        auto& shown = chain.steps[end];
         std::ranges::for_each(std::views::indices(marks + 1U), [&](std::size_t mark) {
             plan_.steps.push_back({.work = Forming_work::depths, .first = first, .count = rows.size(), .mark = mark});
             const auto formed = form_rows(chain, rows, mark);
@@ -228,7 +234,7 @@ private:
             merged.after = shown.after = ++values_;
             plan_.steps.push_back(std::move(merged));
         });
-        chain.states.at(end) = shown.after;
+        chain.states[end] = shown.after;
         shown.kept = plan_.depths;
     }
 
@@ -239,13 +245,13 @@ private:
             const auto& [index, row] = entry;
             const auto worn = static_cast<std::size_t>(index) + 1U;
             const auto ground = ground_of(chain, row.at);
-            auto step = chain.steps.at(row.at);
+            auto step = chain.steps[row.at];
             step.before = row.before != 0U ? states[row.before] : state_of(starts, ground);
             step.second = states[row.second];
             step.after = states[worn] = ++values_;
             step.top = std::exchange(step.kept, 0U);
             step.mark = mark;
-            step.base = ground.surface != 0U ? chain.steps.at(ground).kept : 0U;
+            step.base = ground.surface != 0U ? chain.steps[ground].kept : 0U;
             step.worn = worn;
             plan_.steps.push_back(std::move(step));
         });
@@ -259,7 +265,10 @@ private:
         std::set<std::size_t> under{};
         const auto visit = [&](this const auto& self, std::size_t surface) -> void {
             const bool fresh = surface != 0U && under.insert(surface).second;
-            std::ranges::for_each(fresh ? std::vector{stages_[surface - 1U].before, stages_[surface - 1U].second} : std::vector<std::size_t>{}, self);
+            std::ranges::for_each(std::views::indices(fresh ? 1 : 0), [&](int) {
+                self(stages_[surface - 1U].before);
+                self(stages_[surface - 1U].second);
+            });
         };
         visit(event);
         under.erase(event);

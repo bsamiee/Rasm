@@ -43,6 +43,18 @@ auto Seams::extents() const -> std::array<metal_grid_origin, 2U> {
     return {metal_grid_origin{.x = columns(0U, bounds.width), .y = bounds.height + height}, metal_grid_origin{.x = height, .y = bounds.width}};
 }
 
+auto Seams::held_bytes() const -> Held_bytes {
+    return std::ranges::fold_left(extents() | std::views::filter([](metal_grid_origin cut) static { return cut.x > 0U; }), Held_bytes{}, [](Held_bytes held, metal_grid_origin cut) static {
+        return held.beside({.kept = static_cast<double>(cut.y) * sizeof(float), .working = static_cast<double>(cut.x) * cut.y * (sizeof(float) + sizeof(std::byte))});
+    });
+}
+
+auto Seams::copies(const Tile& tile) const -> std::ptrdiff_t {
+    const auto& texel = stages.domain.relief.texel_size;
+    const auto twice = [&](std::uint32_t axis, std::uint32_t first) { return static_cast<float>(first) * texel[axis] < strip(axis) ? 2 : 1; };
+    return std::ptrdiff_t{twice(0U, tile.first.x)} * twice(1U, tile.first.y);
+}
+
 auto Seams::stays(const Program& earlier, std::size_t unchanged) const -> bool {
     const auto formed = stages.program->surfaces.formed;
     return !std::isfinite(pitch()) || (earlier.surfaces.formed == formed && unchanged >= formed);

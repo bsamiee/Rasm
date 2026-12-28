@@ -1238,7 +1238,7 @@
         },
         "scanner": {
             "title": "Inverting scanner",
-            "source": "Chosen. The layers are the channels of a sensor under three diodes and the image is the inverted file, so it adds no crystals, halo or spread",
+            "source": "Chosen. The layers are the channels of a sensor that reads each color by itself and the image is the inverted file, so it adds no crystals, halo or spread. A sensor behind a mosaic of colors reads the finished picture as imaging_sensor_capture/scanner_mosaic",
             "layers": [
                 { "sensitivity": { "shortest": 0.57, "interval": 0.01, "values": [0.0, 0.00017, 0.00387, 0.0439, 0.249, 0.707, 1.0, 0.707, 0.249, 0.0439, 0.00387, 0.00017] }, "curve": { "toe": 0.0, "shoulder": 1.75, "contrast": 1.75, "toe_width": 0.3, "shoulder_width": 0.2 }, "dyes": [1.0, 0.0, 0.0], "depth": 1.0 },
                 {

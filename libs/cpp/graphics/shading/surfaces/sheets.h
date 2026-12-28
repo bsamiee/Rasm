@@ -25,6 +25,13 @@ struct Stacked_light {
     auto sheet() const -> Sheet { return {reflected.color(), transmitted.color()}; }
 };
 
+struct Soaked_face {
+    float3 tint MEANING("Color once liquid fills the pores, over that of one body wetted alike, as a wash, a crust or scum turns clear over what it hides dry") = 1.0F;
+    float view MEANING("Further share of the metal or the clear body beneath, or of the light that crosses a thin wall, that comes into view then") = 0.0F;
+    float roughness MEANING("Roughness of that metal or clear body") = 0.0F;
+    float3 mirror MEANING("Color of that metal, 0 where it is a clear body") = 0.0F;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LAYERS]
@@ -184,8 +191,8 @@ static inline auto imbibed_scattering(const float index, const float filled, con
         repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; }), surface.diffuse_roughness * (1.0F - filled));
 }
 
-[[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid, const float3 tint = 1.0F)
-    -> metal_surface_properties {
+MEANING("A face whose pores hold that share of a liquid, with what its films hid dry coming into view") [[gnu::always_inline]] static inline auto wetted(
+    const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid, const Soaked_face own = {}) -> metal_surface_properties {
     constexpr float lining = 0.23F;
     constexpr float lined = 0.68F;
     constexpr float closing = 11.0F;
@@ -195,17 +202,30 @@ static inline auto imbibed_scattering(const float index, const float filled, con
     const float filled = metal::mix(closed, expm1(-held / lining) / expm1(-1.0F / lining), lined);
     const float film = open * closed * (1.0F - surface.coat.a);
     const Mixture coats = Mixture::of(0.5F, {surface.coat.a, film});
-    const auto soaked = imbibed(surface, open * filled, liquid);
-    return with<&metal_surface_properties::base,
+    const auto body = imbibed(surface, open * filled, liquid);
+    const auto soaked = with<&metal_surface_properties::base,
         &metal_surface_properties::coat,
         &metal_surface_properties::coat_ior,
         &metal_surface_properties::coat_roughness,
-        &metal_surface_properties::coat_darkening>(soaked,
-        float4(metal::saturate(soaked.base.rgb * metal::mix(float3(1.0F), tint, filled)), soaked.base.a),
+        &metal_surface_properties::coat_darkening>(body,
+        float4(metal::saturate(body.base.rgb * metal::mix(float3(1.0F), own.tint, filled)), body.base.a),
         float4(coats.mean(surface.coat.rgb, float3(1.0F)), surface.coat.a + film),
         coats.mean(surface.coat_ior, liquid),
         variance_roughness(coats.weights.x * roughness_variance(surface.coat_roughness)),
         coats.weights.x * surface.coat_darkening);
+    const auto bared = [&] {
+        const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness>(
+            soaked, own.roughness, float4(float3(1.0F), open * closed), liquid, 0.0F);
+        const auto beneath = metal::any(own.mirror > 0.0F) ? with<&metal_surface_properties::conductor, &metal_surface_properties::conductor_weight>(face, float4(own.mirror, 1.0F), 1.0F)
+                                                           : with<&metal_surface_properties::transmission>(face, float4(face.transmission.rgb, 1.0F));
+        return phase_mixed(soaked, beneath, metal::saturate(own.view * filled));
+    };
+    const auto lit = [&] {
+        const Sheet light = sheet_light(soaked);
+        const float passed = metal::dot(light.transmitted, float3(1.0F / 3.0F));
+        return lit_through(soaked, Sheet{light.reflected, light.transmitted * metal::max(1.0F + safe_div(own.view * filled, passed), 0.0F)});
+    };
+    return own.view == 0.0F ? soaked : surface.thin_wall > 0.0F ? lit() : bared();
 }
 
 }

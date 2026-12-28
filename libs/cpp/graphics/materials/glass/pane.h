@@ -229,7 +229,8 @@ inline auto material_glass_forming::guide(const Surface_location at) const -> St
 // --- [IMPRESSED_FIGURES]
 
 [[gnu::always_inline]] inline auto material_glass_roller::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
-    const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * figure.pitch.x);
+    const float blunted = chill * safe_div(figure.pitch.x * figure.pitch.x, 16.0F * metal::abs(figure.depth));
+    const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + blunted);
     const Dual<2> engraved = filled_in(at, period, figure.corners.first);
     const auto printed = [&] {
         constexpr float breadth = 0.0008F;

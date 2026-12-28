@@ -75,10 +75,12 @@ inline auto material_printed_wall::operator()(const Surface_state substrate) con
         const float length = closed(run).pitch.x;
         const float2 ends(metal::min(0.5F, splice / length), metal::min3(0.5F, splice / length, courses.height / length));
         const Dual<2> through = travel / length + stagger * draw.x;
+        const float risen = metal::max(bulge / length, 0x1p-10F);
+        const float2 radius = ends * ends / risen;
         const auto corners = [=](const uint index) {
-            return index == 0U ? field_section_corner{} : index == 1U ? field_section_corner{ends.x, 1.0F, 0.5F * ends.x} : field_section_corner{1.0F - ends.y, 1.0F, 0.5F * ends.y};
+            return index == 0U ? field_section_corner{} : index == 1U ? field_section_corner{ends.x, risen, radius.x} : field_section_corner{1.0F - ends.y, risen, radius.y};
         };
-        return mix(Dual<2>(1.0F - 0.5F * (ends.x + ends.y)), repeated(drawn_section(corners, 3U))(through), seen);
+        return mix(Dual<2>(1.0F - 0.5F * (ends.x + ends.y)), drawn_section(corners, 3U)(through, 1.0F) / risen, seen);
     };
     const Dual<2> feed = run * splice > 0.0F ? restarted() : Dual<2>(1.0F);
     const Dual<2> strayed = stray * seen.value > 0.0F ? undulation(at, courses.reach, branch(key, 1U)) * stray : Dual<2>();

@@ -21,14 +21,7 @@ internal import SwiftUI
     public var growth: EffectLength = 0
 
     public static func heights(_ heights: [Float]) -> [field_section_corner] {
-        heights.enumerated().map { index, height in field_section_corner(place: Float(index) / Float(max(heights.count - 1, 1)), height: height, rounding: 0) }
-    }
-
-    internal var drawn: [field_section_corner] {
-        switch corners.last {
-        case let last? where last.place < 1: corners + [field_section_corner(place: 1, height: last.height, rounding: 0)]
-        case .some, nil: corners
-        }
+        heights.enumerated().map { index, height in field_section_corner(place: Float(index) / Float(max(heights.count - 1, 1)), height: height, radius: 0) }
     }
 
     @unsafe fileprivate func record(of edge: LayerEdge, in frame: EffectFrame, sized own: EffectFrame) -> effect_layer_outline {

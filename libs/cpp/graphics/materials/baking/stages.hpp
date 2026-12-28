@@ -39,6 +39,14 @@ struct Surface_cut {
     std::map<std::array<std::uint32_t, 6U>, Kept_tile> tiles{};
 };
 
+struct Cut_place {
+    Window source{};
+    std::uint32_t reduction{};
+    std::vector<std::array<std::uint32_t, 4U>> tiles{};
+
+    auto operator==(const Cut_place&) const -> bool = default;
+};
+
 struct Stages {
     Stages(Recorder& into, const Domain& over, const Environment& around, const Surveys& measured)
         : recorder{into}, domain{over}, environment{around}, surveys{measured} {}
@@ -75,7 +83,7 @@ struct Stages {
 
     std::unordered_map<std::string, id<MTLBuffer>> scratched{};
     std::vector<Surface_cut> cuts MEANING("Steps after which tiles are kept, the fewest first"){};
-    std::array<std::int64_t, 5U> cut_place{};
+    Cut_place cut_place MEANING("What those tiles are of, by the tiles it is formed in"){};
     std::vector<std::pair<std::size_t, std::array<std::uint32_t, 6U>>> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
 
     // --- [OPENING]
@@ -102,7 +110,10 @@ struct Stages {
 
     // --- [KEPT_SURFACES]
 
-    auto keep(const Window& source, std::uint32_t reduction, double room) -> void;
+    MEANING("Keeps the tiles of a source from now on, one for each time a tile is formed, after as many steps as the room takes") auto keep(
+        const Window& source, std::uint32_t reduction, std::span<const Tile> tiles, double room) -> void;
+
+    MEANING("Lets go of the tiles that hold a surface of the program or any that follows it") auto drop(std::size_t surface) -> void;
 
     auto keep_before(std::size_t unchanged) -> void;
 

@@ -8,6 +8,7 @@
 #include <compare>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <ranges>
 #include <span>
@@ -378,17 +379,24 @@ auto place(Recorder& recorder, const Domain& domain, const Environment& environm
 
 auto placement_bytes(const Domain& domain, const Environment& environment) -> Held_bytes {
     const auto drawn = [&](const material_outline& outline) {
-        return Recorder::footprint<imaging_regions_plan>(units_of(domain, outline),
-            domain.extent.grid(),
-            domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations),
-            {imaging_region_role_values},
-            {imaging_region_role_numbers, imaging_region_role_regions, imaging_region_role_distances});
+        const auto found = [&](std::initializer_list<std::uint32_t> wanted) {
+            return Recorder::footprint<imaging_regions_plan>(units_of(domain, outline),
+                domain.extent.grid(),
+                domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations),
+                {imaging_region_role_values},
+                wanted);
+        };
+        const auto maps = found({imaging_region_role_numbers, imaging_region_role_regions, imaging_region_role_distances});
+        const auto regions = found({imaging_region_role_regions}).kept;
+        const auto rows = regions / static_cast<double>(sizeof(Region)) * static_cast<double>(sizeof(material_set_unit));
+        const auto passing = domain.bounds.positions != nullptr ? 0.0 : regions;
+        return Held_bytes{.kept = maps.kept + rows - passing, .working = maps.working + passing};
     };
     const auto risen = [&](id<MTLTexture> normals) {
         return Recorder::footprint<imaging_relief_plan>(
             rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), shaded_by(domain, normals), {}, {imaging_relief_role_heights});
     };
-    const Held_bytes given{.kept = static_cast<double>(environment.outlines.length + environment.units.length)};
+    const Held_bytes given{.kept = environment.borrows ? 0.0 : static_cast<double>(environment.outlines.length + environment.units.length)};
     return given.beside(environment.outlines == nil ? environment.outline.transform(drawn).value_or(Held_bytes{}) : Held_bytes{})
         .beside(scheduling::filled(environment.normals()).transform(risen).value_or(Held_bytes{}));
 }

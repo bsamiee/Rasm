@@ -202,10 +202,11 @@ auto Surveys::maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, i
     return maps;
 }
 
-auto Surveys::ask(Wanted_measures more) -> void {
+auto Surveys::ask(Wanted_measures more) -> bool {
     const Wanted_measures joined{.sky = wanted.sky || more.sky, .shape = wanted.shape || more.shape};
     const bool changed = std::exchange(wanted, joined) != joined;
     std::ranges::for_each(held | std::views::filter([=](const Relief_survey& survey) { return changed && survey.external; }), &Relief_survey::forget);
+    return changed;
 }
 
 auto Surveys::forget() -> void {

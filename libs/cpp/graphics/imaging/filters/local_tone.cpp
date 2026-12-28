@@ -23,6 +23,7 @@ namespace graphics::imaging {
 namespace {
 
 using data::outcomes::borrowed;
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
@@ -31,9 +32,11 @@ using scheduling::halved;
 using scheduling::includes;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
+using scheduling::standing_whole;
 using scheduling::supplies;
 using scheduling::within;
 using scheduling::within_limits;
@@ -63,6 +66,12 @@ auto reference_count(const Local_tone& tone) -> std::uint32_t {
     return std::clamp<std::uint32_t>(apart + 1U, 2U, local_tone_references);
 }
 
+auto is_part(const Tone_by_area& settings) -> bool { return settings.whole.x != 0U && settings.whole.y != 0U; }
+
+auto whole_of(const Tone_by_area& settings, const scheduling_request& request) -> metal_grid_origin {
+    return is_part(settings) ? settings.whole : metal_grid_origin{.x = request.width, .y = request.height};
+}
+
 // --- [REFUSALS]
 
 auto carried(const Tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
@@ -70,12 +79,17 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
     const auto& areas = tone.equalization;
     const auto gains = borrowed(settings.gains, settings.gain_count);
     const bool reads_scene = request.wanted != std::uint64_t{1} << local_tone_role_veil;
+    const auto whole = whole_of(settings, request);
     const std::expected<void, scheduling_refusal> unread{};
     const auto wider = [gains](const Detail_gain& gain, std::uint32_t row) {
         return within("gains.width", gain.width, row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width, greatest_finite, row);
     };
     return every(sized(request),
+        within("origin.x", settings.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
+        within("origin.y", settings.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
         supplies(request, local_tone_role_scene, "scene", reads_scene),
+        supplies(request, local_tone_role_curves, "curves", is_part(settings) && equalizes(tone)),
+        supplies(request, local_tone_role_air, "air", is_part(settings) && clears(tone) && settings.measures_air != 0U),
         within_limits(settings, tone.pivot, tone.contrast, tone.lift, tone.reach, tone.detail, tone.edge, tone.noise, tone.haze.strength, settings.area, settings.veil, settings.density),
         within("tone.brightest",
             tone.brightest,
@@ -84,7 +98,7 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
         clears(tone) ? within_limits(settings, tone.haze.minimum_transmission, tone.haze.veil_power) : unread,
         each_row(gains, wider),
         equalizes(tone) || includes(request.wanted, local_tone_role_curves)
-            ? every(within_limits(settings, areas), within("tone.equalization.columns", areas.columns, 1.0, request.width), within("tone.equalization.rows", areas.rows, 1.0, request.height))
+            ? every(within_limits(settings, areas), within("tone.equalization.columns", areas.columns, 1.0, whole.x), within("tone.equalization.rows", areas.rows, 1.0, whole.y))
             : unread);
 }
 
@@ -121,11 +135,12 @@ auto level_content(const Averaged& averages, const scheduling_resource& picture,
 auto begun(Plan& plan, const Local_tone_pass& pass, const scheduling_resource& picture, const Averaged& bases, const Averaged& hazes, const std::vector<Resource>& reads) -> std::array<Resource, 2> {
     const auto built = [&](const Averaged& base, const Averaged& haze, std::uint32_t level) {
         const auto taps = static_cast<float>(1U << (2U * level));
+        const auto beside = around(static_cast<std::uint16_t>((1U << level) / 2U));
         const auto texels = halved(picture, level);
         return plan.run(
             {.function = "imaging_tone_averages", .grid = {texels.extent[0], texels.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = taps * static_cast<float>(base.planes + haze.planes)},
             std::array{level_content(base, picture, level), level_content(haze, picture, level)},
-            {.resources = haze.last == 0U ? std::vector{reads.front()} : reads, .records = {Record{pass}, Record{level}}});
+            {.resources = haze.last == 0U ? std::vector{reads.front()} : reads, .records = {Record{pass}, Record{level}}, .reach = {beside, Reach{}, beside}});
     };
     const Averaged none{};
     const auto together = [&] {
@@ -144,7 +159,8 @@ auto widened(Plan& plan, const scheduling_resource& picture, const Averaged& ave
     std::vector<Resource> levels(averages.last, Resource::none);
     std::ranges::for_each(std::views::iota(averages.first, averages.last + 1U) | std::views::filter([](std::uint32_t level) static { return level > 0U; }), [&](std::uint32_t level) {
         const auto reduced = [&] {
-            return plan.run({.function = "imaging_tone_reduced", .grid = {0U, 0U, averages.planes}}, level_content(averages, picture, level), {.resources = {levels[level - 2U]}});
+            return plan.run(
+                {.function = "imaging_tone_reduced", .grid = {0U, 0U, averages.planes}}, level_content(averages, picture, level), {.resources = {levels[level - 2U]}, .reach = {around(1U)}});
         };
         levels[level - 1U] = level == averages.first ? finest : reduced();
     });
@@ -166,14 +182,15 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
             const bool measured = plan.holds(local_tone_role_depth) && !plan.holds(local_tone_role_veil);
             return measured ? plan.run({.function = "imaging_depth_veil"},
                                   as_role(local_tone_role_veil, plan.picture(scheduling_format_r16_float)),
-                                  {.resources = {plan.supplied(local_tone_role_depth)}, .records = {Record{Depth_veil{.density = settings.density}}}})
+                                  {.resources = {plan.supplied(local_tone_role_depth)}, .records = {Record{Depth_veil{.density = settings.density}}}, .reach = {Reach{}}})
                             : plan.supplied(local_tone_role_veil);
         };
+        const auto any_air = standing_whole(plane(scheduling_format_rgba16_float, airlight_side, airlight_side));
         const auto lit = [&] {
             return settings.measures_air != 0U ? plan.run({.function = "imaging_airlight", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {airlight_side, airlight_side, 1U}},
-                                                     as_role(local_tone_role_air, plane(scheduling_format_rgba16_float, airlight_side, airlight_side)),
+                                                     as_role(local_tone_role_air, any_air),
                                                      {.resources = {scene}, .records = {controls}})
-                                               : plan.supplied(local_tone_role_air);
+                                               : plan.supplied(local_tone_role_air, any_air);
         };
         const auto veil = clears(tone) || plan.wants(local_tone_role_veil) ? veiled() : Resource::none;
         const auto air = clears(tone) || plan.wants(local_tone_role_air) ? lit() : Resource::none;
@@ -183,20 +200,27 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
         const auto measured = [&] {
             const auto areas = tone.equalization.columns * tone.equalization.rows;
             return plan.run({.function = "imaging_tone_curves", .grid = {1U, areas, 1U}, .unit = scheduling_unit_groups, .cut = scheduling_axis_flags_y},
-                as_role(local_tone_role_curves, plane(scheduling_format_r16_unorm, tone_curve_bins, areas)),
+                as_role(local_tone_role_curves, standing_whole(plane(scheduling_format_r16_unorm, tone_curve_bins, areas))),
                 {.resources = {scene}, .records = {controls}});
         };
         const auto curves = equalizes(tone) || plan.wants(local_tone_role_curves) ? measured() : Resource::none;
 
         // --- [AREAS]
 
-        const auto side = std::min(request.width, request.height);
-        const auto last = std::min(static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height) - 1U)), std::uint32_t{local_tone_levels});
+        const auto whole = whole_of(settings, request);
+        const auto side = std::min(whole.x, whole.y);
+        const auto last = std::min(static_cast<std::uint32_t>(std::bit_width(std::max(whole.x, whole.y) - 1U)), std::uint32_t{local_tone_levels});
         const auto gains = band_gains(borrowed(settings.gains, settings.gain_count), side, last);
         const auto base = shapes(tone) ? std::min(level_across(settings.area, side), last) : 0U;
         const auto shared = std::max(level_across(settings.veil, side), veil == Resource::none ? 1U : 0U);
         const Local_tone_pass pass{
-            .tone = tone, .references = reference_count(tone), .levels = std::max(base, static_cast<std::uint32_t>(gains.size())), .base = base, .veil = clears(tone) ? std::min(shared, last) : 0U
+            .tone = tone,
+            .references = reference_count(tone),
+            .levels = std::max(base, static_cast<std::uint32_t>(gains.size())),
+            .base = base,
+            .veil = clears(tone) ? std::min(shared, last) : 0U,
+            .origin = settings.origin,
+            .whole = whole
         };
         const auto gain = [&](std::uint32_t band) { return band < gains.size() && std::abs(gains[band]) > 0.0F; };
         const auto is_read = [&](std::uint32_t level) { return gain(level - 1U) || gain(level) || level == pass.base; };
@@ -213,11 +237,14 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
         auto reads = std::vector{scene, curves, air, veil, haze.empty() ? Resource::none : haze.back()};
         reads.append_range(
             std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::transform([&](std::uint32_t index) { return is_read(index + 1U) ? levels[index] : Resource::none; }));
+        const bool reads_near = pass.levels > 0U && is_read(1U);
+        std::vector reach{around(reads_near ? 3U : 0U), Reach{}, Reach{}, Reach{}, around(1U)};
+        reach.resize(reads.size(), around(2U));
         auto weights = gains;
         weights.resize(std::max(pass.levels, 1U));
-        plan.output({.function = "imaging_tone_by_area", .weight = 1.0F + static_cast<float>(pass.levels) + (pass.levels > 0U && is_read(1U) ? 6.0F : 0.0F)},
+        plan.output({.function = "imaging_tone_by_area", .weight = 1.0F + static_cast<float>(pass.levels) + (reads_near ? 6.0F : 0.0F)},
             as_role(local_tone_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = std::move(reads), .records = {Record{pass}, Record{weights}}});
+            {.resources = std::move(reads), .records = {Record{pass}, Record{weights}}, .reach = std::move(reach)});
         return plan;
     });
 }

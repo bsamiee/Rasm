@@ -136,7 +136,7 @@
             "seed": 53
         }
     },
-    "material_section": {
+    "field_section": {
         "furrow_ridged": {
             "corners": [
                 { "place": -1.0, "height": -1.0, "radius": 0.5 },

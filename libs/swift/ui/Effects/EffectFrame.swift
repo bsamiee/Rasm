@@ -62,7 +62,9 @@ extension EffectFrame {
     public var part: (origin: metal_grid_origin, whole: metal_grid_origin)? {
         let drawn = canvas ?? bounds
         let (first, shown, whole) = (texels(drawn.minX - bounds.minX, drawn.minY - bounds.minY), texels(drawn.width, drawn.height), pixels)
-        return first.min() >= 0 && all(first &+ shown .<= whole) && shown != whole ? (metal_grid_origin(first), metal_grid_origin(whole)) : nil
+        let end: SIMD2<Int> = first &+ shown
+        let lies = first.min() >= 0 && all(end .<= whole)
+        return lies && shown != whole ? (metal_grid_origin(first), metal_grid_origin(whole)) : nil
     }
 
     internal func part(_ window: PictureWindows.Window) -> Self {

@@ -306,7 +306,7 @@ extension ParticleSystem {
         var resizing = imaging_resizing()
         (resizing.columns, resizing.rows, resizing.pixels) = (UInt32(width), UInt32(height), pixels)
         resizing.region = Sample_region(left: left, top: top, right: left + side, bottom: top + side)
-        (resizing.shrinking, resizing.growing, resizing.across, resizing.down) = (.mitchell, .mitchell, .black, .black)
+        (resizing.shrinking, resizing.growing, resizing.across, resizing.down) = (.mitchell, .mitchell, .transparentBlack, .transparentBlack)
         return Pass.Plan(
             unsafe imaging_resizing_plan, resizing, size: SIMD2(square.width, square.height), reading: [imaging_resizing_role.picture: .texture(picture)], writing: [.resized: .texture(square)],
             library: .imaging)

@@ -49,6 +49,15 @@
             "bruising": 1.5,
             "margin": { "bruising": 0.8 }
         },
+        "keyed": {
+            "source": "A concrete face hacked with a pick to hold its next coat, Poly Haven hacked_concrete, CC0, studies/evidence/references/concrete-and-ground.md, Tooled faces: 650 marks on a square meter, 7.4 mm long and 3.5 mm wide in the middle, 5 to 12 mm long from the 10th to the 90th percentile, nearly half within 20 degrees of one slant. One ragged outline stands for the smooth slide the point left and the broken crescent across from it. The slant itself, depth, raggedness and bruising are estimates",
+            "blows": [{ "share": 0.018, "size": 0.0125, "least": 0.32, "depth": 0.4, "spread": 0.5, "easing": 1.0, "stretch": 1.08, "turn": 0.74, "raggedness": 0.15, "hurst": 0.5, "evenness": 0.1, "seed": 10 }],
+            "lay": 0.8,
+            "bruising": 1.5,
+            "place": { "share": 1.0 },
+            "seed": 10,
+            "synonyms": ["hacked concrete", "pick marks", "key for plaster"]
+        },
         "boasted": { "source": "studies/evidence/masonry/stone.md, chisel_marks: blades 40 to 50 mm wide. The advance between strokes and the bruising are estimates", "blades": ["boaster"], "bruising": 0.8, "place": { "share": 1.0 }, "seed": 9 },
         "tooled": { "base": "boasted", "source": "studies/evidence/masonry/stone.md, chisel_marks: lines carried across the stone, 2.5 to 3.2 mm apart", "blades": ["drove"] },
         "drafted": {

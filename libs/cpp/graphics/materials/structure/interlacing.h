@@ -2,9 +2,9 @@
 
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "section.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/filtered.h"
@@ -41,8 +41,8 @@ typedef struct SUBJECT(pattern) material_crossing {
 ROWS(material_crossing);
 
 typedef struct SUBJECT(pattern) material_interlaced_way {
-    material_section section MEANING("Section across a strand over its width, none for one known by its cover alone");
-    material_section path MEANING("Course of a strand along one wavelength, its place and its bend both over that wavelength, none for one the crossings alone bend");
+    field_section section MEANING("Section across a strand over its width, none for one known by its cover alone");
+    field_section path MEANING("Course of a strand along one wavelength, its place and its bend both over that wavelength, none for one the crossings alone bend");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of a strand, 0 for no strands this way") USUAL(0.0002F, 0.01F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of a strand, which sets how far the ones that cross it bend") USUAL(0.00005F, 0.01F);
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from one strand to the next, or from group to group") USUAL(0.001F, 0.06F);
@@ -67,7 +67,7 @@ typedef struct SUBJECT(pattern) material_interlaced_way {
 
     MEANING("Mean square of the slope its path has") auto energy() const -> float { return bent() ? path.energy(1.0F) : 0.0F; }
 
-    MEANING("Mean square of the cosine between a strand and its way") auto straightness() const -> float { return metal::max(1.0F - sway * sway * energy(), FLT_EPSILON); }
+    MEANING("Mean square of the cosine between a strand and its way") auto straightness() const -> float { return 1.0F / (1.0F + sway * sway * energy()); }
 
     auto course(const Dual<2> along, const float ahead) const -> Dual<2>;
     auto cut(const Dual<2> offset, const float repeat = 0.0F) const -> Dual<2>;
@@ -408,11 +408,9 @@ MEANING("Crossings of a list of ways, closed over the sides of a tile") template
 
 // --- [STRANDS]
 
-inline auto material_interlaced_way::course(const Dual<2> along, const float ahead) const -> Dual<2> { return bent() ? path(along + ahead * wavelength, wavelength, wavelength).height : Dual<2>(); }
+inline auto material_interlaced_way::course(const Dual<2> along, const float ahead) const -> Dual<2> { return bent() ? path(along + ahead * wavelength, wavelength, wavelength) : Dual<2>(); }
 
-inline auto material_interlaced_way::cut(const Dual<2> offset, const float repeat) const -> Dual<2> {
-    return section.corners.count > 0U ? section(offset, width, repeat).height : Dual<2>(0.5F * thickness);
-}
+inline auto material_interlaced_way::cut(const Dual<2> offset, const float repeat) const -> Dual<2> { return section.corners.count > 0U ? section(offset, width, repeat) : Dual<2>(0.5F * thickness); }
 
 inline auto material_interlaced_way::cover(const Dual<2> offset, const float repeat) const -> Dual<2> {
     return repeat > 0.0F ? periodic_coverage(offset, repeat, width) : outline_coverage(offset, width);

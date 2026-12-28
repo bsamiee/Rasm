@@ -2,7 +2,6 @@
 
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/section.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/parameter.h"
@@ -47,7 +46,7 @@ typedef struct SUBJECT(form) material_link_join {
     float point PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shape of the end that lies on top, 0 round and 1 cut to a point");
     float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Rise of that end over the lower, over the thickness, 0 for ends welded into one");
     float gap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Cut left between two butted ends, 0 for none") USUAL(0.0F, 0.0003F);
-    material_section head MEANING("Section of the rivet head from its middle out, over its radius");
+    field_section head MEANING("Section of the rivet head from its middle out, over its radius");
     float rivet PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of that head, 0 for none") USUAL(0.0002F, 0.001F);
 #ifdef __METAL_VERSION__
     auto broad(const float width) const -> float { return 0.5F * width * (1.0F + swell); }
@@ -415,7 +414,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             };
             const Dual<2> ended = (half_lap * join.step > 0.0F ? lapped() : Dual<2>()) + (join.gap > 0.0F ? cut() : Dual<2>());
             const Dual<2> from = join.rivet > 0.0F ? ::length(beside - join.widest(own.wire.width), offset) : Dual<2>(INFINITY);
-            const Dual<2> worked = join.rivet > 0.0F ? ended + join.head(from, join.rivet).height : ended;
+            const Dual<2> worked = join.rivet > 0.0F ? ended + join.head(from, join.rivet) : ended;
             constexpr float shallowest = 0.35F;
             const Dual<2> height = pose.center.z + rise + worked * (hit.facing * hit.facing / metal::max(hit.normal.z, shallowest));
             const float3 normal(hit.normal.x * pose.heading - hit.normal.y * float2(pose.heading.y, -pose.heading.x), hit.normal.z);

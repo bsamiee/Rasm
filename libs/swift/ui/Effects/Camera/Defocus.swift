@@ -129,6 +129,8 @@ extension Defocus: SweptEffect {
         let gathering = record.plan(
             size: window.size, reading: read.mapValues { texture in .texture(texture) }, halved: halvings, from: window.origin, in: metal_grid_origin(frame.pixels),
             writing: drawn.mapValues { texture in .texture(texture) })
-        try graph.encode([.plan(gathering)] + far.compactMap { role, whole in drawn[role].map { part in .copy(from: part, region: small.shown, to: whole, at: small.place) } })
+        let laid: [Pass] = far.compactMap { role, whole in drawn[role].map { part in Pass.copy(from: part, region: small.shown, to: whole, at: small.place) } }
+        let passes: [Pass] = [.plan(gathering)] + laid
+        try graph.encode(passes)
     }
 }

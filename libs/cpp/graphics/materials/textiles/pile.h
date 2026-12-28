@@ -108,7 +108,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     const Tuft_yarn spun{yarn.diameter, yarn.looseness, yarn.fiber.diameter};
     const float crowding = trod.crowding(yarn.diameter, grid.pitch);
     const float packing = 0.5F * yarn.fiber.roundness * yarn.fiber.roundness;
-    const float peak = walled ? metal::max(drawn_section(ridge.corners.first, ridge.corners.count, 0.0F).levels().y * ridge.depth / nap.length, 0.0F) : 1.0F;
+    const float peak = walled ? metal::max(ridge.levels(ridge.corners.first).y * ridge.depth / nap.length, 0.0F) : 1.0F;
     const float tallest = peak * (drawn ? metal::max(carving.length, 1.0F) : 1.0F);
     const float2 center = held.stock.point.xy;
 

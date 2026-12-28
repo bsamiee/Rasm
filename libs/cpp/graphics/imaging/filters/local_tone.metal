@@ -64,6 +64,8 @@ auto dehazed(const float4 source, const float transmission, const float3 air, co
 
 // --- [AREAS]
 
+auto whole_share(const Local_tone_pass pass, const float2 at) -> float2 { return (float2(uint2(pass.origin.x, pass.origin.y)) + at) / float2(uint2(pass.whole.x, pass.whole.y)); }
+
 auto air_toward(const metal::texture2d<float, metal::access::sample> measured, const float2 uv, const Haze haze) -> float3 {
     return metal::is_null_texture(measured) ? float3(haze.air) : cubic_bspline(measured, uv * float2(texture_extent(measured))).rgb;
 }
@@ -235,7 +237,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     const int2 origin = int2(position * reach) - int(reach / 2U);
     const Steps<local_tone_references / 4U + 1U> quads(metal::is_null_texture(bases) ? 0U : base_slices(pass));
     const Steps<local_tone_references / 2U> pairs(metal::is_null_texture(hazes) ? 0U : (reference_count(pass) + 1U) / 2U);
-    const float3 light = pairs.count > 0U ? air_toward(air, float(reach) * shading::sample_position(position) / float2(texture_extent(picture)), tone.haze) : float3(1.0F);
+    const float3 light = pairs.count > 0U ? air_toward(air, whole_share(pass, float(reach) * shading::sample_position(position)), tone.haze) : float3(1.0F);
     metal::array<float4, local_tone_references / 4U + 1U> pulls{};
     metal::array<float4, local_tone_references / 2U> clears{};
     each(Steps<most_side * most_side>(side * side), [&](const uint tap) {
@@ -287,7 +289,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     const float4 color = picture.read(position);
     const auto adjusted = [&] {
         const float2 at = shading::sample_position(position);
-        const float2 uv = at / float2(texture_extent(picture));
+        const float2 uv = whole_share(pass, at);
         const float level = toning::level_of(color, tone);
         const auto within = [&](const uint index) { return at * metal::exp2(-float(index)); };
         const auto averaged = [&](const uint index) { return index == 1U ? near_offset(picture, position, level, tone) : base_offset(levels[index - 1U], within(index), level, pass); };

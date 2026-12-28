@@ -244,6 +244,7 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         within_limits(scene, view.march.samples, view.march.octaves, view.shadow_samples, view.near_samples),
         within("volumes.form", lit.filled, 0.0, effect_volume_most_filled),
         within("volumes.fire", lit.fires.size(), 0.0, effect_volume_most_fires),
+        within("sprite_capacity", lit.sprites, std::ranges::contains(lit.volumes, effect_volume_form_sprites, &effect_volume::form) ? 1U : 0U, std::numeric_limits<std::uint32_t>::max()),
         within("view.camera.lens.width", request.width, 1.0, grid_longest_side),
         within("view.camera.lens.height", request.height, 1.0, grid_longest_side),
         within("view.up", std::hypot(view.up.x, view.up.y, view.up.z), 0.999, 1.001))

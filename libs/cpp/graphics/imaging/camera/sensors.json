@@ -121,14 +121,50 @@
             "offset": 40000.0,
             "columns": 40000.0,
             "rows": 30000.0
+        },
+        "scanner_lines": {
+            "base": "full_frame",
+            "title": "Film scanner, a line for each color",
+            "source": "A line of the sensor for each color at 13.3 um on the film, as in the scan of Gemini IV frame S65-34753 by NASA, public domain, whose colors stay apart at every size up to 40 cycles/mm. Colors chosen as those of the picture, electrons estimated",
+            "response": [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0]
+            ],
+            "filter": "layered",
+            "pitch": 13.3,
+            "efficiency": 0.3,
+            "well": 1000000.0,
+            "read": 30.0,
+            "conversion": 30.0,
+            "warm": 0.0,
+            "leak": 0.0,
+            "unequal": 0.001,
+            "rows": 0.0
+        },
+        "scanner_mosaic": {
+            "base": "scanner_lines",
+            "title": "Film scanner, mosaic of colors",
+            "source": "Estimated, 35 mm film read at once by a sensor behind a mosaic, about 3,100 sensels over the height of the frame. Grain finer than two of them comes out alike in every color",
+            "filter": "bayer",
+            "pitch": 6.0,
+            "well": 200000.0,
+            "read": 10.0,
+            "conversion": 10.0
         }
     },
-    "imaging_sensor_development": { "camera": { "title": "Camera", "source": "Estimated", "detail": 0.65, "highlights": 0.0, "screen": [1.0, 1.0, 1.0], "span": [253.0, 423.0] }, "phosphor": { "base": "camera", "title": "Green phosphor", "source": "Estimated", "detail": 0.0, "screen": [0.3045, 1.3037, 0.0403] } },
+    "imaging_sensor_development": {
+        "camera": { "title": "Camera", "source": "Estimated", "detail": 0.65, "highlights": 0.0, "screen": [1.0, 1.0, 1.0], "span": [253.0, 423.0] },
+        "phosphor": { "base": "camera", "title": "Green phosphor", "source": "Estimated", "detail": 0.0, "screen": [0.3045, 1.3037, 0.0403] },
+        "scan": { "base": "camera", "title": "Scan", "source": "Estimated", "detail": 1.0, "highlights": 1.0 }
+    },
     "imaging_sensor_capture": {
         "full_frame": { "title": "Full-frame camera", "sensor": "full_frame", "development": "camera", "exposure": "daylight", "height": 0.024, "temperature": 298 },
         "compact": { "title": "Compact camera of the 2000s", "synonyms": ["digicam", "ccd"], "sensor": "compact_ccd", "development": "camera", "exposure": "daylight", "height": 0.0053, "temperature": 303 },
         "infrared": { "title": "Camera converted to infrared", "synonyms": ["720 nm"], "sensor": "infrared", "development": "camera", "exposure": "daylight", "height": 0.024, "temperature": 298 },
         "night_vision": { "title": "Night vision", "synonyms": ["image intensifier", "phosphor"], "sensor": "intensifier", "development": "phosphor", "exposure": { "shutter": { "seconds": 0.0333 }, "sensitivity": 6400, "transmission": 1 }, "height": 0.018, "temperature": 293 },
-        "thermal": { "title": "Thermal camera", "synonyms": ["heat", "infrared camera"], "sensor": "bolometer", "development": { "base": "camera", "detail": 0 }, "exposure": { "shutter": { "seconds": 0.0333 }, "sensitivity": 100, "transmission": 1 }, "height": 0.00816, "temperature": 300 }
+        "thermal": { "title": "Thermal camera", "synonyms": ["heat", "infrared camera"], "sensor": "bolometer", "development": { "base": "camera", "detail": 0 }, "exposure": { "shutter": { "seconds": 0.0333 }, "sensitivity": 100, "transmission": 1 }, "height": 0.00816, "temperature": 300 },
+        "scanner_lines": { "title": "Film scanner, a line for each color", "synonyms": ["film scan", "drum scan"], "source": "A frame on 70 mm film. Its height is that of the frame on the film", "sensor": "scanner_lines", "development": "scan", "exposure": "daylight", "height": 0.055, "temperature": 298 },
+        "scanner_mosaic": { "title": "Film scanner, mosaic of colors", "synonyms": ["film scan", "telecine"], "source": "The full aperture of 35 mm film. Its height is that of the frame on the film", "sensor": "scanner_mosaic", "development": "scan", "exposure": "daylight", "height": 0.0187, "temperature": 298 }
     }
 }

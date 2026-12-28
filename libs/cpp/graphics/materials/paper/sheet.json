@@ -1,5 +1,5 @@
 {
-    "material_section": { "rib_shadow": { "corners": [{ "height": 0.0023, "radius": 50.0 }, { "place": 0.5 }], "mirrored": 1 } },
+    "field_section": { "rib_shadow": { "corners": [{ "height": 0.0023, "radius": 50.0 }, { "place": 0.5 }], "mirrored": 1 } },
     "material_roughness": { "felted": { "hurst": 0.5, "ductility": 1.0, "stretch": 1.0 } },
     "material_strands": {
         "pulp": { "length": 0.0012, "length_spread": 1.0, "width": 3e-5, "width_spread": 0.6, "depth": 6e-6, "depth_spread": 0.8, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 1.5, "density_spread": 0.6, "taper": 0.3 },
