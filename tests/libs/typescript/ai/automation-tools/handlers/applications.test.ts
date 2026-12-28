@@ -30,17 +30,20 @@ const currentTarget = Target.use(Struct.get('currentOption'));
 
 // --- [OPENING]
 
-it.effect('uses the explicit common default, preserves repeated documents and refuses conflicting defaults', () =>
+it.effect('opens repeated documents once through their common default when the first interface read goes unanswered', () =>
     Effect.gen(function* () {
         const launches = yield* Ref.make<readonly unknown[]>([]);
         const draft = 'file:///synthetic/draft.sketch';
+        const first = yield* Ref.make(true);
         const { call } = yield* open({
+            read: () => Effect.fail(AutomationError.of({ _tag: 'unanswered' }, 'launch')).pipe(Effect.when(Ref.getAndSet(first, false)), Effect.as({ sequence: 1, elements: [] })),
             client: {
                 installationsOpening: ({ document }) => Effect.succeed({ installations: [gallery, installation], default: document.pathname.endsWith('.sketch') ? installation.url : gallery.url, unreadable: [] }),
                 launch: ({ url, documents, activate }) => Stream.unwrap(Effect.as(Ref.update(launches, Array.append({ url, documents: documents.map(Struct.get('href')), activate })), launching(instance))),
             },
         });
-        yield* call('applications', { action: 'open', documents: [draft, draft], activate: true });
+        const { value } = yield* call('applications', { action: 'open', documents: [draft, draft], activate: true });
+        assert.deepStrictEqual(value['tree'], { sequence: 1 });
         const { message } = yield* Effect.flip(call('applications', { action: 'open', documents: [draft, 'file:///synthetic/palette.gallery'] }));
         assert.deepStrictEqual(yield* Ref.get(launches), [{ url: installation.url, documents: [draft, draft], activate: true }]);
         assert.strictEqual(message, 'application required, documents open by default in Sketchbook and Gallery, every document opens in Gallery and Sketchbook');
@@ -60,11 +63,10 @@ it.effect('refuses a departed instance after restart even when the same PID runs
             Effect.gen(function* () {
                 const requests = yield* Ref.make<readonly unknown[]>([]);
                 const { call, run } = yield* open({
-                    store, handle, running: [sibling],
-                    client: {
-                        watch: (request) => Effect.succeed(request.instance === sibling.instance ? sibling : relaunched),
-                        launch: (request) => Stream.unwrap(Effect.as(Ref.update(requests, Array.append(Struct.pick(request, ['url', 'new', 'instance']))), launching(relaunched))),
-                    },
+                    store,
+                    handle,
+                    running: [sibling],
+                    client: { watch: (request) => Effect.succeed(request.instance === sibling.instance ? sibling : relaunched), launch: (request) => Stream.unwrap(Effect.as(Ref.update(requests, Array.append(Struct.pick(request, ['url', 'new', 'instance']))), launching(relaunched))) },
                 });
                 yield* settle;
                 const exact = { action: 'open', application: instance.instance };
@@ -141,7 +143,15 @@ it.effect('refuses the target to a launch an open after it overtook', () =>
 it.effect('prints what a launch found: a replaced installation, the reply of its open command, and each document that failed', () =>
     Effect.gen(function* () {
         const missing = AutomationError.of({ _tag: 'absent' }, 'draft.sketch');
-        const { call } = yield* open({ client: { launch: () => Stream.concat(launching(instance, { created: false, replacedOnDisk: true }), Stream.make(LaunchEvent.cases.activated.make({ activation: Result.fail(AutomationError.of({ _tag: 'foregroundRequired' }, 'Sketchbook')) }), LaunchEvent.cases.opened.make({ reply: 'board' }), LaunchEvent.cases.failed.make({ failure: missing }))) } });
+        const { call } = yield* open({
+            client: {
+                launch: () =>
+                    Stream.concat(
+                        launching(instance, { created: false, replacedOnDisk: true }),
+                        Stream.make(LaunchEvent.cases.activated.make({ activation: Result.fail(AutomationError.of({ _tag: 'foregroundRequired' }, 'Sketchbook')) }), LaunchEvent.cases.opened.make({ reply: 'board' }), LaunchEvent.cases.failed.make({ failure: missing })),
+                    ),
+            },
+        });
         const { value } = yield* call('applications', { ...opening, documents: ['file:///synthetic/draft.sketch'], activate: true });
         assert.deepStrictEqual(value['activation'], { $error: { _tag: 'AutomationError', reason: 'foregroundRequired', values: [], message: 'Sketchbook foreground required' } });
         assert.deepStrictEqual(value['launched'], { replacedOnDisk: true, reply: 'board', failed: [{ _tag: 'AutomationError', reason: 'absent', values: [], message: missing.message }] });
@@ -151,7 +161,9 @@ it.effect('prints what a launch found: a replaced installation, the reply of its
 it.effect('launches with the open parameters a call states, and quits in the mode it states', () =>
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
-        const { call } = yield* open({ client: { launch: (request) => Stream.unwrap(Ref.update(requests, Array.append(Struct.pick(request, ['instance', 'openParameters']))).pipe(Effect.as(launching(instance)))), quit: ({ mode }) => Ref.update(requests, Array.append(mode)).pipe(Effect.as({ state: instance.state })) } });
+        const { call } = yield* open({
+            client: { launch: (request) => Stream.unwrap(Ref.update(requests, Array.append(Struct.pick(request, ['instance', 'openParameters']))).pipe(Effect.as(launching(instance)))), quit: ({ mode }) => Ref.update(requests, Array.append(mode)).pipe(Effect.as({ state: instance.state })) },
+        });
         yield* call('applications', { action: 'open', application: instance.instance, openParameters: { template: 'board', visible: false } });
         yield* call('applications', { action: 'close', quitMode: 'discarding' });
         assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: instance.instance, openParameters: { template: 'board', visible: false } }, 'discarding']);
@@ -284,14 +296,7 @@ it.effect.each([
 it.effect('lists the applications that open a document, and refuses a document none opens', () =>
     Effect.gen(function* () {
         const lookups = yield* Ref.make<readonly string[]>([]);
-        const { call } = yield* open({
-            installed: [installation, gallery],
-            client: {
-                installationsOpening: ({ document }) => Ref.update(lookups, Array.append(document.href)).pipe(
-                    Effect.as({ installations: document.pathname.endsWith('.sketch') ? [installation] : [], unreadable: [] }),
-                ),
-            },
-        });
+        const { call } = yield* open({ installed: [installation, gallery], client: { installationsOpening: ({ document }) => Ref.update(lookups, Array.append(document.href)).pipe(Effect.as({ installations: document.pathname.endsWith('.sketch') ? [installation] : [], unreadable: [] })) } });
         const draft = 'file:///synthetic/draft.sketch';
         const { applications } = yield* Effect.flatMap(call('applications', { documents: [draft, draft] }), ({ value }) => decodeListing(value));
         assert.deepStrictEqual(yield* Ref.get(lookups), [draft]);
