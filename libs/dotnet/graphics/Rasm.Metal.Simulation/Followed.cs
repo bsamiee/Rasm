@@ -97,10 +97,11 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
         };
         return Optional(renderer.Device.CreateTexture(shape)).ToFin(Fault.Of(MetalReason.OutOfMemory, frame.Extent)).Bind(texture => {
             Written(texture);
-            return texture.MipmapLevelCount > 1 ? Reduced(texture).Map(_ => texture).MapFail(error => {
+            Fin<Unit> ready = texture.MipmapLevelCount > 1 ? Reduced(texture) : unit;
+            return ready.Map(_ => texture).MapFail(error => {
                 texture.Dispose();
                 return error;
-            }) : texture;
+            });
         });
 
         void Written(IMTLTexture texture) {
