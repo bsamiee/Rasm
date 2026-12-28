@@ -83,6 +83,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
     public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
 
+    [Description("Sky drawn before, whose clouds shade the water and the ground of this effect")]
+    internal Option<ProceduralField.SkyView> Above { get; init; }
+
     [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
     public Option<Shot> Shot { get; init; }
 
@@ -195,6 +198,18 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             float seconds = (float)(1d / shot.Rate);
             return (Motion(seen, before), ShadingTypes.motion_field_displacement(-seconds), seconds);
         })).As();
+
+    [Description("Share of the light of its sun that the clouds of a sky let through to each surface of the scene, and to open water or ground at a height")]
+    internal Picture Sunlight(ProceduralField.SkyView sky, UnitsNet.Length level)
+        => Field(new ProceduralField.Sunlight(sky with {
+            Settings = sky.Settings with { Night = None, Aurora = None },
+            Scene = None,
+            Depth = Guide(PlaneRole.Depth),
+            Faces = [],
+            Galaxy = None,
+            Electrons = None,
+            Energy = None,
+        }, level));
 
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));

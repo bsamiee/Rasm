@@ -267,6 +267,7 @@ internal static class PictureOperations {
                 [(effect_indirect_light_role.scene, light.Scene), (effect_indirect_light_role.sources, light.Sources), (effect_indirect_light_role.walls, light.Walls),
                     (effect_indirect_light_role.normals, light.Normals)]),
             ProceduralField.SkyView sky => Atmospheres.Stated(sky),
+            ProceduralField.Sunlight sunlight => Atmospheres.Stated(sunlight),
             ProceduralField.Fog fog => Atmospheres.Stated(fog),
             ProceduralField.SkyProfile sky => Found(imaging_sky_role.profile, new imaging_sky { band = sky.Band }, sky.Input, [(imaging_sky_role.matte, sky.Matte)], textures),
             ProceduralField.SkyKey sky => Found(imaging_sky_role.sky, new imaging_sky { band = 1f, retention = sky.ReachRetention }, sky.Input, [

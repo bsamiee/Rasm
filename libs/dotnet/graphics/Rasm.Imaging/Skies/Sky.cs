@@ -120,6 +120,9 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Decks of cloud, in any order"), MaxLength(8)]
     public Seq<CloudDeck> Clouds { get; init; }
 
+    [Description("Lets the clouds shade the water and the wet ground of the effects that follow. The strongest of these lights is their sun or moon")]
+    public bool Shades { get; init; } = true;
+
     [Description("Lamps within the clouds or beside them, which light the clouds alone. Those of a bolt let a strike glow from within"), MaxLength(16)]
     public Seq<EffectLamp> Lamps { get; init; }
 
@@ -146,6 +149,11 @@ public sealed record Sky : IEffect<Sky> {
         => from shape in Fault.Unless(context.Extent.Width == 2 * context.Extent.Height, ImagingReason.Range, context.Extent)
            from seen in Seen(context with { Camera = Some(new Camera(s_middle, new LensProjection.Equirectangular(context.Extent), None)) })
            select context.Field(seen).Converted(s_light, context.Encoding);
+
+    [Description("Share of the light of the strongest sun or moon that the clouds let through to each surface of the scene, and to open water or ground at a height. It dims a lamp of this sky, which has passed the air")]
+    public Fin<Picture> Sunlight(EffectContext context, UnitsNet.Length level = default) => Seen(context).Map(seen => context.Sunlight(seen, level));
+
+    public EffectContext After(float mix, EffectContext context) => Shades && mix > 0f && !Clouds.IsEmpty ? context with { Above = Seen(context).ToOption() } : context;
 
     [Description("Air and clouds lie along the ray of each pixel, so a window reads its own pixels and those a smaller drawing of the clouds is laid back from")]
     public Option<EffectReach> Reach(EffectContext context)
