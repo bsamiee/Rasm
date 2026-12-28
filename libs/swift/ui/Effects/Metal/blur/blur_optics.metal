@@ -2,9 +2,9 @@
 
 #include "effect.h"
 #include "graphics/effects/blur.h"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/filters/convolution.h"
-#include "graphics/imaging/filters/kuwahara.h"
-#include "graphics/imaging/filters/structure_tensor.h"
+#include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"

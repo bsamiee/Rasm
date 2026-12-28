@@ -347,7 +347,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "CasePaths", "CasePathsCore",
+                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "ShadingLayout", "Algorithms", "CasePaths", "CasePathsCore",
                 "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Tagged"], metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout"])
@@ -367,12 +367,13 @@ let exported: [(target: Target, suite: Suite?)] = [
 ]
 
 let layouts: [Target] = [
-    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
+    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/reconstruction/denoising"),
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
     .target(
         name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging",
         exclude: ["analysis", "color", "depth", "filters", "lens", "media", "painting", "present", "print", "procedural", "relief", "warping"], publicHeadersPath: ".",
         cSettings: cSettings + [.unsafeFlags([nativeInclude])]), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
+    .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
     .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/pacing"), .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
     .target(
         name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector",
@@ -409,7 +410,7 @@ let internalTargets: [Target] = [
             .unsafeFlags(
                 ["-Xlinker", "-F/System/Library/PrivateFrameworks"]
                     + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement", "DisplayServices", "CoreBrightness"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
-        ]), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"), .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport"),
+        ]), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"),
 
     // --- [TEST_SUPPORT]
 

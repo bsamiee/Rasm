@@ -6,7 +6,7 @@
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
-#include "graphics/imaging/lens/flares.h"
+#include "graphics/imaging/camera/flares.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"

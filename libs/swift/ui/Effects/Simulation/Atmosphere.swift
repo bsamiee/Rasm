@@ -1,6 +1,7 @@
 public import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import ReconstructionLayout
 public import Rendering
 public import ShadingLayout
 public import SwiftUI

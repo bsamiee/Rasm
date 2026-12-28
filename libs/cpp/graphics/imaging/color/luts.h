@@ -213,7 +213,9 @@ inline auto affine_applied(const float3 color, const Affine_parameters parameter
 inline auto range_applied(const float3 color, const Range_parameters parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
 
 template <bool Inverted>
-inline auto agx_log(const float3 light) -> float3 { return log_curve_applied(agx_log_curve(), light, Inverted); }
+inline auto agx_log(const float3 light) -> float3 {
+    return log_curve_applied(agx_log_curve(), light, Inverted);
+}
 
 inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
     const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };

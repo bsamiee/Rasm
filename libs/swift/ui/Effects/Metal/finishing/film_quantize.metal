@@ -4,11 +4,11 @@
 #include "effect.h"
 #include "graphics/effects/media.h"
 #include "graphics/imaging/color/dither.h"
-#include "graphics/imaging/media/film_damage.h"
-#include "graphics/imaging/media/glitch.h"
-#include "graphics/imaging/media/grain.h"
+#include "graphics/imaging/film/damage.h"
+#include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/print/spot_colors.h"
 #include "graphics/imaging/procedural/cells.h"
+#include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
@@ -89,9 +89,7 @@ struct Tape_static {
         const float2 signal(raster.picture * clock.rate, float(raster.active));
         const float2 place = site.uv() * signal;
         const uint row = metal::min(uint(place.y), raster.active - 1U);
-        const auto position = [&](const int column, const uint line) {
-            return site.bounds.xy + (float2(float(column), float(line)) + 0.5F) / signal * site.bounds.zw;
-        };
+        const auto position = [&](const int column, const uint line) { return site.bounds.xy + (float2(float(column), float(line)) + 0.5F) / signal * site.bounds.zw; };
         const auto scanned = [&](const float2 point) {
             const float3 straight = unpremultiply(float4(at.clamped(point))).rgb;
             const float3 light = transferred(site.encoding) ? srgb_decoded(straight) : straight;
