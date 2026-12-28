@@ -6,7 +6,7 @@
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [1.45, 0.72], "joint": [0.02, 0.02], "depth": 0.02, "cell": "stack", "tolerance": { "base": "machined", "tilt": [0.004, 0.004] }, "edge": "square" },
             { "stage": "material_glass", "base": "mirror_plate" },
-            { "stage": "material_silvering", "base": "silver" },
+            { "stage": "material_glass_coating", "base": "silver" },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.28, 0.25] } } },
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.02, 0.02, 0.02] } } }, "joint": { "recess": 0.008 } }
         ]

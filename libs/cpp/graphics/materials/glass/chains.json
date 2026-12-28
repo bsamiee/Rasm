@@ -44,7 +44,7 @@
         "fritted_pane": [
             { "stage": "material_units", "base": "panes" },
             { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.008 }, "pane": 1 },
-            { "stage": "material_glass_enamel", "base": "frit" },
+            { "stage": "material_glass_coating", "base": "frit" },
             { "stage": "material_pointing", "base": "glazing_silicone" }
         ],
         "double_pane": [
@@ -79,7 +79,7 @@
         "mirror_tiles": [
             { "stage": "material_units", "base": "panes", "size": [0.3, 0.3], "joint": [0.003, 0.003], "depth": 0.004 },
             { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.004 }, "pane": 1 },
-            { "stage": "material_silvering", "base": "old_silver" },
+            { "stage": "material_glass_coating", "base": "old_silver" },
             { "stage": "material_pointing", "base": "glazing_silicone" }
         ],
         "cased_opal_panes": [
@@ -156,38 +156,38 @@
             "synonyms": ["frit glass", "screen-printed glass"],
             "stages": [
                 { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.008 } },
-                { "stage": "material_glass_enamel", "base": "frit" }
+                { "stage": "material_glass_coating", "base": "frit" }
             ]
         },
         "dichroic_glass": [
             { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.006 } },
-            { "stage": "material_glass_film", "base": "dichroic" }
+            { "stage": "material_glass_coating", "base": "dichroic" }
         ],
         "mirror": {
             "synonyms": ["silvered glass"],
             "stages": [
                 { "stage": "material_glass", "base": "mirror_plate" },
-                { "stage": "material_silvering", "base": "silver" }
+                { "stage": "material_glass_coating", "base": "silver" }
             ]
         },
         "two_way_mirror": {
             "synonyms": ["one-way mirror"],
             "stages": [
                 { "stage": "material_glass", "base": "mirror_plate", "sheet": { "thickness": 0.006 } },
-                { "stage": "material_silvering", "base": "two_way" }
+                { "stage": "material_glass_coating", "base": "two_way" }
             ]
         },
         "beveled_mirror": [
             { "stage": "material_units", "base": "panes", "size": [0.6, 0.9], "joint": [0.02, 0.02] },
             { "stage": "material_glass", "base": "mirror_plate", "sheet": { "thickness": 0.006 } },
             { "stage": "material_glass_edge", "base": "beveled" },
-            { "stage": "material_silvering", "base": "silver" }
+            { "stage": "material_glass_coating", "base": "silver" }
         ],
         "aged_mirror": {
             "synonyms": ["antique mirror", "foxed mirror"],
             "stages": [
                 { "stage": "material_glass", "base": "float", "sheet": { "faces": [{ "base": "floated" }, { "base": "rolled" }], "thickness": 0.004 } },
-                { "stage": "material_silvering", "base": "old_silver" }
+                { "stage": "material_glass_coating", "base": "old_silver" }
             ]
         },
         "black_lake_ice": {
@@ -326,7 +326,7 @@
             "stages": [
                 { "stage": "material_units", "base": "panes", "depth": 0.0135 },
                 { "stage": "material_glass", "base": "laminated", "pane": 1 },
-                { "stage": "material_glass_enamel", "base": "frit" },
+                { "stage": "material_glass_coating", "base": "frit" },
                 { "stage": "material_pointing", "base": "glazing_silicone" },
                 { "stage": "material_impact", "base": "laminated" }
             ]

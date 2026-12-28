@@ -5,7 +5,6 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/solids.h"
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "sheet.h"
@@ -50,45 +49,26 @@ typedef struct ROLE(finish, 0.2F) material_etching {
     STAGE
 } material_etching;
 
-typedef struct ROLE(finish, 0.2F) material_glass_film {
-    material_glass_screen screen MEANING("Mask the film is laid through");
-    material_detachment loss MEANING("How it comes away");
-    float ior PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Refractive index of the film, 0 for none") USUAL(1.35F, 2.6F);
-    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Thickness of the film") USUAL(0.05F, 1.0F);
-    float drift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of its thickness between places") USUAL(0.0F, 0.4F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between thick places and thin ones") USUAL(0.005F, 0.3F);
-    uint32_t seed SEED("Draw of the film");
-    STAGE
-} material_glass_film;
-
-typedef struct ROLE(finish, 0.5F) material_glass_enamel {
-    material_glass_screen screen MEANING("Screen the enamel is printed through");
-    material_detachment loss MEANING("How it comes away");
+typedef struct ROLE(finish, 0.5F) material_glass_coating {
+    material_glass_screen screen MEANING("Screen, mask or stencil it is laid through");
+    material_detachment loss MEANING("Where damp gets behind it and it lets go");
     float halo PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the spoiled rim around a loss") USUAL(0.0F, 0.01F);
-    packed_float3 color COLOR("Color of the fired enamel, linear Rec.709");
-    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light it stops, 0 for none");
-    packed_float3 spoiled COLOR("The same once air and water reached it");
-    float spoiled_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Its roughness then");
-    packed_float3 backing COLOR("Color behind it, seen where it came away");
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the sound enamel");
-    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Thickness of the enamel") USUAL(10.0F, 60.0F);
-    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth over the thickness of the glass, 0 on the near face and 1 on the far one");
-    STAGE
-} material_glass_enamel;
-
-typedef struct ROLE(finish, 0.5F) material_silvering {
-    metal_conductor metal MEANING("Metal on the far face, silver or aluminum today and an amalgam of tin before 1840");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light the metal stops, below 1 for a two-way mirror and 0 for none");
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the metal against the glass") USUAL(0.0F, 0.05F);
-    material_tarnish tarnish MEANING("Sulfide that grows from the paint side where damp and air reach the metal, at its full thickness beside a loss");
+    material_constituent body MEANING("Fired enamel, paint or a metal, as silver and aluminum today and an amalgam of tin before 1840");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that body stops, below 1 for a two-way mirror, 0 for a clear film alone");
+    material_constituent spoiled MEANING("The same once air and water reached it, none for one that keeps its color");
+    material_tarnish tarnish MEANING("Sulfide that grows on a metal from behind where damp and air reach it, at its full thickness beside a loss");
     float veil PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that thickness grown over metal no loss has reached") USUAL(0.0F, 0.5F);
-    material_detachment loss MEANING("Where damp gets behind the glass and the metal lets go");
-    float halo PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the stained rim around a loss") USUAL(0.0F, 0.01F);
-    packed_float3 paint COLOR("Paint behind the metal, seen where it came away and from the back");
-    float paint_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that paint");
-    uint32_t side PARAMETER(parameter_unit_one, 0, 1, "Side in view: the metal through the glass at 0, the paint behind it at 1");
+    material_constituent backing MEANING("Paint behind it, seen where it came away and from the back");
+    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Thickness of the body, which stands up on the near face") USUAL(10.0F, 60.0F);
+    float film PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Thickness of a clear film that colors light by interference, 0 for none") USUAL(0.05F, 1.0F);
+    float film_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of that film") USUAL(1.35F, 2.6F);
+    float film_drift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of its thickness between places") USUAL(0.0F, 0.4F);
+    float film_reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between thick places and thin ones") USUAL(0.005F, 0.3F);
+    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glass in front of the body over the thickness of the pane, 0 on the near face and 1 on the far one");
+    uint32_t side PARAMETER(parameter_unit_one, 0, 1, "Side in view: the body through the glass at 0, the paint behind it at 1");
+    uint32_t seed MEANING("Draw of the film");
     STAGE
-} material_silvering;
+} material_glass_coating;
 
 typedef struct ROLE(finish, 0.1F) material_glass_edge {
     material_bevel bevel MEANING("Arris or bevel cut on the edge, and the shells broken from it");
@@ -138,47 +118,33 @@ typedef struct ROLE(finish, 0.1F) material_glass_edge {
 
 // --- [COATINGS]
 
-[[gnu::always_inline]] inline auto material_glass_film::operator()(const Surface_state held) const -> Surface_state {
-    const auto laid = [&] {
-        const float varied = uneven(held.stock.point, reach, brownian, drift, held.stock.footprint(), seed);
-        const auto filmed = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(held.surface, 1.0F, thickness * varied, ior);
-        return held.replaced(filmed, screen(held) * (1.0F - loss.lost(held).share), held.constituent);
-    };
-    return ior >= 1.0F && thickness > 0.0F ? laid() : held;
-}
-
-[[gnu::always_inline]] inline auto material_glass_enamel::operator()(const Surface_state held) const -> Surface_state {
-    const auto printed = [&] {
+[[gnu::always_inline]] inline auto material_glass_coating::operator()(const Surface_state held) const -> Surface_state {
+    const auto coated = [&] {
         constexpr float micrometer = 1.0e-6F;
-        const auto& host = held.surface;
         const Dual<2> area = screen(held);
         const Layer_loss lost = loss.lost(held);
         const float gone = lost.share.value;
         const float bitten = lost.beside(halo).value;
-        const auto sound = with<&metal_surface_properties::roughness, &metal_surface_properties::fluorescence>(
-            beneath(host, metal::mix(float3(color), float3(spoiled), bitten)), metal::mix(roughness, spoiled_roughness, bitten), host.fluorescence * float4(float3(1.0F), depth));
-        const auto fired = phase_mixed(sound, beneath(host, float3(backing)), gone);
-        return behind_glass(held, depth, fired, area * opacity, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)
-            .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * area.value))
-            .raised(area * (1.0F - lost.share) * (thickness * micrometer * (1.0F - depth)));
+        const auto matter = [&](const material_constituent made) {
+            return with<&metal_surface_properties::fluorescence>(made.surface(beneath(held.surface, float3(1.0F))), held.surface.fluorescence * float4(float3(1.0F), depth));
+        };
+        const auto painted = [&] {
+            const auto aged = spoiled.stated() ? phase_mixed(matter(body), matter(spoiled), bitten) : matter(body);
+            const auto sulfide = with<&material_tarnish::thickness>(tarnish, tarnish.thickness * metal::mix(veil, 1.0F, bitten));
+            const auto sound = body.metalness > 0.0F ? sulfide.over(held.with<&Surface_state::surface>(aged), 0.0F).surface : aged;
+            return behind_glass(held, depth, phase_mixed(sound, matter(backing), gone), area * share, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)
+                .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * area.value))
+                .raised(area * (1.0F - lost.share) * (thickness * micrometer * (1.0F - depth)));
+        };
+        const Surface_state laid = share <= 0.0F ? held : side > 0U ? held.replaced(matter(backing), area * share, material_glass_constituent_backing) : painted();
+        const auto filmed = [&] {
+            const float grown = film * uneven(held.stock.point, film_reach, brownian, film_drift, held.stock.footprint(), seed);
+            const auto colored = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(laid.surface, 1.0F, grown, film_ior);
+            return laid.replaced(colored, area * (1.0F - lost.share), laid.constituent, laid.pores);
+        };
+        return film > 0.0F ? filmed() : laid;
     };
-    return opacity > 0.0F ? printed() : held;
-}
-
-[[gnu::always_inline]] inline auto material_silvering::operator()(const Surface_state held) const -> Surface_state {
-    const auto painted = [&] { return with<&metal_surface_properties::roughness>(beneath(held.surface, float3(paint)), paint_roughness); };
-    const auto silvered = [&] {
-        const Layer_loss lost = loss.lost(held);
-        const float gone = lost.share.value;
-        const float bitten = lost.beside(halo).value;
-        const auto bright = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
-            beneath(held.surface, float3(1.0F)), float4(float3(metal.reflectance), 1.0F), metal.edge, roughness);
-        const auto sulfide = with<&material_tarnish::thickness>(tarnish, tarnish.thickness * metal::mix(veil, 1.0F, bitten));
-        const auto metallic = sulfide.over(held.with<&Surface_state::surface>(bright), 0.0F).surface;
-        return behind_glass(held, 1.0F, phase_mixed(metallic, painted(), gone), share, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)
-            .with<&Surface_state::oxide>(metal::max(held.oxide, bitten));
-    };
-    return share <= 0.0F ? held : side > 0U ? held.replaced(painted(), share, material_glass_constituent_backing) : silvered();
+    return share > 0.0F || film > 0.0F ? coated() : held;
 }
 
 // --- [EDGES]
