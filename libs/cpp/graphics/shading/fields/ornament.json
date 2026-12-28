@@ -4,7 +4,18 @@
         "line": { "width": 0.05, "weave": 0, "dip": 0, "crown": 4, "rim": 0.3 },
         "joint": { "width": 0.06, "weave": 0, "dip": 0, "crown": 8, "rim": 0.2 },
         "cord": { "contact": 0.7853982, "width": 0.24, "gap": 0.04, "weave": 1, "dip": 0.5, "crown": 2, "rim": 1, "cords": 2 },
-        "knotwork": { "source": "J. Romilly Allen, Celtic Art in Pagan and Christian Times, 1904, page 271, https://archive.org/details/cu31924030654879: bands of 15 to 16 and gaps of 12 where crossings of a row stand 106 apart, turns by eye. Its section is an estimate", "contact": 0.7853982, "width": 0.15, "gap": 0.11, "weave": 1, "dip": 0.5, "crown": 2, "rim": 1, "inner": 0.35, "outer": 0.5 },
+        "knotwork": {
+            "source": "J. Romilly Allen, Celtic Art in Pagan and Christian Times, 1904, page 271, https://archive.org/details/cu31924030654879: bands of 15 to 16 and gaps of 12 where crossings of a row stand 106 apart, turns by eye. Its section is an estimate",
+            "contact": 0.7853982,
+            "width": 0.15,
+            "gap": 0.11,
+            "weave": 1,
+            "dip": 0.5,
+            "crown": 2,
+            "rim": 1,
+            "inner": 0.35,
+            "outer": 0.5
+        },
         "path": { "width": 0.12, "gap": 0.03, "weave": 1, "dip": 0, "crown": 2, "rim": 1, "beads": 3, "contrast": 0.24, "second": 0.2 },
         "fine": { "contact": 0.5235988, "width": 0.085, "gap": 0.045, "weave": 0.8, "crown": 2 }
     },
