@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Globalization;
 using Darkroom.Looks;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -107,10 +109,12 @@ internal static class GradeCommands {
 
     // --- [EFFECTS]
 
+    [Description("Asks for an effect by the name of its kind. The second of a kind and those after it carry their number, so a macro reaches each")]
     private static IO<(EffectChain Stack, Effect Effect)> Target(RhinoDoc doc)
         => from stack in ReadStack(doc)
-           from effect in Chosen(doc, "Command.Which", stack.Effects, static effect => effect.Kind.Name)
-           select (stack, effect);
+           from chosen in Chosen(doc, "Command.Which", stack.Effects.Map((effect, at) => (Effect: effect, Number: stack.Effects.Take(at).Count(prior => prior.Kind == effect.Kind) + 1)).Strict(),
+               static row => row.Number is 1 ? row.Effect.Kind.Name : string.Create(CultureInfo.InvariantCulture, $"{row.Effect.Kind.Name} {row.Number}"))
+           select (stack, chosen.Effect);
 
     private static IO<Unit> Editing(CommandRun run, Func<RhinoDoc, EffectChain, Effect, IO<EffectEdit>> edit)
         => Target(run.Document).Bind(target => edit(run.Document, target.Stack, target.Effect).Bind(changed => Written(run, target.Stack, changed)));

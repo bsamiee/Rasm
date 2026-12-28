@@ -51,7 +51,7 @@ public sealed record MaterialPoints(
 [Description("Step that looks across the whole surface, which no point forms by itself, and what the planes show of it")]
 public sealed record PreparedStep(
     [property: Description("Stage of the design, and none for a measure of its surroundings")] Option<MaterialStep> Step,
-    material_preparation Preparation,
+    [property: Description("Left out, so the surface before it shows. Any other was found once over the whole surface, at a pitch that can be coarser than the points")] bool Omitted,
     [property: Description("Pitch it was found at, once it was")] Option<UnitsNet.Length> Pitch);
 
 [Description("What a view shows: the range of every property over the points formed, and their mean, by which a caller sets its exposure or a flat stand-in")]
@@ -132,6 +132,6 @@ public sealed unsafe class MaterialSampler : IDisposable {
             nuint count = _session.Library.Table->sampler_stages_read((material_sampler*)address, &first);
             Seq<MaterialStep> steps = Design.Steps;
             return toSeq(new ReadOnlySpan<material_sampled_stage>(first, checked((int)count)).ToArray()).Map(row => new PreparedStep(
-                row.node < (uint)steps.Count ? Some(steps[(int)row.node]) : None, row.preparation, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
+                row.node < (uint)steps.Count ? Some(steps[(int)row.node]) : None, row.preparation is material_preparation.omitted, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
         })));
 }

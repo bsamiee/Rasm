@@ -252,7 +252,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                     Key = key,
                     Help = field.Help,
                     Refused = State.Refused.Find(key),
-                    Validation = ValidationPlacement.Inline,
+                    ReplacesLabel = true,
                     Placement = LabelPlacement.Of(field.Kind, Owner.Results || field.Arrangement),
                     Tools = [
                         .. link.ToSeq(),

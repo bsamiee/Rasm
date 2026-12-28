@@ -102,7 +102,8 @@ internal closed record PictureTool {
         }
     }
 
-    internal sealed record Stops : PictureTool;
+    [Description("Light in stops, with the cell of a waveform a person points at in the picture or in the scope")]
+    internal sealed record Stops(Option<WaveformCell> Cell = default) : PictureTool;
 
     internal sealed record Frame(FrameRatio Ratio) : PictureTool {
         public bool SafeFrames { get; init; }

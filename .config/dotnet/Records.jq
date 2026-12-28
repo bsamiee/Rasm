@@ -229,7 +229,7 @@ def filled: . as $member | .path as $path | (.path | pascal) as $name
             else read("source.\($name)") end end;
 
 def stated: . as $record | [properties | select(.follows) | .local = (.name | (.[:1] | ascii_downcase) + .[1:])] as $numbers
-    | "    internal static (\(.name) Record, Seq<FollowedNumber> Follows) Stated(\(["this \(.name | typed) source", (arguments[] | "\(.type) \(.name | escaped)")] | join(", "))) {",
+    | "    internal static (\(.name) Record, Seq<Rasm.Imaging.Patterns.FieldPart.Following> Follows) Stated(\(["this \(.name | typed) source", (arguments[] | "\(.type) \(.name | escaped)")] | join(", "))) {",
       ($numbers[] | (if .shape.form | IN("color", "vector") then .member.lanes else 1 end) as $lanes
           | ({color: "held => new(working.Linear(held).AsVector3(), 0f)", vector: (if $lanes == 4 then "static held => held" else "static held => new(held\([range($lanes; 4) | ", 0f"] | add))" end), quantity: "static held => new((float)held.\(.shape.quantity.to? // ""))", share: "static held => new((float)held)"}[.shape.form] // "static held => new(held)") as $native
           | "        StatedNumber \(.local | escaped) = source.\(.name).Stated(\(.member.offset + 4 * .lane), \($lanes)u, \($native));"),

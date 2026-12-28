@@ -315,19 +315,12 @@ internal static class ViewRows {
         => CameraNavigation.Stop(workspace.Document) >> Workspace.Write(workspace.Document, view => Positioned(view, entry, Moment(view, entry, None)));
 
     private static WorkspaceView Positioned(WorkspaceView view, QueuedRender entry, int moment)
-        => view with {
-            Entry = Some(entry.Id),
-            Moment = moment,
-            PinnedPrints = [],
-            PinnedGrade = None,
-            CameraFrame = Conversions.Present(entry.Series.Exists(static series => series.Moves), (Entry: entry.Id, Frame: moment)),
-        };
+        => view.At(entry.Id, moment, entry.Series.Exists(static series => series.Moves)) with { Pinned = None };
 
     internal static WorkspaceView Located(Workspace workspace, WorkspaceView view, QueuedRender entry, int moment, Option<(KeptGeneration Kept, EffectChain Grade)> print)
-        => print.Fold(Positioned(view, entry, moment), (next, stored) => next with {
-            PinnedPrints = workspace.Run.Committed.Find(entry.Id).IfNone([]).AddOrUpdate(moment, stored.Kept),
-            PinnedGrade = Some(stored.Grade),
-        });
+        => Positioned(view, entry, moment) with {
+            Pinned = print.Map(stored => (workspace.Run.Committed.Find(entry.Id).IfNone([]).AddOrUpdate(moment, stored.Kept), Some(stored.Grade))),
+        };
 
     private static int Moment(WorkspaceView view, QueuedRender entry, Option<int> frame)
         => int.Clamp((frame || view.Entry.Filter(id => id == entry.Id).Map(_ => view.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1));

@@ -24,7 +24,7 @@
         "type": "Direct",
         "requested": "[5.0.0-beta-78.p1adbc611, )",
         "resolved": "5.0.0-beta-78.p1adbc611",
-        "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE+imGIalgSdXyrPqm9wLg1Cw=="
+        "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE\u002BimGIalgSdXyrPqm9wLg1Cw=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
@@ -214,7 +214,9 @@
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Rasm.Traversals": "[0.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "UnitsNet": "[6.0.0-pre021, )"
         }
       },
       "rasm.imaging": {

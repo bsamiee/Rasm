@@ -120,11 +120,11 @@ internal static class QueueSession {
             PanelLayout.Thumbnails(70f, 48f), results ? Option<Guid>.None : workspace.View.Entry || run.Rendering,
             results ? Toggle : entry => ViewRows.Select(workspace, entry), results ? Some<Func<QueuedRender, IO<Unit>>>(entry => OpenPrint(workspace, entry)) : None);
         bool clear = !selected.IsEmpty && selected.Count == available.Count;
-        View prints = results ? PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [list],
+        View prints = results ? PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [list], [
             PanelLayout.Button(Wording.Write(LocalText.Culture, clear ? "Results.Clear" : "Results.All"),
                 Conversions.Present(!available.IsEmpty, Workspace.Write(workspace.Document, view => view with {
                     LeftOut = clear ? view.LeftOut.Union(available) : view.LeftOut.Except(available),
-                })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unfinished")))) : list;
+                })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unfinished")))]) : list;
         View heading = new Heading(title) { Summary = summary, Actions = figure.Map<View>(value => new View.Text(value) { Role = results ? TypeRole.Title : TypeRole.Figure }).ToSeq() };
         Seq<View> controls = results ? [
             PanelLayout.Button(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Files.Choose")

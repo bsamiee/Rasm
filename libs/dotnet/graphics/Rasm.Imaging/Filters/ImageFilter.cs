@@ -269,7 +269,7 @@ public closed record ImageFilter {
         [Description("What the rows follow, stop at and move with")] public FormLead Lead { get; init; } = new();
         [Description("Pixels over which the form of the picture is averaged")] public double Smoothing { get; init; } = 1.5d;
         [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
-        [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, Picture Picture, float Bend)> Relief { get; init; }
+        [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(HatchRelief Kind, Picture Picture, float Bend)> Relief { get; init; }
         [Description("Least step of lightness or color taken for an outline where none is supplied, 0 to find none")][Range(0f, 1f)] public float Contrast { get; init; }
         [Description("Form the rows of each layer follow in place of the shared one, then its share of the tone in red and of its widths in green")]
         public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }

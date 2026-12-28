@@ -10,7 +10,12 @@ namespace Rasm.Materials.Forming;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Length or angle that moves a pattern")]
-public sealed record SpacingControl([property: Description("As an edit takes it: formed[0].boards.size[1]")] string Place, parameter_unit Unit, material_spacing_number Number);
+public sealed record SpacingControl([property: Description("As an edit takes it: formed[0].boards.size[1]")] string Place) {
+    [Description("An angle in radians, in place of a length in meters")]
+    public bool IsAngle { get; init; }
+
+    internal material_spacing_number Number { get; init; }
+}
 
 [Description("Value of a control that closes a pattern")]
 public sealed record SpacingValue(string Place, double Value, [property: Description("Share the pattern then still changes by, 0 where it closes as designed")] double Change) {
@@ -38,7 +43,7 @@ public sealed unsafe class MaterialSpacing {
     internal MaterialSpacing(MaterialSpacings all, Seq<MaterialStep> steps, material_spacing row) {
         (_all, Step, Place, Pattern, Steps) = (all, steps[(int)row.node], MaterialLibrary.Text(row.place), (int)row.pattern, row.steps);
         Controls = toSeq(new ReadOnlySpan<material_spacing_control>(row.controls, checked((int)row.control_count)).ToArray()).Map(static control =>
-            new SpacingControl(MaterialLibrary.Text(control.place), control.unit, control.number)).Strict();
+            new SpacingControl(MaterialLibrary.Text(control.place)) { IsAngle = control.unit is parameter_unit.radian, Number = control.number }).Strict();
     }
 
     [Description("What a tile does to the pattern")]

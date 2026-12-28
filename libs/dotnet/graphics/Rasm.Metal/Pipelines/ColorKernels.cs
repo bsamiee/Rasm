@@ -215,7 +215,7 @@ internal static class ColorKernels {
         KernelRecord graded = KernelRecord.Of(new Imaging_selective_grade {
             turn = range.Shift, chroma = range.Saturation, density = range.Density, stops = float.Log2(range.Gain), tint = range.Tint,
             space = range.Perceived ? Imaging_hue_space.perceived : Imaging_hue_space.hexagonal, shown = range.Isolated ? Imaging_selective_view.isolated : Imaging_selective_view.graded,
-            fields = (!windows.IsEmpty).Flag, light = new Light_weights { rgb = range.Working.Luminance }, style = range.Style.Parameters(),
+            fields = (!windows.IsEmpty).Flag, light = range.Working.Weights, style = range.Style.Parameters(),
         }).Called(ShaderFunction.ImagingSelectiveGrade);
         return graded with {
             Record = Selections.Chain(input, windows, metal_pixel_alpha.premultiplied, record: graded.Record.Bytes).ThrowIfFail().Behind(graded.Record.Handles, static picture => (KernelSource)picture),

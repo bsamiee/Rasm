@@ -13,7 +13,7 @@ public sealed partial record Transition {
     [Description("What it cannot do without as it is set, for a host to offer what it has the pictures for")]
     public Seq<TransitionGuide> Needs
         => Seq<(TransitionGuide Guide, bool Needed)>(
-                (TransitionGuide.Motion, Geometry.Exists(static form => form is TransitionMorph) || Scene.Flow.Carried is not 0f),
+                (TransitionGuide.Motion, Scene.Flow.Carried is not 0f),
                 (TransitionGuide.Depths, Scene.Camera.ParallaxX != UnitsNet.Length.Zero || Scene.Camera.ParallaxY != UnitsNet.Length.Zero),
                 (TransitionGuide.Order, Scene.Wipe is { Influence: > 0f, Light: var light } && light.X.Equals(light.Y)))
             .Filter(static row => row.Needed).Map(static row => row.Guide).Strict();
@@ -33,7 +33,7 @@ public sealed record TransitionMoment([property: Description("Share of the trans
     [Description("Way each place of the first picture takes into the second. The whole transition is one second of its clip")]
     public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
 
-    [Description("The same from the second picture back to the first, where a morph has one of its own")]
+    [Description("The same from the second picture back to the first, where it has one of its own")]
     public Option<(Picture Vectors, motion_field Field)> Returning { get; init; }
 
     [Description("Depths of the two pictures in red, from 0 at the nearest point to 1")]

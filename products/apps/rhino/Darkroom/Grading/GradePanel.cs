@@ -18,7 +18,6 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -40,11 +39,6 @@ internal static class GradePanel {
     internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
         CultureInfo culture = form.State.Format.Culture;
         Seq<Effect> listed = EffectRows.Visible(workspace).Strict();
-        View line = PanelInterface.Rule(PhysicalAxis.Horizontal);
-        View space = new View.Layers().Stretched(PhysicalAxis.Horizontal);
-        View Section(string name, Seq<View> actions, Seq<View> content, Option<string> summary = default)
-            => new Disclosure(new Heading(name) { Role = TypeRole.Heading, Along = PhysicalAxis.Horizontal, Summary = summary, Actions = actions },
-                () => new View.Flex(PhysicalAxis.Vertical, content) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
         View Tool(Overlays.RailTool tool) {
             View button = tool.Row.Button(form.State, LabelPresentation.IconOnly);
             return tool.Open(workspace.View) ? button.WithState(StyleState.Chosen) : button;
@@ -68,7 +62,7 @@ internal static class GradePanel {
                 },
             ])],
         };
-        View tone = Section(Wording.Write(culture, "Picture.Tone"), [Tool(Overlays.Levels), Tool(Overlays.Light)], [
+        View tone = PanelLayout.Section(Wording.Write(culture, "Picture.Tone"), [
             histogram,
             .. workspace.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.ClippingRows(workspace.Picture, culture, compact: true) : [],
             toneFields,
@@ -78,13 +72,13 @@ internal static class GradePanel {
                 Name = Wording.Write(culture, "Light.Actions"),
                 Folded = true,
             }.Button(form.State)).ToSeq(),
-        ]);
+        ], actions: [Tool(Overlays.Levels), Tool(Overlays.Light)], gap: Gap.Inset);
         string add = Wording.Write(culture, listed.IsEmpty ? "Picture.First" : "Picture.AddEffect");
-        View effects = Section(Wording.Write(culture, "Picture.Effects"), [
-            .. listed.IsEmpty ? [] : Seq(Tool(Overlays.Layers)),
-            (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
-        ], listed.IsEmpty ? [] : [EffectRows.List(form.State, Detail).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
-            summary: culture.Figure(listed.Count));
+        View effects = PanelLayout.Section(Wording.Write(culture, "Picture.Effects"),
+            listed.IsEmpty ? [] : [EffectRows.List(form.State, Detail).Button(form.State).Stretched(PhysicalAxis.Horizontal)], [
+                .. listed.IsEmpty ? [] : Seq(Tool(Overlays.Layers)),
+                (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
+            ], culture.Figure(listed.Count), Gap.Inset);
         View Detail(Effect effect) {
             Option<PictureDifference> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key key = EffectRows.DifferenceKey(effect);
@@ -133,26 +127,18 @@ internal static class GradePanel {
 
         View title = Title(workspace, form.State);
         View identity = (workspace.View.Naming.IsSome ? title : Identity(workspace, title, form.State.Hovered)).Stretched(PhysicalAxis.Horizontal);
-        View footer = new View.Flex(PhysicalAxis.Horizontal, [
+        return PanelLayout.Columns(Some(identity), tone, effects, [
             Original(),
-            space,
+            new View.Layers().Stretched(PhysicalAxis.Horizontal),
             History(Wording.Write(LocalText.Culture, "Picture.Undo"), Overlays.IconFor("Undo"), static doc => UndoRecords.Move(doc, -1).Map(unit)),
             History(Wording.Write(LocalText.Culture, "Picture.Redo"), Overlays.IconFor("Redo"), static doc => UndoRecords.Move(doc, 1).Map(unit)),
-            line with { Width = PanelInterface.Fixed(1f), Height = PanelInterface.Fixed(16f) },
+            PanelLayout.Rule with { Width = PanelInterface.Fixed(1f), Height = PanelInterface.Fixed(16f) },
             .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Location.IsSome).Map(look => Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
                 LookLibrary.Edit(state.Document, look, held => held with { Effects = state.Stack })).Button(form.State)).ToSeq(),
             (Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
                 state with { View = state.View with { Naming = state.View.Naming || Some(Looks.Look.Stack.Drafted(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
                 Help = Wording.Write(culture, "Picture.SaveLook"),
-            }).Button(form.State)]) {
-            Align = UnitPoint.Leading, Gap = Gap.Float, Width = Sizing.Fill,
-        };
-        View narrow = Column([identity, tone, effects], Sizing.Fill);
-        Sizing columnWidth = Sizing.Fill with { Min = new StyleLength { Controls = 7f } };
-        View sideBySide = new View.Flex(PhysicalAxis.Horizontal, Column([tone], columnWidth), Column([effects], columnWidth)) { Gap = Gap.Group }.Grown();
-        View wide = new View.Flex(PhysicalAxis.Vertical, identity, sideBySide) { Gap = Gap.Group }.Grown();
-        View content = axis == PhysicalAxis.Vertical ? narrow : new View.Fitted(wide, narrow).Grown();
-        return new View.Flex(PhysicalAxis.Vertical, content, line, footer) { Gap = Gap.Row }.Grown();
+            }).Button(form.State)], axis);
 
         View Original() {
             string name = Wording.Write(culture, "Picture.Original");
@@ -166,11 +152,6 @@ internal static class GradePanel {
             };
             return new View.Fitted(button with { Content = [new View.Text(name)] }, button) { Along = PhysicalAxis.Horizontal };
         }
-
-        static View.Scroll Column(Seq<View> children, Sizing width)
-            => new(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) {
-                Width = width, Height = Sizing.Fill,
-            };
 
         View History(string label, Option<Icon> icon, Func<RhinoDoc, IO<Unit>> run)
             => Row.Run<Workspace>(label, state => run(state.Document)).Styled(icon: icon).Button(form.State, LabelPresentation.IconOnly);

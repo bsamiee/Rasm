@@ -60,11 +60,3 @@ public interface IPaneHost : IDisposable {
 
     public IO<Unit> Dispatch(object owner, IO<Unit> actions) => actions;
 }
-
-[Description("A host that also floats panes over views of the application")]
-public interface IOverlayHost : IPaneHost {
-    public IO<Unit> Cover(Seq<CoveredView> views);
-
-    [Description("Takes the picture over, and disposes it once another stands in its place")]
-    public IO<Unit> Beneath(Key view, Underlay underlay);
-}

@@ -201,38 +201,23 @@ internal static class ViewportStyleEditor {
             Key = new Key.Named(nameof(ViewportStyleEditor)),
             Searchable = Some(value: true),
         }.Styled(new FormStyle { Sections = [static section => section with { Divided = true }] });
-        View header = Header(workspace, comparison, active, scope, form);
-        View narrow = Column([header, settings], Sizing.Fill);
-        Sizing half = Sizing.Fill with { Min = new StyleLength { Controls = 7f } };
-        View content = axis == PhysicalAxis.Vertical ? narrow
-            : new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, Column([header], half), Column([settings], half)) { Gap = Gap.Group }.Grown(), narrow).Grown();
-        View footer = new View.Flex(PhysicalAxis.Horizontal, [
+        return PanelLayout.Columns(None, Header(workspace, comparison, active, scope, form), settings, [
             Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"), state => comparison.Cancel(state.Document)).Button(form.State),
             new View.Layers().Stretched(PhysicalAxis.Horizontal),
             .. active.HasEdits ? Seq(Row.Change<Workspace>(Wording.Write(culture, "Style.Reset"), state => Drafted(state, active.Reset())).Button(form.State)) : [],
             (Row.Run<Workspace>(Wording.Write(culture, "Style.Keep"), state => comparison.Save(state, active)) with { Emphasis = Emphasis.Primary }).Button(form.State),
-        ]) {
-            Align = UnitPoint.Center,
-            Gap = Gap.Float,
-            Width = Sizing.Fill,
-        };
-        return new View.Flex(PhysicalAxis.Vertical, content, PanelInterface.Rule(PhysicalAxis.Horizontal), footer) { Gap = Gap.Row }.Grown();
-
-        static View.Scroll Column(Seq<View> children, Sizing width)
-            => new(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) { Width = width, Height = Sizing.Fill };
+        ], axis);
     }
 
     private static Group<Workspace> Differing(ViewportStyle current, string name, StyleVariation active, QuantityFormat format)
         => new(Row.Show<Workspace>(nameof(Differing), _ => new View.Flex(PhysicalAxis.Vertical, Differences.Between(current, active.Look.Shown).Rows switch {
-            { IsEmpty: true } => [Note(Wording.Write(format.Culture, "Style.Same"))],
-            var rows => rows.Map<View>(row => Note(row.Said(format))).Strict(),
+            { IsEmpty: true } => [PanelLayout.Note(Wording.Write(format.Culture, "Style.Same"))],
+            var rows => rows.Map<View>(row => PanelLayout.Note(row.Said(format))).Strict(),
         }) { Gap = Gap.Inner })) {
             Key = new Key.Named(nameof(Differing)),
             Name = Wording.Write(format.Culture, "Style.Section.Differences", ("name", name)),
             Folded = true,
         };
-
-    private static View.Text Note(string text) => new(text) { Role = TypeRole.Note };
 
     // --- [HEADER]
 
@@ -293,11 +278,11 @@ internal static class ViewportStyleEditor {
                 Gap = Gap.Inner,
                 Width = Sizing.Fill,
             },
-            Note(active.HasEdits
+            PanelLayout.Note(active.HasEdits
                 ? Wording.Write(culture, "Style.BasisChanged", ("basis", active.Source.Name), ("count", active.EditCount))
                 : Wording.Write(culture, "Style.Basis", ("basis", active.Source.Name))) with { MaxLines = 1 },
-            Note(string.Join(" · ", facts)) with { MaxLines = 2 },
-            Note(Wording.Write(culture, "Style.Distinction")),
+            PanelLayout.Note(string.Join(" · ", facts)) with { MaxLines = 2 },
+            PanelLayout.Note(Wording.Write(culture, "Style.Distinction")),
         ]) {
             Gap = Gap.Inner,
             Width = Sizing.Fill,

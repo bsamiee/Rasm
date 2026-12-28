@@ -17,10 +17,8 @@ namespace Rasm.Imaging.Volumes;
 
 [Description("Cells of a volume on the graphics card, with the unit, box and edges they are read by, as a solver gives them. Its box lies in the world")]
 public sealed record VolumeGrid(KernelVolume Cells, field_picture Reading) {
-    [Description("Whether its cells are written again after the moment they serve, as those of a solver are. What follows them is then solved once")]
-    public bool Rewritten { get; init; }
-
-    [Description("A volume of the caller's own by the first corner of its box and its size in meters, its numbers taken as they stand. Without a size it lies over the whole of what reads it")]
+    [Description("A volume of the caller's own by the first corner of its box and its size in meters, its numbers taken as they stand. Without a size it lies over the whole of what reads it. "
+        + "Lent with a digest, its texture stays as it is, and a solver that follows it can go back in time")]
     public static VolumeGrid Of(KernelVolume cells, Vector3 corner = default, Vector3 size = default)
         => new(cells, new field_picture {
             picture = new field_picture_slot { form = field_picture_form.volume }, sampling = field_sampling.linear, place = new field_placement { basis = field_basis.site, origin = corner }, extent = size,
@@ -68,7 +66,12 @@ public sealed partial record Volume {
             SizeZ = UnitsNet.Length.Zero,
         };
 
-    internal bool Moves => (Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
+    private Seq<int> Grids => Seq(Density, Temperature, Burning, Color).Somes();
+
+    [Description("Whether every volume it is read from is among so many given with the picture")]
+    internal bool Given(int volumes) => Grids.ForAll(number => number > 0 && number <= volumes);
+
+    internal bool Moves => !Grids.IsEmpty || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }
 
 // --- [SCENE]

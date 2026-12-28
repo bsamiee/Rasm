@@ -124,15 +124,9 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
 
     // --- [DISPATCH]
 
-    public IO<T> Invoke<T>(IO<T> work) => IO.liftVAsync(env => Environment.CurrentManagedThreadId == _thread ? work.RunAsync(env) : PostedAsync(work, env));
+    private HostThread Thread => field ??= new HostThread(() => Environment.CurrentManagedThreadId == _thread, Post);
 
-    private async ValueTask<T> PostedAsync<T>(IO<T> work, EnvIO env) {
-        TaskCompletionSource<Task<T>> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Post(() => started.SetResult(StartedAsync()));
-        return await (await started.Task.ConfigureAwait(false)).ConfigureAwait(false);
-
-        async Task<T> StartedAsync() => await work.RunAsync(env).ConfigureAwait(true);
-    }
+    public IO<T> Invoke<T>(IO<T> work) => IO.liftVAsync(env => Thread.RunAsync(() => work.RunAsync(env)));
 
     private void Post(Action work) {
         if (_context is { } context) {

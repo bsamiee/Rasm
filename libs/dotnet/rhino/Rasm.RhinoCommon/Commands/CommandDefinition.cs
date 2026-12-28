@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
@@ -220,7 +221,7 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
 
     private Option<Preference<TState>> Settings { get; init; }
 
-    internal Seq<Property<TState>> Properties => Listed.Choose(static row => row is Field<TState> field ? Some(field.Property) : None).Strict();
+    internal Seq<Property<TState>> Properties => Listed.Choose(static row => row is Field<TState> shown ? Some(shown.Property) : None).Strict();
 
     private Seq<Row<TState>> Listed => Rows.Bind(static row => row.Preorder());
 

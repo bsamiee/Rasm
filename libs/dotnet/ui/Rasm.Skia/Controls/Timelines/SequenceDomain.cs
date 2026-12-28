@@ -3,6 +3,7 @@ using NodaTime;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
@@ -179,6 +180,13 @@ public closed record SequenceDomain {
         float end = At(sign > 0 ? display.High : display.Low, (low, high), Grid.Step);
         return (sign > 0 ? current < end : current > end) ? end : At(sign > 0 ? high : low, (low, high), 0d);
     }
+
+    internal float Adjusted(float current, Adjustment change, AxisRange display, Option<AxisRange> bounds)
+        => change switch {
+            Adjustment.Step step => StepBy(current, step.Count, step.StepSize, display, bounds, step.StepSize != StepSize.Fine),
+            Adjustment.End end => EndOf(current, end.Sign, display, bounds),
+            Adjustment.Number number => Quantize(number.Value, display, bounds),
+        };
 
     public Option<AxisRange> Window(float from, float to, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
         => AxisRange.Validated(Quantize(from, display, bounds, snap), Quantize(to, display, bounds, snap)).ToOption().Filter(Fits);

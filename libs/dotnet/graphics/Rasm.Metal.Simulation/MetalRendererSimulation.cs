@@ -61,7 +61,7 @@ public sealed record GradientPicture([property: Description("Texture that receiv
         return ((nint)pins.Of<simulation_potential_problem>(new[] {
             new simulation_potential_problem {
                 load = Load, pitch = (float)Pixel.Meters, screening = Fading.Map(static reach => (float)reach.Meters).Map(static meters => 1f / (meters * meters)).IfNone(0f),
-                edge = (simulation_side)Edge, channels = Channels, cycles = Cycles,
+                edge = Edge, channels = Channels, cycles = Cycles,
             },
         }), pins);
     }

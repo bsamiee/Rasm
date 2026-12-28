@@ -6,6 +6,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Styling;
 using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;

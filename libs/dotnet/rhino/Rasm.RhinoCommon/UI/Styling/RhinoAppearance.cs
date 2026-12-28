@@ -4,14 +4,12 @@ using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Views;
 using Rhino;
-using Rhino.ApplicationSettings;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI.Styling;

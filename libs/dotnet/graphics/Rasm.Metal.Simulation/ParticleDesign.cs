@@ -6,6 +6,7 @@ using Rasm.ClangSharp;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
@@ -85,31 +86,25 @@ public closed record ParticleSource(ParticleBirth Birth) {
 
     internal FollowingRecord Stated {
         get {
-            (simulation_particle_birth birth, Seq<FollowedNumber> follows) = Birth.Stated();
+            (simulation_particle_birth birth, Seq<FieldPart.Following> follows) = Birth.Stated();
             return this switch {
-                Emitted source => FollowingRecord.Of((uint)simulation_particle_origin.shape, FollowedNumber.Within<simulation_particle_shape_source>(nameof(simulation_particle_shape_source.birth), follows),
+                Emitted source => FollowingRecord.Of((uint)simulation_particle_origin.shape, StatedNumber.Within<simulation_particle_shape_source>(nameof(simulation_particle_shape_source.birth), follows),
                     fields => new simulation_particle_shape_source { shape = source.Shape.Record(fields), emission = source.Emission.Parameters(), birth = birth, even = source.Even ? 1u : 0u, seed = Seed }),
                 Grid source => Crumbling(source, source.Moment.Stated<simulation_particle_grid_source>(nameof(simulation_particle_grid_source.moment), 1u, static held => new((float)held.TotalSeconds))),
-                Children source => FollowingRecord.Of((uint)simulation_particle_origin.child, FollowedNumber.Within<simulation_particle_child_source>(nameof(simulation_particle_child_source.birth), follows), _ => new simulation_particle_child_source {
+                Children source => FollowingRecord.Of((uint)simulation_particle_origin.child, StatedNumber.Within<simulation_particle_child_source>(nameof(simulation_particle_child_source.birth), follows), _ => new simulation_particle_child_source {
                     parents = source.Parents.Fold(0u, static (held, parent) => held | (1u << parent)), occasion = source.Every.IsSome ? simulation_particle_occasion.flight : simulation_particle_occasion.death, count = source.Count,
                     every = source.Every.Map(static held => (float)held.TotalSeconds).IfNone(0f), inherited = source.Inherited, seed = Seed, birth = birth,
                 }),
             };
 
             FollowingRecord Crumbling(Grid source, StatedNumber moment)
-                => FollowingRecord.Of((uint)simulation_particle_origin.grid, FollowedNumber.Within<simulation_particle_grid_source>(nameof(simulation_particle_grid_source.birth), follows) + moment.Follows,
+                => FollowingRecord.Of((uint)simulation_particle_origin.grid, StatedNumber.Within<simulation_particle_grid_source>(nameof(simulation_particle_grid_source.birth), follows) + moment.Follows,
                     fields => new simulation_particle_grid_source { shape = source.Shape.Record(fields), width = (float)source.Width.Meters, moment = moment.Value.X, birth = birth, seed = Seed });
         }
     }
 }
 
 // --- [DESIGN]
-
-public enum ParticleOverflow {
-    [Description("Births wait until others have ended. Children and the cells of a grid have none to wait for and are dropped")] Wait = (int)simulation_particle_overflow.wait,
-    [Description("Births without room never happen")] Drop = (int)simulation_particle_overflow.drop,
-    [Description("The oldest end to make room")] Oldest = (int)simulation_particle_overflow.oldest,
-}
 
 [Description("What gives birth to particles and what moves, burns and ends them")]
 public sealed record ParticleDesign {
@@ -124,7 +119,7 @@ public sealed record ParticleDesign {
         Sources = [new ParticleSource.Emitted(SimulationShape.Ball(Vector3.Zero, UnitsNet.Length.FromCentimeters(15)), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(60) }, ParticleBirth.Ember)],
         Forces = [
             ParticleGravity.Earth, ParticleAir.Still with { WindZ = UnitsNet.Speed.FromMetersPerSecond(1.6) }, ParticleTurbulence.Breeze, ParticleBurning.Char, ParticleHeat.Char, ParticleMove.Plain,
-            new ParticleEnd { When = new Followed<float>(1f) { Field = Some<SimulationField>(new ParticleReading(ParticleQuantity.Temperature)), Points = [(500f, 1f), (650f, 0f)] } },
+            new ParticleEnd { When = new Followed<float>(1f) { Field = Reading(ParticleQuantity.Temperature), Points = [(500f, 1f), (650f, 0f)] } },
         ],
     };
 
@@ -150,6 +145,9 @@ public sealed record ParticleDesign {
     [Description("From the first to the last")]
     [MaxLength(64)] public Seq<ParticleForce> Forces { get; init; }
 
+    [Description("A quantity of the particle that follows it, for its own numbers and those of its look alone. The seed gives another draw of the same particle")]
+    public static Field Reading(ParticleQuantity quantity, uint seed = 0u) => Field.Of(new simulation_particle_reading { quantity = quantity, seed = seed });
+
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
         Seq<FollowingRecord> sources = Sources.Map(static source => source.Stated).Strict();
         Seq<FollowingRecord> forces = Forces.Map(static force => force.Stated).Strict();
@@ -157,7 +155,7 @@ public sealed record ParticleDesign {
             (field_node[] followed, field_node[] births, field_node[] pushes) = (fields.Nodes(pins), fields.Nodes(sources, pins), fields.Nodes(forces, pins));
             return (nint)pins.Of<simulation_particle_design>(new[] {
                 new simulation_particle_design {
-                    medium = Medium.Carrier, overflow = (simulation_particle_overflow)Overflow, flat = Flat ? 1u : 0u, seed = Seed, passing = fields.Passing,
+                    medium = Medium.Carrier, overflow = Overflow, flat = Flat ? 1u : 0u, seed = Seed, passing = BoundFields.Passing(fields.Shown),
                     fields = pins.Of<field_node>(followed), field_count = (nuint)followed.Length, sources = pins.Of<field_node>(births), source_count = (nuint)births.Length,
                     forces = pins.Of<field_node>(pushes), force_count = (nuint)pushes.Length, fluid = (simulation_fluid*)air,
                 },
@@ -224,7 +222,7 @@ public sealed record ParticleView(Camera Camera) {
                 field_picture_slot[] slots = new field_picture_slot[NativeMethods.simulation_particles_picture_limit];
                 fixed (field_picture_slot* first = slots) {
                     int count = (int)NativeMethods.simulation_particle_sprites_pictures_read((simulation_particle_drawing*)address, first, (nuint)slots.Length);
-                    return toSeq(slots.Take(count)).Choose(slot => fields.Textures.Find(texture => (nint)texture.Handle == (nint)slot.texture)).Strict();
+                    return toSeq(slots.Take(count)).Choose(slot => fields.Bound.Find(held => (nint)held.Texture.Handle == (nint)slot.texture).Map(static held => held.Texture)).Strict();
                 }
             }
         }

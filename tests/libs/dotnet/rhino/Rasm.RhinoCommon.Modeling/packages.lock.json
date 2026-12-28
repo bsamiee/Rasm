@@ -328,7 +328,9 @@
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Rasm.Traversals": "[0.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "UnitsNet": "[6.0.0-pre021, )"
         }
       },
       "rasm.geometry.statics": {
@@ -414,6 +416,7 @@
           "Rasm.Imaging": "[0.1.0, )",
           "Rasm.Materials": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -2087,7 +2090,9 @@
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Rasm.Traversals": "[0.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "UnitsNet": "[6.0.0-pre021, )"
         }
       },
       "rasm.geometry.statics": {
@@ -2173,6 +2178,7 @@
           "Rasm.Imaging": "[0.1.0, )",
           "Rasm.Materials": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"

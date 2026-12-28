@@ -12,15 +12,6 @@ namespace Rasm.Skia.Controls.Forms;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
-public sealed partial class ValidationPlacement {
-    [Description("In place of the label")]
-    public static readonly ValidationPlacement Inline = new();
-
-    [Description("On a line of its own below the control")]
-    public static readonly ValidationPlacement Note = new();
-}
-
-[SmartEnum]
 public sealed partial class LabelPlacement {
     [Description("In the column the labels of a form share")]
     public static readonly LabelPlacement Beside = new();
@@ -39,7 +30,8 @@ public sealed partial class LabelPlacement {
 public sealed record FieldRow(string Label, View Control) : View.Component {
     public Option<string> Help { get; init; }
     public Option<Error> Refused { get; init; }
-    public ValidationPlacement Validation { get; init; } = ValidationPlacement.Note;
+    [Description("Whether a refusal stands in place of the label, or on a line of its own below the control")]
+    public bool ReplacesLabel { get; init; }
     public LabelPlacement Placement { get; init; } = LabelPlacement.Beside;
     public TypeRole LabelRole { get; init; } = TypeRole.Label;
     [Description("What stands at the end of the row, as a button that opens more of the field")]
@@ -64,7 +56,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     internal Seq<Seq<View>> Rows(Tracks columns, BuildContext context) {
         Option<ISlider> named = Control is ISlider slider && slider.ShowsName(context) ? Some(slider) : None;
         bool within = named.IsSome || Placement == LabelPlacement.Within;
-        bool replaced = !within && Validation == ValidationPlacement.Inline && Refused.IsSome;
+        bool replaced = !within && ReplacesLabel && Refused.IsSome;
         View label = Quieted(Refusal.Filter(_ => replaced).IfNone(() => new Text(Highlight.Marked(Label, context.Format.Culture)) { Key = Subject.Caption() }) with {
             Role = LabelRole,
             MaxLines = 1,

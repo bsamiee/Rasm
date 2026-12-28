@@ -53,6 +53,10 @@ public static partial class ShaderTypes {
             };
     }
 
+    extension(Gamut gamut) {
+        [Description("What its light is weighed by")] internal Light_weights Weights => new() { rgb = gamut.Luminance };
+    }
+
     internal static Blending_mode_code Code(this BlendingMode item)
         => item.Map(
             normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay,
@@ -234,7 +238,7 @@ public static partial class ShaderTypes {
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
     [Description("A glitch with the fields its blocks follow, each read at the middle of a block in pixels")]
-    internal static Fin<FieldChain<Picture>> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
+    internal static Fin<FieldChain> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
         ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
         return Populations.Followed(new FieldGraph { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks,
             Field.Offset(static (ref Glitch held) => ref held.blocks)).Lowered(record);

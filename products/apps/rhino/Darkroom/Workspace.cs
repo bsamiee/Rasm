@@ -65,17 +65,18 @@ internal sealed record WorkspaceView {
     public HashSet<Guid> LeftOut { get; init; }
     internal Option<Guid> DeliveryRun { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
-    public Option<WaveformCell> ScopeColumn { get; init; }
     public Option<Guid> Entry { get; init; }
-    internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }
+    [Description("The camera stands at a frame of the move of the chosen view, the one its moment counts")]
+    internal bool AtFrame { get; init; }
+    internal Option<(Guid Entry, int Frame)> CameraFrame => Entry.Filter(_ => AtFrame).Map(entry => (entry, Moment));
     internal CameraLoop CameraLoop { get; init; }
     internal double CameraSpeed { get; init; } = 1d;
     internal bool CameraFields { get; init; } = true;
     internal Option<(Guid Entry, bool Target)> PlanPath { get; init; }
     internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
-    internal HashMap<int, KeptGeneration> PinnedPrints { get; init; }
-    internal Option<EffectChain> PinnedGrade { get; init; }
+    [Description("Earlier prints of the chosen view by their moment, shown in place of its newest, with the look they were rendered under")]
+    internal Option<(HashMap<int, KeptGeneration> Prints, Option<EffectChain> Grade)> Pinned { get; init; }
     public Option<OutputProof> OutputProof { get; init; }
     public Option<Guid> DismissedStop { get; init; }
     public Option<RenderSize> Size { get; init; }
@@ -93,6 +94,10 @@ internal sealed record WorkspaceView {
 
     internal EffectChain DisplayGrade(EffectChain stack)
         => Plain ? EffectChain.Empty : Proof.Map(preview => preview.Applied(stack)).IfNone(stack);
+
+    [Description("Goes to a moment of a view. Prints pinned for another view are let go")]
+    internal WorkspaceView At(Guid entry, int moment, bool atFrame)
+        => this with { Entry = Some(entry), Moment = moment, AtFrame = atFrame, Pinned = Pinned.Filter(_ => Entry == Some(entry)) };
 
     public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
 
@@ -241,7 +246,7 @@ internal sealed record Workspace(
 
     public Fin<EffectChain> StackFor(SessionView session)
         => View.Plain || session.Tool == PanelInterface.Picture ? EffectiveStack
-            : View.PinnedGrade.Filter(_ => View.PinnedPrints.Find(View.Moment).Exists(print => View.Entry == Some(print.Entry)))
+            : View.Pinned.Filter(held => held.Prints.Find(View.Moment).Exists(print => View.Entry == Some(print.Entry))).Bind(static held => held.Grade)
                 .Match(Some: Fin.Succ, None: () => ViewStack);
 
     // --- [EDITS]
@@ -253,7 +258,6 @@ internal sealed record Workspace(
                 Tool = tool,
                 SeenRun = ShowsResults ? Run.Work.Map(static work => work.Id) : View.SeenRun,
                 Preview = None,
-                ScopeColumn = None,
                 Region = tool.Fold(View.Region, (area, active) => active is PictureTool.Frame frame && View.Held<PictureTool.Frame>().ForAll(held => held.Ratio is FrameRatio.Whole || held.Ratio.Aspect != frame.Ratio.Aspect)
                     ? frame.Ratio is FrameRatio.Crop ? area : frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))
                     : area),
@@ -276,7 +280,7 @@ internal sealed record Workspace(
             _ when session.Hidden => unhide,
             { Naming.IsSome: true } => Some(writeView(static view => view with { Naming = None })),
             { CameraPlayback.IsSome: true } => Some(CameraNavigation.Stop(Document)),
-            { CameraFrame.IsSome: true } => Some(writeView(static view => view with { CameraFrame = None })),
+            { CameraFrame.IsSome: true } => Some(writeView(static view => view with { AtFrame = false })),
             _ when ShowsSheet => Some(writeView(view => (this with { View = view }).CloseSheet().View)),
             { OutputProof.IsSome: true } when session.Tool == PanelInterface.Files => Some(OutputProof.Cancel(Document) >> OutputProof.Back(writeView)),
             { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = view.ViewportComparison.Bind(static held => held.Back) })),

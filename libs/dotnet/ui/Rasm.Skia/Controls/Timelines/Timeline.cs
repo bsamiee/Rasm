@@ -334,11 +334,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
                 insert(_lane, Frame.Domain.Quantize(Frame.Along.Of(at), Frame.Display, Frame.Total, modifiers.StepSize != StepSize.Fine))
                     .Map(item => (current.Add(item), Timeline.Identity(item)))),
             Removed = Some<Func<Seq<T>, Seq<Key>, Option<GripEdit<Seq<T>>>>>(Removed).Filter(_ => Timeline.Removable),
-            Adjusted = Some((Seq<T> current, Key key, Adjustment change) => change switch {
-                Adjustment.Step step => Adjusted(current, key, at => Frame.Domain.StepBy(at, step.Count, step.StepSize, Frame.Display, Frame.Total, step.StepSize != StepSize.Fine)),
-                Adjustment.End end => Adjusted(current, key, at => Frame.Domain.EndOf(at, end.Sign, Frame.Display, Frame.Total), end.Sign),
-                Adjustment.Number number => Adjusted(current, key, _ => Frame.Domain.Quantize(number.Value, Frame.Display, Frame.Total), absolute: true),
-            }),
+            Adjusted = Some<Func<Seq<T>, Key, Adjustment, Option<Seq<T>>>>(Adjusted),
         }) {
             Chosen = Timeline.Chosen.Map(chosen => chosen.Focused(static value => Some(value), (_, next) => next.Renamed(owners))),
             Marquee = Marquee.Box,
@@ -353,15 +349,16 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
             return ReferenceEquals(source, _index) ? shown : Gripped(source, Timeline.Visible(source, Frame));
         }
 
-        Option<Seq<T>> Adjusted(Seq<T> current, Key key, Func<float, float> move, int end = 0, bool absolute = false) {
+        Option<Seq<T>> Adjusted(Seq<T> current, Key key, Adjustment change) {
             CueGrips read = Read(current);
             return from held in read.Find(key)
                    let at = Frame.Along.Of(held.Grip.At)
-                   let reference = (held.Slot, read.Index.Entries[held.Order].Item.Cue, absolute) switch {
-                       (0, Cue.Clip clip, false) => end switch { < 0 => clip.Span.Low, > 0 => clip.Span.High, _ => clip.Span.From },
-                       (_, Cue.Clip or Cue.Point, _) => at,
+                   let reference = (held.Slot, read.Index.Entries[held.Order].Item.Cue, change) switch {
+                       (0, Cue.Clip clip, Adjustment.End { Sign: var sign }) => sign < 0 ? clip.Span.Low : clip.Span.High,
+                       (0, Cue.Clip clip, Adjustment.Step) => clip.Span.From,
+                       _ => at,
                    }
-                   select Moved(read, current, Seq((key, (double)at + move(reference) - reference)), snap: false);
+                   select Moved(read, current, Seq((key, (double)at + Frame.Domain.Adjusted(reference, change, Frame.Display, Frame.Total) - reference)), snap: false);
         }
 
         Option<GripEdit<Seq<T>>> Removed(Seq<T> current, Seq<Key> keys) {

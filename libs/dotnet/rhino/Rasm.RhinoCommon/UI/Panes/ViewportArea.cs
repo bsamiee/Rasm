@@ -51,7 +51,7 @@ internal sealed class ViewportArea : IDisposable {
     }
 
     private readonly RhinoDoc _doc;
-    private readonly IOverlayHost _host;
+    private readonly OverlayHost _host;
     private readonly Func<RhinoView, bool> _viewports;
     private readonly IO<HashMap<Key, Point3d>> _targets;
     private readonly IO<Seq<BoundingBox>> _subjects;
@@ -61,7 +61,7 @@ internal sealed class ViewportArea : IDisposable {
     private readonly Atom<Placement> _placed = Atom(new Placement());
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
 
-    private ViewportArea(RhinoDoc doc, IOverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, IO<Seq<BoundingBox>> subjects,
+    private ViewportArea(RhinoDoc doc, OverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, IO<Seq<BoundingBox>> subjects,
         Ref<HashMap<uint, CameraSample>> pictures) {
         (_doc, _host, _viewports, _targets, _subjects, _pictures) = (doc, host, viewports, targets, subjects, pictures);
         Frames = new FramedPanes(doc, viewports, Sent, key => _placed.Value.Targets.Find(key));
@@ -73,7 +73,7 @@ internal sealed class ViewportArea : IDisposable {
 
     // --- [LIFECYCLE]
 
-    internal static IO<ViewportArea> Open(RhinoDoc doc, IOverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, IO<Seq<BoundingBox>> subjects,
+    internal static IO<ViewportArea> Open(RhinoDoc doc, OverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, IO<Seq<BoundingBox>> subjects,
         Ref<HashMap<uint, CameraSample>> pictures)
         => Scopes.Transfer(() => new ViewportArea(doc, host, viewports, targets, subjects, pictures),
             static area => (area.Watches >> area.Covered >> area.Aimed).Scoped(Some(area._watched)).Map(_ => area));

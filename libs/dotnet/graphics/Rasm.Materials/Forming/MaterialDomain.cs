@@ -30,7 +30,7 @@ public sealed record MaterialAtlas(
     [Description("Integer texture naming the material of each texel, and the one to form. Omit to form every covered texel")]
     public Option<(SurfaceTexture Names, uint Slot)> Slots { get; init; }
 
-    [Description("Where the surface goes on past the border of each chart, by the rows a MeshAtlas continues with. The water of a storm runs on there with all it carries. Omit to end it at the border")]
+    [Description("Where the surface goes on past the border of each chart, by the rows a MeshAtlas continues with. The water of a storm runs on there with all it carries. Refused without Charts. Omit to end it at the border")]
     public ReadOnlyMemory<imaging_continuation> Continuations { get; init; }
 
     public Option<string> UvMap { get; init; }

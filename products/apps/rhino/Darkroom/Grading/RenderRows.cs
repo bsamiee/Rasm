@@ -119,7 +119,7 @@ internal static class RenderRows {
                queue => queue.Added(entry)))).As()
            from shown in Workspace.Write(workspace.Document, view => view with {
                Entry = Some(entry.Id),
-               PinnedPrints = [],
+               Pinned = None,
                DismissedStop = workspace.Picture.Stopped.Map(static stopped => stopped.Id),
            })
            select unit;

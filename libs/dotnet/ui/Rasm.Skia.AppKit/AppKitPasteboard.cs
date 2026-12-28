@@ -43,11 +43,15 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
 
     internal Fin<Unit> Begun(NSView source, NSEvent dragged, HostRequest.Drag request, Option<NSImage> preview) {
         using NSImage? image = preview.ValueUnsafe();
-        return Try.lift(Fin<Unit> () => AppKitPasteboard.WithWriters(request.Transfer, request.Transfer.Lend(), writers =>
-                AppKitPasteboard.Owned(toSeq(writers.Index()).Map(held => new Func<NSDraggingItem>(() => Item(held.Item, preview.Filter(_ => held.Index is 0), request.At))),
-                    items => Optional(source.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(SkiaReason.Refused, request.Pane))
-                        .Map(session => request.Outside.Iter(outside => _followed = _followed.Add(session.DraggingSequenceNumber, outside))))))
-            .Run();
+        return AppKitPasteboard.Written(request.Transfer, copied: false, writers => {
+            Seq<NSDraggingItem> items = toSeq(writers.Index()).Map(held => Item(held.Item, preview.Filter(_ => held.Index is 0), request.At)).Strict();
+            try {
+                return Optional(source.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(SkiaReason.Refused, request.Pane))
+                    .Map(session => request.Outside.Iter(outside => _followed = _followed.Add(session.DraggingSequenceNumber, outside)));
+            } finally {
+                items.Iter(static item => item.Dispose());
+            }
+        });
     }
 
     private static NSDraggingItem Item(INSPasteboardWriting writer, Option<NSImage> picture, SKPoint at) {
@@ -111,9 +115,9 @@ public static class AppKitPasteboard {
         => DataTransfer.Read(Optional(board.GetStringForType(DataTransfer.Format)))
             || ReadFiles(board)
             || ReadColor(board)
-            || Written(board).Map(static DataTransfer (text) => text);
+            || Text(board).Map(static DataTransfer (text) => text);
 
-    internal static Option<string> Written(NSPasteboard board) => Optional(board.GetStringForType(TextType));
+    internal static Option<string> Text(NSPasteboard board) => Optional(board.GetStringForType(TextType));
 
     private static Option<DataTransfer> ReadFiles(NSPasteboard board) {
         if (board.GetAvailableTypeFromArray([FileType]) is null) return None;
@@ -136,7 +140,7 @@ public static class AppKitPasteboard {
     // --- [WRITING]
 
     public static Fin<Unit> Copy(DataTransfer transfer)
-        => WithWriters(transfer, transfer.Lend(copied: true), static writers => {
+        => Written(transfer, copied: true, static writers => {
             NSPasteboard board = NSPasteboard.GeneralPasteboard;
             _ = board.ClearContents();
             return Fault.Unless(board.WriteObjects([.. writers]), SkiaReason.Refused, board.Name);
@@ -147,36 +151,34 @@ public static class AppKitPasteboard {
         return board.SetStringForType(text, TextType);
     }
 
-    internal static Fin<T> WithWriters<T>(DataTransfer transfer, Option<string> token, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {
-        return transfer switch {
-            Seq<Seq<Key>> => WithItem(static _ => true),
-            string text => WithItem(item => item.SetStringForType(text, TextType)),
+    internal static Fin<Unit> Written(DataTransfer transfer, bool copied, Func<Seq<INSPasteboardWriting>, Fin<Unit>> consume) {
+        Option<string> token = transfer.Lend(copied);
+        return Try.lift(Fin<Unit> () => transfer switch {
             null or Seq<FileSystemInfo> { IsEmpty: true } => Fault.Of(SkiaReason.Missing, transfer),
-            Seq<FileSystemInfo> files => Owned(files.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))),
-                urls => consume(urls.Map(static INSPasteboardWriting (url) => url))),
-            Unicolour color => WithItem(item => ColorItem(item, color)),
-        };
+            Seq<FileSystemInfo> files => Consumed(files.Map(static entry => NSUrl.FromFilename(entry.FullName)).Strict()),
+            Seq<Seq<Key>> => Item(static _ => true),
+            string text => Item(item => item.SetStringForType(text, TextType)),
+            Unicolour color => Item(item => Colored(item, color)),
+        }).Run();
 
-        Fin<T> WithItem(Func<NSPasteboardItem, bool> fill) {
+        Fin<Unit> Item(Func<NSPasteboardItem, bool> fill) {
             using NSPasteboardItem item = new();
-            return Fault.Unless(token.ForAll(identity => item.SetStringForType(identity, DataTransfer.Format)) && fill(item), SkiaReason.Refused, transfer)
-                .Bind(_ => consume([item]));
+            return Fault.Unless(token.ForAll(identity => item.SetStringForType(identity, DataTransfer.Format)) && fill(item), SkiaReason.Refused, transfer).Bind(_ => consume([item]));
         }
 
-        static bool ColorItem(NSPasteboardItem item, Unicolour color) {
+        Fin<Unit> Consumed(Seq<NSUrl> urls) {
+            try {
+                return consume(urls.Map(static INSPasteboardWriting (url) => url));
+            } finally {
+                urls.Iter(static url => url.Dispose());
+            }
+        }
+
+        static bool Colored(NSPasteboardItem item, Unicolour color) {
             using NSColor native = AppKitAppearance.Tint(color);
             using NSObject? encoded = native.GetPasteboardPropertyListForType(ColorType);
             return encoded is { } value && (value is NSData data ? item.SetDataForType(data, ColorType) : item.SetPropertyListForType(value, ColorType))
                 && item.SetStringForType(color.ConvertToConfiguration(Configuration.Default).Hex, TextType);
-        }
-    }
-
-    internal static Fin<T> Owned<TItem, T>(Seq<Func<TItem>> made, Func<Seq<TItem>, Fin<T>> consume) where TItem : NSObject {
-        Seq<Fin<TItem>> held = made.Map(static make => Try.lift(make).Run()).Strict();
-        try {
-            return held.Traverse(static item => item).As().Bind(items => Try.lift(Fin<T> () => consume(items)).Run());
-        } finally {
-            held.Iter(static item => item.Iter(static owned => owned.Dispose()));
         }
     }
 }

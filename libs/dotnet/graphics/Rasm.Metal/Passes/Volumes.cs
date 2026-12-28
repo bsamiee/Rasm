@@ -1,10 +1,8 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
-using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
@@ -18,12 +16,11 @@ internal static class LitVolumes {
     [Description("Turn from the axes of the world, z up, to those of a plan, y up")]
     private static readonly Quaternion s_upright = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f);
 
-    internal static Work Encode(ProceduralField.Volumes volumes, PixelExtent extent)
-        => Work.Draw(volumes, extent, static (scope, held, destination) =>
-            scope.Record(nameof(NativeMethods.effect_volume_plan), pins => Stated(held, pins), (effect_volume_role.picture, destination), [
-                (effect_volume_role.scene, held.Scene), (effect_volume_role.depth, held.Depth),
-                .. held.Grids.Map(static (grid, number) => (effect_volume_role.grid + (uint)number, new PlannedSource(grid.Cells))),
-            ]));
+    internal static PlannedOperation Stated(ProceduralField.Volumes volumes)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_volume_plan), pins => Stated(volumes, pins), effect_volume_role.picture, [
+            (effect_volume_role.scene, volumes.Scene), (effect_volume_role.depth, volumes.Depth),
+            .. volumes.Grids.Map(static (grid, number) => (effect_volume_role.grid + (uint)number, new PlannedSource(grid.Cells))),
+        ]);
 
     internal static Fin<Work> Encode(ProceduralField.PaintedFlame painted) {
         effect_volume placed = Placed(painted.Burning, painted.Time, painted.Stream, []);
@@ -38,12 +35,13 @@ internal static class LitVolumes {
 
     internal static unsafe effect_volume_scene Stated(ProceduralField.Volumes held, PinnedMemory pins) {
         VolumeScene scene = held.Settings;
+        Seq<Volume> given = scene.Volumes.Filter(volume => volume.Given(held.Grids.Count)).Strict();
         return new() {
             view = scene.View.Parameters(camera: Atmospheres.Upright(held.Camera), seed: new HashSeed(0, 0u, held.Stream).Parameters(), frame: 0u),
-            volumes = pins.Of<effect_volume>(scene.Volumes.Map(volume => {
+            volumes = pins.Of<effect_volume>(given.Map(volume => {
                 effect_volume placed = Placed(volume, held.Time, held.Stream, held.Grids);
                 return placed with { fire = placed.fire with { brightness = placed.fire.brightness / (float)scene.White.CandelasPerSquareMeter } };
-            }).ToArray()), volume_count = (uint)scene.Volumes.Count,
+            }).ToArray()), volume_count = (uint)given.Count,
             lamps = pins.Of<metal_light>(scene.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)scene.Lamps.Count,
             accumulation = new metal_accumulation { exposure = 1f },
         };

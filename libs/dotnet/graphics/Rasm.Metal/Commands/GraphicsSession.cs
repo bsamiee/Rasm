@@ -14,8 +14,6 @@ namespace Rasm.Metal.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed unsafe class GraphicsSession : IDisposable {
-    private delegate scheduling_status SessionCall(graphics_session* session, graphics_operation* operations, void** error);
-
     internal delegate scheduling_status StreamCall(scheduling_commands* commands, void** retained, void** error);
 
     internal NativeResource Native { get; }
@@ -52,18 +50,23 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     // --- [RECORDING]
 
-    internal Fin<HashMap<(int Operation, uint Role), IMTLResource>> Record(CommandStream stream, Seq<PlannedOperation> operations, object subject)
-        => Written(stream, operations, subject)
+    internal Fin<HashMap<uint, IMTLResource>> Record(CommandStream stream, PlannedCall call, object subject)
+        => Written(stream, call, subject)
             .BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is { Count: 1, Head: Fault<MetalReason> fault } && fault.HasReason(MetalReason.Unsupported)
-                ? Prepared(operations.Map(static operation => operation.Undated).Strict(), subject).Bind(_ => Written(stream, operations, subject))
+                ? Prepared(call, subject).Bind(_ => Written(stream, call, subject))
                 : error)
-            .Map(made => made.Map(resource => stream.Resources.Hold(resource)));
+            .Map(_ => call.Made().Map(resource => stream.Resources.Hold(resource)));
 
-    private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Written(CommandStream stream, Seq<PlannedOperation> operations, object subject) {
-        using PlannedCall call = new(operations);
-        return Written(stream, subject, (commands, retained, error) => Native.Retained(session =>
-            NativeMethods.graphics_session_record((graphics_session*)session, call.Stated(), call.Count, commands, retained, error))).Map(_ => call.Made());
-    }
+    private Fin<Unit> Written(CommandStream stream, PlannedCall call, object subject)
+        => Written(stream, subject, (commands, retained, error) => Native.Retained(session =>
+            NativeMethods.graphics_session_record((graphics_session*)session, call.Stated(), 1u, commands, retained, error)));
+
+    [Description("Compiles and measures an operation on blank pictures of its own")]
+    private Fin<Unit> Prepared(PlannedCall call, object subject)
+        => Try.lift(() => Native.Retained(session => {
+            void* error = null;
+            return NativeMethods.graphics_session_prepare((graphics_session*)session, call.Stated(dated: false), 1u, null, &error).Answered(error, subject);
+        })).Run();
 
     [Description("Lets native code write into the commands of a stream, which holds what the call retains and opens further buffers as the work outgrows one")]
     internal static Fin<Unit> Written(CommandStream stream, object subject, StreamCall native) {
@@ -91,36 +94,6 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         object? held = GCHandle<object>.FromIntPtr((nint)context).Target;
         return (void*)Try.lift(() => held is CommandStream stream ? (nint)stream.Continued(seconds).RootCommandBuffer.Handle : 0).Run().IfFail(static _ => 0);
     }
-
-    private Fin<Unit> Called(PlannedCall call, SessionCall native, object subject)
-        => Try.lift(() => Native.Retained(session => {
-            void* error = null;
-            return native((graphics_session*)session, call.Stated(), &error).Answered(error, subject);
-        })).Run();
-
-    // --- [RUNNING]
-
-    internal Fin<NodaTime.Duration> Prepared(Seq<PlannedOperation> operations, object subject) {
-        using PlannedCall call = new(operations);
-        double seconds = 0d;
-        double* predicted = &seconds;
-        return Called(call, (session, first, error) => NativeMethods.graphics_session_prepare(session, first, call.Count, predicted, error), subject)
-            .Map(_ => NodaTime.Duration.FromSeconds(*predicted));
-    }
-
-    internal IO<HashMap<(int Operation, uint Role), IMTLResource>> Run(
-        Seq<PlannedOperation> operations, WorkPace pace, object subject, Option<IProgress<double>> progress = default)
-        => IO.liftAsync(environment => Task.Run(() => Running(operations, pace, subject, progress, environment.Token), CancellationToken.None))
-            .Bind(static outcome => IO.lift(outcome));
-
-    private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Running(
-        Seq<PlannedOperation> operations, WorkPace pace, object subject, Option<IProgress<double>> progress, CancellationToken token)
-        => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => {
-            using PlannedCall call = new(operations);
-            graphics_submission submission = new() { pace = pace.Parameters, cancelled = cancelled, share = share };
-            graphics_submission* submitted = &submission;
-            return Called(call, (session, first, error) => NativeMethods.graphics_session_run(session, first, call.Count, submitted, error), subject).Map(_ => call.Made());
-        }, token);
 
     // --- [PARTS]
 

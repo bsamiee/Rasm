@@ -168,6 +168,9 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     public EffectNeeds Needs
         => Noise.Animated || (Warp is not 0f && Bend.Animated) || VortexShape.Exists(static shape => shape.Spin is not 0f) ? Clock.Needs : EffectNeeds.None;
 
+    [Description("A noise drawn at every few pixels of a large picture reads as far as it is laid back smooth from, in windows that start on one of those pixels")]
+    public Option<EffectReach> Reach(EffectContext context) => Step(context.Canvas) is > 1 and var step ? new EffectReach(2 * step, step) : new EffectReach(0);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from vortex in Fault.Unless(!VortexShape.Exists(static shape => (float)shape.Radius is 0f || shape.Arms < 0), ImagingReason.Range, VortexShape)
            from valid in Fault.Unless(
@@ -179,5 +182,12 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
            from glow in Incandescence.Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
            select Some<EffectResult>(new EffectResult.Layer(context.Field(new ProceduralField.DensityLayer(
                this, Clock.At(context).Held.TotalSeconds, context.Frame(Placement), context.Seeded(Seed), colors, glow, context.Encoding,
-               Sun.Map(sun => Vector2.Transform(context.Canvas.Point(sun.Place.Vector), Placement.Frame(context.Canvas)))))) { AddsLight = Incandescence.IsSome });
+               Sun.Map(sun => Vector2.Transform(context.Canvas.Point(sun.Place.Vector), Placement.Frame(context.Canvas)))) { Step = Step(context.Canvas) })) { AddsLight = Incandescence.IsSome });
+
+    [Description("Pixels of a picture from one place of the noise that is drawn to the next, by the size of the whole picture and at least 16 to the shorter wave")]
+    private int Step(PixelExtent canvas) {
+        int rate = canvas.ShortSide / PixelExtent.Reference.ShortSide;
+        return Noise.Basis is White || rate < 2 ? 1
+            : int.Max(1, int.Min(rate * (Noise.Basis is Voronoi ? 2 : 1), int.CreateSaturating(double.Min(double.Abs(Noise.ScaleX), double.Abs(Noise.ScaleY)) * canvas.ShortSide / 16d)));
+    }
 }

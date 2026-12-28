@@ -102,11 +102,11 @@ public static class HostedGroups {
                Reset = reset.Traverse(tracked.Write).As().Map(static _ => unit),
                Edited = HostEvent.Of(edited.Source),
                Scripted = doc => CommandRun.Edit(doc, scope.Identity.Name, tracked, static _ => [],
-                   Leaves(groups.Map(static Row<TState>(group) => group) + actions.Flatten().Map(static Row<TState>(action) => action)), tracked.Write),
+                   Leaves(groups.Map(static Row<TState> (held) => held) + actions.Flatten().Map(static Row<TState> (action) => action)), tracked.Write),
            };
 
-private static Option<Commit<TState>> Reset<TState>(Seq<Group<TState>> groups) where TState : notnull
-    => Some(groups.Bind(static group => group.Preorder()).Choose(static row => row is Field<TState> field ? field.Property.Reset : None).Strict())
-        .Filter(static steps => !steps.IsEmpty)
-        .Map(static steps => new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
+    private static Option<Commit<TState>> Reset<TState>(Seq<Group<TState>> groups) where TState : notnull
+        => Some(groups.Bind(static group => group.Preorder()).Choose(static row => row is Field<TState> field ? field.Property.Reset : None).Strict())
+            .Filter(static steps => !steps.IsEmpty)
+            .Map(static steps => new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
 }
