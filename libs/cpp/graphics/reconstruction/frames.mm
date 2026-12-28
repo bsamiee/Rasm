@@ -36,7 +36,6 @@
 
 using data::outcomes::each;
 using data::outcomes::traverse;
-using graphics::reconstruction::accepted;
 using graphics::reconstruction::check_texture;
 using graphics::reconstruction::Extent;
 using graphics::scheduling::Cause;
@@ -44,6 +43,7 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
+using graphics::scheduling::valid;
 
 namespace {
 
@@ -409,26 +409,26 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
     return with_form(effect, [&](const auto& form) {
         const auto runs = [&] {
             const auto usable = commands == reconstruction_commands_metal4 ? support.metal4 : support.metal3;
-            return accepted({{.holds = usable != 0U, .field = form.asked, .reason = "cannot be served, as the device lacks its MetalFX effect for these commands", .cause = Cause::unsupported}});
+            return valid({{.holds = usable != 0U, .reason = "cannot be served, as the device lacks its MetalFX effect for these commands", .control = form.asked, .cause = Cause::unsupported}});
         };
         const auto fits = [&] {
             return each(form.inputs, [&](const auto& input) { return check_texture(input.read(frame), device, sizes[std::to_underlying(input.resolution)], input.field, input.needed); });
         };
         const auto arranged = [&] {
-            return accepted(
-                {{.holds = !output.framebufferOnly, .field = "output", .reason = "can only be drawn to, as its layer has framebufferOnly on"},
+            return valid(
+                {{.holds = !output.framebufferOnly, .reason = "can only be drawn to, as its layer has framebufferOnly on", .control = "output"},
                     {.holds = (region.width == 0U) == (region.height == 0U) && content.width <= rendered.width && content.height <= rendered.height && region.x <= rendered.width - content.width
                               && region.y <= rendered.height - content.height,
-                        .field = "content",
-                        .reason = "reaches past the textures it lies in"},
-                    {.holds = effect != Effect::denoised || content == rendered, .field = "content", .reason = "must cover its textures where noise guides are given"},
-                    {.holds = effect != Effect::spatial || (region.x == 0U && region.y == 0U), .field = "content", .reason = "must begin at the first pixel of a picture without motion"},
-                    {.holds = enlarges(support, content, shown), .field = "output", .reason = "enlarges the picture past the limits of the device, within which reconstruction_render_size stays"},
-                    {.holds = exposure == nil || exposure.pixelFormat == MTLPixelFormatR16Float, .field = "exposure", .reason = "must hold its texel as R16Float"},
-                    {.holds = frame.color_mode <= reconstruction_color_mode_hdr, .field = "color_mode", .reason = "names no encoding"},
+                        .reason = "reaches past the textures it lies in",
+                        .control = "content"},
+                    {.holds = effect != Effect::denoised || content == rendered, .reason = "must cover its textures where noise guides are given", .control = "content"},
+                    {.holds = effect != Effect::spatial || (region.x == 0U && region.y == 0U), .reason = "must begin at the first pixel of a picture without motion", .control = "content"},
+                    {.holds = enlarges(support, content, shown), .reason = "enlarges the picture past the limits of the device, within which reconstruction_render_size stays", .control = "output"},
+                    {.holds = exposure == nil || exposure.pixelFormat == MTLPixelFormatR16Float, .reason = "must hold its texel as R16Float", .control = "exposure"},
+                    {.holds = frame.color_mode <= reconstruction_color_mode_hdr, .reason = "names no encoding", .control = "color_mode"},
                     {.holds = frame.motion_jittered == 0U || effect == Effect::temporal,
-                        .field = "motion_jittered",
-                        .reason = "must be 0 beside noise guides or an interval, where MetalFX takes motion free of jitter"}});
+                        .reason = "must be 0 beside noise guides or an interval, where MetalFX takes motion free of jitter",
+                        .control = "motion_jittered"}});
         };
         return runs().and_then([&] { return check_texture(output, device, shown, "output", true); }).and_then(fits).and_then(arranged).transform([&] {
             Key key{
@@ -460,13 +460,13 @@ auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expe
         return std::isfinite(volume) && volume != 0.0F;
     };
     const auto lasts = [](float seconds) static { return seconds > 0.0F && std::isfinite(seconds); };
-    return accepted(
-        {{.holds = !moving || finite(frame.jitter), .field = "jitter", .reason = "must be finite"},
-            {.holds = !moving || finite(frame.motion_scale), .field = "motion_scale", .reason = "must be finite"},
-            {.holds = !moving || (frame.pre_exposure >= 0.0F && std::isfinite(frame.pre_exposure)), .field = "pre_exposure", .reason = "must be positive, or 0 for none"},
-            {.holds = !projected || inverts(frame.world_to_view), .field = "world_to_view", .reason = "must have an inverse"},
-            {.holds = !projected || inverts(frame.view_to_clip), .field = "view_to_clip", .reason = "must have an inverse"},
-            {.holds = effect != Effect::interpolated || lasts(frame.interval->seconds), .field = "interval->seconds", .reason = "must be positive"}});
+    return valid(
+        {{.holds = !moving || finite(frame.jitter), .reason = "must be finite", .control = "jitter"},
+            {.holds = !moving || finite(frame.motion_scale), .reason = "must be finite", .control = "motion_scale"},
+            {.holds = !moving || (frame.pre_exposure >= 0.0F && std::isfinite(frame.pre_exposure)), .reason = "must be positive, or 0 for none", .control = "pre_exposure"},
+            {.holds = !projected || inverts(frame.world_to_view), .reason = "must have an inverse", .control = "world_to_view"},
+            {.holds = !projected || inverts(frame.view_to_clip), .reason = "must have an inverse", .control = "view_to_clip"},
+            {.holds = effect != Effect::interpolated || lasts(frame.interval->seconds), .reason = "must be positive", .control = "interval->seconds"}});
 }
 
 // --- [EFFECT_CREATION]
@@ -715,8 +715,8 @@ auto reconstruction_scaler_encode(
         const bool classic = [commands conformsToProtocol:@protocol(MTLCommandBuffer)] && static_cast<id<MTLCommandBuffer>>(commands).status <= MTLCommandBufferStatusEnqueued;
         const auto encode = [&](const Key& key) { return check_values(*frame, key.effect).and_then([&] { return scaler->encode(*frame, key, commands); }); };
         const id<MTLCommandBuffer> keeper = classic ? static_cast<id<MTLCommandBuffer>>(commands) : nil;
-        return accepted({{.holds = modern || classic, .field = "commands", .reason = "must be a command buffer still open for encoding"},
-                            {.holds = !modern || resources != nullptr, .field = "resources", .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .cause = Cause::missing}})
+        return valid({{.holds = modern || classic, .reason = "must be a command buffer still open for encoding", .control = "commands"},
+                         {.holds = !modern || resources != nullptr, .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .control = "resources", .cause = Cause::missing}})
             .and_then([&] { return scaler->key(*frame, modern ? reconstruction_commands_metal4 : reconstruction_commands_metal3); })
             .and_then(encode)
             .transform([&](NSArray* held) { graphics::reconstruction::hand_over(held, keeper, resources); });
