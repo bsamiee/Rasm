@@ -82,7 +82,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
     private const float Radius = 0.5f;
     private const int ConeSteps = 1024;
 
-    private static readonly Func<(UnitsNet.Angle Beam, float Blend), Picture> s_cone = memoUnsafe<(UnitsNet.Angle Beam, float Blend), Picture>(Cone);
+    private static readonly Func<(UnitsNet.Angle Beam, float Blend), Picture> s_cone = memoUnsafe<(UnitsNet.Angle Beam, float Blend), Picture>(Coned);
 
     [Description("Lightings that state lamps and surroundings together, the usual one first. The lamps of any go with the surroundings of any other")]
     public static Seq<Preset<SceneLighting>> Presets { get; } = MaterialListing.Current.Presets<material_light_rig>()
@@ -142,7 +142,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
             StudioEmitter.Bulb => new EffectLamp.Sphere(center, UnitsNet.Length.FromMeters(distance * float.Sin(half)), radiance),
             StudioEmitter.Sun => new EffectLamp.Distant(lamp.Toward, radiance) { Radius = UnitsNet.Angle.FromRadians(half) },
         }) {
-            Profile = lamp.Coned ? Some(s_cone((lamp.Beam, lamp.Blend))) : None,
+            Profile = lamp.Coned ? Some(Cone(lamp.Beam, lamp.Blend)) : None,
             Emitter = lamp.Temperature.Kelvins > 0d && lamp.Gel.Light == Vector3.One ? Some(new LampEmitter { Spectrum = LampSpectrum.Thermal, Temperature = lamp.Temperature }) : None,
         };
 
@@ -157,7 +157,10 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
         static float Slant(float side) => float.Sqrt(1f + side * side);
     }
 
-    private static Picture Cone((UnitsNet.Angle Beam, float Blend) cone) {
+    [Description("The profile of a spotlight: the whole angle it opens to, and the share of that over which its light falls off toward the rim")]
+    public static Picture Cone(UnitsNet.Angle beam, float blend) => s_cone((beam, blend));
+
+    private static Picture Coned((UnitsNet.Angle Beam, float Blend) cone) {
         float edge = float.Cos(0.5f * (float)cone.Beam.Radians);
         float fade = float.Max((1f - edge) * cone.Blend, float.Epsilon);
         return Picture.Of(PixelFrame.Row([.. Enumerable.Range(0, ConeSteps).Select(at => {
