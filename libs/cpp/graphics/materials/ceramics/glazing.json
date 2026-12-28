@@ -371,8 +371,8 @@
             "thickness": 0.0004,
             "shoulder": 0.0018,
             "bleeding": 0.0002,
-            "source": "Glazes parted by a line of manganese in grease, https://www.mdpi.com/2076-3417/11/16/7212",
-            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.0024, "thickness": 4e-5 }
+            "source": "Glazes parted by a line of manganese in grease, 1.0 mm wide and 80 µm deep on a Safavid tile, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf",
+            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.001, "thickness": 8e-5 }
         },
         "enamel": {
             "step": "over",
@@ -389,7 +389,7 @@
             "source": "Gold about a micron thick on Persian tiles, https://www.mdpi.com/2075-163X/13/7/977",
             "thickness": 1e-6,
             "luster": { "metal": [1.0, 0.78, 0.34], "metalness": 1.0, "roughness": 0.22 },
-            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.0022, "thickness": 3e-5 }
+            "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.001, "thickness": 3e-5 }
         },
         "luster": {
             "step": "over",
@@ -408,7 +408,7 @@
             "glazes": [{ "glaze": "celadon" }],
             "decorations": [
                 { "base": "carving", "name": "petals", "motif": "carved_petals" },
-                { "base": "dip", "name": "foot", "motif": "dipped_foot", "color": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.02 }] }, "thickness": 0.0004, "bleeding": 0.012 }
+                { "base": "dip", "name": "foot", "motif": "dipped_foot", "color": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.0151 }] }, "thickness": 0.0004, "bleeding": 0.012 }
             ]
         },
         "crackle": {
@@ -476,7 +476,7 @@
             "base": "azulejo",
             "decorations": [
                 { "base": "in_glaze", "name": "petals", "motif": "marigold_petals", "color": { "colorants": [{ "name": "orange", "pigment": "pigment_iron_oxide_orange", "share": 0.12 }] }, "outline": { "width": 0.00135 } },
-                { "base": "in_glaze", "name": "hearts", "motif": "marigold_hearts", "color": { "colorants": [{ "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.15 }] }, "outline": { "width": 0.00135 } }
+                { "base": "in_glaze", "name": "hearts", "motif": "marigold_hearts", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.15 }] }, "outline": { "width": 0.00135 } }
             ]
         },
         "interlace": {
@@ -491,30 +491,19 @@
             "base": "clear",
             "glazes": [{ "glaze": { "base": "tin_white", "melt": { "film": { "thickness": 0.0004 } } } }],
             "decorations": [
-                { "base": "cell", "name": "star", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.025 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.006 }] } },
+                { "base": "cell", "name": "star", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.0225 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.002 }] } },
                 {
                     "base": "cell",
                     "name": "heart",
                     "motif": "star_heart",
                     "color": {
                         "dyes": [
-                            { "base": "cobalt", "name": "cobalt", "share": 0.006 },
-                            { "base": "iron", "name": "iron", "share": 0.01 }
-                        ],
-                        "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
-                    }
-                },
-                {
-                    "base": "cell",
-                    "name": "corners",
-                    "motif": "star_corners",
-                    "color": {
-                        "colorants": [
-                            { "name": "tin", "pigment": "tin_oxide", "share": 0.012 },
-                            { "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.03 }
+                            { "base": "cobalt", "name": "cobalt", "share": 0.002 },
+                            { "base": "iron", "name": "iron", "share": 0.018 }
                         ]
                     }
-                }
+                },
+                { "base": "cell", "name": "corners", "motif": "star_corners", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } }
             ]
         },
         "haft_rangi": {
@@ -527,39 +516,15 @@
                     "motif": "medallion",
                     "color": {
                         "dyes": [
-                            { "base": "cobalt", "name": "cobalt", "share": 0.006 },
-                            { "base": "iron", "name": "iron", "share": 0.01 }
-                        ],
-                        "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
-                    },
-                    "outline": { "width": 0.0022 }
-                },
-                { "base": "cell", "name": "petals", "motif": "medallion_petals", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] }, "outline": { "width": 0.0022 } },
-                {
-                    "base": "cell",
-                    "name": "leaves",
-                    "motif": "medallion_leaves",
-                    "color": {
-                        "colorants": [
-                            { "name": "tin", "pigment": "tin_oxide", "share": 0.012 },
-                            { "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.03 }
+                            { "base": "cobalt", "name": "cobalt", "share": 0.002 },
+                            { "base": "iron", "name": "iron", "share": 0.018 }
                         ]
-                    },
-                    "outline": { "width": 0.0022 }
+                    }
                 },
-                {
-                    "base": "cell",
-                    "name": "heart",
-                    "motif": "medallion_heart",
-                    "color": {
-                        "colorants": [
-                            { "name": "tin", "pigment": "tin_oxide", "share": 0.012 },
-                            { "name": "yellow", "pigment": "pigment_chrome_yellow", "share": 0.03 }
-                        ]
-                    },
-                    "outline": { "width": 0.0022 }
-                },
-                { "base": "cell", "name": "border", "motif": "medallion_border", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] }, "outline": { "width": 0.0022 } }
+                { "base": "cell", "name": "petals", "motif": "medallion_petals", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] } },
+                { "base": "cell", "name": "leaves", "motif": "medallion_leaves", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } },
+                { "base": "cell", "name": "heart", "motif": "medallion_heart", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } },
+                { "base": "cell", "name": "border", "motif": "medallion_border", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] } }
             ]
         },
         "gilded_haft_rangi": {
@@ -571,10 +536,9 @@
                     "motif": "medallion",
                     "color": {
                         "dyes": [
-                            { "base": "cobalt", "name": "cobalt", "share": 0.006 },
-                            { "base": "iron", "name": "iron", "share": 0.01 }
-                        ],
-                        "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }]
+                            { "base": "cobalt", "name": "cobalt", "share": 0.002 },
+                            { "base": "iron", "name": "iron", "share": 0.018 }
+                        ]
                     },
                     "outline": { "width": 0.0 }
                 },
@@ -598,9 +562,9 @@
             "glazes": [{ "glaze": { "base": "clear", "melt": { "film": { "thickness": 0.0002, "ior": 1.58 } }, "temperature": 1173.0, "maturity": 1173.0 } }],
             "decorations": [
                 { "base": "slip", "name": "slip" },
-                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.03 }] }, "outline": { "width": 0.0024 } },
-                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "outline": { "width": 0.0024 } },
-                { "base": "under_glaze", "name": "red", "motif": "star_heart", "color": { "colorants": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00012, "relief": 0.0001, "shoulder": 0.0008, "bleeding": 0.0, "outline": { "width": 0.0024 } }
+                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.03 }] }, "outline": { "width": 0.001 } },
+                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "outline": { "width": 0.001 } },
+                { "base": "under_glaze", "name": "red", "motif": "star_heart", "color": { "colorants": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00012, "relief": 0.0001, "shoulder": 0.0008, "bleeding": 0.0, "outline": { "width": 0.001 } }
             ]
         },
         "sgraffito": {
@@ -624,10 +588,11 @@
         "celadon_tile": {
             "synonyms": ["Longquan", "qingci"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "wall_tile" },
+                { "stage": "material_fired_clay", "base": "wall_tile", "clays": { "porcelain": { "color": [0.35, 0.336, 0.301] } } },
                 { "stage": "material_ceramic_glazing", "base": "celadon" },
                 { "stage": "material_pointing", "base": "tile_grout" }
-            ]
+            ],
+            "source": "Longquan ware, its gray body fitted with its glaze to a measured color, https://doi.org/10.3390/inorganics14060151"
         },
         "crackle_tile": {
             "synonyms": ["crazed tile", "Ge ware"],
