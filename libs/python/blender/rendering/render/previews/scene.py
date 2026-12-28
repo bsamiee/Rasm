@@ -37,7 +37,7 @@ from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
 from rasm.render.cameras import framed
@@ -98,7 +98,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             def environment(scene: bpy.types.Scene) -> Outcome[None]:
                 match staging.lighting.ambient:
                     case IdName() as named:
-                        world = named.resolve(bpy.types.World).to_result_with(partial(Fault.of, Reason.ABSENT, bpy.data.worlds, member=named.name))
+                        world = present(bpy.data.worlds, named.name, named.resolve(bpy.types.World))
                     case _:
                         held = self.world.acquire(addon.manifest.id, lambda: bpy_call("Preview World", bpy.data.worlds.new, "Preview World"))
                         world = combined(held, staging.lighting.graph()).bind(
@@ -215,9 +215,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             lambda owners: Snapshot.capture(scene, owners) if owners else Ok(Snapshot.of(bpy.types.Scene, {}))
         )
         previewed = accumulated(
-            Descriptor.resolve(bpy.types.Scene, preview, bpy.types.Property).bind(
-                lambda held: struct_at(scene, held.owner).map(lambda owner: (final, held.read(owner))).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=held.owner))
-            )
+            Descriptor.resolve(bpy.types.Scene, preview, bpy.types.Property).bind(lambda held: present(scene, held.owner, struct_at(scene, held.owner).map(lambda owner: (final, held.read(owner)))))
             for final, preview in samples.to_list()
         )
 

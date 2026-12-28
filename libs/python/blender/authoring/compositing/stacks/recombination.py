@@ -4,14 +4,14 @@ from collections.abc import Callable, Mapping
 import functools
 from typing import Annotated, Self
 
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 
 from rasm.compositing.operations.blending import keyed
 from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier, Unit
 from rasm.records.structs import Case
 from rasm.render.files.nodes import OutputPorts
@@ -103,7 +103,7 @@ class Recombined(Case, frozen=True, kw_only=True):
         identifiers = {name: identifier for name, (identifier, _) in offered.items()}
 
         def socket(name: str) -> Outcome[Expr]:
-            return option.of_optional(sockets.get(name)).to_result_with(functools.partial(Fault.of, Reason.ABSENT, tuple(offered), member=name))
+            return present(tuple(offered), name, sockets.get(name))
 
         def cleaned(key: Identifier, source: Expr, family: Family | None = None) -> Expr:
             return source if filtered is None else filtered(key, source, family, render, identifiers)

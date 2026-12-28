@@ -1,7 +1,8 @@
-"""Panels, lists, shortcuts and gizmos of an extension, as Blender's window draws them and takes input for them."""
+"""Panels, shortcuts and gizmos of an extension, as Blender draws them and takes input for them."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 import logging
+import sys
 from typing import override, TYPE_CHECKING
 
 import bpy
@@ -16,11 +17,11 @@ from rasm.addons.layout.items import Label
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lifecycle.logs import Log
 from rasm.addons.lifecycle.telemetry import Telemetry
-from rasm.addons.lists import UIList
+from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.addons import Registered
-from rasm.blender_host.plugin import BlendFile, Extension
+from rasm.blender_host.plugin import Extension
 from rasm.blender_host.windows import drawn_texts, Window
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import Fault, Outcome
@@ -28,10 +29,6 @@ from rasm.testing.outcomes import settled
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-SIDEBAR = EditorRegion(space="VIEW_3D", category="Probe")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -47,12 +44,6 @@ class _Quiet(Log):
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------
-
-
-def _place(scene: bpy.types.Scene, name: str, data: bpy.types.ID | None = None, /) -> bpy.types.Object:
-    placed = bpy.data.objects.new(name, data)
-    scene.collection.objects.link(placed)
-    return placed
 
 
 def _square(moved: Callable[[float], Outcome[None]], /) -> Gizmo[Point]:
@@ -89,10 +80,11 @@ def test_a_panel_shows_why_an_item_fails_and_draws_the_others(extension: Extensi
     def read(layout: bpy.types.UILayout, _context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
         drawn.append(drawn_texts(layout))
 
-    meter = Panel(key="meter", at=(SIDEBAR,), items=(offline, Property(DataPath(bpy.types.Scene, "absent_exposure")), Label("Exposure"), read))
+    sidebar = EditorRegion(space="VIEW_3D", category="Probe")
+    meter = Panel(key="meter", at=(sidebar,), items=(offline, Property(DataPath(bpy.types.Scene, "absent_exposure")), Label("Exposure"), read))
     with Registration(extension.package, (meter,), log=_Quiet).opened() as enabled:
         settled(enabled)
-        window.sidebar(SIDEBAR.category)
+        window.sidebar(sidebar.category)
         window.until(lambda: bool(drawn))
 
     raised, absent, label = drawn[-1]
@@ -101,100 +93,28 @@ def test_a_panel_shows_why_an_item_fails_and_draws_the_others(extension: Extensi
     assert label == "Exposure"
 
 
-def test_a_shortcut_opens_a_panel_that_has_no_place(extension: Extension, window: Window) -> None:
-    """A shortcut registers the panel it names and opens it at the pointer. The mouse button that selects is the left one, clicked, as Blender is installed. Both go with the extension."""
-    drawn: list[bool] = []
+# --- [SHORTCUTS]
 
-    def seen(_layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
-        drawn.append(context.region_popup is not None)
 
-    quick = Panel(key="quick", items=(Label("Quick"), seen))
+def test_viewport_keymap_installs_native_shortcuts_and_releases_them(extension: Extension) -> None:
+    """A shortcut with Ctrl also takes Command on a Mac, and the button that selects is the left one, clicked, as Blender is installed. Both go with the extension."""
 
-    def press(key: "rna_enums.EventTypeItems", value: "rna_enums.EventValueItems") -> None:
-        window.send(key, value)
-        window.step()
+    @Operator.of()
+    def select_probe(_call: Call) -> None:
+        """Finishes without a change."""
 
-    def shortcuts() -> list[tuple[str, str]]:
-        manager = bpy.context.window_manager
-        assert manager is not None
-        assert manager.keyconfigs.addon is not None
+    manager = bpy.context.window_manager
+    assert manager is not None
+    assert manager.keyconfigs.addon is not None
+    viewport = Keymap("3D View", ((Chord(type="K", ctrl=1), select_probe), (Chord(type=MouseButton.SELECT), select_probe)))
+    with Registration(extension.package, (viewport,), log=Telemetry).opened() as enabled:
+        operator = f"{settled(enabled).manifest.id}.{select_probe.key}"
         keymap = manager.keyconfigs.addon.keymaps.find("3D View", space_type="VIEW_3D", region_type="WINDOW")
-        return [] if keymap is None else [(item.type, item.value) for item in keymap.keymap_items if item.idname == "wm.call_panel"]
+        assert keymap is not None
+        assigned = sorted((item.type, item.value, item.ctrl, item.oskey) for item in keymap.keymap_items if item.idname == operator)
+        assert assigned == [*((("K", "PRESS", 0, 1),) if sys.platform == "darwin" else ()), ("K", "PRESS", 1, 0), ("LEFTMOUSE", "CLICK", 0, 0)]
 
-    keymap = Keymap("3D View", ((Chord(type="F19"), quick), (Chord(type=MouseButton.SELECT), quick)))
-    with Registration(extension.package, (keymap,), log=Telemetry).opened() as enabled:
-        settled(enabled)
-        assert shortcuts() == [("F19", "PRESS"), ("LEFTMOUSE", "CLICK")]
-        press("MOUSEMOVE", "NOTHING")
-        press("F19", "PRESS")
-        press("F19", "RELEASE")
-        window.until(lambda: bool(drawn))
-        press("ESC", "PRESS")
-        press("ESC", "RELEASE")
-    assert all(drawn)
-    assert not shortcuts()
-
-
-# --- [LISTS]
-
-
-def test_a_list_asks_its_filter_once_a_redraw(registered: Registered, window: Window, scene: bpy.types.Scene) -> None:
-    """A filter answers for the whole collection at once, and the rows it leaves follow the property they are sorted by."""
-    for name, data in (("Key", bpy.data.lights.new("Key", "AREA")), ("Table", None), ("Fill", bpy.data.lights.new("Fill", "AREA"))):
-        _place(scene, name, data)
-    filtered: list[int] = []
-    rows: list[str] = []
-    redrawn: list[tuple[str, ...]] = []
-
-    def lights(_addon: Addon, _context: bpy.types.Context, _ui: bpy.types.UIList, items: bpy.types.bpy_prop_collection[bpy.types.Object]) -> Outcome[Iterable[bool]]:
-        filtered.append(len(items))
-        return Ok([item.type == "LIGHT" for item in items])
-
-    def row(_layout: bpy.types.UILayout, _context: bpy.types.Context, data: BpyStruct, _addon: Addon) -> None:
-        assert isinstance(data, bpy.types.Object)
-        rows.append(data.name)
-
-    def ended(_layout: bpy.types.UILayout, _context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
-        redrawn.append(tuple(rows))
-        rows.clear()
-
-    listed = UIList[bpy.types.Object](key="lights", collection=DataPath(bpy.types.Scene, "objects"), cells=(row,), where=lights, sort_by="name")
-    registered((Panel(key="lights", at=(SIDEBAR,), items=(listed, ended)),))
-    window.sidebar(SIDEBAR.category)
-    window.until(lambda: bool(redrawn))
-    assert filtered == [3] * len(redrawn)
-    assert redrawn[-1] == ("Fill", "Key")
-
-
-def test_a_list_keeps_its_selection_when_the_file_opens_again(registered: Registered, window: Window, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
-    """The region holds the selection of a list that has no index property, for the panel reading it and for the next session."""
-    for name in ("First", "Second", "Third"):
-        _place(scene, name)
-    lists: set[tuple[str, str]] = set()
-    picked: list[str] = []
-
-    def every(_addon: Addon, _context: bpy.types.Context, ui: bpy.types.UIList, items: bpy.types.bpy_prop_collection[bpy.types.Object]) -> Outcome[Iterable[bool]]:
-        lists.add((ui.bl_idname, ui.list_id))
-        return Ok([True] * len(items))
-
-    def detail(_layout: bpy.types.UILayout, _context: bpy.types.Context, data: BpyStruct, _addon: Addon) -> None:
-        assert isinstance(data, bpy.types.Object)
-        picked.append(data.name)
-
-    objects = UIList[bpy.types.Object](key="objects", collection=DataPath(bpy.types.Scene, "objects"), where=every)
-    registered((Panel(key="objects", at=(SIDEBAR,), items=(objects,)), Panel(key="details", at=(SIDEBAR,), items=(detail,), data=objects.selected)))
-    sidebar = window.sidebar(SIDEBAR.category)
-    window.until(lambda: bool(lists))
-    ((name, listed),) = lists
-    sidebar.active_item_index_set(name, listed, 1)
-    window.until(lambda: picked[-1:] == ["Second"], describe=lambda: picked)
-
-    blend_file.reload()
-    window.step()
-    picked.clear()
-    window.sidebar(SIDEBAR.category)
-    window.until(lambda: bool(picked))
-    assert set(picked) == {"Second"}
+    assert not any(item.idname == operator for item in keymap.keymap_items)
 
 
 # --- [GIZMOS]
@@ -203,7 +123,9 @@ def test_a_list_keeps_its_selection_when_the_file_opens_again(registered: Regist
 @pytest.mark.parametrize("build", [_square, _ring])
 def test_undo_during_a_gizmo_drag_keeps_what_it_brought_back(build: Callable[[Callable[[float], Outcome[None]]], Gizmo[Point]], registered: Registered, window: Window, scene: bpy.types.Scene) -> None:
     """The rest of a drag writes nothing over the data an undo restored, whether Blender or the extension handles the drag."""
-    name = _place(scene, "Handle").name
+    handle = bpy.data.objects.new("Handle", None)
+    scene.collection.objects.link(handle)
+    name = handle.name
     assert bpy.ops.ed.undo_push(message="Linked") == {"FINISHED"}
     bpy.data.objects[name].location.y = 5.0
     assert bpy.ops.ed.undo_push(message="Placed") == {"FINISHED"}

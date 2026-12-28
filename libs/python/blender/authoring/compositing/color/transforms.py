@@ -1,7 +1,7 @@
 """Compositor color spaces, alpha, color balance, and channel operations."""
 
 from collections.abc import Callable, Mapping
-from functools import cache, partial
+from functools import cache
 from math import log
 from types import MappingProxyType
 from typing import Final, Literal
@@ -20,7 +20,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import lin_to_log, luma
 from rasm.rasters.color.viewing import DisplayView
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
@@ -47,7 +47,7 @@ def space_endpoint(config: PyOpenColorIO.Config, name: str, /) -> Outcome[tuple[
     return (
         Ok((name, bpy.data.colorspace.working_space_interop_id))
         if name == PyOpenColorIO.ROLE_SCENE_LINEAR
-        else option.of_optional(config.getColorSpace(name)).map(lambda space: (space.getName(), space.getInteropID())).to_result_with(partial(Fault.of, Reason.ABSENT, config.getName(), member=name))
+        else present(config.getName(), name, option.of_optional(config.getColorSpace(name)).map(lambda space: (space.getName(), space.getInteropID())))
     )
 
 

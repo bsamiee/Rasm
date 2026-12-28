@@ -25,7 +25,7 @@ from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.geometry.fields import transform_geometry
 from rasm.nodes.groups.definitions import node_group
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.textures.materials.listing import Plane
 
@@ -144,11 +144,7 @@ def read_strokes(source: bpy.types.Object, receiver: Receiver, namespace: str, /
             attach_modifier(group, holder, namespace, {"source": source}, scope=scratch)
             .bind(lambda _: evaluated_depsgraph(scene.view_layers[0]))
             .bind(lambda graph: Geometry.of(holder, graph, attributes=("position", "radius", "opacity", "cyclic"), components=("CURVE",)))
-            .bind(
-                lambda held: (
-                    option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes).to_result_with(lambda: Fault.of(Reason.ABSENT, source, member="drawn curves"))
-                )
-            )
+            .bind(lambda held: present(source, "drawn curves", option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes)))
             .map(partial(_waypoints, source, receiver, relative=relative))
         )
 

@@ -14,7 +14,7 @@ from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Value
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 from rasm.records.transactions import unwrap
 
 if TYPE_CHECKING:
@@ -96,7 +96,7 @@ def arrange(at: EditorArea, /, *changes: EditorChange) -> Generator[float, None,
     try:
         while left:
             (ref, change), *left = left
-            live = ref.bind(AreaRef.resolve).to_result_with(partial(Fault.of, Reason.ABSENT, bpy.types.Area, member=ref.default_value("arranged editor")))
+            live = present(bpy.types.Area, ref.default_value("arranged editor"), ref.bind(AreaRef.resolve))
             match live.bind(partial(_changed, ref, change)):
                 case Ok((revert, inside)):
                     undo.append(revert)
@@ -115,7 +115,7 @@ def _changed(ref: Option[AreaRef], change: EditorChange, at: EditorArea) -> Outc
     """Makes one change, and returns what takes it back with the changes it leaves to make in an editor it opened."""
     match change:
         case EditorState(region=region):
-            prior = change.applied(at).bind(lambda held: held.to_result_with(partial(Fault.of, Reason.ABSENT, at.area, member=region or "active space")))
+            prior = change.applied(at).bind(lambda held: present(at.area, region or "active space", held))
             return prior.map(lambda held: (partial(_undone, ref, held.applied), ()))
         case EditorPlacement(where=None, ui_type=ui_type, changes=changes):
             replaced = at.area.ui_type

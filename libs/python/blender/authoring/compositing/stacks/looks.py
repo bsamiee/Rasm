@@ -31,7 +31,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Name
 from rasm.records.transactions import commit, unwrap
 from rasm.render.capture.color_origins import origin_space, output_origin
@@ -172,9 +172,7 @@ def _pictorial(content: Finish, /) -> Outcome[SceneLook]:
     return accumulated(faults).map(lambda _: msgspec.structs.replace(look, stack=LayerStack((*beneath, *layers)) if layers else None))
 
 
-def _graded(
-    image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Config, namespace: str, frame: int, look: SceneLook, linear: PyOpenColorIO.CPUProcessor, /
-) -> Outcome[ImageFile]:
+def _graded(image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Config, namespace: str, frame: int, look: SceneLook, linear: PyOpenColorIO.CPUProcessor, /) -> Outcome[ImageFile]:
     """Renders a scene whose view layers answer with the picture, under the finish, and reads what it wrote."""
     height, width = image.pixels.shape[:2]
     aspect = image.header.get_float_attribute("PixelAspectRatio", 1.0)
@@ -211,7 +209,7 @@ def _graded(
 
         def read() -> Outcome[ImageFile]:
             left = output_origin(config, (entry for entry in scene.compositor_effects if entry.enable_for_render)).bind(partial(origin_space, config))
-            space = left.to_result_with(partial(Fault.of, Reason.ABSENT, SceneLook, member="colorspace of its result"))
+            space = present(SceneLook, "colorspace of its result", left)
             shown = slice(None) if image.alpha_channel is not None else slice(3)
             return combined(space, pixels(OpenImageIO.ImageBuf(str(target)))).map(lambda name, values: msgspec.structs.replace(image, pixels=values[..., shown], colorspace=name))
 

@@ -10,7 +10,7 @@ from typing import Annotated, Final, Self, TYPE_CHECKING
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import bpy
-from expression import Error, identity, Ok, option, try_downcast
+from expression import Error, identity, Ok, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -23,7 +23,7 @@ from rasm.datablocks.ids.references import collection_name, IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import atomic_write, RecordFile
 from rasm.records.transactions import commit
@@ -60,7 +60,7 @@ class CatalogFile(msgspec.Struct, frozen=True, kw_only=True):
     def find(self, catalog: UUID | str, /) -> Outcome[Catalog]:
         """Returns the catalog with a UUID, or the first at a path."""
         found = next((held for held in self.catalogs if (held.uuid if isinstance(catalog, UUID) else held.path) == catalog), None)
-        return option.of_optional(found).to_result_with(lambda: Fault.of(Reason.ABSENT, self.path, member=catalog))
+        return present(self.path, catalog, found)
 
     def add(self, paths: Iterable[CatalogPath], /, *, namespace: str) -> Outcome[Self]:
         """Adds a catalog to the file at each path it lacks, keeping its comments and what others wrote meanwhile. A namespace gives a path the same UUID on every machine."""
@@ -118,7 +118,7 @@ class AssetMetadata(msgspec.Struct, frozen=True, kw_only=True):
                     changes.callback(setattr, block, "use_fake_user", block.use_fake_user)
                     block.asset_mark()
                     changes.callback(block.asset_clear)
-                result = option.of_optional(block.asset_data).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="asset_data")).bind(filed)
+                result = present(block, "asset_data", block.asset_data).bind(filed)
                 if result.is_ok() and preview and block.preview is None:
                     block.asset_generate_preview()
                 return commit(result, changes, scope)

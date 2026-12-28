@@ -168,7 +168,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
         fringed = combine_color(unfocused("Red", 0.5), lateral["Green"], unfocused("Blue", 1.0), lateral["Alpha"])
         return Ok(switch(math("GREATER_THAN", self.axial, 0.0), lateral, fringed))
 
-    def st_map(self, camera: Raster) -> Outcome[StMap]:
+    def st_map(self, camera: Raster) -> StMap:
         """Source position of every pixel of a camera frame, for a compositor that warps by ST map. It holds the distortion alone, as each color would need a map of its own."""
         distortion, borders = stated(self.distortion), (stated(self.sampling.extension_x).wrap, stated(self.sampling.extension_y).wrap)
         bounds, size = camera.bounds, (camera.shape[1], camera.shape[0])
@@ -179,7 +179,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
         def mapping(points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
             return numpy.stack(forward((points[..., 0], points[..., 1], points[..., 2]), ARRAYS), axis=-1)
 
-        return Ok(StMap.bake(*size, mapping, borders, source_size=size))
+        return StMap.bake(*size, mapping, borders, source_size=size)
 
 
 # --- [VIGNETTE]
@@ -239,11 +239,8 @@ def export_st_map(call: Call[EffectForm]) -> Outcome[Finished]:
     """Write the distortion, without its color fringes, as a float OpenEXR image for other compositors."""
 
     def written(lens: LensDistortion, camera: Raster) -> Outcome[Finished]:
-        def saved(found: StMap) -> Outcome[Finished]:
-            image = ImageFile(pixels=found.plane, colorspace=PyOpenColorIO.ROLE_DATA)
-            return image.written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Finished.wrote((path,)))
-
-        return lens.st_map(camera).bind(saved)
+        image = ImageFile(pixels=lens.st_map(camera).plane, colorspace=PyOpenColorIO.ROLE_DATA)
+        return image.written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Finished.wrote((path,)))
 
     def exported(scene: bpy.types.Scene) -> Outcome[Finished]:
         lens = EffectForm.placed(call, lens_distortion).bind(lambda placed: placed.read()).map(lambda held: held.record)

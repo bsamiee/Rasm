@@ -23,7 +23,7 @@ from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.theme import Checker, CLEAR, Color, label_color, Metrics, WidgetRole
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.structs import rna_definition
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -59,14 +59,14 @@ class LayoutIcon:
             case None:
                 return Ok(LayoutIcon(None))
             case Path():
-                packaged = _PACKAGED.get(addon).to_result_with(lambda: Fault.of(Reason.ABSENT, icon_folder(addon), member=source))
+                packaged = present(icon_folder(addon), source, _PACKAGED.get(addon))
                 return packaged.bind(lambda icons: icons.value(source)).map(partial(LayoutIcon, source))
             case bpy.types.ID():
                 return Ok(LayoutIcon(source, lambda _color: bpy.types.UILayout.icon(source)))
             case int():
                 return Ok(LayoutIcon(source, lambda _color: source))
             case name:
-                found = option.of_optional(_builtin_icon(name)).to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.UILayout, member=name))
+                found = present(bpy.types.UILayout, name, _builtin_icon(name))
                 return found.map(lambda value: LayoutIcon(name, lambda _color: value))
 
     @property

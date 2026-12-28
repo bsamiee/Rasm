@@ -5,7 +5,7 @@ from functools import partial
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import OpenFiles, SaveFile
@@ -21,7 +21,7 @@ from rasm.materials.designs.definitions import LIBRARY, Offered, offered_listing
 from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
 from rasm.materials.designs.nodes import GroupNode, StageNode
 from rasm.materials.designs.trees import design_trees, DesignTree
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
@@ -219,7 +219,7 @@ def show_design_control(call: Call[StepChoice]) -> Outcome[OperatorResult]:
 
     def shown(node: StageNode | GroupNode, /) -> Outcome[object]:
         held = node.socket(call.properties.control) if isinstance(node, StageNode) else None
-        return option.of_optional(held).to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=call.properties.control))
+        return present(node, call.properties.control, held)
 
     return _staged(call).bind(lambda found: shown(found[1])).map(lambda _: Finished())
 

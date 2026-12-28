@@ -28,7 +28,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.links import links_of, nested, socket_at
 from rasm.rasters.files.cryptomatte import Matte
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
 from rasm.records.names import label
@@ -298,9 +298,7 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
     @functools.cache
     def shader_passes(tree: bpy.types.ShaderNodeTree) -> Outcome[tuple[tuple[str, str], ...]]:
         return accumulated(
-            option
-            .of_optional(node.inputs)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, node, member="inputs"))
+            present(node, "inputs", node.inputs)
             .bind(lambda sockets: socket_at(sockets, "Color"))
             .map(lambda socket: (node.aov_name, "COLOR" if any(link.is_valid and not link.is_muted for link in links_of(socket)) else "VALUE"))
             for node in tree.nodes

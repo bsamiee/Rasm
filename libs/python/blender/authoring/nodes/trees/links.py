@@ -16,7 +16,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.declarations import matched_items
 from rasm.nodes.trees.editing import active_output, group_tree, remove_item
-from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, present
 from rasm.records.iterables import grouped, reachable
 from rasm.records.transactions import commit, unwrap
 
@@ -43,9 +43,7 @@ class SocketAddress(msgspec.Struct, frozen=True, kw_only=True):
     def socket(self) -> Outcome[bpy.types.NodeSocket]:
         """Find the live socket again after the interface changes."""
         sockets = self.node.outputs if self.output else self.node.inputs
-        return option.of_optional(next((socket for socket in sockets if socket.identifier == self.identifier), None)).to_result_with(
-            partial(Fault.of, Reason.ABSENT, self.node, member=self.identifier)
-        )
+        return present(self.node, self.identifier, next((socket for socket in sockets if socket.identifier == self.identifier), None))
 
     def write(self, value: Value, scope: ExitStack | None = None, /) -> Outcome[bool]:
         """Write the socket's default value, put back when a scope closes, and answer whether it changed."""
@@ -101,7 +99,7 @@ def _joined(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.
     made: Outcome[bpy.types.NodeLink | None] = catch(tree.links.new, exception=RuntimeError)(source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).map_error(
         partial(Fault.of, BlenderReason.REFUSED, tree.links)
     )
-    return made.bind(lambda link: option.of_optional(link).to_result_with(partial(Fault.of, Reason.ABSENT, tree.links, member=ports)))
+    return made.bind(lambda link: present(tree.links, ports, link))
 
 
 def _invalid(tree: bpy.types.NodeTree, links: Iterable[bpy.types.NodeLink], /) -> Iterator[Faults]:
@@ -242,7 +240,7 @@ def set_links(tree: bpy.types.NodeTree, rows: Iterable[LinkRow], /, *, scope: Ex
 
 def socket_at(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, identifier: str | int, aliases: Mapping[str, str] = MappingProxyType({}), /) -> Outcome[bpy.types.NodeSocket]:
     """Finds socket by identifier, alias, or enabled position."""
-    return option.of_optional(socket_index(sockets, aliases).get(identifier)).to_result_with(lambda: Fault.of(Reason.ABSENT, sockets, member=identifier))
+    return present(sockets, identifier, socket_index(sockets, aliases).get(identifier))
 
 
 def socket_index(sockets: Iterable[bpy.types.NodeSocket], aliases: Mapping[str, str] = MappingProxyType({}), /) -> dict[str | int, bpy.types.NodeSocket]:

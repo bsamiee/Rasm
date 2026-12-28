@@ -32,7 +32,7 @@ from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.layout import arrange_tree
 from rasm.nodes.trees.links import endpoints, links_of, predecessors, preserve_links, reconcile_links, rerouted, SocketAddress, successors, top_first
 from rasm.records import transactions
-from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import ContentHash
 from rasm.records.iterables import grouped, reachable
@@ -370,7 +370,7 @@ class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         dropped = tuple(path for path in withdrawn(node, said.members, spec.members) if path not in PLACEMENT)
         written = write(node, restated(node, said.members, spec.members), scope=self.scope(node)).map(bool)
         framed = node.parent in self.managed or said.parent != spec.parent
-        frame = Ok(None) if spec.parent is None else option.of_optional(self.placed.get(spec.parent)).to_result_with(partial(Fault.of, Reason.ABSENT, self.tree.nodes, member=spec.parent))
+        frame = Ok(None) if spec.parent is None else present(self.tree.nodes, spec.parent, self.placed.get(spec.parent))
         moved = frame.bind(lambda parent: write(node, {"parent": parent}, scope=self.scope(node)).map(bool)) if framed else Ok(False)
         return applied_changes((written, self._opened(node, spec, members=dropped), moved))
 

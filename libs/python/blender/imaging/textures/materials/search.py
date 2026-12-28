@@ -12,12 +12,13 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.library import Handle
+from rasm.bindings.listing import installed
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.textures.materials.appearances import Appearance, Comparison, Difference
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Preset, SHIPPED, Stage
+from rasm.textures.materials.listing import Preset, Stage
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -130,12 +131,12 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
         Args:
             library: Library to search.
             entries: Materials of one's own.
-            looks: File of measured looks another build of the library wrote, with its pictures in a folder of the same name beside it. Left out, those installed with this package, which an install from a checkout goes without.
+            looks: File of the measured looks of the library with their pictures in a folder of the same name beside it, as `rasm-material-pictures` installs them. Left out, the library is searched by words alone.
 
         Returns:
             The search, or a fault for an entry or a file it cannot read.
         """
-        own, native, shown = tuple(entries), library.native, SHIPPED.with_name("looks.json") if looks is None else looks
+        own, native = tuple(entries), library.native
 
         def stated(entry: SearchEntry, /) -> Outcome[ctypes.Structure]:
             text = {} if entry.design is None else {"text": entry.design.text}
@@ -146,8 +147,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
             return native.create("material_search_create", "search", library.native.handle, listed, len(rows))
 
         handle = accumulated(map(stated, own)).bind(gathered)
-        seen = _looks(shown) if looks is not None or shown.is_file() else Ok({})
-        return combined(handle, seen).map(lambda held, seen: cls(library=library, entries=own, looks=seen, handle=held))
+        return combined(handle, Ok({}) if looks is None else _looks(installed(looks))).map(lambda held, seen: cls(library=library, entries=own, looks=seen, handle=held))
 
     def find(self, text: str = "", /, *, like: Appearance | None = None, comparison: Comparison | None = None, least: float = 0.0) -> Outcome[tuple[Match, ...]]:
         """Finds what answers the words of a text by name, look, control, source or meaning, a misspelled word too, and what looks like a picture.
@@ -165,7 +165,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
         if like is None:
             return found
         if not self.looks and all(entry.look is None for entry in self.entries):
-            return Error(Fault.of(Reason.ABSENT, "search", "Pass `looks`, the file a release build of the library writes", member="measured looks"))
+            return Error(Fault.of(Reason.ABSENT, "search", "The search was given no `looks`, the file `rasm-material-pictures` installs", member="measured looks"))
         return found.bind(lambda matches: self._alike(matches, like, Comparison() if comparison is None else comparison, least))
 
     def _found(self, text: str, least: float, /) -> Outcome[Handle]:

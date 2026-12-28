@@ -16,7 +16,7 @@ from rasm.datablocks.rna.structs import BpyStruct, find_struct, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.socket_types import StructureType
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome, present
 from rasm.records.hashes import content_hash, ContentHash
 
 if TYPE_CHECKING:
@@ -155,12 +155,7 @@ class EditorSettings(NodeSettings, frozen=True, kw_only=True):
 
 def stamped_mark(namespace: str, live: bpy.types.Node, content: ContentHash | None) -> Outcome[None]:
     """Updates the declaration stamp on an owned node."""
-    return (
-        OwnershipTag
-        .read(namespace, live)
-        .to_result_with(partial(Fault.of, Reason.ABSENT, live, member=namespace))
-        .bind(lambda mark: msgspec.structs.replace(mark, content=content).write(namespace, live))
-    )
+    return present(live, namespace, OwnershipTag.read(namespace, live)).bind(lambda mark: msgspec.structs.replace(mark, content=content).write(namespace, live))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

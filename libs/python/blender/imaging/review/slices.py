@@ -44,7 +44,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.results import RENDERS
@@ -419,7 +419,7 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
                         return Error((*faults, *released(call, session).swap().default_value(())))
 
             def within(at: EditorArea) -> Outcome[SliceComparison[K]]:
-                return at.region_ref.to_result_with(partial(Fault.of, Reason.ABSENT, "Comparison", member="window and area")).bind(partial(opened, at))
+                return present("Comparison", "window and area", at.region_ref).bind(partial(opened, at))
 
             accepted = EditorArea.current(call.context).filter_with(lambda at: isinstance(at.area.spaces.active, self.spaces), lambda at: Fault.of(Reason.OUTSIDE, at.area, member="comparison editor"))
             return accepted.bind(EditorArea.within).bind(within)

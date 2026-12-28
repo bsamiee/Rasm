@@ -67,7 +67,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
     server: Annotated[str, bpy.props.StringProperty(name="Notice Server", description="ntfy server", default=Listener().url)]
     topic: Annotated[str, bpy.props.StringProperty(name="Notice Topic", description="Topic devices subscribe to, no notices when empty")]
     awake: Annotated[bool, bpy.props.BoolProperty(name="Keep Awake", description="Prevent sleep while queue renders", default=True)]
-    shutdown: Annotated[bool, bpy.props.BoolProperty(name="Shut Down", description="Shut down one minute after queue finishes")]
+    shutdown: Annotated[bool, bpy.props.BoolProperty(name="Shut Down", description="Shut down one minute after the last queue this machine renders has finished")]
     interval: Annotated[
         float,
         bpy.props.FloatProperty(

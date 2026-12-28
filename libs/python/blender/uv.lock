@@ -48,6 +48,7 @@ members = [
     "rasm-lighting-design",
     "rasm-lighting-design-tests",
     "rasm-mahak",
+    "rasm-material-pictures",
     "rasm-material-studio",
     "rasm-rasters",
     "rasm-rasters-tests",
@@ -1516,7 +1517,7 @@ dependencies = [
     { name = "openimageio" },
     { name = "psdtags" },
     { name = "rasm-blender-addons" },
-    { name = "rasm-blender-blend-files" },
+    { name = "rasm-blender-blend-files", extra = ["addon"] },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
     { name = "rasm-blender-nodes" },
@@ -1636,6 +1637,7 @@ dependencies = [
     { name = "opencolorio" },
     { name = "openimageio" },
     { name = "rasm-blender-addons" },
+    { name = "rasm-blender-blend-files", extra = ["addon"] },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
     { name = "rasm-blender-nodes" },
@@ -1683,7 +1685,6 @@ name = "rasm-blender-review"
 version = "0.1.0"
 source = { editable = "imaging/review" }
 dependencies = [
-    { name = "cachetools" },
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },
@@ -1886,6 +1887,17 @@ dependencies = [
     { name = "scipy" },
     { name = "structlog" },
     { name = "tenacity" },
+]
+
+[[package]]
+name = "rasm-material-pictures"
+version = "0.1.0"
+source = { editable = "imaging/material_pictures" }
+
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+    { name = "packaging" },
 ]
 
 [[package]]

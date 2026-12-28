@@ -33,7 +33,7 @@ from rasm.blend_files.session import save_blend
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.image_data.images import awaited_files
-from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.files import RecordFile, remove_folder, Update
 from rasm.records.hashes import content_hash
@@ -287,13 +287,7 @@ def submit_plan(dispatcher: Dispatcher, plan: Plan, /) -> Outcome[Finished]:
         return combined(
             accumulated((
                 *(Error(Fault.of(Reason.ABSENT, scene, member=frame)) for frame in gaps),
-                *(
-                    option
-                    .of_optional(bpy.data.objects.get(name))
-                    .to_result_with(partial(Fault.of, Reason.ABSENT, bpy.data.objects, member=name))
-                    .bind(lambda found, binding=binding: typed(bpy.types.Camera, binding, found.data))
-                    for binding, name in bindings
-                ),
+                *(present(bpy.data.objects, name, bpy.data.objects.get(name)).bind(lambda found, binding=binding: typed(bpy.types.Camera, binding, found.data)) for binding, name in bindings),
             )),
             ScenePaths.path(addon, scene, day=day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
             Ok(None) if scope.layer is None else layer_of(scene, scope.layer).map(lambda _: None),
@@ -349,7 +343,7 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
         addon.log.logger.info("Plan sent", plan=stem, jobs=len(plan.scopes))
         return Finished(reports=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {addon.log.folder}"),))
 
-    return arguments.capture.to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.data, member="source blend")).bind(captured)
+    return present(bpy.data, "source blend", arguments.capture).bind(captured)
 
 
 # --- [SENT_QUEUES]
@@ -371,7 +365,8 @@ def _described(held: SentQueue, timeout: datetime.timedelta, /) -> tuple[str, fl
         return " · ".join((_title(held), label(type(sent.target).__name__), bpy.app.translations.pgettext_iface("Exported" if exported else "Submitted"), sent.file)), 0.0
     machines = run.machines(timeout)
     finish = run.progress.forecast(run.queue, datetime.datetime.now(datetime.UTC)).map(lambda moment: f"finishing {moment.astimezone():%H:%M}").to_list() if machines else ()
-    on = (f"{len(machines)} machines",) if len(machines) > 1 else ()
+    busy = sum(map(bool, machines.values()))
+    on = (f"{busy} machines",) if busy > 1 else ()
     return " · ".join((_title(held), label(run.status(timeout)), *on, *finish)), run.progress.done(run.queue)
 
 
@@ -420,13 +415,7 @@ def cancel_shutdown(dispatcher: Dispatcher, call: Call[QueueChoice]) -> Outcome[
     """Calls off the shutdown of the machines that would follow a queue."""
 
     def kept(held: SentQueue) -> Outcome[Finished]:
-        return (
-            option
-            .of_optional(held.file)
-            .to_result_with(partial(Fault.of, Reason.ABSENT, held.plan.title, member="run"))
-            .bind(lambda file: file.keep_on())
-            .map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),)))
-        )
+        return present(held.plan.title, "run", held.file).bind(lambda file: file.keep_on()).map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),)))
 
     return dispatcher.chosen(call.properties.queue, lambda held: held.file is not None).bind(kept)
 

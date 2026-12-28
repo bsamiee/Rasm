@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import mathutils
 import numpy
@@ -20,7 +20,7 @@ from rasm.rasters.files.cryptomatte import Matte, ObjectMatte, Ranks
 from rasm.rasters.files.documents import Document, LayerGroup, PixelLayer
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present
 from rasm.render.capture.results import Finish
 from rasm.render.delivery.exports import Layering
 from rasm.render.files.controls import ROUTING
@@ -60,12 +60,7 @@ def exported(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[Non
             storage = Storage(depth=Depth.HALF, compression=Deflate())
             return Multilayer.written(target, layers, storage, (spec.width, spec.height), addon.manifest.stamp, plane) if layers else Ok(target)
 
-        suffix = (
-            matte.view
-            .or_else(file.view)
-            .map(lambda name: option.of_optional(scene.render.views.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, scene.render.views, member=name)).map(lambda view: view.file_suffix))
-            .default_value(Ok(""))
-        )
+        suffix = matte.view.or_else(file.view).map(lambda name: present(scene.render.views, name, scene.render.views.get(name)).map(lambda view: view.file_suffix)).default_value(Ok(""))
         target = (
             suffix
             .bind(lambda ending: path.file(layer.name, Output.MATTE, scene.frame_current, item=entity.pass_name, suffix=f"{ending}.exr"))

@@ -9,7 +9,7 @@ from rasm.bindings.library import Handle, NativeLibrary, Progress
 from rasm.bindings.listing import named, Parameter
 from rasm.bindings.metal import Queue, Volume
 from rasm.bindings.values import Records
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -114,8 +114,7 @@ class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
 
         def reached(_: None, /) -> Outcome[Frame]:
-            frame = self.library.take("simulation_world_frame_read", self.native)
-            return Error(Fault.of(Reason.ABSENT, "simulation", member="frame")) if frame is None else Ok(Frame(library=self.library, native=frame))
+            return present("simulation", "frame", self.library.take("simulation_world_frame_read", self.native)).map(lambda frame: Frame(library=self.library, native=frame))
 
         return self.library.call("simulation_world_advance", f"{time:g} s", self.native, time=time, pace=pace or {}, **(progress or Progress()).members).bind(reached)
 

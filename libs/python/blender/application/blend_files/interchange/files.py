@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from types import MappingProxyType
 
 import bpy
-from expression import Error, identity, Ok, option
+from expression import Error, identity, Ok
 from expression.collections import seq
 from expression.extra.result import catch
 import mathutils
@@ -26,7 +26,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id, rna_definition
 from rasm.datablocks.rna.values import storable_text, Value
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, present, Reason
 from rasm.records.files import atomic_write, make_folder
 from rasm.records.iterables import grouped
 from rasm.records.transactions import commit, remove_on_exit, unwrap
@@ -242,7 +242,7 @@ def configure_importer(collection: bpy.types.Collection, settings: HandlerSettin
                 if owner.importer is None:
                     rollback.callback(lambda: unwrap(run(bpy.ops.collection.importer_remove, owner)) if owner.importer is not None else None)
                 added = run(bpy.ops.collection.importer_add, owner, name=settings.handler)
-                found = added.bind(lambda _: option.of_optional(owner.importer).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member="importer")))
+                found = added.bind(lambda _: present(owner, "importer", owner.importer))
                 return commit(found.bind(lambda item: _configured(item, settings).map(lambda _: item)), rollback)
 
         def replaced(_: Faults) -> Outcome[bpy.types.CollectionImport]:
@@ -261,7 +261,7 @@ def _configured(item: bpy.types.CollectionImport | bpy.types.CollectionExport, s
     """Writes the operator's options, then the file, both or neither."""
     group = item.import_properties if isinstance(item, bpy.types.CollectionImport) else item.export_properties
     with ExitStack() as changes:
-        found = option.of_optional(group).to_result_with(lambda: Fault.of(Reason.ABSENT, item, member=settings.handler))
+        found = present(item, settings.handler, group)
         written = found.bind(lambda held: write(held, settings.properties, scope=changes)) if settings.properties else Ok(None)
         return commit(written.bind(lambda _: write(item, {"filepath": settings.filepath}, scope=changes)), changes)
 
@@ -326,7 +326,7 @@ def _write_files(path: Path, run: Callable[[Path], Outcome[object]], /) -> Outco
 def _scene_layer(view_layer: bpy.types.ViewLayer | None, /) -> Outcome[tuple[bpy.types.Scene, bpy.types.ViewLayer]]:
     """Returns a view layer, the context's when none is given, after the scene holding it."""
     held = Ok(view_layer) if view_layer is not None else context_member(bpy.context, bpy.types.ViewLayer)
-    return held.bind(lambda layer: owning_id(layer, bpy.types.Scene).to_result_with(lambda: Fault.of(Reason.ABSENT, layer, member="scene")).map(lambda scene: (scene, layer)))
+    return held.bind(lambda layer: present(layer, "scene", owning_id(layer, bpy.types.Scene)).map(lambda scene: (scene, layer)))
 
 
 def _settings(operator: OperatorFunction, options: Mapping[str, OperatorValue], usd: OperatorFunction, hook: UsdHookFactory | None, /) -> Outcome[Mapping[str, object]]:

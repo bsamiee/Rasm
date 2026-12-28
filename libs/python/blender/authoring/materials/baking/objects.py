@@ -12,12 +12,11 @@ import bpy
 from expression import Error, Ok, option
 import msgspec
 
-from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.nodes import node_losses, node_surface
 from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject
-from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PlacedDesign, plain, ShownMaps, Surface
+from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PACKED_TEXELS, PlacedDesign, plain, ShownMaps, Surface, texture_folder
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
@@ -36,7 +35,6 @@ from rasm.textures.materials.programs import Raster
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _BAKED: Final = "baked"
-_PACKED_TEXELS: Final = 2**24
 _KEPT_TEXELS: Final = 2**24
 _DESIGN_TEXELS: Final = 2**22
 _NODE_TEXELS: Final = 2**23
@@ -254,7 +252,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             traced = placed.bind(lambda held: completed(OwnershipTag(key=_BAKED, source=source).write(NAMESPACE, held.materials[slot]) for slot, source in sources.items()))
             return traced.bind(lambda _: placed)
 
-        whole = folder is None and len(self.tiles) == 1 and rows * columns <= _PACKED_TEXELS
+        whole = folder is None and len(self.tiles) == 1 and rows * columns <= PACKED_TEXELS
         listing: Outcome[Listing] = packaged_listing() if self.library is None else Ok(self.library.listing)
 
         def baked(held: tuple[Listing, Path | None], /) -> Generator[float, None, Outcome[ShownMaps]]:
@@ -262,7 +260,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             made = self.maps(channels=asked) if held[1] is None else self.write(held[1], name=bpy.path.clean_name(title), channels=asked)
             return (yield from chained(made, shown, share=0.75))
 
-        return (yield from continued(combined(listing, Ok(None) if whole else _texture_folder(packed=packed) if folder is None else Ok(folder)).outcome, baked))
+        return (yield from continued(combined(listing, Ok(None) if whole else texture_folder(packed=packed) if folder is None else Ok(folder)).outcome, baked))
 
     # --- [TILES]
 
@@ -365,14 +363,6 @@ def _designed(library: MaterialLibrary, designs: Mapping[int, MaterialDesign], r
     over = msgspec.structs.replace(receiver, strokes=strokes)
     formed = {design.id_data: design.surface(library, over) for design in designs.values()}
     return {slot: formed[design.id_data] for slot, design in designs.items()}
-
-
-def _texture_folder(*, packed: bool) -> Outcome[Path]:
-    """Folder of baked images beside the open file. A file nobody saved has none, so a bake that is not to be kept goes to the folder of this session."""
-    if packed and not bpy.data.filepath:
-        return Error(Fault.of(Reason.UNMET, "This bake", "Its images are too large for the .blend file, or lie on several tiles", member="a saved file to stand beside"))
-    folder = Path(bpy.path.abspath("//") if bpy.data.filepath else bpy.app.tempdir, "textures")
-    return bpy_call(folder, folder.mkdir, parents=True, exist_ok=True).map(lambda _: folder)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -34,7 +34,7 @@ from rasm.image_data.color import display_view
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.formats import Storage
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.progress import continued
 from rasm.render.capture.frames import CompletedRender, RenderOrigin, source_file
@@ -208,12 +208,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def open_delivery(call: Call) -> Outcome[OperatorResult]:
             """Open the folder of the last delivery."""
             folder = option.of_optional(next((path.parent for answer in DELIVERED[call.addon] for path in answer.to_option().to_list()), None))
-            return (
-                folder
-                .to_result_with(partial(Fault.of, Reason.ABSENT, "Delivery", member="written file"))
-                .bind(lambda held: call_operator(bpy.ops.wm.path_open, {"filepath": str(held)}))
-                .map(lambda _: Finished())
-            )
+            return present("Delivery", "written file", folder).bind(lambda held: call_operator(bpy.ops.wm.path_open, {"filepath": str(held)})).map(lambda _: Finished())
 
         return Operator.of(icon="FILE_FOLDER", options=frozenset())(open_delivery)
 

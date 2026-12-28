@@ -11,14 +11,13 @@ from typing import Literal, TypedDict, Unpack
 
 import bpy
 from bpy_extras.io_utils import path_reference
-from expression import option
 import msgspec
 
 from rasm.blend_files.libraries import LibraryFile
 from rasm.blend_files.session import loaded
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import IdReference
-from rasm.records.faults import Fault, Outcome, Reason, typed
+from rasm.records.faults import Fault, Outcome, present, Reason, typed
 from rasm.records.files import copy_files
 from rasm.records.iterables import grouped
 from rasm.records.transactions import commit
@@ -265,7 +264,7 @@ def _reloaded(library: bpy.types.Library, text: str, /) -> Outcome[bpy.types.Lib
         undo.callback(setattr, library, "filepath", library.filepath)
         library.filepath = text
         found = loaded(lambda: bpy_call(text, library.reload), linked).map(lambda _: next(standing(), None))
-        return commit(found.bind(lambda held: option.of_optional(held).to_result_with(lambda: Fault.of(Reason.ABSENT, text, member=bpy.types.Library))), undo)
+        return commit(found.bind(lambda held: present(text, bpy.types.Library, held)), undo)
 
 
 # --- [EXPORTING]

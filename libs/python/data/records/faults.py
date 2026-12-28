@@ -15,7 +15,7 @@ import traceback
 from types import FunctionType
 from typing import Final, overload, override
 
-from expression import Error, Ok, Result
+from expression import Error, Nothing, Ok, Option, Result, Some
 import msgspec
 from typing_extensions import TypeForm
 
@@ -163,6 +163,21 @@ def combined(*results: Outcome[object]) -> _Combined[*tuple[object, ...]]:
     return _Combined(accumulated(results))
 
 
+@overload
+def present[T](subject: object, member: object, value: Option[T], /) -> Outcome[T]: ...
+@overload
+def present[T](subject: object, member: object, value: T | None, /) -> Outcome[T]: ...
+def present(subject: object, member: object, value: object, /) -> Outcome[object]:
+    """Returns the value an option or an optional holds, `ABSENT` fault naming the member its subject lacks."""
+    match value:
+        case Some(held):
+            return Ok(held)
+        case None | Nothing():
+            return Error(Fault.of(Reason.ABSENT, subject, member=member))
+        case _:
+            return Ok(value)
+
+
 def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
     """Returns value narrowed to kind, `OUTSIDE` fault naming the kind and the class found."""
     return Ok(value) if isinstance(value, kind) else Error(Fault.of(Reason.OUTSIDE, subject, type(value), member=kind))
@@ -179,4 +194,4 @@ def converted_value[T](kind: TypeForm[T], subject: object, value: object, /) -> 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "converted_value", "keyed", "shown", "typed"]
+__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "converted_value", "keyed", "present", "shown", "typed"]

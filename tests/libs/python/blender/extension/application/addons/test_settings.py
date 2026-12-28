@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 from typing import Annotated
 
+from bl_operators.presets import AddPresetBase
 import bpy
 from expression import Ok, Option, Some
 import msgspec
@@ -34,10 +35,11 @@ class ImageSettings(bpy.types.PropertyGroup):
     exposure: Annotated[Exposure, bpy.props.PointerProperty(type=Exposure)]
 
 
-class Look(msgspec.Struct, frozen=True):
+class Look(msgspec.Struct, frozen=True, kw_only=True):
     """Record a preset saves."""
 
     gain: float
+    offset: float
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -60,7 +62,7 @@ def test_setting_applies_after_its_editor_changed(registered: Registered, window
     window.until(lambda: applied == [scene.name], describe=lambda: applied)
 
 
-def test_a_preset_leaves_locked_settings_as_they_are(registered: Registered, scene: bpy.types.Scene) -> None:
+def test_preset_preserves_locked_nested_value(registered: Registered, scene: bpy.types.Scene) -> None:
     """A lock in a nested group holds that member alone, and one on an element of an array the whole array until it is taken off."""
     attachment = Attachment(key="image_settings", owner=bpy.types.Scene, form=ImageSettings)
     attached = settled(attachment.bound(registered((attachment,))))
@@ -78,6 +80,7 @@ def test_a_preset_leaves_locked_settings_as_they_are(registered: Registered, sce
 
     settled(attached.toggled(scene, "exposure.gain"))
     settled(attached.toggled(scene, "exposure.weights[1]"))
+    assert settled(attached.locks(scene)) == {"exposure.gain", "exposure.weights"}
     assert settled(attached.applied(scene, preset))
     assert values() == (3.0, 4.0, (3.0, 5.0))
 
@@ -86,21 +89,24 @@ def test_a_preset_leaves_locked_settings_as_they_are(registered: Registered, sce
     assert values() == (3.0, 4.0, (2.0, 4.0))
 
 
-def test_a_preset_saved_under_a_stock_name_takes_its_place_until_renamed(addon: Addon) -> None:
-    """Both share one entry, as Blender gives them one file name, and a name a file already has is refused."""
-    name, stock, own = "Teal & Orange", Look(1.25), Look(2.5)
+def test_user_preset_shadows_stock_and_rename_reveals_stock(addon: Addon) -> None:
+    """A file saved under the name of a stock preset takes its place in the list, which shows that name as written, and a rename gives the place back with the user's values unchanged."""
+    name, stock, user = "Teal & Orange", Look(gain=1.25, offset=-0.125), Look(gain=2.5, offset=0.75)
+    stem, renamed_stem = (str(AddPresetBase.as_filename(written)) for written in (name, "Studio Warm"))
     preset = Preset(key="look", decoder=msgspec.json.Decoder(Look), stock={name: stock})
     assert [shown for _, shown, *_ in preset.entries(preset.listed(addon))] == [name]
-    assert settled(preset.loaded(addon, name)) == stock
+    assert settled(preset.loaded(addon, stem)) == stock
 
     with ExitStack() as cleanup:
-        saved = settled(preset.saved(addon, name, own))
+        saved = settled(preset.saved(addon, name, user))
         cleanup.callback(saved.unlink, missing_ok=True)
         refused(preset.saved(addon, f" {name} ", stock), Reason.UNWRITABLE)
-        assert len(preset.listed(addon)) == 1
-        assert settled(preset.loaded(addon, name)) == own
+        assert msgspec.json.decode(saved.read_bytes(), type=Look) == user
+        assert list(preset.listed(addon)) == [stem]
+        assert settled(preset.loaded(addon, stem)) == user
 
         renamed = settled(preset.renamed(saved, "Studio Warm"))
         cleanup.callback(renamed.unlink, missing_ok=True)
-        assert settled(preset.loaded(addon, name)) == stock
-        assert settled(preset.loaded(addon, "Studio Warm")) == own
+        assert settled(preset.loaded(addon, stem)) == stock
+        assert settled(preset.loaded(addon, renamed_stem)) == user
+        assert not saved.exists()

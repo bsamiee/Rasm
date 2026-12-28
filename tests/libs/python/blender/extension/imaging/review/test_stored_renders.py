@@ -6,7 +6,6 @@ from pathlib import Path
 
 import bpy
 from expression import NOTHING, Ok, Some
-import PyOpenColorIO
 import pytest
 
 from rasm.addons.settings.preferences import PreferencesPage
@@ -96,7 +95,7 @@ def test_render_before_is_of_the_same_camera_and_outlives_the_limit(opened: Call
     assert set(renders.latest("", takes[1][0].origin)) == set(takes[1])
 
 
-def test_history_keeps_each_picture_blender_rendered_once(registered: Registered, camera_scene: bpy.types.Scene, ocio_config: PyOpenColorIO.Config) -> None:
+def test_history_keeps_each_picture_blender_rendered_once(registered: Registered, camera_scene: bpy.types.Scene) -> None:
     """Render a frame twice, the next one alike and then in another color, and match each of the last two slots to its own picture."""
     history = HISTORY[registered((PreferencesPage(), HISTORY))]
     scene, camera = camera_scene, camera_scene.camera
@@ -117,7 +116,7 @@ def test_history_keeps_each_picture_blender_rendered_once(registered: Registered
     assert [render.origin.sample for render in renders] == [SceneFrame(2), SceneFrame(2), SceneFrame(1)]
     assert history.latest(scene) == Some(renders[0])
     for render in renders:
-        stored = settled(history.completed(render, ocio_config))
+        stored = settled(history.completed(render))
         assert settled(picture_hash(stored.file, stored.finished)) == render.picture
     last, previous = (slot for slot in slots_of(scene) if slot.has_result and not slot.is_animation)
     assert [[settled(holds_picture(scene, slot, render.picture)) for render in renders[:2]] for slot in (last, previous)] == [[True, False], [False, True]]

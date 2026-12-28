@@ -58,14 +58,14 @@ from rasm.rasters.files.documents import Document, PixelLayer
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write, make_folder
 from rasm.records.iterables import grouped
 from rasm.records.progress import continued
 from rasm.render.capture.results import RENDERS
 from rasm.render.previews.feeds import PictureFeed
 from rasm.review.comparison import Captioned, ImageComparison
-from rasm.review.frames import Frame, Frames, FrameSource, Picture, PictureFile, Place, Plane
+from rasm.review.frames import Frame, Frames, FrameSource, PackedPicture, Picture, PictureFile, Place, Plane
 from rasm.review.history import HISTORY
 from rasm.review.stored_renders import StoredRender
 
@@ -240,7 +240,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     render, member = picked, "picked render"
                 case Baseline.VIEW_LAYER | Baseline.REFERENCE:
                     render, member = picked.or_else(previous), "render to compare with"
-            return render.to_result_with(partial(Fault.of, Reason.ABSENT, "Render history", member=member))
+            return present("Render history", member, render)
 
         return self.browsing.read(addon, context).bind(found)
 
@@ -449,10 +449,12 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             match version.after.source.picture:
                 case PictureFile(path=path):
                     return load_image(path, ImageSettings(use_view_as_render=version.light)).bind(partial(show_image, context))
+                case PackedPicture(image=image):
+                    return image.resolve().bind(partial(show_image, context))
                 case int() as number:
                     return _open_slot(addon, context, number)
                 case key:
-                    render = history.stored.get(key).to_result_with(partial(Fault.of, Reason.ABSENT, "Render history", member="that render"))
+                    render = present("Render history", "that render", history.stored.get(key))
                     return render.bind(partial(history.show, context))
 
         def tinted(version: Version) -> Outcome[bpy.types.Image]:
@@ -618,10 +620,10 @@ def _open_slot(addon: Addon, context: bpy.types.Context, number: int, /) -> Outc
 
     def chosen(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
         index = next((index for index, slot in enumerate(image.render_slots) if RENDERS[addon].number(slot) == number), None)
-        found = option.of_optional(index).to_result_with(partial(Fault.of, Reason.ABSENT, image, member="a render slot holding that render"))
+        found = present(image, "a render slot holding that render", index)
         return found.bind(lambda held: write(image.render_slots, {"active_index": held})).bind(lambda _: show_image(context, image))
 
-    rendered = context_member(context, bpy.types.Scene).bind(lambda scene: option.of_optional(scene.render_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="render")))
+    rendered = context_member(context, bpy.types.Scene).bind(lambda scene: present(scene, "render", scene.render_image))
     return rendered.bind(chosen)
 
 

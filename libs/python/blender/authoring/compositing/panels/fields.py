@@ -35,7 +35,7 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.settings.contents import NodeContent
-from rasm.records.faults import converted_value, Fault, Outcome, Reason
+from rasm.records.faults import converted_value, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
 
@@ -109,9 +109,7 @@ class Field(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the record with another value in the field, a whole number for an integer, or why the type refuses it."""
         subject = ".".join((type(record).__name__, *self.names))
         rounded = round(value) if isinstance(value, float) and isinstance(field_form(self.annotation), msgspec.inspect.IntType) else value
-        return converted_value(self.annotation, subject, rounded).bind(
-            lambda decoded: Lens(self.lens).modify(object, record, lambda _: decoded).to_result_with(partial(Fault.of, Reason.ABSENT, subject))
-        )
+        return converted_value(self.annotation, subject, rounded).bind(lambda decoded: present(type(record), ".".join(self.names), Lens(self.lens).modify(object, record, lambda _: decoded)))
 
 
 # --- [EDITING]
@@ -164,7 +162,7 @@ class FieldEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def value(field: Field) -> Outcome[object]:
             match field.entering:
                 case Entering.TOGGLE | Entering.CHOICE:
-                    return option.of_optional(field.choices.get(chosen.choice)).map(lambda held: held[1]).to_result_with(partial(Fault.of, Reason.ABSENT, chosen.field, member=chosen.choice))
+                    return present(chosen.field, chosen.choice, option.of_optional(field.choices.get(chosen.choice)).map(lambda held: held[1]))
                 case Entering.FILE if call.paths:
                     return Ok(bpy.path.relpath(str(call.paths[0])))
                 case Entering.FILE:
@@ -175,7 +173,7 @@ class FieldEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return Ok(chosen.text)
 
         def changed(record: CompositorRecord) -> Outcome[CompositorRecord]:
-            located = option.of_optional(declared_fields(record).get(chosen.field)).to_result_with(partial(Fault.of, Reason.ABSENT, record, member=chosen.field))
+            located = present(record, chosen.field, declared_fields(record).get(chosen.field))
             return located.bind(lambda field: value(field).bind(partial(field.entered, record)))
 
         def held(effects: SceneEffects) -> Outcome[PlacedEffect]:

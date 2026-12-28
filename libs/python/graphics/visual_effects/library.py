@@ -12,7 +12,7 @@ import msgspec
 from rasm.bindings.library import NativeLibrary, Opening, Progress
 from rasm.bindings.listing import named
 from rasm.bindings.metal import Queue, Texture
-from rasm.records.faults import accumulated, Fault, keyed, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, keyed, Outcome, present, Reason
 from rasm.visual_effects.operations import Catalog, Operation, Planned, Result, SHIPPED, Stream
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -129,7 +129,7 @@ class EffectLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             address = resources[number].object
             if target is not None:
                 return Ok(target)
-            return self.native.queue.texture(address) if address is not None else Error(Fault.of(Reason.ABSENT, operation.name, member=role))
+            return present(operation.name, role, address).bind(self.native.queue.texture)
 
         return keyed((role, picture(role, number)) for role, number in call.planned[operation].outputs.items())
 

@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Final, overload
 
 import bpy
-from expression import Error, Ok, Option, option, Some
+from expression import Error, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 
@@ -15,7 +15,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import embedded_ids
 from rasm.datablocks.rna.structs import owning_id, rna_definition, struct_at
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason, typed
 from rasm.records.transactions import commit, remove_on_exit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -102,9 +102,7 @@ def group_tree(node: bpy.types.Node, /) -> Option[bpy.types.NodeTree]:
 
 def active_output(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeGroupOutput]:
     """Returns active Group Output node."""
-    return option.of_optional(next((node for node in tree.nodes if isinstance(node, bpy.types.NodeGroupOutput) and node.is_active_output), None)).to_result_with(
-        partial(Fault.of, Reason.ABSENT, tree.nodes, member=bpy.types.NodeGroupOutput)
-    )
+    return present(tree.nodes, bpy.types.NodeGroupOutput, next((node for node in tree.nodes if isinstance(node, bpy.types.NodeGroupOutput) and node.is_active_output), None))
 
 
 def select_node(node: bpy.types.Node, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Node]:
@@ -123,7 +121,7 @@ def select_node(node: bpy.types.Node, /, *, scope: ExitStack | None = None) -> O
         tree.nodes.active = node
         return node
 
-    return owning_id(node, bpy.types.NodeTree).map(chosen).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
+    return present(node, bpy.types.NodeTree, owning_id(node, bpy.types.NodeTree).map(chosen))
 
 
 # --- [TREES]
@@ -139,9 +137,7 @@ def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]: ...
 
 def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]:
     """Returns group itself or embedded tree, `absent` fault for holder without one."""
-    return option.of_optional(holder if isinstance(holder, bpy.types.NodeTree) else next(embedded_ids(holder, bpy.types.NodeTree), None)).to_result_with(
-        lambda: Fault.of(Reason.ABSENT, holder, member=bpy.types.NodeTree)
-    )
+    return present(holder, bpy.types.NodeTree, holder if isinstance(holder, bpy.types.NodeTree) else next(embedded_ids(holder, bpy.types.NodeTree), None))
 
 
 def emptied[T: bpy.types.ID](holder: T) -> Outcome[T]:

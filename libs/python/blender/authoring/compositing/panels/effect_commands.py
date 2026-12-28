@@ -11,7 +11,6 @@ from bl_ui.properties_compositor import SCENE_MT_add_compositor_effect
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -26,8 +25,8 @@ from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
-from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
+from rasm.blend_files.registration import AssetDestination
 from rasm.compositing.color.working_space import group_users, unmanaged, WorkingSpace
 from rasm.compositing.effects.catalog import EffectCatalog, Offer, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
@@ -41,12 +40,12 @@ from rasm.compositing.strips import StripEffects
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.keys import GroupUser
 from rasm.nodes.trees.links import dependent_trees
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.names import words
 from rasm.records.progress import continued
@@ -73,9 +72,7 @@ class EffectForm(bpy.types.PropertyGroup):
     def placed[F: EffectForm, R: CompositorRecord](call: Call[F], effect: CompositorEffect[R], /) -> Outcome[PlacedEffect[R]]:
         """Returns the effect a command acts on, which has to be of one kind."""
         return context_member(call.context, bpy.types.Scene).bind(
-            lambda scene: option.of_optional(next((held for held in placed_effects(scene, effect, call.addon.manifest.id) if held.owner.name == call.properties.name), None)).to_result_with(
-                partial(Fault.of, Reason.ABSENT, effect.title, member=call.properties.name)
-            )
+            lambda scene: present(effect.title, call.properties.name, next((held for held in placed_effects(scene, effect, call.addon.manifest.id) if held.owner.name == call.properties.name), None))
         )
 
 
@@ -99,17 +96,6 @@ class Shift(EffectForm):
             default="PROCESSING_ORDER",
         ),
     ]
-
-
-def _library_items(_owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-    return enum_items((library.name, library.name, str(library.folder)) for library in asset_libraries(context) if library.folder is not None)
-
-
-class Saving(bpy.types.PropertyGroup):
-    """Asset library and catalog an effect is saved to."""
-
-    library: Annotated[str, bpy.props.EnumProperty(name="Library", items=_library_items)]
-    catalog: Annotated[str, bpy.props.StringProperty(name="Catalog", default="Effects")]
 
 
 class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -178,9 +164,9 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return FieldEditor(catalog=self.catalog)
 
     @cached_property
-    def saving(self) -> Operator[Saving]:
+    def saving(self) -> Operator[AssetDestination]:
         """Command that saves the group of the active effect as an asset."""
-        return Operator.of(Saving, invoke=Popup[Saving].dialog(), options=frozenset())(save_effect)
+        return Operator.of(AssetDestination, invoke=Popup[AssetDestination].dialog(), seed=lambda _call, _event: {"catalog": "Effects"}, options=frozenset())(save_effect)
 
     def add_effect(self, call: Call[Choice]) -> Outcome[OperatorResult]:
         """Add the chosen effect at its place in the processing order, in place of the one that holds the same rank."""
@@ -351,26 +337,20 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def save_effect(call: Call[Saving]) -> Generator[float, None, Outcome[OperatorResult]]:
+def save_effect(call: Call[AssetDestination]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Save active effect to an asset library."""
-    chosen, addon = call.properties, call.addon
+    namespace = call.addon.manifest.id
 
     def active(scene: bpy.types.Scene) -> Outcome[bpy.types.NodeTree]:
         running = option.of_optional(scene.compositor_effects.active).bind(lambda entry: option.of_optional(entry.node_group))
-        return running.to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active"))
+        return present(scene.compositor_effects, "active", running)
 
-    def stored(asset: tuple[AssetMetadata, bpy.types.NodeTree, Path]) -> Generator[float, None, Outcome[Path]]:
-        metadata, group, folder = asset
-        allowed = write(group, {"allow_usage_in_scene_compositor_effect": True})
-        return (yield from continued(allowed, lambda _: publish_assets(folder, bpy.path.clean_name(group.name), {group: metadata}, namespace=addon.manifest.id, keep_marked=True)))
+    def stored(asset: tuple[tuple[Path, str], bpy.types.NodeTree]) -> Generator[float, None, Outcome[Path]]:
+        (folder, catalog), group = asset
+        allowed, metadata = write(group, {"allow_usage_in_scene_compositor_effect": True}), AssetMetadata(key="save_effect", catalog=catalog)
+        return (yield from continued(allowed, lambda _: publish_assets(folder, bpy.path.clean_name(group.name), {group: metadata}, namespace=namespace, keep_marked=True)))
 
-    folder = next((library.folder for library in asset_libraries(call.context) if library.name == chosen.library), None)
-    metadata = catch(lambda: AssetMetadata(key="save_effect", catalog=chosen.catalog), exception=msgspec.ValidationError)()
-    asset = combined(
-        metadata.map_error(partial(Fault.of, Reason.INVALID, chosen.catalog)),
-        context_member(call.context, bpy.types.Scene).bind(active),
-        option.of_optional(folder).to_result_with(partial(Fault.of, Reason.ABSENT, "Asset libraries", member=chosen.library)),
-    ).outcome
+    asset = combined(AssetDestination.chosen(call.properties), context_member(call.context, bpy.types.Scene).bind(active)).outcome
     return (yield from continued(asset, stored)).map(lambda path: Finished.wrote((path,)))
 
 

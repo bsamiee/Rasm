@@ -33,7 +33,7 @@ from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import called
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, unwrap
 from rasm.render.compositor_effects import Enabled
@@ -141,7 +141,7 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def structure(self) -> Outcome[T]:
         """Reads what shapes the group, every control at its default."""
         codec = self.codec
-        return self.group.bind(lambda tree: codec.read(tree).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, tree, member=codec.name))))
+        return self.group.bind(lambda tree: codec.read(tree).bind(lambda found: present(tree, codec.name, found)))
 
     def values(self, structure: T | None = None, /) -> Outcome[Mapping[Identifier, Value | EditorSettings]]:
         """Reads every control by key, a curve or ramp as a record."""

@@ -31,7 +31,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import IMAGE_EXTENSIONS, load_image
 from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, completed, Outcome, present, typed
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.view_layers.selection import rendered_layers
 
@@ -139,7 +139,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def chosen[F: StackChoice](self, call: Call[F], /) -> Outcome[PlacedStack]:
         """Returns the stack a form names."""
         found = self._every(call.addon.manifest.id).get(call.properties.stack)
-        return option.of_optional(found).to_result_with(partial(Fault.of, Reason.ABSENT, "layer stacks", member=call.properties.stack))
+        return present("layer stacks", call.properties.stack, found)
 
     # --- [STACKS]
 
@@ -166,7 +166,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def shown(stacks: SceneStacks, held: PlacedStack, layer: StackLayer, tree: bpy.types.NodeTree) -> Outcome[bool]:
             source = option.of_optional(KeyedTree.of(tree, held.namespace).nodes.get(layer.node)).bind(group_tree).to_optional()
             inner = next((stack for stack in stacks.entries() if source is not None and stack.owner.node_group == source), None)
-            return option.of_optional(inner).to_result_with(partial(Fault.of, Reason.ABSENT, layer.name, member="a layer stack of this scene")).bind(lambda stack: stacks.switch(stack.owner.name))
+            return present(layer.name, "a layer stack of this scene", inner).bind(lambda stack: stacks.switch(stack.owner.name))
 
         return (
             combined(self.stacks(call), self.running(call))
@@ -194,7 +194,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def placed(stack: PlacedStack, layer: StackLayer, scope: ExitStack) -> Outcome[StackLayer]:
             def ready(node: bpy.types.Node) -> Outcome[StackLayer]:
                 output = next((socket.name for socket in node.outputs if socket.enabled), None)
-                found = option.of_optional(output).to_result_with(partial(Fault.of, Reason.ABSENT, kind, member="outputs"))
+                found = present(kind, "outputs", output)
                 return found.map(lambda name: msgspec.structs.replace(layer, name=node.bl_label, source=NodeSource(node=node.bl_idname, output=name)))
 
             return stack.group.bind(lambda tree: remove_on_exit(scope, tree.nodes.remove, new_node(tree, kind))).bind(
@@ -384,7 +384,7 @@ def selected_layer(stack: PlacedStack, /) -> Outcome[StackLayer]:
     def found(tree: bpy.types.NodeTree, held: LayerStack, panels: Mapping[str, bpy.types.NodeTreeInterfacePanel]) -> Outcome[StackLayer]:
         lineage = ancestry(tree.interface.active)
         layer = next((layer for layer in held.layers if panels.get(layer.key) in lineage), held.layers[-1] if held.layers else None)
-        return option.of_optional(layer).to_result_with(partial(Fault.of, Reason.ABSENT, tree.name, member="layers"))
+        return present(tree.name, "layers", layer)
 
     return combined(stack.group, stack.structure(), stack.panels()).bind(found)
 

@@ -28,7 +28,7 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definitio
 from rasm.datablocks.rna.values import is_stored
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner, RecordProperty
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.history import Dated, History, Retention, Step
 from rasm.records.names import label
@@ -223,11 +223,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
                         else Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
                     )
 
-        stated: Outcome[type[PropertyOwner]] = (
-            addon.preferences(bpy.types.AddonPreferences).map(type).to_result_with(partial(Fault.of, Reason.ABSENT, addon.package, member=bpy.types.AddonPreferences))
-            if self._preferred
-            else Ok(self.owner)
-        )
+        stated: Outcome[type[PropertyOwner]] = present(addon.package, bpy.types.AddonPreferences, addon.preferences(bpy.types.AddonPreferences).map(type)) if self._preferred else Ok(self.owner)
         return stated.bind(lambda owner: Descriptor.resolve(owner, name, bpy.types.PointerProperty).bind(partial(attached, owner)))
 
     def read(self, addon: Addon, host: PropertyOwner | bpy.types.Context | None = None) -> Outcome[G]:

@@ -34,7 +34,7 @@ from rasm.rasters.color.lattices import cube_split, Lattice, Rational
 from rasm.rasters.color.processors import GRAY, REC709_SCENE, rendering_basis, Stops
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.fields import Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -390,7 +390,7 @@ def tony_table() -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
     with resources.as_file(resources.files(__name__).joinpath("tony", "tony_mc_mapface.spi3d")) as path:
         return (
             cube_split(PyOpenColorIO.Config(), PyOpenColorIO.FileTransform(src=str(path)))
-            .bind(lambda parts: parts[1].to_result_with(partial(Fault.of, Reason.ABSENT, path, member="3D table")))
+            .bind(lambda parts: present(path, "3D table", parts[1]))
             .map(lambda table: (msgspec.structs.replace(table[0], shaper=Rational()), table[1]))
         )
 

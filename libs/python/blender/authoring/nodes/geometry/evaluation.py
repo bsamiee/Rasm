@@ -32,7 +32,7 @@ from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit
 
@@ -84,15 +84,13 @@ def evaluate_fields(
         def attributed(name: str, socket: type[bpy.types.NodeSocket], buffer: Samples, /) -> Outcome[None]:
             kind, member, _, _ = STORED_ATTRIBUTES[socket]
             found = option.of_optional(attributes.get(name)).default_with(lambda: attributes.new(name, kind, "POINT"))
-            return (
-                struct_at(found, "data", bpy.types.bpy_prop_collection)
-                .to_result_with(partial(Fault.of, Reason.ABSENT, found, member="data"))
-                .bind(lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, BlenderReason.REFUSED, found)))
+            return present(found, "data", struct_at(found, "data", bpy.types.bpy_prop_collection)).bind(
+                lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, BlenderReason.REFUSED, found))
             )
 
         def read(found: Geometry, /) -> Outcome[tuple[Samples, ...]]:
             held = {} if (cloud := found.components.get("POINTCLOUD")) is None else cloud.attributes
-            rows = (option.of_optional(held.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, holder, member=name)) for name, _ in outputs)
+            rows = (present(holder, name, held.get(name)) for name, _ in outputs)
             return accumulated(rows).map(lambda columns: tuple(numpy.array(column.values) for column in columns))
 
         interface = Interface(inputs=(GEOMETRY_SOCKET,), outputs=(msgspec.structs.replace(GEOMETRY_SOCKET, key=RESULT),))

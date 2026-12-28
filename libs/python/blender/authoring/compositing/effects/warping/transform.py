@@ -141,15 +141,15 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         placed, shake, blur = self.placement, self.shake, self.motion_blur
         time = math("MULTIPLY_ADD", seconds, shake.clock.speed, shake.clock.time())
         x, y, angle, stops = (shake.noise.evolving(combine_xyz(time + random_offset(shake.seed, float(stream(CameraShake, axis)))["X"]), 0.0) * 2.0 - 1.0 for axis in range(4))
-        shaken = frame.placement(
-            switch(shake.use, (0.0, 0.0, 0.0), vector_math("DIVIDE", vector_math("MULTIPLY", combine_xyz(x, y), shake.position), frame.extent)),
-            switch(shake.use, 0.0, angle * shake.rotation),
-            switch(shake.use, 1.0, 2.0 ** (stops * shake.scale)),
-            (0.0, 0.0, 0.0),
-            (0.5, 0.5, 0.0),
+        shaken = Placement(
+            position=switch(shake.use, (0.0, 0.0, 0.0), vector_math("DIVIDE", vector_math("MULTIPLY", combine_xyz(x, y), shake.position), frame.extent)),
+            rotation=switch(shake.use, 0.0, angle * shake.rotation),
+            scale=switch(shake.use, 1.0, 2.0 ** (stops * shake.scale)),
         )
-        moved = frame.placement(vector_math("SCALE", blur.travel, offset), math("MULTIPLY", blur.turn, offset), math("POWER", 2.0, math("MULTIPLY", blur.zoom, offset)), (0.0, 0.0, 0.0), placed.pivot)
-        return moved @ (shaken @ placed.matrix(frame))
+        moved = Placement(
+            position=vector_math("SCALE", blur.travel, offset), rotation=math("MULTIPLY", blur.turn, offset), scale=math("POWER", 2.0, math("MULTIPLY", blur.zoom, offset)), pivot=placed.pivot
+        )
+        return moved.matrix(frame) @ (shaken.matrix(frame) @ placed.matrix(frame))
 
     @property
     def still(self) -> Expr:

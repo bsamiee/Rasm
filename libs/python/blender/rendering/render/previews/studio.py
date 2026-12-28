@@ -10,7 +10,7 @@ from typing import Final
 
 import bmesh
 import bpy
-from expression import Error, Ok
+from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -23,7 +23,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import load_image
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome, present
 from rasm.records.fields import NonNegative
 from rasm.records.names import label
 
@@ -148,7 +148,7 @@ class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
         def found(preferences: bpy.types.Preferences) -> Outcome[bpy.types.Image]:
             lights, name = preferences.studio_lights, str(self.ambient)
             light = next((held for held in lights if held.name == name and held.type == "WORLD"), None)
-            return Error(Fault.of(Reason.ABSENT, lights, member=name)) if light is None else load_image(light.path)
+            return present(lights, name, light).bind(lambda held: load_image(held.path))
 
         return context_member(bpy.context, bpy.types.Preferences).bind(found) if isinstance(self.ambient, str) else Ok(None)
 
