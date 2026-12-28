@@ -200,6 +200,8 @@ public closed class Picture : KernelResource {
                 VectorReading.Shape => new PixelContent.Values { Whole = true },
                 _ => s_values,
             },
+            Generated { Field: Painting.Tiling.Laid { Plane: Painting.MosaicPlane.Pieces } } => new PixelContent.Values { Whole = true },
+            Generated { Field: Painting.Tiling.Laid { Plane: not Painting.MosaicPlane.Shown } or Painting.Tiling.Typeset { Plane: not Painting.PagePlane.Shown } } => s_values,
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
                 or ProceduralField.NoiseMask or ProceduralField.Sunlight or ProceduralField.DamagedSignal { Moves: true }
                 or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } or Depth.SurfacePlane ? s_values : s_colors,
