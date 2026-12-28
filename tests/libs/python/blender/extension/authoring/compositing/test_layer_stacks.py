@@ -249,7 +249,9 @@ def test_twelve_layers_keep_values_and_keyframes_through_edits_undo_and_a_reopen
     masked, glare = edited.layers[-2:]
     assert [layer.name for layer in edited.layers] == [*(f"Grade {index}" for index in range(10)), "Masked", "Glare"]
     assert (glare.key, glare.effects[0].record) == (copy.layer, _Glare(tint=(1.0, 0.5, 0.25, 1.0), strength=2.0))
-    assert masked.effects[0].blend == Blend(opacity=0.25, masks=(BlendMask(operation=MaskOperation.SUBTRACT, shape=MaskShape(feather=0.125), key="mask_1"),))
+    assert settled(Look.of(layers[-1]).matches(masked))
+    assert masked.effects[0].blend is not None
+    assert masked.effects[0].blend.masks[0].key == "mask_1"
 
     def kept(found: bpy.types.Scene) -> None:
         held = settled(SceneStacks(SceneEffects(found, CATALOG, STUDIO)).find())
