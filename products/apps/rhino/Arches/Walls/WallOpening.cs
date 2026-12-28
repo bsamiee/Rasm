@@ -35,10 +35,10 @@ internal static class WallOpening {
         Solids = Lens<Arch, Seq<Guid>>.New(static arch => arch.Walls, static walls => arch => arch with { Walls = walls }),
         Cut = static (wall, arches, tolerances) => new PartwiseDifference(leaf => Scopes.Transfer(arches.Map(arch =>
             from accepted in IO.lift(() => (arch with { Wall = None, Walls = [] }).Accepted(tolerances.Absolute))
-            from through in IO.lift(() => WallFit.Cutters(leaf, accepted, tolerances))
+            from through in IO.lift(() => ArchWall.Cutters(leaf, accepted, tolerances))
             from shapes in ArchGeometry.Voids(tolerances, accepted, through)
             select shapes.Values)).Map(static voids => voids.Flatten().Strict())).Run(tolerances, wall),
-        Meets = static (wall, arch) => WallFit.Around(wall, arch).IsSome,
+        Meets = static (wall, arch) => ArchWall.Around(wall, arch).IsSome,
         Coincides = static (one, other, tolerance) => one.Coincides(other, tolerance),
         Title = "Wall opening",
         Told = static (notice, reason) => Notice.Tell(Said(notice, reason.Map(static error => error.Message).IfNone(""))),
@@ -59,7 +59,7 @@ internal static class WallOpening {
         => Tolerances.Validated(doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians).Bind(tolerances => {
             double metres = LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters);
             return arches.Traverse(arch => {
-                Option<ArchWall> fit = WallFit.Around(wall, arch.State, tolerances);
+                Option<ArchWall> fit = ArchWall.Around(wall, arch.State, tolerances);
                 uint work = MemoryMarshal.Read<uint>(arch.Id.ToByteArray());
                 return ArchGeometry.Bays(arch.State).Bind(bays => bays.Map((bay, row) => (Bay: bay, Row: row)).Filter(held => fit.Exists(around => around.AtBay(held.Row).IsSome))
                     .Traverse(held => ArchGeometry.Lining(tolerances, held.Bay, new UnitAddress(held.Row, 0).Element(work), metres)).As());
@@ -74,12 +74,12 @@ internal static class WallOpening {
         => Found(doc, id).Bind(found => IO.lift(() => ArchObjects.Definition.OwnerOf(found).ToFin(Fault.Of(RhinoReason.Unsupported, id))));
 
     public static Arch Current(RhinoDoc doc, Guid owner, Arch arch) {
-        Option<ArchWall> wall = ArchWall.Along(Cuts.CutBy(doc, owner, arch).Choose(found => WallFit.Around(found, arch)).Strict());
+        Option<ArchWall> wall = ArchWall.Along(Cuts.CutBy(doc, owner, arch).Choose(found => ArchWall.Around(found, arch)).Strict());
         return arch.Wall == wall ? arch : arch with { Wall = wall };
     }
 
     public static IO<Arch> Check(RhinoDoc doc, RhinoObject wall, Arch arch)
-        => IO.lift(() => WallFit.Around(wall, arch).ToFin(Fault.Of(ArchReason.WallMissed, wall.Id))
+        => IO.lift(() => ArchWall.Around(wall, arch).ToFin(Fault.Of(ArchReason.WallMissed, wall.Id))
             .Bind(fit => (arch with { Wall = Some(fit), Ring = arch.Ring.Map(ring => ring with { Depth = fit.Depth }) })
                 .Accepted(doc.ModelAbsoluteTolerance))).OnMainThread;
 
@@ -137,7 +137,7 @@ internal static class WallOpening {
 
     private static bool IsArch(RhinoObject found) => ArchObjects.Definition.OwnerOf(found).IsSome;
 
-    private static bool IsWall(RhinoObject found) => !found.IsReference && WallFit.Material(found).IsSucc;
+    private static bool IsWall(RhinoObject found) => !found.IsReference && ArchWall.Material(found).IsSucc;
 
     private static Prompt<IO<T>> Pick<T>(string prompt, ObjectType types, Func<RhinoObject, bool> offered, Func<Guid, IO<T>> then)
         => Prompt.Of(prompt, new ObjectRequest(types) { Filter = Some<GetObjectGeometryFilter>((found, _, _) => offered(found)) },
@@ -164,6 +164,6 @@ internal static class WallOpening {
         BoundingBox region = new(arch.Stood.Bind(static bay => bay.Contour));
         region.Inflate(doc.ModelAbsoluteTolerance);
         return ObjectTarget.InRegion(new ObjectEnumeratorSettings { ObjectTypeFilter = Walls }, region).In(doc)
-            .Map(found => found.Filter(wall => !wall.IsReference && wall.IsNormal && WallFit.Around(wall, arch).IsSome).Map(static wall => wall.Id).Strict());
+            .Map(found => found.Filter(wall => !wall.IsReference && wall.IsNormal && ArchWall.Around(wall, arch).IsSome).Map(static wall => wall.Id).Strict());
     }
 }

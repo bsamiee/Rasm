@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -13,6 +15,7 @@ namespace Arches.Walls;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("The wall an arch stands in, measured around it: how high it goes over each part of the opening, and how thick it is there")]
 internal sealed record ArchWall(double Top, double Depth) {
     public Option<double> CrestElevation { get; init; }
     public Seq<(double Across, double CrestElevation, double Depth)> Stations { get; init; }
@@ -36,11 +39,9 @@ internal sealed record ArchWall(double Top, double Depth) {
 
         double Height(double elevation) => (elevation - datum) / vertical;
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [MEASURING]
 
-internal static class WallFit {
     private readonly record struct Leaf(Line Axis, Interval Depth, Interval Clearance);
     private readonly record struct Contact(Point3d Anchor, Seq<Leaf> Material);
 
@@ -49,8 +50,8 @@ internal static class WallFit {
 
     public static Fin<GeometryBase> Material(RhinoObject found)
         => Fault.Unless(!found.IsDeleted && found is not ArchBrepObject && ArchObjects.Definition.OwnerOf(found).IsNone, RhinoReason.Unsupported, found.ObjectType)
-            .Bind(_ => WallOpening.Cuts.Whole(found).IfNone(() => found.Geometry) switch {
-                (Brep { IsSolid: true, IsValid: true } or Extrusion { IsSolid: true, IsValid: true }) and var wall => Fin.Succ(wall),
+            .Bind<GeometryBase>(_ => WallOpening.Cuts.Whole(found).IfNone(() => found.Geometry) switch {
+                (Brep { IsSolid: true, IsValid: true } or Extrusion { IsSolid: true, IsValid: true }) and var wall => wall,
                 var other => Fault.Of(RhinoReason.Unsupported, other.ObjectType),
             });
 
@@ -65,7 +66,8 @@ internal static class WallFit {
         return Optional(made ?? wall as Brep).Bind(static solid => Interior.Solid.Validated(solid).ToOption()).Bind(read);
     }
 
-    public static Option<(RhinoObject Object, double Depth)> At(FaceHit hit)
+    [Description("The wall under a face a person points at, with its thickness there")]
+    public static Option<(ObjectRevision Revision, double Depth)> At(FaceHit hit)
         => from tolerances in hit.Plane.Filter(static face => double.Abs(face.ZAxis.Z) < Vector3d.CrossProduct(Vector3d.ZAxis, face.ZAxis).Length)
                .Bind(_ => Units(hit.Object))
            let face = hit.Frame
@@ -74,7 +76,7 @@ internal static class WallFit {
                ? Crossing(wall, new Line(face.PointAt(inset(box.Center.X), inset(box.Center.Y)), face.Normal), new Interval(box.Min.Z, box.Max.Z), tolerances)
                    .Map(static span => span.Length)
                : None)
-           select (hit.Object, depth);
+           select (new ObjectRevision(hit.Object.Id, hit.Object.RuntimeSerialNumber), depth);
 
     public static Option<FaceHit> Facing(RhinoObject wall, Point3d near)
         => Read(wall, solid => toSeq(solid.Brep.Faces).Choose(static face => face.TryGetPlane(out Rhino.Geometry.Plane plane) && double.Abs(plane.ZAxis.Z) <= Rhino.RhinoMath.SqrtEpsilon
