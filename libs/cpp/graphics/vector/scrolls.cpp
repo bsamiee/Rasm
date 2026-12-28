@@ -82,7 +82,7 @@ struct Curl {
         const double weight = std::cos(0.5 * angle);
         const auto advance = [&](Pen pen, std::size_t index) {
             const double radius = joint.radius - static_cast<double>(index) * drop;
-            const auto tip = pen({radius * std::abs(std::sin(angle)), static_cast<double>(joint.sense) * radius * (1.0 - std::cos(angle))});
+            const auto tip = pen(simd_double2{radius * std::abs(std::sin(angle)), static_cast<double>(joint.sense) * radius * (1.0 - std::cos(angle))});
             path.verbs.push_back(vector_verb_conic);
             path.points.push_back(packed(pen.place + radius * std::abs(std::tan(0.5 * angle)) * pen.way));
             path.points.push_back(packed(tip));
@@ -151,7 +151,7 @@ struct Scroll {
             const float factor = static_cast<float>(std::pow(double{design.taper}, static_cast<double>(joint.rank)));
             std::ranges::for_each(samples, [&](vector_pen_sample& row) {
                 const float share = full > 0.0F ? row.distance / full : 0.0F;
-                const float pressure = widths.knots.count > 0U ? field_response_at(widths, {share, share, share, share}).x : 1.0F;
+                const float pressure = widths.knots.count > 0U ? field_response_at(widths, packed_float4{share, share, share, share}).x : 1.0F;
                 row.pressure = factor * std::clamp(pressure, 0.0F, 1.0F);
                 row.values.x = 0.5F * design.width * row.pressure;
             });
