@@ -68,7 +68,7 @@ public sealed unsafe class MeshShape : IDisposable {
     public IO<MeshAtlas> Atlas(Size size, int reach = 0, Option<int> slot = default, Vector2 corner = default, Option<IProgress<double>> progress = default)
         => _shape.Walked(progress, (shape, cancelled, share) => {
             float[] pitch = Rows<float>(1);
-            return Made(size, atlas => new MeshAtlas(atlas, size, Length.FromMeters(pitch[0])), made => {
+            return Made(size, atlas => new MeshAtlas(atlas, size, UnitsNet.Length.FromMeters(pitch[0])), made => {
                 mesh_raster stated = new() { slot = Chosen(slot), corner = corner, width = (uint)size.Width, height = (uint)size.Height, reach = (uint)reach };
                 return NativeMethods.mesh_atlas_create((mesh_shape*)shape, &stated, cancelled, share, First(pitch), (mesh_atlas**)made);
             });

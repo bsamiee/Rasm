@@ -83,7 +83,7 @@ public sealed unsafe class MeshScene : IDisposable {
     public IO<MeshLines> Edges(int body, MeshEdgeKind kind, Option<Angle> crease = default, Option<UnitsNet.Length> gap = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => Made((body, kind), static lines => new MeshLines(lines), made => {
             mesh_edge_search stated = new() {
-                body = (uint)body, kind = kind, crease = (float)crease.IfNone(static () => Angle.FromDegrees(30d)).Radians, gap = (float)gap.IfNone(static () => Length.FromMillimeters(2d)).Meters,
+                body = (uint)body, kind = kind, crease = (float)crease.IfNone(static () => Angle.FromDegrees(30d)).Radians, gap = (float)gap.IfNone(static () => UnitsNet.Length.FromMillimeters(2d)).Meters,
             };
             return NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancelled, share, (mesh_lines**)made);
         }));
