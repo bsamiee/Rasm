@@ -1,8 +1,10 @@
 #pragma once
 
+#ifdef __OBJC__
 #import <Foundation/Foundation.h>
 #include <MacTypes.h>
 #import <Metal/Metal.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -33,9 +35,11 @@ namespace graphics::scheduling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Cause : std::uint8_t { failed, invalid, missing, unsupported, out_of_memory, endless, diverged };
+enum class Cause : std::uint8_t { failed, invalid, missing, unsupported, out_of_memory, endless, diverged, cancelled };
 
+#ifdef __OBJC__
 enum class Fault : std::uint8_t { unknown, out_of_memory, timeout, submissions_refused };
+#endif
 
 struct Failure {
     Cause cause;
@@ -60,11 +64,6 @@ constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t
 
 // --- [BOUNDARY_CONVERSIONS]
 
-inline auto text(NSString* _Nullable held) -> std::string_view {
-    const char* const found = held.UTF8String;
-    return found != nullptr ? std::string_view{found} : std::string_view{};
-}
-
 template <typename Item>
 constexpr auto target_of(Item* _Nullable place [[clang::lifetimebound]]) -> std::optional<Item&> {
     return place != nullptr ? std::optional<Item&>{*place} : std::nullopt;
@@ -75,11 +74,6 @@ auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) 
 #pragma clang unsafe_buffer_usage begin
     return {first, first != nullptr ? length : 0U};
 #pragma clang unsafe_buffer_usage end
-}
-
-template <std::convertible_to<id> Object>
-auto filled(Object _Nullable object) -> std::optional<Object> {
-    return object != nil ? std::optional{object} : std::nullopt;
 }
 
 // --- [FAILURES]
@@ -99,6 +93,69 @@ inline auto drained(const std::expected<void, Failure>& submitted, const std::ex
 inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, Failure> {
     const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
     return broken != rules.end() ? failure(Cause::invalid, std::string{broken->reason}) : std::expected<void, Failure>{};
+}
+
+// --- [TRAVERSAL]
+
+template <std::ranges::input_range Items, typename Step>
+auto each(Items&& items, Step step) -> std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> {
+    auto&& source = std::forward<Items>(items);
+    auto item = std::ranges::begin(source);
+    const auto last = std::ranges::end(source);
+    std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> held{};
+    while (held && item != last) {
+        held = std::invoke(step, *item).transform([&item] { std::ranges::advance(item, 1); });
+    }
+    return held;
+}
+
+template <std::copyable State, std::invocable<const State&> Step>
+auto settled(State state, Step step) -> State {
+    while (const std::optional<State> next = std::invoke(step, state)) {
+        state = *next;
+    }
+    return state;
+}
+
+// --- [EXCEPTION_BOUNDARIES]
+
+#ifndef __OBJC__
+inline namespace portable {
+
+template <std::invocable Operation>
+auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> try {
+    return std::invoke(std::move(operation));
+} catch (const std::bad_alloc&) {
+    return std::unexpected{Failure{.cause = Cause::out_of_memory}};
+} catch (const std::exception& exception) {
+    return failure(Cause::failed, exception.what());
+} catch (...) {
+    return std::unexpected{Failure{.cause = Cause::failed}};
+}
+
+}
+#endif
+
+template <typename Error, typename Status, std::size_t Count>
+    requires(Count >= std::to_underlying(Cause::endless) + 2U)
+auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, Count>& statuses) noexcept -> Status {
+    const auto index = outcome ? 0U : std::to_underlying(outcome.error().cause) + 1U;
+    const auto status = statuses[index < statuses.size() ? index : 1U];
+    std::ranges::for_each(error, [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
+    return status;
+}
+
+// --- [OBJECTIVE_C]
+
+#ifdef __OBJC__
+inline auto text(NSString* _Nullable held) -> std::string_view {
+    const char* const found = held.UTF8String;
+    return found != nullptr ? std::string_view{found} : std::string_view{};
+}
+
+template <std::convertible_to<id> Object>
+auto filled(Object _Nullable object) -> std::optional<Object> {
+    return object != nil ? std::optional{object} : std::nullopt;
 }
 
 inline auto fault_of(NSError* _Nullable error) -> Fault {
@@ -134,29 +191,7 @@ auto required(Object _Nullable made, NSError* _Nullable error, std::string_view 
     return made != nil ? std::expected<Object, Failure>{made} : failure(error, subject, cause);
 }
 
-// --- [TRAVERSAL]
-
-template <std::ranges::input_range Items, typename Step>
-auto each(Items&& items, Step step) -> std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> {
-    auto&& source = std::forward<Items>(items);
-    auto item = std::ranges::begin(source);
-    const auto last = std::ranges::end(source);
-    std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> held{};
-    while (held && item != last) {
-        held = std::invoke(step, *item).transform([&item] { std::ranges::advance(item, 1); });
-    }
-    return held;
-}
-
-template <std::copyable State, std::invocable<const State&> Step>
-auto settled(State state, Step step) -> State {
-    while (const std::optional<State> next = std::invoke(step, state)) {
-        state = *next;
-    }
-    return state;
-}
-
-// --- [EXCEPTION_BOUNDARIES]
+inline namespace objective_c {
 
 template <std::invocable Operation>
 auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> try {
@@ -175,6 +210,8 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
     return std::unexpected{Failure{.cause = Cause::failed}};
 }
 
+}
+
 template <std::invocable Operation>
 auto exclusive(std::atomic_flag& active, Operation operation) -> std::invoke_result_t<Operation> {
     const auto perform = [&] {
@@ -184,15 +221,7 @@ auto exclusive(std::atomic_flag& active, Operation operation) -> std::invoke_res
     };
     return active.test_and_set(std::memory_order_acquire) ? failure(Cause::invalid, "an active encoder cannot be reentered") : perform();
 }
-
-template <typename Error, typename Status, std::size_t Count>
-    requires(Count >= std::to_underlying(Cause::endless) + 2U)
-auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, Count>& statuses) noexcept -> Status {
-    const auto index = outcome ? 0U : std::to_underlying(outcome.error().cause) + 1U;
-    const auto status = statuses[index < statuses.size() ? index : 1U];
-    std::ranges::for_each(error, [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
-    return status;
-}
+#endif
 
 }
 
