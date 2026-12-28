@@ -793,13 +793,14 @@ struct Field {
         return field_of([held = *this, amount](const auto at) __attribute__((always_inline)) { return at.vector(held) * amount; });
     }
 
+    template <typename Same>
+    static auto same_instance(const Field<Same>& a, const Field<Same>& b) -> bool {
+        return &a == &b;
+    }
+
     template <typename Left, typename Right>
-    static auto same_instance(const Left& a, const Right& b) -> bool {
-        if constexpr (metal::is_same_v<Left, Right>) {
-            return &a == &b;
-        } else {
-            return false;
-        }
+    [[gnu::always_inline]] static auto same_instance(const Left, const Right) -> bool {
+        return false;
     }
 
     template <typename Other>
