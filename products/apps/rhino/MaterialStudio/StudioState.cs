@@ -1,4 +1,5 @@
 using MaterialStudio.Delivery;
+using MaterialStudio.Editing;
 using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
@@ -72,6 +73,7 @@ internal sealed record Workbench {
     public bool SizesAtPick { get; init; } = true;
     public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
     public Option<SettingOut> SettingOut { get; init; }
+    public bool Guided { get; init; }
     public DeliverySettings Delivery { get; init; } = new();
     internal int Revision { get; init; }
 
@@ -101,7 +103,7 @@ internal sealed record StudioState {
         internal Atom<Option<StudioState>> Drafting { get; } = Atom(Option<StudioState>.None);
         internal Atom<bool> Visible { get; } = Atom(value: false);
 
-        internal HostEvent<Unit> Changes => HostEvent.Of(Bench).Signal() + Edited + MaterialGallery.Changed(doc)
+        internal HostEvent<Unit> Changes => HostEvent.Of(Bench).Signal() + Edited + MaterialGallery.Changed(doc) + Building.Changed(doc)
             + s_materials.Changed(doc).Signal() + Viewports.ModeSwitched.In(doc).Signal()
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Signal();
 
@@ -122,9 +124,10 @@ internal sealed record StudioState {
                 from rival in bench.Rival.Traverse(subject => Resolved(subject, model)).As()
                 from tried in (bench.Hovered || bench.Tried).Traverse(subject => Resolved(subject, model)).As()
                 from gallery in MaterialGallery.Read(doc)
+                from measured in Building.Read(doc)
                 from realtime in IO.lift(() => doc.Views.ActiveView?.RealtimeDisplayMode is not null)
                 let state = new StudioState(doc, this, model, held) {
-                    Bench = bench, Rival = rival, Tried = tried, Gallery = gallery, Realtime = realtime, Appearance = held.Appearance, Name = held.Name,
+                    Bench = bench, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Realtime = realtime, Appearance = held.Appearance, Name = held.Name,
                 }
                 from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
@@ -179,6 +182,7 @@ internal sealed record StudioState {
     internal Option<Candidate> Rival { get; private init; }
     internal Option<Candidate> Tried { get; private init; }
     internal GalleryContents Gallery { get; private init; } = GalleryContents.Empty;
+    internal BuildingReading Measured { get; private init; } = BuildingReading.Empty;
     internal Seq<ReachedSurface> Reached { get; private init; }
     internal bool Realtime { get; private init; }
     public Workbench Bench { get; init; } = new();
@@ -233,9 +237,12 @@ internal sealed record StudioState {
                from shownBeside in MaterialPreview.Open(doc)
                from gallery in MaterialGallery.Follow(doc,
                    HostEvent.Of(session.Bench).Choose(static bench => Some(bench.Gallery)).Distinct(static _ => unit, static place => place))
+               from guided in Building.Follow(doc)
                let shown = from visible in view.Read.Bind(held => session.Visible.SwapIO(_ => held.Exists(static panel => !panel.Hidden)))
                            from held in session.Drafting.ValueIO
                            from state in held.Match(Some: IO.pure, None: () => session.Read)
+                           from asked in when(visible && (!state.Bench.Guided || !state.Selected.IsEmpty),
+                               Building.Ask(doc, state.Bench.Guided ? state.Selected.Map(static row => row.Target).Strict() : [])).As()
                            let rows = visible ? state.Previewed : []
                            from drawn in Seq(shownFirst, shownBeside).Map((preview, at) => rows.At(at).Match(
                                Some: next => preview.Show(next.Appearance, next.Target, next.Placement),
