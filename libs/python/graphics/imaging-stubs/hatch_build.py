@@ -14,6 +14,7 @@ from pathlib import Path
 from pkgutil import iter_modules
 import re
 from tempfile import TemporaryDirectory
+from textwrap import dedent
 from types import ModuleType
 from typing import override
 
@@ -47,107 +48,6 @@ _NULLABLE_RETURN = re.compile(
     re.VERBOSE,
 )
 _PATH_PARAMETER = re.compile(r"(?<!self)(: (?:[\w.]+\[)?File(?:Search)?Path)(?=[],) ])")
-
-# --- [SIGNATURES]
-
-_EXR = """
-class Part:
-    @property
-    def channels(self) -> dict[str, Channel]: ...
-    @property
-    def header(self) -> dict[str, typing.Any]: ...
-
-class File:
-    def __enter__(self) -> File: ...
-    def channels(self, part_index: typing.SupportsIndex = 0) -> dict[str, Channel]: ...
-    def header(self, part_index: typing.SupportsIndex = 0) -> dict[str, typing.Any]: ...
-    @property
-    def parts(self) -> list[Part]: ...
-
-def isOpenExrFile(filename: str, /) -> bool: ...
-"""
-_COLOR = """
-class ColorSpaceMenuParameters:
-    def getConfig(self) -> Config: ...
-"""
-_MATERIAL = """
-class Element:
-    def addChild(self, elementClass: typing.Never, name: str, typeString: str = "") -> typing.Never: ...
-    def getChild(self, name: str | None) -> Element | None: ...
-    def getChildOfType[E: {children}](self, elementClass: type[E], name: str) -> E | None: ...
-    def getChildrenOfType[E: {children}](self, elementClass: type[E]) -> list[E]: ...
-    def isA(self, elementClass: type[Element], category: str = "") -> bool: ...
-    def removeChildOfType(self, elementClass: type[{children}], name: str) -> None: ...
-
-class ValueElement:
-    def getDefaultValue(self) -> object: ...
-    def getValue(self) -> object: ...
-    def setValue(self, value: {values}, typeString: str = "") -> None: ...
-
-class InterfaceElement:
-    def getInputValue(self, name: str, target: str = "") -> object: ...
-    def setInputValue(self, name: str, value: {values}, typeString: str = "") -> Input: ...
-
-class PropertySet:
-    def getPropertyValue(self, name: str, target: str = "") -> object: ...
-    def setPropertyValue(self, name: str, value: {values}, typeString: str = "") -> Property: ...
-
-class GeomInfo:
-    def setGeomPropValue(self, name: str, value: {values}, typeString: str = "") -> GeomProp: ...
-"""
-_MATERIAL_PACKAGE = """
-from .PyMaterialXCore import *
-from .PyMaterialXFormat import *
-
-__version__: str
-readFromXmlFile = readFromXmlFileBase
-
-def createValueFromStrings(valueString: str, typeString: str) -> object: ...
-def getDefaultDataLibraryFolders() -> list[str]: ...
-def getDefaultDataSearchPath() -> FileSearchPath: ...
-def getTypeString(value: object) -> str | None: ...
-def getValueString(value: object) -> str | None: ...
-def isColorType(t: object) -> bool: ...
-def isColorValue(value: object) -> bool: ...
-def stringToBoolean(value: bool | str) -> bool: ...
-"""
-_DENOISING = """
-class Buffer:
-    @property
-    def device(self) -> Device: ...
-
-class Filter:
-    @property
-    def device(self) -> Device: ...
-    @property
-    def input_scale(self) -> float | None: ...
-    @input_scale.setter
-    def input_scale(self, value: float | None) -> None: ...
-    def set_image(self, name: str, image: object, format: Format | None = None, width: int | None = None, height: int | None = None, byte_offset: int = 0, pixel_stride: int = 0, row_stride: int = 0) -> None: ...
-    def set_progress_monitor(self, func: Callable[[float], bool] | None) -> None: ...
-
-def image_info(array: object) -> tuple[int, int, int, int, int, int, bool, int]: ...
-"""
-_DENOISE = """
-from typing import Literal
-
-from ._mitsuba_oidn_ext import Device, Quality
-
-def denoise[A](
-    color: A,
-    albedo: object = None,
-    normal: object = None,
-    *,
-    hdr: bool = False,
-    srgb: bool = False,
-    clean_aux: bool = False,
-    quality: Quality = Quality.High,
-    input_scale: float | None = None,
-    filter: Literal["RT", "RTLightmap"] = "RT",
-    device: Device | None = None,
-    output: A | None = None,
-) -> A: ...
-"""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -300,7 +200,23 @@ def exr_stubs(destination: Path, module: ModuleType, /) -> None:
     stub = destination / f"{module.__name__}-stubs" / "__init__.pyi"
     planes = "dict[str, Channel] | dict[str, numpy.ndarray] | dict[str, Channel | numpy.ndarray]"
     given = stub.read_text(encoding="utf-8").replace("header: dict, channels: dict", f"header: dict[str, typing.Any], channels: {planes}").replace("parts: list", "parts: list[Part]")
-    stub.write_text(restated(given, _EXR), encoding="utf-8")
+    signatures = dedent("""\
+        class Part:
+            @property
+            def channels(self) -> dict[str, Channel]: ...
+            @property
+            def header(self) -> dict[str, typing.Any]: ...
+
+        class File:
+            def __enter__(self) -> File: ...
+            def channels(self, part_index: typing.SupportsIndex = 0) -> dict[str, Channel]: ...
+            def header(self, part_index: typing.SupportsIndex = 0) -> dict[str, typing.Any]: ...
+            @property
+            def parts(self) -> list[Part]: ...
+
+        def isOpenExrFile(filename: str, /) -> bool: ...
+    """)
+    stub.write_text(restated(given, signatures), encoding="utf-8")
 
 
 def color_stubs(destination: Path, package: ModuleType, /) -> None:
@@ -309,7 +225,11 @@ def color_stubs(destination: Path, package: ModuleType, /) -> None:
     held = (package.ColorSpace, package.Config, package.ConfigMergingParameters, package.Look, package.NamedTransform, package.PyConfigIOProxy, package.Transform, package.ViewTransform)
     generate(destination, package, options=(f"--enum-class-locations=.*:{module}",), nullable=held)
     stub = destination.joinpath(f"{package.__name__}-stubs", *module.split(".")[1:], "__init__.pyi")
-    stub.write_text(restated(stub.read_text(encoding="utf-8"), _COLOR), encoding="utf-8")
+    signatures = dedent("""\
+        class ColorSpaceMenuParameters:
+            def getConfig(self) -> Config: ...
+    """)
+    stub.write_text(restated(stub.read_text(encoding="utf-8"), signatures), encoding="utf-8")
 
 
 def material_stubs(destination: Path, package: ModuleType, /) -> None:
@@ -354,12 +274,52 @@ def material_stubs(destination: Path, package: ModuleType, /) -> None:
     given, paths = ((stubs / f"PyMaterialX{part}.pyi").read_text(encoding="utf-8") for part in ("Core", "Format"))
     children = " | ".join(name.removeprefix("_addChild") for name in vars(core.Element) if name.startswith("_addChild"))
     values = " | ".join((*(kind.__name__ for kind in vars(import_module(f"{package.__name__}.datatype"))["_typeToName"]), "list[typing.Any]", "tuple[typing.Any, ...]"))
+    signatures = dedent(f"""\
+        class Element:
+            def addChild(self, elementClass: typing.Never, name: str, typeString: str = "") -> typing.Never: ...
+            def getChild(self, name: str | None) -> Element | None: ...
+            def getChildOfType[E: {children}](self, elementClass: type[E], name: str) -> E | None: ...
+            def getChildrenOfType[E: {children}](self, elementClass: type[E]) -> list[E]: ...
+            def isA(self, elementClass: type[Element], category: str = "") -> bool: ...
+            def removeChildOfType(self, elementClass: type[{children}], name: str) -> None: ...
+
+        class ValueElement:
+            def getDefaultValue(self) -> object: ...
+            def getValue(self) -> object: ...
+            def setValue(self, value: {values}, typeString: str = "") -> None: ...
+
+        class InterfaceElement:
+            def getInputValue(self, name: str, target: str = "") -> object: ...
+            def setInputValue(self, name: str, value: {values}, typeString: str = "") -> Input: ...
+
+        class PropertySet:
+            def getPropertyValue(self, name: str, target: str = "") -> object: ...
+            def setPropertyValue(self, name: str, value: {values}, typeString: str = "") -> Property: ...
+
+        class GeomInfo:
+            def setGeomPropValue(self, name: str, value: {values}, typeString: str = "") -> GeomProp: ...
+    """)
     write_partial(
         destination,
         package.__name__,
         {
-            "__init__.pyi": _MATERIAL_PACKAGE,
-            "PyMaterialXCore.pyi": restated(given, _MATERIAL.format(children=children, values=values)),
+            "__init__.pyi": dedent("""\
+                from .PyMaterialXCore import *
+                from .PyMaterialXFormat import *
+
+                __version__: str
+                readFromXmlFile = readFromXmlFileBase
+
+                def createValueFromStrings(valueString: str, typeString: str) -> object: ...
+                def getDefaultDataLibraryFolders() -> list[str]: ...
+                def getDefaultDataSearchPath() -> FileSearchPath: ...
+                def getTypeString(value: object) -> str | None: ...
+                def getValueString(value: object) -> str | None: ...
+                def isColorType(t: object) -> bool: ...
+                def isColorValue(value: object) -> bool: ...
+                def stringToBoolean(value: bool | str) -> bool: ...
+            """),
+            "PyMaterialXCore.pyi": restated(given, signatures),
             "PyMaterialXFormat.pyi": _PATH_PARAMETER.sub(r"\1 | str", paths),
         },
     )
@@ -371,7 +331,44 @@ def denoising_stubs(destination: Path, package: ModuleType, /) -> None:
     signature = re.compile(r"^( +)(def view\(self, dtype: str)( = [^,]+), (shape: .+?:)$", re.MULTILINE)
     given = signature.sub(r"\1@overload\n\1\2, \4 ...\n\n\1@overload\n\1\2\3, *, \4", source.read_text(encoding="utf-8"))
     native = f"from collections.abc import Callable\nfrom typing import overload\n{given}\nclass Error(RuntimeError): ...\n"
-    write_partial(destination, package.__name__, {source.name: restated(native, _DENOISING), "_denoise.pyi": _DENOISE})
+    signatures = dedent("""\
+        class Buffer:
+            @property
+            def device(self) -> Device: ...
+
+        class Filter:
+            @property
+            def device(self) -> Device: ...
+            @property
+            def input_scale(self) -> float | None: ...
+            @input_scale.setter
+            def input_scale(self, value: float | None) -> None: ...
+            def set_image(self, name: str, image: object, format: Format | None = None, width: int | None = None, height: int | None = None, byte_offset: int = 0, pixel_stride: int = 0, row_stride: int = 0) -> None: ...
+            def set_progress_monitor(self, func: Callable[[float], bool] | None) -> None: ...
+
+        def image_info(array: object) -> tuple[int, int, int, int, int, int, bool, int]: ...
+    """)
+    denoise = dedent("""\
+        from typing import Literal
+
+        from ._mitsuba_oidn_ext import Device, Quality
+
+        def denoise[A](
+            color: A,
+            albedo: object = None,
+            normal: object = None,
+            *,
+            hdr: bool = False,
+            srgb: bool = False,
+            clean_aux: bool = False,
+            quality: Quality = Quality.High,
+            input_scale: float | None = None,
+            filter: Literal["RT", "RTLightmap"] = "RT",
+            device: Device | None = None,
+            output: A | None = None,
+        ) -> A: ...
+    """)
+    write_partial(destination, package.__name__, {source.name: restated(native, signatures), "_denoise.pyi": denoise})
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
