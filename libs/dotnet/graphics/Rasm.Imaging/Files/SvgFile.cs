@@ -225,7 +225,7 @@ public static partial class SvgFile {
 
     // --- [OUTLINES]
 
-    private static VectorDrawing Covered(ClipPath clip) {
+    private static VectorDrawing.Group Covered(ClipPath clip) {
         Option<VectorMask> around = Bounded(clip.Clip);
         Seq<VectorDrawing> parts = toSeq(clip.Clips ?? []).Choose(static part => Optional(part.Path).Map(path => VectorMask.Clip(Outlined(path), Ruled(path)).Drawing with {
             Transform = Affine(part.Transform),

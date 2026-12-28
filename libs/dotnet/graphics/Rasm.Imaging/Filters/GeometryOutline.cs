@@ -78,7 +78,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
             from lens in viewed ? context.WholeView.Map(static camera => Some(camera.Lens)) : Option<LensProjection>.None
             from surfaces in Surfaces.Traverse(row => context.Required(row.Role).Map(guide => (row.Line, Source: (row.Marks, Guide: guide)))).As()
             from masked in Masked.Traverse(mask => mask.Place.Plane(input, context)
-                .Map(plane => plane.Map(covered => (mask.Line, Source: (Marks: (ContourMarks)new ContourMarks.Identity(), Guide: Halved(covered, context)))))).As()
+                .Map(plane => plane.Map<(LineClass Line, (ContourMarks Marks, Picture Guide) Source)>(covered => (mask.Line, (new ContourMarks.Identity(), Halved(covered, context)))))).As()
             let sources = surfaces + masked.Flatten().ToSeq()
             from lines in toSeq(LineClass.Items)
                 .Map(line => (Style: Drawn(line), Sources: sources.Filter(source => source.Line == line).Map(static source => source.Source).Strict()))
@@ -93,7 +93,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
     }
 
     [Description("One number inside a mask and another outside, parted where it covers half, so a soft edge takes one line")]
-    private static Picture Halved(Picture covered, EffectContext context)
+    private static Picture.Masked Halved(Picture covered, EffectContext context)
         => new Picture.Masked(covered, [
             new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working) with { Levels = Some(new LevelRange(0.5f, float.PositiveInfinity)) }, None, Inverted: false),
         ]);

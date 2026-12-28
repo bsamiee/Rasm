@@ -36,7 +36,7 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
     [Description("Turn about a place of it, from 0 on the way to another round to 1")]
     public Field Turn(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.conic, extent, start, end);
 
-    private Field Ramp(field_ramp_shape shape, PixelExtent extent, Vector2 start, Vector2 end) {
+    private RecordField<field_ramp> Ramp(field_ramp_shape shape, PixelExtent extent, Vector2 start, Vector2 end) {
         Matrix3x2 laid = Matrix3x2.CreateRotation((float)Rotation.Radians) * Matrix3x2.CreateTranslation(DistanceField.Point(extent, Center)) * Matrix3x2.CreateScale(1f, -1f);
         return Field.Of(new field_ramp { shape = shape, basis = field_basis.side, start = new Vector3(Vector2.Transform(start, laid), 0f), end = new Vector3(Vector2.Transform(end, laid), 0f) });
     }

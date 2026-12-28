@@ -100,7 +100,7 @@ public closed record CoverageSource {
     }
 
     [Description("Dust, hairs, scratches and dirt that lie on a scan, a print or a film")]
-    public sealed record Dust([property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f)] [property: Usual(0.1d, 2d)] float Threshold = 0.3f) : CoverageSource {
+    public sealed record Dust([property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f)][property: Usual(0.1d, 2d)] float Threshold = 0.3f) : CoverageSource {
         public static Dust Default { get; } = new();
 
         [Description("Half width of the widest speck, hair or scratch")]
@@ -262,9 +262,9 @@ public closed record CoverageSource {
             Light { Channel: var channel, Levels: var levels, Softness: var softness } =>
                 !float.IsFinite(levels.Low) && !float.IsFinite(levels.High)
                     ? Option<Picture>.None
-                    : Some(Keyed(context.Decoded(input), Leveled(channel, context.Working, levels, softness))),
+                    : Some<Picture>(Keyed(context.Decoded(input), Leveled(channel, context.Working, levels, softness))),
             Color { Range: var range, FromSource: var fromSource } =>
-                Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
+                Some<Picture>(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some(context.Generated(new PeakKey(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
             Dust dust => dust.Marked(input, context).Map(static marks => Some(marks)),
@@ -274,7 +274,7 @@ public closed record CoverageSource {
                     None: () => KeyedSky(input, context))
                 .Map(static plane => Some(plane)),
             Distance { Near: var near, Far: var far } => context.Required(PlaneRole.Depth)
-                .Map(depth => Some(Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)near.Meters, (float)far.Meters)))),
+                .Map(depth => Some<Picture>(Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)near.Meters, (float)far.Meters)))),
             Elevation { Low: var low, High: var high } =>
                 from depth in context.Required(PlaneRole.Depth)
                 from camera in context.View
@@ -288,7 +288,7 @@ public closed record CoverageSource {
                     ImagingReason.Range, toward)
                 from normal in context.Required(PlaneRole.Normal)
                 let edge = float.Cos((float)within.Radians)
-                select Some(Keyed(normal, MaskKey.Rising(PixelMeasure.Facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
+                select Some<Picture>(Keyed(normal, MaskKey.Rising(PixelMeasure.Facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
             Objects { Ids: var ids } => Owned(PlaneRole.ObjectId, ids, context),
             Materials { Ids: var ids } => Owned(PlaneRole.MaterialId, ids, context),
             Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
@@ -304,10 +304,10 @@ public closed record CoverageSource {
         return size == frame.Extent ? given : new Picture.Filtered(given, new ImageFilter.Scale(size, Resampling.Linear));
     }
 
-    private static Picture KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
+    private static Picture.Masked KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
         => new Picture.Masked(source.Pass.Converted(source.Encoding, ColorEncoding.Linear(source.Encoding.Gamut)), range.Selection(GradingStyle.Linear, source.Encoding.Gamut));
 
-    private static Picture Keyed(Picture picture, MaskKey key) => new Picture.Masked(picture, [new Mask(MaskOperation.Multiply, key, None, Inverted: false)]);
+    private static Picture.Masked Keyed(Picture picture, MaskKey key) => new Picture.Masked(picture, [new Mask(MaskOperation.Multiply, key, None, Inverted: false)]);
 
     private static MaskKey Leveled(EdgeChannel channel, Gamut working, LevelRange levels, float softness) {
         return channel.Measure switch {
@@ -330,7 +330,7 @@ public closed record CoverageSource {
             .. transforms,
         ])).Opaque;
 
-    private static Picture KeyedSky(Picture input, EffectContext context) {
+    private static Picture.Masked KeyedSky(Picture input, EffectContext context) {
         Picture linear = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         Picture profile = new Picture.Generated(s_skyProfile, new SkyKeyProfile(linear));
         return context.Generated(new SkyKey(linear, profile));
