@@ -167,8 +167,11 @@ auto continued() -> imaging_relief_domain {
 }
 
 auto averaged(const metal::texture2d<float, metal::access::sample> image, const float2 place, const uint2 extent, const float4 absent) -> float4 {
-    const float2 scale = float2(texture_extent(image)) / float2(extent);
-    return metal::is_null_texture(image) ? absent : domain_sample(image, continued(), place * scale, span_level(metal::max(scale.x, scale.y)));
+    const auto held = [&] {
+        const float2 scale = float2(texture_extent(image)) / float2(extent);
+        return domain_sample(image, continued(), place * scale, span_level(metal::max(scale.x, scale.y)));
+    };
+    return metal::is_null_texture(image) ? absent : held();
 }
 
 struct Level {
