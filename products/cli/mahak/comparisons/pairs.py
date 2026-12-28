@@ -64,7 +64,7 @@ def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: 
     visible = tuple(pair for pair in matched if pair[0].channel is None and pair[0].content != pair[1].content)
     distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
     shuffled = sorted((distinct[at] for at in draw.permutation(len(distinct))), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
-    samples = tuple(tuple(frame.sample for frame in side) for side in zip(*shuffled, strict=True))
+    samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*shuffled, strict=True))
     ranks = tuple(max(side[:at].count(side[at]) for side in samples) for at in range(len(shuffled)))
     chosen = tuple(pair for rank, pair in sorted(zip(ranks, shuffled, strict=True), key=lambda row: row[0]) if repeats or not rank)[:most]
 
@@ -90,22 +90,6 @@ def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: 
         )
         for nth, (role, own, other, turned, at) in enumerate(order, 1)
     )
-
-
-def independent(pairs: Iterable[tuple[Frame, Frame]], /) -> int:
-    """Counts pairs whose samples no earlier one of them has shown.
-
-    On a real side a sample is one piece, however many photographs and crops show it. On a made side it is one place
-    of the surface, as a design is a population of places.
-
-    Returns:
-        The number of such pairs, which is what a count of them proves.
-    """
-    seen: tuple[frozenset[str], frozenset[str], int] = frozenset(), frozenset(), 0
-    for own, other in pairs:
-        made, real, count = seen
-        seen = seen if own.sample in made or other.sample in real else (made | {own.sample}, real | {other.sample}, count + 1)
-    return seen[2]
 
 
 def degraded(codes: Codes, /) -> Codes:

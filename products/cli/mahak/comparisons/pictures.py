@@ -73,10 +73,7 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
     counted = {at: place for group in alike.values() for place, at in enumerate(group)}
     return completed(framed(capture, counted.get(at, capture.place or 0)) for at, capture in enumerate(captures.captures)).map(
         lambda groups: Evidence(
-            frames=tuple(chain.from_iterable(groups)),
-            identity=content_hash(Captures, sorted({frame.source for frame, _ in chain.from_iterable(groups)})).hex(),
-            provenance=captures.provenance,
-            captures=captures.captures,
+            frames=tuple(chain.from_iterable(groups)), identity=content_hash(Captures, sorted({frame.source for frame, _ in chain.from_iterable(groups)})).hex(), provenance=captures.provenance
         )
     )
 

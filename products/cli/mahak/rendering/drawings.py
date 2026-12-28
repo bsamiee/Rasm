@@ -118,7 +118,7 @@ def _area(window: Window, /) -> Area:
 def mapped(maps: Maps, /) -> Outcome[Drawing]:
     """Measures a map set, one without a stated size taken as a meter across. Heights its normal map contradicts stand for nothing."""
     columns, rows = maps.textures.native
-    textures = maps.textures if maps.size is not None else msgspec.structs.replace(maps.textures, size=(1.0, rows / columns))
+    textures = maps.textures if maps.textures.size is not None else msgspec.structs.replace(maps.textures, size=(1.0, rows / columns))
 
     def drawing(found: HeightRange, hashes: tuple[bytes, ...], /) -> Drawing:
         relief = (found.depth if maps.relief is None else maps.relief) if found.agreement is None or found.agreement >= TRUSTED else 0.0
@@ -128,7 +128,7 @@ def mapped(maps: Maps, /) -> Outcome[Drawing]:
             bounds=textures.size,
             textures=textures,
             relief=relief,
-            scale=Scale.STATED if maps.size is not None else Scale.ASSUMED,
+            scale=Scale.STATED if maps.textures.size is not None else Scale.ASSUMED,
         )
 
     return textures.relief().bind(lambda found: accumulated(map(file_hash, maps.files)).map(partial(drawing, found)))

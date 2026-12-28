@@ -123,7 +123,7 @@ def shared(first: Frame, second: Frame, /) -> tuple[Frame, Frame]:
 
     def cut(frame: Frame, pitch: float, /) -> Frame:
         exact = abs(wide / pitch / columns - 1.0) < 0.005 and frame.columns >= columns and frame.rows >= rows
-        width, height = (columns, rows) if exact else (wide / pitch, high / pitch)
+        width, height = (columns, rows) if exact else (min(wide / pitch, frame.columns), min(high / pitch, frame.rows))
         x, y = ((count - size) / 2.0 for count, size in ((frame.columns, width), (frame.rows, height)))
         corner = (x // 1.0, y // 1.0) if exact else (x, y)
         return frame if (width, height) == (frame.columns, frame.rows) == (columns, rows) else frame.cut((*corner, width, height), (columns, rows))
@@ -140,6 +140,11 @@ def crops(width: int, height: int, count: int, seed: int, /, *, size: int = CROP
     cells = draw.permutation(columns * rows)[:count]
     offsets = draw.integers((wide - side + 1, high - side + 1), size=(count, 2))
     return ((int(index % columns * wide + x), int(index // columns * high + y), side) for index, (x, y) in zip(cells, offsets, strict=True) if side > 0)
+
+
+def cut_alike[P: tuple[Frame, ...]](view: P, squares: Iterable[tuple[int, int, int]], /) -> Iterator[P]:
+    """Cuts every picture of a view at the same squares, numbered from 1 and shown no larger than a judge sees at full size."""
+    return (type(view)(frame.cut((x, y, size, size), (min(size, CROP), min(size, CROP)), crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1))
 
 
 def details(columns: int, rows: int, count: int, seed: int, /) -> tuple[tuple[int, int, int], ...]:

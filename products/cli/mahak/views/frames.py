@@ -68,9 +68,9 @@ class Frame(Conditions, frozen=True, kw_only=True):
         return self.time is not None or self.index is not None
 
     @property
-    def sample(self) -> str:
-        """The piece of a real thing or the place of a made one it shows. Pictures of one sample prove no more than one of them."""
-        return self.specimen or self.source
+    def plain(self) -> bool:
+        """Whether it is a whole still of the thing itself: no crop, no map and no moment of a clip."""
+        return not self.crop and not self.moving and self.channel is None
 
     @property
     def identity(self) -> tuple[object, ...]:
@@ -171,8 +171,8 @@ class Frame(Conditions, frozen=True, kw_only=True):
         match self.distance:
             case float(distance) if self.slanted:
                 turn = math.radians(self.elevation or 90.0)
-                height, back = distance * math.sin(turn), distance * math.cos(turn)
-                far, near = (height / max(height - edge * math.cos(turn), height / _HORIZON) for edge in (down, -down))
+                height, back, horizon = distance * math.sin(turn), distance * math.cos(turn), 4.0
+                far, near = (height / max(height - edge * math.cos(turn), height / horizon) for edge in (down, -down))
                 return far * across, far * (back + down * math.sin(turn)) - back, far * across, back - near * (back - down * math.sin(turn))
             case _ if self.form is Form.OBJECT:
                 span = 2.0 * max(across, down)
@@ -255,7 +255,6 @@ class Condition(msgspec.Struct, frozen=True):
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_HORIZON: Final = 4.0
 _SHAPE: Final = (Attribute.RELIEF, Attribute.SHINE)
 
 CONDITIONS: Final = (

@@ -1,16 +1,16 @@
 """A comparison: the pictures of both sides beside each other at one scale, crop and exposure, and the trials made of them."""
 
 from collections.abc import Iterator, Mapping
-from functools import cached_property
-from itertools import chain
+import copy
+from functools import cached_property, reduce
+from itertools import batched, chain
 from pathlib import Path
-from typing import Self
 
 from expression import Error, Ok
 import msgspec
 import numpy
 
-from rasm.mahak.comparisons.pairs import independent, Pair, Role, trials
+from rasm.mahak.comparisons.pairs import Pair, Role, trials
 from rasm.mahak.comparisons.pictures import luminance
 from rasm.mahak.rubric.attributes import CONTESTS, TRIALS
 from rasm.mahak.rubric.media import Medium
@@ -18,12 +18,11 @@ from rasm.mahak.subjects.captures import Anchor, Evidence, Provenance
 from rasm.mahak.views.coverage import Coverage
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import crops, details, matched, Matching, tracks, watched
-from rasm.mahak.views.shots import CROP, View, WHOLE
+from rasm.mahak.views.matching import crops, cut_alike, details, matched, Matching, tracks, watched
+from rasm.mahak.views.shots import View, WHOLE
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
-from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -90,19 +89,14 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def real_reference(self) -> bool:
         """Whether the opposite side is identified as the real thing, straight off an instrument. A map set is a made one, whatever recorded it."""
         reference = self.origins.get(Side.REFERENCE)
-        return reference is not None and reference.identified and reference.route.recorded
+        return reference is not None and reference.route.recorded and not reference.lacking
 
     # --- [FRAMES]
-
-    @property
-    def matched(self) -> tuple[tuple[Frame, Frame], ...]:
-        """Candidate and reference frames that stand beside each other at one scale, light, crop and exposure."""
-        return self.matching.pairs
 
     @cached_property
     def views(self) -> tuple[tuple[Frame, ...], ...]:
         """The matched sides of each view, or a single side for a subject without a reference."""
-        return self.matched or tuple((frame,) for frame in self.singles)
+        return self.matching.pairs or tuple((frame,) for frame in self.singles)
 
     @cached_property
     def frames(self) -> tuple[Frame, ...]:
@@ -117,15 +111,15 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def neutral(self) -> tuple[Frame, ...]:
         """Both sides of one plain still in random order, by which a stranger names the substance."""
-        stills = tuple(pair for pair in self.views if self.medium is Medium.MATERIAL and not pair[0].crop and not pair[0].moving and pair[0].channel is None)
+        stills = tuple(pair for pair in self.views if self.medium is Medium.MATERIAL and pair[0].plain)
         first = next((pair for pair in stills if pair[0].view in {None, View.ARM} and pair[0].light in {None, Light.OVERCAST}), next(iter(stills), ()))
         return tuple(first[at] for at in self.draw("recognition").permutation(len(first)))
 
     @cached_property
     def independent(self) -> int:
-        """Test pairs in which neither side shows a sample an earlier one has shown, which is what their count proves."""
-        tests = (pair for pair in self.pairs if pair.role is Role.TEST)
-        return independent((own, other) for pair in tests for own, other in (sorted((self.pictures[pair.left], self.pictures[pair.right]), key=lambda frame: frame.side),))
+        """Test pairs whose samples no earlier one has shown, which is what their count proves. A sample is one piece of a real thing, however many pictures show it, or one place of a made one."""
+        tests = (frozenset((self.pictures[file].side, self.pictures[file].specimen) for file in (pair.left, pair.right)) for pair in self.pairs if pair.role is Role.TEST)
+        return len(reduce(lambda held, shown: held if held & shown else held | shown, tests, frozenset[tuple[Side, str]]())) // len(Side)
 
     def source(self, frame: Frame, /) -> Path:
         """The file behind a frame or any cut of it."""
@@ -146,17 +140,15 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Returns:
             Comparison, or `INVALID` where two pictures of one side answer to one name.
         """
-        frames = tuple(
-            msgspec.structs.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or held.identity) for side, held in sides.items() for frame, _ in held.frames
-        )
+        frames = tuple(copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or held.identity) for side, held in sides.items() for frame, _ in held.frames)
         doubled = len(frames) - len({frame.file for frame in frames})
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
         beside = matched(frames)
         singles = () if Side.REFERENCE in sides else tuple((frame,) for track in tracks(frames) for frame in watched(track))
-        held = msgspec.structs.replace(
+        held = copy.replace(
             self,
-            matching=msgspec.structs.replace(beside, pairs=tuple(_detailed(beside.pairs, self.seed))),
+            matching=copy.replace(beside, pairs=tuple(_detailed(beside.pairs, self.seed))),
             singles=tuple(frame for (frame,) in _detailed(singles, self.seed)),
             origins={side: evidence.provenance for side, evidence in sides.items()},
             sources={side: evidence.identity for side, evidence in sides.items()},
@@ -165,16 +157,16 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             omitted=tuple(item for evidence in sides.values() for item in evidence.omitted),
             rasters={frame.source: str(path) for evidence in sides.values() for frame, path in evidence.frames},
         )
-        stated = msgspec.structs.replace(held, subject="", word="", study="", home="", digest="", rasters={})
-        return Ok(msgspec.structs.replace(held, digest=self.digest or named(stated)).tried())
+        stated = copy.replace(held, subject="", word="", study="", home="", digest="", rasters={})
+        return Ok(copy.replace(held, digest=self.digest or named(stated)).tried())
 
-    def tried(self) -> Self:
+    def tried(self) -> "Comparison":
         """Shuffles its trials: as many as a claim takes beside the real thing or a made one, and for an anchor one for each sample."""
         real, alone = self.real_reference, self.anchor is None
         controls = tuple(_halves(self)) if real and alone else ()
-        opposite = tuple(other for _, other in self.matched) if real and alone else ()
-        pairs = trials(self.matched, (*opposite, *controls), self.draw("trials"), most=TRIALS if real else CONTESTS, repeats=alone)
-        return msgspec.structs.replace(self, controls=controls, pairs=pairs)
+        opposite = tuple(other for _, other in self.matching.pairs) if real and alone else ()
+        pairs = trials(self.matching.pairs, (*opposite, *controls), self.draw("trials"), most=TRIALS if real else CONTESTS, repeats=alone)
+        return copy.replace(self, controls=controls, pairs=pairs)
 
     def exposed(self) -> "Outcome[Comparison]":
         """Shows each made picture as bright as the photograph beside it where neither side settles the exposure of both, as a camera would have.
@@ -184,29 +176,27 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Returns:
             Comparison with the light each picture is shown with, or the fault of a picture that cannot be read.
         """
-        wholes = grouped((pair[0].track, pair) for pair in self.matched if not pair[0].crop and pair[0].channel is None and None in {pair[0].white, pair[1].white} and self.medium.lit)
+        unlit = (pair for pair in reversed(self.matching.pairs) if self.medium.lit and not pair[0].crop and pair[0].channel is None and None in {pair[0].white, pair[1].white})
+        first = {pair[0].uncut: pair for pair in unlit}
 
-        def gained(track: object, pair: tuple[Frame, Frame], /) -> Outcome[tuple[object, float]]:
-            return completed(luminance(frame, self.source(frame)) for frame in pair).map(lambda levels: (track, levels[1] / max(levels[0], 1e-6)))
+        def shown(levels: tuple[float, ...], /) -> "Comparison":
+            gains = {track: real / max(made, 1e-6) for track, (made, real) in zip(first, batched(levels, 2, strict=True), strict=True)}
+            pairs = tuple((copy.replace(own, gain=gains.get(own.uncut, 1.0)), other) for own, other in self.matching.pairs)
+            return copy.replace(self, matching=copy.replace(self.matching, pairs=pairs))
 
-        def shown(gains: tuple[tuple[object, float], ...], /) -> "Comparison":
-            held = dict(gains)
-            pairs = tuple((msgspec.structs.replace(own, gain=held.get(msgspec.structs.replace(own, crop=0).track, 1.0)), other) for own, other in self.matched)
-            return msgspec.structs.replace(self, matching=msgspec.structs.replace(self.matching, pairs=pairs))
-
-        return completed(gained(track, pairs[0]) for track, pairs in wholes.items()).map(shown)
+        return completed(luminance(frame, self.source(frame)) for pair in first.values() for frame in pair).map(shown)
 
     # --- [ACCOUNT]
 
     @staticmethod
     def account(folder: Path, /) -> "RecordFile[Comparison]":
         """The file a study keeps a comparison in, which names no folder of its machine but those of the sources."""
-        return RecordFile(path=folder / "comparison.json", decoder=msgspec.json.Decoder(Comparison), encoder=lambda held: msgspec.json.encode(msgspec.structs.replace(held, home="")))
+        return RecordFile(path=folder / "comparison.json", decoder=msgspec.json.Decoder(Comparison), encoder=lambda held: msgspec.json.encode(copy.replace(held, home="")))
 
     def written(self) -> "Outcome[Comparison]":
         """Keeps its account, and answers with it as every later run reads it."""
         held = self.account(self.folder)
-        return held.write(self).bind(lambda _: held.read()).map(lambda own: msgspec.structs.replace(own, home=self.home))
+        return held.write(self).bind(lambda _: held.read()).map(lambda own: copy.replace(own, home=self.home))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -220,17 +210,15 @@ def named(*values: object) -> str:
 
 def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> Iterator[P]:
     """Yields each view with the crops a judge needs of it: none of a still shown whole at its own size, and none where they were drawn beside it."""
-    drawn = {msgspec.structs.replace(view[0], crop=0).track for view in views if view[0].crop}
+    drawn = {view[0].uncut for view in views if view[0].crop}
     for view in views:
         first = view[0]
-        seen = first.crop or first.moving or first.channel is not None or first.track in drawn or max(first.columns, first.rows) <= WHOLE
-        squares = () if seen else details(first.columns, first.rows, TRIALS, seed)
         yield view
-        yield from (type(view)(frame.cut((x, y, size, size), (side, side), crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1) for side in (min(size, CROP),))
+        yield from cut_alike(view, details(first.columns, first.rows, TRIALS, seed)) if first.plain and first.uncut not in drawn and max(first.columns, first.rows) > WHOLE else ()
 
 
 def _halves(comparison: Comparison, /) -> Iterator[Frame]:
     """Cuts parts of a photograph too small for crops, as a judge is also shown two real pictures of one scale."""
-    cropped = {msgspec.structs.replace(other, crop=0).track for _, other in comparison.matched if other.crop}
-    small = tuple(other for _, other in comparison.matched if not other.crop and not other.moving and other.channel is None and other.track not in cropped)
-    return (frame.cut((x, y, size, size), (size, size), crop=nth) for frame in small[:2] for nth, (x, y, size) in enumerate(crops(frame.columns, frame.rows, 3, comparison.seed), 1))
+    cropped = {other.uncut for _, other in comparison.matching.pairs if other.crop}
+    small = tuple(other for _, other in comparison.matching.pairs if other.plain and other.uncut not in cropped)
+    return (part for frame in small[:2] for (part,) in cut_alike((frame,), crops(frame.columns, frame.rows, 3, comparison.seed)))

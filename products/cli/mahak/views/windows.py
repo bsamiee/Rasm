@@ -18,12 +18,7 @@ from rasm.records.iterables import grouped, reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-LARGEST: Final = 8192
 _FIELD: Final = 8.0
-_SPREAD: Final = (0.7548776662466927, 0.5698402909980532)
-_STANDOFF: Final = 8.0
-_AROUND: Final = 3.0
-_WITHIN: Final = 1.0 - 1e-9
 _SCALES: Final = sorted(((view, view.shot.across) for view in View if view.shot.across is not None), key=lambda row: row[1])
 _FIELDS: Final[Mapping[View | None, tuple[float, float]]] = {view: (left, scale) for (view, scale), left in zip(_SCALES, accumulate((scale for _, scale in _SCALES), initial=0.0), strict=False)}
 
@@ -91,7 +86,7 @@ def planned(
     asked = facing or requested(side, (view for view in View if view in chosen), thickness=thickness, pixels=pixels)
     shown = tracks(frame for frame in asked if (frame.view is None or frame.view in chosen) and (frame.light is None or frame.light in lights))
     whole, *squares = beside(side, bounds, texel, seed, lights) if not facing and bounds is not None and texel > 0.0 else (None,)
-    frames = chain.from_iterable(followed(track, side, lights, pixels or LARGEST) for track in shown)
+    frames = chain.from_iterable(followed(track, side, lights, pixels or 8192) for track in shown)
     return (*placed(filter(None, (whole,)), seed, bounds=bounds, sample="whole"), *placed(squares, seed, bounds=bounds, sample="square"), *placed(frames, seed, bounds=bounds))
 
 
@@ -155,7 +150,7 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
     def sized(frame: Frame, /) -> Iterator[Frame]:
         match frame:
             case Frame(extent=(across, down)):
-                away = _STANDOFF if frame.slanted else _AROUND if frame.form is Form.OBJECT else None
+                away = 8.0 if frame.slanted else 3.0 if frame.form is Form.OBJECT else None
                 yield copy.replace(frame, distance=frame.distance or (None if away is None else away * max(across, down)))
             case Frame(columns=columns, rows=rows) if frame.shot.whole and bounds is not None:
                 wide, high = (max(1, round(max(columns, rows) * length / max(bounds))) for length in bounds)
@@ -169,11 +164,12 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
         size = left + right, far + near
         share = 1.0 if whole or bounds is None else min(bounds[0] / size[0], bounds[1] / size[1])
         if share < 1.0:
-            narrower = (copy.replace(frame, width=(frame.width or 0.0) * share * _WITHIN, distance=None if frame.distance is None else frame.distance * share * _WITHIN) for frame in held)
+            fitting = share * (1.0 - 1e-9)
+            narrower = (copy.replace(frame, width=fitting * (frame.width or 0.0), distance=None if frame.distance is None else fitting * frame.distance) for frame in held)
             yield from windows(view, place, tuple(narrower)) if share * SPAN >= 1.0 else ()
             return
         start = numpy.random.default_rng([seed, len(View) if view is None else tuple(View).index(view)]).random(2)
-        shares = numpy.zeros(2) if whole else numpy.modf(start + place * numpy.array(_SPREAD))[0]
+        shares = numpy.zeros(2) if whole else numpy.modf(start + place * numpy.array((0.7548776662466927, 0.5698402909980532)))[0]
         corners, domain = _field(view, place, size) if bounds is None else ((0.0, 0.0), bounds)
         middle = tuple(corner + float(share) * (length - span) + before for corner, share, length, span, before in zip(corners, shares, domain, size, (left, far), strict=True))
 

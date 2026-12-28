@@ -89,20 +89,15 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
         return tuple(dict.fromkeys(self.textures.files.values()))
 
     @property
-    def size(self) -> tuple[float, float] | None:
-        """Meters it spans across and down."""
-        return self.textures.size
-
-    @property
     def description(self) -> str:
         """The maps it holds, the meters they span and the files no map was read from."""
-        extent = self.provenance.settings.get("width") or ("of unknown width" if self.size is None else f"{self.size[0]:g} m across")
+        extent = self.provenance.settings.get("width") or ("of unknown width" if self.textures.size is None else f"{self.textures.size[0]:g} m across")
         unread = f"without {', '.join(file.name for file in self.textures.unmatched)}, which names no map" if self.textures.unmatched else ""
         return ", ".join(filter(None, (f"maps of {', '.join(kind.name.casefold().replace('_', ' ') for kind in self.textures.files)}", extent, unread)))
 
     def lacking(self, _: Medium | None, /) -> tuple[str, ...]:
         """What it leaves unsaid of itself, apart from the renderer that will draw it."""
-        return (*(("width",) if self.size is None else ()), *msgspec.structs.replace(self.provenance, renderer=Route.CPU, output_transform=Route.CPU).lacking)
+        return (*(("width",) if self.textures.size is None else ()), *msgspec.structs.replace(self.provenance, renderer=Route.CPU, output_transform=Route.CPU).lacking)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

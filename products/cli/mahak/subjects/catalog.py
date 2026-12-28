@@ -118,7 +118,8 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
         match self._placed(place), Document.chain(word) if self.presets else None:
             case Error((Fault(reason=Reason.ABSENT),)), Document() as document:
                 called = frozenset(str(stage["chain"]).replace("_", " ") for stage in document.stages if "chain" in stage)
-                return (Ok(Subject(name=word, word=word, source=Design(document=document, folder=self.folder, library=self.library), medium=document.medium, families=called)),)
+                design = Design(document=document, folder=self.folder, library=self.library)
+                return (Ok(Subject(name=word, word=word, source=design, medium=design.medium, families=called)),)
             case Error() as refused, _:
                 return (refused,)
             case Ok(path), _ if path.is_file() and path.suffix.lower() not in PICTURES:
@@ -208,7 +209,7 @@ def _stated(catalog: Catalog, read: Outcome[bytes], path: Path, word: str, chose
             return (refused,)
     try:
         match msgspec.json.decode(raw):
-            case list() as listed:
+            case list(listed):
                 rows = msgspec.convert(listed, tuple[Row, ...])
             case _ if chosen:
                 return (Error(Fault.of(Reason.ABSENT, path, "It states one thing", member=f"row {chosen}")),)
@@ -234,7 +235,8 @@ def _row(catalog: Catalog, row: Row, name: str, word: str, /) -> Outcome[Subject
     match row.stages, row.candidate:
         case (_, *_), "":
             document = msgspec.convert({part: getattr(row, part) for part in Document.__struct_fields__}, Document)
-            subject: Outcome[Subject] = Ok(Subject(name=name, word=word, source=Design(document=document, folder=catalog.folder, library=catalog.library), medium=row.medium or document.medium))
+            design = Design(document=document, folder=catalog.folder, library=catalog.library)
+            subject: Outcome[Subject] = Ok(Subject(name=name, word=word, source=design, medium=row.medium or design.medium))
         case (), str(candidate) if candidate:
             subject = copy.replace(catalog, medium=row.medium or catalog.medium, width=row.width or catalog.width).subject(candidate)
         case _:

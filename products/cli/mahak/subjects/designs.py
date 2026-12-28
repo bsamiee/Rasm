@@ -34,11 +34,6 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
         """Whether a press forms it, from plates, ink and paper."""
         return any(stage.get("stage") == "print_process" for stage in self.stages)
 
-    @property
-    def medium(self) -> Medium:
-        """What it is graded as where nobody states it."""
-        return Medium.PRINT if self.printed else Medium.MATERIAL
-
     @classmethod
     def chain(cls, word: str, /) -> "Document | None":
         """Reads materials written one after another, `satin_copper+material_scratches/ticks`: a finished one by its name, or a stage with a preset. Every stage opens with `material_`, and no finished material does."""
@@ -53,6 +48,11 @@ class Design(msgspec.Struct, frozen=True, kw_only=True):
     document: Document
     folder: Path = Path()
     library: tuple[Path, ...] = ()
+
+    @property
+    def medium(self) -> Medium:
+        """What it is graded as where nobody states it."""
+        return Medium.PRINT if self.document.printed else Medium.MATERIAL
 
     @property
     def description(self) -> str:

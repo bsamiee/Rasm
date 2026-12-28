@@ -78,11 +78,6 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
         }
         return tuple(name for name, text in stated.items() if not text.strip())
 
-    @property
-    def identified(self) -> bool:
-        """Whether the ledger can identify the source and its renderer."""
-        return not self.lacking
-
     def filled(self, *found: "Provenance") -> "Provenance":
         """Fills what it leaves out from what the files themselves say, as far as every one of them says it."""
 
@@ -211,7 +206,6 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     frames: tuple[tuple[Frame, Path], ...]
     identity: str
     provenance: Provenance
-    captures: tuple[Capture, ...] = ()
     faults: tuple[str, ...] = ()
     omitted: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
