@@ -161,13 +161,13 @@ struct SurfaceDemand: Sendable {
         let isAnswer = encoding === attempt && (faults.refusal == nil || !isShown)
         let settles = isAnswer && attempt.revision == revision && (isFinished || cadence != .demand)
         answered = settles ? (attempt, isShown) : answered
-        (lastShown, previewOverrun) = isAnswer && isShown ? (attempt.content, 1) : (lastShown, previewOverrun)
+        (lastShown, previewOverrun) = isAnswer && isShown ? (attempt.revision, 1) : (lastShown, previewOverrun)
         return isAnswer
     }
 
     mutating func complete(_ attempt: SurfaceAttempt, overrun: Double) {
         faults.complete()
-        previewOverrun = isCurrent(attempt) && cadence == .demand && lastShown != faults.content && attempt.content != faults.content ? overrun : 1
+        previewOverrun = isCurrent(attempt) && cadence == .demand && lastShown != revision && attempt.revision != revision ? overrun : 1
     }
 
     mutating func end(_ attempt: SurfaceAttempt) -> Bool {
