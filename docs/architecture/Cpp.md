@@ -54,7 +54,7 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 - Extensions decide each file's role, so a new header or kernel enters no list. Glob units and `.hpp` headers with `CONFIGURE_DEPENDS`
 - Swift reads a package through one `module.modulemap` with `umbrella "."`, a `use` per module it includes and `export *`
 - Module maps name only what a C importer cannot read, as `exclude header` rows for `.hpp` files and the generated `interface_digest.h`
-- `<Module>.apinotes` beside the map states what the importer cannot derive, such as enum closure, ownership or receiver placement
+- `<Module>.apinotes` beside the map states what neither the declaration nor the importer can, such as Swift names of members and the class an opaque handle imports as
 - Declare package-wide causes in `errors.hpp`. Keep operation-specific detail with the operation
 - Declare each C status once in a public header. Packages sharing a status include its owner's header
 - Templates reporting a caller's errors constrain the supplied type to the cases they use
@@ -92,6 +92,9 @@ Extensions state the language of a file and the readers it serves:
 
 - Headers declare one concept each, C headers included, and its units sit beside it under one stem (`<concept>.h` beside `<concept>.mm`)
 - Include a sibling by filename and every other header as `<category>/<package>/<path>`, which resolves in the checkout and the installation
+- Include the header of each name a file uses, in Metal sources too. Headers passing on another package's names mark that include `// IWYU pragma: export`
+- Use `#import` for a header that declares Objective-C and `#include` for one C can read
+- Put annotation macros between a member's name and its array bound (`planes MEANING("...")[6]`), as C rejects them after the bound
 - Link the owning target before including headers from its interface file sets
 
 | [INDEX] | [SMELL]                                                                   | [REBUILD]                                                 |
@@ -183,7 +186,7 @@ Swift and .NET read the C declaration, so ownership, bounds, nullability and enu
 - Count elements with `__counted_by` and bytes with `__sized_by`, and mark `__noescape` a borrow the callee finishes before it returns
 - Accept a null address for an empty buffer, as an empty `Span` can have no address
 - Give unrelated handles distinct incomplete struct tags. Handles imported as a class mark unsafe use, and their release stays with the owner
-- Close an enum when its producer guarantees every case, and preserve unknown values of any other
+- Close an enum on its declaration with `__attribute__((enum_extensibility(closed)))` when its producer guarantees every case. Preserve unknown values of any other
 - Function pointers in a table can lose the bounds and ownership the importer derives from a declaration
 - Place an operation on its receiver with `swift_name` where every reader accepts the attribute, and in `<Module>.apinotes` elsewhere
 

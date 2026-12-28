@@ -67,7 +67,6 @@ Access levels draw each module's API at the narrowest level reaching its readers
 - Suites reach `internal` members through `@testable import`, so no declaration widens for a test
 - Import each module where its declarations are used. Match import access to the widest signature that names its types
 - Keep native implementation details and private frameworks internal. Expose SDK types directly when their semantics belong in the client contract
-- Dynamic member lookup can leave an internal member's name reachable, returning the raw host value. Publish the member applying library semantics
 
 | [INDEX] | [SMELL]                                                   | [REBUILD]                                                |
 | :-----: | :-------------------------------------------------------- | :------------------------------------------------------- |
@@ -176,13 +175,12 @@ Names take their field's term, casing from `docs/Naming.md`, and the form below:
 
 - Module names stay unique across the package graph and SDK frameworks, as SwiftPM refuses 2 modules of one name and a module shadows an SDK one
 - Module names differ from every type they hold, as `<Module>.<Member>` resolves inside a type of the module's name
-- Domain folders take no word of their module, as the module already names their field
-- Acronyms take one case by position (`utf8Bytes`, `URLFinder`, `isASCII`), and imported C fields, labels and key paths keep their names
-- Flags are an `OptionSet`, empty as `[]`. A `none` case names a state of its own, spelled `Overlay.none` where `.none` could mean `Optional.none`
+- Domain folders take no word of their module, no kind, and no catch-all, as the module already names their field
 
-| [INDEX] | [SMELL]                                                                           | [REBUILD]                         |
-| :-----: | :-------------------------------------------------------------------------------- | :-------------------------------- |
-|  [01]   | Module or error sharing a dependency's or SDK's name (`Logging`, `EncodingError`) | Field term no dependency declares |
+| [INDEX] | [SMELL]                                                                           | [REBUILD]                          |
+| :-----: | :-------------------------------------------------------------------------------- | :--------------------------------- |
+|  [01]   | Module or error sharing a dependency's or SDK's name (`Logging`, `EncodingError`) | Field term no dependency declares  |
+|  [02]   | Adjective domain folder (`Procedural/`)                                           | Noun the field names the domain by |
 
 ## [11]-[ENFORCEMENT]
 

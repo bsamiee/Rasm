@@ -68,7 +68,6 @@ In `lib.rs`, this exposes `Index` from the private index implementation and leav
 - Give concrete types in exported signatures an accessible path. Use the dependency's type directly when its contract is part of the operation
 - Re-export a foreign type where callers need the exact dependency type to supply a value or use its result
 - Mark dependencies exposed through public types and traits with Cargo's nightly `public = true` setting
-- Name a conversion for its cost. `as_` borrows for free, `to_` does work and leaves its input usable, and `into_` consumes it
 - Put a failure type at the operation or capability whose consumers need its recovery choices. Share it across capabilities when those choices agree
 - Treat names referenced by exported macro expansions as dependencies of the public macro, even when rustdoc hides them
 

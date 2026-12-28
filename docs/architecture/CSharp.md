@@ -16,27 +16,13 @@ Assemblies are the packages .NET references, versions, packs, and hides behind `
 - Products reference libraries and the projects of their own product
 - Contracts outside packages implement split into an `.Abstractions` assembly free of implementation dependencies
 
-Divide a concept by its callers. Write what someone installs each part to do, then list the packages and native libraries that caller loads:
-
-| [INDEX] | [CASE]                                                            | [DIVISION]                                            |
-| :-----: | :---------------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Part needs a dependency its neighbors' callers never use          | Package from the first type that names the dependency |
-|  [02]   | Part's callers load dependencies the part never names             | Package over the lightest part                        |
-|  [03]   | Parts share a dependency, and different callers install them      | Package each                                          |
-|  [04]   | Parts with the same callers call each other or share `internal`   | One package                                           |
-|  [05]   | Part adds no dependency, and its readers already load the package | Folder                                                |
-
-- Dependencies worth a package are host SDKs, UI toolkits, native libraries, storage engines, exporters, and target frameworks
-- Lightest part, which every other part references, keeps the concept's name and holds at its root what they all read (errors, host calls, units)
+Use [file organization](../FileOrganization.md#02-packages) to divide a concept by its callers. Each part here is a package of its own, as an assembly loads whole:
+- Target frameworks divide packages as dependencies do
 - Types of `<Prefix>.<Concept>` need no `using` inside `<Prefix>.<Concept>.<Part>`, as C# searches enclosing namespaces
 - Assemblies raise the reasons of the part they extend, and declare a reason type of their own for causes that part cannot name
 - Lightest part binding a native library installs it, and every assembly binding it releases at one version, as a process loads a single copy
-
-Parts reference lighter parts alone. Circles between parts with different callers break at the member that closes them:
-- Type both read -> the lighter part
-- Case of a closed type that names the heavier part -> type of the heavier part
-- Behavior the heavier part supplies -> open value or function the lighter part declares and receives
-- Operation of the heavier part on the lighter one's type -> extension block in the heavier part
+- Operations a heavier part adds to a type of the lighter one sit in an extension block of the heavier part
+- `internal` members a part still reads after a split become public operations of the lighter part, or move into the part reading them
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                                    |
 | :-----: | :-------------------------------------------------------------- | :----------------------------------------------------------- |
@@ -114,6 +100,10 @@ Public API is what a project outside the repository constructs, matches, receive
 - Public types nest in another type as cases of its closed record or union alone
 - Repeated tuples become a named type once they are one value with operations of its own
 - Tuple elements a host reads by name to bind an override keep the host's spelling
+- `[Description]` states what a public signature cannot, as source holds no comments, written `[property: Description]` on a record parameter
+- Members a native listing describes take their meaning, unit, and range from it, with no `[Description]` of their own
+- Native records stay `internal`, filled by a record with typed units that callers edit
+- Native records are public where a caller hands them to native code of its own, or reads small values in bulk
 - Flags enums name their zero `None`
 - Interfaces stand for contracts hosts or clients implement, and a lone internal implementation is a concrete type
 - Products make public the types their host constructs by reflection (a Rhino panel), and nothing else
