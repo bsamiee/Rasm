@@ -16,6 +16,7 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::reported;
+using graphics::scheduling::Schedule;
 using graphics::simulation::count_of;
 using graphics::simulation::longest_of;
 using graphics::simulation::valid;
@@ -48,10 +49,10 @@ auto draw_grains(const simulation_library& library, const simulation_drawing& dr
             .textures = {drawing.target, drawing.background, drawing.light, drawing.transmission},
             .arguments = {{.slot = 0U, .value = Range{.buffer = marks}}}
         };
-        auto schedule = library.schedule(pace);
-        return schedule.finish([&] {
+        const auto drawn = [&](Schedule& schedule) {
             return schedule.fill(Range{.buffer = marks}).and_then([&] { return grains > 0U ? schedule.run(splat) : std::expected<void, Failure>{}; }).and_then([&] { return schedule.run(compose); });
-        });
+        };
+        return library.queue().submit(drawn, {.pace = pace});
     });
 }
 

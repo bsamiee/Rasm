@@ -5,11 +5,12 @@ module SimulationLayout {
     umbrella "."
     exclude header "domain.hpp"
     exclude header "fluids/flow.hpp"
+    exclude header "growth/ground.hpp"
+    exclude header "growth/trees.hpp"
     exclude header "interface_digest.h"
     exclude header "library.hpp"
     exclude header "particles/system.hpp"
     exclude header "potentials/poisson.hpp"
-    exclude header "timeline.hpp"
     exclude header "world.hpp"
     export *
 }

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "combustion.h"
@@ -17,9 +18,8 @@
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/simulation/domain.hpp"
-#include "graphics/simulation/library.h"
 #include "graphics/simulation/potentials/poisson.hpp"
-#include "graphics/simulation/timeline.hpp"
+#include "graphics/simulation/world.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -27,85 +27,99 @@
 
 namespace graphics::simulation {
 
-struct Line {
-    std::size_t axis;
-    std::size_t length;
-};
+class Fluid {
+public:
+    struct Drive {
+        packed_float2 active;
+        float speed;
+        float uneven;
+    };
 
-struct Drive {
-    packed_float2 active;
-    float speed;
-    float uneven;
-};
+    struct Scene {
+        simulation_fluid_parameters fluid;
+        simulation_air air;
+        simulation_fuel fuel;
+        id<MTLTexture> _Nullable force;
+        Shapes sources;
+        Shapes bodies;
+        bool fenced;
+        bool warming;
+        bool colored;
+        bool aged;
+        std::vector<Drive> drives;
+        Needs needs;
+    };
 
-struct Scene {
-    simulation_fluid_parameters fluid;
-    simulation_air air;
-    simulation_fuel fuel;
-    id<MTLTexture> _Nullable force;
-    Shapes sources;
-    Shapes bodies;
-    bool fenced;
-    bool warming;
-    bool colored;
-    bool aged;
-    std::vector<Drive> drives;
-};
+    struct State {
+        id<MTLTexture> velocity;
+        id<MTLTexture> pressure;
+        id<MTLTexture> matter;
+        id<MTLTexture> burning;
+        id<MTLTexture> _Nullable color;
+        id<MTLTexture> _Nullable age;
+        id<MTLBuffer> measures;
+        simulation_air air;
+        simulation_fuel fuel;
+        float interval{};
+        Enclosure enclosure{};
+        std::shared_ptr<const Lease> enclosed{};
+        std::vector<std::shared_ptr<const Lease>> leases{};
+    };
 
-struct Flow_state {
-    id<MTLTexture> velocity;
-    id<MTLTexture> pressure;
-    id<MTLTexture> matter;
-    id<MTLTexture> burning;
-    id<MTLTexture> _Nullable color{};
-    id<MTLTexture> _Nullable age{};
-    float crossed{};
-    float uneven{};
-    float interval{};
+    static auto open(const simulation_library& library, const simulation_domain& domain, const simulation_resolution& resolution) -> std::expected<Fluid, scheduling::Failure>;
 
-    auto textures() const -> std::array<id<MTLTexture> _Nullable, 6> { return {velocity, pressure, matter, burning, color, age}; }
-};
+    auto domain() const -> const simulation_domain& { return domain_; }
 
-}
+    auto scene(const simulation_fluid_scene& stated, float frame) const -> std::expected<Scene, scheduling::Failure>;
+    auto field(const State& state, simulation_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_volume, scheduling::Failure>;
 
-struct simulation_fluid {
-    simulation_library library;
-    simulation_domain domain;
-    simulation_resolution resolution;
-    graphics::simulation::Timeline<graphics::simulation::Scene, graphics::simulation::Flow_state> timeline;
-    std::vector<graphics::simulation::Level> levels;
-    graphics::simulation::Flow_state standing{};
-    graphics::simulation::Flow_state fresh{};
-    id<MTLBuffer> measures;
-    graphics::scheduling::Transients drafts;
-    id<MTLTexture> _Nullable color_draft{};
-    id<MTLTexture> _Nullable age_draft{};
-    graphics::simulation::Enclosure enclosure{};
-    graphics::simulation::Enclosure enclosure_next{};
-    std::shared_ptr<const graphics::simulation::Scene> scene{};
+    auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure>;
+    auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure>;
+    auto checked(const State& state) const -> std::expected<void, scheduling::Failure>;
 
-    auto edit(const simulation_fluid_scene& next) -> std::expected<void, graphics::scheduling::Failure>;
-    auto advance(double time, scheduling_pace pace) -> std::expected<void, graphics::scheduling::Failure>;
-    auto stored(graphics::simulation::Flow_state& state, bool colored, bool aged) const -> std::expected<void, graphics::scheduling::Failure>;
-    auto field(simulation_quantity quantity, std::uint32_t slot) const -> std::expected<field_volume, graphics::scheduling::Failure>;
+    auto joined(const Scene&, const Scene& next) const -> Scene { return next; }
 
 private:
+    struct Line {
+        std::size_t axis;
+        std::size_t length;
+    };
+
+    struct Drafts {
+        std::vector<Level> levels;
+        id<MTLTexture> _Nullable color;
+        id<MTLTexture> _Nullable age;
+    };
+
     struct Span {
         double start;
         float interval;
         bool even;
     };
 
-    auto lines() const -> std::vector<graphics::simulation::Line>;
+    Fluid(const simulation_domain& domain, const simulation_resolution& resolution, std::vector<Level> levels, scheduling::Transients drafts)
+        : domain_{domain}, resolution_{resolution}, levels_{std::move(levels)}, drafts_{std::move(drafts)} {}
+
+    auto cells() const -> MTLSize { return levels_.front().cells; }
+
+    auto lines() const -> std::vector<Line>;
     auto direct(bool fenced) const -> bool;
-    auto transformed() const -> std::vector<graphics::scheduling::Pass>;
-    auto entered(graphics::scheduling::Schedule& schedule) -> std::expected<void, graphics::scheduling::Failure>;
-    auto stepped(graphics::scheduling::Schedule& schedule, const graphics::simulation::Flow_state& from, const graphics::simulation::Flow_state& into, Span span) const
-        -> std::expected<void, graphics::scheduling::Failure>;
-    auto framed(graphics::scheduling::Schedule& schedule) -> std::expected<void, graphics::scheduling::Failure>;
-    auto driven(double start, float graphics::simulation::Drive::* measure) const -> float;
-    auto spared() -> std::optional<graphics::simulation::Flow_state>;
-    auto restored(graphics::scheduling::Schedule& schedule, const std::optional<graphics::simulation::Flow_state>& kept) -> std::expected<void, graphics::scheduling::Failure>;
+    auto transformed(const Level& finest) const -> std::vector<scheduling::Pass>;
+    auto furnished(Fresh& fresh, const Scene& scene) const -> State;
+    auto enclosed(Step& step, const Scene& scene, State state) const -> std::expected<State, scheduling::Failure>;
+    auto divided(const Scene& scene, const Drafts& drafts, const State& from, const State& into, Span span) const -> std::vector<scheduling::Pass>;
+    auto measured(const Scene& scene, const State& state, Span span) const -> scheduling::Pass;
+
+    simulation_domain domain_;
+    simulation_resolution resolution_;
+    std::vector<Level> levels_;
+    scheduling::Transients drafts_;
+};
+
+}
+
+struct simulation_fluid {
+    graphics::simulation::Handle<graphics::simulation::Fluid> held;
 };
 
 #pragma clang assume_nonnull end

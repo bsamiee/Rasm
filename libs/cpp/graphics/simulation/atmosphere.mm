@@ -18,6 +18,7 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::reported;
+using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
 using graphics::scheduling::texture;
 using graphics::simulation::extent;
@@ -127,8 +128,7 @@ auto render_atmosphere(const simulation_library& library, const atmosphere_scene
                 .weight = samples
             }
         };
-        auto schedule = library.schedule(pace);
-        return schedule.finish(schedule.run(passes));
+        return library.queue().submit([&](Schedule& schedule) { return schedule.run(passes); }, {.pace = pace});
     });
 }
 

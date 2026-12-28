@@ -21,6 +21,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/fluids/flow.h"
 #include "library.hpp"
 
@@ -93,11 +94,24 @@ inline auto allocatable(MTLSize cells) -> std::expected<MTLSize, scheduling::Fai
     return valid({{.holds = longest_of(cells) <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).transform([&] { return cells; });
 }
 
-template <std::size_t Count>
-auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> std::expected<std::array<id<MTLTexture>, Count>, scheduling::Failure> {
-    return data::outcomes::each(wanted, [](const scheduling::Shape& shape) static { return allocatable(shape.extent).transform([](MTLSize) static {}); }).and_then([&] {
-        return textures(device, wanted);
-    });
+// --- [FIELDS]
+
+inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, std::uint32_t slot, double time) -> field_volume {
+    const auto beyond = [&](std::size_t axis) {
+        const auto lower = std::span{domain.lower}[axis];
+        const bool held = along(extent(texture), axis) == 1U || (lower == simulation_side_closed && std::span{domain.upper}[axis] == simulation_side_closed);
+        return lower == simulation_side_periodic ? metal_wrap_mode_code_periodic : held ? metal_wrap_mode_code_clamp : metal_wrap_mode_code_black;
+    };
+    return {
+        .volume = {.texture = (__bridge void*)texture, .content = field_picture_content_data, .slot = slot},
+        .place = {.basis = field_basis_site},
+        .extent = domain.size,
+        .sides = {beyond(0U), beyond(1U), beyond(2U)},
+        .unit = parameter_unit_one,
+        .scale = 1.0F,
+        .lanes = 1U,
+        .time = static_cast<float>(time)
+    };
 }
 
 // --- [SHAPES]

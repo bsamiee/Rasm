@@ -22,8 +22,10 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
@@ -92,6 +94,12 @@ public:
         return storing_.kept([&] { return pool_.get().room(std::saturating_mul(std::max(count, 1UZ), sizeof(Item)), options, lease_); });
     }
 
+    auto kept(const scheduling_resource& content, const scheduling::Shape& shape) -> std::expected<id<MTLResource>, scheduling::Failure> {
+        constexpr auto erased = [](id<MTLResource> made) static { return made; };
+        return content.kind == scheduling_resource_kind_buffer ? pool_.get().room(content.bytes, MTLResourceStorageModePrivate, lease_).transform(erased)
+                                                               : pool_.get().image(shape, lease_).transform(erased);
+    }
+
     auto lease() const -> std::expected<std::shared_ptr<const Lease>, scheduling::Failure> {
         return storing_.outcome.transform([&] -> std::shared_ptr<const Lease> { return lease_; });
     }
@@ -119,11 +127,15 @@ template <typename Solver>
 class Track;
 
 struct Step {
+    const scheduling::Executor& executor;
     scheduling::Schedule& schedule;
     Pool& pool;
+    std::vector<std::shared_ptr<const void>>& retained;
     Moment moment;
     std::uint64_t order;
     bool begins;
+
+    auto run(scheduling::Operation operation, Fresh& fresh) -> std::expected<void, scheduling::Failure>;
 
     template <typename Solver>
     auto state(const Track<Solver>& followed [[clang::lifetimebound]]) const -> std::optional<const typename Solver::State&> {
@@ -307,7 +319,7 @@ struct Frame {
 class World {
 public:
     World(simulation_library library, simulation_clock clock)
-        : library_{std::move(library)}, clock_{std::make_shared<const simulation_clock>(clock)}, pool_{library_.device()} {}
+        : library_{std::move(library)}, clock_{std::make_shared<const simulation_clock>(clock)}, pool_{library_.queue().memory()} {}
 
     World(World&&) = delete;
 

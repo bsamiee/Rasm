@@ -29,6 +29,7 @@ typedef struct simulation_library simulation_library;
     const scheduling_shaders* shaders,
     size_t count,
     const char* _Nullable archives MEANING("Folder of compiled pipelines the library owns, null to compile them each time"),
+    scheduling_memory memory MEANING("How the solvers ask the caller for memory. All zeros take what the device recommends"),
     simulation_library* _Nullable* _Nonnull library,
     void* _Nullable* _Nullable error);
 

@@ -8,6 +8,7 @@ using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Pass;
 using graphics::scheduling::reported;
+using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
 using graphics::simulation::furnished;
 using graphics::simulation::textures;
@@ -110,8 +111,7 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
                 };
             };
             passes.append_range(data::outcomes::borrowed(foam).transform(foaming));
-            auto schedule = ocean->library.schedule(pace);
-            return schedule.finish(schedule.run(passes)).transform([&] {
+            return ocean->library.queue().submit([&](Schedule& schedule) { return schedule.run(passes); }, {.pace = pace}).transform([&] {
                 ocean->drawn = true;
                 std::ranges::swap(ocean->waves, ocean->draft);
                 ocean->foam = foam != nullptr ? std::array{ocean->foam[1], ocean->foam[0]} : decltype(ocean->foam){};
