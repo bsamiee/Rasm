@@ -1,8 +1,10 @@
 """Mix a result back over the picture it started from, by a blend mode, an opacity and masks."""
 
+from collections.abc import Callable, Iterable
 from enum import Enum
 import functools
-from typing import Annotated, Final, TYPE_CHECKING
+from itertools import count
+from typing import Annotated, Final, Protocol, TYPE_CHECKING
 
 import bpy
 import msgspec
