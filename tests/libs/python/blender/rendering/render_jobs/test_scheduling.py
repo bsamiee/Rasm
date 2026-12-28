@@ -59,21 +59,21 @@ def test_render_queue_refuses_out_of_range_cyclic_and_orphan_raw_prerequisites(m
         make_queue(jobs=(make_job(raw_frames=()), make_job(prerequisites=(0,), raw_source=0)))
 
 
-@pytest.mark.parametrize("change", [{"tile": 512}, {"whole_output": True}, {"layer": "Hero"}, {"digest": bytes(31) + b"1"}, {"samples": 64}, {"output_root": "/takes/2"}])
+@pytest.mark.parametrize("change", [{"whole_output": True}, {"layer": "Hero"}, {"digest": bytes(31) + b"1"}, {"samples": 64}, {"output_root": "/takes/2"}])
 def test_a_job_that_renders_otherwise_gets_another_key(make_job: partial[Job], make_queue: partial[RenderQueue], change: dict[str, object]) -> None:
     """Finished frames are held by job key, so those of one job never count for a job that shows something else."""
     assert make_queue(jobs=(make_job(),)).keys != make_queue(jobs=(make_job(**change),)).keys
 
 
 def test_a_job_keeps_its_key_when_the_queue_around_it_changes(make_job: partial[Job], make_queue: partial[RenderQueue]) -> None:
-    """More frames, another position and a renumbered source leave finished frames standing. A movie is one file, so its range is part of it."""
+    """More frames, smaller tiles, another position and a renumbered source leave finished frames standing. A movie is one file, so its range is part of it."""
     producer, reader = make_job(scene="Source", raw_frames=(1, 2, 3)), make_job(scene="Blend", prerequisites=(1,), raw_source=1)
     queue = make_queue(jobs=(make_job(scene="Other"), producer, reader))
     arranged = settled(queue.arranged((1, 2)))
     assert arranged.keys == queue.keys[1:]
     assert (arranged.jobs[1].prerequisites, arranged.jobs[1].raw_source) == ((0,), 0)
     longer = Frames(start=1, end=9, step=1)
-    assert make_queue(jobs=(make_job(frames=longer),)).keys == make_queue(jobs=(make_job(),)).keys
+    assert make_queue(jobs=(make_job(frames=longer, tile=512),)).keys == make_queue(jobs=(make_job(),)).keys
     assert make_queue(jobs=(make_job(frames=longer, whole_output=True),)).keys != make_queue(jobs=(make_job(whole_output=True),)).keys
 
 

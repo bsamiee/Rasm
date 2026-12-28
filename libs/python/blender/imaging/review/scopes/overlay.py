@@ -17,7 +17,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import Overlay, RedrawSignal
 from rasm.addons.drawing.plots import Plot
-from rasm.addons.image_editor.viewers import image_editors, RENDER_SHOWN
+from rasm.addons.image_editor.viewers import image_editors, image_shown
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
@@ -59,7 +59,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
     kind: ScopeKind
     source: Callable[[Addon, bpy.types.Scene], Outcome[Option[ScopeSample]]]
     enabled: Callable[[Addon, bpy.types.Screen], Outcome[bool]] = lambda _addon, _screen: Ok(True)
-    shown: Condition = msgspec.field(default_factory=lambda: RENDER_SHOWN)
+    shown: Condition = msgspec.field(default_factory=lambda: image_shown("RENDER_RESULT"))
     units: float = 10.0
     anchor: float = 0.0
 

@@ -17,7 +17,7 @@ from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
 from expression import snd
 
 from rasm.addons.addon import Addon
-from rasm.addons.image_editor.viewers import RENDER_SHOWN
+from rasm.addons.image_editor.viewers import image_shown
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.text import Label, Line
@@ -99,7 +99,7 @@ single: Final = Panel(
     items=(
         Layout(_still, prerequisites=(exports,)),
         *layered,
-        Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=RENDER_SHOWN),
+        Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=image_shown("RENDER_RESULT")),
         Label(_tiff_layers),
     ),
     use_property_split=False,

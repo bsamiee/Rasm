@@ -203,4 +203,4 @@ def write_splines(curve: bpy.types.Curve, bevel: float, loops: tuple[tuple[NDArr
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ANALEMMAS", "ANALEMMA_CURVE", "SKY_BAND", "SKY_BAND_MESH", "SUN", "SUN_LIGHT", "SolarStudy", "SunPathStyle", "move_sun", "place_sun", "remove_sun"]
+__all__ = ["SolarStudy", "SunPathStyle", "move_sun", "place_sun", "remove_sun"]

@@ -36,7 +36,7 @@ from rasm.render_jobs.outputs import NumberKey, Output
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
 from rasm.render_jobs.queues.inventory import FixedCamera, Job, RenderQueue
 from rasm.render_jobs.workers.commands import RunCommand
-from rasm.render_jobs.workers.targets import Machines, SUBMISSION_DECODER
+from rasm.render_jobs.workers.targets import MachinePool, SUBMISSION_DECODER
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -70,7 +70,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         folder = staging.with_name(arguments.plan)
         beside = QueueFiles(folder=folder.parent)
         match arguments.target:
-            case Machines(machines=machines, folder=None) as target if any(machine.command for machine in machines):
+            case MachinePool(machines=machines, folder=None) as target if any(machine.command for machine in machines):
                 submit, stores = msgspec.structs.replace(target, folder=str(beside.folder)).submit, (host.files, beside)
             case target:
                 submit, stores = target.submit, (host.files,)

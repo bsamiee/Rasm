@@ -64,4 +64,4 @@ def channels(follower: SunFollower, /, *, all_models: bool = False) -> tuple[tup
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SunFollower", "channels", "clear_solar_keys", "editable_world_trees"]
+__all__ = ["SunFollower"]

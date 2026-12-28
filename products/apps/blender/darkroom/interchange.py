@@ -16,12 +16,12 @@ from rasm.addons.operators.file_browser import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.blend_files.interchange.files import export_collection, import_file
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.designs.rows import MATERIAL_PANEL
 from rasm.materials.interchange import materials
 from rasm.materials.interchange.stages import export_hook, import_hook
 from rasm.materials.registration import MaterialRegistration
-from rasm.materials.slots import ACTIVE_OBJECT
 from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.records.faults import Fault, Outcome, Reason
 

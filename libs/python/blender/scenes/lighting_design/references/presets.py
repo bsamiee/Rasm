@@ -60,4 +60,4 @@ DISTRIBUTIONS: Final[Mapping[str, ReferenceDistribution]] = MappingProxyType(nam
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DISTRIBUTIONS", "GELS", "REFERENCES", "ReferenceFamily", "read_setup", "write_setup"]
+__all__ = ["DISTRIBUTIONS", "GELS", "REFERENCES", "read_setup", "write_setup"]

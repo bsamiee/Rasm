@@ -208,7 +208,7 @@ class _Supervisor:
         """Hands a worker its tasks and looks at the queue while it renders them.
 
         Returns:
-            Ok once the worker has exited, or the fault that ends it early: a task no longer this machine's, a stop, one past its time, or a queue that cannot be read.
+            Ok once the worker has exited, or the fault that ends it early: a task no longer this machine's, tiles of another size, a stop, a task past its time, or a queue that cannot be read.
         """
         lines = SimpleQueue[bytes | None]()
 
@@ -237,7 +237,8 @@ class _Supervisor:
             with self.signal:
                 running, overdue = tuple(self.handed), time.monotonic() - self.started
             progress, limit = self.progress, self.settings.task_limit
-            if progress.ending is not None or progress.stopping or self.host.machine in progress.leaving or not frozenset(running) <= frozenset(self.tasks):
+            regridded = self.queue is not None and key in self.queue.keyed and self.queue.keyed[key].tile != batch.job.tile
+            if regridded or progress.ending is not None or progress.stopping or self.host.machine in progress.leaving or not frozenset(running) <= frozenset(self.tasks):
                 return Error(Fault.of(JobReason.CANCELLED, batch.job.title))
             return Error(Fault.of(JobReason.EXPIRED, batch.job.title, member=str(limit))) if running and limit is not None and overdue > limit.total_seconds() else Ok(None)
 

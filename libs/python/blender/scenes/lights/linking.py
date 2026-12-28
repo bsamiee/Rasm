@@ -86,4 +86,4 @@ def unlink_light(light: bpy.types.Object, link: Descriptor, owner: bpy.types.Obj
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BLOCKERS", "LINK_SETS", "LINK_STATE", "RECEIVERS", "link_light", "unlink_light"]
+__all__ = ["BLOCKERS", "RECEIVERS", "link_light", "unlink_light"]

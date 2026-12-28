@@ -105,4 +105,4 @@ def active_slots(environment: Environment) -> tuple[tuple[RaySlot, Backdrop], ..
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Backdrop", "BackdropSource", "Environment"]
+__all__ = ()

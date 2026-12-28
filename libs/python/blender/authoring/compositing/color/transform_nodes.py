@@ -3,7 +3,6 @@
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial, reduce
 from itertools import groupby
-from math import log
 
 import bpy
 from expression import Ok, Some
@@ -11,7 +10,7 @@ import numpy
 import PyOpenColorIO
 
 from rasm.compositing.color.luts import curved, latticed
-from rasm.compositing.color.transforms import AXES, cdl, gamut_compression
+from rasm.compositing.color.transforms import AXES, cdl, gamut_compression, logged
 from rasm.nodes.expressions.conditions import where
 from rasm.nodes.expressions.matrices import combine_matrix, transform_point
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, math, positive, vector_math
@@ -67,7 +66,7 @@ def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Trans
         case PyOpenColorIO.RangeTransform() if forward:
             return lambda color: Ok(ranged(operation, color))
         case PyOpenColorIO.LogAffineTransform() | PyOpenColorIO.LogCameraTransform():
-            return lambda color: Ok(logged(operation, color, forward=forward))
+            return lambda color: Ok(per_channel(color, logged(operation, forward=forward)))
         case PyOpenColorIO.ExponentTransform():
             return lambda color: Ok(raised(operation, color, forward=forward))
         case PyOpenColorIO.ExponentWithLinearTransform() if operation.getNegativeStyle() == PyOpenColorIO.NEGATIVE_LINEAR:
@@ -108,38 +107,6 @@ def ranged(operation: PyOpenColorIO.RangeTransform, color: Expr) -> Expr:
     low = leaving[0] if operation.hasMinOutValue() else -float(numpy.finfo(numpy.float32).max)
     high = leaving[-1] if operation.hasMaxOutValue() else float(numpy.finfo(numpy.float32).max)
     return clamp(fitted, low, high)
-
-
-def logged(operation: PyOpenColorIO.LogAffineTransform | PyOpenColorIO.LogCameraTransform, color: Expr, *, forward: bool) -> Expr:
-    """Encodes light on a logarithmic scale, or decodes it, a camera curve running straight below its break."""
-    base = operation.getBase()
-    log_slope, log_offset, slope, offset = operation.getLogSideSlopeValue(), operation.getLogSideOffsetValue(), operation.getLinSideSlopeValue(), operation.getLinSideOffsetValue()
-    tiny = float(numpy.finfo(numpy.float32).tiny)
-
-    def encoded(value: Expr, at: int) -> Expr:
-        argument = math("MAXIMUM", math("MULTIPLY_ADD", value, slope[at], offset[at]), tiny)
-        return math("MULTIPLY_ADD", math("LOGARITHM", argument, base), log_slope[at], log_offset[at])
-
-    def decoded(value: Expr, at: int) -> Expr:
-        power = math("POWER", base, math("MULTIPLY_ADD", value, 1.0 / log_slope[at], -log_offset[at] / log_slope[at]))
-        return math("MULTIPLY_ADD", power, 1.0 / slope[at], -offset[at] / slope[at])
-
-    curve = encoded if forward else decoded
-    match operation:
-        case PyOpenColorIO.LogCameraTransform():
-            breaks = operation.getLinSideBreakValue()
-            arguments = tuple(slope[at] * breaks[at] + offset[at] for at in range(3))
-            lines = operation.getLinearSlopeValue() if operation.isLinearSlopeValueSet() else [log_slope[at] * slope[at] / (arguments[at] * log(base)) for at in range(3)]
-            ends = tuple(log_slope[at] * log(arguments[at], base) + log_offset[at] for at in range(3))
-            shifts = tuple(ends[at] - lines[at] * breaks[at] for at in range(3))
-
-            def broken(value: Expr, at: int) -> Expr:
-                straight = math("MULTIPLY_ADD", value, lines[at], shifts[at]) if forward else math("MULTIPLY_ADD", value, 1.0 / lines[at], -shifts[at] / lines[at])
-                return where(value < (breaks[at] if forward else ends[at]), straight, curve(value, at))
-
-            return per_channel(color, broken)
-        case _:
-            return per_channel(color, curve)
 
 
 def raised(operation: PyOpenColorIO.ExponentTransform, color: Expr, *, forward: bool) -> Expr:

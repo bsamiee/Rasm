@@ -13,7 +13,7 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.image_editor.quads import PickPoint, rectangle_picker
-from rasm.addons.image_editor.viewers import RENDER_VIEWER, shown_image
+from rasm.addons.image_editor.viewers import shown_image
 from rasm.addons.layout.buttons import Button
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
@@ -236,7 +236,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return entering.bind(partial(connected_viewer, call.addon, entry, keyed_nodes))
 
         def focus_editors(node_state: EditorState, viewer_state: EditorState, manager: bpy.types.WindowManager) -> Outcome[OperatorResult]:
-            render_viewers = AreaQuery(space=bpy.types.SpaceImageEditor, shows=RENDER_VIEWER).areas(manager.windows)
+            render_viewers = AreaQuery(space=bpy.types.SpaceImageEditor, ui_type="RENDER_VIEWER").areas(manager.windows)
             node_editors_open = node_query.areas(manager.windows)
             applied_viewers = accumulated(viewer_state.applied(at) for at in render_viewers)
             applied_nodes = Block.of_seq(node_editors_open).try_head().map(lambda at: node_state.applied(at).map(lambda _: True)).default_value(Ok(False))

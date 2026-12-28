@@ -47,4 +47,4 @@ def show_surface(item: bpy.types.Object, surface: Input, ownership: Ownership[bp
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["show_surface"]
+__all__ = ()
