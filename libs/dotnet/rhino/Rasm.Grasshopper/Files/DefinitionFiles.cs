@@ -1,6 +1,7 @@
 using Eto.Drawing;
 using Grasshopper2;
 using Grasshopper2.Doc;
+using Grasshopper2.Extensions;
 using Grasshopper2.Framework;
 using Grasshopper2.Interop;
 using Grasshopper2.SpecialObjects;
