@@ -173,7 +173,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => from shot in Shot.Filter(_ => Time.IsSome)
            let before = Ahead(Number - 1, None).Map(held => held.Input.Converted(held.Context.Encoding, encoding)).IfFail(seen)
            let seconds = (float)(1d / shot.Rate)
-           select (Field(new Reprojection.Flow(seen, before, FlowSettings.Default)), ShadingTypes.motion_field_displacement(-seconds), seconds);
+           select (Motion(seen, before), ShadingTypes.motion_field_displacement(-seconds), seconds);
 
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));

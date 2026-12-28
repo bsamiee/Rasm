@@ -2,9 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
@@ -77,7 +75,7 @@ public sealed record FormGuides : IDomains<FormGuides> {
            from outlines in Outlines ? Parted(context).Map(Some) : Fin.Succ(Option<Picture>.None)
            select (new Printing.Form(seen, smoothing) {
                Strokes = Strokes.Map(stroke => Within(stroke, context)).Strict(), Positions = surface, Normals = normals.Map(frame => Laid(frame, context)), Outlines = outlines,
-           }, Moved(seen, encoding, context));
+           }, Carried ? context.Since(seen, encoding) : None);
 
     private static Fin<Picture> Parted(EffectContext context)
         => from depth in context.Required(PlaneRole.Depth)
@@ -86,12 +84,6 @@ public sealed record FormGuides : IDomains<FormGuides> {
                (new ContourMarks.Silhouette(GeometryOutline.Default.Step), depth), .. context.Guide(PlaneRole.ObjectId).Map(static things => ((ContourMarks)new ContourMarks.Identity(), things)).ToSeq(),
            ])
            select (Picture)new Picture.Filtered(depth, new ImageFilter.Outlines(line) { Depth = Some(depth), Lens = Some(camera.Lens) });
-
-    private Option<(Picture Vectors, motion_field Field, float Seconds)> Moved(Picture seen, ColorEncoding encoding, EffectContext context)
-        => from shot in context.Shot.Filter(_ => Carried && context.Time.IsSome)
-           let before = context.Ahead(context.Number - 1, None).Map(held => held.Input.Converted(held.Context.Encoding, encoding)).IfFail(seen)
-           let seconds = (float)(1d / shot.Rate)
-           select (context.Field(new Reprojection.Flow(seen, before, FlowSettings.Default)), ShadingTypes.motion_field_displacement(-seconds), seconds);
 
     // --- [PLACES]
 
