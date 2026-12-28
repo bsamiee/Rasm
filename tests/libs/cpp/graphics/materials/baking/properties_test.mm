@@ -161,10 +161,10 @@ auto specimens() {
                 0x1p-11F),
             observe(@{@"stage" : @"material_granules", @"base" : @"sports_floor", @"bed" : @"crushed"}, 0x1p-11F),
             observe(
-                @{@"stage" : @"material_pressed",
+                @{@"stage" : @"material_molded",
                     @"base" : @"epdm_granules",
                     @"granules" : @{@"bed" : @"crushed"},
-                    @"mold" : @{@"grain" : pressed}},
+                    @"grain" : pressed},
                 0x1p-11F),
             observe(@{@"stage" : @"material_acoustic_tile", @"base" : @"fissured", @"body" : body, @"pinholes" : pinholes}, 0x1p-12F, {0.15F, 0.15F}),
             observe(
