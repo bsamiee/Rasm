@@ -41,7 +41,9 @@ using graphics::emulation::Image;
 using graphics::emulation::Image_scalar;
 using graphics::emulation::Raster;
 using graphics::emulation::Raster_shape;
+using graphics::scheduling::role_mask;
 using graphics::scheduling::Supplied;
+using graphics::scheduling::with_plan;
 
 namespace {
 
@@ -123,28 +125,16 @@ auto write(const std::filesystem::path& file, const Image& image) -> void {
 
 // --- [PLANS]
 
-auto bits(const std::ranges::input_range auto& roles) -> std::uint64_t {
-    return std::ranges::fold_left(roles, std::uint64_t{0U}, [](std::uint64_t held, std::uint32_t role) static { return held | std::uint64_t{1U} << role; });
-}
-
 auto reason_of(const scheduling_refusal& refusal) -> std::string {
     const auto place = refusal.row > 0U ? std::format(" of row {}", refusal.row - 1U) : std::string{};
     return refusal.control == nullptr ? std::string{"memory ran out for the plan of the print"}
                                       : std::format("{}{} is {:g}, outside {:g} to {:g}", refusal.control, place, refusal.value, refusal.least, refusal.most);
 }
 
-auto planned(const auto& job, const scheduling_request& request, auto make) -> std::expected<std::vector<std::byte>, std::string> {
-    scheduling_refusal refusal{};
-    std::vector<std::byte> storage(make(&job, &request, nullptr, 0U, &refusal));
-    const auto written = storage.empty() ? 0UZ : make(&job, &request, storage.data(), storage.size(), &refusal);
-    return written > 0U ? std::expected<std::vector<std::byte>, std::string>{std::move(storage)} : std::unexpected{reason_of(refusal)};
-}
-
 template <typename Form>
 auto printed(const imaging_print_proof& proof, scheduling_request request, Images images, Form form) -> std::expected<Images, std::string> {
-    request.held = bits(images.supplied | std::views::transform(&Supplied::role));
-    return planned(proof, request, imaging_print_plan).and_then([&](const std::vector<std::byte>& storage) {
-        const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    request.held = role_mask(images.supplied | std::views::transform(&Supplied::role));
+    return with_plan(proof, request, imaging_print_plan, reason_of, [&](const scheduling_plan& plan) {
         const auto asked = [&](const scheduling_resource& resource) { return resource.source == scheduling_source_caller && !std::ranges::contains(images.supplied, resource.role, &Supplied::role); };
         std::ranges::for_each(borrowed(plan.resources, plan.resource_count) | std::views::filter(asked),
             [&](const scheduling_resource& resource) { images.make(resource.role, graphics::scheduling::shape_of(resource)); });
@@ -174,7 +164,7 @@ auto proof_of(std::size_t at) -> imaging_print_proof {
 }
 
 auto tables_of(std::size_t at, const std::filesystem::path& folder) -> std::expected<Images, std::string> {
-    const auto wanted = bits(std::array{imaging_print_role_inks, imaging_print_role_separations, imaging_print_role_thresholds})
+    const auto wanted = role_mask(std::array{imaging_print_role_inks, imaging_print_role_separations, imaging_print_role_thresholds})
                         | (((std::uint64_t{1U} << (2U * imaging_screen_tile_fields)) - 1U) << imaging_print_role_rows);
     Images pictures{};
     const auto load = [&](const Picture& picture) -> std::expected<void, std::string> {
@@ -192,16 +182,15 @@ auto tables_of(std::size_t at, const std::filesystem::path& folder) -> std::expe
     const auto draw = [&]() -> std::expected<void, std::string> {
         const auto& strokes = sheets[at].strokes;
         const imaging_warp_brushing job{.work = {.count = static_cast<std::uint32_t>(strokes.size())}, .strokes = strokes.data()};
-        const scheduling_request request{.width = proof.columns, .height = proof.rows, .wanted = bits(std::array{imaging_warp_strokes_role_offsets})};
-        return planned(job, request, imaging_warp_strokes_plan).and_then([&](const std::vector<std::byte>& storage) {
-            const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+        const scheduling_request request{.width = proof.columns, .height = proof.rows, .wanted = role_mask(std::array{imaging_warp_strokes_role_offsets})};
+        return with_plan(job, request, imaging_warp_strokes_plan, reason_of, [&](const scheduling_plan& plan) {
             const auto& plane = pictures.make(imaging_print_role_strokes, {.lanes = 2U, .width = proof.columns, .height = proof.rows});
             return graphics::scheduling::run(plan, std::array{Supplied{.role = imaging_warp_strokes_role_offsets, .image = &plane}});
         });
     };
-    return each(sheets[at].pictures, load)
-        .and_then([&] { return sheets[at].strokes.empty() ? std::expected<void, std::string>{} : draw(); })
-        .and_then([&] { return printed(proof, {.width = 1U, .height = 1U, .wanted = wanted}, std::move(pictures), kept); });
+    return each(sheets[at].pictures, load).and_then([&] { return sheets[at].strokes.empty() ? std::expected<void, std::string>{} : draw(); }).and_then([&] {
+        return printed(proof, {.width = 1U, .height = 1U, .wanted = wanted}, std::move(pictures), kept);
+    });
 }
 
 auto formed(std::span<const Images> given, std::size_t at, const Window& window, std::uint64_t wanted) -> std::expected<Images, std::string> {
@@ -214,7 +203,7 @@ auto formed(std::span<const Images> given, std::size_t at, const Window& window,
     std::deque<Images> lent{};
     Images images{.supplied = given[at].supplied};
     const auto lend = [&](const Neighbor& neighbor) {
-        return formed(given, neighbor.sheet - 1U, neighbor.window, bits(neighbor.planes | std::views::transform(&Handed::made))).transform([&](Images made) {
+        return formed(given, neighbor.sheet - 1U, neighbor.window, role_mask(neighbor.planes | std::views::transform(&Handed::made))).transform([&](Images made) {
             const auto& held = lent.emplace_back(std::move(made));
             std::ranges::transform(neighbor.planes, std::back_inserter(images.supplied), [&](const Handed& plane) { return Supplied{.role = plane.read, .image = &held[plane.made]}; });
         });
@@ -274,7 +263,7 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
             .columns = window->columns,
             .rows = window->rows
         };
-        return formed(held->given, top, shown, bits(planes)).and_then([&](const Images& images) -> std::expected<void, std::string> {
+        return formed(held->given, top, shown, role_mask(planes)).and_then([&](const Images& images) -> std::expected<void, std::string> {
             float caliper = proof.process.stock.grade.weight / proof.process.stock.grade.density;
             std::vector asked(std::from_range, borrowed(lanes, count));
             const Bindings bindings{

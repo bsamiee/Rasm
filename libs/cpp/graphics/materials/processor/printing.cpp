@@ -8,12 +8,13 @@
 #include <format>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "graphics/emulation/image.hxx"
 #include "graphics/emulation/raster.hxx"
 #include "graphics/imaging/presets.h"
@@ -27,11 +28,13 @@
 
 using data::outcomes::borrowed;
 using graphics::emulation::Image;
+using graphics::emulation::Image_lane;
 using graphics::emulation::Image_level;
 using graphics::emulation::Raster_shape;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
+using graphics::scheduling::role_mask;
 using graphics::scheduling::Supplied;
 
 namespace {
@@ -49,44 +52,43 @@ constexpr auto proof_of(const auto&) -> const imaging_print_proof* _Nullable { r
 
 auto chosen(std::string_view name) -> std::optional<const imaging_print_proof&> {
 #define PRESS(type, called, title, source, value) Press{.name = #called, .proof = proof_of(value)},
-    static const std::array presses{GRAPHICS_IMAGING_PRESETS(PRESS)};
+    static constexpr auto presses = [] static {
+        constexpr auto all = std::to_array<Press>({GRAPHICS_IMAGING_PRESETS(PRESS)});
+        constexpr auto prints = [](const Press& press) static { return press.proof != nullptr; };
+        std::array<Press, std::ranges::count_if(all, prints)> named{};
+        std::ranges::copy_if(all, named.begin(), prints);
+        return named;
+    }();
 #undef PRESS
-    const auto found = std::ranges::find_if(presses, [&](const Press& press) { return press.proof != nullptr && press.name == name; });
-    return borrowed(found, presses.end()).and_then([](const Press& press) static { return borrowed(press.proof); });
+    return data::outcomes::find(presses, name, &Press::name).and_then([](const Press& press) static { return borrowed(press.proof); });
 }
 
 // --- [PLANES]
 
 struct Plane {
     imaging_print_role role;
-    float* pixels;
+    Image_level level;
+    Image image{};
 };
 
-auto printed(const imaging_print_proof& proof, const material_print_job& job, std::span<const Plane> given, std::span<const Plane> wanted) -> std::expected<void, Failure> {
-    const auto mask = [](std::span<const Plane> planes) static {
-        return std::ranges::fold_left(planes, std::uint64_t{}, [](std::uint64_t bits, const Plane& plane) static { return bits | (std::uint64_t{1U} << plane.role); });
+template <std::size_t Inputs, std::size_t Outputs>
+auto printed(const imaging_print_proof& proof, const material_print_job& job, std::array<Plane, Inputs> given, std::array<Plane, Outputs> wanted) -> std::expected<void, Failure> {
+    const auto roles = std::views::transform(&Plane::role);
+    const scheduling_request request{.width = job.width, .height = job.height, .held = role_mask(given | roles), .wanted = role_mask(wanted | roles)};
+    const auto refused = [](const scheduling_refusal& reason) static {
+        const auto row = reason.row > 0U ? std::format(" of row {}", reason.row - 1U) : std::string{};
+        return reason.control == nullptr ? Failure{.cause = Cause::out_of_memory, .message = "The print plan ran out of memory"}
+                                         : Failure{.cause = Cause::invalid, .message = std::format("{}{} is {}, outside {} to {}", reason.control, row, reason.value, reason.least, reason.most)};
     };
-    const scheduling_request request{.width = job.width, .height = job.height, .held = mask(given), .wanted = mask(wanted)};
-    scheduling_refusal refusal{};
-    std::vector<std::byte> storage(imaging_print_plan(&proof, &request, nullptr, 0U, &refusal));
-    const auto written = storage.empty() ? 0UZ : imaging_print_plan(&proof, &request, storage.data(), storage.size(), &refusal);
-    const auto run = [&] {
-        const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
-        const auto planes = std::views::concat(given, wanted);
-        const auto levels = planes | std::views::transform([&](const Plane& plane) {
-            const bool source = std::ranges::contains(given, plane.role, &Plane::role);
-            auto level = Raster_shape{.width = source ? job.columns : job.width, .height = source ? job.rows : job.height}.level(0U);
-            level.first = plane.pixels;
-            return level;
-        }) | std::ranges::to<std::vector>();
-        const auto images = levels | std::views::transform([](const Image_level& level) static { return Image{.level = &level}; }) | std::ranges::to<std::vector>();
-        const auto supplied =
-            std::views::zip_transform([](const Plane& plane, const Image& image) static { return Supplied{.role = plane.role, .image = &image}; }, planes, images) | std::ranges::to<std::vector>();
-        return graphics::scheduling::run(plan, supplied).transform_error([](const std::string& reason) static { return Failure{.cause = Cause::failed, .message = reason}; });
-    };
-    return written != 0U                ? run()
-           : refusal.control == nullptr ? failure(Cause::out_of_memory, "The print plan ran out of memory")
-                                        : failure(Cause::invalid, std::format("{} is {}, outside {} to {}", refusal.control, refusal.value, refusal.least, refusal.most));
+    return graphics::scheduling::with_plan(proof, request, imaging_print_plan, refused, [&](const scheduling_plan& plan) {
+        std::array<Supplied, Inputs + Outputs> supplied{};
+        std::ranges::for_each(std::views::zip(std::views::concat(given, wanted), supplied), [](auto row) static {
+            auto& [plane, binding] = row;
+            plane.image.level = &plane.level;
+            binding = {.role = plane.role, .image = &plane.image};
+        });
+        return graphics::scheduling::run(plan, supplied).transform_error([](std::string reason) static { return Failure{.cause = Cause::failed, .message = std::move(reason)}; });
+    });
 }
 
 // --- [SHEETS]
@@ -94,7 +96,9 @@ auto printed(const imaging_print_proof& proof, const material_print_job& job, st
 auto formed(imaging_print_proof proof, const material_print_job& job) -> std::expected<void, Failure> {
     auto& sheet = proof.sheet;
     auto& paper = sheet.paper;
-    const auto scaled = [&](packed_float2 point) { return packed_float2{point.x * job.paper.x / paper.size.x, point.y * job.paper.y / paper.size.y}; };
+    const auto across = double{job.paper.x} / double{paper.size.x};
+    const auto down = double{job.paper.y} / double{paper.size.y};
+    const auto scaled = [=](packed_float2 point) { return packed_float2{static_cast<float>(double{point.x} * across), static_cast<float>(double{point.y} * down)}; };
     const auto line = [&](auto row) {
         row.from = scaled(row.from);
         row.to = scaled(row.to);
@@ -127,18 +131,25 @@ auto formed(imaging_print_proof proof, const material_print_job& job) -> std::ex
     proof.process.place = job.place;
     proof.process.texel_size = job.texel;
     proof.process.center = job.center;
-    const std::array picture{Plane{.role = imaging_print_role_picture, .pixels = job.picture}};
+    const auto plane = [](imaging_print_role role, Image_level level, float* pixels) static {
+        level.first = pixels;
+        return Plane{.role = role, .level = level};
+    };
+    const auto source = Raster_shape{.width = job.columns, .height = job.rows}.level(0U);
+    const auto output = Raster_shape{.width = job.width, .height = job.height}.level(0U);
+    const std::array picture{plane(imaging_print_role_picture, source, job.picture)};
     const std::array surface{
-        Plane{.role = imaging_print_role_reflectance, .pixels = job.reflectance},
-        Plane{.role = imaging_print_role_surface, .pixels = job.relief},
-        Plane{.role = imaging_print_role_specular, .pixels = job.specular},
-        Plane{.role = imaging_print_role_transmission, .pixels = job.transmission},
-        Plane{.role = imaging_print_role_emission, .pixels = job.emission}
+        plane(imaging_print_role_reflectance, output, job.reflectance),
+        plane(imaging_print_role_surface, output, job.relief),
+        plane(imaging_print_role_specular, output, job.specular),
+        plane(imaging_print_role_transmission, output, job.transmission),
+        plane(imaging_print_role_emission, output, job.emission)
     };
     return printed(proof, job, picture, surface).and_then([&] {
-        std::vector<float> white(std::size_t{job.columns} * job.rows * 4U, 1.0F);
-        const std::array blank{picture.front(), Plane{.role = imaging_print_role_toner, .pixels = white.data()}};
-        const std::array stock{Plane{.role = imaging_print_role_reflectance, .pixels = job.stock}};
+        auto white = plane(imaging_print_role_toner, source, job.picture);
+        white.image.swizzle.fill(Image_lane::one);
+        const std::array blank{picture.front(), white};
+        const std::array stock{plane(imaging_print_role_reflectance, output, job.stock)};
         return printed(proof, job, blank, stock);
     });
 }
