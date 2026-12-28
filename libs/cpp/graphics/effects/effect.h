@@ -291,7 +291,7 @@ struct Layer_site {
 
     auto clamped(const float2 at) const -> float4 { return held(site, layer, at); }
 
-    auto clamped_linear() const {
+    [[gnu::always_inline]] auto clamped_linear() const {
         return [at = site, source = layer](const float2 point) { return at.linear(held(at, source, point)); };
     }
 
@@ -551,7 +551,7 @@ template <typename Layer>
 }
 
 template <typename Effect, typename Layer>
-static inline auto effect_site(const Layer_site<Layer> at) {
+[[gnu::always_inline]] static inline auto effect_site(const Layer_site<Layer> at) {
     if constexpr (draws<Effect, Site>(0) || draws<Effect, Site, Effect_mask<Layer>>(0) || draws<Effect, Site, Effect_elements<Layer>>(0)
                   || draws<Effect, Site, Effect_mask<Layer>, Effect_elements<Layer>>(0)) {
         return at.site;

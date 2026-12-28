@@ -60,7 +60,9 @@ struct Effect_fields {
 
     [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site { return textures.placed(at, basis); }
 
-    auto located(const float2 place) const -> Field_site { return Field_site(Surface_location{float3(place - bounds.xy, 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)}, time, shutter); }
+    [[gnu::always_inline]] auto located(const float2 place) const -> Field_site {
+        return Field_site(Surface_location{float3(place - bounds.xy, 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)}, time, shutter);
+    }
 
     template <typename Record>
     [[gnu::always_inline]] auto driven(const device uchar* const chain, const float2 place, const thread Record& plain, const field_reach reach = field_reach_texel, const uint first = 0U) const

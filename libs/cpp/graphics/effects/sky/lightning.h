@@ -144,7 +144,9 @@ struct Lightning {
     effect_lightning_drawing drawing;
     const device uchar* grown;
 
-    static auto of(const device uchar* const block) -> Lightning { return {*reinterpret_cast<const device effect_lightning_drawing*>(block), block + sizeof(effect_lightning_drawing)}; }
+    [[gnu::always_inline]] static auto of(const device uchar* const block) -> Lightning {
+        return {*reinterpret_cast<const device effect_lightning_drawing*>(block), block + sizeof(effect_lightning_drawing)};
+    }
 
     auto shining(const uint kind, const float radius) const -> float { return kind > 0U ? metal::sqrt(metal::saturate(radius / drawing.widest)) : 1.0F; }
 

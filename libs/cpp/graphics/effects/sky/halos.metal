@@ -107,7 +107,7 @@ auto scattered_by(const float diameter, const float3 index, const float angle) -
         metal::cos(size), metal::sin(size), -metal::sin(size), metal::cos(size), metal::cos(inner) / metal::sin(inner), float2(0.0F, 1.0F), {metal::float2x3(0.0F), metal::float2x3(0.0F), float3(0.0F)}
     };
     const Steps<effect_halo_most_terms> terms(widest + 4.0F * metal::powr(widest, 1.0F / 3.0F) + 2.0F);
-    return fold(terms, first, [&](const uint term, const Sphere_waves held) { return advanced(held, float(term + 1U), size, index, cosine); }).summed;
+    return fold(terms, first, [&](const uint term, const Sphere_waves& held) { return advanced(held, float(term + 1U), size, index, cosine); }).summed;
 }
 
 auto node_weight(const uint node, const uint last) -> float {

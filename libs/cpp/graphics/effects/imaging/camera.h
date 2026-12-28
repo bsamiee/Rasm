@@ -129,7 +129,7 @@ template <typename Layer>
     const Site site = at;
     const device auto* const lamps = site.items<effect_flare_lamp>();
     const device auto* const elements = reinterpret_cast<const device imaging_flare_element*>(lamps + record.lamps);
-    const auto measured = [&](const imaging_lamp lamp) {
+    const auto measured = [&](const imaging_lamp& lamp) {
         const float2 source = site.bounds.xy + anchor_point(lamp.anchor).xy;
         const Steps<uint(effect_flare_lamp_reads)> reads(lamp.radius * site.side() > site.pixel ? float(effect_flare_lamp_reads) : 1.0F);
         const auto read = [&] {

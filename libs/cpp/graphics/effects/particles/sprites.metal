@@ -321,7 +321,7 @@ struct Surrounding_volumes {
     metal::texture2d<float, metal::access::read> transmission;
     Froxels slices;
 
-    auto sight(const uint2 pixel, const shading_camera_view view, const float behind) const -> Pixel_sight {
+    [[gnu::always_inline]] auto sight(const uint2 pixel, const shading_camera_view view, const float behind) const -> Pixel_sight {
         const float2 place = shading::sample_position(pixel);
         const float3 toward = direction(view.camera.lens, place - float2(view.jitter));
         return {
