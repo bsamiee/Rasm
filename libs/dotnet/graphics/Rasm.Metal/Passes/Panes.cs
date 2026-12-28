@@ -39,7 +39,7 @@ internal static class Panes {
                     light = new effect_layer_light { origin = -size / 2f, white = 100f, lamps = (uint)pane.Lamps.Count },
                     outline = new effect_layer_outline {
                         source = shaped ? effect_layer_outline_source.regions : effect_layer_outline_source.bounds, bezel = new Vector2(bezel, 0f), rise = bezel > 0f ? thickness : 0f,
-                        section = NativeMethods.effect_layer_section_round, center = new Vector2(0.5f), stretch = Vector2.One,
+                        section = new effect_layer_section { edge = 2f, roundness = 0.5f }, center = new Vector2(0.5f), stretch = Vector2.One,
                     },
                     front = Side(pane, canvas, pane.Front, pane.Grain, pins), back = Side(pane, canvas, pane.Back, None, pins), regions = shaped ? 1u : 0u,
                 },
