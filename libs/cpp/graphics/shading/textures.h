@@ -555,7 +555,7 @@ template <typename State, typename Step>
 }
 
 template <typename Value, typename Pair>
-[[gnu::always_inline]] static inline auto area_sum(const float2 center, const float2 footprint, const Value& none, const Pair& pair) -> Value {
+[[gnu::always_inline]] static inline auto area_sum(const float2 center, const float2 footprint, const Value& none, const Pair& pair) {
     const Footprint covered(center, footprint);
     const uint pairs = (covered.count.x + 1U) / 2U;
     return fold(Steps<Footprint::side * Footprint::side / 2U>(pairs * covered.count.y), none, [&](const uint index, const Value& held) __attribute__((always_inline)) {
