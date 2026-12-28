@@ -42,7 +42,6 @@ using graphics::scheduling::refused;
 using graphics::scheduling::reported;
 using graphics::scheduling::Storing;
 using graphics::scheduling::valid;
-using graphics::scheduling::viewed;
 
 namespace {
 
@@ -115,7 +114,7 @@ auto copied(const Queue& queue, const vector_drawing& stated, id<MTLBuffer> _Nul
 }
 
 auto images_of(const Queue& queue, const vector_drawing& drawing) -> std::expected<std::vector<id<MTLTexture>>, Failure> {
-    auto images = viewed(drawing.images, drawing.image_count) | std::ranges::to<std::vector<id<MTLTexture>>>();
+    auto images = borrowed(drawing.images, drawing.image_count) | std::ranges::to<std::vector<id<MTLTexture>>>();
     const bool readable =
         std::ranges::all_of(images, [&](id<MTLTexture> image) { return image.device == queue.device() && (image.usage == MTLTextureUsageUnknown || (image.usage & MTLTextureUsageShaderRead) != 0U); });
     return valid({{.holds = readable, .reason = "an image of a paint needs a texture on the device of the session that shaders can read"}}).transform([&] { return std::move(images); });
@@ -127,7 +126,7 @@ auto plan_of(std::span<const std::byte> storage [[clang::lifetimebound]]) -> con
     return *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
 }
 
-auto resources_of(const scheduling_plan& plan [[clang::lifetimebound]]) -> std::span<const scheduling_resource> { return viewed(plan.resources, plan.resource_count); }
+auto resources_of(const scheduling_plan& plan [[clang::lifetimebound]]) -> std::span<const scheduling_resource> { return borrowed(plan.resources, plan.resource_count); }
 
 auto names(const scheduling_plan& plan, std::size_t role) -> bool {
     return std::ranges::any_of(resources_of(plan), [role](const scheduling_resource& content) { return content.source == scheduling_source_caller && content.role == role; });
@@ -160,14 +159,14 @@ auto operation_of(const vector_picture& picture, std::span<const std::byte> plan
 
 auto started(vector_picture& picture, const vector_preparation& stated) -> Preparing {
     Prepared_views views{
-        .views = viewed(stated.views, stated.view_count) | std::ranges::to<std::vector>(), .scratch = stated.scratch, .counts = picture.counts, .resources = std::vector<Bound>(role_count)
+        .views = borrowed(stated.views, stated.view_count) | std::ranges::to<std::vector>(), .scratch = stated.scratch, .counts = picture.counts, .resources = std::vector<Bound>(role_count)
     };
     views.resources[vector_picture_role_drawing].resource = picture.drawing;
     return {.picture = picture, .views = std::move(views)};
 }
 
 auto alike(const Prepared_views& held, const vector_preparation& stated) -> bool {
-    return held.scratch == stated.scratch && std::ranges::equal(std::as_bytes(std::span{held.views}), std::as_bytes(viewed(stated.views, stated.view_count)));
+    return held.scratch == stated.scratch && std::ranges::equal(std::as_bytes(std::span{held.views}), std::as_bytes(borrowed(stated.views, stated.view_count)));
 }
 
 auto opened(Preparing& preparing) -> std::expected<void, Failure> {
@@ -201,7 +200,7 @@ auto advanced(const Queue& queue, std::span<Preparing> preparing) -> std::expect
     const auto read = [&]() -> std::optional<std::size_t> {
         std::ranges::for_each(open, [](Preparing& held) static {
             const auto counts = static_cast<id<MTLBuffer>>(std::exchange(held.views.resources[vector_picture_role_counts].resource, nil));
-            auto found = viewed(static_cast<const std::byte*>(counts.contents), counts.length) | std::ranges::to<std::vector>();
+            auto found = borrowed(static_cast<const std::byte*>(counts.contents), counts.length) | std::ranges::to<std::vector>();
             held.views.counts = found.empty() ? std::exchange(held.views.counts, {}) : std::move(found);
         });
         return static_cast<std::size_t>(std::ranges::count(preparing, false, &Preparing::finished));
@@ -227,7 +226,7 @@ auto compiled(const Queue& queue, std::span<const vector_preparation> stated) ->
 
 auto prepared(std::span<const vector_preparation> stated) -> std::expected<void, Failure> {
     const auto drawable = [](const vector_preparation& given) static {
-        const auto views = viewed(given.views, given.view_count);
+        const auto views = borrowed(given.views, given.view_count);
         return !views.empty() && std::ranges::all_of(views, [](const vector_view& view) static { return view.extent[0] > 0U && view.extent[1] > 0U; });
     };
     const auto pictures = stated | std::views::transform(&vector_preparation::picture);
@@ -338,7 +337,7 @@ auto vector_picture_update(vector_picture* picture, const vector_drawing* drawin
     return reported(error, [&] {
         return images_of(*picture->queue, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
             return copied(*picture->queue, *drawing, picture->drawing, changed).transform([&](id<MTLBuffer> block) {
-                const auto bytes = [](id<MTLBuffer> held) static { return viewed(static_cast<const std::byte*>(held.contents), held.length); };
+                const auto bytes = [](id<MTLBuffer> held) static { return borrowed(static_cast<const std::byte*>(held.contents), held.length); };
                 const bool same = std::ranges::equal(bytes(picture->drawing), bytes(block));
                 picture->prepared = same ? std::exchange(picture->prepared, std::nullopt) : std::nullopt;
                 picture->drawing = same ? picture->drawing : block;
@@ -350,7 +349,7 @@ auto vector_picture_update(vector_picture* picture, const vector_drawing* drawin
 
 auto vector_picture_prepare(const vector_preparation* _Nullable pictures, size_t count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
-        const auto stated = viewed(pictures, count);
+        const auto stated = borrowed(pictures, count);
         return stated.empty() ? std::expected<void, Failure>{} : prepared(stated);
     });
 }
