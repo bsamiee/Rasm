@@ -171,7 +171,8 @@ typedef struct SUBJECT(color) Imaging_color_moves {
 } Imaging_color_moves;
 
 typedef struct Ink_change {
-    packed_float3 ink PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Density of cyan, magenta and yellow added, where 1 passes a tenth of the light and a negative value takes ink away") USUAL(-1.0F, 1.0F);
+    packed_float3 ink PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Density of cyan, magenta and yellow added, where 1 passes a tenth of the light and a negative value takes ink away")
+        USUAL(-1.0F, 1.0F);
     float black PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Density added to every channel") USUAL(-1.0F, 1.0F);
 } Ink_change;
 

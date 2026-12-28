@@ -18,7 +18,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Tone_curve_white : uint
 typedef struct Tone_curve_parameters {
     float preserve_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue of the light a curve on each channel keeps");
     float peak PARAMETER(parameter_unit_one, 0x1p-23F, __FLT_MAX__, "Brightest light of the display, where 1 is paper white") USUAL(1.0F, 8.0F);
-    float middle_gray PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Scene light of middle gray, which a brighter display shows as paper white does. The logarithmic curve lifts it with the peak") USUAL(0.1F, 0.25F);
+    float middle_gray PARAMETER(
+        parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Scene light of middle gray, which a brighter display shows as paper white does. The logarithmic curve lifts it with the peak") USUAL(0.1F, 0.25F);
     uint32_t mirrored MEANING("1 to bend light below zero as light above it, 0 to show it as black");
     uint32_t inverted MEANING("1 to return the light a curve took");
 } Tone_curve_parameters;
@@ -45,7 +46,9 @@ typedef struct Tone_curve_logarithmic_parameters {
     metal_table_texture statistic MEANING("Measured light shown at the peak, in place of the stated white");
     Tone_curve_parameters tone_curve;
     float white PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Light shown at the peak") USUAL(1.0F, 100.0F);
-    float bias PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "How late the base of the logarithm grows from 2 in the shadows to 10 at the peak. 0.85 in the paper of Drago, less for brighter midtones") USUAL(0.7F, 0.9F);
+    float bias PARAMETER(
+        parameter_unit_one, 0x1p-126F, 1.0F, "How late the base of the logarithm grows from 2 in the shadows to 10 at the peak. 0.85 in the paper of Drago, less for brighter midtones")
+        USUAL(0.7F, 0.9F);
 } Tone_curve_logarithmic_parameters;
 
 typedef struct Tone_curve_rational_parameters {
