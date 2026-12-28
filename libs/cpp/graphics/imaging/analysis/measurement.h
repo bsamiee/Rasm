@@ -224,7 +224,8 @@ typedef struct imaging_running_sum {
 typedef struct imaging_part {
     metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of the one given");
     metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where the one given is all of it");
-    Sample_region counted SUPPLIED("Pixels of the whole this part answers for, all 0 for every one given. Parts that overlap, so that a slope finds its neighbors, each count their own");
+    Sample_region counted SUPPLIED("Pixels of the whole this part answers for, all 0 for every one given. A slope needs its neighbors, so parts then overlap by a pixel "
+                                   "at least and each counts its own");
 } imaging_part;
 
 #ifndef __METAL_VERSION__
@@ -255,7 +256,7 @@ typedef struct imaging_measurement {
     const imaging_patches* _Nullable patches;
     const imaging_running_sum* _Nullable sum;
     metal_packed_float3x2 alignment MEANING("Place in the picture to place in the other one, both from 0 to 1, for differences and errors of what lies elsewhere there. All 0 for the same pixel");
-    uint32_t samples MEANING("Most pixels the quantities are taken of, spread evenly over the picture, 0 for all");
+    uint32_t samples MEANING("Most pixels the quantities, a palette and ranks in lanes are taken of, spread evenly over the picture, 0 for all. A picture and its parts take the same ones");
     imaging_part part MEANING("Place of a part of a picture too large to hold. Its stream holds one picture. Each part, in any order, is asked for the same and answers for all of them so far");
 } imaging_measurement;
 #endif
