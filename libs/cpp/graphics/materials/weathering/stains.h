@@ -79,8 +79,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
             };
         });
     const Dried_matter found = front > 0.0F ? dried(spilled, front - size * metal::abs(stray), size) : spilled;
-    const Band_spectrum matter = Pigment::from(float3(color)).absorption * found.left;
-    const auto stained = [&](const Band_spectrum own) { return own * found.kept + matter; };
+    const auto stained = [&](const Band_spectrum own) { return own * found.kept + Pigment::from(float3(color)).absorption * found.left; };
     return found.reached > 0.0F ? redyed(held, stained).with<&Surface_state::moisture>(max(held.moisture.field(), Dual<2>(wet * found.reached))) : held;
 }
 

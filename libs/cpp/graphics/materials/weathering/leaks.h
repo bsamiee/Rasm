@@ -59,6 +59,8 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_leaks {
         parameter_unit_meter, 0.0F, 10.0F, "Water the storm before it sends past a meter of width where it leaves most. Less leaves less and far more washes the wall clean. 0 without a storm")
         USUAL(0.0F, 0.05F);
     float slip PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matter that a closed face as glaze lets go and an open joint holds") USUAL(0.0F, 0.9F);
+    packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that is up, into the face for a soffit drawn flat, 0 for the way the surface stands");
+    uint32_t reserved;
     material_spring_rows springs MEANING("Points and ledges it leaks from that somebody chose one by one, beside the drawn ones");
     STAGE
 #ifdef __METAL_VERSION__
@@ -66,7 +68,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_leaks {
 #endif
 } material_leaks;
 
-static_assert(sizeof(material_spring) == 32U && sizeof(material_run) == 28U && sizeof(material_leaks) == 496U && __builtin_offsetof(material_leaks, springs) == 480U);
+static_assert(sizeof(material_spring) == 32U && sizeof(material_run) == 28U && sizeof(material_leaks) == 512U && __builtin_offsetof(material_leaks, springs) == 496U);
 
 #ifdef __METAL_VERSION__
 
@@ -107,11 +109,10 @@ struct Run_course {
     };
 
     const Run_course face = on(held);
-    const float2 falling = held.site.differential(face.down);
     const Dual<2> strength = filled(years - (line.arrival.stated() ? line.arrival(held.site) : Dual<2>()));
     const auto climbed = [&](const uint, const Climb before) {
         const Dual<2> beside = max(line.distance(held.site.shifted(face.down * -before.up)).without_unresolved_variance(), 0.0F);
-        return Climb{before.up + metal::max(beside.value, 0.5F * (width + spreading * before.up)), max(before.load, face.run.below(Dual<2>(before.up, falling), beside))};
+        return Climb{before.up + metal::max(beside.value, 0.5F * (width + spreading * before.up)), max(before.load, face.run.below(Dual<2>(before.up, held.site.differential(face.down)), beside))};
     };
     const auto traced = [&] { return fold(Steps<most_steps>(), Climb{}, climbed, [&](const Climb before) { return before.up < face.run.farthest(); }).load * strength; };
     return strength.value > 0.0F ? traced() : Dual<2>();
@@ -157,7 +158,6 @@ struct Run_course {
     const int3 beside = lane == 0 ? int3(0, 1, 0) : int3(1, 0, 0);
     const int3 behind = lane == 2 ? int3(0, 1, 0) : int3(0, 0, 1);
     const Dual<2> row_pitch = 1.0F / abs(heading[0] * forward[lane] + heading[1] * sideways[lane]);
-    const float3 step = rate * row_pitch.value;
     const float mean_speed = field.sites.speed * field.sites.speed_moment(1.0F);
     const float started = ground.started();
     const float longest = run.farthest() * metal::sqrt(safe_div(field.sites.speed * metal::exp2(field.sites.speed_spread), mean_speed, 1.0F));
@@ -183,7 +183,7 @@ struct Run_course {
         const auto resolved = [&] {
             const Dual<2> outline = ground.strayed(int(generation));
             return fold(rows, mean * exp(-squared(squared(row_pitch * ((float(rows.count) - 2.0F) / run.length)))), [&](const uint row, const Dual<2> summed) {
-                const int3 center = field.corner(place - (float(row) - 1.0F) * step);
+                const int3 center = field.corner(place - (float(row) - 1.0F) * row_pitch.value * rate);
                 const auto joined = [&](const uint column, const Dual<2> sum) -> Dual<2> {
                     const Colony spring = ground.colony(int4(center + beside * (int(column % 3U) - 1) + (field.flat ? int3(0) : behind * (int(column / 3U) - 1)), int(generation)));
                     const float scale = size * metal::sqrt(safe_div(spring.pace, size * mean_speed, 1.0F));
@@ -195,8 +195,7 @@ struct Run_course {
                     const Dual<2> radius = field.sites.raggedness > 0.0F && grown.value > 0.0F ? Front_outline(field.away(along, y, int(generation)), outline).radius(grown) : grown;
                     const Dual<2> down = x * heading[0] + y * heading[1] - saturating_growth(radius, row_pitch * size);
                     const Dual<2> aside = y * heading[0] - x * heading[1];
-                    const Dual<2> since = drainage_age(spring.pace) - spring.wait;
-                    return sum + filled(since) * run.below(down, aside, scale, radius.value) * spring.near;
+                    return sum + filled(drainage_age(spring.pace) - spring.wait) * run.below(down, aside, scale, radius.value) * spring.near;
                 };
                 return fold(Steps<9U>(field.flat ? 3U : 9U), summed, joined);
             });
@@ -207,11 +206,13 @@ struct Run_course {
 
 // --- [RESIDUE]
 
-[[gnu::always_inline]] inline auto material_leaks::over(const Surface_state held, const Surface_state source, const material_fronts opened, const Dual<2> years) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_leaks::over(const Surface_state held, const Surface_state fed, const material_fronts opened, const Dual<2> years) const -> Surface_state {
     constexpr float closed = 0.05F;
     constexpr float parting = 1.2F;
     const float exposure = metal::max(years.value, age);
     const auto left = [&] {
+        const float3 facing = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) * float3(-1.0F, -1.0F, 1.0F) : fed.surroundings.facing;
+        const Surface_state source = fed.with<&Surface_state::surroundings>(with<&Surface_surroundings::facing>(fed.surroundings, facing));
         const auto& around = source.surroundings;
         const Run_course face = run.on(source);
         const auto spilt = [&](const material_fronts from, const material_spring_rows chosen, const Dual<2> elapsed) {
@@ -230,7 +231,7 @@ struct Run_course {
         };
         const float transported = metal::max(around.washed - source.deposit, 0.0F);
         const Dual<2> stream = length(around.runoff[0].field(), around.runoff[1].field()) * safe_div(1.0F, passing);
-        const float heaped = 1.0F + metal::max(-around.facing.z, 0.0F) * (safe_div(run.length, face.run.length, 1.0F) - 1.0F);
+        const float heaped = 1.0F + metal::max(-facing.z, 0.0F) * (safe_div(run.length, face.run.length, 1.0F) - 1.0F);
         const Dual<2> shaped = (run.gathering * run.drip > 0.0F ? lines() : Dual<2>(1.0F)) * (passing > 0.0F ? stream * exp(1.0F - stream) : Dual<2>(1.0F)) * hung * heaped;
         const bool sourced = passing <= 0.0F || springs.count > 0U || sources.sites.spacing > 0.0F || sources.line.distance.stated();
         const Dual<2> prior = (sourced ? spilt(sources, springs, age) : run.filled(age)) * shaped;
