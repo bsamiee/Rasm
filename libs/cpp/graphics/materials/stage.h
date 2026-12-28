@@ -211,8 +211,8 @@ struct Surface_pieces {
 
     auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
 
-    auto met(const float crack) const -> Surface_piece {
-        const bool stopped = within.key != 0U && crack > 0.0F && 2.0F * within.depth >= crack;
+    auto met(const float reach) const -> Surface_piece {
+        const bool stopped = within.key != 0U && reach > 0.0F && 2.0F * within.depth >= reach;
         const Surface_piece shape = stopped && within.shaped() ? within : through;
         return stopped ? Surface_piece{through.key ^ within.key, within.depth, shape.middle, shape.spread, through.wall.nearer(within.wall)} : through;
     }
