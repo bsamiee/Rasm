@@ -138,7 +138,7 @@ internal static unsafe class ReconstructedPicture {
         Rectangle filled = frame.Filled.IfNone(default(Rectangle));
         return new() {
             depth = (void*)at(frame.Depth), motion = (void*)at(frame.Motion), exposure = (void*)at(frame.Exposure), reactive = (void*)at(frame.Reactive),
-            view = frame.View, vectors = frame.Vectors, pre_exposure = frame.PreExposure, motion_jittered = frame.MotionJittered.Flag,
+            view = frame.View, vectors = frame.Vectors, pre_exposure = frame.PreExposure, exposed = frame.Exposed.Flag, motion_jittered = frame.MotionJittered.Flag,
             content = new() { x = (uint)filled.X, y = (uint)filled.Y, width = (uint)filled.Width, height = (uint)filled.Height },
         };
     }
