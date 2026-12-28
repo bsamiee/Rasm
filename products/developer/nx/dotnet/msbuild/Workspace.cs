@@ -393,7 +393,7 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                        let source = item.GetMetadataValue("FullPath")
                        where Under(source, output)
                        let parts = Relative(output, source).Split('/', 2)
-                       where parts.Length == 2
+                       where parts.Length is 2
                        select Relative(root, Path.Combine(output, parts[0]))),
                 Sorted(natives.Map(static asset => asset.Runtime)),
                 Sorted(instances
