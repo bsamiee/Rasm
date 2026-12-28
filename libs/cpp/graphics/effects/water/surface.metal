@@ -97,10 +97,10 @@ struct Water_depths {
         const auto entered = [&](const float cosine) { return 1.0F - dielectric_fresnel(cosine, ior); };
         const auto bent = [&](const uint index) {
             const auto shining = [&] {
-                const shading_light lamp = lamps.held[index];
-                const float3 toward = safe_normalize(float3(lamp.center) - float(lamp.shape != shading_light_shape_distant) * point);
+                const shading_light source = lamps.held[index];
+                const float3 toward = safe_normalize(float3(source.center) - float(source.shape != shading_light_shape_distant) * point);
                 const float3 inside = metal::refract(-toward, upward, 1.0F / ior);
-                return Sunken{metal::any(inside != 0.0F) ? -inside : upward, toward.y > 0.0F ? entered(toward.y) * Light{lamp}.irradiance(point, upward) : float3(0.0F)};
+                return Sunken{metal::any(inside != 0.0F) ? -inside : upward, toward.y > 0.0F ? entered(toward.y) * Light{source}.irradiance(point, upward) : float3(0.0F)};
             };
             return index < lamps.count ? shining() : Sunken{upward, float3(0.0F)};
         };
