@@ -225,7 +225,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
         )
         rows = (
             (True, self.headline),
-            (self.attributes, ", ".join(f"{attribute.label.casefold()} {self.attributes[attribute]:g}" for attribute in Attribute if attribute in self.attributes)),
+            (self.attributes, ", ".join(f"{attribute.label.casefold()} {grade:g}" for attribute, grade in self.attributes.items())),
             (self.scope, self.scope),
             *(numbers if unjudged else ()),
             (self.hidden.of, f"not told from the real thing in {self.hidden}"),
@@ -316,19 +316,18 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def told(self) -> Counter[Discrimination]:
         """How soon they told the candidate from the other side, over every pair and judge."""
-        return Counter({moment: sum(judgment.told.get(moment, 0) for judgment in self.counted.values()) for moment in Discrimination})
+        return sum((Counter(judgment.told) for judgment in self.counted.values()), Counter[Discrimination]())
 
     @cached_property
     def shares(self) -> tuple[Share, Mapping[Side, Share]]:
         """The specimens in which the candidate was not told from a real thing, and those in which either side was wanted, whatever the number of their pairs and judges."""
-        total = self.told.total()
+        total, wanted = self.told.total(), sum((Counter(judgment.wanted) for judgment in self.counted.values()), Counter[Side]())
         specimens = self.comparison.independent if total else 0
 
         def among(count: int, /) -> Share:
             return Share(specimens * count / max(total, 1), specimens)
 
-        wanted = {side: among(sum(judgment.wanted.get(side, 0) for judgment in self.counted.values())) for side in Side}
-        return among(self.told[Discrimination.NOT_AT_ALL]) if self.comparison.opposite.route.recorded else Share(), wanted
+        return among(self.told[Discrimination.NOT_AT_ALL]) if self.comparison.opposite.route.recorded else Share(), {side: among(wanted[side]) for side in Side}
 
     @cached_property
     def caps(self) -> Mapping[str, float]:
@@ -371,10 +370,10 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 (judge in self.aside, f"{judge} does not count: {self.aside.get(judge)}"),
                 (judgment.repeat > 1.0, f"{judge} moved {judgment.repeat:.1f} points on pictures seen twice"),
             ))
-        yield from comparison.unsaid
+        yield from comparison.lacking
         moved = ((name, comparison.motion.get(name, 0.0) / limit) for name, limit in (("drift", 0.03), ("flicker", 0.01)))
         yield from (f"{name} {times:.1f} times its limit" for name, times in moved if times > 1.0)
-        yield from comparison.omitted if comparison.anchor else chain(self.claims(), self.memory())
+        yield from chain(self.claims(), self.memory()) if comparison.anchor is None else ()
         yield from stated(((score >= _PASS and surest <= HALVES, f"spread of the judges reaches {surest:.1f}"),))
 
     def claims(self) -> Iterator[str]:
@@ -384,7 +383,6 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         few = tuple(item for item in settled if judges >= least > len(self.given.get(item, ())))
         unopposed = tuple(item for item in settled if judges >= least > sum(item in judgment.reference for judgment in self.counted.values()))
         apart = tuple(item for item, scores in self.given.items() if len(scores) == 2 and scores[1] - scores[0] > (0.5 if scores[1] < HALVES else 0.0))
-        yield from comparison.lacking
         yield from stated((
             (len(comparison.sources) > len(set(comparison.sources.values())), "two different things, as both sides hold the same pictures"),
             (judges < least, f"{least} independent judges, each a person or another model, and {judges} of them so far"),

@@ -143,17 +143,15 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return tuple(" beside ".join(self.called.get(frame.source, "a drawing") for frame in pair) for pair in reversed(whole.values()))
 
     @property
-    def unsaid(self) -> tuple[str, ...]:
-        """What the origins of both sides leave out."""
-        return tuple(f"{side} states no {origin.lacking}" for side, origin in self.origins.items() if origin.lacking)
-
-    @property
     def lacking(self) -> tuple[str, ...]:
-        """What it needs before a judge can complete a grade of it."""
+        """What it needs before a judge can complete a grade of it. One that calibrates judges makes no claim, and needs its origins and pictures alone."""
+        unsaid = tuple(f"{side} states no {origin.lacking}" for side, origin in self.origins.items() if origin.lacking)
+        if self.anchor is not None:
+            return (*unsaid, *self.omitted)
         (least, _), apart = self.claim, ", unless each shows a piece of its own, as `#pieces` behind a folder says" if len(self.beside) > self.independent else ""
-        few = (f"{self.independent} of the {least} independent samples a claim takes{apart}",) if self.pairs and self.anchor is None and self.independent < least else ()
+        few = (f"{self.independent} of the {least} independent samples a claim takes{apart}",) if self.pairs and self.independent < least else ()
         shown = self.coverage.lacking if Side.REFERENCE in self.origins else ("something real or made to stand beside, as `--reference` names it",)
-        return (*shown, *few, *filter(None, (self.missing,)), *self.omitted)
+        return (*unsaid, *shown, *few, *filter(None, (self.missing,)), *self.omitted)
 
     @property
     def opposite(self) -> Provenance:

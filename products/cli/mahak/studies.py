@@ -93,7 +93,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
         settings, sources = (self.settings, self.sources) if self.candidates else (laid(self.settings, held.settings), laid(self.sources, held.sources))
         judge = self.settings.judge if isinstance(self.settings.judge, Typed) or not called else held.settings.judge or self.settings.judge
-        materials = "" if self.candidates or self.sources.source and not self.sources.source.is_dir() else held.materials
+        materials = "" if self.candidates or (self.sources.source and not self.sources.source.is_dir()) else held.materials
         return Study(name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources, materials=materials)
 
 
@@ -170,7 +170,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         refused = tuple((word, outcome.error) for word, outcome in steps if isinstance(outcome, Error))
         lost = {own.word: own for own in reversed(self.accounts) if own.word not in rows and any(f"{own.word}#".startswith((f"{word}#", f"{word}/")) for word, _ in refused)}
         unread = {Side.CANDIDATE: "as this study showed it, its pictures not being on this machine"}
-        return (*rows.values(), *(self.step(own, unread, own.lacking) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
+        return (*rows.values(), *(self.step(own, unread) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
 
     def resumed(self, row: Prepared, /) -> Step:
         """Goes on with the account the study holds of the same thing, unless a judge has questions left, a picture is gone and this version of the program draws the same one, or the study holds none to ask by. Another drawing is another picture."""
@@ -182,11 +182,10 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             kept = all(path.is_file() for session in waiting for path in session.files(self.home).values())
             return not (waiting and gone) or (kept and not gone <= row.comparison.rasters.keys())
 
-        lacking, captured = (*row.comparison.unsaid, *row.comparison.lacking), sum(len(own.frames) for own in row.captured.values())
         held = next(filter(holds, (row.resumed(own) for own in self.accounts if own.digest == row.comparison.digest)), None)
-        return self.step(held or row.comparison, row.described, lacking, captured=captured, pending=row if held is None else None)
+        return self.step(held or row.comparison, row.described, captured=sum(len(own.frames) for own in row.captured.values()), pending=row if held is None else None)
 
-    def step(self, shown: Comparison, described: Mapping[Side, str], lacking: tuple[str, ...], /, *, captured: int = 0, pending: Prepared | None = None) -> Step:
+    def step(self, shown: Comparison, described: Mapping[Side, str], /, *, captured: int = 0, pending: Prepared | None = None) -> Step:
         """Says what is known of a comparison, what is left to draw of its sides and what is left to ask."""
         asked, independent, drawings = questions(shown), len({judge.model.casefold() for judge in self.judges}), {} if pending is None else pending.drawings
         left, unable = self.waiting(asked)
@@ -202,7 +201,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             judges=left,
             each=Usage.of(asked),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
-            lacking=(*stated((few,)), *unable, *lacking),
+            lacking=(*stated((few,)), *unable, *shown.lacking),
         )
         return Step(plan=plan, shown=shown, pending=pending)
 

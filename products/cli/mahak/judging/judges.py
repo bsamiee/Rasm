@@ -25,7 +25,7 @@ from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait
 
 from rasm.cli.tasks import gathered
 from rasm.mahak.comparisons.comparison import Comparison, Role
-from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Rating, Recognition, schema, Session, stated
+from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Recognition, schema, Session, stated
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, SCALE, Severity, STEPS
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.matching import RUN
@@ -362,15 +362,13 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         trials = grouped((pair.role, (pair, *choices[pair.file])) for pair in comparison.pairs if pair.file in choices)
         turned = tuple((choices[pair.twin], choices[pair.file]) for pair, *_ in trials.get(Role.SWAPPED, ()) if pair.twin in choices)
 
-        def rated(*, again: bool) -> tuple[tuple[Session, Side, Rating], ...]:
-            asked = ((session, held.ratings) for session, held in given if isinstance(held, Assessment) and session.again is again)
-            return tuple((session, session.sides[rating.position], rating) for session, ratings in asked for rating in ratings)
-
-        first, second = ({(session.about, side, rating.attribute): score for session, side, rating in rated(again=again) if (score := rating.score) is not None} for again in (False, True))
+        rated = tuple((session, session.sides[rating.position], rating) for session, held in given if isinstance(held, Assessment) for rating in held.ratings)
+        first, second = (
+            {(session.about, side, rating.attribute): score for session, side, rating in rated if session.again is again and (score := rating.score) is not None} for again in (False, True)
+        )
         lowest = {side: {item: min(held) for item, held in grouped((item, score) for (_, own, item), score in first.items() if own is side).items()} for side in Side}
         originals = tuple(score for (_, side, _), score in first.items() if side is Side.REFERENCE and comparison.opposite.route.recorded)
-
-        blind = ((rating, session.traced(defect, comparison)) for session, side, rating in rated(again=False) if side is Side.CANDIDATE for defect in rating.defects)
+        blind = ((rating, session.traced(defect, comparison)) for session, side, rating in rated if side is Side.CANDIDATE and not session.again for defect in rating.defects)
         ranked = sorted(blind, key=lambda row: (row[1].severity.leaves, row[0].score or 0.0))
         marks = tuple(Difference(rating.attribute, defect, defect.loss, "", "", "", "") for rating, defect in ranked)
         apart = tuple(held[0] for held in grouped(((mark.defect.picture, mark.defect.x, mark.defect.y), mark) for mark in marks).values())
