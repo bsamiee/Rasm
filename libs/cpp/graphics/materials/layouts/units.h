@@ -57,7 +57,7 @@ typedef struct SUBJECT(form) material_crown {
     float share PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Width of a roll over the distance to the next, less leaving flats between");
     uint32_t rolls PARAMETER(parameter_unit_one, 0, 64, "Rolls side by side across the length of a unit, 0 for a flat face");
 #ifdef __METAL_VERSION__
-    auto raised(const Surface_location& within, const float2 half_extent, const float2 bow = 0.0F) const -> Dual<2>;
+    auto raised(const Surface_location& within, const float2 half_extent, const Dual<2> edge, const float2 bow) const -> Dual<2>;
 #endif
 } material_crown;
 
@@ -349,13 +349,16 @@ inline auto material_edge_section::fall(const Dual<2> across) const -> Dual<2> {
     return (depth > 0.0F && width > 0.0F ? bevel() : unit_coverage(-across)) * -depth;
 }
 
-inline auto material_crown::raised(const Surface_location& within, const float2 half_extent, const float2 bow) const -> Dual<2> {
+inline auto material_crown::raised(const Surface_location& within, const float2 half_extent, const Dual<2> edge, const float2 bow) const -> Dual<2> {
+    const bool domed = rolls == 1U && rise.x * rise.y > 0.0F;
     const auto arched = [&](const float height, const Dual<2> across, const uint count, const float exponent, const float width) {
-        return repeated(crowned(exponent), 2.0F / width, -1.0F / width)((across * float(count) + float(count - 1U)) / width) * height;
+        return repeated(crowned(exponent), 2.0F / width, -1.0F / width)((across * float(count) + float(count - 1U)) / width) * height * unit_coverage(edge);
     };
     const auto along = [&](const int lane) {
         const Dual<2> across = plane_axis(within, lane == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F)) * (1.0F / half_extent[lane]);
-        const Dual<2> crown = rolls > 0U && rise[lane] != 0.0F ? arched(rise[lane], across, lane == 0 ? rolls : 1U, fullness, share) : Dual<2>();
+        const Dual<2> crown = domed                              ? crowned(fullness, true)((1.0F + edge / half_extent[lane]) / share) * (0.5F * rise[lane])
+                              : rolls > 0U && rise[lane] != 0.0F ? arched(rise[lane], across, lane == 0 ? rolls : 1U, fullness, share)
+                                                                 : Dual<2>();
         return bow[lane] != 0.0F ? crown + arched(bow[lane], across, 1U, 2.0F, 1.0F) : crown;
     };
     return along(0) + along(1);
@@ -841,7 +844,7 @@ public:
                     .opening = -gone
                 },
                 edge,
-                face + (fronted ? units.worked<&material_unit_work::crown, &material_units::crown>(found.own.kind).raised(square, half_extent, bow) * unit_coverage(edge) : Dual<2>()),
+                face + (fronted ? units.worked<&material_unit_work::crown, &material_units::crown>(found.own.kind).raised(square, half_extent, edge, bow) : Dual<2>()),
                 sawn(),
                 1.0F - taken.x * taken.y
             };
@@ -1545,7 +1548,7 @@ template <typename Distort>
             const Unit placed = unfired ? fired(raw, held.edge, distortion) : Unit{raw, held.edge, Dual<2>(), held.stock, 1.0F};
             const material_crown risen = worked<&material_unit_work::crown, &material_units::crown>(taken.kind);
             const float2 extent = float3(placed.laid.half_extent).xy;
-            const Dual<2> face = present(extent) ? risen.raised(placed.laid.within, extent, 0.5F * distortion.curvature * extent * extent) * unit_coverage(placed.edge) + fallen : Dual<2>();
+            const Dual<2> face = present(extent) ? risen.raised(placed.laid.within, extent, placed.edge, 0.5F * distortion.curvature * extent * extent) + fallen : Dual<2>();
             const Unit unit = with<&Unit::face>(placed, placed.face + face);
             return finished(unit, joined ? beside() : unit, joined, unit.edge, held.unit.opening, {.across = unit.edge, .visibility = 1.0F}, 0U, distortion.soundness);
         };

@@ -281,7 +281,7 @@ template <typename Entry, typename Rows>
             return max(edge, 0.0F) + max(drawn_back(beyond, float3(unit.neighbor_along), float3(unit.neighbor_half_extent), distorted(unit.neighbor, clays).strain), 0.0F);
         };
         const Dual<2> gap = laid.gap.value > 0.0F && unit.neighbor.element != 0U ? widened() : laid.gap;
-        const Dual<2> bow = material_crown{}.raised(unit.within, extent.xy, 0.5F * change.curvature * extent.xy * extent.xy) * unit_coverage(edge);
+        const Dual<2> bow = material_crown{}.raised(unit.within, extent.xy, edge, 0.5F * change.curvature * extent.xy * extent.xy);
         const Surface_state finished = faced(laid)
                                            .with<&Surface_state::edge, &Surface_state::corner, &Surface_state::gap, &Surface_state::bed, &Surface_state::unit>(
                                                edge, corner, gap, laid.bed + bow, with<&Surface_unit::half_extent>(unit, metal::packed_float3(extent * float3(1.0F - change.strain, 1.0F))))
