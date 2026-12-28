@@ -24,12 +24,12 @@ public sealed record RadialWarp([property: Description("Swelling of the middle a
     [Description("How far out the turn holds before it dies away, 0 for the same turn up to the radius")][Range(0f, 100f)] public float Falloff { get; init; } = 1f;
     [Description("Arms the turn is gathered into, 0 for none")][Range(0, 1000)] public int Arms { get; init; }
     public Angle ArmAngle { get; init; } = Angle.Zero;
-    [Description("Mirror lines through the middle, 0 for none")][Range(0, 1000), Usual(0d, 24d)] public int Mirrors { get; init; }
+    [Description("Mirror lines through the middle, 0 for none")][Range(0, 1000)] [Usual(0d, 24d)] public int Mirrors { get; init; }
     public Angle MirrorAngle { get; init; } = Angle.FromDegrees(90);
-    [Description("Doublings of size about the middle")][Range(-24f, 24f), Usual(-3d, 3d)] public float Zoom { get; init; }
-    [Description("Added to the power of the distance from the middle, and to how often the picture goes around it")][Range(-8f, 8f), Usual(-1d, 3d)] public float Power { get; init; }
-    [Description("Turn wound for each factor e of distance")][Range(-100d, 100d), Usual(-double.Pi, double.Pi)] public Angle Spiral { get; init; } = Angle.Zero;
-    [Description("Halvings of size from the picture to the copy of itself within it, 0 for none")][Range(0f, 24f), Usual(0d, 6d)] public float Repeat { get; init; }
+    [Description("Doublings of size about the middle")][Range(-24f, 24f)] [Usual(-3d, 3d)] public float Zoom { get; init; }
+    [Description("Added to the power of the distance from the middle, and to how often the picture goes around it")][Range(-8f, 8f)] [Usual(-1d, 3d)] public float Power { get; init; }
+    [Description("Turn wound for each factor e of distance")][Range(-100d, 100d)] [Usual(-double.Pi, double.Pi)] public Angle Spiral { get; init; } = Angle.Zero;
+    [Description("Halvings of size from the picture to the copy of itself within it, 0 for none")][Range(0f, 24f)] [Usual(0d, 6d)] public float Repeat { get; init; }
     public PolarUnrolling Unrolling { get; init; }
     [Description("Angle over which the two edges of a wound picture meet")] public Angle Feather { get; init; } = Angle.FromDegrees(12);
     public Sampler Sampler { get; init; } = Sampler.Default;
@@ -102,13 +102,13 @@ public sealed record WaveWarp([property: Range(1, 64)] int Count = 5, [property:
 
 public sealed record Ripple([property: Description("When the water is touched, counted from the start of the shot and below 0 for a ring that runs already")] NodaTime.Duration At) {
     [Description("Place of the touch as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
-    [Description("Short sides a crest pushes the picture outward, below 0 inward")][Range(-1f, 1f), Usual(-0.05d, 0.05d)] public float Amplitude { get; init; } = 0.012f;
+    [Description("Short sides a crest pushes the picture outward, below 0 inward")][Range(-1f, 1f)] [Usual(-0.05d, 0.05d)] public float Amplitude { get; init; } = 0.012f;
     [Description("Distance from crest to crest")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
     [Usual(0.01d, 0.2d)]
     public ShortSideLength Wavelength { get; init; } = ShortSideLength.Create(0.05f);
-    [Description("Short sides the front travels in a second")][Range(0f, 1e5f), Usual(0d, 2d)] public float Speed { get; init; } = 0.35f;
-    [Description("Exponential decay per short side behind the front")][Range(0f, 1e5f), Usual(0d, 20d)] public float Decay { get; init; } = 6f;
+    [Description("Short sides the front travels in a second")][Range(0f, 1e5f)] [Usual(0d, 2d)] public float Speed { get; init; } = 0.35f;
+    [Description("Exponential decay per short side behind the front")][Range(0f, 1e5f)] [Usual(0d, 20d)] public float Decay { get; init; } = 6f;
 }
 
 public sealed record RippleWarp : IEffect<RippleWarp> {
@@ -155,7 +155,7 @@ public sealed record PoleWarp : IEffect<PoleWarp> {
 }
 
 public sealed record LatticeWarp(
-    [property: Description("Points in a row")][property: Range(2, 256), Usual(2d, 12d)] int Columns,
+    [property: Description("Points in a row")][property: Range(2, 256)] [property: Usual(2d, 12d)] int Columns,
     [property: Description("Points from corner to corner, row by row, each the place of the picture it shows as shares")] Seq<Vector2> Points) : IEffect<LatticeWarp> {
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
 

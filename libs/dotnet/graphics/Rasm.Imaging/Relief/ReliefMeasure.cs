@@ -103,7 +103,7 @@ public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFi
 }
 
 [Description("A texture painted on a mesh, carried past the borders of its charts, so a smaller copy, a filter or a far view meets no gap there. Where the surface goes on in another chart its texels come from that one, turned as the surface is")]
-public sealed record ReliefPadding(ReliefMesh Mesh, [property: Description("Texels past a chart that are filled")][property: Range(0, 32768), Usual(2, 32)] int Reach = 16) : ImageFilter {
+public sealed record ReliefPadding(ReliefMesh Mesh, [property: Description("Texels past a chart that are filled")][property: Range(0, 32768)] [property: Usual(2, 32)] int Reach = 16) : ImageFilter {
     [Description("Plane the texture holds. Normals and motion turn with the surface, and identifiers are taken whole. None for colors and numbers")] public Option<PlaneRole> Role { get; init; }
     [Description("The same texture on the tile the surface goes on in, the positions there, and where its corner lies in texels of this one. A model over more tiles takes one padding for each, with a reach of 0 after the first")]
     public Option<(Picture Painted, Picture Positions, Vector2 Corner)> Tile { get; init; }

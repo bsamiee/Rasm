@@ -112,7 +112,7 @@ public closed record ToneMapping {
         CurveControls Controls) : ToneMapping {
         public static DisplayPeak Default { get; } = new(1.2f, new CurveControls(PreserveHue: 0.4f));
 
-        [Description("Light middle gray is shown at")][Range(0.01f, 0.9f), Usual(0.1d, 0.3d)] public float ShownGray { get; init; } = Metering.MiddleGray;
+        [Description("Light middle gray is shown at")][Range(0.01f, 0.9f)] [Usual(0.1d, 0.3d)] public float ShownGray { get; init; } = Metering.MiddleGray;
     }
 
     public sealed record HablePiecewise(

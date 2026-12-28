@@ -68,14 +68,14 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 
 public sealed record Shake(
     [property: Description("Size it commonly reaches, 1 for none")][property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f,
-    [property: Description("Fast changes of direction per second")][property: Range(0f, 1000f), Usual(0d, 20d)] float Rate = 5f, int Seed = 0) {
-    [Description("Slow changes of direction per second")][Range(0f, 1000f), Usual(0d, 2d)] public float Sway { get; init; } = 0.8f;
+    [property: Description("Fast changes of direction per second")][property: Range(0f, 1000f)] [property: Usual(0d, 20d)] float Rate = 5f, int Seed = 0) {
+    [Description("Slow changes of direction per second")][Range(0f, 1000f)] [Usual(0d, 2d)] public float Sway { get; init; } = 0.8f;
     [Description("Share of motion at the faster rate")][Range(0f, 1f)] public float Tremor { get; init; } = 0.25f;
     [Description("Share of roll following horizontal sway")][Range(0f, 1f)] public float Coupling { get; init; } = 0.5f;
     [Description("Short sides the picture commonly strays, rarely past three times as far")][Usual(0d, 0.05d)] public Vector2 Amplitude { get; init; } = Vector2.Zero;
     [Description("Angle it commonly turns, rarely past three times as far")] public Angle Rotation { get; init; } = Angle.Zero;
     [Description("Layers of motion, each faster than the one before")][Range(1, 8)] public int Layers { get; init; } = 3;
-    [Description("Rate of a layer over the one below it. 2 trembles evenly, more in bursts")][Range(1f, 8f), Usual(1.5d, 4d)] public float Lacunarity { get; init; } = 2f;
+    [Description("Rate of a layer over the one below it. 2 trembles evenly, more in bursts")][Range(1f, 8f)] [Usual(1.5d, 4d)] public float Lacunarity { get; init; } = 2f;
     [Description("Size of a layer over the one below it")][Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
 

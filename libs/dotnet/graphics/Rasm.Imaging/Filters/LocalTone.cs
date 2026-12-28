@@ -118,7 +118,7 @@ public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) 
 }
 
 public sealed record Equalize(
-    [property: Description("Greatest gain in contrast")][property: Range(1f, 16f), Usual(1d, 6d)] float Limit = 3f,
+    [property: Description("Greatest gain in contrast")][property: Range(1f, 16f)] [property: Usual(1d, 6d)] float Limit = 3f,
     [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Amount = 0.5f) : IEffect<Equalize> {
     public static Equalize Default { get; } = new();
 
