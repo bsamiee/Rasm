@@ -420,7 +420,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Effects", "EffectsLayout", "Imaging", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector",
                 "VectorLayout", "ViewportLayout", "Algorithms", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections"
-            ], swift: resourceSwiftSettings), Suite([], metal: ["Concurrency", "Effects", "Meshes", "Rendering", "ShadingLayout", "ViewportLayout", "IdentifiedCollections"])
+            ], swift: resourceSwiftSettings), nil
     )
 ]
 

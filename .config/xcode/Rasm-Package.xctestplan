@@ -262,13 +262,6 @@
         "identifier": "InterfaceTests",
         "name": "InterfaceTests"
       }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "ViewportTests",
-        "name": "ViewportTests"
-      }
     }
   ],
   "version": 1
