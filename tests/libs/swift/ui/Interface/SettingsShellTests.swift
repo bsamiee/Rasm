@@ -29,9 +29,7 @@ private struct Pane: View {
     @Environment(\.navigationPage) private var navigation
     @State private var mount = UUID()
 
-    var body: some View {
-        Text(verbatim: "\(pane.section).\(pane.item)").onAppear { catalog.mounted[mount] = (navigation, pane) }.onDisappear { catalog.mounted[mount] = nil }
-    }
+    var body: some View { Text(verbatim: "\(pane.section).\(pane.item)").onAppear { catalog.mounted[mount] = (navigation, pane) }.onDisappear { catalog.mounted[mount] = nil } }
 }
 
 private struct Shell: View {
