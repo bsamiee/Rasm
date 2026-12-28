@@ -7,6 +7,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Timelines;

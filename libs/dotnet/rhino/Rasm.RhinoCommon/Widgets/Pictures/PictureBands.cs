@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rhino.Display;
 using Wacton.Unicolour;

@@ -12,7 +12,7 @@ using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Styling;
+using Rasm.Skia.Motion;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;

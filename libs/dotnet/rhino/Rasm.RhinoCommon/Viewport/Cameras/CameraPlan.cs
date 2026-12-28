@@ -13,6 +13,7 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rhino;
 using Wacton.Unicolour;

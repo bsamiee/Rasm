@@ -17,8 +17,3 @@ public sealed record Underlay {
     public Option<ToneField> Tones { get; init; }
     public Option<(ImageSource Source, SKRect Frame)> Picture { get; init; }
 }
-
-public interface IOverlayHost : IPaneHost {
-    public IO<Unit> Cover(Seq<CoveredView> views);
-    public IO<Unit> Beneath(Key view, Underlay underlay);
-}

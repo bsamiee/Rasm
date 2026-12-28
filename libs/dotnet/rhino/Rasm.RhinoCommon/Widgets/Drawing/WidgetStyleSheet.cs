@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
