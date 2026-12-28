@@ -16,7 +16,7 @@ using Rhino.DocObjects;
 using Rhino.Runtime;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Host;
+namespace Rasm.RhinoCommon.Host.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

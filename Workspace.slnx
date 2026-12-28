@@ -133,5 +133,6 @@
         <Project Path="tests/support/dotnet/Rasm.Testing.Containers/Rasm.Testing.Containers.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing.Tests/Rasm.Testing.Tests.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+        <Project Path="tests/support/dotnet/RhinoHost.Tests/RhinoHost.Tests.csproj" Type="Rhino Tests" />
     </Folder>
 </Solution>

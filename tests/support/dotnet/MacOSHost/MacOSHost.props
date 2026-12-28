@@ -42,6 +42,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Unhosted Library" Condition="'$(MacOSHostTargets)' == ''">
-        <Compile Remove="@(Compile)" /> <!-- References stay, so the project graph is the same on every system -->
+        <Compile Remove="@(Compile)" />
+        <ProjectReference Update="@(ProjectReference)" ReferenceOutputAssembly="false" Private="false" /> <!-- Edges of the project graph, the same on every system -->
     </ItemGroup>
 </Project>

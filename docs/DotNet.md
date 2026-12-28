@@ -419,7 +419,7 @@ Rhino host harness:
 Other hosts and benchmarks:
 - Metal suites and benchmarks set `TestHost` or `BenchHost` to `metal`. Eto suites use `TestHost` `appkit`
 - Eto suite sets `wpf` on Windows, where `WpfHost` runs the Eto WPF application on its own STA thread
-- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library with its references and no source, so the project graph is the same there
+- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library that compiles none of its sources and references its projects for build order alone, so the project graph is the same there
 - Hosts other than Rhino commit the lock of the macOS app, and restores on other systems write theirs in `obj`
 - `MacOSTestHost` runs xunit in-process on a worker thread while the main thread pumps the run loop, and fixtures reach AppKit through the main queue
 - `MacOSHost.targets` places the test configuration beside the managed assembly inside the app bundle

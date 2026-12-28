@@ -34,7 +34,7 @@ tests/
 
 - Projects reference the library they measure and what their own sources name. The folder, the harness and `Rasm.Benchmarking` supply the rest
 - `Rasm.Benchmarking` references no host SDK, so Rhino helpers sit in `RhinoHost`
-- Metal projects build off macOS as libraries with their references and no source, so `nx affected` selects them on every system
+- Metal projects build off macOS as libraries that compile no source and keep their project references for order, so `nx affected` selects them on every system
 - Benchmark ids are full names, `<Namespace>.<Class>.<Method>(<Param>: <value>)`, and case records print a kebab id (`zip-f16-4aov-1920x1080`)
 
 | [INDEX] | [MEMBER]  | [NAME]                                             |
