@@ -1,0 +1,40 @@
+using System.Drawing;
+using Rasm.RhinoCommon.Viewport;
+using Rhino;
+using Rhino.Display;
+using Rhino.UI;
+
+namespace Rasm.RhinoCommon.Widgets.Hosts;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class MouseSites {
+    extension(MouseState mouse) {
+        internal Option<T> At<T>(Func<ViewportIdentity, RhinoViewport, Point2d, Option<T>> run)
+            => Optional(mouse.View).Bind(view => {
+                PointF device = mouse.DeviceLocation;
+                Point2d at = new(device.X, device.Y);
+                return view is RhinoPageView page ? InPage(page, mouse.FrustumLine, at, run)
+                    : ViewportIdentity.Of(view, view.MainViewport.Id).Bind(site => run(site, view.MainViewport, at));
+            });
+    }
+
+    private static Option<T> InPage<T>(RhinoPageView layout, Line ray, Point2d at, Func<ViewportIdentity, RhinoViewport, Point2d, Option<T>> run) {
+        Seq<ViewportRef> rows = Viewports.Members(Seq(layout), details: true);
+        try {
+            return rows.Bind(Matching).Take(2).Strict() is [var match]
+                ? match.Row.Identity.Bind(site => run(site, match.Row.Viewport, match.Client)) : None;
+        } finally {
+            _ = rows.Iter(static row => row.Dispose());
+        }
+
+        Seq<(ViewportRef Row, Point2d Client)> Matching(ViewportRef row)
+            => (from screen in Viewports.Screen(row.Viewport)
+                from reported in Viewports.Sight(ray, row.Viewport.CameraZ)
+                select Seq(at, Viewports.ToLocal(screen.Port, at)).Distinct()
+                    .Filter(client => Viewports.Sight(row.Viewport, Viewports.ToParent(screen.Port, client))
+                        .Exists(candidate => candidate.EpsilonEquals(reported, double.Max(1d, candidate.Length) * RhinoMath.SqrtEpsilon))
+                        && ViewportFrame.Contains(row.Viewport, screen, client))
+                    .Map(client => (row, client)).Strict()).IfNone([]);
+    }
+}

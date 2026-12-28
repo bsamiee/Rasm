@@ -296,7 +296,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     }
 
     private IO<Unit> Begun(WidgetPart part, MouseState mouse)
-        => IO.lift(() => AtMouse(mouse, (site, viewport, client) => {
+        => IO.lift(() => mouse.At((site, viewport, client) => {
             ScalarScope scope = _current.Value.Captured(viewport, client, mouse.DpiScale, part);
             return Some(new Contact(site, part, part.Anchor(scope), None, client, mouse.DpiScale, scope, None));
         }).Filter(contact => _pressed.Value.IsNone && Accepted(contact))).Bind(contact => contact.Traverse(at =>
@@ -305,7 +305,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private IO<Unit> Moved(WidgetPart part, Func<Point3d> resolve, EditPhase phase, MouseState mouse)
         => IO.lift(() => _pressed.Value.Filter(held => !held.Modal && DisplayIdentity.Same(held.Contact.Part, part))).Bind(held =>
-            held.Traverse(capture => AtMouse(mouse, (site, _, _) => Conversions.Present(capture.Contact.Site == site, unit)).IsSome
+            held.Traverse(capture => mouse.At((site, _, _) => Conversions.Present(capture.Contact.Site == site, unit)).IsSome
                 ? IO.lift(resolve).Bind(to => phase == EditPhase.Commit ? Commit(capture, () => Written(capture, to, phase))
                     : Written(capture, to, phase).Ensuring(outcome => outcome.IsFail ? Finish(capture, cancel: true) : unitIO))
                 : phase == EditPhase.Commit ? Finish(capture, cancel: true) : unitIO).As().Map(unit)).OnMainThread;
@@ -434,34 +434,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             .Bind(held => Perform(held).Ensuring(outcome => Finish(held, cancel: outcome.IsFail)));
     }
 
-    private static Option<T> AtMouse<T>(MouseState mouse, Func<ViewportIdentity, RhinoViewport, Point2d, Option<T>> run)
-        => Optional(mouse.View).Bind(view => {
-            PointF device = mouse.DeviceLocation;
-            Point2d at = new(device.X, device.Y);
-            return view is RhinoPageView page ? InPage(page)
-                : ViewportIdentity.Of(view, view.MainViewport.Id).Bind(site => run(site, view.MainViewport, at));
-
-            Option<T> InPage(RhinoPageView layout) {
-                Line ray = mouse.FrustumLine;
-                Seq<(ViewportRef Row, Point2d Client)> Matching(ViewportRef row)
-                    => (from screen in Viewports.Screen(row.Viewport)
-                        from reported in Viewports.Sight(ray, row.Viewport.CameraZ)
-                        select Seq(at, Viewports.ToLocal(screen.Port, at)).Distinct()
-                            .Filter(client => Viewports.Sight(row.Viewport, Viewports.ToParent(screen.Port, client))
-                                .Exists(candidate => candidate.EpsilonEquals(reported, double.Max(1d, candidate.Length) * RhinoMath.SqrtEpsilon))
-                                && ViewportFrame.Contains(row.Viewport, screen, client))
-                            .Map(client => (row, client)).Strict()).IfNone([]);
-
-                Seq<ViewportRef> rows = Viewports.Members(Seq(layout), details: true);
-                try {
-                    return rows.Bind(Matching).Take(2).Strict() is [var match]
-                        ? match.Row.Identity.Bind(site => run(site, match.Row.Viewport, match.Client)) : None;
-                } finally {
-                    _ = rows.Iter(static row => row.Dispose());
-                }
-            }
-        });
-
     // --- [DRAWING]
 
     private bool Shows(ViewportIdentity site)
@@ -523,7 +495,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         };
 
         private Option<Contact> Target(MouseState mouse, bool observe = false, bool capture = false, MouseButton button = MouseButton.None)
-            => AtMouse(mouse, (site, viewport, client) => host.Hit(site, viewport, client, mouse.DpiScale, observe, capture, part => Takes(part, button)));
+            => mouse.At((site, viewport, client) => host.Hit(site, viewport, client, mouse.DpiScale, observe, capture, part => Takes(part, button)));
 
         private Option<(Contact Contact, Activation Activation)> Over(MouseState mouse, (Contact Contact, Activation Activation) press) {
             MouseButton button = press.Activation is Activation.Alternate ? MouseButton.Right : MouseButton.Left;
@@ -552,7 +524,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
         protected override void OnMouseLeave(MouseState mouse)
             => host._hovered.Value.Filter(hit => Optional(mouse.View).ForAll(left => left.RuntimeSerialNumber == hit.Site.View)
-                    || AtMouse(mouse, static (_, viewport, client) => Viewports.Screen(viewport).Filter(screen => ViewportFrame.Contains(viewport, screen, client))).IsSome)
+                    || mouse.At(static (_, viewport, client) => Viewports.Screen(viewport).Filter(screen => ViewportFrame.Contains(viewport, screen, client))).IsSome)
                 .Iter(_ => ignore(host.Hovered(None)));
 
         protected override void OnMouseDown(MouseState mouse) {
@@ -567,7 +539,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
         protected override void OnMouseMove(MouseState mouse)
             => _armed.Filter(ticket => mouse.Button.HasFlag(MouseButton.Left) && ticket is { Activation: Activation.Click, Contact.Part.Input: PartInput.Hold }
-                && AtMouse(mouse, (site, _, client) => Conversions.Present(ticket.Contact.Site == site
+                && mouse.At((site, _, client) => Conversions.Present(ticket.Contact.Site == site
                     && ticket.Contact.Client.DistanceTo(client) > ModelAidSettings.MousePickboxRadius * ticket.Contact.Dpi, unit)).IsSome).Iter(ticket => {
                         _armed = None;
                         _ = Submit(mouse, (ticket.Contact, Activation.Gesture));
