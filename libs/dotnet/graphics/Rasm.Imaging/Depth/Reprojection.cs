@@ -13,7 +13,16 @@ namespace Rasm.Imaging.Depth;
 public closed record Reprojection : ProceduralField {
     public sealed record Relight(
         Picture Picture, Picture Depth, Option<Picture> Normal, Option<Picture> Albedo, Camera Camera,
-        Seq<RelightLamp> Lamps, float Discontinuity, float ShadowBias, float Roughness, float PriorIllumination) : Reprojection;
+        Seq<RelightLamp> Lamps, float Discontinuity, float ShadowBias, float Roughness, float PriorIllumination) : Reprojection {
+        [Description("Share of the old light that stays with its shadows. 1 adds the lamps to the scene, 0 evens the old light out first")]
+        public float Retained { get; init; } = 1f;
+
+        [Description("Share of the full light left everywhere once the old light is evened out")]
+        public float Ambient { get; init; } = 1f;
+
+        [Description("Light already on the scene as a share of the full light, a picture of it or how it is estimated")]
+        public Option<PresentLight> Present { get; init; }
+    }
 
     [Description("Exposure of a picture over the motion of each point and the turn of the camera")]
     public sealed record Blur(
