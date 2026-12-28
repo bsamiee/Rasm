@@ -41,7 +41,8 @@ auto storm_on(const material_standing& stood, float bearing) -> packed_float4 {
     const auto [fallen, way] = shading_climate_rain_on(climate, normal, height);
     const auto lasting = climate.rain_rate > 0.0F ? 1000.0F * climate.rain / climate.rain_rate : 0.0F;
     const auto share = climate.rain_days > 0.0F ? 1.0F / climate.rain_days : 0.0F;
-    return {way.x * normal.z - way.z * normal.x, -way.y, share * lasting / hours * shading_climate_drying_on(stood.year, normal), share * fallen * (1.0F - stood.place.shelter)};
+    const auto depth = share * fallen * (1.0F - stood.place.shelter);
+    return {depth * (way.x * normal.z - way.z * normal.x), -depth * way.y, share * lasting / hours * shading_climate_drying_on(stood.year, normal), depth};
 }
 
 auto sum_of(const packed_float4& one, const packed_float4& other, float share) -> packed_float4 {
@@ -55,10 +56,10 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     const auto& [place, year] = stood;
     const auto& climate = place.climate;
     const auto on = [&](const packed_float4& sum, std::uint32_t side) { return sum_of(sum, storm_on(stood, static_cast<float>(side) * 0.5F * std::numbers::pi_v<float>), 1.0F / around); };
-    const auto opened = [](packed_float4 storm) static {
+    const auto opened = [](const packed_float4& storm) static -> packed_float4 {
         constexpr auto coming = 4.0F * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
-        storm.w *= storm.y / coming;
-        return storm;
+        const auto each = storm.w > 0.0F ? 1.0F / storm.w : 0.0F;
+        return {each * storm.x, each * storm.y, storm.z, storm.y / coming};
     };
     switch (quantity) {
     case material_setting_quantity_years:
