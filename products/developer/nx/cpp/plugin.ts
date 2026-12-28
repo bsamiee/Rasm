@@ -345,7 +345,8 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                         );
                     }),
                 ];
-                return { name, host, memberInputs, rows };
+                const pictures = ownCalls.some(({ name: command, first }) => command === 'add_custom_target' && first === `${name}_pictures`);
+                return { name, host, memberInputs, rows, pictures };
             },
             portRows: (name: string, manifest: string) =>
                 when(
@@ -399,9 +400,13 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         const preferred = platforms.find((system) => system === platform) ?? platforms[0] ?? platform;
         const { linking, projectOf } = inferenceOf(preferred);
         const project = projectOf(member);
-        const { name, host, memberInputs } = project;
+        const { name, host, memberInputs, pictures } = project;
         const rows = platforms.flatMap((system) => (system === preferred ? project : inferenceOf(system).projectOf(member)).rows.map((row) => ({ ...row, platforms: [system] })));
-        return { root: member.root, edges: linking[member.root] ?? [], project: { name, metadata: { platforms, ...(host !== undefined && { host }) }, ...(rows.some(({ release }) => release === true) && { release: {} }), namedInputs: { default: [...defaults, ...memberInputs] }, targets: rows } };
+        return {
+            root: member.root,
+            edges: linking[member.root] ?? [],
+            project: { name, metadata: { platforms, ...(host !== undefined && { host }), ...(pictures && { pictures }) }, ...(rows.some(({ release }) => release === true) && { release: {} }), namedInputs: { default: [...defaults, ...memberInputs] }, targets: rows },
+        };
     });
     const released = new Map(inferred.filter(({ project }) => project.release !== undefined).map(({ root, project }) => [root, project.name] as const));
     const links = inferred.flatMap(({ edges }) => edges.map(({ source, target }) => [source, target] as const));

@@ -34,6 +34,10 @@ Run `gh workflow run release.yml` to start [Release](../.github/workflows/releas
 5. `attach` uploads archives to GitHub. Projects without archives keep their release notes
 6. `nx-release-publish` sends the selected packages to their registries and store listings. Each channel can finish independently
 
+When a delivery needs material pictures, four Linux jobs split the catalog by taking every fourth look from different starting points. Each job starts with the last unexpired `native-pictures` artifact on `main`. The generator keeps a picture and its measurement when the picture exists and the digest of the design and sources matches. Without an earlier artifact the jobs form the whole catalog.
+
+Each job sends its index and only the WebP files it names. One job joins the indexes and folders into `native-pictures`. Delivery jobs get it with the native libraries. CMake copies the result from `PICTURE_ROOT` to the preset folder that `rasm-material-pictures` and `Rasm.Materials` pack. Local packs leave `PICTURE_ROOT` unset and form their own pictures on the processor.
+
 Rerun a failed delivery job to keep its commit and versions. Before uploading any signed packages, the job saves them as an artifact of that run. A retry restores the original signatures and timestamps. GitHub and Sparkle receive the same disk images. Matching GitHub assets and published files are skipped. A different digest under an existing asset name stops attachment, so NuGet, CPack, Blender and Yak archives hold fixed dates. If `main` moves before Nx pushes, dispatch again from the new tip.
 
 Projects release independently, except packages that hold parts of one interface. Only `feat`, `fix` and breaking commits raise a version, so members released apart could meet with different headers. A fixed group of `.config/nx.json` therefore releases them together:

@@ -1,5 +1,14 @@
 project(rasm-materials-looks DESCRIPTION "Picture and measure every material the library ships")
 
+if(DEFINED ENV{PICTURE_ROOT})
+    add_custom_target(
+        ${PROJECT_NAME}_pictures
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "$ENV{PICTURE_ROOT}/${PROJECT_NAME}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+        VERBATIM
+    )
+    return()
+endif()
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(glaze CONFIG REQUIRED GLOBAL)
@@ -23,7 +32,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_custom_command(
         OUTPUT "${looks}"
         COMMAND "${CMAKE_COMMAND}" -E sha256sum ${shaders} "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp" > "${sources}"
-        COMMAND ${PROJECT_NAME} "${looks}" "${sources}"
+        COMMAND ${PROJECT_NAME} "${looks}" "${sources}" ${PICTURE_SHARE}
         DEPENDS ${shaders} main.cpp ${PROJECT_NAME}
         USES_TERMINAL
         VERBATIM

@@ -253,7 +253,8 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
 
 // --- [CATALOG]
 
-auto write_looks(const material_library& library, const std::filesystem::path& listed, std::string_view shaders, std::span<const std::string> chosen) -> std::vector<std::string> {
+auto write_looks(const material_library& library, const std::filesystem::path& listed, std::string_view shaders, std::span<const std::string> chosen, std::ptrdiff_t first, std::ptrdiff_t stride)
+    -> std::vector<std::string> {
     const auto pictures = listed.parent_path() / listed.stem();
     std::filesystem::create_directories(pictures);
     std::string buffer;
@@ -281,7 +282,7 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
     auto refused = chosen | std::views::filter([&](const std::string& name) { return !std::ranges::contains(offered, name, &Shown::key); }) | std::views::transform([](const std::string& name) static {
         return std::format("{} is no look of the library", name);
     }) | std::ranges::to<std::vector>();
-    std::ranges::for_each(offered | std::views::filter(asked), [&](const Shown& shown) {
+    std::ranges::for_each(offered | std::views::filter(asked) | std::views::drop(first) | std::views::stride(stride), [&](const Shown& shown) {
         const auto digest = digest_of(library, shown, shaders);
         const auto held = kept(shown, digest);
         auto look = held ? std::expected<glz::generic, std::string>{*held} : look_of(library, shown, digest, pictures);
@@ -306,9 +307,12 @@ auto main(int count, char** const words) -> int {
         const bool read = glz::file_to_buffer(shaders, arguments[2]) == glz::error_code::none;
         const auto library = graphics::materials::made_by<material_library_destroy, material_library>(
             [](material_library** opened, const material_error** error) static { return material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, opened, error); });
-        const auto chosen = arguments.subspan(3U) | std::ranges::to<std::vector<std::string>>();
+        constexpr std::array<std::ptrdiff_t, 2U> whole{0, 1};
+        const bool shared = arguments.size() >= 5U && std::string_view{arguments[3]} == "--share";
+        const auto [first, stride] = shared ? glz::read_json<std::array<std::ptrdiff_t, 2U>>(std::string_view{arguments[4]}).value_or(whole) : whole;
+        const auto chosen = arguments.subspan(shared ? 5U : 3U) | std::ranges::to<std::vector<std::string>>();
         const auto refused = !read     ? std::vector{std::format("{} was not read", arguments[2])}
-                             : library ? graphics::materials::write_looks(**library, arguments[1], shaders, chosen)
+                             : library ? graphics::materials::write_looks(**library, arguments[1], shaders, chosen, first, stride)
                                        : std::vector{library.error()};
         std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
         return refused.empty() ? EXIT_SUCCESS : EXIT_FAILURE;
