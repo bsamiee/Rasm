@@ -346,7 +346,7 @@ internal static class MaterialGallery {
             (true, false) => Taken(state, tile),
         };
 
-    private static Command<MaterialTile> Keeping(StudioState state, string name, Func<Option<PresetLocation<SavedDesign>>> to)
+    private static Command<MaterialTile> Keeping(StudioState state, string name, Func<Option<PresetLocation>> to)
         => Row.Run<MaterialTile>(name, tile =>
             from place in to().ToFin(Fault.Of(RhinoReason.Missing, nameof(SavedDesigns.Studio)))
             from design in tile.Design.ToFin(Fault.Of(RhinoReason.Unsupported, tile.Name)).Bind(identity)
@@ -357,8 +357,8 @@ internal static class MaterialGallery {
     private static IO<Unit> Renamed(StudioState state, MaterialTile tile, string name)
         => tile switch {
             MaterialTile.Stored { Entry: var entry } => entry.Content(state.Document).Bind(content => StudioState.Renamed(content, name)),
-            MaterialTile.Saved { Preset: var preset } => IO.lift(PresetName.Validated(name))
-                .Bind(named => SavedDesigns.Library.Save(Some(state.Document), preset with { Name = named }, Some($"Rename {tile.Name}"))).Map(static _ => unit),
+            MaterialTile.Saved { Preset: var preset } =>
+                SavedDesigns.Library.Save(Some(state.Document), preset with { Name = name }, Some($"Rename {tile.Name}")).Map(static _ => unit),
             MaterialTile.Stock or MaterialTile.Layered => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, tile.Name)),
         };
 

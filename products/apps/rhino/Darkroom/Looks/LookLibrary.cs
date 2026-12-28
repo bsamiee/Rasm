@@ -87,15 +87,15 @@ internal sealed record LookLibrary {
 
     // --- [READS]
 
-    private static StateReading<Seq<PresetLocation<SavedLook>>> Locations { get; } = PlugInSettings.Locations(StandardLooks.Presets);
-
     private static PresetLibrary<SavedLook> Saved { get; } = new(nameof(Looks),
-        (JsonTypeInfo<SavedLook>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(SavedLook)), Locations, IO.lift(static () => DarkroomPlugIn.Now), version: 2);
+        (JsonTypeInfo<SavedLook>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(SavedLook)), PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now), version: 2) {
+        Stock = StandardLooks.Presets,
+    };
 
     public static StateReading<LookLibrary> Of(RhinoDoc doc) => new(Read(doc), Saved.Of(Some(doc)).Changed);
 
     public static IO<LookLibrary> Read(RhinoDoc doc)
-        => from locations in Locations.Read
+        => from locations in PlugInSettings.Locations.Read
            from presets in Saved.Of(Some(doc)).Read
            select new LookLibrary(presets.Choose(static preset => Look.Of(preset).ToOption()).Strict(),
                locations.Exists(static location => LookPlace.Of(location) == LookPlace.Studio));
@@ -118,10 +118,8 @@ internal sealed record LookLibrary {
             (_, { IsNone: true }) => "Notice.Look.ExternalRem",
             var (before, after) => before == after ? "Notice.Look.ExternalUpd" : "Notice.Look.ExternalRen",
         };
-        return (from preset in change.After || change.Before
-                from location in preset.Location
-                select (Preset: preset, Place: Wording.Place(LookPlace.Of(location), LocalText.Culture)))
-            .Traverse(row => IO.lift(() => RhinoApp.WriteLine(Wording.Write(LocalText.Culture, message, ("name", (string)row.Preset.Name), ("place", row.Place)))) >> Unread(row.Preset))
+        return (change.After || change.Before).Map(static preset => (Preset: preset, Place: Wording.Place(LookPlace.Of(preset.Location), LocalText.Culture)))
+            .Traverse(row => IO.lift(() => RhinoApp.WriteLine(Wording.Write(LocalText.Culture, message, ("name", row.Preset.Name), ("place", row.Place)))) >> Unread(row.Preset))
             .As().Map(static _ => unit);
     }
 
@@ -131,7 +129,7 @@ internal sealed record LookLibrary {
     // --- [EDITS]
 
     internal static IO<Unit> Edit(RhinoDoc doc, LookEdit edit, string name) {
-        return from locations in Locations.Read
+        return from locations in PlugInSettings.Locations.Read
                from held in Saved.Of(Some(doc)).Read.Map(rows => rows.Find(row => row.Id == edit.Id))
                from written in edit switch {
                    LookEdit.Saved { Look: var look } =>
@@ -144,7 +142,7 @@ internal sealed record LookLibrary {
                        .Bind(next => Kept(doc, name, Saved.Save(Some(doc), next, Some(name)))),
                    LookEdit.Arranged { Controls: var controls } => Changed(edit, held, preset => preset.Value.Map(saved => preset with { Value = saved with { Controls = controls } }))
                        .Bind(next => Saved.Save(Some(doc), next, Some(name))).Map(static _ => unit),
-                   LookEdit.Renamed { Name: var named } => Changed(edit, held, preset => PresetName.Validated(named).Map(valid => preset with { Name = valid }))
+                   LookEdit.Renamed { Name: var named } => Changed(edit, held, preset => preset with { Name = named })
                        .Bind(next => Saved.Save(Some(doc), next, Some(name))).Map(static _ => unit),
                    LookEdit.Moved { Place: var place } => Changed(edit, held, preset => Location(locations, place).Map(location => preset with { Location = Some(location) }))
                        .Bind(next => Saved.Save(Some(doc), next, Some(name))).Map(static _ => unit),
@@ -158,9 +156,9 @@ internal sealed record LookLibrary {
     }
 
     internal static IO<Unit> Import(RhinoDoc doc, FilePath path)
-        => from location in Locations.Read.Bind(static locations => IO.lift(Location(locations, LookPlace.Document)))
-           from stem in IO.lift(PresetName.Validated(Path.GetFileNameWithoutExtension(path.To())))
-           let name = Wording.Write(LocalText.Culture, "Undo.Look.Kept", ("name", (string)stem))
+        => from location in PlugInSettings.Locations.Read.Bind(static locations => IO.lift(Location(locations, LookPlace.Document)))
+           let stem = Path.GetFileNameWithoutExtension(path.To())
+           let name = Wording.Write(LocalText.Culture, "Undo.Look.Kept", ("name", stem))
            from effects in FilePublication.Read(path, s_effects)
                | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<EffectChain>.None))
            from kept in Kept(doc, name, effects.Match(
@@ -171,7 +169,7 @@ internal sealed record LookLibrary {
 
     internal static IO<Unit> Export(Look look, FilePath path) => IO.lift(look.Preset).Bind(preset => Saved.Export(preset, path));
 
-    private static Fin<PresetLocation<SavedLook>> Location(Seq<PresetLocation<SavedLook>> locations, LookPlace place)
+    private static Fin<PresetLocation> Location(Seq<PresetLocation> locations, LookPlace place)
         => locations.Find(location => LookPlace.Of(location) == place).ToFin(Fault.Of(FinishingReason.NoStudioFolder, place));
 
     private static IO<Unit> Kept(RhinoDoc doc, string name, IO<Preset<SavedLook>> save)

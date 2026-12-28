@@ -24,11 +24,10 @@ internal sealed record PlugInSettings : IDomains<PlugInSettings> {
 
     public static Preference<PlugInSettings> Stored { get; } = Preference.Current(new PlugInSettings());
 
-    internal static StateReading<Seq<PresetLocation<T>>> Locations<T>(Seq<Preset<T>> stock) where T : notnull
-        => new(Stored.Read.Map(settings => Seq<PresetLocation<T>>(
-                new PresetLocation<T>.Stock(stock), new PresetLocation<T>.Document(RenderSettingsSource.Stored), new PresetLocation<T>.User())
-                + settings.Looks.Map<PresetLocation<T>>(static folder => new PresetLocation<T>.Shared(folder)).ToSeq()),
-            Stored.State.Changed);
+    internal static StateReading<Seq<PresetLocation>> Locations { get; } = new(
+        Stored.Read.Map(static settings => Seq<PresetLocation>(RenderSettingsSource.Stored, new PresetLocation.User())
+            + settings.Looks.Map<PresetLocation>(static folder => new PresetLocation.Shared(folder)).ToSeq()),
+        Stored.State.Changed);
 
     public static HostView.Page Page { get; } = HostedGroups.Page(Stored, nameof(Darkroom), DarkroomPlugIn.Clock);
 }

@@ -127,12 +127,11 @@ public closed record RenderSettingsSource {
         => IO.lift(() => ignore(doc.RenderSettings = settings))
             .Bind(_ => current?.Invoke() is false ? unitIO : Opened(doc, live => EffectList.OrderedLike(live, settings))).OnMainThread;
 
-    public static DocumentDictionary Stored { get; } = new(
+    public static PresetLocation.Document Stored { get; } = new(
         static doc => Dictionary(doc),
         static header => new DictionaryOwner(
             header.Settings(static settings => use(() => settings.RenderSettings).Bind(static render => IO.lift(() => render.AttachedDictionary.Clone())).Bracket()),
-            _ => IO.fail<LanguageExt.Unit>(Fault.Of(RhinoReason.Unwritable, header))),
-        EffectList.Changed);
+            _ => IO.fail<LanguageExt.Unit>(Fault.Of(RhinoReason.Unwritable, header))));
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
         => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
