@@ -21,7 +21,7 @@ internal static class Lenses {
         float radius = (float)(pass.Radius / pass.Window.Map(static held => held.Extent).IfNone(size).Height);
         return PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
             defocus = new imaging_defocus {
-                lens = pass.Lens.Map(static held => new Rasm.Imaging.Shading.Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Rasm.Imaging.Shading.Lens)) with {
+                lens = pass.Lens.Map(static held => new imaging_lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(imaging_lens)) with {
                     pupil = pass.Pupil.Parameters(),
                     glass = pass.Glass.Parameters(),
                     widest = pass.Widest,
@@ -73,7 +73,7 @@ internal static class Lenses {
                 [(imaging_diffraction_role.aperture, star.Opening)]),
             PointSpread.Bokeh bokeh => PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
                 defocus = new imaging_defocus {
-                    lens = new Rasm.Imaging.Shading.Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
+                    lens = new imaging_lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
                 },
                 shapes = new imaging_defocus_shapes { radii = new Vector2(bokeh.Widest), columns = 1, rows = 1 },
             }, imaging_defocus_role.shapes),
