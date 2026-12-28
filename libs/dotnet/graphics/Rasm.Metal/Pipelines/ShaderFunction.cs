@@ -25,7 +25,7 @@ internal enum ShaderFunction {
     ImagingTapeRecord, ImagingToneCurves, ImagingToneLevels, ImagingToneReduced, ImagingTransfer, ImagingTubeBeam, ImagingTubeFace, ImagingTubeSupply,
     ImagingVideoDecode, ImagingVideoDemodulate, ImagingVideoEncode, ImagingVideoLock, ImagingVideoMeasure, ImagingVideoPatch, ImagingVideoPhase,
     ImagingVideoScan, ImagingVideoSweep, ImagingVideoTransmit, LineResponse, MosaicCells, MosaicSiteMeans, NegativeDesaturation, NoiseMaskRanks,
-    NoiseMaskValues, Opaque, PaletteCentroids, PaletteMapped, PbrNeutral, Photocopied, PixelConversion, PopulationCount, PopulationEmit, PopulationPart,
+    NoiseMaskValues, Opaque, PaletteCentroids, PaletteMapped, PbrNeutral, Photocopied, PixelConversion,
     PopulationRelax, Premultiply, PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, PrintedSheet, PrintedSheetMaterial, Quantized, RampTotals,
     Reciprocal, ScannedSheet, SheetRelief, SkyCoarse, SkyKey, SkyMatte, SkyRefine, SpreadResolve, StMap, StarInstrumentReach, StarInstrumentSpread,
     StippleCentroid, StippleDots, StippleLabels, StippleMeasure, StippleSeeds, StippleStamp, TextureDigest, TileTones, ToneCurveLogarithmic, ToneCurveRational,

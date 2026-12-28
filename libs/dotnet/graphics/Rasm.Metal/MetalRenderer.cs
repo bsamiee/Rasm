@@ -376,32 +376,4 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     private IO<Submission> Dispatch(KernelRecord record, IMTLTexture destination, Seq<IMTLTexture> inputs)
         => Submitted(Pace, stream => record.Encode(stream, destination.Cons(inputs).Map(Some)));
-
-    // --- [POPULATIONS]
-
-    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int tiles, int strata) {
-        int threads = checked(tiles * tiles * strata);
-        KernelGrid places = KernelGrid.Threads(tiles, tiles, strata);
-        KernelBuffer stated = KernelRecord.Rows(emission);
-        return (from ranks in CommandStream.Shared(Device, (nuint)threads * sizeof(uint))
-                from counted in Run(ShaderFunction.PopulationCount, places, new BufferRange(ranks), stated)
-                let found = Offsets(new Span<uint>((void*)ranks.Contents, threads))
-                from stored in CommandStream.Shared(Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
-                from draw in CommandStream.Shared(Device, (nuint)sizeof(population_draw))
-                from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { count = found, capacity = found }))
-                from written in Run(ShaderFunction.PopulationEmit, places, new BufferRange(stored), stated, new BufferRange(draw), new BufferRange(ranks))
-                from parted in emission is { clearance: 0f, contact: 0f } || found is 0u
-                    ? IO.pure(unit) : Run(ShaderFunction.PopulationPart, KernelGrid.Threads((int)found), new BufferRange(stored), stated, new BufferRange(draw))
-                select (ReadOnlyMemory<population_element>)toSeq(new ReadOnlySpan<population_element>((void*)stored.Contents, (int)found).ToArray()).Filter(static element => element.share > 0f).ToArray()).Bracket();
-
-        IO<Unit> Run(ShaderFunction function, KernelGrid grid, params Seq<KernelBuffer> rows)
-            => Finished(Pace, stream => (new KernelRecord(function) with { Grid = grid, Buffers = rows }).Encode(stream, []));
-
-        static uint Offsets(Span<uint> counts) {
-            uint total = 0u;
-            foreach (ref uint count in counts)
-                (count, total) = (total, checked(total + count));
-            return total;
-        }
-    }
 }

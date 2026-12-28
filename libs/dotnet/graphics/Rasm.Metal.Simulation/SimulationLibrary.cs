@@ -1,11 +1,9 @@
 using System.ComponentModel;
 using System.Numerics;
-using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
-using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Simulation;
 
@@ -74,7 +72,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         scheduling_memory memory = new() { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context };
         simulation_library* made = null;
         simulation_library** opened = &made;
-        return Answered(NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods), None)
+        return NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
             .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, memory, opened, error), device))
             .Map(_ => new SimulationLibrary(*opened, settings.Pace.Parameters));
     }
@@ -117,23 +115,8 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         void* error = null;
         scheduling_status status = call(&error);
         GC.KeepAlive(call);
-        NSError? told = Runtime.GetNSObject<NSError>((nint)error, owns: true);
-        return Answered(status, Optional(told?.LocalizedFailureReason).Map<object>(static place => place).IfNone(subject),
-            Optional(told).Map(static held => Error.New(new NSErrorException(held))));
+        return status.Answered(error, subject);
     }
-
-    private static Fin<Unit> Answered(scheduling_status status, object subject, Option<Error> cause)
-        => status switch {
-            scheduling_status.done => unit,
-            scheduling_status.cancelled => Errors.Cancelled,
-            scheduling_status.missing => Fault.Of(MetalReason.Missing, subject, inner: cause),
-            scheduling_status.invalid => Fault.Of(MetalReason.Invalid, subject, inner: cause),
-            scheduling_status.unsupported => Fault.Of(MetalReason.Unsupported, subject, inner: cause),
-            scheduling_status.failed => Fault.Of(MetalReason.Failed, subject, inner: cause),
-            scheduling_status.diverged => Fault.Of(MetalReason.Diverged, subject, inner: cause),
-            scheduling_status.out_of_memory => Fault.Of(MetalReason.OutOfMemory, subject, inner: cause),
-            scheduling_status.timed_out => Fault.Of(MetalReason.Stalled, subject, inner: cause),
-        };
 
     internal static void* Pointer(INativeObject held) => (void*)(nint)held.Handle;
 
