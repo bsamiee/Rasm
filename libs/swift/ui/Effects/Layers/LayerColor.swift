@@ -21,6 +21,13 @@ extension LayerColor {
         }
     }
 
+    internal func stored(in context: EffectContext) -> SIMD4<Float> {
+        switch self {
+        case .stated(let color): context.resolveRGBA(color)
+        case .theme(let token): context.theme[keyPath: token]
+        }
+    }
+
     internal func linear(in context: EffectContext) -> SIMD4<Float> {
         switch self {
         case .stated(let color): context.resolveLinearSRGB(color)

@@ -12,6 +12,12 @@ extension SurfaceEffect where Self == LayerBody {
 
     public static var glowing: Self { .styles(.glow(radius: 6, opacity: 0.65), .innerGlow(radius: 6, opacity: 0.25)) }
 
+    public static var meltingShapes: Self {
+        let disc = LayerDrops(count: 1, radius: .share(0.09), orbit: 0, center: .pointer(resting: UnitPoint(x: 0.72, y: 0.5)), turnsPerSecond: .zero, spreadsPerSecond: 0)
+        let rim = LayerStyle.stroke(RegionLine(thickness: 1.5)).with { rim in rim.ink = .regions([.theme(\.accent), .theme(\.selection)]) }
+        return .styles(rim, outline: .figures([.rounded(.even(.share(0.045)), inset: .share(0.15)), .drops(disc)], flow: .share(0.027)))
+    }
+
     public static var rimLight: Self { .styles(.rim(width: 4, facing: .degrees(-45), opacity: 0.85, mode: .blending_mode_code_add)) }
 
     public static var backlitIconTile: Self {

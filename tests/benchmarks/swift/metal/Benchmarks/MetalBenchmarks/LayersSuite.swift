@@ -43,7 +43,7 @@ private let bodies = [
 
 // --- [LIGHT]
 
-private let wash = LightingEffect.AmbientWash()
+private let wash = Limited<PointGradient>.ambientWash
 
 private let lights = [
     EffectCase(LayerBody.rimLight, ["variant": "rimLight"], over: .cutout, answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.0005...0.02)),
@@ -52,12 +52,12 @@ private let lights = [
         answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.002...0.05)),
     EffectCase(LayerBody.backlitIconTile, ["variant": "backlitIconTile"], over: .cutout, answer: changes(light: 1...3, detail: 0.8...1.2, touched: 0.3...0.8, balance: nil)),
     EffectCase(wash) { source, output in
-        let kept = 1 - Float(wash.intensity)
+        let kept = 1 - Float(wash.limit.mix)
         return changes(light: 0.75...1.4, detail: 0.7...0.8, touched: 0.8...1, balance: nil)(source, output) + [
             Claim("share of the picture's texture under the wash", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02))
         ]
-    }, EffectCase(LightingEffect.RadianceCascades(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
-    EffectCase(LightingEffect.IndirectLighting(), answer: changes(light: 0.5...1.6, detail: 0.5...1.6, touched: 0.1...1))
+    }, EffectCase(IndirectLight(), ["variant": "glowingSources"], answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
+    EffectCase(IndirectLight.bouncedLight, ["variant": "bouncedLight"], answer: changes(light: 0.5...1.6, detail: 0.5...1.6, touched: 0.1...1))
 ]
 
 // --- [FINISHES]

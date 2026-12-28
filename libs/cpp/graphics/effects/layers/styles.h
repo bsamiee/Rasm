@@ -196,6 +196,7 @@ struct Styled_shape {
     float flow;
     float2 middle = float2(0.0F);
     float2 inverse = float2(1.0F);
+    float growth = 0.0F;
 
     auto drawn_by_opacity() const -> bool { return source == effect_layer_outline_source_alpha; }
 
@@ -225,7 +226,9 @@ struct Styled_shape {
         const auto stretched = [&](const Region_place place) -> Region_place {
             const float2 slope = place.contour.slope * inverse;
             const float squeezed = safe_div(metal::length(slope), metal::length(place.contour.slope), 1.0F);
-            return {{place.contour.distance / squeezed, slope / squeezed, place.contour.width / squeezed}, {place.place.along, place.place.slope * inverse, place.place.length}};
+            return {
+                Shape_contour{place.contour.distance / squeezed, slope / squeezed, place.contour.width / squeezed}.grown(growth), {place.place.along, place.place.slope * inverse, place.place.length}
+            };
         };
         const auto placed = [&](const effect_layer_region region) -> Outline_run { return {stretched(region_place(moved, region)), region}; };
         const effect_layer_region whole{.rectangle = float4(0.0F, 0.0F, at.site.bounds.zw)};
@@ -342,7 +345,7 @@ template <typename Layer>
 Styled_shape(Layer_site<Layer>, effect_layer_outline_source, const device effect_layer_region*, uint, float) -> Styled_shape<Layer>;
 
 template <typename Layer>
-Styled_shape(Layer_site<Layer>, effect_layer_outline_source, const device effect_layer_region*, uint, float, float2, float2) -> Styled_shape<Layer>;
+Styled_shape(Layer_site<Layer>, effect_layer_outline_source, const device effect_layer_region*, uint, float, float2, float2, float) -> Styled_shape<Layer>;
 
 // --- [SHARES]
 

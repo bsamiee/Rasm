@@ -289,6 +289,7 @@ template <typename Content>
 struct Layer_edge {
     Shape_contour contour;
     float corner;
+    Layer_plate plate;
 };
 
 [[gnu::always_inline]] static inline auto edge_of(const effect_layer_outline outline, const Site at, const device effect_layer_region* const regions, const uint count) -> Layer_edge {
@@ -297,26 +298,31 @@ struct Layer_edge {
     const float2 middle = float2(outline.center) * extent;
     const float2 inverse = 1.0F / metal::max(float2(outline.stretch), FLT_EPSILON);
     const float2 point = middle + (at.position - at.bounds.xy - middle) * inverse;
+    const Layer_plate whole{0.5F * extent, 0.5F * extent};
     const auto joined = [&]() -> Layer_edge {
-        const auto radius = [&](const uint index, const Shape_contour) {
+        const auto shape = [&](const uint index, const Shape_contour) {
             const effect_layer_region region = regions[index];
-            return corner_extent(0.5F * region.rectangle.zw, corner_radius(region.radii, point - region_middle(region)));
+            const float2 half_size = 0.5F * region.rectangle.zw;
+            const float2 center = region_middle(region);
+            return metal::float3x2(center, half_size, float2(corner_extent(half_size, corner_radius(region.radii, point - center)), 0.0F));
         };
-        const auto met = regions_joined(with<&Site::position>(at, at.bounds.xy + point), [&](const uint index) { return regions[index]; }, count, Shape_join<float>{outline.flow, 0.0F}, radius);
-        return {met.contour(), met.mixed()};
+        const auto met = regions_joined(
+            with<&Site::position>(at, at.bounds.xy + point), [&](const uint index) { return regions[index]; }, count, Shape_join<metal::float3x2>{outline.flow, metal::float3x2(0.0F)}, shape);
+        const metal::float3x2 mixed = met.mixed();
+        return {met.contour(), mixed[2].x, {mixed[0], mixed[1]}};
     };
     const auto found = [&]() -> Layer_edge {
         switch (outline.source) {
         case effect_layer_outline_source_bounds:
-            return {Shape_contour::of(Rounded_rectangle{0.5F * extent, float4(0.0F), 0.0F}, point - 0.5F * extent), 0.0F};
+            return {Shape_contour::of(Rounded_rectangle{0.5F * extent, float4(0.0F), 0.0F}, point - 0.5F * extent), 0.0F, whole};
         case effect_layer_outline_source_regions:
             return joined();
         case effect_layer_outline_source_alpha:
-            return count > 0U ? joined() : Layer_edge{{-far_inside, float2(0.0F)}, 0.0F};
+            return count > 0U ? joined() : Layer_edge{{-far_inside, float2(0.0F)}, 0.0F, whole};
         }
     };
     const Layer_edge edge = found();
-    return {{edge.contour.distance, edge.contour.slope * inverse, edge.contour.width}, edge.corner};
+    return {Shape_contour{edge.contour.distance, edge.contour.slope * inverse, edge.contour.width}.grown(outline.growth), edge.corner, edge.plate};
 }
 
 // --- [BODIES]
@@ -369,7 +375,7 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
         const auto made = [&]() __attribute__((always_inline)) -> Lit_layer {
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
-            const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, site.extent(), layer_place(point, site.pixel), read, site.payload);
+            const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, edge.plate, layer_place(point, site.pixel), read, site.payload);
             const Dual<2> lean(0.0F, float2(body.lean));
             const Layer_form form{flattened(raised.front, plain) + lean, flattened(raised.back, plain) - lean};
             const auto bodied = [&]() __attribute__((always_inline)) {
@@ -385,7 +391,7 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
         const auto adorned = [&]() __attribute__((always_inline)) {
             const float2 corner = float2(body.light.origin) + point;
             const float2 inverse = 1.0F / metal::max(float2(body.outline.stretch), FLT_EPSILON);
-            const Styled_shape shape{at, body.outline.source, rows.regions, body.regions, body.outline.flow, float2(body.outline.center) * site.extent(), inverse};
+            const Styled_shape shape{at, body.outline.source, rows.regions, body.regions, body.outline.flow, float2(body.outline.center) * site.extent(), inverse, body.outline.growth};
             return styled(rows, body.styles, shape, Style_lamps{rows.lamps, body.light.lamps, float3(corner.x, -corner.y, 0.0F), body.light.room}, cover, start).finished();
         };
         return body.styles > 0U ? adorned() : start.finished();

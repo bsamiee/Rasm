@@ -92,16 +92,18 @@ typedef struct effect_layer_outline {
     float rise MEANING("Points the face stands above its edge, below 0 where it is cut in");
     effect_layer_section section MEANING("Shape of that edge");
     float dome MEANING("Points the middle rises above the edge");
-    packed_float2 center MEANING("Share of the bounds the middle sits at");
+    packed_float2 center MEANING("Share of the bounds of the layer, and of each of its regions, at which that middle sits");
     packed_float2 stretch MEANING("Factor on each axis, for a body that squashes as it moves");
     float feather MEANING("Points over which the silhouette fades, a pixel at least");
+    float growth MEANING("Points the edge stands out of its outline, or back below 0. A noise it follows leaves the edge torn") USUAL(-8.0F, 8.0F);
+    uint32_t reserved;
     field_section_corner_rows corners MEANING("That edge as it is drawn, by rising place, from height 0 at the outline to 1 where the face is reached, in place of the section. Fewer than 2 for the "
                                               "section. The offset counts from the "
                                               "first row after the record");
 } effect_layer_outline;
 
 static_assert(sizeof(effect_layer_section) == 12U && alignof(effect_layer_section) == 4U);
-static_assert(sizeof(effect_layer_outline) == 72U && alignof(effect_layer_outline) == 8U);
+static_assert(sizeof(effect_layer_outline) == 80U && alignof(effect_layer_outline) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -154,6 +156,11 @@ template <typename Section>
 Drawn_rim(Section) -> Drawn_rim<Section>;
 
 // --- [FORMS]
+
+struct Layer_plate {
+    float2 middle;
+    float2 half_size;
+};
 
 struct Layer_form {
     Dual<2> front;
@@ -231,10 +238,11 @@ static inline auto beveled(const effect_layer_outline outline, const Shape_conto
     return (width > 0.0F && outline.rise != 0.0F ? sloped() - 1.0F : Dual<2>()) * outline.rise;
 }
 
-static inline auto domed(const effect_layer_outline outline, const float2 extent, const Place<2, 2, true>& at) -> Dual<2> {
+static inline auto domed(const effect_layer_outline outline, const Layer_plate plate, const Place<2, 2, true>& at) -> Dual<2> {
     const auto pillowed = [&] {
-        const float2 middle = float2(outline.center) * extent;
-        const float2 reach = metal::max(metal::select(middle, extent - middle, at.at.value() > middle) * float2(outline.stretch), FLT_EPSILON);
+        const float2 shift = (2.0F * float2(outline.center) - 1.0F) * plate.half_size;
+        const float2 middle = plate.middle + shift;
+        const float2 reach = metal::max((plate.half_size + metal::select(shift, -shift, at.at.value() > middle)) * float2(outline.stretch), FLT_EPSILON);
         const auto level = [&](const int axis) { return max(1.0F - squared((at.at[axis] - middle[axis]) * (1.0F / reach[axis])), 0.0F); };
         return level(0) * level(1) * outline.dome;
     };
@@ -248,11 +256,11 @@ template <typename Read>
     const float thickness,
     const Shape_contour contour,
     const float corner,
-    const float2 extent,
+    const Layer_plate plate,
     const Place<2, 2, true>& at,
     const Read read,
     const device uchar* const rows) -> Layer_form {
-    return {thickness + beveled(outline, contour, corner, at, rows) + domed(outline, extent, at) + raised(front, at, read, rows), raised(back, at, read, rows)};
+    return {thickness + beveled(outline, contour, corner, at, rows) + domed(outline, plate, at) + raised(front, at, read, rows), raised(back, at, read, rows)};
 }
 
 #endif

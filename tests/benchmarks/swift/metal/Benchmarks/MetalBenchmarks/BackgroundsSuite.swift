@@ -44,7 +44,7 @@ private let patterns = [
     EffectCase(NoiseField(), answer: changes(light: 0.6...2, detail: 0.3...1.2, touched: 0.2...1, balance: nil)),
     EffectCase(Plasma(), answer: changes(light: 0.2...2, detail: 0.1...1.2, touched: 0.5...1, balance: nil)),
     EffectCase(PlasmaBands(), answer: changes(light: 0.2...2, detail: 0.1...1.2, touched: 0.2...1, balance: nil)),
-    EffectCase(ShapeComposer(), answer: changes(light: 0.9...1.1, detail: 0.95...1.1, touched: 0.0003...0.1))
+    EffectCase(LayerBody.meltingShapes, ["variant": "meltingShapes"], answer: changes(light: 0.9...1.1, detail: 0.95...1.1, touched: 0.0003...0.1))
 ]
 
 private let gridPatterns: KeyValuePairs<String, PatternGrid.Pattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]

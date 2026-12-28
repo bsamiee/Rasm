@@ -16,6 +16,7 @@ public import SwiftUI
     public var center: LayerPosition = .fixed(.center)
     public var stretch: CGSize = CGSize(width: 1, height: 1)
     public var feather: EffectLength = 0
+    public var growth: EffectLength = 0
 }
 
 @MemberwiseInit(.public) public struct LayerBacking: Equatable, Sendable {
@@ -51,7 +52,7 @@ extension LayerSurface {
     internal func solid(showing content: effect_layer_content) -> Self {
         let straight = LayerLamp(placement: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1)), intensity: .pi)
         return Self(
-            profile: LayerProfile(center: profile.center, stretch: profile.stretch, feather: profile.feather), material: .opaque(.theme(\.surface), roughness: 1, index: 1),
+            profile: LayerProfile(center: profile.center, stretch: profile.stretch, feather: profile.feather, growth: profile.growth), material: .opaque(.theme(\.surface), roughness: 1, index: 1),
             backing: LayerBacking(thickness: 0), content: content, lighting: LayerLighting(lamps: [straight], room: LayerRoom(intensity: 0)))
     }
 
@@ -70,15 +71,15 @@ extension LayerProfile {
         }
     }
 
-    internal func record(of edge: LayerEdge, in frame: EffectFrame, corners offset: Int) -> effect_layer_outline {
+    internal func record(of edge: LayerEdge, in frame: EffectFrame, sized own: EffectFrame, corners offset: Int) -> effect_layer_outline {
         let size = frame.bounds.size
         let middle = center.point(in: size, following: frame.context.interaction)
         let share = SIMD2(size.width > 0 ? Float(middle.x / size.width) : 0.5, size.height > 0 ? Float(middle.y / size.height) : 0.5)
         let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(drawn.count), offset: UInt32(offset))
         return unsafe effect_layer_outline(
-            source: edge.source, flow: Float(max(edge.flow, 0)), bezel: SIMD2(Float(max(frame.points(width), 0)), Float(max(cornerShare, 0))), rise: Float(frame.points(rise)), section: section,
-            dome: Float(frame.points(dome)), center: share, stretch: SIMD2(Float(max(stretch.width, 0x1p-6)), Float(max(stretch.height, 0x1p-6))), feather: Float(max(frame.points(feather), 0)),
-            corners: rows)
+            source: edge.source, flow: Float(max(edge.flow, 0)), bezel: SIMD2(Float(max(own.points(width), 0)), Float(max(cornerShare, 0))), rise: Float(own.points(rise)), section: section,
+            dome: Float(own.points(dome)), center: share, stretch: SIMD2(Float(max(stretch.width, 0x1p-6)), Float(max(stretch.height, 0x1p-6))), feather: Float(max(own.points(feather), 0)),
+            growth: Float(own.points(growth)), reserved: 0, corners: rows)
     }
 }
 

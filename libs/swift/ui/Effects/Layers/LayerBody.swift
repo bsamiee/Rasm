@@ -17,12 +17,13 @@ internal enum LayerFunction: String, EffectFunction {
     case sweep = "effect_layer_sweep"
     case tube = "effect_layer_tube"
     case bleed = "effect_layer_bleed"
+    case indirect = "effect_indirect_light"
 
     var name: String { "\(rawValue)_view" }
-    var textureName: String? { rawValue }
+    var textureName: String? { self == .indirect ? nil : rawValue }
     var usage: Shader.UsageType {
         switch self {
-        case .body, .styles, .finish: .layerEffect
+        case .body, .styles, .finish, .indirect: .layerEffect
         case .sweep, .tube, .bleed: .colorEffect
         }
     }
@@ -125,13 +126,14 @@ internal enum LayerFunction: String, EffectFunction {
             room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(lighting.room.reach, 0))), origin: place.lowHalf,
             white: max(lighting.white, 0), lamps: UInt32(lamps.count))
         let drawn = surface ?? LayerSurface(backing: LayerBacking(opacity: 0))
+        let own = outline.liesOverPart ? edge.widest(in: frame) : frame
         var material = drawn.material.record(in: context)
-        let (backing, frosted) = drawn.backing.record(under: material.ior, in: frame)
+        let (backing, frosted) = drawn.backing.record(under: material.ior, in: own)
         material.roughness = max(material.roughness, frosted)
         let first = Self.bytes(of: edge.regions) + Self.bytes(of: laid.styles) + Self.bytes(of: laid.lines) + Self.bytes(of: lamps) + Self.bytes(of: laid.knots)
         let faces = drawn.front.ribs.corners + drawn.back.ribs.corners
         let record = unsafe effect_layer_body(
-            material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame, corners: first + Self.bytes(of: faces)),
+            material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame, sized: own, corners: first + Self.bytes(of: faces)),
             front: drawn.front.record(in: context, corners: first), back: drawn.back.record(in: context, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
             regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), lean: drawn.tilt.slope(in: frame))
         let through = unsafe surface == nil ? 0 : withUnsafePointer(to: record) { body in unsafe effect_layer_body_reach(body) }

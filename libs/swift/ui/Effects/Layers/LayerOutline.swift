@@ -41,7 +41,7 @@ public enum LayerCorners: Equatable, Sendable {
 
 public enum LayerFigure: Equatable, Sendable {
     case region(SurfaceRegion)
-    case rounded(LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1)
+    case rounded(LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1, within: CGRect? = nil)
     case drops(LayerDrops)
     case beads(LayerBeads)
     case window(columns: Int = 2, rows: Int = 2, bar: EffectLength = 4, wall: EffectLength = .share(1), inset: EffectLength = 0)
@@ -97,7 +97,7 @@ extension LayerOutline {
         figures.contains { figure in
             switch figure {
             case .region, .drops, .beads, .window, .path, .traced: true
-            case .rounded: false
+            case .rounded(_, _, _, let part): part != nil
             }
         }
     }
@@ -132,6 +132,11 @@ extension LayerEdge {
         let place = (written + stride - 1) / stride
         let rows = head + Data(elements: regions.map { region in region.counting(sidesFrom: place) }) + rest
         return sides.isEmpty ? rows : rows + Data(count: place * stride - written) + Data(elements: sides)
+    }
+
+    internal func widest(in frame: EffectFrame) -> EffectFrame {
+        let side = regions.map { region in min(region.rectangle.z, region.rectangle.w) }.max() ?? 0
+        return EffectFrame(size: side > 0 ? .square(side) : frame.bounds.size, context: frame.context, budget: frame.budget)
     }
 
     internal func offset(by distance: CGSize) -> Self {
@@ -171,7 +176,8 @@ extension LayerFigure {
         let whole = CGRect(origin: .zero, size: frame.bounds.size)
         return switch self {
         case .region(let region): placed([region])
-        case .rounded(let corners, let inset, let smoothness): placed([SurfaceRegion(whole.insetBy(points: frame.points(inset)), radii: corners.radii(in: frame), smoothness: smoothness)])
+        case .rounded(let corners, let inset, let smoothness, let part):
+            placed([SurfaceRegion((part ?? whole).insetBy(points: frame.points(inset)), radii: corners.radii(in: frame), smoothness: smoothness)])
         case .drops(let drops): placed(drops.regions(in: frame))
         case .beads(let beads): placed(beads.regions(in: frame))
         case .window(let columns, let rows, let bar, let wall, let inset):
