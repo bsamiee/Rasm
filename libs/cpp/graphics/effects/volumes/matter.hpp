@@ -30,7 +30,10 @@ constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp
 extern "C" {
 #endif
 
-enum { volume_most_crossed = effect_volume_most_filled + 8, volume_stored_grids = effect_volume_most_grids + effect_volume_most_filled, volume_levels = 4U, volume_level_cells = 8U };
+CONSTANT uint32_t volume_most_crossed = effect_volume_most_filled + 8U;
+CONSTANT uint32_t volume_stored_grids = effect_volume_most_grids + effect_volume_most_filled;
+CONSTANT uint32_t volume_levels = 4U;
+CONSTANT uint32_t volume_level_cells = 8U;
 
 struct Volume_box {
     packed_float3 corner;
