@@ -93,8 +93,11 @@ public struct ImageUpscaler: Sendable {
                 _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try context.startTask(toRender: source, from: region, to: destination, at: .zero).waitUntilCompleted() }
             }
             let parameters = try unsafe request(from: input, into: output)
-            try await schedule.value { answer in
-                unsafe processor.process(parameters: parameters) { _, error in answer(error.map { failure in .failure(.renderFailed(failure as NSError)) } ?? .success(())) }
+            try await schedule.value { (answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) in
+                unsafe processor.process(parameters: parameters) { _, error in
+                    let failure: RenderingError? = error.map { failure in .renderFailed(failure as NSError) }
+                    answer(failure.map(Result.failure) ?? .success(()))
+                }
             }
             let tile = CIImage(cvPixelBuffer: output, options: [.colorSpace: space.map { space in space as Any } ?? NSNull()])
             return feathered(tile.transformed(by: CGAffineTransform(translationX: region.minX * CGFloat(factor), y: region.minY * CGFloat(factor))), of: region)

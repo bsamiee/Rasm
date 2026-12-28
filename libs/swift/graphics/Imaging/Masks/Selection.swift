@@ -35,11 +35,11 @@ extension Field {
     ) -> Self {
         let picked = color.oklab
         let (depth, across, up) = (Float(picked.x), Float(picked.y), Float(picked.z))
-        let axes: [(measure: imaging_measure, center: Float, width: Float)] = [
-            (.perceived_hue, atan2(up, across) / (2 * .pi), width), (.perceived_chroma, hypot(across, up), chroma), (.perceived_lightness, depth, lightness)
-        ]
+        let (hue, distance): (Float, Float) = (atan2(up, across) / (2 * .pi), hypot(across, up))
+        let axes: [(measure: imaging_measure, center: Float, width: Float)] = [(.perceived_hue, hue, width), (.perceived_chroma, distance, chroma), (.perceived_lightness, depth, lightness)]
         let keys = axes.filter(\.width.isFinite).map { axis in
-            keyed(by: axis.measure, within: axis.center - axis.width / 2...axis.center + axis.width / 2, softness: softness * axis.width / 2, alpha: alpha)
+            let half: Float = axis.width / 2
+            return keyed(by: axis.measure, within: (axis.center - half)...(axis.center + half), softness: softness * half, alpha: alpha)
         }
         return keys.dropFirst().reduce(keys.first ?? .value(1)) { held, key in held.combined(.product, with: key) }
     }

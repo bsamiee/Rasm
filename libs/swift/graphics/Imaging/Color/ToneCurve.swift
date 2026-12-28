@@ -70,6 +70,7 @@ extension Tone_curve_segmented_parameters {
         let shoulder: Float = toe + (1 - bend) * (1 - lift)
         let white: Float = toe - lift + exp2(stops)
         let overshoot: Float = min(max(shoulderAngle, 0), 1) * stops
-        self.init(tone_curve: display, toe: SIMD2(toe, lift), shoulder: shoulder, end: white * (1 + 2 * overshoot), top: 1 + 0.5 * overshoot, gamma: gamma, white: white)
+        let end: Float = white * (1 + 2 * overshoot)
+        self.init(tone_curve: display, toe: SIMD2(toe, lift), shoulder: shoulder, end: end, top: 1 + 0.5 * overshoot, gamma: gamma, white: white)
     }
 }

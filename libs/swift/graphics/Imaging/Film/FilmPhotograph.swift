@@ -154,7 +154,9 @@ extension Film_marking {
         let (populations, bursts) = (Int(Film_damage_limit.film_damage_limit_populations.rawValue), Int(Film_damage_limit.film_damage_limit_events.rawValue))
         try RenderingError.require(wear.marks.count <= populations, .capacity(wear.marks.count, limit: populations))
         try RenderingError.require(wear.events.count <= bursts, .capacity(wear.events.count, limit: bursts))
-        try RenderingError.require(wear.marks.allSatisfy { mark in Int(mark.first_point) + Int(mark.points) <= wear.points.count } && frame.pixel.isFinite && frame.pixel > 0, .parameters)
+        let ends = wear.marks.map { mark in Int(mark.first_point) + Int(mark.points) }
+        let isHeld = ends.allSatisfy { end in end <= wear.points.count }
+        try RenderingError.require(isHeld && frame.pixel.isFinite && frame.pixel > 0, .parameters)
         (marks, events) = (UInt32(wear.marks.count), UInt32(wear.events.count))
     }
 }

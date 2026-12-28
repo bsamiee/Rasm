@@ -7,8 +7,9 @@ public import Rendering
 extension imaging_diffraction {
     public func plan(through opening: (any MTLTexture)? = nil, into picture: any MTLTexture, reaching reach: (any MTLTexture)? = nil) -> Pass.Plan {
         let reading: [imaging_diffraction_role: Pass.Plan.Resource?] = [.aperture: opening.map { .texture($0) }]
-        let writing: [imaging_diffraction_role: any MTLTexture] = [.picture: picture].merging(reach.map { reach in [.reach: reach] } ?? [:]) { picture, _ in picture }
-        return Pass.Plan(unsafe imaging_diffraction_plan, self, reading: reading, writing: writing.mapValues { texture in .texture(texture) }, library: .imaging)
+        let reached: [imaging_diffraction_role: Pass.Plan.Resource] = reach.map { reach in [.reach: .texture(reach)] } ?? [:]
+        let writing = reached.merging([.picture: .texture(picture)]) { _, picture in picture }
+        return Pass.Plan(unsafe imaging_diffraction_plan, self, reading: reading, writing: writing, library: .imaging)
     }
 }
 

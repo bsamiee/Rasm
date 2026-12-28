@@ -101,16 +101,19 @@ public import ShadingLayout
         of picture: (any MTLTexture)? = nil, reading held: [imaging_print_role: any MTLTexture] = [:], writing planes: [imaging_print_role: any MTLTexture], window: SIMD2<Int>? = nil,
         on stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
-        let reading = held.merging([picture].compactMap(\.self).map { (.picture, $0) }) { stated, _ in stated }
+        let own: [imaging_print_role: any MTLTexture] = picture.map { picture in [.picture: picture] } ?? [:]
+        let reading = held.merging(own) { stated, _ in stated }
         let drawn = [imaging_print_role.picture, .toner, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
-        let shown = planes.first { role, _ in (imaging_print_role.bare_sheet.rawValue..<imaging_print_role.rows.rawValue).contains(role.rawValue) && role != .inks }?.value ?? drawn
-        return Pass.Plan(
-            size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging
-        ) { [self] request, storage, size, refusal in
+        let sheets = imaging_print_role.bare_sheet.rawValue..<imaging_print_role.rows.rawValue
+        let shown = planes.filter { role, _ in sheets.contains(role.rawValue) && role != .inks }.first?.value ?? drawn
+        let extent = SIMD2<Int>(shown?.width ?? 1, shown?.height ?? 1)
+        let (columns, rows) = (drawn?.width ?? 1, drawn?.height ?? 1)
+        return Pass.Plan(size: window ?? extent, reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) {
+            [self] request, storage, size, refusal in
             let arena = RecordArena()
             let proof = unsafe Print_proof(
                 process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), impression: UInt32(clamping: impression),
-                columns: UInt32(clamping: drawn?.width ?? 1), rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(),
+                columns: UInt32(clamping: columns), rows: UInt32(clamping: rows), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(),
                 setter: arena.list([setter].compactMap(\.self)), lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
             return withExtendedLifetime(arena) { withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
@@ -118,9 +121,11 @@ public import ShadingLayout
 
     @concurrent public func screens(using renderer: Renderer, mark: (any MTLTexture)? = nil) async throws(RenderingError) -> Screens {
         try RenderingError.checkCancellation()
-        try RenderingError.require(1...Int(Plate_limit.plate_limit_count.rawValue) ~= plates.count, .capacity(plates.count, limit: Int(Plate_limit.plate_limit_count.rawValue)))
+        let limit = Int(Plate_limit.plate_limit_count.rawValue)
+        try RenderingError.require((1...limit).contains(plates.count), .capacity(plates.count, limit: limit))
         let screens = try Screens(self, on: renderer.device)
-        _ = try await renderer.run([.plan(plan(reading: mark.map { [.mark: $0] } ?? [:], writing: screens.planes))])
+        let marked: [imaging_print_role: any MTLTexture] = mark.map { mark in [.mark: mark] } ?? [:]
+        _ = try await renderer.run([.plan(plan(reading: marked, writing: screens.planes))])
         return screens
     }
 }
@@ -132,7 +137,7 @@ public import ShadingLayout
 extension ImagePrint {
     public init(_ press: Print_proof, inks: [Print_ink] = [], on stock: Paper_stock? = nil) {
         let own = unsafe listed(press.plates.first, press.plates.count)
-        let inked =
+        let inked: [Print_plate] =
             own.isEmpty
             ? []
             : inks.enumerated().map { index, ink in
@@ -142,9 +147,9 @@ extension ImagePrint {
             }
         var process = unsafe press.process
         process.stock = stock ?? process.stock
-        self.init(
-            process: process, plates: (inks.isEmpty ? own : inked).enumerated().map { index, record in Plate(name: "\(index + 1)", record: record) }, sheet: unsafe Sheet(press.sheet),
-            lamp: unsafe press.lamp, light: unsafe press.light, head: unsafe press.head.marks.resolution.x > 0 ? press.head : nil)
+        let plates = (inks.isEmpty ? own : inked).enumerated().map { index, record in Plate(name: "\(index + 1)", record: record) }
+        let head: Print_head? = unsafe press.head.marks.resolution.x > 0 ? press.head : nil
+        self.init(process: process, plates: plates, sheet: unsafe Sheet(press.sheet), lamp: unsafe press.lamp, light: unsafe press.light, head: head)
     }
 }
 

@@ -136,8 +136,10 @@ public struct RasterSnapshot: Equatable, Sendable {
             let output = holding([:], width: Int(area.width), height: Int(area.height))
             let kept = Set(tiles.keys.map(\.level)).flatMap { level -> [(TileCoordinate, Data)] in
                 let (own, size) = (extent(at: level), output.extent(at: level))
-                let corner = (left: min(Int(area.minX) >> level, own.width - size.width), top: min(Int(area.minY) >> level, own.height - size.height))
-                return product(0...(size.height - 1) / Self.tileDimension, 0...(size.width - 1) / Self.tileDimension).compactMap { row, column in
+                let (left, top): (Int, Int) = (Int(area.minX) >> level, Int(area.minY) >> level)
+                let corner = (left: min(left, own.width - size.width), top: min(top, own.height - size.height))
+                let (lastRow, lastColumn) = ((size.height - 1) / Self.tileDimension, (size.width - 1) / Self.tileDimension)
+                return product(0...lastRow, 0...lastColumn).compactMap { row, column in
                     let coordinate = TileCoordinate(x: Int32(column), y: Int32(row), level: level)
                     return texels(of: coordinate, from: corner, within: size).map { tile in (coordinate, tile) }
                 }
@@ -151,7 +153,8 @@ public struct RasterSnapshot: Equatable, Sendable {
         let side = Self.tileDimension
         let (left, top) = (corner.left + coordinate.left, corner.top + coordinate.top)
         let (right, bottom) = (min(left + side, corner.left + size.width), min(top + side, corner.top + size.height))
-        let sources = product(top / side...(bottom - 1) / side, left / side...(right - 1) / side).compactMap { row, column in
+        let (rows, columns): (ClosedRange<Int>, ClosedRange<Int>) = ((top / side)...((bottom - 1) / side), (left / side)...((right - 1) / side))
+        let sources = product(rows, columns).compactMap { row, column in
             tiles[TileCoordinate(x: Int32(column), y: Int32(row), level: coordinate.level)].map { tile in (left: column * side, top: row * side, tile: tile) }
         }
         var texels = Data(count: side * side * bytesPerPixel)

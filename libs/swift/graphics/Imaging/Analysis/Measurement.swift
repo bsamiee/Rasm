@@ -5,7 +5,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -107,13 +107,14 @@ public import simd
         let writing = tables.mapValues { table in Pass.Plan.Resource.texture(table) }.merging(bins == 0 ? [:] : [.tallies: .buffer(tallies)]) { table, _ in table }
         _ = try await renderer.run([.plan(asked.plan(of: picture, reading: reading, writing: writing))])
         let texels = tables.mapValues(ImageGPU.texels)
+        let readings = (texels[.readings] ?? []).chunks(ofCount: Int(measured_columns)).map(Reading.init)
         let colors = texels[.palette] ?? []
-        return Answers(
-            readings: (texels[.readings] ?? []).chunks(ofCount: Int(measured_columns)).map(Reading.init), ranks: texels[.ranks] ?? [],
-            palette: zip(colors.prefix(colors.count / 2), colors.dropFirst(colors.count / 2)).filter { color, _ in color.w > 0 }.map { color, place in
-                (color: SIMD3(color.x, color.y, color.z), share: color.w, place: SIMD2(place.x, place.y))
-            }, tallies: unsafe Array(UnsafeBufferPointer(start: tallies.contents().assumingMemoryBound(to: UInt32.self), count: bins)), tones: texels[.tones] ?? [],
-            patches: texels[.patches] ?? [])
+        let half = colors.count / 2
+        let swatches = zip(colors.prefix(half), colors.dropFirst(half)).filter { color, _ in color.w > 0 }.map { color, place in
+            (color: SIMD3<Float>(color.x, color.y, color.z), share: color.w, place: SIMD2<Float>(place.x, place.y))
+        }
+        let counts = unsafe Array(UnsafeBufferPointer(start: tallies.contents().assumingMemoryBound(to: UInt32.self), count: bins))
+        return Answers(readings: readings, ranks: texels[.ranks] ?? [], palette: swatches, tallies: counts, tones: texels[.tones] ?? [], patches: texels[.patches] ?? [])
     }
 
     public static func digest(of picture: any MTLTexture, using renderer: Renderer) async throws(RenderingError) -> SIMD4<UInt32> {
