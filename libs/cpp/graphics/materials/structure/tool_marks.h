@@ -1037,7 +1037,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const auto surveyed = [&] {
         const auto& around = held.surroundings;
         const float2 weighed = unrolled<0, material_shape_scales>(float2(0.0F), [&](const int scale, const float2 sum) {
-            const float reach = around.finest * metal::exp2(float(material_shape_octaves * scale));
+            const float reach = around.narrowest * metal::exp2(float(material_shape_octaves * scale));
             const float2 convexity = around.shapes[uint(scale)].convexity;
             return sum + metal::abs(convexity.x + convexity.y) * reach * reach * float2(reach, 1.0F);
         });

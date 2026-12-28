@@ -112,6 +112,7 @@ inline constexpr std::string_view weathering_stage = "material_weathering";
 inline constexpr std::string_view film_record = "material_film";
 inline constexpr std::string_view snow_record = "material_snow";
 inline constexpr std::string_view contribution_record = "material_contribution";
+inline constexpr std::string_view adjustment_stage = "material_adjustment";
 
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
 
@@ -127,6 +128,8 @@ auto absent_parts(const Library& library, const Node& node) -> std::uint32_t;
 auto pictured(std::vector<Node> nodes) -> std::vector<Node>;
 
 auto shows(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
+
+auto states(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
 auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
 

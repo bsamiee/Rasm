@@ -314,7 +314,6 @@ struct Surface_unit {
     metal::packed_float3 neighbor_center MEANING("Middle of the neighbor in wall coordinates"){0.0F, 0.0F, 0.0F};
     metal::packed_float3 neighbor_half_extent MEANING("Finished half length, height and depth of the neighbor"){0.0F, 0.0F, 0.0F};
     metal::packed_float3 neighbor_along MEANING("Direction of the neighbor's length in wall coordinates"){0.0F, 0.0F, 0.0F};
-    metal::packed_float2 period MEANING("Repeat of the layout, 0 where it does not repeat"){0.0F, 0.0F};
     metal::packed_int3 address MEANING("Place along its course, course, and layer into the wall"){0, 0, 0};
     metal::packed_float2 course MEANING("Step on the wall, y up, from its course to the one counted next, the joint included. It ignores the tilt and the turns of the piece"){0.0F, 0.0F};
     float projection MEANING("Meters its kind or figure stands proud of the wall line, before tolerance, tilt and bow") = 0.0F;
@@ -506,7 +505,7 @@ template <typename Stage>
 [[gnu::always_inline]] static inline auto unformed(const Surface_location at,
     const Surface_surroundings surroundings = {.sky = float3(material_texel_unformed().sky), .visibility = Dual<2>(material_texel_unformed().visibility)},
     const Pattern_period period = {}) -> Surface_state {
-    return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .unit = {.within = at * float3(1.0F, -1.0F, 1.0F), .period = period.length}};
+    return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .unit = {.within = at * float3(1.0F, -1.0F, 1.0F)}};
 }
 
 template <typename T>

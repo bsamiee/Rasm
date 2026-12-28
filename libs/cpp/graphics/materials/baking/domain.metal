@@ -25,17 +25,15 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     const Surface_state bare, const Supplies known, const bool formed) -> Surface_state {
     return fold(Steps<material_supplies_most>(material_supply_count), bare, [&](const uint index, const Surface_state held) __attribute__((always_inline)) {
         const uint property = known.rows[index].property;
-        const bool measured = property == uint(material_property_sky) || property == uint(material_property_visibility) || property == uint(material_property_convexity);
         const auto given = [&]() __attribute__((always_inline)) {
             const bool named = material_property_is_identity(property);
-            const bool rises = property == uint(material_property_height);
             const uint name = named ? known.name(index) : 0U;
             const Supplied own = named ? Supplied{{}, float(name != 0U)} : known.lanes(index);
             const Field_sample value{own.lanes[0], own.lanes[1], own.lanes[2], own.lanes[3]};
-            return formed && rises ? lowered(held, (held.coat.without_unresolved_variance() - own.lanes[0]) * own.share)
-                                   : adjusted(held, material_property(property), rises ? field_operation_sum : field_operation_over, value, name, own.share);
+            return formed && property == uint(material_property_height) ? lowered(held, (held.coat.without_unresolved_variance() - own.lanes[0]) * own.share)
+                                                                        : adjusted(held, material_property(property), field_operation_over, value, name, own.share);
         };
-        return measured || (formed && known.rows[index].finished == 0U) ? held : given();
+        return material_property_is_measured(property) || (formed && known.rows[index].finished == 0U) ? held : given();
     });
 }
 
@@ -107,7 +105,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
             const material_set_unit row = rows[edge.unit];
             const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
             const auto middle = [&] { return placed(Surface_location{plane.lifted(float2(row.middle) * float2(1.0F, -1.0F)), float3(0.0F), float3(0.0F)}, region).point; };
-            const Surface_unit own_unit = with<&Surface_unit::period, &Surface_unit::center>(unit.laid, period.length, meshed ? metal::packed_float3(middle()) : unit.laid.center);
+            const Surface_unit own_unit = with<&Surface_unit::center>(unit.laid, meshed ? metal::packed_float3(middle()) : unit.laid.center);
             return risen
                 .with<&Surface_state::stock, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
                     pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), own_unit)

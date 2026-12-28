@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <map>
 #include <memory>
@@ -41,6 +42,34 @@ using graphics::scheduling::Opening;
 
 namespace graphics::materials {
 
+namespace {
+
+struct Record_in_node {
+    std::string_view name;
+    std::span<const std::byte> bytes;
+};
+
+auto records_in(const Definition& of, std::span<const std::byte> record) -> std::vector<Record_in_node> {
+    std::vector found{Record_in_node{.name = of.name, .bytes = record}};
+    std::ranges::for_each(std::views::zip(of.parameters, of.parts), [&](const auto& row) {
+        const auto& [parameter, part] = row;
+        const auto own = record.subspan(parameter.offset);
+        const bool listed = parameter.kind == material_parameter_kind_rows;
+        const auto list = listed ? got<field_knot_rows>(own) : field_knot_rows{};
+        const void* const first = list.first;
+        const auto count = part == nullptr ? 0UZ : listed ? std::size_t{list.count} : parameter.kind == material_parameter_kind_part ? std::size_t{std::max(1U, parameter.count)} : 0UZ;
+        const auto rows = listed && count > 0U ? data::outcomes::borrowed(static_cast<const std::byte*>(first), count * part->size) : own;
+        std::ranges::for_each(std::views::indices(count), [&](std::size_t index) { found.append_range(records_in(*part, rows.subspan(index * part->size, part->size))); });
+    });
+    return found;
+}
+
+auto records_in(const Library& library, const Node& node) -> std::vector<Record_in_node> {
+    return library.catalog->record(node.stage).transform([&](const Definition& stage) { return records_in(stage, node.made.record); }).value_or(std::vector<Record_in_node>{});
+}
+
+}
+
 // --- [LIBRARIES]
 
 auto catalog_of(const material_library& library) -> std::shared_ptr<const Catalog> { return library.catalog; }
@@ -57,31 +86,18 @@ auto Library::loss_of(std::string_view stage) const -> Material_loss {
 }
 
 auto Library::spanned_by(const Node& node) const -> float {
-    const auto widest = [](this const auto& self, const Definition& of, std::span<const std::byte> record) -> float {
+    const auto reach = [](const Record_in_node& own) static {
         const auto film = [&] {
-            const auto stated = got<material_film>(record);
+            const auto stated = got<material_film>(own.bytes);
             return stated.thickness > 0.0F ? std::max(stated.leveling, stated.filling) : 0.0F;
         };
         const auto snow = [&] {
-            const auto stated = got<material_snow>(record);
+            const auto stated = got<material_snow>(own.bytes);
             return stated.leveling > 0.0F ? 2.0F * stated.fall : 0.0F;
         };
-        const auto inside = [&] {
-            return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), 0.0F, [&](float held, const auto& row) {
-                const auto& [parameter, part] = row;
-                const auto own = record.subspan(parameter.offset);
-                const bool listed = parameter.kind == material_parameter_kind_rows;
-                const auto list = listed ? got<field_knot_rows>(own) : field_knot_rows{};
-                const void* const first = list.first;
-                const auto count = part == nullptr ? 0UZ : listed ? std::size_t{list.count} : parameter.kind == material_parameter_kind_part ? std::size_t{std::max(1U, parameter.count)} : 0UZ;
-                const auto rows = listed && count > 0U ? data::outcomes::borrowed(static_cast<const std::byte*>(first), count * part->size) : own;
-                return std::ranges::fold_left(
-                    std::views::indices(count), held, [&](float wide, std::size_t index) { return std::max(wide, self(*part, rows.subspan(index * part->size, part->size))); });
-            });
-        };
-        return of.name == film_record ? film() : of.name == snow_record ? snow() : of.name == contribution_record ? got<material_contribution>(record).detail : inside();
+        return own.name == film_record ? film() : own.name == snow_record ? snow() : own.name == contribution_record ? got<material_contribution>(own.bytes).detail : 0.0F;
     };
-    return catalog->record(node.stage).transform([&](const Definition& stage) { return widest(stage, node.made.record); }).value_or(0.0F);
+    return std::ranges::fold_left(records_in(*this, node) | std::views::transform(reach), 0.0F, std::ranges::max);
 }
 
 auto Library::remembers(const Node& node) const -> bool { return loss_of(node.stage) != material_loss_none || spanned_by(node) > 0.0F; }
@@ -110,9 +126,10 @@ auto compile_program(const Library& library, Built made, id<NSObject> _Nullable 
             return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::move(program)}};
         });
     };
-    return each(std::views::concat(made.nodes, made.fields), std::bind_front(shows, std::cref(library))).and_then([&] { return prepare(library, made.nodes); }).and_then([&] {
-        return measured(std::make_shared<const Program>(library, std::move(made), backing));
-    });
+    return each(std::views::concat(made.nodes, made.fields), std::bind_front(shows, std::cref(library)))
+        .and_then([&] { return each(made.nodes, std::bind_front(states, std::cref(library))); })
+        .and_then([&] { return prepare(library, made.nodes); })
+        .and_then([&] { return measured(std::make_shared<const Program>(library, std::move(made), backing)); });
 }
 
 auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, Failure> {
@@ -181,6 +198,17 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, Fail
     const auto unread = std::ranges::find_if_not(node.made.pictures, readable);
     return unread == node.made.pictures.end() ? std::expected<void, Failure>{}
                                               : failure(Cause::invalid, unread->place + " needs a readable texture of numbers on the device of the library: a picture, an array of them or a volume");
+}
+
+auto states(const Library& library, const Node& node) -> std::expected<void, Failure> {
+    return each(records_in(library, node), [&](const Record_in_node& own) -> std::expected<void, Failure> {
+        const auto property = own.name == adjustment_stage      ? got<material_adjustment>(own.bytes).property
+                              : own.name == contribution_record ? got<material_contribution>(own.bytes).property
+                                                                : material_property_height;
+        return material_property_is_stated(property)
+                   ? std::expected<void, Failure>{}
+                   : failure(Cause::invalid, std::format("{} states {}, which a surface works out of its other properties", node.place, library.catalog->name(property)));
+    });
 }
 
 auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {

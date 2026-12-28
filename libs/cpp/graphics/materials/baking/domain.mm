@@ -102,8 +102,6 @@ auto heights_from(Recorder& recorder, id<MTLTexture> normals, const Relief_relax
 
 auto holds(const material_supply& supply, material_property property) -> bool { return std::ranges::contains(lanes_of(supply.lanes, supply.lane_count, 1U), property, &material_lane::property); }
 
-auto is_measured(std::uint32_t property) -> bool { return property == material_property_sky || property == material_property_visibility || property == material_property_convexity; }
-
 auto lay_lane(Material_supply& row, std::uint32_t place, std::uint32_t channel, const material_lane& lane) -> void {
     const bool ranged = std::is_neq(lane.least <=> lane.most);
     std::span{row.scale}[place] = ranged ? lane.most - lane.least : 1.0F;
@@ -241,12 +239,8 @@ auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::ui
 
 auto states_supply(const Library& library, std::size_t index, const material_supply& supply) -> std::expected<void, scheduling::Failure> {
     const auto held = supply.lane_count <= material_plane_lanes ? lanes_of(supply.lanes, supply.lane_count, 1U) : std::vector<material_lane>{};
-    const auto name_of = [&](const material_lane& lane) -> std::string {
-        const auto& channels = library.catalog->channels;
-        const auto found = std::ranges::find(channels, lane.property, &material_channel::property);
-        return found != channels.end() ? std::string{found->name} : std::format("property {}", std::to_underlying(lane.property));
-    };
-    const auto names = held | std::views::transform(name_of) | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>();
+    const auto names =
+        held | std::views::transform([&](const material_lane& lane) { return library.catalog->name(lane.property); }) | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>();
     const auto control = std::format("supplies[{}] ({})", index, names);
     const bool named = std::ranges::any_of(held, material_property_is_identity, &material_lane::property);
     const bool normals = std::ranges::contains(held, material_property_geometry_normal, &material_lane::property);
@@ -327,7 +321,7 @@ auto Environment::supply(scheduling::Pass pass, id<MTLTexture> _Nullable relief)
 }
 
 auto Environment::restates() const -> bool {
-    return std::ranges::any_of(known(nil), [](const Material_supply& row) static { return row.finished != 0U && !is_measured(row.property); });
+    return std::ranges::any_of(known(nil), [](const Material_supply& row) static { return row.finished != 0U && !material_property_is_measured(row.property); });
 }
 
 auto Environment::hold(scheduling::Storing& storing) -> void {
