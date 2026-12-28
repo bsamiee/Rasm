@@ -192,7 +192,8 @@ struct Cap_shape {
 
     MEANING("Height of a drop at rest over half its width, where inside is 1 less the square of the way from its middle to its rim") [[gnu::always_inline]] auto operator()(const Dual<2>& inside) const
         -> Dual<2> {
-        return inside / (sqrt(inside + slant * slant) + slant);
+        const Dual<2> rise = sqrt(inside + slant * slant);
+        return slant < 0.0F ? rise - slant : inside / (rise + slant);
     }
 
     MEANING("Mean of its squared slope over that width") auto steepness() const -> float { return metal::log(1.0F + 1.0F / (slant * slant)) * (1.0F + slant * slant) - 1.0F; }

@@ -69,69 +69,65 @@ auto pane_of(const packed_float3& facing, const shading_weather_wind& wind, cons
 auto frame_of(const effect_drops_scene& scene, const scheduling_request& request, bool wide) -> effect_drops_frame {
     constexpr auto finest = 0.0005F;
     constexpr auto friction = 60.0F;
+    constexpr auto pinning = 1.548F;
     constexpr auto widest_cell = 0.02F;
     constexpr auto most_cells = 1024.0F;
     constexpr auto finest_texel = 0.0003F;
     constexpr auto most_texels = 2048.0F;
     constexpr auto micrometers = 1.0e6F;
-    const auto& [facing, size, contact, retention, tension, viscosity, width, start, condensing, angle, capacity, seed] = scene.drops;
+    const auto& drops = scene.drops;
+    const auto& size = drops.size;
     const auto& part = scene.part;
     const auto spell = prevailing(lived(scene.storm, scene.time));
     auto rain = spell.fall;
     rain.rate *= 1.0F - rain.frozen;
     rain.frozen = 0.0F;
 
-    const auto pane = pane_of(facing, spell.wind, rain);
-    const auto stands = 0.5F * (contact.x + contact.y);
+    const auto pane = pane_of(drops.facing, spell.wind, rain);
+    const auto stands = 0.5F * (drops.contact.x + drops.contact.y);
     const auto cosine = std::cos(stands);
     const auto sine = std::sin(stands);
     const auto shape = std::numbers::pi_v<float> * (2.0F + cosine) * (1.0F - cosine) * (1.0F - cosine) / (3.0F * sine * sine * sine);
-    const auto held = 2.0F * retention * tension * std::max(std::cos(contact.x) - std::cos(contact.y), 0.0F) / water_density;
+    const auto held = pinning * drops.retention * drops.tension * std::max(std::cos(drops.contact.x) - std::cos(drops.contact.y), 0.0F) / water_density;
     const auto standing = std::min(std::sqrt(held / (shape * std::max(pane.pull.y, 0.01F))), 0.5F * widest_cell);
     const auto longest = std::max(size.x, size.y);
     const auto cell = std::max(std::clamp(4.0F * standing, 0.002F, widest_cell), longest / most_cells);
 
-    const auto excess = width / shading_weather_drops_of(rain, shading_weather_form_rain).slope;
-    const auto least = width * finest;
+    const auto excess = drops.width / shading_weather_drops_of(rain, shading_weather_form_rain).slope;
+    const auto least = drops.width * finest;
     const auto cubed = (least * least * least) + (3.0F * least * least * excess) + (6.0F * least * excess * excess) + (6.0F * excess * excess * excess);
     const auto volume = std::numbers::pi_v<float> / 6.0F * cubed;
     const auto struck = rain.rate / hour_of_millimeters * pane.received * size.x * size.y * scene.elapsed / volume;
     const auto moment = std::bit_cast<std::uint64_t>(scene.time);
-    const auto step = mixed_word(seed ^ static_cast<std::uint32_t>(moment ^ (moment >> 32U)));
+    const auto step = mixed_word(drops.seed ^ static_cast<std::uint32_t>(moment ^ (moment >> 32U)));
     const auto chance = static_cast<float>(step >> 8U) * 0x1p-24F;
     const packed_float4 whole{0.0F, 0.0F, 1.0F, 1.0F};
     const auto placed = part.z > 0.0F ? packed_float4{part.x / size.x, part.y / size.y, part.z / size.x, part.w / size.y} : whole;
     return {
-        .size = size,
+        .drops = drops,
         .pull = pane.pull,
         .blown = pane.blown,
         .placed = placed,
         .seen = wide ? whole : placed,
         .shape = shape,
-        .cosine = cosine,
-        .sine = sine,
+        .slant = cosine / sine,
         .held = held,
-        .drag = friction * 2.0F * viscosity / water_density,
-        .capillary = viscosity / tension,
+        .drag = friction * 2.0F * drops.viscosity / water_density,
         .standing = standing,
         .finest = least,
         .mean_excess = excess,
-        .start = start,
-        .settled = (condensing - spell.drying) / hour_of_millimeters * scene.elapsed * micrometers,
-        .dried = (spell.drying + std::max(-condensing, 0.0F)) / hour_of_millimeters * scene.elapsed,
+        .settled = (drops.condensing - spell.drying) / hour_of_millimeters * scene.elapsed * micrometers,
+        .dried = (spell.drying + std::max(-drops.condensing, 0.0F)) / hour_of_millimeters * scene.elapsed,
         .elapsed = scene.elapsed,
         .cell = cell,
         .pixel = placed.z * size.x / static_cast<float>(request.width),
         .texel = std::max(finest_texel, longest / most_texels),
-        .focal = 0.5F * size.x / std::tan(0.5F * angle),
         .across = static_cast<std::uint32_t>(std::ceil(size.x / cell)),
         .down = static_cast<std::uint32_t>(std::ceil(size.y / cell)),
-        .held_drops = capacity,
-        .arrivals = static_cast<std::uint32_t>(std::min(std::floor(struck + chance), static_cast<float>(effect_drops_most_arrivals))),
+        .arrivals = static_cast<std::uint32_t>(std::min(std::floor(struck + chance), static_cast<float>(drops.capacity))),
         .restarted = 0U,
         .strokes = scene.stroke_count,
         .key = step,
-        .seed = seed,
         .encoding = scene.encoding
     };
 }
@@ -159,33 +155,28 @@ auto drawable(const effect_drops_scene& scene) -> std::expected<void, scheduling
 auto formed(Plan& plan, const effect_drops_scene& scene, effect_drops_frame frame) -> Resource {
     enum : std::uint32_t { drops_pair, film_pair };
 
-    const auto items = frame.held_drops + effect_drops_most_arrivals;
+    const auto most = scene.drops.capacity;
     const auto strokes = Record{borrowed(scene.strokes, scene.stroke_count)};
-    const auto each_drop = [](const char* function, std::uint32_t count) static { return scheduling_pass{.function = function, .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x}; };
+    const auto each_drop = [&](const char* function) { return scheduling_pass{.function = function, .grid = {most, 1U, 1U}, .cut = scheduling_axis_flags_x}; };
     const auto across_film = [&](float side) { return static_cast<std::uint32_t>(std::ceil(side / frame.texel)); };
+    const auto list = buffer(std::uint64_t{most} * sizeof(effect_drop));
 
-    auto kept_drops = buffer(std::uint64_t{frame.held_drops} * sizeof(effect_drop));
+    auto kept_drops = list;
     kept_drops.role = effect_drops_role_drops;
-    auto kept_film = scheduling::standing_whole(scheduling::plane(scheduling_format_rg16_float, across_film(frame.size.x), across_film(frame.size.y)));
+    auto kept_film = scheduling::standing_whole(scheduling::plane(scheduling_format_rg16_float, across_film(scene.drops.size.x), across_film(scene.drops.size.y)));
     kept_film.role = effect_drops_role_film;
     const auto drops = plan.kept(drops_pair, kept_drops);
     const auto film = plan.kept(film_pair, kept_film);
     const bool restarted = drops.previous == Resource::none || film.previous == Resource::none;
     frame.restarted = restarted ? 1U : 0U;
-    const auto before = drops.previous == Resource::none ? plan.scratch(buffer(kept_drops.bytes, true)) : drops.previous;
+    const auto before = drops.previous == Resource::none ? plan.scratch(buffer(list.bytes, true)) : drops.previous;
 
-    const auto moved = plan.run(
-        each_drop("effect_drops_moved", items), std::array{buffer(std::uint64_t{items} * sizeof(effect_drop)), scheduling::pairs(items)}, {.resources = {before}, .records = {Record{frame}, strokes}});
-    const auto cells = scheduling::indexed(plan, moved[1], {.capacity = items, .buckets = frame.across * frame.down});
+    const auto moved = plan.run(each_drop("effect_drops_moved"), std::array{list, scheduling::pairs(most)}, {.resources = {before}, .records = {Record{frame}, strokes}});
+    const auto cells = scheduling::indexed(plan, moved[1], {.capacity = most, .buckets = frame.across * frame.down});
     const auto stepped = [&] {
         const auto absorbers =
-            plan.run(each_drop("effect_drops_met", items), buffer(std::uint64_t{items} * sizeof(std::uint32_t)), {.resources = {moved[0], cells.starts, cells.sorted}, .records = {Record{frame}}});
-        const auto joined = plan.run(each_drop("effect_drops_joined", items),
-            std::array{buffer(std::uint64_t{items} * sizeof(effect_drop)), scheduling::counts(items)},
-            {.resources = {moved[0], absorbers, cells.starts, cells.sorted}, .records = {Record{frame}}});
-        const auto sums = scheduling::summed(plan, joined[1], items);
-        const auto places = scheduling::kept(plan, sums, items);
-        plan.update(each_drop("effect_drops_packed", frame.held_drops), drops.next, {.resources = {joined[0], sums, places}, .records = {Record{items}}}, scheduling_access_written);
+            plan.run(each_drop("effect_drops_met"), buffer(std::uint64_t{most} * sizeof(std::uint32_t)), {.resources = {moved[0], cells.starts, cells.sorted}, .records = {Record{frame}}});
+        plan.update(each_drop("effect_drops_joined"), drops.next, {.resources = {moved[0], absorbers, cells.starts, cells.sorted}, .records = {Record{frame}}}, scheduling_access_written);
         plan.update({.function = "effect_drops_filmed", .grid = {kept_film.extent[0], kept_film.extent[1], 1U}, .cut = scheduling_axis_flags_all},
             film.next,
             {.resources = {film.previous, moved[0], cells.starts, cells.sorted}, .records = {Record{frame}, strokes}},
