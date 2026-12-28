@@ -4,6 +4,7 @@
         "reference": "Peeling Painted Metal Panel Wall, White_9946_Poliigon",
         "width": 2.5,
         "formed": [
+            { "stage": "material_units", "base": "sheets", "size": [0.62, 8.0] },
             {
                 "stage": "material_profile",
                 "section": {
@@ -15,15 +16,14 @@
                     ],
                     "mirrored": 1
                 },
-                "fasteners": { "base": "pan_screws", "spacing": 2.4, "place": 0.16 },
-                "sheet_width": 0.62,
                 "pitch": 0.62,
                 "gauge": 0.0008,
-                "tolerance": 0.0015,
                 "canning": 0.004,
                 "buckle": 0.9,
-                "coil": 8.0
+                "support": 2.4
             },
+            { "stage": "material_stamping", "base": "washers", "rows": { "base": "pan_rows", "spacing": [2.4, 0.62], "margin": [1.2, 0.521] } },
+            { "stage": "material_stamping", "base": "hex_heads", "rows": { "base": "pan_rows", "spacing": [2.4, 0.62], "margin": [1.2, 0.521] } },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
             {

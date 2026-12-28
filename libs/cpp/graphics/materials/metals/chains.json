@@ -755,17 +755,159 @@
                 { "stage": "material_pool", "base": "setting_zinc" }
             ]
         },
-        "corrugated_roof": { "synonyms": ["corrugated iron", "tin roof", "wriggly tin"], "width": 2.0, "stages": [{ "stage": "material_profile", "base": "corrugated" }, { "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "regular_spangle" }, { "stage": "material_marks", "base": "hail" }] },
+        "crest_screws": {
+            "synonyms": ["roofing screws"],
+            "source": "Through every third crest over each purlin",
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_stamping", "base": "washers", "rows": "crest_rows" },
+                { "stage": "material_stamping", "base": "hex_heads", "rows": "crest_rows" }
+            ]
+        },
+        "pan_screws": {
+            "synonyms": ["cladding screws"],
+            "source": "Through the pan beside each rib over each rail",
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_stamping", "base": "washers", "rows": "pan_rows" },
+                { "stage": "material_stamping", "base": "hex_heads", "rows": "pan_rows" }
+            ]
+        },
+        "corrugated_sheets": { "synonyms": ["corrugated iron sheets"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "corrugated_sheets" }, { "stage": "material_profile", "base": "corrugated" }, { "chain": "crest_screws" }] },
+        "broad_corrugated_sheets": {
+            "synonyms": ["Custom Orb"],
+            "source": "Lysaght Custom Orb: 762 mm of cover over 10 corrugations. The 1.2 m between supports is an estimate",
+            "width": 2.0,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [0.762, 6.0], "lap": [0.00062, 7.8e-5] },
+                { "stage": "material_profile", "base": "broad_corrugated" },
+                { "stage": "material_stamping", "base": "washers", "rows": { "base": "crest_rows", "spacing": [1.2, 0.2286], "margin": [0.6, 0.0381] } },
+                { "stage": "material_stamping", "base": "hex_heads", "rows": { "base": "crest_rows", "spacing": [1.2, 0.2286], "margin": [0.6, 0.0381] } }
+            ]
+        },
+        "trapezoidal_sheets": { "synonyms": ["R-panel", "box profile sheets"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "sheets", "size": [0.9144, 6.096], "lap": [0.0005, 7.5e-5] }, { "stage": "material_profile", "base": "trapezoidal" }, { "chain": "pan_screws" }] },
+        "fluted_sheets": {
+            "synonyms": ["narrow ribbed cladding"],
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [1.0, 6.0], "lap": [0.0006, 0.0001] },
+                { "stage": "material_profile", "base": "fluted_cladding" },
+                { "stage": "material_stamping", "base": "washers", "rows": { "base": "pan_rows", "spacing": [1.524, 0.3], "margin": [0.762, 0.025] } },
+                { "stage": "material_stamping", "base": "hex_heads", "rows": { "base": "pan_rows", "spacing": [1.524, 0.3], "margin": [0.762, 0.025] } }
+            ]
+        },
+        "standing_seam_trays": {
+            "synonyms": ["standing seam"],
+            "width": 2.0,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [0.43, 8.0] },
+                { "stage": "material_profile", "base": "standing_seam" }
+            ]
+        },
+        "tall_seam_trays": {
+            "synonyms": ["snap-lock seam"],
+            "width": 2.0,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [0.4064, 8.0] },
+                { "stage": "material_profile", "base": "tall_seam" }
+            ]
+        },
+        "double_lock_trays": {
+            "synonyms": ["double lock seam"],
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [0.53, 8.0] },
+                { "stage": "material_profile", "base": "double_lock" }
+            ]
+        },
+        "batten_seam_trays": {
+            "synonyms": ["batten roll roof"],
+            "width": 1.5,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [0.52, 1.8], "lap": [0.0, 0.00033] },
+                { "stage": "material_profile", "base": "batten_seam" }
+            ]
+        },
+        "dovetail_deck_sheets": {
+            "synonyms": ["re-entrant deck"],
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [0.6, 4.0], "lap": [0.0015, 0.00023] },
+                { "stage": "material_profile", "base": "dovetail_deck" }
+            ]
+        },
+        "lapped_plates": {
+            "synonyms": ["overlapping plates"],
+            "width": 2.5,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [1.2, 3.1], "lap": [0.0033, 0.0013] },
+                { "stage": "material_profile", "base": "flat_plate", "pitch": 1.2, "canning": 0.002, "buckle": 1.4 }
+            ]
+        },
+        "riveted_bands": {
+            "synonyms": ["riveted plating"],
+            "width": 2.0,
+            "stages": [
+                { "stage": "material_profile", "base": "riveted_bands" },
+                { "stage": "material_stamping", "base": "rivets" }
+            ]
+        },
+        "open_joint_plates": {
+            "synonyms": ["rainscreen panels"],
+            "source": "Weathering steel plates hung clear of each other, as photographed for the metal study. Sizes are estimates",
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "sheets", "size": [0.969, 2.989], "joint": [0.011, 0.011], "depth": 0.03 },
+                { "stage": "material_adjustment", "base": "open_joint" },
+                { "stage": "material_profile", "base": "flat_plate" },
+                { "stage": "material_stamping", "base": "countersunk_heads" },
+                { "stage": "material_stamping", "base": "head_slots" }
+            ]
+        },
+        "corrugated_roof": { "synonyms": ["corrugated iron", "tin roof", "wriggly tin"], "width": 2.0, "stages": [{ "chain": "corrugated_sheets" }, { "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "regular_spangle" }, { "stage": "material_marks", "base": "hail" }] },
+        "patched_corrugated_roof": {
+            "synonyms": ["old tin roof with a new sheet", "patched corrugated iron"],
+            "source": "A roof rusted for 30 years, dented by hail and feet, one sheet in eight replaced 2 years ago",
+            "width": 3.0,
+            "fields": { "replaced": { "stage": "material_identity", "source": "lot", "named": "new" } },
+            "stages": [
+                {
+                    "stage": "material_units",
+                    "base": "corrugated_sheets",
+                    "lots": [
+                        { "name": "old", "share": 0.875 },
+                        { "name": "new", "share": 0.125 }
+                    ]
+                },
+                { "stage": "material_profile", "base": "corrugated" },
+                { "chain": "crest_screws" },
+                { "stage": "material_marks", "base": "hail" },
+                { "stage": "material_marks", "base": "footfall" },
+                { "chain": "dipped_zinc" },
+                { "stage": "material_grain_structure", "base": "regular_spangle" },
+                {
+                    "stage": "material_corrosion",
+                    "base": "layered_rust",
+                    "age": {
+                        "field": "replaced",
+                        "knots": [
+                            [0.0, 30.0],
+                            [1.0, 2.0]
+                        ]
+                    }
+                }
+            ]
+        },
         "trapezoidal_roof": {
             "synonyms": ["box profile roof", "ribbed roof sheet"],
             "width": 2.0,
-            "stages": [{ "stage": "material_profile", "base": "trapezoidal" }, { "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "minimized_spangle" }, { "stage": "material_marks", "base": "hail" }, { "stage": "material_marks", "base": "footfall" }]
+            "stages": [{ "chain": "trapezoidal_sheets" }, { "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "minimized_spangle" }, { "stage": "material_marks", "base": "hail" }, { "stage": "material_marks", "base": "footfall" }]
         },
         "seamed_zinc_roof": {
             "synonyms": ["standing seam zinc"],
             "width": 2.0,
             "stages": [
-                { "stage": "material_profile", "base": "standing_seam" },
+                { "chain": "standing_seam_trays" },
                 { "stage": "material_alloy", "base": "zinc" },
                 { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
                 { "stage": "material_grain_structure", "base": "coarse", "slope": 0.005 },
@@ -777,6 +919,7 @@
             "synonyms": ["perforated corrugated panel"],
             "width": 1.0,
             "stages": [
+                { "stage": "material_units", "base": "corrugated_sheets" },
                 { "stage": "material_profile", "base": "shallow_corrugated" },
                 { "stage": "material_stamping", "base": "round_holes" },
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -964,6 +1107,7 @@
                 { "stage": "material_metal_finish", "base": "buff", "seed": 110 }
             ]
         },
+        "soldered_copper": { "synonyms": ["raised copper bowl", "soldered copper vessel"], "width": 0.2, "stages": [{ "chain": "hammered_copper" }, { "stage": "material_weld", "base": "soft_solder" }] },
         "scale_armor": {
             "synonyms": ["scale mail", "lorica squamata"],
             "width": 0.15,

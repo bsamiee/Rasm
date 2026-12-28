@@ -11,7 +11,7 @@
     "material_stamping": {
         "dimples": { "rows": { "spacing": [0.0025, 0.0022], "stagger": 0.5, "seed": 1 }, "section": "pit", "gauge": 0.00035, "extent": [0.001, 0.001], "corner": 0.0005, "traffic": 1.0, "sides": 4, "bars": 1 },
         "studs": { "rows": { "spacing": [0.097, 0.056], "stray": 0.00052, "stagger": 0.5, "seed": 2 }, "section": "lug", "gauge": 0.0022, "extent": [0.044, 0.044], "corner": 0.022, "worn": 0.0002, "traffic": 1.2, "sides": 4, "bars": 1, "failing": 0.05, "slump": 0.9 },
-        "bubbles": { "rows": { "spacing": [0.0112, 0.0091], "stagger": 0.5, "seed": 3 }, "section": "dome", "gauge": 0.0035, "extent": [0.01, 0.01], "corner": 0.005, "traffic": 1.0, "sides": 4, "bars": 1, "failing": 1.0, "slump": 1.0, "crumple": 0.006 },
+        "bubbles": { "rows": { "spacing": [0.0112, 0.0091], "stagger": 0.5, "seed": 3 }, "section": "dome", "gauge": 0.0035, "extent": [0.01, 0.01], "corner": 0.005, "traffic": 1.0, "sides": 4, "bars": 1, "failing": 1.0, "slump": 0.6, "facets": 8 },
         "steam_vents": { "rows": { "spacing": [0.05, 0.05], "seed": 4 }, "section": "lug", "gauge": 0.0004, "extent": [0.0085, 0.0007], "corner": 0.0002, "gap": 0.0016, "traffic": 1.0, "sides": 4, "bars": 5 },
         "vent_hairs": { "source": "Rubber that ran into the air holes of a tire mold, assumed", "rows": { "spacing": [0.036, 0.036], "seed": 5 }, "section": "hair", "gauge": 0.0022, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }
     },

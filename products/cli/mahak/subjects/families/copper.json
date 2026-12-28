@@ -65,7 +65,8 @@
         "formed": [
             { "stage": "material_alloy", "base": "copper" },
             { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
-            { "stage": "material_profile", "base": "standing_seam", "pitch": 0.278, "sheet_width": 0.278, "sheet_length": 1.0, "end_lap": 0.02 },
+            { "stage": "material_units", "base": "sheets", "size": [0.278, 1.0], "lap": [0.0, 0.0007] },
+            { "stage": "material_profile", "base": "standing_seam", "pitch": 0.278 },
             { "stage": "material_corrosion", "base": "green_copper", "age": 80, "climate": "marine" }
         ]
     }
