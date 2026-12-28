@@ -230,6 +230,7 @@ struct Surface_rows {
     id<MTLTexture> _Nullable ranges{};
     packed_float2 heights{};
     float margin{};
+    float depth = 1.0F;
 
     auto forms() const -> bool { return source && (source->spatial || rows != nil); }
 
@@ -615,6 +616,8 @@ auto particular(const material_instance& instance) -> std::uint64_t {
     return key.value();
 }
 
+auto relief_depth(const material_surface& surface) -> float { return std::max(0.0F, data::outcomes::borrowed(surface.depth).value_or(1.0F)); }
+
 auto surface_key(const material_shape& shape, const material_surface& surface, std::size_t slot, packed_float2 extent) -> Surface_key {
     const auto baked = [&] {
         const auto environment = data::outcomes::borrowed(surface.environment);
@@ -626,11 +629,11 @@ auto surface_key(const material_shape& shape, const material_surface& surface, s
         const auto domain =
             digest_of(extent, surface.corner, surface.texels, shape.form != material_form_plane, repeats(shape, extent), environment.transform(raises).value_or(false) ? around : 0U).value();
         const auto instance = data::outcomes::borrowed(surface.instance).transform(particular).value_or(0U);
-        return Surface_key{.whole = digest_of(surface.program->state.get(), domain, around, instance).value(), .domain = domain, .around = around};
+        return Surface_key{.whole = digest_of(surface.program->state.get(), domain, around, instance, relief_depth(surface)).value(), .domain = domain, .around = around};
     };
     const auto given = [&] {
         const bool named = shape.contents != 0U;
-        return Surface_key{.whole = digest_of(surface.texel, named ? nullptr : surface.rows, shape.contents, named ? slot : 0UZ, surface.row_mask, extent).value()};
+        return Surface_key{.whole = digest_of(surface.texel, named ? nullptr : surface.rows, shape.contents, named ? slot : 0UZ, surface.row_mask, extent, relief_depth(surface)).value()};
     };
     return surface.program != nullptr ? baked() : given();
 }
@@ -710,7 +713,8 @@ auto keep_within(std::vector<Held_bake>& bakes, std::span<const material_shape> 
     bakes.erase(bakes.begin() + kept, bakes.end());
 }
 
-auto measured(const Library& library, Surface_rows surface) -> std::expected<Surface_rows, Failure> {
+auto measured(const Library& library, const material_surface& stated, Surface_rows surface) -> std::expected<Surface_rows, Failure> {
+    surface.depth = relief_depth(stated);
     const id<MTLTexture> _Nullable rows = surface.rows;
     const auto across = surface.extent.x;
     const auto down = surface.extent.y;
@@ -735,16 +739,16 @@ auto measured(const Library& library, Surface_rows surface) -> std::expected<Sur
             .and_then([&] { return library.queue->submit([&](Schedule& schedule) { return each(std::views::indices(levels), [&](std::size_t level) { return narrowed(schedule, level); }); }); })
             .transform([&] {
                 const auto found = data::outcomes::borrowed(static_cast<const packed_float2*>(whole.contents)).value_or(packed_float2{});
-                const auto farthest = std::max(std::abs(found.x), std::abs(found.y));
+                const auto farthest = surface.depth * std::max(std::abs(found.x), std::abs(found.y));
                 surface.margin = margin_share * std::min(across / static_cast<float>(rows.width), down / static_cast<float>(rows.height));
                 const bool stands = std::isfinite(farthest) && (farthest > surface.margin || layer != ground);
-                surface.heights = stands ? found : packed_float2{};
+                surface.heights = stands ? packed_float2{surface.depth * found.x, surface.depth * found.y} : packed_float2{};
                 surface.ranges = stands ? ranges : nil;
                 return std::move(surface);
             });
     };
     surface.margin = bare_margin * std::max(across, down);
-    return rows != nil && surface.varies(material_property_coat_height) ? ranged() : std::expected<Surface_rows, Failure>{std::move(surface)};
+    return rows != nil && surface.depth > 0.0F && surface.varies(material_property_coat_height) ? ranged() : std::expected<Surface_rows, Failure>{std::move(surface)};
 }
 
 auto form_surface(const Library& library,
@@ -762,14 +766,14 @@ auto form_surface(const Library& library,
     const auto supplied = [&] -> std::expected<std::shared_ptr<const Surface_rows>, Failure> {
         const auto rows = surface.rows;
         return library.rows(rows, surface.row_mask, MTLTextureUsageShaderRead)
-                   ? measured(library, {.texel = surface.texel, .row_mask = surface.row_mask, .rows = rows, .extent = extent}).transform(kept)
+                   ? measured(library, surface, {.texel = surface.texel, .row_mask = surface.row_mask, .rows = rows, .extent = extent}).transform(kept)
                    : failure(Cause::invalid, "the row mask and readable floating point array do not describe the same rows on this device");
     };
     const auto baked = [&] {
         const auto& program = *surface.program;
         const auto domain = domain_of(program, shape, surface, extent);
         const auto rendered = [&](const std::shared_ptr<material_bake>& bake) {
-            const auto finished = [&](Surface_rows rows) { return measured(library, std::move(rows)); };
+            const auto finished = [&](Surface_rows rows) { return measured(library, surface, std::move(rows)); };
             return delivered(library.queue->memory(), *bake, domain, progress).and_then(finished).transform([&](Surface_rows rows) {
                 rows.program = program.state;
                 rows.inputs = bake->inputs();
@@ -814,6 +818,7 @@ auto part_of(const Placed_shape& shape, const Section& section) -> material_part
         .ranges = handle(surface.ranges),
         .heights = surface.heights,
         .margin = surface.margin,
+        .depth = surface.depth,
         .extent = surface.extent,
         .material = shape.materials[section.surface],
         .flags = static_cast<material_part_flags>((sheet ? material_part_flags_sheet : 0U) | (surface.is_pane(sheet) ? material_part_flags_pane : 0U)),
@@ -881,7 +886,7 @@ auto grid_of(const material_shape& shape, const Surface_rows& surface) -> materi
         .size = size,
         .thickness = shape.thickness,
         .rounding = shape.rounding > 0.0F ? shape.rounding : usual_rounding,
-        .height = surface.is_raised() ? 0.0F : surface.texel.coat_height
+        .height = surface.is_raised() ? 0.0F : surface.depth * surface.texel.coat_height
     };
 }
 

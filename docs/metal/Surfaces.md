@@ -115,6 +115,26 @@ For normalized footprint weights, the mean slope is `m = Σ wᵢ mᵢ`. The unre
 
 Roughness that includes hidden relief ([resolved roughness](../../libs/cpp/graphics/materials/texel.h)) is `r_eff = saturate(r⁴ + v)^(1/4)` separately for body and coat. This approximation adds only the slope spread lost to filtering. A local derivative alone cannot determine it.
 
+### [RELIEF_IN_VIEW]
+
+The outer height is signed distance in meters. A scene surface takes one multiplier, `depth`. Omit it for the baked height, set it to zero for a flat face or use a positive multiple for a change in relief. Slopes scale with height and slope variance with its square. Use `MaterialScene.Shape.depth` in Swift, `SceneMaterial.Depth` in C# and `depth` in the Python preview.
+
+The [scene](../../libs/cpp/graphics/materials/scene.metal) uses the first crossing of the height field for shaded and formed views as well as traced views. Each level of the height pyramid skips cells a ray clears. The [Rhino viewport](../../libs/cpp/rhino/shading/surfaces.metal) follows the same crossing rule in the last painted view. It moves the sample of every property together and rejects samples on another object or outside that view. The viewport keeps the mesh outline. A traced scene can show the side of a raised edge.
+
+The [local horizon](../../libs/cpp/graphics/imaging/relief/sight.h) gives the share of each lamp above intervening relief. A wide lamp softens the shadow. The search starts at the pixel footprint and averages heights over wider areas with distance. The baked sky direction and visible fraction steer and dim the surroundings. For visible fraction `v` and reflected color `c`, successive reflections inside the hollow give a factor of `v / (1 − c (1 − v))` per color channel. Lamps use their own visible fraction.
+
+In a low view along brickwork the near edge should hide part of the mortar. Moving the lamp across the wall should move the shadow to the opposite side of each joint. A wider lamp should soften that edge while the mortar still receives colored light from the brick. From farther away, the tiny pits should merge into the highlight.
+
+### [RELIEF_IN_OTHER_PROGRAMS]
+
+| Reader | Height and occlusion |
+| --- | --- |
+| Blender | Adaptive subdivision starts on for a new bake. Mesh height converts from meters to scene units. Bump carries finer relief. The group exposes varying sky visibility alongside the shader. |
+| Rhino | PBR displacement starts on. The placement scale applies to the measured height. The material carries ambient occlusion and a bump map for detail left out of the displaced mesh. |
+| USD | The stage uses one meter per unit. Preview Surface reads displacement and occlusion. Displacement changes the outline in renderers that tessellate the surface. |
+| MaterialX | A displacement shader receives the outer height in meters. OpenPBR has no occlusion input, so a separate `occlusion` output carries varying sky visibility. |
+| glTF | Standard viewers read the normal and occlusion textures. Core glTF has no displacement input. For varying relief, `material.extras.displacement.index` selects a texture. Read its green channel in linear space and compute `offsetMeters + scaleMeters × green`. |
+
 ## [06]-[FIDELITY]
 
 | [INDEX] | [READS_AS_SYNTHETIC]            | [POSSIBLE_CAUSE]                 | [REBUILD]                                                        |

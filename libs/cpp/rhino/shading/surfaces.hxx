@@ -133,6 +133,8 @@ typedef struct rhino_shading_result {
     material_texel texel MEANING("Values of the material, which its maps vary");
     rhino_shading_grid grid;
     uint32_t unlit MEANING("1 for light shown as it is");
+    packed_float2 heights MEANING("Least and greatest coat height in meters");
+    float depth;
 } rhino_shading_result;
 
 static_assert(sizeof(rhino_shading_vertex) == 24U && alignof(rhino_shading_vertex) == 4U);

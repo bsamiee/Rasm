@@ -223,10 +223,10 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     private static UnitsNet.Length Meters(double value) => UnitsNet.Length.FromMeters(Quantities.Exact(value));
 
-    internal Seq<MaterialSlot> SlotsFor(MaterialFinish finish) {
-        bool raised = finish.Displacement && Slots.Any(static slot => slot is { Role: TextureType.PBR_Displacement, Textured: true });
+    internal Seq<MaterialSlot> SlotsFor(bool displacement) {
+        bool raised = displacement && Slots.Any(static slot => slot is { Role: TextureType.PBR_Displacement, Textured: true });
         return toSeq(Slots).Filter(slot => slot.Role switch {
-            TextureType.PBR_Displacement => finish.Displacement,
+            TextureType.PBR_Displacement => displacement,
             TextureType.PBR_ClearcoatBump => !raised,
             TextureType.Bump => slot.OverDisplacement == raised,
             _ => true,
@@ -247,7 +247,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
             }));
     }
 
-    private Fin<PhysicalMaterial> Surface(MaterialFinish finish, bool pictures = true) => Surface(SlotsFor(finish), finish.Projected(Meters(Width)), finish.Scale, pictures);
+    private Fin<PhysicalMaterial> Surface(MaterialFinish finish, bool pictures = true) => Surface(SlotsFor(finish.Displacement), finish.Projected(Meters(Width)), finish.Scale, pictures);
 
     internal Fin<Unit> Written(Material simulation, RhinoDoc? doc, MaterialFinish finish, bool pictures = true)
         => Surface(finish, pictures).Bind(surface => surface.Simulate(simulation, doc));

@@ -62,6 +62,7 @@ internal sealed class GltfAsset {
     private const string SpecularSuffix = "specular";
 
     private static readonly SurfacePicture s_color = new("basecolor", [.. SurfacePicture.Substrate, MaterialProperty.GeometryOpacity], static point => new Vector4(Vector3.Lerp(point.body, point.metal, point.metalness), point.opacity)) { Color = true };
+    private static readonly SurfacePicture s_relief = SurfacePicture.Relief("height");
     private static readonly SurfacePicture s_surface = new("orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
         static point => new Vector4(point.visibility, shading_surface_roughness_narrow(point.roughness, point.stretch.Length()), point.metalness, 1f));
     private static readonly SurfacePicture s_coat = SurfacePicture.Coat(SurfaceModel.GltfCoatIndex);
@@ -117,7 +118,7 @@ internal sealed class GltfAsset {
 
     private static Seq<SurfacePicture> Pictures(MaterialMaps maps) {
         return [
-            s_color, s_surface, SurfacePicture.Normal, s_specular(shading_surface_index_reflect(maps.Range(MaterialProperty.SpecularIor).Most.X)),
+            s_color, s_surface, s_relief, SurfacePicture.Normal, s_specular(shading_surface_index_reflect(maps.Range(MaterialProperty.SpecularIor).Most.X)),
             .. Held(MaterialProperty.Emission, 3, SurfacePicture.Light), .. Held(MaterialProperty.Coat, 3, s_coat, s_coatNormal), .. Held(MaterialProperty.Transmission, 3, s_clear),
             .. Held(MaterialProperty.Fuzz, 3, s_sheen), .. Held(MaterialProperty.ThinFilmWeight, 0, s_film), .. Held(MaterialProperty.Retroreflection, 0, s_returned),
             .. maps.Reaches(MaterialProperty.GeometryThinWalled) ? Held(MaterialProperty.Subsurface, 3, s_through) : [],
@@ -132,7 +133,7 @@ internal sealed class GltfAsset {
     internal IO<Seq<(string Name, ReadOnlyMemory<byte> Data)>> Fitted(string file, bool apart, Option<UnitsNet.Information> limit, Seq<(int Divisor, Option<int> Quality)> codings)
         => from coding in IO.lift(codings.Head.ToFin(Fault.Of(ImagingReason.Oversize, limit)))
            from images in toSeq(_pictures.Values).Filter(static picture => picture.IsMap).MapM(picture =>
-               PackedPicture.Held(stream => picture.Packed.Write(stream, coding.Divisor, coding.Quality)).Map(bytes => (picture.Picture.Suffix, Content: new MemoryImage(bytes))))
+               PackedPicture.Held(stream => picture.Packed.Write(stream, coding.Divisor, picture.Picture.Wide ? None : coding.Quality)).Map(bytes => (picture.Picture.Suffix, Content: new MemoryImage(bytes))))
            from files in IO.lift(() => apart ? Apart(file, Model(images)) : Seq((Name: file, Data: (ReadOnlyMemory<byte>)Model(images).WriteGLB())))
            from fitted in limit.ForAll(most => UnitsNet.Information.FromBytes(files.Sum(static held => held.Data.Length)) <= most) ? IO.pure(files) : Fitted(file, apart, limit, codings.Tail)
            select fitted;
@@ -157,7 +158,14 @@ internal sealed class GltfAsset {
             ("Anisotropy", s_grain.Suffix, true), ("DiffuseTransmission", s_through.Suffix, true),
             ("Specular", SpecularSuffix, _pictures[SpecularSuffix].ColorVaries || _pictures[SpecularSuffix].Color != Vector3.One))
             .Filter(row => row.Used && _pictures.ContainsKey(row.Picture)).Map(static row => row.Name)]);
-        material.Extras = JsonNode.Parse(FidelityTable.Gltf.Statement(_maps, finish: true));
+        JsonObject extras = JsonNode.Parse(FidelityTable.Gltf.Statement(_maps, finish: true))?.AsObject() ?? [];
+        if (textures.TryGetValue(s_relief.Suffix, out Texture? relief)) {
+            MeasuredPicture height = _pictures[s_relief.Suffix];
+            extras["displacement"] = new JsonObject {
+                ["index"] = relief.LogicalIndex, ["channel"] = "g", ["scaleMeters"] = height.Scale.Y, ["offsetMeters"] = height.Bias.Y,
+            };
+        }
+        material.Extras = extras;
         material.Alpha = _maps.Range(MaterialProperty.GeometryOpacity).Least.X is 1f ? AlphaMode.OPAQUE
             : _maps.Any(MaterialProperty.GeometryOpacity, [], static (_, opacity) => opacity.X is > 0f and < 1f) ? AlphaMode.BLEND : AlphaMode.MASK;
         material.DoubleSided = !IsSolid;

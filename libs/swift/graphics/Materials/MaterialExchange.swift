@@ -47,6 +47,8 @@ struct PictureFile: Sendable {
 }
 
 struct ExchangePicture: Sendable {
+    static func relief(_ name: String) -> Self { Self(suffix: name, isDeep: true, second: .span) { point in SIMD4(0, point.height, 0, 1) } }
+
     enum Fit: Sendable {
         case unit
         case peak

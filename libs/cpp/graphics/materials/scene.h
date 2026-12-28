@@ -113,6 +113,7 @@ typedef struct SUBJECT(light) material_surface {
     packed_float2 corner PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where on the material's endless surface the bake starts");
     uint32_t texels MEANING("Texels of that bake along its longer side, 0 for 1,024");
     uint32_t identity PARAMETER(parameter_unit_one, 0U, 0xFFFFFFFU, "Number the caller gives this material, which the identity plane shows");
+    const float* _Nullable depth MEANING("Scale of the relief and its shadows, null for 1 as baked, 0 for a flat face");
 } material_surface;
 
 typedef struct SUBJECT(form) material_shape {
@@ -159,7 +160,7 @@ typedef struct SUBJECT(form) material_view {
 } material_view;
 
 typedef enum __attribute__((enum_extensibility(closed))) material_method : uint32_t {
-    material_method_shaded MEANING("First surface alone under filtered light, which casts no shadows. One plane needs no ray tracing"),
+    material_method_shaded MEANING("First surface under filtered light, with shadows cast by its own relief. One plane needs no ray tracing"),
     material_method_traced MEANING("Paths gathered over passes, which end at the true light"),
     material_method_denoised
     MEANING("One frame of a moving view, a few paths cleaned and enlarged to the size of the picture. While nothing changes from call to call the frames gather as well, and lead over to the "
@@ -313,18 +314,22 @@ material_scene_samples_read(const material_scene* scene, METAL_OBJECT(MTLTexture
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto lit_surface(
-    const thread material_texel& texel, const graphics::shading::Tangent_plane plane, const float3 toward, const graphics::shading::Glints glints = {}, const bool walks = false)
-    -> graphics::shading::Lit_surface {
+[[gnu::always_inline]] static inline auto lit_surface(const thread material_texel& texel,
+    const graphics::shading::Tangent_plane plane,
+    const float3 toward,
+    const graphics::shading::Glints glints = {},
+    const bool walks = false,
+    const float depth = 1.0F) -> graphics::shading::Lit_surface {
+    const float power = depth * depth;
     const graphics::shading::Surface_relief relief{
-        .base = {float2(texel.slope), texel.slope_variance, float2(texel.slope_covariance)},
-        .coat = {float2(texel.coat_slope), texel.coat_slope_variance, float2(texel.coat_slope_covariance)},
-        .spread_slope = float2(texel.spread_slope),
+        .base = {depth * float2(texel.slope), power * texel.slope_variance, power * float2(texel.slope_covariance)},
+        .coat = {depth * float2(texel.coat_slope), power * texel.coat_slope_variance, power * float2(texel.coat_slope_covariance)},
+        .spread_slope = depth * float2(texel.spread_slope),
         .drop_slope = float2(texel.drop_slope),
-        .sky = float3(texel.sky),
+        .sky = float3(depth * float2(texel.sky.x, texel.sky.y), texel.sky.z),
         .wall = float4(float2(texel.wall), texel.wall_lean, texel.wall_roughness),
         .second_wall = float4(float2(texel.second_wall), texel.second_wall_lean, texel.second_wall_roughness),
-        .visibility = texel.visibility,
+        .visibility = metal::mix(1.0F, texel.visibility, metal::saturate(depth)),
         .coat_depth = metal::fdim(texel.coat_height, texel.height),
         .wall_depth = texel.wall_depth,
         .wall_share = texel.wall_share,

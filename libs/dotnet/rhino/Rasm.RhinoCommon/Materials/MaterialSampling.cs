@@ -158,7 +158,7 @@ public static class MaterialSampling {
            from bake in MaterialBake.Kept(new MaterialBake([], 0d) {
                Identity = identity, Width = maps.Pitch.Map(pitch => (pitch * maps.Extent.Width).Meters.ToDouble()).IfNone(0d), Gamma = gamma,
            }, IO.pure(maps))
-           from material in IO.lift(() => bake.Surface(toSeq(bake.Slots).Filter(static slot => !slot.OverDisplacement).Strict(), TextureProjection.From(maps), scale: 1d)).OnMainThread
+           from material in IO.lift(() => bake.Surface(bake.SlotsFor(displacement: true), TextureProjection.From(maps), scale: 1d)).OnMainThread
            select material;
 
     private static Seq<TextureType> Supplied(MaterialMaps maps)

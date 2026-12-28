@@ -178,11 +178,17 @@ private struct GltfAsset {
     }
 
     private var material: JSONValue {
+        let extras = Dictionary(uniqueKeysWithValues: statement.map { key, text in (key, JSONValue.string(text)) })
+        let relief: [String: JSONValue] = pictures["height"].flatMap { height in
+            order.firstIndex(of: height.picture.suffix).map { index in
+                ["displacement": .object(["index": .integer(Int128(index)), "channel": .string("g"), "scaleMeters": JSONValue(height.scale.y), "offsetMeters": JSONValue(height.offset.y)])]
+            }
+        } ?? [:]
         let opacity = pictures["basecolor"]
         let mode = opacity?.bounds.least.w == 1 ? "OPAQUE" : opacity?.bounds.isPartClear == true ? "BLEND" : "MASK"
         let own: [String: JSONValue] = [
             "name": .string(name), "doubleSided": .bool(!isSolid), "alphaMode": .string(mode), "pbrMetallicRoughness": .object(fields[.metallicRoughness] ?? [:]), "extensions": .object(extensions),
-            "extras": .object(Dictionary(uniqueKeysWithValues: statement.map { key, text in (key, JSONValue.string(text)) }))
+            "extras": .object(extras.merging(relief) { _, value in value })
         ]
         return .object(own.merging(fields[.material] ?? [:]) { one, _ in one })
     }
@@ -285,6 +291,7 @@ extension ExchangePicture {
         let front = shading_surface_index_reflect(index)
         let body: [Self] = [
             .init(suffix: "basecolor", isColor: true) { point in SIMD4(simd_mix(SIMD3(point.body), SIMD3(point.metal), SIMD3(repeating: point.metalness)), point.opacity) },
+            .relief("height"),
             .init(suffix: "orm") { point in SIMD4(point.visibility, shading_surface_roughness_narrow(point.roughness, simd_length(point.stretch)), point.metalness, 1) },
             .init(suffix: "normal", isWhole: true) { point in Self.facing(point.slope) }
         ]

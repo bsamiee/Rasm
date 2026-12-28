@@ -150,13 +150,15 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
 
     // --- [DOCUMENTS]
 
-    internal XDocument Document(Seq<MaterialExpression> images, string statement) {
+    internal XDocument Document(Seq<MaterialExpression> images, Option<MaterialExpression> visibility, string statement) {
+        Seq<MaterialExpression> occlusion = visibility.Filter(static value => !value.Nodes.IsEmpty).ToSeq();
         XElement material = new(Nodes[^1]);
         material.Add(new XAttribute(StatementAttribute, statement));
         return new(new XElement(s_surface.Name, s_surface.Attribute("version"), new XAttribute("colorspace", "lin_rec709"),
             new XElement("attributedef", new XAttribute("name", $"AD_{StatementAttribute}"), new XAttribute("attrname", StatementAttribute),
                 new XAttribute("type", "string"), new XAttribute("value", ""), new XAttribute("elements", material.Name.LocalName)),
-            (images.Bind(static image => image.Nodes) + Nodes.Take(Nodes.Count - 1)).DistinctBy(Name, StringComparer.Ordinal), material));
+            ((images + occlusion).Bind(static image => image.Nodes) + Nodes.Take(Nodes.Count - 1)).DistinctBy(Name, StringComparer.Ordinal),
+            occlusion.Map(static value => new XElement("output", new XAttribute("name", "occlusion"), new XAttribute("type", "float"), value.Attributes)), material));
     }
 
     internal static Option<string> Statement(XElement material) => Optional((string?)material.Attribute(StatementAttribute));

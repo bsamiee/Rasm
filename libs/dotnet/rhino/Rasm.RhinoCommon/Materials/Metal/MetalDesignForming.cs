@@ -79,7 +79,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
         internal bool Translucent { get; init; }
     }
 
-    private sealed record Subject(MaterialDesign Design, MaterialDomain.Tile Domain, Laying Laid);
+    private sealed record Subject(MaterialDesign Design, MaterialDomain.Tile Domain, Laying Laid, float Depth);
 
     private sealed record Wanted(Option<Subject> Subject, HashMap<Guid, ulong> Views);
 
@@ -102,8 +102,9 @@ internal sealed class MaterialPainter : ISurfacePainter {
         MaterialProperty.Sky, MaterialProperty.Visibility, MaterialProperty.GlintDensity, MaterialProperty.GlintRoughness,
     ];
 
-    private static readonly Seq<TextureLane> s_lit = material_texel.Properties
-        .Filter(static property => (int)property * sizeof(float) < Unsafe.SizeOf<shading_surface_properties>() || s_relief.Contains(property)).Bind(MaterialPlane.Every).Strict();
+    private static readonly Seq<TextureLane> s_lit = (Seq(MaterialProperty.CoatHeight, MaterialProperty.Sky, MaterialProperty.Visibility)
+        + material_texel.Properties.Filter(static property => (int)property * sizeof(float) < Unsafe.SizeOf<shading_surface_properties>() || s_relief.Contains(property)))
+        .Distinct().Bind(MaterialPlane.Every).Strict();
 
     private readonly RhinoDoc _document;
     private readonly TimeProvider _clock;
@@ -139,7 +140,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
                from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
                from stated in Stated(prior => Some(new Subject(design, finish.Tile(extent), new Laying(surfaces, mappings, finish.Projected(finish.Formed), finish.Formed) {
                    Translucent = prior.Exists(static held => held.Laid.Translucent),
-               })))
+               }, finish.Depth)))
                select Seq<ReachedSurface>())
             : Clear.Map(_ => surfaces);
 
@@ -303,7 +304,8 @@ internal sealed class MaterialPainter : ISurfacePainter {
            let varying = s_lit.Filter(lane => Varies(view.Measure, lane)).Take(MostMaps * Lanes).ToFrozenSet()
            from maps in IO.lift(() => targets.Filter(target => target.Lanes.Exists(varying.Contains)).Take(MostMaps)
                .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Property + lane.Index).Strict())).Strict())
-           from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
+           let heights = view.Measure.Range(MaterialProperty.CoatHeight).Map(static range => new Vector2(range.Least.X, range.Most.X)).IfNone(Vector2.Zero)
+           from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps, heights, subject.Depth)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
            let translucent = view.Measure.Range(MaterialProperty.Transmission).Exists(static range => range.Most.W > 0f) || view.Measure.Range(MaterialProperty.GeometryOpacity).Exists(static range => range.Least.X < 1f)
            from sorted in unless(translucent == subject.Laid.Translucent,

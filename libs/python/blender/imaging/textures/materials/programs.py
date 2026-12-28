@@ -498,6 +498,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         toward: tuple[float, float, float] = (0.0, 0.0, 1.0),
         distance: float = 0.0,
         share: float = 1.0,
+        depth: float = 1.0,
         method: str = "traced",
         samples: int | None = None,
         pace: Mapping[str, float] = MappingProxyType({}),
@@ -510,7 +511,8 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             toward: Direction from the middle of the form to the camera, z out of the plane.
             distance: Radii of the form from there to the camera, 0 without perspective.
             share: Part of the form the picture shows around its middle.
-            method: `traced` for the paths of light, `shaded` for filtered light without shadows, or `formed` for the same with the surface sharp at every pixel.
+            depth: Scale of relief and its shadows, 1 as baked and 0 for a flat face.
+            method: `traced` for the paths of light, `shaded` for filtered light with local shadows, or `formed` for the same with the surface sharp at every pixel.
             samples: Samples of each pixel, as many as usual without it.
             pace: Seconds per command, share of the GPU and patience, by `command`, `share` and `timeout`.
 
@@ -523,7 +525,9 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         native, (rows, columns), batch = self.library.native, (pixels, pixels) if isinstance(pixels, int) else pixels, 8
         record, methods = native.records.record, native.records.listing.interface.cases["material_method"]
         prepared = combined(
-            native.create("material_scene_create", self.name, native.handle, shapes=[{"surfaces": ({"program": self},), "form": form}], count=1, cancelled=None),
+            native.create(
+                "material_scene_create", self.name, native.handle, shapes=[{"surfaces": ({"program": self, "depth": numpy.array([depth], numpy.float32)},), "form": form}], count=1, cancelled=None
+            ),
             record("material_view", {"toward": toward, "distance": distance, "share": share}),
             self.library.create((rows, columns, 4)).bind(lambda texture: record("material_picture", {"radiance": texture}).map(lambda target: (texture, target))),
             record("scheduling_pace", pace, "pace"),

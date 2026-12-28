@@ -202,7 +202,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         Rotation,
         Row.Of<MaterialFinish, bool>("PBR displacement", static finish => Some(finish.Displacement),
             static (finish, value) => finish with { Displacement = value }) with {
-            Help = "Use the height map for adaptive displacement in Rendered and Raytraced views. Turn off to use bump.",
+            Help = "Show the baked depth and its shadows in the viewport and use the height map for displacement in Rendered and Raytraced views. Turn off for bump alone.",
         },
         Row.Of<MaterialFinish, int>("Texels", static finish => Some(finish.Texels), static (finish, value) => finish with { Texels = value },
             static _ => new Domain<int>.Measured(Scale.Count.Above(0d))) with {

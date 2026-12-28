@@ -129,8 +129,11 @@ typedef struct rhino_shading_material {
     uint32_t first_pixel_x;
     uint32_t first_pixel_y;
     uint32_t pixels_per_texel;
+    float least_height;
+    float most_height;
+    float depth;
     bool unlit;
-    uint8_t reserved[7];
+    uint8_t reserved[3];
 } rhino_shading_material;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

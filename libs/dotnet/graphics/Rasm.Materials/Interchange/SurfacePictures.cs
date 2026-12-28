@@ -39,6 +39,8 @@ internal sealed record PackedPicture(string Suffix, MaterialMaps Maps, Seq<Mater
 internal enum LaneFit { Unit, Peak, Span }
 
 internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sources, Func<material_exchange, Vector4> Pack) {
+    internal static SurfacePicture Relief(string suffix) => new(suffix, [MaterialProperty.CoatHeight, MaterialProperty.Height], static point => new Vector4(0f, point.height, 0f, 1f)) { Second = LaneFit.Span, Wide = true };
+
     internal static Seq<MaterialProperty> Coated { get; } = [MaterialProperty.Coat, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening];
     internal static Seq<MaterialProperty> Clear { get; } = [
         MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Scattering, MaterialProperty.TransmissionScatterAnisotropy, MaterialProperty.Thickness,

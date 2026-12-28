@@ -480,7 +480,7 @@ internal sealed class ModelScene {
     private IO<Cover> Formed(MaterialFinish finish)
         => from design in DesignMaterial.Resolve(finish.Design, _start.Document)
            from repeat in IO.lift(() => finish.Projected(finish.Formed).Local(_start.Document))
-           let whole = new SceneMaterial.Formed(design) { Extent = Some((finish.Formed, finish.Formed)), Texels = Some((uint)finish.Texels) }
+           let whole = new SceneMaterial.Formed(design) { Depth = finish.Depth, Extent = Some((finish.Formed, finish.Formed)), Texels = Some((uint)finish.Texels) }
            let waits = finish.Texels > Coarse && _start.Target is RenderTarget.Viewport { ForCapture: false }
            select new Cover(waits ? whole with { Texels = Some(Coarse) } : whole, whole with { Texels = Some(Mean) }) {
                Finer = Conversions.Present(waits, (SceneMaterial)whole), Lies = Some((finish.MappingChannel, repeat)),

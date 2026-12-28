@@ -4,6 +4,7 @@
             { "suffix": "basecolor", "channels": ["color.0", "color.1", "color.2", "geometry_opacity"], "color": true },
             { "suffix": "orm", "channels": ["visibility", "joined_roughness", "base_metalness"] },
             { "suffix": "normal", "channels": ["geometry_normal.0", "geometry_normal.1", "geometry_normal.2"] },
+            { "suffix": "height", "channels": ["height"], "depth": "UINT16" },
             { "suffix": "emissive", "channels": ["emission_color.0", "emission_color.1", "emission_color.2"], "color": true }
         ],
         "unreal": [

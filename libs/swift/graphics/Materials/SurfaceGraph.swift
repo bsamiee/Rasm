@@ -61,6 +61,7 @@ struct SurfaceGraph: Equatable, Sendable {
     var nodes: OrderedDictionary<String, Node> = [:]
     var surface: Value? = nil
     var displacement: Value? = nil
+    var occlusion: Value? = nil
     var statement: OrderedDictionary<String, String> = [:]
 
     init(_ name: String, stating statement: OrderedDictionary<String, String> = [:]) { (self.name, self.statement) = (name, statement) }

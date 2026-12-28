@@ -119,7 +119,7 @@
                 ],
                 "coat_height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
                 "displacement": [{ "fidelity": "dropped", "reason": "The surface moves straight out here, so an overhang or a curled edge is lost" }],
-                "visibility": [{ "fidelity": "dropped", "reason": "The renderer works out the shade in the relief from the relief itself" }],
+                "visibility": [{ "as": "visibility", "fidelity": "kept", "reason": "A separate image holds sky visibility. OpenPBR has no input for occlusion" }],
                 "metamerism": [{ "fidelity": "dropped", "reason": "A color looks the same under every light here, so one that shifts between daylight and a warm lamp stays as it is by day" }],
                 "glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
@@ -347,8 +347,15 @@
                 "fluorescence": [{ "as": "baseColorTexture", "conversion": "material_exchange_fluorescence", "fidelity": "approximated", "reason": "The color includes the daylight glow up to white. It keeps that glow under lamps that would leave the paint dark" }],
                 "fluorescence_band": [{ "as": "baseColorTexture", "conversion": "material_exchange_fluorescence", "fidelity": "approximated", "reason": "The color includes the daylight glow up to white. It keeps that glow under lamps that would leave the paint dark" }],
                 "slope": [{ "as": "normalTexture", "fidelity": "kept" }],
-                "height": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here. The normal map still lights the relief" }],
-                "coat_height": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here, so the outline stays flat. The coat's own normal map still lights it" }],
+                "height": [
+                    { "when": "covered", "fidelity": "dropped", "reason": "The height map follows the outer coat. The normal map holds the relief beneath it" },
+                    { "when": "even", "fidelity": "dropped", "reason": "A flat face needs no height map" },
+                    { "as": "extras.displacement", "unit": "m", "fidelity": "approximated", "reason": "The height map has a scale and offset in meters. Standard glTF viewers leave the mesh flat" }
+                ],
+                "coat_height": [
+                    { "when": "even", "fidelity": "dropped", "reason": "A flat face needs no height map" },
+                    { "as": "extras.displacement", "unit": "m", "fidelity": "approximated", "reason": "The height map has a scale and offset in meters. Standard glTF viewers leave the mesh flat" }
+                ],
                 "displacement": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here. The normal map still lights the relief" }],
                 "visibility": [
                     { "when": "even", "fidelity": "dropped", "reason": "Shade in the relief needs a map here, and this material has one value" },

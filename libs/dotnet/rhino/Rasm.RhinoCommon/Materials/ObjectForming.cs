@@ -373,7 +373,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
         => material switch {
             DesignMaterial design => from finish in IO.lift(design.Binding.Read).OnMainThread
                                      from bake in design.Baked
-                                     select (bake.Lit(bake.SlotsFor(finish)), (bake.Emission, bake.Relief * finish.Scale, bake.ScatteringRadius * finish.Scale)),
+                                     select (bake.Lit(bake.SlotsFor(finish.Displacement)), (bake.Emission, bake.Relief * finish.Scale, bake.ScatteringRadius * finish.Scale)),
             _ => (from gamma in MaterialBake.Decoding(doc)
                   from simulation in Scopes.Acquired(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Allow)))
                   from textures in Scopes.Acquired(IO.lift(() => Conversions.Rows(simulation.GetTextures())))

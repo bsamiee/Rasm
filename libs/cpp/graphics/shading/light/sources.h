@@ -796,6 +796,7 @@ struct Lamps {
 
     Records held;
     uint count;
+    const thread float* transmission = nullptr;
 
     // --- [PROBABILITIES]
 
@@ -882,7 +883,8 @@ private:
             const Lit lit = integral(Light{held[lamp]});
             const auto shining = [&] {
                 const Seen_lamp seen = lamp_seen(lamp);
-                return Received{sum.radiance + seen.lit(lit.answered, metamerism), sum.glow + seen.fluoresced(body, lit.passed)};
+                const float share = transmission != nullptr ? transmission[lamp] : 1.0F;
+                return Received{sum.radiance + share * seen.lit(lit.answered, metamerism), sum.glow + share * seen.fluoresced(body, lit.passed)};
             };
             return metal::any(lit.passed > 0.0F) ? shining() : sum;
         });
@@ -958,6 +960,16 @@ template <typename Around, typename Front>
 Occluded_surroundings(Around, Front) -> Occluded_surroundings<Around, Front>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Around, typename Front>
+static inline auto sheltered_by(const Around& around, const Front& front) {
+    return Occluded_surroundings{around, front};
+}
+
+template <typename Room, typename Lights, typename Front>
+static inline auto sheltered_by(const Surroundings<Room, Lights>& around, const Front& front) {
+    return Surroundings{Occluded_surroundings{around.room, front}, around.lamps, around.point};
+}
 
 template <typename Around, typename Beneath>
 [[gnu::always_inline]] static inline auto backed(const Around& around, const float3 outward, const Beneath& beneath) {

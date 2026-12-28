@@ -326,7 +326,7 @@ public sealed record MaterialX : MaterialFormat {
                 return Named("ND_surfacematerial", $"material_{identifier}", [
                     ("surfaceshader", surface),
                     .. Given("displacementshader", Scalar(Displaced).Map(static height => Apply("ND_displacement_float", "relief", height.Distance()))),
-                ]).Document(_pictures.Map(static picture => picture.Source), FidelityTable.OpenPbr.Statement(_maps, finish: false));
+                ]).Document(_pictures.Map(static picture => picture.Source), Scalar(MaterialProperty.Visibility), FidelityTable.OpenPbr.Statement(_maps, finish: false));
             }
         }
 

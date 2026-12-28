@@ -287,7 +287,7 @@ struct Lit_surface {
             const bool hides = seen < 1.0F && metal::dot(shown.axis, outward) > 0.0F;
             return !hides ? Foreground{lobe} : lobe.diffuse ? Foreground{opened(lobe.axis), reaching} : parted();
         };
-        return response.lobes.lit(Occluded_surroundings{around, sheltered}) + Seen_light{safe_div(response.lobes.outgoing.emitted, float3(white_luminance)), float3(0.0F)};
+        return response.lobes.lit(sheltered_by(around, sheltered)) + Seen_light{safe_div(response.lobes.outgoing.emitted, float3(white_luminance)), float3(0.0F)};
     }
 
     template <typename Around>

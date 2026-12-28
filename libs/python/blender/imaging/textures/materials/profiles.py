@@ -281,7 +281,8 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             if (name, 0) not in packed:
                 lost(TextureReason.OMITTED, name, told(listing.channels[name].name))
         span = None if maps.pitch is None else (maps.pitch * extent[1], maps.pitch * extent[0])
-        return surface_document(f"material_{stem}", terms, uv_map=maps.uv_map, size=span, height=height), tuple(losses)
+        document = surface_document(f"material_{stem}", terms, uv_map=maps.uv_map, size=span, height=height, visibility=packed.get(("visibility", 0)))
+        return document, tuple(losses)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

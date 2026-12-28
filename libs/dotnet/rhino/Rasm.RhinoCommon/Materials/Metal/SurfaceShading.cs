@@ -109,13 +109,14 @@ internal sealed unsafe class ShadingSnapshot(nint snapshot, Guid viewport, ulong
             .Map(static areas => areas.Find(static area => area.visible_pixels > 0u)
                 .Map(static area => new Rectangle((int)area.first_pixel_x, (int)area.first_pixel_y, (int)area.pixel_width, (int)area.pixel_height))));
 
-    internal IO<Unit> Show(material_texel mean, System.Drawing.Point first, int spacing, Seq<(IMTLTexture Texture, Seq<int> Floats)> maps)
+    internal IO<Unit> Show(material_texel mean, System.Drawing.Point first, int spacing, Seq<(IMTLTexture Texture, Seq<int> Floats)> maps, Vector2 heights, float depth)
         => IO.lift(() => Native.Value<Unit>(Viewport, _ => {
             material_texel texel = mean;
             rhino_shading_map[] rows = [.. maps.Map(Row)];
             fixed (rhino_shading_map* shown = rows) {
                 rhino_shading_material material = new() {
                     mean_texel = &texel, maps = shown, map_count = (nuint)rows.Length,
+                    least_height = heights.X, most_height = heights.Y, depth = depth,
                     first_pixel_x = (uint)first.X, first_pixel_y = (uint)first.Y, pixels_per_texel = (uint)spacing,
                 };
                 return NativeMethods.rhino_shading_snapshot_show((rhino_shading_snapshot*)snapshot, &material, 1);

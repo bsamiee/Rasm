@@ -396,7 +396,12 @@ auto Material::of(std::shared_ptr<const Visibility> visibility, const rhino_shad
                 return Material{
                     .visibility = visibility,
                     .maps = textures,
-                    .result = {.texel = texel, .grid = visibility->grid(stated.first_pixel_x, stated.first_pixel_y, stated.pixels_per_texel), .unlit = stated.unlit ? 1U : 0U},
+                    .result =
+                        {.texel = texel,
+                            .grid = visibility->grid(stated.first_pixel_x, stated.first_pixel_y, stated.pixels_per_texel),
+                            .unlit = stated.unlit ? 1U : 0U,
+                            .heights = {stated.least_height, stated.most_height},
+                            .depth = stated.depth},
                     .channels = lanes,
                     .slot = stated.slot
                 };

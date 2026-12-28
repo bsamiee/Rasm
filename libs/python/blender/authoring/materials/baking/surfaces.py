@@ -82,7 +82,7 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
     pitch: float | None = None
     padding: int = 8
     surroundings: float | None = None
-    subdivided: bool = False
+    subdivided: bool = True
     white_luminance: float = REFERENCE_WHITE
 
     @property

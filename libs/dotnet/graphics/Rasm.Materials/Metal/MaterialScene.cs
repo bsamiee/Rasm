@@ -43,9 +43,10 @@ public closed record SceneMaterial {
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Extent { get; init; }
 
     public uint Identity { get; init; }
+    public float Depth { get; init; } = 1f;
 
     internal unsafe Fin<material_surface> Parameters(PinnedMemory pins, HashMap<MaterialDesign, MaterialProgram> programs) {
-        material_surface shared = new() { texel = material_texel.Unformed, extent = SceneShape.Meters(Extent), identity = Identity };
+        material_surface shared = new() { texel = material_texel.Unformed, extent = SceneShape.Meters(Extent), identity = Identity, depth = pins.Of<float>(new[] { Depth }) };
         return this switch {
             Formed formed => formed.Formation switch {
                 MaterialProgram program => On(formed, program),

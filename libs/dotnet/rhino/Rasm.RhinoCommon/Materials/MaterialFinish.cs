@@ -36,8 +36,10 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public double Rotation { get; init; }
     public int MappingChannel { get; init; }
     public double MappedScale { get; init; } = 1d;
-    public bool Displacement { get; init; }
+    public bool Displacement { get; init; } = true;
     public int Texels { get; init; } = 2_048;
+
+    internal float Depth => Displacement ? (float)Scale : 0f;
 
     public UnitsNet.Length Width => Placed.IfNone(() => Design.Width * Scale);
 

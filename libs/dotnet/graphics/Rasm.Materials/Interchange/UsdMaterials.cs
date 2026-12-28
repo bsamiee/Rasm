@@ -79,7 +79,7 @@ internal sealed class UsdAsset {
     private static readonly SurfacePicture s_presence = new("preview_opacity", [MaterialProperty.GeometryOpacity, MaterialProperty.Conductor, .. SurfacePicture.Clear],
         static point => new Vector4(point.opacity * (1f - point.transmission * (1f - point.metalness)), 0f, 0f, 1f));
     private static readonly SurfacePicture s_normal = SurfacePicture.Normal with { Suffix = "preview_normal" };
-    private static readonly SurfacePicture s_relief = new("preview_height", [MaterialProperty.CoatHeight], static point => new Vector4(0f, point.height, 0f, 1f)) { Second = LaneFit.Span, Wide = true };
+    private static readonly SurfacePicture s_relief = SurfacePicture.Relief("preview_height");
 
     private static readonly Seq<(string MaterialX, string Usd)> s_types = [
         ("color3", "color3f"), ("color4", "color4f"), ("vector2", "float2"), ("vector3", "float3"), ("vector4", "float4"), ("integer", "int"), ("boolean", "bool"), ("filename", "asset"), ("string", "string"), ("float", "float"),
@@ -114,7 +114,7 @@ internal sealed class UsdAsset {
             .. coated || maps.Mixed || maps.Matters(MaterialProperty.Specular) || maps.Varies(MaterialProperty.SpecularIor) ? Seq(s_body, s_facing) : [s_color], s_surface, s_normal, s_presence,
             .. maps.Reaches(MaterialProperty.Emission, 3) ? Seq(s_light) : [],
             .. coated ? Seq(SurfacePicture.Coat(maps.Range(MaterialProperty.SpecularIor).Most.X) with { Suffix = CoatSuffix }) : [],
-            .. maps.Varies(MaterialProperty.CoatHeight) ? Seq(s_relief) : [],
+            .. maps.Varies(MaterialProperty.CoatHeight) || maps.Varies(MaterialProperty.Height) ? Seq(s_relief) : [],
         ];
     }
 

@@ -67,7 +67,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
         bpy.props.PointerProperty(name="Leave Out", description="Objects that hide no sky from this one, such as scaffolding or people", type=bpy.types.Collection, update=heard),
     ]
     use_adaptive_subdivision: Annotated[
-        bool, bpy.props.BoolProperty(name="Adaptive Subdivision", description="Dice the object to two texels when it renders, so relief shows in its outline", update=heard)
+        bool, bpy.props.BoolProperty(name="Adaptive Subdivision", description="Dice the object to two texels when it renders, so relief shows in its outline", default=True, update=heard)
     ]
     use_live: Annotated[bool, bpy.props.BoolProperty(name="Live", description="Show each change on the active object as it is made", default=True)]
     formed: Annotated[str, bpy.props.StringProperty(description="Bake the material shows, blank for none", options={"HIDDEN"})]

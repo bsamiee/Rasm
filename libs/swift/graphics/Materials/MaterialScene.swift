@@ -26,9 +26,10 @@ public enum MaterialSurface: Sendable {
         }
     }
 
-    @unsafe fileprivate func record(in library: MaterialLibrary, identity: UInt32, arena: RecordArena) throws(RenderingError) -> material_surface {
+    @unsafe fileprivate func record(in library: MaterialLibrary, identity: UInt32, depth: Float, arena: RecordArena) throws(RenderingError) -> material_surface {
         var surface = unsafe material_surface()
         unsafe surface.identity = identity
+        unsafe surface.depth = arena.stored(depth)
         switch self {
         case .uniform(let texel): unsafe surface.texel = texel
         case .baked(let maps):
@@ -269,6 +270,7 @@ extension MaterialSurface: Equatable {
         public var cells: UInt32 = 0
         public var origin: SIMD2<Float> = .zero
         public var size: SIMD2<Float> = .zero
+        public var depth: Float = 1
         public var thickness: Float = 0
         public var rounding: Float = 0.1
         public var center: SIMD3<Float> = .zero
@@ -289,7 +291,7 @@ extension MaterialSurface: Equatable {
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_shape {
             let records = try unsafe surfaces.enumerated().map { entry throws(RenderingError) in
-                try unsafe entry.element.record(in: library, identity: identities.indices.contains(entry.offset) ? identities[entry.offset] : 0, arena: arena)
+                try unsafe entry.element.record(in: library, identity: identities.indices.contains(entry.offset) ? identities[entry.offset] : 0, depth: depth, arena: arena)
             }
             var shape = unsafe material_shape(
                 surfaces: arena.copy(records), surface_count: records.count, form: .plane, cells: cells, origin: origin, size: size, thickness: thickness, rounding: rounding,

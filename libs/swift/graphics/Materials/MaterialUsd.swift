@@ -187,7 +187,7 @@ extension ExchangePicture {
             .init(suffix: "preview_opacity") { point in SIMD4(point.opacity * (1 - point.transmission * (1 - point.metalness)), 0, 0, 1) },
             .init(suffix: "preview_emissive", isColor: true, colors: .peak, weight: ("emission", 0)) { point in SIMD4(SIMD3(point.emission), 1) },
             .init(suffix: "preview_clearcoat", weight: ("preview_clearcoat", 0)) { point in SIMD4(shading_surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0, 1) },
-            .init(suffix: "preview_height", isDeep: true, second: .span) { point in SIMD4(0, point.height, 0, 1) },
+            .relief("preview_height"),
             .init(suffix: "emission", isWritten: false) { point in SIMD4(SIMD3(point.emission).max(), 0, 0, 1) }
         ]
         return (isSplit ? parted : joined) + shared

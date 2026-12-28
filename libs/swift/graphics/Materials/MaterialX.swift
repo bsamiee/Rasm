@@ -38,7 +38,7 @@ private struct OpenPbrMap {
 private struct OpenPbrGraph {
     private static let composed: Set<String> = [
         "conductor", "edge_tint", "conductor_weight", "haze", "haze_weight", "haze_roughness", "haze_anisotropy", "haze_within", "anisotropy", "coat_anisotropy", "scattering", "dispersion",
-        "subsurface_radius_scale", "height", "coat_height", "geometry_thin_walled"
+        "subsurface_radius_scale", "height", "coat_height", "visibility", "geometry_thin_walled"
     ]
 
     private let maps: OrderedDictionary<String, OpenPbrMap>
@@ -65,7 +65,9 @@ private struct OpenPbrGraph {
                 }
             }
         }
-        let relief = maps["coat_height"]?.isMap == true ? value("coat_height") : nil
+        graph.occlusion = maps["visibility"]?.isMap == true ? value("visibility") : nil
+        let outer = maps["coat_height"] == nil ? "height" : "coat_height"
+        let relief = maps[outer]?.isMap == true ? value(outer) : nil
         graph.displacement = relief.map { height in graph.add("relief", "displacement", "displacementshader", ["displacement": height]) }
     }
 
@@ -213,8 +215,9 @@ extension SurfaceGraph {
         let stated: [(String, String)] = statement.isEmpty ? [] : [("statement", statement.json)]
         let kinds = stated.map { name, _ in Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", "surfacematerial")]) }
         let rows = nodes.map { name, node in Self.element(node.category, [("name", name), ("type", node.type)], node.inputs.map { name, value in Self.input(name, value) }) }
+        let visibility = occlusion.map { value in [Self.element("output", [("name", "occlusion"), ("type", value.type)] + value.attributes)] } ?? []
         let material = Self.element("surfacematerial", [("name", "material_\(name.identifier)"), ("type", "material")] + stated, ports)
-        let document = XMLDocument(rootElement: Self.element("materialx", [("version", "1.39"), ("colorspace", "lin_rec709")], kinds + rows + [material]))
+        let document = XMLDocument(rootElement: Self.element("materialx", [("version", "1.39"), ("colorspace", "lin_rec709")], kinds + rows + visibility + [material]))
         (document.version, document.characterEncoding) = ("1.0", "UTF-8")
         return document.xmlString(options: [.nodePrettyPrint, .nodeCompactEmptyElement])
     }

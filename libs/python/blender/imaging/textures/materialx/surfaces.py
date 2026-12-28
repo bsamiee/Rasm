@@ -47,7 +47,14 @@ class SurfaceLane(msgspec.Struct, frozen=True):
 
 
 def surface_document(
-    name: str, terms: Mapping[str, tuple[float | SurfaceLane, ...]], /, *, uv_map: str | None = None, size: tuple[float, float] | None = None, height: float | SurfaceLane | None = None
+    name: str,
+    terms: Mapping[str, tuple[float | SurfaceLane, ...]],
+    /,
+    *,
+    uv_map: str | None = None,
+    size: tuple[float, float] | None = None,
+    height: float | SurfaceLane | None = None,
+    visibility: SurfaceLane | None = None,
 ) -> Document:
     """Builds a document that shades one material with OpenPBR, its lengths given in meters.
 
@@ -56,7 +63,8 @@ def surface_document(
         terms: Components of OpenPBR inputs by input name, colors in linear Rec.709, normals and tangents as vectors in the tangent frame.
         uv_map: Chart the images were baked on, `None` for images that repeat with the first one.
         size: Meters one repeat covers across and down, where they are known.
-        height: Relief of the outer surface.
+        height: Relief of the outer surface in meters.
+        visibility: Share of the sky the surface sees, available at the occlusion output.
 
     Returns:
         Document stating its color space, its units and where its images lie.
@@ -133,6 +141,8 @@ def surface_document(
     material.setConnectedNode(SURFACE_SHADER_TYPE_STRING, shader)
     if height is not None:
         material.setConnectedNode(DISPLACEMENT_SHADER_TYPE_STRING, network.node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, "relief", displacement=Stated(channel(height), unit="meter")))
+    if visibility is not None and isinstance(seen := channel(visibility), Node):
+        document.addOutput(document.createValidChildName("occlusion"), "float").setConnectedNode(seen)
     return document
 
 

@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/relief/sight.h"
 #include "graphics/materials/scene.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
@@ -113,6 +114,7 @@ struct Barycentric {
 
 struct Viewport_lighting {
     constant rhino_shading_lighting* held;
+    const thread float* transmission = nullptr;
 
     auto arriving(const Mirror_lobe lobe) const -> float3 {
         const auto surrounded = [&] { return Environment{held->environment}.arriving(lobe); };
@@ -145,7 +147,8 @@ struct Viewport_lighting {
             const Light source = light(index, point);
             const Lit lit = source.received(point, lobe, response);
             const Seen_lamp seen{float3(source.held.radiance), shading_lamp_source{}};
-            return Received{sum.radiance + seen.lit(lit.answered, response.metamerism), sum.glow + seen.fluoresced(body, lit.passed)};
+            const float share = transmission != nullptr ? transmission[index] : 1.0F;
+            return Received{sum.radiance + share * seen.lit(lit.answered, response.metamerism), sum.glow + share * seen.fluoresced(body, lit.passed)};
         });
     }
 };
@@ -284,14 +287,13 @@ auto shown_at(constant rhino_shading_grid& grid,
     const metal::texture2d<uint, metal::access::read> visibility,
     const metal::depth2d<float, metal::access::read> depths,
     const uint2 extent,
-    const float4 clip,
-    const uint number) -> Shown_texel {
-    const float4 screen = on_screen(clip, texture_extent(visibility));
+    const float4 screen,
+    const uint number,
+    const float slack) -> Shown_texel {
     const float spacing(grid.spacing);
     const uint2 middle = uint2(grid.x, grid.y) + grid.spacing / 2U;
     const float2 texel = (screen.xy - float2(middle) - 0.5F) / spacing;
     const float depth = screen.z;
-    const float slack = metal::fma(spacing + 1.0F, metal::fwidth(depth), 8.0F * FLT_EPSILON);
     const float2 low = metal::floor(texel);
     const float2 part = texel - low;
     const auto weight = [&](const uint2 corner) {
@@ -311,6 +313,15 @@ auto shown_at(constant rhino_shading_grid& grid,
     return {((metal::all(weights > 0.0F) ? texel : best) + 0.5F) / float2(extent), metal::any(weights > 0.0F)};
 }
 
+auto channels_of(const uint map) -> uint { return map < 4U ? first_channels[map] : map < 8U ? middle_channels[map - 4U] : last_channels[map - 8U]; }
+
+auto height_lane() -> uint {
+    return unrolled<0, 4 * rhino_shading_most_maps>(uint(rhino_shading_absent), [](const int lane, const uint held) {
+        const uint index = uint(lane);
+        return as_type<metal::uchar4>(channels_of(index / 4U))[index % 4U] == material_property_coat_height ? index : held;
+    });
+}
+
 template <uint... Map>
 [[gnu::always_inline]] auto varied(material_texel texel, const metal::array<metal::texture2d<float>, rhino_shading_most_maps> maps, const Shown_texel shown, metal::integer_sequence<uint, Map...>)
     -> material_texel {
@@ -328,7 +339,7 @@ template <uint... Map>
         };
         (packed != rhino_shading_absent && shown.found) ? sampled() : void();
     };
-    (vary(Map < 4U ? first_channels[Map % 4U] : Map < 8U ? middle_channels[Map % 4U] : last_channels[Map % 4U], maps[Map]), ...);
+    (vary(channels_of(Map), maps[Map]), ...);
     return texel;
 }
 
@@ -344,15 +355,55 @@ template <uint... Map>
     const metal::float2x3 eye(metal::dfdx(in.eye), metal::dfdy(in.eye));
     const metal::float2x3 material(metal::dfdx(in.material), metal::dfdy(in.material));
     const uint2 covered = metal::is_null_texture(maps[0]) ? uint2(1U) : texture_extent(maps[0]);
-    const Shown_texel shown = shown_at(result.grid, visibility, depths, covered, in.shown, in.number.x);
+    const float4 screen = on_screen(in.shown, texture_extent(visibility));
+    const float spacing = float(result.grid.spacing);
+    const metal::float2x2 projected(metal::dfdx(screen.xy), metal::dfdy(screen.xy));
+    const float2 gradient = float2(metal::dfdx(screen.z), metal::dfdy(screen.z)) * inverted(projected);
+    const float slack = metal::fma(spacing + 1.0F, metal::dot(metal::abs(gradient), float2(1.0F)), 8.0F * FLT_EPSILON);
+    const auto mapped = [&](const float2 offset) {
+        const float2 delta = spacing * offset;
+        return shown_at(result.grid, visibility, depths, covered, screen + float4(delta, metal::dot(gradient, delta), 0.0F), in.number.x, slack);
+    };
+    const Shown_texel shown = mapped(float2(0.0F));
     const bool clipped = has_planes && is_clipped(camera, in.planes, in.eye);
     clipped ? metal::discard_fragment() : void();
-    const material_texel texel = varied(result.texel, maps, shown, metal::make_integer_sequence<uint, rhino_shading_most_maps>{});
     const float3 toward = camera.projection.perspective > 0.0F ? -safe_normalize(in.eye) : float3(camera.toward);
+    const Tangent_plane plane = facing_plane(metal::cross(eye[1], eye[0]), in.normal, eye, metal::float2x2(material[0].xy, material[1].xy));
+    const float3 normal = plane.geometric_normal();
+    const float cosine = metal::dot(normal, toward);
+    const uint lane = height_lane();
+    const float2 heights = result.depth * float2(result.heights);
+    const bool raised = shown.found && result.unlit == 0U && lane != rhino_shading_absent && heights.y > heights.x && cosine > 0.0F;
+    const float pixel = metal::max(metal::length(projected[0]), metal::length(projected[1])) / spacing;
+    const metal::float2x3 axes = eye * inverted(projected) * spacing;
+    const auto dual = Tangent_plane{axes[0], axes[1], normal}.dual_basis(normal);
+    const auto height = [&](const float2 offset) {
+        constexpr metal::sampler smooth(metal::filter::linear, metal::address::clamp_to_edge);
+        const Shown_texel found = mapped(offset);
+        return found.found ? result.depth * maps[lane / 4U].sample(smooth, found.at, metal::level(0.0F))[lane % 4U] : heights.x;
+    };
+    const auto sight = [&] {
+        const float2 drift = toward * dual / metal::max(cosine, Lit_surface::grazing_cosine);
+        const float2 offset = relief_offset(drift, heights, pixel, height);
+        return mapped(offset).found ? offset : float2(0.0F);
+    };
+    const float2 offset = raised ? sight() : float2(0.0F);
+    const Shown_texel met = raised ? mapped(offset) : shown;
+    const material_texel texel = varied(result.texel, maps, met, metal::make_integer_sequence<uint, rhino_shading_most_maps>{});
     const auto lit = [&] {
-        const Lit_surface at = lit_surface(texel, facing_plane(metal::cross(eye[1], eye[0]), in.normal, eye, metal::float2x2(material[0].xy, material[1].xy)), toward);
-        const Viewport_lighting around{&lighting};
-        return at.lit(Surroundings{around, around, in.eye}, toward, 1.0F, lighting.white).radiance;
+        const Lit_surface at = lit_surface(texel, plane, toward, {}, false, result.depth);
+        const float level = result.depth * texel.coat_height;
+        const float3 point = raised ? in.eye + toward * (level / metal::max(cosine, Lit_surface::grazing_cosine)) : in.eye;
+        const auto shadows = [&] {
+            const Viewport_lighting sources{&lighting};
+            const auto source = [&](const uint index) { return sources.light(index, point); };
+            const auto sampled = [&](const float2 delta) { return height(offset + delta); };
+            const Relief_profile profile{dual, normal, pixel, level, heights.y};
+            return profile.transmission(Steps<rhino_shading_most_lights>(lighting.light_count), point, source, sampled);
+        };
+        const auto through = raised ? shadows() : metal::array<float, rhino_shading_most_lights>{};
+        const Viewport_lighting around{&lighting, raised ? &through[0] : nullptr};
+        return at.lit(Surroundings{around, around, point}, toward, 1.0F, lighting.white).radiance;
     };
     const float3 light = result.unlit != 0U ? texel.surface.base.rgb : lit();
     const float3 color = lighting.encoded != 0U ? srgb_encoded(light) : light;

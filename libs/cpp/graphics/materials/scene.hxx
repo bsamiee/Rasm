@@ -108,7 +108,7 @@ struct material_part {
 #endif
     packed_float2 heights MEANING("Least and greatest height of all, 0 where rays meet bare triangles");
     float margin MEANING("Meters the relief is looked for past both");
-    uint32_t reserved;
+    float depth MEANING("Scale of relief above the smooth form");
     packed_float2 extent MEANING("Meters the maps cover");
     uint32_t material MEANING("Number of the material in the identity plane");
     material_part_flags flags;
