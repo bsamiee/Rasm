@@ -257,14 +257,10 @@ auto fields_of(const Catalog& catalog, std::map<std::string, Step>& held, const 
 auto chain_of(const Catalog& catalog, Chain& held, const glz::generic& value, const std::string& place, const std::string& inserted) -> std::expected<void, Refusal> {
     const Decoder stages{.catalog = catalog, .inserted = inserted};
     const auto* const object = value.get_if<glz::generic::object_t>();
-    const auto key = [&](const auto& row) -> std::expected<void, Refusal> {
-        const auto at = joined(place, row.first);
-        return row.first == "stages"   ? stages.steps(held.stages, row.second, at)
-               : row.first == "fields" ? fields_of(catalog, held.fields, row.second, at)
-                                       : refused(material_refusal_unknown, at, "is no part of a chain. Fits: stages, fields");
-    };
-    return value.is_array()    ? stages.steps(held.stages, value, joined(place, "stages"))
-           : object != nullptr ? each(*object, key)
+    const auto listed = [&](const glz::generic& stated, const std::string& at) { return stages.steps(held.stages, stated, at); };
+    const auto fields = [&](const glz::generic& stated, const std::string& at) { return fields_of(catalog, held.fields, stated, at); };
+    return value.is_array()    ? listed(value, joined(place, "stages"))
+           : object != nullptr ? read_object(*object, place, "a chain", {{.name = "stages", .read = listed}, {.name = "fields", .read = fields}})
                                : refused(material_refusal_unfit, place, "is no chain. A chain is a list of stages, or an object with stages and fields");
 }
 
@@ -304,23 +300,18 @@ auto write_variant(Variant& held, const glz::generic& value, const std::string& 
 auto decoded(const Catalog& catalog, Document& held, const glz::generic& value, const std::string& inserted = {}) -> std::expected<void, Refusal> {
     const Decoder stages{.catalog = catalog, .inserted = inserted};
     const auto* const object = value.get_if<glz::generic::object_t>();
-    const auto source = [&](const glz::generic& stated) -> std::expected<void, Refusal> {
-        const auto* const text = stated.get_if<std::string>();
-        held.source = text != nullptr ? *text : std::string{};
-        return text != nullptr || stated.is_null() ? accepted() : refused(material_refusal_unfit, "source", "is no text");
-    };
-    const auto key = [&](const auto& row) -> std::expected<void, Refusal> {
-        return row.first == "formed"      ? stages.steps(held.formed, row.second, row.first)
-               : row.first == "weathered" ? stages.steps(held.weathered, row.second, row.first)
-               : row.first == "fields"    ? fields_of(catalog, held.fields, row.second, row.first)
-               : row.first == "chains"
-                   ? change_named(held.chains, row.second, row.first, [&](Chain& chain, const glz::generic& stated, const std::string& at) { return chain_of(catalog, chain, stated, at, inserted); })
-               : row.first == "variants" ? change_named(held.variants, row.second, row.first, write_variant)
-               : row.first == "source"
-                   ? source(row.second)
-                   : refused(material_refusal_unknown, row.first, "is no part of a design and names no stage or field of it. Fits: formed, weathered, fields, chains, variants, source");
-    };
-    return object != nullptr ? each(*object, key) : refused(material_refusal_unfit, {}, "is no object");
+    const auto list = [&](std::vector<Step>& into [[clang::lifetimebound]]) { return [&](const glz::generic& stated, const std::string& at) { return stages.steps(into, stated, at); }; };
+    const auto chain = [&](Chain& into, const glz::generic& stated, const std::string& at) { return chain_of(catalog, into, stated, at, inserted); };
+    return object == nullptr ? refused(material_refusal_unfit, {}, "is no object")
+                             : read_object(*object,
+                                   {},
+                                   "a design and names no stage or field of it",
+                                   {{.name = "formed", .read = list(held.formed)},
+                                       {.name = "weathered", .read = list(held.weathered)},
+                                       {.name = "fields", .read = [&](const glz::generic& stated, const std::string& at) { return fields_of(catalog, held.fields, stated, at); }},
+                                       {.name = "chains", .read = [&](const glz::generic& stated, const std::string& at) { return change_named(held.chains, stated, at, chain); }},
+                                       {.name = "variants", .read = [&](const glz::generic& stated, const std::string& at) { return change_named(held.variants, stated, at, write_variant); }},
+                                       {.name = "source", .read = std::bind_front(write_text, std::ref(held.source))}});
 }
 
 auto parsed(std::string_view text) -> std::expected<glz::generic, Refusal> {
