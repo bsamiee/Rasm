@@ -729,13 +729,13 @@ inline auto supplies(const scheduling_request& request, std::uint32_t role, Cont
     return within(control, includes(request.held, role) ? 1.0 : 0.0, needed ? 1.0 : 0.0, 1.0, row);
 }
 
-template <auto plan>
+template <auto Planner>
 inline constexpr scheduling_planner planner_of =
     []<typename Settings>(std::size_t (*)(const Settings* _Nonnull, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) static -> scheduling_planner {
     return [](const void* settings, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) static {
-        return plan(static_cast<const Settings*>(settings), request, storage, size, refusal);
+        return Planner(static_cast<const Settings*>(settings), request, storage, size, refusal);
     };
-}(plan);
+}(Planner);
 
 template <typename Result>
 concept Written_result = requires(const Result& made, std::span<std::byte> room) {
