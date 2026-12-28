@@ -331,8 +331,13 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
 
-    [Description("Transfer from light to the code values a codec or a damaged signal works on")]
-    public Transfer Codes => DisplayReferred ? new Transfer.Linear() : Display.Encoding.Transfer;
+    [Description("Transfer from light to the code values a codec or a damaged signal works on. Linear where the picture holds those already")]
+    public Transfer Codes
+        => (DisplayReferred, Signal, Display.Encoding.Transfer) switch {
+            (true, not Transfer.Linear, _) => new Transfer.Linear(),
+            (_, _, Transfer.Linear) => Transfer.Gamma.Srgb,
+            (_, _, var shown) => shown,
+        };
 
     [Description("A picture sent through a step that takes and gives light, or code values where the picture holds those")]
     internal Fin<Picture> Transmitted(Picture input, Func<Picture, Fin<Picture>> step) => DisplayReferred ? step(input) : step(Decoded(input)).Map(sent => Encoded(sent));
