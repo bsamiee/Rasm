@@ -61,20 +61,13 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _scene_files(scene: bpy.types.Scene, path: str | Path) -> tuple[Written, ...]:
-    render = scene.render
-    cameras = render_views(render)
-    split = len(cameras) > 1 and render.image_settings.views_format == "INDIVIDUAL"
-    return Written.scene(scene, tuple((Path(path_suffix(str(path), camera.file_suffix)), camera.name) for camera in cameras) if split else ((Path(path), None),))
-
-
 def native_files(scene: bpy.types.Scene, *, animation: bool, frame: int | None = None) -> Outcome[tuple[Written, ...]]:
     """Returns the files the scene's own output writes for a frame, the current one unless given, one per camera view where it splits them."""
-    render = scene.render
-    path = (
-        frame_file(render, scene.frame_current if frame is None else frame) if animation else image_path(scene, render.filepath, render.file_extension, None, use_extension=render.use_file_extension)
-    )
-    return path.map(partial(_scene_files, scene))
+    render, cameras = scene.render, render_views(scene.render)
+    split = cameras if len(cameras) > 1 and render.image_settings.views_format == "INDIVIDUAL" else ()
+    still = partial(image_path, scene, render.filepath, render.file_extension, None, use_extension=render.use_file_extension)
+    path = frame_file(render, scene.frame_current if frame is None else frame).map(str) if animation else still()
+    return path.map(lambda found: Written.scene(scene, tuple((Path(path_suffix(found, camera.file_suffix)), camera.name) for camera in split) or ((Path(found), None),)))
 
 
 def movie_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
