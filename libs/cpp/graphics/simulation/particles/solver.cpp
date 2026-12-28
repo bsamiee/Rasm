@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "forces.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
@@ -272,10 +273,10 @@ auto rooted_as(simulation_particle_origin origin) {
 
 auto lowered(const simulation_particle_step& step) -> std::expected<Lowered, scheduling_refusal> {
     const auto& design = *step.design;
-    const auto each_of = [&](std::expected<Lowered, scheduling_refusal> held, std::span<const field_node> nodes, auto add) {
-        return std::ranges::fold_left(std::views::enumerate(nodes), std::move(held), [&](std::expected<Lowered, scheduling_refusal> made, const auto& entry) {
+    const auto each_of = [](std::span<const field_node> nodes, Lowered held, auto add) static {
+        return data::outcomes::fold(std::views::enumerate(nodes), std::move(held), [&](Lowered kept, const auto& entry) {
             const auto& [index, node] = entry;
-            return std::move(made).and_then([&](Lowered kept) { return add(std::move(kept), node, static_cast<std::size_t>(index)); });
+            return add(std::move(kept), node, static_cast<std::size_t>(index));
         });
     };
     const auto moves = [&](Lowered held, const field_node& force, std::size_t number) { return forced(step, std::move(held), force, number); };
@@ -304,7 +305,10 @@ auto lowered(const simulation_particle_step& step) -> std::expected<Lowered, sch
             .sources = {}
         }
     };
-    return each_of(each_of(std::move(blank), data::outcomes::borrowed(design.forces, design.force_count), moves), data::outcomes::borrowed(design.sources, design.source_count), gives)
+    return every(within("sources", static_cast<double>(design.source_count), 0.0, simulation_particle_source_limit),
+        within("forces", static_cast<double>(design.force_count), 0.0, simulation_particle_row_limit))
+        .and_then([&] { return each_of(data::outcomes::borrowed(design.forces, design.force_count), std::move(blank), moves); })
+        .and_then([&](Lowered made) { return each_of(data::outcomes::borrowed(design.sources, design.source_count), std::move(made), gives); })
         .transform([&](Lowered made) {
             made.frame.company = made.flocks ? company_of(step.domain, made.frame.company.reach, step.capacity) : neighbor_grid{};
             made.frame.batches = static_cast<std::uint32_t>(made.batches.size());
@@ -347,9 +351,7 @@ auto pictures_of(const Lowered& made) -> std::vector<field_picture_slot> {
 
 auto planned(const simulation_particle_step& step, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& design = *step.design;
-    return every(within("capacity", step.capacity, 1.0, 0x1p26),
-        within("sources", static_cast<double>(design.source_count), 0.0, simulation_particle_source_limit),
-        within("forces", static_cast<double>(design.force_count), 0.0, simulation_particle_row_limit))
+    return within("capacity", step.capacity, 1.0, 0x1p26)
         .and_then([&] { return lowered(step); })
         .and_then([&](Lowered made) {
             return within("sources", static_cast<double>(made.batches.size()), 0.0, simulation_particle_batch_limit)
