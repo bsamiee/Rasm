@@ -3,6 +3,7 @@ using System.Numerics;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
