@@ -1,15 +1,17 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#else
+#include <stddef.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -34,8 +36,6 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_paint_kind : uin
     vector_paint_kind_image
 } vector_paint_kind;
 
-typedef enum __attribute__((enum_extensibility(closed))) vector_interpolation : uint16_t { vector_interpolation_oklab, vector_interpolation_oklch, vector_interpolation_encoded } vector_interpolation;
-
 typedef struct vector_paint {
     metal_table_texture image MEANING("gpuResourceID of a texture of premultiplied colors in the encoding of the drawing");
     metal_packed_float3x2 frame MEANING("From the space the shape names to the unit space of a gradient, the space of a mesh, or pixels of the image");
@@ -43,26 +43,29 @@ typedef struct vector_paint {
     packed_float2 focal_point MEANING("Center of the circle at position 0. The circle at position 1 is the unit circle");
     float focal_radius PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the circle at position 0");
     float sweep PARAMETER(parameter_unit_one, 0x1p-20F, 1.0F, "Share of a turn a conic gradient takes from position 0 to 1");
-    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mesh colors linear between points at 0, with continuous slopes at 1");
+    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Colors run straight from one stop or mesh point to the next at 0, and through them without a crease at 1");
     uint32_t first MEANING("First stop or mesh point");
     uint32_t count MEANING("Stops or points of at most vector_patch_limit mesh patches. Without any the paint is clear");
-    uint32_t columns MEANING("Mesh points in each row");
     metal_wrap_mode_code across MEANING("Beyond positions 0 and 1, a mesh, or the sides of an image");
     metal_wrap_mode_code down MEANING("Beyond the top and bottom of an image");
-    vector_paint_kind kind;
-    vector_interpolation interpolation MEANING("Space colors mix in. Meshes have no single hue path and mix oklch as oklab");
+    shading_color_mixing mixing MEANING("Space colors mix in, whatever the page stores. Meshes and smooth ramps have no single hue path and mix oklch as oklab");
     uint32_t source MEANING("First stop or mesh point in the original palette before assigning distinct ranges to mixed colors");
+    vector_paint_kind kind;
+    uint16_t columns MEANING("Mesh points in each row");
 } vector_paint;
 
 typedef struct vector_stop {
     packed_float4 color MEANING("Straight color in the encoding of the drawing");
     float position MEANING("Never below the stop before it. Equal positions make a hard edge");
+    float midpoint PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Share of the way to the next stop at which both colors meet half and half. 0 for the middle") USUAL(0.13F, 0.87F);
 } vector_stop;
 
 typedef struct vector_ramp_stop {
     packed_float4 color MEANING("Premultiplied color in the space the ramp mixes in");
     packed_float4 before MEANING("Colors from the first stop to this one, summed over their positions");
+    packed_float4 slope MEANING("Change of that color with position by which a smooth ramp runs through the stop");
     float position;
+    float power MEANING("Power of the share of the way to the next stop, which puts its midpoint in place. 1 for the middle");
 } vector_ramp_stop;
 
 typedef struct vector_mesh_point {
@@ -77,9 +80,9 @@ typedef struct vector_mesh_point {
 
 static_assert(sizeof(vector_paint) == 96U && alignof(vector_paint) == 8U);
 static_assert(__builtin_offsetof(vector_paint, tint) == 32U && __builtin_offsetof(vector_paint, focal_point) == 48U && __builtin_offsetof(vector_paint, first) == 68U);
-static_assert(__builtin_offsetof(vector_paint, across) == 80U && __builtin_offsetof(vector_paint, kind) == 88U);
-static_assert(sizeof(vector_stop) == 20U && alignof(vector_stop) == 4U);
-static_assert(sizeof(vector_ramp_stop) == 36U && alignof(vector_ramp_stop) == 4U);
+static_assert(__builtin_offsetof(vector_paint, across) == 76U && __builtin_offsetof(vector_paint, kind) == 92U);
+static_assert(sizeof(vector_stop) == 24U && alignof(vector_stop) == 4U);
+static_assert(sizeof(vector_ramp_stop) == 56U && alignof(vector_ramp_stop) == 4U);
 static_assert(sizeof(vector_mesh_point) == 56U && alignof(vector_mesh_point) == 4U);
 
 static inline bool vector_mesh_drawable(const uint32_t count, const uint32_t columns) {
@@ -93,15 +96,20 @@ static inline uint32_t vector_mesh_boxes(const uint32_t patches, const uint32_t 
     return (patches * vector_patch_side * vector_patch_side + (1U << across) - 1U) >> across;
 }
 
+static inline bool vector_mixing_perceived(const shading_color_mixing mixing) { return mixing == shading_color_mixing_oklab || mixing == shading_color_mixing_oklch; }
+
 #ifdef __METAL_VERSION__
 
 struct Paint_blend {
     shading_color_encoding encoding;
-    vector_interpolation interpolation;
+    shading_color_mixing mixing;
 
-    auto perceptual() const -> bool { return interpolation != vector_interpolation_encoded; }
-
-    auto entered(const float4 straight) const -> float4 { return premultiply(perceptual() ? float4(rgb_to_oklab(display_decoded(straight.rgb, encoding)), straight.a) : straight); }
+    auto entered(const float4 straight) const -> float4 {
+        const bool perceived = vector_mixing_perceived(mixing);
+        const bool stored = encoding.transfer == (mixing == shading_color_mixing_linear ? shading_color_transfer_linear : shading_color_transfer_srgb);
+        const auto converted = [&] { return perceived ? rgb_to_oklab(display_decoded(straight.rgb, encoding)) : mixing_entered(transfer_decoded(straight.rgb, encoding), mixing); };
+        return premultiply(float4(!perceived && stored ? straight.rgb : converted(), straight.a));
+    }
 
     [[gnu::noinline]] auto average(const float4 from, const float4 to, const float2 range) const -> float4 {
         constexpr float achromatic = 0x1p-16F;
@@ -124,12 +132,18 @@ struct Paint_blend {
             const float chord = half_span * (chroma.y * to.a - chroma.x * from.a);
             return float4(mixed.x, mixed.y * sinc * hue + chord * slope * float2(-hue.y, hue.x), metal::mix(from.a, to.a, middle));
         };
-        return interpolation == vector_interpolation_oklch ? turned() : metal::mix(from, to, middle);
+        return mixing == shading_color_mixing_oklch ? turned() : metal::mix(from, to, middle);
     }
 
     auto left(const float4 mixed) const -> float4 {
         const float4 held = mixed.a > 0.0F ? mixed / metal::max(mixed.a, 1.0F) : float4(0.0F);
-        return perceptual() ? premultiply(float4(display_encoded(oklab_to_rgb(unpremultiply(held).rgb), encoding), held.a)) : held;
+        const bool perceived = vector_mixing_perceived(mixing);
+        const bool stored = encoding.transfer == (mixing == shading_color_mixing_linear ? shading_color_transfer_linear : shading_color_transfer_srgb);
+        const auto converted = [&] {
+            const float3 color = unpremultiply(held).rgb;
+            return premultiply(float4(perceived ? display_encoded(oklab_to_rgb(color), encoding) : transfer_encoded(mixing_left(color, mixing), encoding), held.a));
+        };
+        return !perceived && stored ? held : converted();
     }
 };
 
@@ -375,11 +389,43 @@ private:
 
 // --- [RAMPS]
 
+struct Ramp_piece {
+    vector_ramp_stop from;
+    vector_ramp_stop to;
+    float smoothness;
+
+    auto plain() const -> bool { return from.power == 1.0F && smoothness <= 0.0F; }
+
+    auto at(const Paint_blend blend, const float share) const -> float4 {
+        const float4 first(from.color);
+        const float4 last(to.color);
+        const float way = from.power == 1.0F ? share : metal::powr(share, from.power);
+        const auto smooth = [&] {
+            const float span = to.position - from.position;
+            const float4 straight = last - first;
+            const float4 leaving = metal::mix(straight, span * float4(from.slope), smoothness);
+            const float4 arriving = metal::mix(straight, span * float4(to.slope), smoothness);
+            const float left = 1.0F - way;
+            return first + way * way * (3.0F - 2.0F * way) * straight + way * left * (left * leaving - way * arriving);
+        };
+        return smoothness > 0.0F ? smooth() : blend.average(first, last, float2(way));
+    }
+
+    MEANING("Mean over a part of the way, exact where colors run straight and by four samples where they bend") auto mean(const Paint_blend blend, const float2 range) const -> float4 {
+        constexpr float4 nodes(0.069431844F, 0.330009478F, 0.669990522F, 0.930568156F);
+        constexpr float2 weights(0.173927423F, 0.326072577F);
+        const float4 places = metal::mix(float4(range.x), float4(range.y), nodes);
+        const auto sampled = [&] { return weights.x * (at(blend, places.x) + at(blend, places.w)) + weights.y * (at(blend, places.y) + at(blend, places.z)); };
+        return plain() ? blend.average(float4(from.color), float4(to.color), range) : sampled();
+    }
+};
+
 struct Paint_ramp {
     Paint_blend blend;
     const device vector_ramp_stop* stops;
     uint count;
     metal_wrap_mode_code across;
+    float smoothness = 0.0F;
 
     MEANING("Mean color between two positions, in the space the ramp mixes in. With a seam, positions that far apart are one") auto average(const float2 range, const float seam = 0.0F) const
         -> float4 {
@@ -400,7 +446,7 @@ private:
             const float end = piece == count ? INFINITY : position(piece);
             const float2 held = metal::clamp(range, start, end);
             const float share = span > 0.0F ? (held.y - held.x) / span : 1.0F;
-            const auto mixed = [&] { return blend.average(color(piece - 1U), color(piece), metal::saturate((held - start) / (end - start))); };
+            const auto mixed = [&] { return Ramp_piece{stops[piece - 1U], stops[piece], smoothness}.mean(blend, metal::saturate((held - start) / (end - start))); };
             return share > 0.0F ? share * (piece == 0U ? outside(0U) : piece == count ? outside(piece - 1U) : mixed()) : float4(0.0F);
         };
         const float4 first = part(lowest);
@@ -458,7 +504,7 @@ struct Paint_rows {
         const vector_paint paint = description;
         const float4 tint = premultiply(float4(paint.tint));
         const Coordinates place{scene, transform(paint.frame)};
-        const Paint_blend blend{encoding, paint.interpolation};
+        const Paint_blend blend{encoding, paint.mixing};
         const auto graded = [&](const float4 mixed) {
             const float4 color = blend.left(mixed) * tint;
             const auto dithered = [&] {
@@ -513,7 +559,7 @@ private:
         const float2 change = float2(position(float2(1.0F, 0.0F)), position(float2(0.0F, 1.0F))) - at;
         const float2 slope = metal::abs(turns ? change - seam * metal::round(change / seam) : change);
         const float reach = present(slope) ? 0.5F * (slope.x + slope.y) : 0.0F;
-        return present(at) ? Paint_ramp{blend, stops + paint.first, paint.count, paint.across}.average(at + float2(-reach, reach), seam) : float4(0.0F);
+        return present(at) ? Paint_ramp{blend, stops + paint.first, paint.count, paint.across, paint.smoothness}.average(at + float2(-reach, reach), seam) : float4(0.0F);
     }
 
     [[gnu::noinline]] static auto image(const thread vector_paint& paint, const float2 pixel, const thread Coordinates& place) -> float4 {
@@ -522,5 +568,24 @@ private:
         return anisotropic(paint.image, at, steps, paint.across, paint.down);
     }
 };
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+MEANING("Rows Paint_ramp reads, for a host that draws them without the passes of a drawing. They hold what vector_ramps writes for the same stops, one row for each")
+[[gnu::nothrow]] void vector_ramp_write(const vector_stop* stops, size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* ramp);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
