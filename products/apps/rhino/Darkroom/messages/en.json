@@ -1093,5 +1093,6 @@
     "Queue.FolderSaved": "Views saved to {folder}",
     "Queue.Clear": "Clear stored files",
     "Queue.ClearRuns": "Finished runs ({size})",
+    "Queue.ClearDeliveries": "Records of delivered files ({size})",
     "Queue.ClearPictures": "Kept pictures ({size})"
 }

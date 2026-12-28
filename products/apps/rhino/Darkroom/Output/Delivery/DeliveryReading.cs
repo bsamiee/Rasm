@@ -31,13 +31,25 @@ internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Wri
 
     internal static IO<FilePath> Located(Guid key) => IO.lift(() => Session.PlugIn.Bind(plugin => FilePath.From(Path.Join(plugin.SettingsDirectory, nameof(DeliveryPlan), $"{key:N}.json"))));
 
+    private static IO<Seq<FileInfo>> Journals
+        => Located(Guid.Empty).Bind(static journal => IO.lift(() => new DirectoryInfo(journal.Folder.To()) switch {
+            { Exists: true } folder => toSeq(folder.EnumerateFiles("*.json").OrderByDescending(static file => file.LastWriteTimeUtc)).Strict(),
+            _ => [],
+        }));
+
     internal static IO<Seq<FolderPath>> Folders
-        => from journal in Located(Guid.Empty)
-           let folder = new DirectoryInfo(journal.Folder.To())
-           from files in IO.lift(() => folder.Exists ? toSeq(folder.EnumerateFiles("*.json").OrderByDescending(static file => file.LastWriteTimeUtc)) : [])
+        => from files in Journals
            from receipts in files.MapM(Opened)
            select receipts.Somes().Filter(static receipt => !receipt.Written.IsEmpty)
                .Choose(static receipt => receipt.Paths.Head.Map(static path => path.Folder)).Distinct().Strict();
+
+    internal static IO<long> Bytes => Journals.Map(static files => files.Sum(static file => file.Length));
+
+    internal static IO<Unit> Clear
+        => from files in Journals
+           from receipts in files.MapM(static file => Opened(file).Map(receipt => (File: file, Unfinished: receipt.Exists(static held => held.Pending.IsSome))))
+           from cleared in IO.lift(() => receipts.Filter(static row => !row.Unfinished).Iter(static row => row.File.Delete()))
+           select cleared;
 
     private static IO<Option<DeliveryReceipt>> Opened(FileInfo file)
         => IO.lift(FilePath.From(file.FullName)).Bind(static path => FilePublication.Read(path, Codec))
