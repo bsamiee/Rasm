@@ -51,6 +51,14 @@ class Texture(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True)
     read: Callable[[], Pixels]
 
 
+class Buffer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Rows a library wrote, for as long as this lives. `read` copies them out as an array."""
+
+    native: int
+    backing: object
+    read: "Callable[[], NDArray[numpy.generic]]"
+
+
 class Volume(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Texture in three dimensions, with the native record that places it and states what it holds."""
 
@@ -183,11 +191,15 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         held = self._object(address, keeper)
         return self._texture(held, (held, keeper))
 
-    def rows(self, address: int, kind: "numpy.dtype[numpy.generic]", /, *, keeper: object) -> "NDArray[numpy.generic]":
-        """Copies the rows of a buffer a library wrote, whose owner `keeper` holds it meanwhile."""
+    def buffer(self, address: int, kind: "numpy.dtype[numpy.generic]", /, *, keeper: object) -> Buffer:
+        """Reads rows of a kind a library wrote at an address, whose owner `keeper` holds them while the result lives."""
         held = self._object(address, keeper)
         size = int(held.length()) // kind.itemsize * kind.itemsize
-        return numpy.frombuffer(self._copied(size, lambda encoder, target: encoder.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size_(held, 0, target, 0, size)), kind)
+
+        def copy(encoder: _Object, target: _Object, /) -> object:
+            return encoder.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size_(held, 0, target, 0, size)
+
+        return Buffer(native=address, backing=(held, keeper), read=lambda: numpy.frombuffer(self._copied(size, copy), kind))
 
     # --- [STEPS]
 
@@ -256,4 +268,4 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Pixels", "Queue", "Texture", "Volume"]
+__all__ = ["Buffer", "Pixels", "Queue", "Texture", "Volume"]
