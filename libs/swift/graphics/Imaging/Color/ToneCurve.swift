@@ -1,5 +1,6 @@
 internal import Darwin
 public import ImagingLayout
+internal import Rendering
 internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
