@@ -34,11 +34,12 @@
     },
     "material_molding": {
         "pinpoint_gate": {
-            "source": "Sink over a rib of 3.75 mm on a wall of 2.5 mm, 0.1 mm in ABS after 5 s at 50 MPa, US 5972276, comparative example 1, as a share of the excess of Heuvers' circle. Ripple assumed",
+            "source": "Sink over a rib of 3.75 mm on a wall of 2.5 mm, 0.1 mm in ABS after 5 s at 50 MPa, US 5972276, comparative example 1, as a share of the excess of Heuvers' circle. Gloss of 43 over a rib against 28 beside it in high impact polystyrene, US 5730926, comparative example 10, taken for ABS too. Ripple assumed",
             "components": [{ "base": "pinpoint", "position": [-0.05, 0.04] }],
             "ribs": { "pitch": 0.06, "thickness": 0.0015 },
             "wall": 0.0025,
             "shrinkage": 0.071,
+            "releasing": 0.2,
             "warp": 5e-5,
             "span": 0.2,
             "surge": 0.012,
@@ -77,7 +78,7 @@
         },
         "wet_granules": { "components": [{ "base": "clipped", "position": [-0.045, -0.03] }], "wall": 0.002, "splay": "silver_streaks", "silvering": 1.6, "weld_width": 0.00012, "weld_depth": 6e-6, "jet": { "length": 0.055, "width": 0.0022, "turn": 0.6, "swing": 0.0045, "fold": 0.011, "dulling": 0.25 }, "seed": 3 },
         "crate": {
-            "source": "Loss of polyethylene over its ribs is an estimate from that of ABS, the rest a choice",
+            "source": "Loss of polyethylene over its ribs and the shine of its sinks are estimates from ABS and polystyrene, the rest a choice",
             "components": [
                 { "base": "torn", "position": [0.0, 0.0] },
                 { "base": "ejector_pin", "position": [0.012, -0.018], "pitch": [0.075, 0.09] }
@@ -86,6 +87,7 @@
             "wall": 0.003,
             "shrinkage": 0.15,
             "packing": 0.3,
+            "releasing": 0.2,
             "warp": 0.0004,
             "span": 0.25,
             "freezing": 0.6,
