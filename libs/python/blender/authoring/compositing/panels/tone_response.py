@@ -120,7 +120,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def charted(editors: tuple[EditorArea, ...]) -> Outcome[Mapping[int, ToneRequest]]:
             chains = tuple(self.chain.steps(addon, scene) for scene in dict.fromkeys(at.window.scene for at in editors))
-            return accumulated(asked(steps) for steps in chains if steps.entries and not steps.left).map(dict)
+            return accumulated(asked(steps) for steps in chains if steps.entries and not steps.left).map(dict[int, ToneRequest])
 
         return visible_editors(context, self.editors, lambda screen: CHARTED.read(addon, screen).map(lambda held: held.shown)).bind(charted)
 

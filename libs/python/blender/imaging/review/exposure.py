@@ -105,7 +105,7 @@ class Metering(bpy.types.PropertyGroup):
 
     def framed(self, box: Rect, /) -> Outcome[None]:
         """Meters the pixels inside a box alone, given in shares of the frame."""
-        return write(self, {"use_region": True, "region": (box.x, box.y, box.right, box.top)})
+        return write(self, {"use_region": True, "region": (box.x, box.y, box.right, box.top)}).map(lambda _: None)
 
 
 class Gain(Protocol):
@@ -377,7 +377,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
         def wanted(viewports: tuple[Viewport, ...]) -> Outcome[Mapping[int, ColorState]]:
             MEASUREMENTS[addon].retained(frozenset((view.scene.session_uid, view.target) for view in viewports), frozenset(IdReference.of(view.scene) for view in viewports))
             chains = tuple(self.chain.steps(addon, scene) for scene in dict.fromkeys(view.scene for view in viewports if view.composited))
-            return accumulated(asked(steps) for steps in chains if steps.entries).map(dict)
+            return accumulated(asked(steps) for steps in chains if steps.entries).map(dict[int, ColorState])
 
         return self.followed(addon).bind(wanted)
 

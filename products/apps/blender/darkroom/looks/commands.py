@@ -180,7 +180,7 @@ tone_response: Final = ToneResponse(chain=msgspec.structs.replace(colors, kinds=
 declarations: Final = (
     lut_export,
     tone_response,
-    ToneResponse.header_row(),
+    tone_response.header_row(),
     look_files,
     FileHandler(key="look", extensions=(LookFiles.suffix,), importing=open_look, drop=frozenset({"IMAGE_EDITOR", "NODE_EDITOR", "VIEW_3D"}), exclusive=True),
     Append(target=TOPBAR_MT_file_import, items=(Button(open_look, text="Look (.clf)"),)),

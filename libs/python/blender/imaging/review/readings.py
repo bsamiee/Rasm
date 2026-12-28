@@ -98,7 +98,7 @@ class ScopeSettings(bpy.types.PropertyGroup):
     histogram: Annotated[bool, bpy.props.BoolProperty(name="Histogram", description="Exposure in stops from middle gray, before and after effects", default=True)]
     vectorscope: Annotated[bool, bpy.props.BoolProperty(name="Vectorscope", description="Hue around the circle and saturation from its center")]
     chromaticity: Annotated[bool, bpy.props.BoolProperty(name="Chromaticity", description="Colors on the CIE xy diagram with the working and display gamuts")]
-    values: Annotated[
+    pixel_values: Annotated[
         bool, bpy.props.BoolProperty(name="Pixel Values", description="Stops from middle gray, scene-linear color and the value the file holds, for the pixel under the cursor", default=True)
     ]
     contours: Annotated[bool, bpy.props.BoolProperty(name="Exposure Contours", description="A line at each whole stop from middle gray")]
@@ -207,7 +207,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def values(self, addon: Addon, held: ScopeSettings) -> Outcome[Option[tuple[Frame, bool]]]:
         """Returns the frame whose pixel values follow the cursor, and whether the loupe is on beside them."""
-        return Ok(self.frames.shown(addon, bpy.context).map(lambda frame: (frame, held.loupe)) if held.values else NOTHING)
+        return Ok(self.frames.shown(addon, bpy.context).map(lambda frame: (frame, held.loupe)) if held.pixel_values else NOTHING)
 
     def shares(self, addon: Addon, _context: bpy.types.Context) -> Iterable[str]:
         """States how much of the picture the file clips."""
@@ -261,7 +261,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             use_property_split=False,
             items=(
                 Layout.row(*properties(SETTINGS, *(name for name, _, _ in KINDS), toggle=True), align=True),
-                *properties(SETTINGS, "values", "contours"),
+                *properties(SETTINGS, "pixel_values", "contours"),
                 Layout.row(Label("Clipping"), Layout.row(*properties(SETTINGS, "low", "high", toggle=True), align=True)),
                 Label(self.shares),
                 Layout.row(*properties(SETTINGS, "loupe", toggle=True), *properties(SETTINGS, "loupe_zoom", expand=True), align=True),
