@@ -331,7 +331,7 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
             };
             const auto measured = [&] {
                 const float4 nearest = antialiased ? through() : held > 0U ? halfway() : none;
-                return metal::abs(nearest.x) < FLT_MAX ? nearest : float4(side * HALF_MAX, 0.0F, 0.0F, 1.0F);
+                return metal::abs(nearest.x) < FLT_MAX ? nearest : float4(side * float(HALF_MAX), 0.0F, 0.0F, 1.0F);
             };
             const bool inside = offsets[2U * (pixel.y * extent.x + pixel.x)] == 0;
             inside == within ? output.write(measured(), pixel) : void();
