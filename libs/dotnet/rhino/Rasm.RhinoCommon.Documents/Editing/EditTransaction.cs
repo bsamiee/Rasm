@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.DocObjects.Custom;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
 
@@ -21,6 +22,10 @@ public sealed class EditTransaction {
         internal int Selection { get; } = found.IsSelected(checkSubObjects: false);
 
         internal GripSet Grips { get; } = GripSet.Of(found);
+
+        internal bool Replaceable { get; } = found is (CurveObject or BrepObject or ExtrusionObject or SurfaceObject or MeshObject or SubDObject
+                or PointObject or PointCloudObject or AnnotationObjectBase or TextDotObject or HatchObject)
+            and not (CustomCurveObject or CustomBrepObject or CustomMeshObject or CustomPointObject) && !found.HasHistoryRecord();
 
         internal Option<(GeometryBase Geometry, ObjectAttributes Attributes)> Copy { get; set; }
     }
@@ -123,6 +128,16 @@ public sealed class EditTransaction {
             Some: edit => prior.Scoped(Some(edit._scope)).Bind(held => edit.Applied(write, written => restore(held, written), recorded: true, created: false)),
             None: () => write));
 
+    public static IO<T> Held<T>(IO<DocumentHold> hold, IO<T> write) {
+        IO<DocumentHold> acquired = Scopes.Acquired(hold, static held => held.Release);
+        return IO.lift(static () => Optional(s_running.Value).Filter(static edit => !edit._closed)).Bind(running => running.Match(
+            Some: edit => acquired.Scoped(Some(edit._scope)).Bind(held => edit.Applied(Reverting(held), _ => held.Revert, recorded: false, created: false)),
+            None: () => acquired.Bind(Reverting).Bracket()));
+
+        IO<T> Reverting(DocumentHold held)
+            => write.Catch(error => held.Revert.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<T>(error)).As();
+    }
+
     private static IO<T> Registered<T>(IO<T> write, Func<T, IO<Unit>> restore, bool created)
         => IO.lift(Restoring).Bind(running => running.Match(Some: edit => edit.Applied(write, restore, recorded: true, created), None: () => write));
 
@@ -215,17 +230,26 @@ public sealed class EditTransaction {
         Option<RhinoObject> live = Optional(doc.Objects.FindId(id));
         return live.Map(static held => held.RuntimeSerialNumber).IfNone(0u) != writes.Revisions[id]
             ? unit
-            : from cleared in live.Filter(held => !prior.Exists(row => row.Serial == held.RuntimeSerialNumber))
-                  .Traverse(held => Fault.Unless(doc.Objects.Delete(held, quiet: true, ignoreModes: true), RhinoReason.Declined, id)).As()
-              from restored in prior.Traverse(row =>
-                  from present in Fault.Unless(
-                      live.Exists(held => held.RuntimeSerialNumber == row.Serial) || doc.Objects.Undelete(row.Serial)
-                          || row.Copy.Exists(copy => doc.Objects.Add(copy.Geometry, copy.Attributes) == id),
-                      RhinoReason.Declined, id)
-                  from dressed in row.Attributes
-                      .Filter(held => !writes.Restyled.Contains(id) && !Optional(doc.Objects.FindId(id)).Exists(found => ComponentContent.Same(found.Attributes, held)))
-                      .Traverse(held => Fault.Unless(doc.Objects.ModifyAttributes(id, held, quiet: true), RhinoReason.Declined, id)).As()
-                  select unit).As()
-              select unit;
+            : prior.Match(
+                Some: row => from present in live.Match(
+                                 Some: held => held.RuntimeSerialNumber == row.Serial || Replaced(doc, id, row)
+                                     ? unit
+                                     : Deleted(doc, held).Bind(_ => Undeleted(doc, id, row)),
+                                 None: () => Undeleted(doc, id, row))
+                             from dressed in (row.Attributes || Optional(RhinoObject.FromRuntimeSerialNumber(row.Serial)).Map(static held => held.Attributes) || row.Copy.Map(static copy => copy.Attributes))
+                                 .Filter(held => !writes.Restyled.Contains(id) && !Optional(doc.Objects.FindId(id)).Exists(found => ComponentContent.Same(found.Attributes, held)))
+                                 .Traverse(held => Fault.Unless(doc.Objects.ModifyAttributes(id, held, quiet: true), RhinoReason.Declined, id)).As()
+                             select unit,
+                None: () => live.Traverse(held => Deleted(doc, held)).As().Map(static _ => unit));
     }
+
+    private static bool Replaced(RhinoDoc doc, Guid id, Prior prior)
+        => prior.Replaceable && (Optional(RhinoObject.FromRuntimeSerialNumber(prior.Serial)).Map(static held => held.Geometry) || prior.Copy.Map(static copy => copy.Geometry))
+            .Exists(geometry => doc.Objects.Replace(id, geometry, ignoreModes: true));
+
+    private static Fin<Unit> Deleted(RhinoDoc doc, RhinoObject live)
+        => Fault.Unless(doc.Objects.Delete(live, quiet: true, ignoreModes: true), RhinoReason.Declined, live.Id);
+
+    private static Fin<Unit> Undeleted(RhinoDoc doc, Guid id, Prior prior)
+        => Fault.Unless(doc.Objects.Undelete(prior.Serial) || prior.Copy.Exists(copy => doc.Objects.Add(copy.Geometry, copy.Attributes) == id), RhinoReason.Declined, id);
 }
