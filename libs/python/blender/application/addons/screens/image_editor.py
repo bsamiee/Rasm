@@ -1,6 +1,5 @@
 """Which Image Editor shows what, where its image sits, and masks drawn over it."""
 
-from functools import partial
 from typing import Final
 
 import bpy
@@ -17,7 +16,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -91,8 +90,7 @@ def image_rect(region: bpy.types.Region) -> Rect:
 def image_aspect(context: bpy.types.Context) -> Outcome[float]:
     """Returns the width of the shown image over its height, pixel aspect included, for renders too, whose size Blender leaves at zero."""
     return (
-        shown_image(context.space_data)
-        .to_result_with(partial(Fault.of, Reason.ABSENT, context.area, member="image"))
+        present(context.area, "image", shown_image(context.space_data))
         .bind(lambda _: EditorArea.current(context))
         .bind(EditorArea.region_of)
         .map(image_rect)

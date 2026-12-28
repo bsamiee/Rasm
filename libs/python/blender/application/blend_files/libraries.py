@@ -9,14 +9,14 @@ from types import MappingProxyType
 from typing import Protocol, Self, TypedDict, TypeIs, Unpack
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import collection_name, ID_COLLECTIONS, IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import owning_id
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -162,7 +162,7 @@ def create_override[T: bpy.types.ID](block: T, /, *, remap_local_usages: bool = 
 
 def create_override_hierarchy[T: bpy.types.ID](block: T, view_layer: bpy.types.ViewLayer, /, *, reference: bpy.types.ID | None = None, do_fully_editable: bool = False) -> Outcome[T]:
     """Overrides a linked object or collection with what it depends on and places it in a view layer, beside `reference` when given."""
-    scene = owning_id(view_layer, bpy.types.Scene).to_result_with(lambda: Fault.of(Reason.ABSENT, view_layer, member="scene"))
+    scene = present(view_layer, "scene", owning_id(view_layer, bpy.types.Scene))
     return scene.bind(lambda held: _created(block, bpy_call(block, block.override_hierarchy_create, held, view_layer, reference=reference, do_fully_editable=do_fully_editable)))
 
 
@@ -208,7 +208,7 @@ def resync_overrides(
 
 
 def _override(block: bpy.types.ID, /) -> Outcome[bpy.types.IDOverrideLibrary]:
-    return option.of_optional(block.override_library).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="library override"))
+    return present(block, "library override", block.override_library)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

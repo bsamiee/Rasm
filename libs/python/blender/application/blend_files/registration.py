@@ -18,7 +18,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
+from rasm.records.faults import combined, converted_value, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.files import make_folder
 
@@ -63,7 +63,7 @@ class AssetDestination(bpy.types.PropertyGroup):
     @staticmethod
     def chosen(form: "AssetDestination", /) -> Outcome[tuple[Path, str]]:
         """Returns the folder of the library and the catalog, refusing a library that is gone or a catalog Blender cannot store."""
-        found = option.of_optional(_folders(None).get(form.library)).to_result_with(lambda: Fault.of(Reason.ABSENT, "Asset libraries", member=form.library))
+        found = present("Asset libraries", form.library, _folders(None).get(form.library))
         catalog: Outcome[str] = converted_value(CatalogPath, "catalog", form.catalog)
         return combined(found, catalog).map(lambda library, path: (library[1], path))
 
@@ -86,9 +86,9 @@ def _listed(library: AssetLibrary, /) -> Generator[Outcome[None]]:
             if found():
                 return Ok(None)
             created = bpy_call(rows, rows.new, name=library.name, directory=str(folder)).map(option.of_optional)
-            return created.bind(lambda row: row.to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name))).bind(lambda row: write(row, library.settings)).map(lambda _: None)
+            return created.bind(lambda row: present(rows, library.name, row)).bind(lambda row: write(row, library.settings)).map(lambda _: None)
 
-        folder = option.of_optional(library.folder).to_result_with(lambda: Fault.of(Reason.ABSENT, library.name, member="local folder"))
+        folder = present(library.name, "local folder", library.folder)
         yield combined(folder.bind(make_folder), context_member(bpy.context, bpy.types.Preferences)).bind(listed)
 
 

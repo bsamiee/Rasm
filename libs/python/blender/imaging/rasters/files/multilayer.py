@@ -20,7 +20,7 @@ import PyOpenColorIO
 from rasm.rasters.files.formats import Deflate, Format, Storage
 from rasm.rasters.files.images import emitted, encode_subimages, headers, ImageFile, opened, PIXEL_TYPES, PixelSample, read_file, read_window, Subimage
 from rasm.rasters.files.manifests import ID_MANIFEST_ATTRIBUTES, IdManifest
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped
@@ -199,12 +199,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     def picked(self, names: tuple[str, ...], channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
         """Reads named channels of the first layer of `names` the file holds, `ABSENT` fault naming the last name."""
         layers = self.layers
-        return (
-            option
-            .of_optional(next((layer for name in names for layer in layers if layer.name == name), None))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, self.path, member=next(iter(reversed(names)), "layer")))
-            .bind(lambda layer: self.plane(layer, channels))
-        )
+        return present(self.path, next(iter(reversed(names)), "layer"), next((layer for name in names for layer in layers if layer.name == name), None)).bind(lambda layer: self.plane(layer, channels))
 
     @staticmethod
     def written(

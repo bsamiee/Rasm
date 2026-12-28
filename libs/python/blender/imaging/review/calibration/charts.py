@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Ok, option, Some
+from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
@@ -40,7 +40,7 @@ from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.editing import select_node
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.review.calibration.editing import ChartEditing, PlacedChart
@@ -133,7 +133,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         target_space = reference_space if target is Aim.REFERENCE else linear
 
         def held(image: bpy.types.Image | None, role: str) -> Outcome[tuple[bpy.types.Image, PlacedChart]]:
-            stated = option.of_optional(image).to_result_with(partial(Fault.of, Reason.ABSENT, "Calibration", member=f"{role} image"))
+            stated = present("Calibration", f"{role} image", image)
             return stated.bind(lambda found: self.charts.record(addon, found).map(lambda record: (found, record)))
 
         def samples(image: bpy.types.Image, chart: PlacedChart) -> Outcome[Colors]:

@@ -22,7 +22,7 @@ from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.color_origins import output_origin
 from rasm.render.files.written import Written
@@ -116,8 +116,8 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             raw=raw,
             origin=origin or RenderOrigin(),
             finished=raw.bind(lambda source: option.of_optional(source.layer)).to_optional(),
-            encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: encodings[name]),
-            source_encoding=raw.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="raw render source")).bind(lambda source: encodings[source.space]),
+            encoding=present(file.path, "encoding colorspace", space).bind(lambda name: encodings[name]),
+            source_encoding=present(file.path, "raw render source", raw).bind(lambda source: encodings[source.space]),
         )
 
     def layer(self, view: str | None = None) -> Outcome[Layer]:
@@ -126,13 +126,13 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def read(self, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
         """Reads final pixels in their captured encoding."""
-        return self.space.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="encoding colorspace")).bind(
+        return present(self.file.path, "encoding colorspace", self.space).bind(
             lambda space: self.layer(view.to_optional()).bind(partial(combined_image, self.file, self.config)).map(lambda file: msgspec.structs.replace(file, colorspace=space))
         )
 
     def source(self, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
         """Reads pre-effects pixels using captured native source selection."""
-        return self.raw.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="raw render source")).bind(lambda raw: source_image(self.file, self.config, raw, layer=layer, view=view))
+        return present(self.file.path, "raw render source", self.raw).bind(lambda raw: source_image(self.file, self.config, raw, layer=layer, view=view))
 
 
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
@@ -233,7 +233,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             raw=Some(RenderSource(space=self.source_space, layer=layer, view=self.view, camera=self.optics)) if raw else NOTHING,
             view=output.bind(lambda held: held[1]),
             finished=finished,
-            encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: self.encodings[name]),
+            encoding=present(file.path, "encoding colorspace", space).bind(lambda name: self.encodings[name]),
             source_encoding=self.encodings[self.source_space],
             codes=Ok(None) if codes is None else codes,
             written=written,
@@ -294,7 +294,7 @@ def combined_layer(file: Multilayer, *, layer: Option[str] = NOTHING, view: Opti
             case _:
                 return Error(Fault.of(Reason.ABSENT, file.path, member=f"{owner}.{COMBINED}" + view.map(lambda name: f" ({name})").default_value("")))
 
-    return layer.or_else_with(fallback).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=COMBINED)).bind(selected)
+    return present(file.path, COMBINED, layer.or_else_with(fallback)).bind(selected)
 
 
 def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[ContentHash]:

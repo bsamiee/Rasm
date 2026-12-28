@@ -36,7 +36,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.view_layers.collections import Extent, restrict_collection, RESTRICTIONS, split_layers
@@ -245,11 +245,8 @@ def collection_state(call: Call[Restricting]) -> Outcome[OperatorResult]:
 
     def restricted(layer: bpy.types.ViewLayer) -> Outcome[int]:
         root = layer.layer_collection
-        return (
-            option
-            .of_optional(next((node for node, _ in layer_collections(root) if node.collection.session_uid == held.collection), None))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=held.collection))
-            .bind(lambda target: restrict_collection(layer, target, held.flag, value=held.value, extent=Extent[held.extent]))
+        return present(root, held.collection, next((node for node, _ in layer_collections(root) if node.collection.session_uid == held.collection), None)).bind(
+            lambda target: restrict_collection(layer, target, held.flag, value=held.value, extent=Extent[held.extent])
         )
 
     return (
@@ -400,7 +397,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Line drawings of the scene as presets, each a set of pens. Applying one draws the scene, or gives its drawing other pens."""
         presets = PresetList(
             preset=Preset(key="line_art", decoder=msgspec.json.Decoder(LineArt), stock={"Technical Drawing": LineArt()}),
-            current=lambda addon, context: _line_art_read(addon, context).bind(lambda held: held.to_result_with(lambda: Fault.of(Reason.ABSENT, context.scene, member="line drawing"))),
+            current=lambda addon, context: _line_art_read(addon, context).bind(lambda held: present(context.scene, "line drawing", held)),
             apply=_line_art_drawn,
             matches=lambda addon, context, values: _line_art_read(addon, context).map(lambda held: tuple(held == Some(value) for value in values)),
         )

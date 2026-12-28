@@ -34,7 +34,7 @@ from rasm.rasters.color.processors import color_space, converted, pq
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import unassociated
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -74,7 +74,7 @@ class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):
 def unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
     """Scene view settings passing formed values through: the scene display's data view with no look, exposure, gamma, white balance, or curve."""
     display = scene.display_settings.display_device
-    return DisplayView.data(PyOpenColorIO.GetCurrentConfig(), display).to_result_with(partial(Fault.of, Reason.ABSENT, display, member="data view")).map(view_snapshot)
+    return present(display, "data view", DisplayView.data(PyOpenColorIO.GetCurrentConfig(), display)).map(view_snapshot)
 
 
 def view_snapshot(view: DisplayView) -> Snapshot:
@@ -113,8 +113,7 @@ def displayed_frame(addon: Addon, scene: bpy.types.Scene, plane: NDArray[numpy.f
 
     def tagged(view: DisplayView) -> Outcome[ImageFile]:
         return combined(
-            converted(config, PyOpenColorIO.ColorSpaceTransform(src=source, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), plane),
-            view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}")),
+            converted(config, PyOpenColorIO.ColorSpaceTransform(src=source, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), plane), present(config, f"{view.display}/{view.view}", view.colorspace(config))
         ).map(lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()))
 
     return formed_view(addon, scene).bind(lambda held: held.map(tagged).default_with(lambda: display_view(scene).image(config, plane, source)))
@@ -124,7 +123,7 @@ def encoding(addon: Addon, scene: bpy.types.Scene, config: PyOpenColorIO.Config)
     """Returns the encoding view of the current view's display with its processor."""
 
     def found(view: DisplayView) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
-        return DisplayView.for_encoding(config, view.display).bind(lambda held: held.to_result_with(partial(Fault.of, Reason.ABSENT, view.display, member="encoding view")))
+        return DisplayView.for_encoding(config, view.display).bind(lambda held: present(view.display, "encoding view", held))
 
     return current_view(addon, scene).bind(found)
 

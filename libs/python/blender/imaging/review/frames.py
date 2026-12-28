@@ -34,7 +34,7 @@ from rasm.rasters.color.viewing import captured_scene_source, converted_image, D
 from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile, read_codes, read_file
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.files import make_folder, read_with, remove_folder
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender
@@ -251,7 +251,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @staticmethod
     def view(context: bpy.types.Context, /) -> Outcome[DisplayView]:
         """Reads the view the context's Image Editor shows its picture through now."""
-        image = shown_image(context.space_data).to_result_with(partial(Fault.of, Reason.ABSENT, context.space_data, member="image"))
+        image = present(context.space_data, "image", shown_image(context.space_data))
         return image.bind(lambda held: image_editor_view(context, held, PyOpenColorIO.GetCurrentConfig()))
 
     def shown(self, addon: Addon, context: bpy.types.Context, /) -> Option[tuple[Place, FrameSource, Frame]]:

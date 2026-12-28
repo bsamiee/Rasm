@@ -20,7 +20,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.progress import continued
 
 if TYPE_CHECKING:
@@ -76,7 +76,7 @@ class AssetLibrary(msgspec.Struct, frozen=True, kw_only=True):
 
     def files(self) -> Outcome[tuple[Path, ...]]:
         """Lists the .blend files below the folder, without those a write in progress holds, or answers a fault for a library without a folder on disk."""
-        folder = option.of_optional(self.folder).filter(Path.is_dir).to_result_with(lambda: Fault.of(Reason.ABSENT, self.name, member="local folder"))
+        folder = present(self.name, "local folder", option.of_optional(self.folder).filter(Path.is_dir))
         return folder.bind(lambda root: catch(lambda: tuple(sorted(visible_files(root, "*.blend"))), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)))
 
     def load[T: bpy.types.ID](self, kind: type[T], name: str, /) -> Outcome[T]:

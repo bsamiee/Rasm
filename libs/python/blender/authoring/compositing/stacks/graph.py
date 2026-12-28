@@ -7,7 +7,7 @@ import itertools
 from typing import Final
 
 import bpy
-from expression import Ok, option
+from expression import Ok
 import msgspec
 
 from rasm.compositing.effects.catalog import EffectCatalog
@@ -26,7 +26,7 @@ from rasm.nodes.groups.graphs import Graph, INPUTS, Node
 from rasm.nodes.interfaces.controls import item_key, replace_controls
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.socket_types import DATA_TYPES
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import FileItem, FileItems, OutputPorts, render_layer
@@ -121,7 +121,7 @@ def _composed(
             case Adjustment():
                 return Ok(Expr(kind=bpy.types.NodeReroute, inputs=(("Input", base),), socket="Output", socket_type=bpy.types.NodeSocketColor))
             case RenderPass(output=output) | NodeSource(output=output) as source:
-                port = option.of_optional(ports.get(output)).to_result_with(partial(Fault.of, Reason.ABSENT, layer.name, member=output))
+                port = present(layer.name, output, ports.get(output))
                 return combined(port, source_node(layer, scene)).map(lambda port, node: node.at(*port))
             case Recombined(recombination=recombination) as source:
                 gained = msgspec.structs.replace(source, recombination=replace_controls(recombination, reads, layer.node))

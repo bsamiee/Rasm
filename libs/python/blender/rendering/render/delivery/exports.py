@@ -34,7 +34,7 @@ from rasm.rasters.files.exif import Camera
 from rasm.rasters.files.formats import Compression, Format, Quality, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
+from rasm.records.faults import combined, converted_value, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.render.capture.frames import CompletedRender, RenderSource
 from rasm.render.capture.results import RENDERS
@@ -196,10 +196,10 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 interchange = PyOpenColorIO.ROLE_INTERCHANGE_SCENE
                 program = source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(BlenderReason.REQUIRED, "color encoding for Linear Raw DNG"))
                 pixels = source.source(view=call.properties.selected_view).bind(lambda file: program.bind(lambda encoding: converted_image(source.config, interchange, file, source=encoding)))
-                view = option.of_optional(raw.view).to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="captured source exposure"))
+                view = present(source.file.path, "captured source exposure", raw.view)
                 return combined(pixels, view, raw.optics, basis(source.config, interchange)).bind(written)
 
-            return source.raw.to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="raw render source")).bind(formed)
+            return present(source.file.path, "raw render source", source.raw).bind(formed)
 
         return self.selected(call.addon, call.context).bind(exported)
 
@@ -224,7 +224,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .bind(lambda held: encoded(*held, config, display_of(scene), formation=formation, longest_side=properties.longest_side))
                 )
 
-            return option.of_optional(scene.viewer_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="viewer_image")).bind(opened)
+            return present(scene, "viewer_image", scene.viewer_image).bind(opened)
 
         scene = context_member(call.context, bpy.types.Scene)
         match properties.source, properties.selected_view:

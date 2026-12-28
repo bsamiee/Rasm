@@ -30,7 +30,7 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import group_tree, new_group, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Outcome, present, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import add_effect, Enabled, move_effect, remove_effect
@@ -184,17 +184,13 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
         )
 
         def placed(entry: Entry) -> Outcome[LayerEffect]:
-            return self.catalog.find(type(entry.record)).map(
-                lambda effect: LayerEffect(effect=effect, scene=self.scene, owner=self.owner, namespace=self.namespace, key=entry.key, stack=whole)
-            )
+            return self.catalog.find(type(entry.record)).map(lambda effect: LayerEffect(effect=effect, scene=self.scene, owner=self.owner, namespace=self.namespace, key=entry.key, stack=whole))
 
         return self.structure().bind(lambda held: accumulated(placed(entry) for _, entry in held.effects.values()))
 
     def effect(self, key: str, /) -> Outcome[LayerEffect]:
         """Returns the effect of a key."""
-        return self.entries().bind(
-            lambda held: option.of_optional(next((effect for effect in held if effect.key == key), None)).to_result_with(partial(Fault.of, Reason.ABSENT, self.owner, member=key))
-        )
+        return self.entries().bind(lambda held: present(self.owner, key, next((effect for effect in held if effect.key == key), None)))
 
     def change(self, edit: Callable[[LayerStack], Outcome[LayerStack]], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Edits the stack as it is now, answering whether anything changed."""
@@ -241,7 +237,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
         def synced(layer: StackLayer) -> Outcome[StackLayer]:
             match layer.source:
                 case Recombined(layer=name, recombination=LightGroups() as groups) as source:
-                    found = option.of_optional(self.scene.view_layers.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, self.scene.view_layers, member=name))
+                    found = present(self.scene.view_layers, name, self.scene.view_layers.get(name))
 
                     def registered(view_layer: bpy.types.ViewLayer) -> Outcome[StackLayer]:
                         with bpy.context.temp_override(scene=self.scene, view_layer=view_layer):
@@ -287,7 +283,7 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
         """Returns the stack of a name, or without one the first that runs, else the first there is."""
         held = self.entries()
         found = next((stack for stack in held if stack.owner.name == name), None) if name is not None else next((stack for stack in held if Enabled.read(stack.owner)), next(iter(held), None))
-        return option.of_optional(found).to_result_with(partial(Fault.of, Reason.ABSENT, self.effects.scene.compositor_effects, member=TITLE if name is None else name))
+        return present(self.effects.scene.compositor_effects, TITLE if name is None else name, found)
 
     def add(self, stack: LayerStack | None = None, /, *, name: str = TITLE, files: bool = True, scope: ExitStack | None = None) -> Outcome[PlacedStack]:
         """Adds a stack that runs in place of the others, and writes its layers to a file with each frame unless `files` is off."""
@@ -319,7 +315,11 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
         """
         with ExitStack() as rollback:
             wrote = self.find().map(lambda held: held.write(stack, scope=rollback)).default_with(lambda _: self.add(stack, files=files, scope=rollback).map(lambda _: True))
-            flagged = wrote if enables is None else combined(wrote, wrote.bind(lambda _: self.find())).bind(lambda changed, held: Enabled.write(held.owner, enables, scope=rollback).map(lambda ran: changed or ran))
+            flagged = (
+                wrote
+                if enables is None
+                else combined(wrote, wrote.bind(lambda _: self.find())).bind(lambda changed, held: Enabled.write(held.owner, enables, scope=rollback).map(lambda ran: changed or ran))
+            )
             return commit(flagged, rollback, scope)
 
     def switch(self, name: str, /, *, scope: ExitStack | None = None) -> Outcome[bool]:

@@ -5,7 +5,7 @@ import datetime
 from functools import partial, reduce
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -13,7 +13,7 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present
 from rasm.render.execution.render import Renderer
 from rasm.render.files.controls import PassRouting
 from rasm.render.queues.plans import Dispatch, Plan, plan_scenes
@@ -66,7 +66,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
 
         def picked(queues: Mapping[str, SentQueue]) -> Outcome[SentQueue]:
             held = queues.get(key) if key else next(filter(fits, queues.values()), None)
-            return option.of_optional(held).to_result_with(partial(Fault.of, Reason.ABSENT, bpy.data.filepath, member="queue the command fits"))
+            return present(bpy.data.filepath, "queue the command fits", held)
 
         return (Ok(state.queues) if state.queues else state.listed(bpy.data.filepath)).bind(picked).bind(state.read)
 

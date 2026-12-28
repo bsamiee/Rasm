@@ -8,7 +8,7 @@ import math
 from typing import Annotated, ClassVar, Final, Protocol, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
 import msgspec
@@ -51,7 +51,7 @@ from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import luma, processor
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, converted_value, Outcome, present, typed
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import Enabled
 from rasm.render.previews.feeds import PictureFeed
@@ -207,9 +207,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
             """Set the exposure so the metered picture averages middle gray."""
 
             def metered(scene: bpy.types.Scene) -> Outcome[bool]:
-                placed = option.of_optional(next(iter(placed_effects(scene, self.exposure, call.addon.manifest.id)), None))
-                missing = partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=self.exposure.title)
-                return placed.to_result_with(missing).bind(lambda held: entering_picture(held).bind(partial(self.metered, call.addon, held)))
+                placed = next(iter(placed_effects(scene, self.exposure, call.addon.manifest.id)), None)
+                return present(scene.compositor_effects, self.exposure.title, placed).bind(lambda held: entering_picture(held).bind(partial(self.metered, call.addon, held)))
 
             changed = context_member(call.context, bpy.types.Scene).bind(metered)
             return changed.map(lambda wrote: Finished() if wrote else Cancelled(reason=f"{self.exposure.title} suits the picture already"))

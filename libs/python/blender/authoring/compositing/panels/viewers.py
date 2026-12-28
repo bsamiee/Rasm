@@ -34,7 +34,7 @@ from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, new_link, socket_at
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
@@ -78,11 +78,12 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def entry(self, addon: Addon, scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.SceneCompositorEffect]:
         """Finds a named offered or pinned entry."""
         keys = frozenset((*self.catalog.keyed, *(pinned.ownership.key for pinned in self.catalog.pinned)))
-        return (
-            option
-            .of_optional(scene.compositor_effects.get(name))
-            .filter(lambda entry: option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).filter(lambda mark: mark.key in keys).is_some())
-            .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name))
+        return present(
+            scene.compositor_effects,
+            name,
+            option.of_optional(scene.compositor_effects.get(name)).filter(
+                lambda entry: option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).filter(lambda mark: mark.key in keys).is_some()
+            ),
         )
 
     def view_output(self, call: Call[ViewTarget]) -> Outcome[OperatorResult]:

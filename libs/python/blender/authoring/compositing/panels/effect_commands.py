@@ -45,7 +45,7 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definitio
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.keys import GroupUser
 from rasm.nodes.trees.links import dependent_trees
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.names import words
 from rasm.records.progress import continued
@@ -72,9 +72,7 @@ class EffectForm(bpy.types.PropertyGroup):
     def placed[F: EffectForm, R: CompositorRecord](call: Call[F], effect: CompositorEffect[R], /) -> Outcome[PlacedEffect[R]]:
         """Returns the effect a command acts on, which has to be of one kind."""
         return context_member(call.context, bpy.types.Scene).bind(
-            lambda scene: option.of_optional(next((held for held in placed_effects(scene, effect, call.addon.manifest.id) if held.owner.name == call.properties.name), None)).to_result_with(
-                partial(Fault.of, Reason.ABSENT, effect.title, member=call.properties.name)
-            )
+            lambda scene: present(effect.title, call.properties.name, next((held for held in placed_effects(scene, effect, call.addon.manifest.id) if held.owner.name == call.properties.name), None))
         )
 
 
@@ -345,7 +343,7 @@ def save_effect(call: Call[AssetDestination]) -> Generator[float, None, Outcome[
 
     def active(scene: bpy.types.Scene) -> Outcome[bpy.types.NodeTree]:
         running = option.of_optional(scene.compositor_effects.active).bind(lambda entry: option.of_optional(entry.node_group))
-        return running.to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active"))
+        return present(scene.compositor_effects, "active", running)
 
     def stored(asset: tuple[tuple[Path, str], bpy.types.NodeTree]) -> Generator[float, None, Outcome[Path]]:
         (folder, catalog), group = asset

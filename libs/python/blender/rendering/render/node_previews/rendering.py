@@ -41,7 +41,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.execution.render import private
@@ -249,7 +249,7 @@ def lighting_for(kind: RenderKind, requested: PreviewLighting) -> PreviewLightin
 
 def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
     """Reads one native node, retaining its missing-key cause."""
-    return option.of_optional(tree.nodes.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, tree.nodes, member=name))
+    return present(tree.nodes, name, tree.nodes.get(name))
 
 
 def _copied[T: bpy.types.ID](addon: Addon, block: T, copies: ExitStack) -> Outcome[T]:
@@ -300,7 +300,7 @@ def _swatched(addon: Addon, target: PreviewTarget) -> Outcome[bpy.types.Material
             *(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=(("Value", field),), members={"aov_name": name}, key="aov") for name in aov.to_list()),
         )
 
-    desired = editor.held().bind(lambda root: editor.tree(root).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member=target.node))).bind(partial(_node, name=target.node)).bind(graph)
+    desired = editor.held().bind(lambda root: present(editor, target.node, editor.tree(root))).bind(partial(_node, name=target.node)).bind(graph)
     return combined(SWATCH.acquire(addon.manifest.id, lambda: bpy_call("Swatch", bpy.data.materials.new, "Swatch")), desired).bind(
         lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: material)
     )
@@ -340,8 +340,7 @@ def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.t
 
         def entered(node: bpy.types.Node) -> Outcome[tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]]:
             return (
-                group_tree(node)
-                .to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
+                present(node, bpy.types.NodeTree, group_tree(node))
                 .bind(lambda inner: _copied(addon, inner, copies))
                 .bind(lambda inner: set_group_tree(node, inner).map(lambda _: (inner, (node, *parents))))
             )
@@ -357,7 +356,7 @@ def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.t
                 .bind(lambda link: socket_at(parent.outputs, endpoints(link)[3].identifier))
             )
 
-        return group_tree(parent).to_result_with(partial(Fault.of, Reason.ABSENT, parent, member=bpy.types.NodeTree)).bind(linked)
+        return present(parent, bpy.types.NodeTree, group_tree(parent)).bind(linked)
 
     def outward(state: tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]) -> Outcome[bpy.types.NodeSocket]:
         tree, parents = state

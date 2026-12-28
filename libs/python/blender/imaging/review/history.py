@@ -36,7 +36,7 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import read_file
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender, picture_hash, RenderOrigin
 from rasm.render.capture.results import Queued, RENDERS, ResultRead
@@ -128,7 +128,7 @@ class RenderHistory:
             same = slot.map(lambda pair: holds_picture(*pair, render.picture)).default_value(Ok(True))
             return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, context.space_data, member="the picture its stored render holds")).map(lambda _: render)
 
-        return self.shown(context).to_result_with(partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")).bind(confirmed)
+        return present(context.space_data, "stored render", self.shown(context)).bind(confirmed)
 
     def finished(self, render: StoredRender, /) -> FinishedPicture:
         """Returns a stored render to deliver under the scene, camera, version and frame it was made with."""
@@ -195,7 +195,7 @@ class RenderHistory:
             return self.stored.add(render, filled).map(linked).map(Some)
 
         content = picture_hash(file, completed.finished) if completed.picture is None else Ok(completed.picture)
-        space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="captured output encoding"))
+        space = present(file.path, "captured output encoding", completed.space)
         return RENDER_HISTORY.read(self.addon).bind(lambda held: combined(content, space, Ok(held.capacity)).bind(stored) if held.capacity else Ok(NOTHING))
 
     def prepare(self, scene: bpy.types.Scene, _config: PyOpenColorIO.Config, /) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:

@@ -24,7 +24,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.transactions import commit
@@ -152,12 +152,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
         read = outputs[name]
         match spaces.get(name), files.nuke:
             case VectorSpace.CAMERA, nuke:
-                return (
-                    option
-                    .of_optional(scene.camera)
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
-                    .map(lambda held: turned(read, NUKE_AXES[VectorSpace.CAMERA] if nuke else (1, 2, 3), Some(held)))
-                )
+                return present(scene, "camera", scene.camera).map(lambda held: turned(read, NUKE_AXES[VectorSpace.CAMERA] if nuke else (1, 2, 3), Some(held)))
             case VectorSpace() as space, True:
                 return Ok(turned(read, NUKE_AXES[space], NOTHING))
             case None, True if name == "Vector":

@@ -18,7 +18,7 @@ from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.paths import joined, prefixes
 from rasm.datablocks.rna.structs import BpyStruct, collection_items
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import move, RecordFile
 
@@ -77,7 +77,7 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         """Resolve a preset by its file stem or the name it shows, a user file before the stock one."""
         listed = self.listed(addon)
         found: Option[T | Path] = option.of_optional(listed.get(name, listed.get(self.stem_of(name))))
-        return found.to_result_with(lambda: Fault.of(Reason.ABSENT, self.folder(addon), member=name))
+        return present(self.folder(addon), name, found)
 
     def loaded(self, addon: Addon, name: str) -> Outcome[T]:
         """Returns the validated preset of a stem or name, stock or mtime-cached file."""

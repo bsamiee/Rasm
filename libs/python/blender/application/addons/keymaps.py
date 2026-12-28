@@ -24,7 +24,7 @@ from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -306,14 +306,11 @@ def _parameters_for(manager: bpy.types.WindowManager, inputs: bpy.types.Preferen
 
     def loaded(default: bpy.types.KeyConfig) -> Outcome[_Parameters]:
         active = option.of_optional(manager.keyconfigs.active).filter(lambda config: config.name == "Industry_Compatible").default_value(default)
-        return (
-            option
-            .of_optional(bpy.utils.preset_find(active.name, "keyconfig"))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, active.name, member="keyconfig preset"))
-            .bind(lambda preset: catch(built, exception=Exception)(preset, active).map_error(partial(Fault.of, Reason.FAILED, active.name)))
+        return present(active.name, "keyconfig preset", bpy.utils.preset_find(active.name, "keyconfig")).bind(
+            lambda preset: catch(built, exception=Exception)(preset, active).map_error(partial(Fault.of, Reason.FAILED, active.name))
         )
 
-    return option.of_optional(manager.keyconfigs.default).to_result_with(partial(Fault.of, Reason.ABSENT, manager.keyconfigs, member="default")).bind(loaded)
+    return present(manager.keyconfigs, "default", manager.keyconfigs.default).bind(loaded)
 
 
 @cache

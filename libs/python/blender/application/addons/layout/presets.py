@@ -36,7 +36,7 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.names import label
@@ -190,8 +190,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         return result
 
     def _user_file(self, addon: Addon, stem: str, /) -> Outcome[Path]:
-        absent = partial(Fault.of, Reason.ABSENT, self.preset.folder(addon), member=stem)
-        return self.preset.found(addon, stem).bind(lambda stored: option.of_optional(try_downcast(Path, stored)).filter(partial(self.preset.owned, addon)).to_result_with(absent))
+        return self.preset.found(addon, stem).bind(lambda stored: present(self.preset.folder(addon), stem, option.of_optional(try_downcast(Path, stored)).filter(partial(self.preset.owned, addon))))
 
     def _holder(self, addon: Addon, name: str, /) -> tuple[str, T | Path] | None:
         """Finds the preset whose file name a typed name takes, letter case aside."""

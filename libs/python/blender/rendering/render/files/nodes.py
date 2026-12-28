@@ -22,7 +22,7 @@ from rasm.nodes.interfaces.items import ordered_items
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.links import link_rows, links_of, nested, set_links, SocketAddress
-from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 from rasm.render.formats import OutputFormat
@@ -174,7 +174,7 @@ type OutputPorts = Mapping[str, tuple[str, type[bpy.types.NodeSocket]]]
 
 
 def _file_node(live: bpy.types.Node, /) -> Outcome[bpy.types.CompositorNodeOutputFile]:
-    return option.of_optional(try_downcast(bpy.types.CompositorNodeOutputFile, live)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member="file_output_items"))
+    return present(live, "file_output_items", try_downcast(bpy.types.CompositorNodeOutputFile, live))
 
 
 def _bindings(output: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[dict[str, ItemBinding]]:

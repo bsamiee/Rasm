@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Literal, TYPE_CHECKING
 
 import bpy
-from expression import Error, identity, Ok, option, Some
+from expression import Error, identity, Ok, Some
 import msgspec
 
 from rasm.datablocks.errors import bpy_call
@@ -26,7 +26,7 @@ from rasm.nodes.trees.editing import new_group, new_node, set_group_tree, tree_o
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import links_of, new_link, socket_at, socket_index
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, present, Reason
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 
 if TYPE_CHECKING:
@@ -252,7 +252,7 @@ def _routed(
         else:
             sockets = ports(material)
             stated = sockets.get(name) or sockets.get(bpy.path.display_name(name))
-        return option.of_optional(stated).to_result_with(lambda: Fault.of(Reason.ABSENT, material or tree, member=name))
+        return present(material or tree, name, stated)
 
     match item.source:
         case str():
@@ -329,12 +329,13 @@ def _route_signal(scope: ExitStack, item: Bake, tree: bpy.types.ShaderNodeTree, 
         return completed(new_link(tree, source, added.inputs[key]) for key, source in signals).map(lambda _: added)
 
     def copied(socket: bpy.types.NodeSocket, /) -> Outcome[bpy.types.NodeSocket]:
-        return (
+        return present(
+            tree,
+            socket,
             Some(socket)
             .filter(lambda live: material is not None and material.node_tree is not None and live.is_output and live.id_data == material.node_tree)
             .bind(path_from_id)
-            .bind(lambda path: struct_at(tree, path, bpy.types.NodeSocket))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, tree, member=socket))
+            .bind(lambda path: struct_at(tree, path, bpy.types.NodeSocket)),
         )
 
     def connected(surface: bpy.types.NodeSocket, /) -> Outcome[None]:

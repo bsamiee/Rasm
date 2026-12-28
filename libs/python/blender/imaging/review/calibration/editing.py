@@ -48,7 +48,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Homography, Quad, StMap
-from rasm.records.faults import combined, Fault, Faults, Outcome, Reason
+from rasm.records.faults import combined, Fault, Faults, Outcome, present, Reason
 from rasm.records.hashes import content_hash
 from rasm.render.previews.feeds import PictureFeed
 from rasm.review.frames import Frame, Frames, FrameSource, PICTURE, Place
@@ -166,12 +166,12 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def located(self, call: Call) -> Outcome[ShownChart]:
         """Returns the chart the calling editor draws, refusing one without."""
-        return self.charted(call.addon, call.context).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, call.context.space_data, member="color chart")))
+        return self.charted(call.addon, call.context).bind(lambda found: present(call.context.space_data, "color chart", found))
 
     def record(self, addon: Addon, image: bpy.types.Image) -> Outcome[PlacedChart]:
         """Returns the chart an image holds, leaving one without as it is and refusing it."""
         found = self.charts.bound(addon).bind(lambda held: self.placed.read(held.struct(image)) if held.stored(image) else Ok(NOTHING))
-        return found.bind(lambda record: record.to_result_with(partial(Fault.of, Reason.ABSENT, image.name, member="color chart")))
+        return found.bind(lambda record: present(image.name, "color chart", record))
 
     def sampled(self, addon: Addon, _owner: object, image: bpy.types.Image) -> bool:
         """Whether an image holds a sampled chart, for pointers that offer those alone."""
@@ -227,7 +227,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             chosen = self.charts.read(addon, image).map(lambda group: PublishedChart[group.chart])
             return combined(chosen, panorama).bind(lambda chart, view: self.store(addon, image, PlacedChart(placement=self.centered(chart, ratio, view))))
 
-        images = self.images(addon, context).to_result_with(partial(Fault.of, Reason.ABSENT, context.space_data, member="image"))
+        images = present(context.space_data, "image", self.images(addon, context))
         return combined(images, image_aspect(context)).bind(placed).map(lambda _: Finished())
 
     def sample_chart(self, call: Call) -> Outcome[OperatorResult]:

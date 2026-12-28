@@ -39,7 +39,7 @@ from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.color_origins import entering_space
@@ -173,8 +173,8 @@ class StagedScene:
 
         def step(found: tuple[Owner, bpy.types.NodeTree], original: bpy.types.CompositorNodeGroup) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
             tree = found[1]
-            node = option.of_optional(try_downcast(bpy.types.CompositorNodeGroup, tree.nodes.get(original.name))).to_result_with(partial(Fault.of, Reason.ABSENT, tree, member=original.name))
-            return node.bind(lambda held: group_tree(held).to_result_with(partial(Fault.of, Reason.ABSENT, held, member="node_tree")).bind(partial(reached, held)))
+            node = present(tree, original.name, try_downcast(bpy.types.CompositorNodeGroup, tree.nodes.get(original.name)))
+            return node.bind(lambda held: present(held, "node_tree", group_tree(held)).bind(partial(reached, held)))
 
         return reduce(lambda done, original: done.bind(partial(step, original=original)), path, KeyedTree.used_by(entry, self.namespace).bind(lambda keys: reached(entry, keys.tree)))
 
@@ -321,7 +321,7 @@ def entering_picture(placed: PlacedEffect, /, *, region: Rectangle | None = None
 
     def encoding(entry: bpy.types.SceneCompositorEffect) -> Outcome[str]:
         found = KeyedTree.used_by(entry, placed.namespace).bind(lambda keys: keys.socket(INPUTS, COLOR_INPUT.key, output=True))
-        return found.bind(lambda source: entering_space(config, entry, source.identifier).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="encoding colorspace")))
+        return found.bind(lambda source: present(entry, "encoding colorspace", entering_space(config, entry, source.identifier)))
 
     def read(entry: bpy.types.SceneCompositorEffect, space: str) -> Outcome[ImageFile]:
         source = Ok(NOTHING) if native else captured_scene_source(config, space)

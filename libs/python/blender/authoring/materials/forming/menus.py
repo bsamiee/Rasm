@@ -1,7 +1,6 @@
 """Menus and operators that place processes, and edit, vary and update them in the shader editor."""
 
 from collections.abc import Mapping
-from functools import partial
 from typing import Annotated, Final
 
 from bl_ui import UI_MT_button_context_menu
@@ -27,7 +26,7 @@ from rasm.materials.forming.placement import displace, place_processes, rain_on,
 from rasm.materials.forming.processes import Process, summary
 from rasm.materials.forming.recipes import PROCESSES, RECIPES
 from rasm.nodes.groups.definitions import GroupFunction
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 
@@ -142,7 +141,7 @@ def _scaled(context: bpy.types.Context, /) -> float:
 
 def _shown[K](context: bpy.types.Context, path: str, kind: type[K], /) -> Outcome[K]:
     """What the editor under a click shows at a path of the context."""
-    return struct_at(context, path, kind).to_result_with(partial(Fault.of, Reason.ABSENT, context, member=path))
+    return present(context, path, struct_at(context, path, kind))
 
 
 @Operator.of(StepChoice, condition=_SHADER_EDITOR, icon="SORT_ASC")

@@ -7,7 +7,7 @@ import inspect
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from mathutils import Matrix
 import msgspec
@@ -51,7 +51,7 @@ from rasm.lighting_design.rigs.presets import Matched, RIGS
 from rasm.lights.placement import match_rig, place_rig, remove_rig, RIG_EMPTY, rig_frame, RIG_OWNERSHIPS, RigAxes, RigFocus, StandingRig
 from rasm.rasters.color.processors import applied, REC709_SCENE, space_processor
 from rasm.rasters.sampling.noise import SEED_BOUND
-from rasm.records.faults import combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import combined, Fault, Outcome, present, Reason, typed
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
 from rasm.records.transactions import commit
@@ -288,9 +288,7 @@ def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable
 def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[ReferenceLighting]:
     """Finds the setup with the light of the picture a rig reads."""
     return (
-        option
-        .of_optional(image)
-        .to_result_with(lambda: Fault.of(Reason.ABSENT, "Rig", member="reference image"))
+        present("Rig", "reference image", image)
         .bind(lambda held: read_image(held, PyOpenColorIO.GetCurrentConfig(), working=REC709_SCENE))
         .bind(lambda file: fitted_lighting(file.rgba(), lamps=lamps))
     )

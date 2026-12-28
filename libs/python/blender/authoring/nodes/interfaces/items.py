@@ -24,7 +24,7 @@ from rasm.nodes.interfaces.socket_types import base_socket, carriers, DATA_TYPES
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.declarations import matched_items, recalled, remembered, writable_members
 from rasm.nodes.trees.links import socket_at
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, typed
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.records.transactions import unwrap
@@ -95,10 +95,12 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, node: bpy.types.Node, member: str, namespace: str, identifiers: Callable[[], tuple[str, ...]], /) -> Outcome[Self]:
         """Finds a node's collection by member name, `identifiers` reading the socket of each item in order."""
-        return (
-            definition_at(node, f"{member}[0]")
-            .map(lambda definition: cls(node=node, namespace=namespace, slot=f"bound_{member}", items=getattr(node, member), definition=definition, identifiers=identifiers))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=member))
+        return present(
+            node,
+            member,
+            definition_at(node, f"{member}[0]").map(
+                lambda definition: cls(node=node, namespace=namespace, slot=f"bound_{member}", items=getattr(node, member), definition=definition, identifiers=identifiers)
+            ),
         )
 
     @property

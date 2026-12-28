@@ -6,7 +6,7 @@ from pathlib import PurePath
 from typing import Literal, TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -17,7 +17,7 @@ from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -86,7 +86,7 @@ class Table(msgspec.Struct, frozen=True, kw_only=True):
                     if owners
                 )
 
-            named = option.of_optional(rna_definition(owner).name_property).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member="name_property"))
+            named = present(owner, "name_property", rna_definition(owner).name_property)
             return combined(named, scope.owners(context), rows(addon)).map(compared)
 
         return Table(read=read, reached=lambda: leaves().map(lambda found: () if beside is None else tuple(map(beside, found))), alignment="RIGHT")

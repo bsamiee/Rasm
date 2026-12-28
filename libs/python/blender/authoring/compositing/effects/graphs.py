@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 import bpy
-from expression import Ok, option
+from expression import Ok
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
@@ -28,7 +28,7 @@ from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.links import nested
 from rasm.rasters.frames import Raster, Rectangle
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import output_ports, OutputPorts, render_layer, render_layers
@@ -195,7 +195,7 @@ def effect_group[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[
     """
     scene, request = context.scene, entry.record.requested
     layers = (layer.name for layer in (*rendered_layers(scene), *(scene.view_layers if request is None else ())))
-    layer = option.of_optional(context.view_layer or next(layers, None)).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="view layer"))
+    layer = present(scene, "view layer", context.view_layer or next(layers, None))
 
     def enabled(name: str) -> Outcome[tuple[str, PassRequest | None]]:
         if request is None:

@@ -9,7 +9,7 @@ import secrets
 from typing import Annotated, Final, override, Self
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 from expression.collections import seq
 import msgspec
 import numpy
@@ -41,7 +41,7 @@ from rasm.nodes.groups.graphs import End, Graph, Link, Node
 from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import completed, Fault, keyed, Outcome, Reason, typed
+from rasm.records.faults import completed, Fault, keyed, Outcome, present, Reason, typed
 from rasm.records.iterables import reachable
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design, Step
@@ -586,7 +586,7 @@ def _registered(kind: type[bpy.types.Node], /) -> type[bpy.types.Node]:
 def _inlet(node: StageNode | GroupNode, control: str, /) -> Outcome[FieldSocket]:
     """Finds what takes a field on a node: a control by its path, or an input of a shared design by its name."""
     found = node.socket(control) if isinstance(node, StageNode) else next((socket for socket in node.inputs if isinstance(socket, InputSocket) and control in {socket.identifier, socket.name}), None)
-    return option.of_optional(found).to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=control))
+    return present(node, control, found)
 
 
 def _titles(trees: Iterable[DesignTree], /) -> Mapping[DesignTree, str]:
