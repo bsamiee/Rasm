@@ -20,7 +20,7 @@ s/\[(NativeAnnotation\("([^"\\]|\\.)*"|System\.ComponentModel\.Description\("[a-
 :matrix
 N
 /(\n *\},){2}\n *\}[^\n]*$/!b matrix
-s/new System\.Numerics\.Matrix4x4\n *\{\n *GetRow = new System\.Numerics\.Vector4\[4\]\n *\{/System.Numerics.Matrix4x4.Create(/
+s/new System\.Numerics\.Matrix4x4\n *\{\n *(GetRow|rows) = new System\.Numerics\.Vector4\[4\]\n *\{/System.Numerics.Matrix4x4.Create(/
 s/(\n *\},)\n *\},(\n *\}[^\n]*)$/\1\2/
 s/new System\.Numerics\.Vector4\n *\{/new System.Numerics.Vector4(/g
 s/\n *[xyzwXYZW] = ([^,]*),/ \1,/g
@@ -36,7 +36,7 @@ s/new ([A-Za-z0-9_.]*Vector[234])\n *\{/new \1(/
 s/\n *([xyzwXYZW]|GetElement\([0-3]\)) = ([^,]*),/ \2,/g
 s/,\n *\}/)/
 }
-s/(^ +|\.|->)(as|base|checked|decimal|event|explicit|fixed|implicit|in|internal|is|lock|object|operator|out|override|params|readonly|ref|string)([^A-Za-z0-9_ (]| [^A-Za-z0-9_ (@"[]|$)/\1@\2\3/g
+s/(^ +|\.|->)(as|base|checked|decimal|event|explicit|fixed|implicit|in|interface|internal|is|lock|object|operator|out|override|params|readonly|ref|string)([^A-Za-z0-9_ (]| [^A-Za-z0-9_ (@"[]|$)/\1@\2\3/g
 s/^( +)([A-Za-z0-9_.]+)\[\] (@?[A-Za-z0-9_]+ = )new (\2\[[0-9]+\])$/\1\2* \3stackalloc \4/
 s/\) \? 1 : 0 \? /) ? /g
 s/(\([^()]* ([<>]|[<>=!]=) [^()]*\)) == 0/!\1/g

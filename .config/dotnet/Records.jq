@@ -27,7 +27,7 @@ def typed: $types[.] // "\($spaces[.] // error("\(.) stands in a header no Recor
 
 def bound: . as $name | if $types[$name] // "" | endswith(".\($name)") then $types[$name] elif $spaces[$name] | IN($namespace, ($references | split(";")[-1])) then "\($spaces[$name]).\($name)" else "Rasm.Imaging.Shading.\($name)" end;
 
-def escaped: if IN("as", "base", "checked", "event", "fixed", "in", "is", "lock", "new", "object", "operator", "out", "params", "ref", "string") then "@\(.)" else . end;
+def escaped: if IN("as", "base", "checked", "event", "fixed", "in", "interface", "is", "lock", "new", "object", "operator", "out", "params", "ref", "string") then "@\(.)" else . end;
 
 # --- [UNITS]
 
