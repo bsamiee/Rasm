@@ -346,7 +346,7 @@ internal sealed class ChartDrawing {
     // --- [PANELS]
 
     private Seq<View> Panels(BuildContext context, Option<Nearest> cursor) {
-        Seq<(UnitPoint At, View View)> legend = _chart.Legend.Map(at => Legends.Map(view => (at, view))).IfNone([]);
+        Seq<(UnitPoint At, View View)> legend = (from at in _chart.Legend from view in Listing select (at, view)).ToSeq();
         Seq<(UnitPoint At, View View)> held = (from at in _chart.Zooms from navigation in _navigation select (at, navigation.Zooms)).ToSeq()
             + _chart.Controls
             + (Saved.ToSeq() + Progress).Map(static view => (UnitPoint.Start, view))
@@ -361,7 +361,7 @@ internal sealed class ChartDrawing {
         }).Strict();
     }
 
-    private Seq<View> Legends {
+    private Option<View> Listing {
         get {
             Seq<LegendEntry> entries = toSeq(_layers.Filter(layer => Listed(layer.Series)).OrderBy(static layer => layer.Ordinal)).Map(layer => new LegendEntry(layer.Series.Key, layer.Series.Name) {
                 Figure = (layer.Series.Legend || layer.Marks.Traced).IfNone(static () => new Figure.Region()),
@@ -369,10 +369,10 @@ internal sealed class ChartDrawing {
                 Color = layer.Series.Color,
                 Value = layer.Series.Value.Filter(_ => _color.IsNone),
             }).Strict();
-            return _chart.Color.Map<View>(static color => new Legend.Ramp(color)).ToSeq()
-                + Some(entries).Filter(listed => listed.Count > 1 || (_chart.Shown.IsSome && !listed.IsEmpty)).Map<View>(listed => new Legend.Swatches(listed) {
-                    Shown = _chart.Shown.IfNone(() => Bound.ReadOnly(new Key.Named(nameof(Chart.Shown)), _title, _visible)) with { Value = _visible },
-                }).ToSeq();
+            return Some(new Legend(entries.Count > 1 || _chart.Shown.IsSome ? entries : []) {
+                Color = _chart.Color,
+                Shown = _chart.Shown.IfNone(() => Bound.ReadOnly(new Key.Named(nameof(Chart.Shown)), _title, _visible)) with { Value = _visible },
+            }).Filter(static legend => legend.Color.IsSome || !legend.Entries.IsEmpty).Map<View>(static legend => legend);
         }
     }
 
@@ -444,17 +444,15 @@ internal sealed class ChartDrawing {
 
     // --- [DESCRIPTION]
 
-    internal Seq<(Series Series, SeriesSummary Summary, Seq<TabularDatum> Rows)> Table
+    internal Seq<(Series Series, string Summary, Option<FiveNumberSummary> Distribution, Seq<TabularDatum> Rows)> Table
         => _shown.Map(layer => (layer.Series with { Unit = layer.Series.Unit || layer.Plane.Dimension(PhysicalAxis.Vertical).Bind(static axis => axis.Unit) },
-            layer.Marks.Traced.IsSome ? Statistics(layer) : Statistics(layer) with {
-                Distribution = FiveNumberSummary.Of(Samples.Immutable([.. layer.Marks.Observations.Choose(static held => held.Value).Map(static value => (float)value)])).ToOption(),
-            },
+            layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format).Description,
+            layer.Marks.Traced.IsSome ? layer.Spoken.Distribution
+                : FiveNumberSummary.Of(Samples.Immutable([.. layer.Marks.Observations.Choose(static held => held.Value).Map(static value => (float)value)])).ToOption(),
             layer.Marks.Traced.Map(figure => figure.Tabular(layer.Plane, _format).Map(row => row with { Key = layer.Series.Keys.At(row.Index) }))
                 .IfNone(() => layer.Marks.Observations.Map(static (held, index) => (Of: held, Index: index)).Choose(row => row.Of.Center.Map(at => new TabularDatum(row.Index, at,
                     row.Of.Value.Map(static value => (float)value), row.Of.Value.Map(value => Written(value)).IfNone(() => layer.Plane.Spoken(at, _format))) { Key = row.Of.Key })))
                 .Strict())).Strict();
-
-    private SeriesSummary Statistics(Layer layer) => layer.Spoken.Summarize(layer.Series.Name, layer.Plane, _format);
 
     private ChartDescription Described(Seq<Guide> guides, Option<Nearest> cursor) {
         Seq<(PhysicalAxis Along, Axis Axis, Option<string> Title)> axes = _plane.Dimensions.Map(held => (held.Along, held.Axis,

@@ -216,7 +216,7 @@ internal static class ToneScope {
         Scale light = ExposureScale(exposure.Domain);
         Figure density = compact
             ? new Figure.Bars(centers, picture) { MinimumPixels = Factor.Clamped(1.4f) }
-            : new Figure.Curve(centers, picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
+            : new Figure.Curve(centers, picture) { Fill = Some<Floor>(0f), Interpolation = Interpolation.Monotone };
         Seq<Series> series = rgb ? channels.Map(channel => new Series(channel.Name, new Figure.Curve(centers, channel.Counts) {
             Interpolation = Interpolation.Monotone,
         }) { Key = new Key.Ordinal((uint)channel.Index), Role = s_channel, Color = channel.Color, Keys = s_bins }) : [

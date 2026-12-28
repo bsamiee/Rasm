@@ -66,7 +66,7 @@ internal static class Meshes {
             .DistinctBy(static site => site.At).Select(static site => (At: new Coordinate(site.At.X, site.At.Y), site.Index))).Strict();
 
     internal static Option<Observation> Celled(PlotFrame frame, uint key, NetTopologySuite.Geometries.Geometry cell)
-        => cell.Paths.Head.Bind(path => {
+        => Figure.Path.Of(cell).Head.Bind(path => {
             Point center = cell.Centroid;
             return Observation.Outlined(frame, new Key.Ordinal(key), (float)(cell is Polygon ? cell.Area : cell.Length), new SKPoint((float)center.X, (float)center.Y), path);
         });

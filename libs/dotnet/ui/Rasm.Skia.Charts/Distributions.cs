@@ -126,7 +126,7 @@ file sealed class Isolines(PlotPlane plane, Figure.Field field) {
                           let end = Crossed(node, cut.To, level)
                           where start != end
                           select geometry.CreateLineString([new(start.X, start.Y), new(end.X, end.Y)])]);
-            return toSeq(polygons.GetPolygons().OrderBy(static polygon => polygon.Area)).Bind(static polygon => polygon.Paths)
+            return toSeq(polygons.GetPolygons().OrderBy(static polygon => polygon.Area)).Bind(static polygon => Figure.Path.Of(polygon))
                 .Map(path => (path with { Vertices = Placed(path.Vertices), Holes = path.Holes.Map(Placed).Strict() }, level));
         }).IfNone([]);
 
@@ -174,7 +174,7 @@ internal static class Distributions {
                Some: weigh => at => (float)KernelDensity.Estimate(at, width, ordered, weigh),
                None: () => at => (float)Gaussian(ordered, at, width))
            select (Figure)new Figure.Curve(across, new Samples(Generate.LinearSpacedMap(count, across.From, across.To, estimate))) {
-               Fill = new Floor.Baseline(0f),
+               Fill = Some<Floor>(0f),
                Interpolation = Interpolation.Monotone,
            };
 

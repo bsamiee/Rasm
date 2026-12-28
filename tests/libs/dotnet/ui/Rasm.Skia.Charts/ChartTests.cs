@@ -35,7 +35,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             Figure.Bars second = Assert.IsType<Figure.Bars>(description.Series[1].Figure);
             Expect.Close([above / total, -below / total], first.Values.Values.Span, 1e-6f);
             Expect.Close([-below / total, above / total], second.Values.Values.Span, 1e-6f);
-            Expect.Close([0f, 0f], Assert.IsType<Floor.Lower>(second.Floor).Samples.Values.Span, 1e-6f);
+            Expect.Close([0f, 0f], Assert.IsType<Samples>(second.Floor.Value).Values.Span, 1e-6f);
         }, iter: 16, threads: 1);
 
     [Fact]
