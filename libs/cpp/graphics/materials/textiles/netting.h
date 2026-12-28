@@ -27,6 +27,9 @@ typedef struct ROLE(substance, 0.3F) material_netting {
     float parting PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Distance between the cords of a bar, in thicknesses");
     uint32_t seed MEANING("Draw of the knots");
     STAGE
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 1>;
+#endif
 } material_netting;
 
 #ifdef __METAL_VERSION__
@@ -37,13 +40,17 @@ typedef struct ROLE(substance, 0.3F) material_netting {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+inline auto material_netting::spacings() const -> metal::array<Pattern_steps, 1> {
+    const float2 half_mesh = bar * float2(hanging, metal::sqrt(1.0F - hanging * hanging));
+    return {{{half_mesh, float2(-half_mesh.x, half_mesh.y), heading}}};
+}
+
 inline auto material_netting::operator()(const Surface_state held) const -> Surface_state {
     const Cord_form form = cord.formed();
     const material_yarn tied = cord.whole(form);
     const float thickness = 2.0F * form.rise;
     const auto turn = rotation(heading);
-    const float2 half_mesh = bar * float2(hanging, metal::sqrt(1.0F - hanging * hanging));
-    const Repeating_lattice lattice = repeating(metal::float2x2(half_mesh, float2(-half_mesh.x, half_mesh.y)), held.period, heading);
+    const Repeating_lattice lattice = repeating(spacings()[0], held.period);
     const metal::float2x2 mesh = lattice.cell;
     const float area = metal::abs(metal::determinant(mesh));
     const uint lanes = metal::clamp(doubled, 1U, uint(material_bar_cords));

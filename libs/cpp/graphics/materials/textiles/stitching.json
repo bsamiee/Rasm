@@ -271,7 +271,7 @@
                 "compression": 0.25
             },
             "stitch": "even",
-            "lines": { "pitch": [0.0045, 0.0045], "direction": [0.0, 1.5708], "late": [2004318071, 3435973836] },
+            "lines": { "pitch": [0.0045, 0.0045], "direction": [0.0, 1.5708], "late": [2004318071, 3435973836], "round": [4, 4] },
             "size": [0.009, 0.0],
             "sinking": 0.0002,
             "unevenness": 0.02,
