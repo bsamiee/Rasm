@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Self
 
 import bpy
-from expression import Error, identity, NOTHING, Option, option, Some
+from expression import Error, identity, Option, option
 from expression.collections import seq
 import msgspec
 
@@ -46,7 +46,7 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return Error(Fault.of(Reason.ABSENT, canvas.area, member=bpy.types.SpaceNodeEditor))
 
-        area = msgspec.structs.replace(at, region=NOTHING)
+        area = msgspec.structs.replace(at, region=None)
         return bpy_call(tree, lambda: area.retyped(tree.bl_idname).bind(lambda _: area.within()).bind(shown)).bind(identity)
 
     def frame(self, *, selected: bool = False) -> Outcome[None]:
@@ -61,7 +61,7 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def _read(cls, at: EditorArea) -> Outcome[Self]:
         match at.area.spaces.active, at.region:
-            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree, cursor_location=cursor), Some():
+            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree, cursor_location=cursor), bpy.types.Region():
                 active = option.of_optional(tree.nodes.active).filter(lambda node: node.select)
                 return present(at.area, AreaRef, at.region_ref).map(lambda target: cls(target=target, cursor=(cursor.x, cursor.y), tree=tree, active=active))
             case bpy.types.SpaceNodeEditor() as space, _:

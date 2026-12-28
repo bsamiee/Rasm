@@ -9,7 +9,7 @@ from typing import Literal, TYPE_CHECKING
 from bl_ui.space_toolsystem_common import ToolDef
 from bl_ui.space_topbar import TOPBAR_PT_tool_settings_extra
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -160,7 +160,7 @@ class Toolbar[S = None, G = None](msgspec.Struct, frozen=True, kw_only=True):
                 "bl_keymap": keymap,
                 "bl_operator": operator,
                 "draw_settings": draw_settings,
-                "draw_cursor": None if cursor is None else lambda _context, _tool, xy: cursor(Some(xy)),
+                "draw_cursor": None if cursor is None else lambda _context, _tool, xy: cursor(xy),
             }
             return type(name, (bpy.types.WorkSpaceTool,), members)
 

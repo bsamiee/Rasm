@@ -48,7 +48,7 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def paint(area: EditorArea) -> Outcome[Option[str]]:
                 with area.override:
-                    planes = (self.painted(addon, Canvas.of(area.area, region)) for region in area.region.to_list())
+                    planes = (self.painted(addon, Canvas.of(area.area, region)) for region in (() if area.region is None else (area.region,)))
                     written = (plane.bind(lambda pixels: previews.written(self.key, sizes, pixels, notify=partial(self.redraw, addon))) for plane in planes)
                     return next(written, Ok(NOTHING)).map(lambda _: NOTHING)
 
@@ -65,8 +65,8 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Redraws the regions showing the picture."""
         shown, _ = self._regions[addon]
         for ref in tuple(shown):
-            match ref.resolve().bind(lambda area: area.region):
-                case Some(region):
+            match ref.resolve():
+                case Some(EditorArea(region=bpy.types.Region() as region)):
                     region.tag_redraw()
                 case _:
                     shown.discard(ref)

@@ -191,7 +191,7 @@ class SliceComparison[K: Hashable]:
 
     def step(self, context: bpy.types.Context, event: bpy.types.Event) -> "rna_enums.OperatorReturnItems":
         """Processes modal input and `Modal.tick` timer events."""
-        match self.at.region.to_optional(), context.area:
+        match self.at.region, context.area:
             case bpy.types.Region() as region, bpy.types.Area(regions=regions) if _shown_in(context) == self.origin and region in tuple(regions):
                 pass
             case _:

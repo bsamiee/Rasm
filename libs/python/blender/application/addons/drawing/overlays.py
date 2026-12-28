@@ -6,7 +6,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import identity, NOTHING, Ok, Option, Some
+from expression import identity, NOTHING, Ok, Option
 from expression.extra.result import catch
 import msgspec
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type DrawCallback = Callable[[Option[tuple[int, int]]], None]
+type DrawCallback = Callable[[tuple[int, int] | None], None]
 type RedrawTrigger = tuple[type[BpyStruct] | Attachment[bpy.types.PropertyGroup], str] | type[bpy.types.ID] | Handlers | RedrawSignal
 """A property by its owner and name, data-blocks of a type, an event of `bpy.app.handlers`, or a signal of the extension's own."""
 
@@ -88,7 +88,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
             editors.redraw(region=region)
             return Ok(None)
 
-        def callback(pointer: Option[tuple[int, int]]) -> None:
+        def callback(pointer: tuple[int, int] | None) -> None:
             context = bpy.context
             area, live = context.area, context.region
             if area is None or live is None or region not in {None, live.type} or not self.area.matches(area):
@@ -96,7 +96,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
 
             def drawn(state: Option[S]) -> None:
                 for held in state.to_list():
-                    canvas = Canvas.of(area, live, "POST_PIXEL" if pointer.is_some() else self.draw_type, pointer)
+                    canvas = Canvas.of(area, live, self.draw_type if pointer is None else "POST_PIXEL", pointer)
                     with canvas.drawn():
                         self.draw(held, canvas)
 
@@ -119,7 +119,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
         handler = (
             scoped(
                 f"{space.__name__}, {self.region}, {self.draw_type}",
-                partial(space.draw_handler_add, partial(callback, NOTHING), (), self.region, self.draw_type),
+                partial(space.draw_handler_add, partial(callback, None), (), self.region, self.draw_type),
                 lambda handle: space.draw_handler_remove(handle, self.region),
                 exception=TypeError,
             )
@@ -134,7 +134,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
         windows = bpy.types.WindowManager
 
         def added() -> None:
-            drawing.callback(windows.draw_cursor_remove, windows.draw_cursor_add(lambda at: callback(Some(at)), (), space, self.region))
+            drawing.callback(windows.draw_cursor_remove, windows.draw_cursor_add(callback, (), space, self.region))
 
         with ExitStack() as stack:
             drawing = stack.enter_context(ExitStack())

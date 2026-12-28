@@ -40,7 +40,7 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
     def applied(self, at: EditorArea) -> Outcome[Option[Self]]:
         """Writes the settings and returns the state they replaced, Nothing where the area has no such editor or region. A refusal takes back what was written."""
         place = at if self.region is None else at.within(self.region).default_value(None)
-        owner = None if place is None else place.area.spaces.active if self.region is None else place.region.to_optional()
+        owner = None if place is None else place.area.spaces.active if self.region is None else place.region
         if place is None or not isinstance(owner, self.root):
             return Ok(NOTHING)
         with place.override, ExitStack() as rollback:
