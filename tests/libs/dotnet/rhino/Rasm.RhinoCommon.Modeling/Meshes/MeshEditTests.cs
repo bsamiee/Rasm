@@ -58,7 +58,7 @@ public sealed class MeshEditTests {
     public async Task ThreeVertexPatchClosesTheOneMissingTetrahedralFace() {
         using Mesh open = WithFaces([new(0, 0, 0), new(4, 0, 0), new(0, 3, 0), new(0, 0, 2)], [new(0, 2, 1), new(0, 1, 3), new(2, 0, 3)]);
         FacePatch patch = (new ComponentIndex(ComponentIndexType.MeshVertex, 1), new ComponentIndex(ComponentIndexType.MeshVertex, 2), new ComponentIndex(ComponentIndexType.MeshVertex, 3));
-        using Mesh closed = await RhinoHost.RunAsync(new MeshEdit.Patch(patch).Single(ModelGrid.Model, open));
+        using Mesh closed = await RhinoHost.RunAsync(new MeshEdit.Patch(patch).Run(ModelGrid.Model, open));
         Assert.True(closed.IsValidWithLog(out string log), log);
         Assert.True(closed.IsClosed);
         Assert.Equal(4, closed.Faces.Count);
@@ -75,7 +75,7 @@ public sealed class MeshEditTests {
         using Mesh scan = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 6), new Interval(0, 6), 6, 6);
         Conversions.Present(reversed, scan).Iter(static mesh => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true));
         Assert.Equal(1, scan.Faces.DeleteFaces([14]));
-        using Mesh closed = await RhinoHost.RunAsync(new MeshEdit.FillHoles { Longest = Some(5d) }.Single(ModelGrid.Model, scan));
+        using Mesh closed = await RhinoHost.RunAsync(new MeshEdit.FillHoles { Longest = Some(5d) }.Run(ModelGrid.Model, scan));
         Assert.Equal(24d, Assert.Single(await RhinoHost.RunAsync(MeshBoundary.Of(closed))).Length, ModelGrid.Model.Absolute);
         Assert.Equal(37, closed.Faces.Count);
         Assert.True(closed.FaceNormals.ComputeFaceNormals());
@@ -87,7 +87,7 @@ public sealed class MeshEditTests {
         using Mesh scan = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 6), new Interval(0, 6), 1, 1);
         using Mesh speck = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(20, 21), new Interval(0, 1), 3, 3);
         scan.Append(speck);
-        using Mesh kept = await RhinoHost.RunAsync(new MeshEdit.CullShells(2d).Single(ModelGrid.Model, scan));
+        using Mesh kept = await RhinoHost.RunAsync(new MeshEdit.CullShells(2d).Run(ModelGrid.Model, scan));
         Assert.Equal(6d, kept.GetBoundingBox(accurate: true).Max.X);
         Assert.Single(kept.Faces);
         _ = await Expect.FailReasonAsync(new MeshEdit.CullShells(2d) { Faces = 2 }.Run(ModelGrid.Model, scan), RhinoReason.Missing);
@@ -101,7 +101,7 @@ public sealed class MeshEditTests {
         box.Unweld(0.5d, modifyNormals: true);
         box.Vertices.UseDoublePrecisionVertices = precise;
         MeshField heights = MeshField.Validated(box, MeshVertexSpace.TopologyVertex, toSeq(Enumerable.Repeat(double.Sqrt(3d), 8))).ThrowIfFail();
-        using Mesh raised = await RhinoHost.RunAsync(new MeshEdit.Displace(heights).Single(ModelGrid.Model, box));
+        using Mesh raised = await RhinoHost.RunAsync(new MeshEdit.Displace(heights).Run(ModelGrid.Model, box));
         Assert.True(raised.IsClosed);
         Assert.Equal(precise, raised.Vertices.UseDoublePrecisionVertices);
         Assert.Equal(216d, Math.Abs(raised.Volume()), 216d * ModelGrid.Model.Absolute);
@@ -117,7 +117,7 @@ public sealed class MeshEditTests {
             using Mesh input = WithFaces(corners, [new MeshFace(0, 1, 2)]);
             using Mesh refined = await RhinoHost.RunAsync(new MeshEdit.Refine(LoopFormula.Loop, level) {
                 NakedEdges = CreaseEdges.NakedFixed,
-            }.Single(ModelGrid.Model, input));
+            }.Run(ModelGrid.Model, input));
             Polyline boundary = Assert.Single(Assert.IsType<Polyline[]>(refined.GetNakedEdges()));
             Assert.Equal(width + height + double.Hypot(width, height), boundary.Length, ModelGrid.Model.Absolute);
             Assert.All(corners, point => Assert.Contains(point, boundary));

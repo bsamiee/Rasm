@@ -41,7 +41,7 @@ public sealed class BrepEditTests {
         using PolylineCurve retained = new(new Rectangle3d(Plane.WorldXY, new Interval(5, 6), new Interval(2, 4)).ToPolyline());
         using Brep source = Assert.Single(Brep.CreatePlanarBreps([outer, inner, retained], ModelGrid.Model.Absolute));
         int hole = Assert.Single(source.Loops, static loop => loop.LoopType is BrepLoopType.Inner && loop.Trims[0].StartVertex.Location.X < 5d).LoopIndex;
-        using Brep filled = await RhinoHost.RunAsync(new BrepEdit.RemoveHoles { Loops = Some(Seq(hole)) }.Single(ModelGrid.Model, source));
+        using Brep filled = await RhinoHost.RunAsync(new BrepEdit.RemoveHoles { Loops = Some(Seq(hole)) }.Run(ModelGrid.Model, source));
         Assert.Equal(46d, filled.GetArea(), ModelGrid.Model.Absolute);
         BrepLoop remaining = Assert.Single(filled.Loops, static loop => loop.LoopType is BrepLoopType.Inner);
         using Curve? outline = remaining.To3dCurve();
@@ -56,7 +56,7 @@ public sealed class BrepEditTests {
         Assert.NotNull(box);
         await Assert.AllAsync(box.Faces, async face => {
             using Brep single = face.DuplicateFace(duplicateMeshes: false);
-            using Brep pushed = await RhinoHost.RunAsync(new BrepEdit.PushPull(face.FaceIndex, 2d).Single(ModelGrid.Model, box));
+            using Brep pushed = await RhinoHost.RunAsync(new BrepEdit.PushPull(face.FaceIndex, 2d).Run(ModelGrid.Model, box));
             Assert.Equal(192d + 2d * single.GetArea(), pushed.GetVolume(), pushed.GetArea() * ModelGrid.Model.Absolute);
         });
     }
@@ -70,7 +70,7 @@ public sealed class BrepEditTests {
         int top = Assert.Single(drum.Faces, static face => face.GetBoundingBox(accurate: true).Min.Z > 9d).FaceIndex;
         BrepEdit.PushPull push = new(top, (double)distance);
         _ = await Expect.FailReasonAsync(push.Run(ModelGrid.Model, drum), RhinoReason.Mismatched);
-        using Brep pushed = await RhinoHost.RunAsync((push with { Extend = false }).Single(ModelGrid.Model, drum));
+        using Brep pushed = await RhinoHost.RunAsync((push with { Extend = false }).Run(ModelGrid.Model, drum));
         Assert.True(pushed.IsSolid);
         Assert.Equal(9d * double.Pi * (10d + distance), pushed.GetVolume(), pushed.GetArea() * ModelGrid.Model.Absolute);
     }
@@ -103,7 +103,7 @@ public sealed class BrepEditTests {
         Assert.NotNull(piece);
         using LineCurve line = new(Point3d.Origin, new Point3d(8, 0, 0));
         int absent = piece.Edges.Count;
-        Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        Fin<Brep> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddCurve(line))
             let guide = Assert.IsType<Curve>(doc.Objects.FindGeometry(id), exactMatch: false)
             from controlled in IO.lift(() => Assert.True(guide.IsDocumentControlled))
@@ -112,7 +112,7 @@ public sealed class BrepEditTests {
                     Assert.True(RhinoApp.IsOnMainThread);
                     return edge;
                 })), guide).Run(ModelGrid.Model, piece))
-            from outcome in IO.liftVAsync(scope => new ValueTask<Fin<Shapes<Brep>>>(worker.WaitAsync(scope.Token)))
+            from outcome in IO.liftVAsync(scope => new ValueTask<Fin<Brep>>(worker.WaitAsync(scope.Token)))
             select outcome));
         _ = Expect.FailedReason(result, RhinoReason.OutOfRange);
     }

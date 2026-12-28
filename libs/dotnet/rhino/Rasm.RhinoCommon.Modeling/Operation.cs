@@ -31,14 +31,14 @@ public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<
     IO<Shapes<T>> IOperation<TSubject, Shapes<T>>.Run(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static piece => new Shapes<T>(piece));
 }
 
-public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : GeometryBase {
+public abstract record GeometryEdit<T> : ISingleOperation<T, T> where T : GeometryBase {
     internal virtual bool SelfContained => false;
 
     public abstract Step<T> Stepped(Conditions conditions);
 
     internal virtual IO<Step<T>> Prepared(Conditions conditions) => IO.lift(() => Stepped(conditions));
 
-    public virtual IO<Shapes<T>> Run(Conditions conditions, T subject) => new EditSequence<T>(this).Run(conditions, subject);
+    public virtual IO<T> Run(Conditions conditions, T subject) => new EditSequence<T>(this).Run(conditions, subject);
 
     public virtual IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => new EditSequence<T>(this).Run(conditions, subjects);
 
@@ -54,16 +54,16 @@ public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : Geom
         })).Bracket());
 }
 
-public sealed record EditSequence<T>(params Seq<GeometryEdit<T>> Steps) : IOperation<T, Shapes<T>> where T : GeometryBase {
+public sealed record EditSequence<T>(params Seq<GeometryEdit<T>> Steps) : ISingleOperation<T, T> where T : GeometryBase {
     internal static EditStage<T> Stage { get; } = EditStage.Geometry<T>() with { Unchanged = ReferenceEquals };
 
-    public IO<Shapes<T>> Run(Conditions conditions, T subject)
+    public IO<T> Run(Conditions conditions, T subject)
         => from token in cancelToken
            from steps in IO.lift(() => Steps.Map(edit => edit.Stepped(conditions.Until(token))).Strict())
            from edited in Steps.ForAll(static edit => edit.SelfContained)
                ? Operations.Abandonable(Seq(subject), held => Edited(held[0], steps))
                : Apply(subject, steps)
-           select new Shapes<T>(edited);
+           select edited;
 
     public IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects)
         => Steps.MapM(edit => edit.Prepared(conditions)).Bind(steps => Copies(subjects, [steps])).Bracket();

@@ -32,7 +32,7 @@ public sealed class SurfaceEditTests {
             double parameter = alongU ? fraction : 20d + 2d * fraction;
 
             using Surface result = await RhinoHost.RunAsync(
-                new SurfaceEdit.Knots(direction, new KnotChange.Remove(parameter)).Single(ModelGrid.Model, surface));
+                new SurfaceEdit.Knots(direction, new KnotChange.Remove(parameter)).Run(ModelGrid.Model, surface));
 
             NurbsSurface edited = Assert.IsType<NurbsSurface>(result);
             Assert.Equal(alongU ? [0d, 2d, 3d] : [0d, 1d, 2d, 3d], edited.KnotsU);
@@ -69,7 +69,7 @@ public sealed class SurfaceEditTests {
                      && entered.TrySetResult()) {
                      Value = true,
                  };
-                 using Shapes<Surface> result = await new SurfaceEdit.MatchSide(IsoStatus.South, target)
+                 using Surface result = await new SurfaceEdit.MatchSide(IsoStatus.South, target)
                      .Run(ModelGrid.Model, surface).RunAsync(environment.Token).ConfigureAwait(false);
                  return entered.Task.IsCompleted;
              }, environment.Token)))
@@ -85,7 +85,7 @@ public sealed class SurfaceEditTests {
             using PlaneSurface patch = new(frame, new Interval(-3, 7), new Interval(2, 6));
 
             using Surface result = await RhinoHost.RunAsync(new SurfaceEdit.Reparameterize(SurfaceDirection.V, new Interval(-1, 1))
-                .Single(ModelGrid.Model, patch));
+                .Run(ModelGrid.Model, patch));
 
             Point3d expected = frame.PointAt(10d * u - 3d, 4d * v + 2d);
             RhinoHost.PointsClose(expected, result.PointAt(10d * u - 3d, 2d * v - 1d), ModelGrid.Model.Absolute);

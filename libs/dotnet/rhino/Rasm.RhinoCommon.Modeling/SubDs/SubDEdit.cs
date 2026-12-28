@@ -163,8 +163,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 
     public override Step<SubD> Stepped(Conditions conditions) => Step.Then<SubD>(staged => Staged(conditions, staged).Map(static result => result.Value));
 
-    public override IO<Shapes<SubD>> Run(Conditions conditions, SubD subject)
-        => Detached(conditions, subject, report: false).Map(static result => new Shapes<SubD>(result.Value));
+    public override IO<SubD> Run(Conditions conditions, SubD subject) => Detached(conditions, subject, report: false).Map(static result => result.Value);
 
     public IO<SubDEditResult> Tracked(Conditions conditions, SubD subject) => Detached(conditions, subject, report: true);
 

@@ -103,7 +103,7 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
                      Point3d.Origin, new Point3d(reachU, 0d, 0d), new Point3d(reachU, reachV, 0d), new Point3d(0d, reachV, 0d), conditions.Tolerances.Absolute)))
                  from morphed in Scopes.Acquired(new Deformed<Surface>
                      (new Morph.Function(at => placement * point(new Point2d(u.ParameterAt(at.X / reachU), v.ParameterAt(at.Y / reachV)))))
-                     .Single(conditions, sheet))
+                     .Run(conditions, sheet))
                  from surface in (
                      from traced in Scopes.Acquired(Calls.Of(morphed.ToNurbsSurface))
                      from spanned in Calls.Accepted(() => traced.SetDomain(SurfaceDirection.U.Index, u) && traced.SetDomain(SurfaceDirection.V.Index, v))

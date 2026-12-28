@@ -22,13 +22,12 @@ public sealed class DeformedTests(Fixtures fixtures) {
         FormatException cause = new();
         Deformed<NurbsCurve> deform = new(new Morph.Function(point =>
             point.X < 0d ? throw cause : point + 5d * Vector3d.YAxis) { PreserveStructure = true });
-        Fin<Shapes<NurbsCurve>>[] results = await Fixtures.TogetherAsync(
+        Fin<NurbsCurve>[] results = await Fixtures.TogetherAsync(
             () => RhinoHost.RunSafeAsync(deform.Run(ModelGrid.Model, left)),
             () => RhinoHost.RunSafeAsync(deform.Run(ModelGrid.Model, right)));
-        using Shapes<NurbsCurve> made = results[1].ThrowIfFail();
+        using NurbsCurve shifted = results[1].ThrowIfFail();
         Assert.Same(cause, results[0].RequireFailure().ToException());
         Assert.Equal(new Point3d(-4, 1, 0), left.PointAtStart);
-        NurbsCurve shifted = Assert.Single(made.Values);
         Assert.All(Enumerable.Range(0, 11), index => {
             double parameter = right.Domain.ParameterAt(index / 10d);
             Point3d expected = right.PointAt(parameter) + 5d * Vector3d.YAxis;
@@ -98,7 +97,7 @@ public sealed class DeformedTests(Fixtures fixtures) {
                 ? Mesh.CreateFromBox(bounds, 1, 1, 1)
                 : Assert.IsType<Brep>(new Box(bounds).ToBrep());
             using GeometryBase reflected = await RhinoHost.RunAsync(
-                new Transformed<GeometryBase>(mirror).Single(ModelGrid.Model, source));
+                new Transformed<GeometryBase>(mirror).Run(ModelGrid.Model, source));
             Point3d center = mirror * bounds.Center;
 
             double outward = reflected switch {

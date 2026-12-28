@@ -40,7 +40,7 @@ public sealed class GeometryEditTests {
                 });
             bool reversed = int.IsOddInteger(steps.Count(static step => step is 0));
             Point3d end = origin + width * Vector3d.XAxis;
-            using (Curve result = await RhinoHost.RunAsync(sequence.Single(ModelGrid.Model, source))) {
+            using (Curve result = await RhinoHost.RunAsync(sequence.Run(ModelGrid.Model, source))) {
                 RhinoHost.PointsClose(Expected(reversed ? end : origin), result.PointAtStart, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(Expected(reversed ? origin : end), result.PointAtEnd, ModelGrid.Model.Absolute);
                 Assert.True(result.Reverse());
