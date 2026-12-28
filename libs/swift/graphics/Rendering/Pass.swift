@@ -201,6 +201,7 @@ public struct Pass: Sendable {
         case indexed(MTLPrimitiveType, indexType: MTLIndexType, indexBuffer: any MTLBuffer, indices: Range<Int>, instances: Int = 1, baseVertex: Int = 0, baseInstance: Int = 0)
         case indirect(MTLPrimitiveType, arguments: any MTLBuffer, offset: Int = 0)
         case indexedIndirect(MTLPrimitiveType, indexType: MTLIndexType, indexBuffer: any MTLBuffer, indices: Range<Int>, arguments: any MTLBuffer, offset: Int = 0)
+        case batch([Self])
     }
 
     public enum MeshGrid: Sendable {
@@ -323,6 +324,7 @@ public struct Pass: Sendable {
         case effect(label: String, encode: @Sendable (inout PassGraph) throws(RenderingError) -> Void)
         case model(name: String, arguments: [Binding: Argument], dimensions: [Int: [Int]], library: Library?)
         case vector(VectorScene, target: any MTLTexture)
+        case awaited(@Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass])
         case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws(RenderingError) -> Void)
     }
 
@@ -379,6 +381,8 @@ public struct Pass: Sendable {
     }
 
     public static func vector(_ scene: VectorScene, into target: any MTLTexture) -> Self { Self(.vector(scene, target: target)) }
+
+    public static func awaiting(_ passes: @escaping @Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass]) -> Self { Self(.awaited(passes)) }
 
     public static func encode(
         label: String, reads: [any MTLAllocation] = [], writes: [any MTLAllocation] = [], stages: MTLStages = [.dispatch, .blit],

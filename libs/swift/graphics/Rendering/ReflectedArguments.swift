@@ -73,7 +73,7 @@ struct ReflectedArguments: Sendable {
                 case .sampler(let sampler): samplerValues[index] = sampler
                 case .threadgroupMemory, .transient: ()
                 }
-                binding.value.references.samplers.forEach { graph.residency.retain(sampler: $0) }
+                binding.value.references.samplers.forEach { graph.residency.retain(object: $0) }
             }
             return try graph.argumentTable(buffers: bufferValues, textures: textureValues, samplers: samplerValues)
         }

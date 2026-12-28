@@ -21,47 +21,48 @@ struct RenderAttachments: Sendable {
         try RenderingError.require(targets.allSatisfy { $0.device === device }, .sameDevice)
         try RenderingError.require(samples > 0 && device.supportsTextureSampleCount(samples) && targets.allSatisfy { $0.sampleCount == samples }, .sampleCount(samples))
         sampleCount = samples
+        let stated = SIMD2(descriptor.renderTargetWidth, descriptor.renderTargetHeight)
+        let sizes = attachments.compactMap(\.size)
+        try RenderingError.require(all(stated .>= .zero) && sizes.allSatisfy { size in all(stated .<= size) }, .region)
+        let smallest = sizes.dropFirst().reduce(sizes.first ?? .zero) { least, size in pointwiseMin(least, size) }
+        extent = smallest.replacing(with: stated, where: stated .> .zero)
         let layers = max(1, descriptor.renderTargetArrayLength)
-        let outputs = try attachments.map { attachment throws(RenderingError) -> [PassResourceUsage] in
-            switch attachment.texture {
-            case nil:
-                switch attachment.storeAction {
-                case .multisampleResolve, .storeAndMultisampleResolve: throw .unmet(.requiredInput)
-                default: return []
-                }
-            case let source?:
-                let access: ResourceAccess = attachment.loadAction == .load ? .readWrite(stages: stages) : .write(stages: stages)
-                let sourceUse = try PassResourceUsage(attachment: source, access: access, level: attachment.level, slice: attachment.slice, depthPlane: attachment.depthPlane, layers: layers)
-                let width = max(1, source.width >> attachment.level)
-                let height = max(1, source.height >> attachment.level)
-                try RenderingError.require((0...width).contains(descriptor.renderTargetWidth) && (0...height).contains(descriptor.renderTargetHeight), .region)
-                let preservesAttachment = attachment.loadAction == .load || (attachment.storeAction != .dontCare && attachment.storeAction != .multisampleResolve)
-                try RenderingError.require(source.storageMode != .memoryless || !preservesAttachment, .storageMode(.private))
-                switch (attachment.storeAction, attachment.resolveTexture) {
-                case (.multisampleResolve, let target?), (.storeAndMultisampleResolve, let target?):
-                    let targetUse = try PassResourceUsage(
-                        attachment: target, access: .write(stages: stages), level: attachment.resolveLevel, slice: attachment.resolveSlice, depthPlane: attachment.resolveDepthPlane, layers: layers)
-                    try RenderingError.require(target.device === device, .sameDevice)
-                    try RenderingError.require(samples > 1 && target.sampleCount == 1, .sampleCount(1))
-                    try RenderingError.require(target.pixelFormat == source.pixelFormat, .pixelFormat(source.pixelFormat))
-                    try RenderingError.require(target.storageMode != .memoryless, .storageMode(.private))
-                    try RenderingError.require(max(1, target.width >> attachment.resolveLevel) == width && max(1, target.height >> attachment.resolveLevel) == height, .matchingExtent)
-                    try RenderingError.require(!StorageIdentity.overlaps(sourceUse.storageRegions, targetUse.storageRegions), .disjointStorage)
-                    return [sourceUse, targetUse]
-                case (.multisampleResolve, nil), (.storeAndMultisampleResolve, nil): throw .unmet(.requiredInput)
-                case (.unknown, _): throw .unmet(.parameters)
-                default: return [sourceUse]
-                }
-            }
-        }
-        let sizes = attachments.compactMap { plane in plane.texture.map { SIMD2(max(1, $0.width >> plane.level), max(1, $0.height >> plane.level)) } }
-        extent = SIMD2(
-            descriptor.renderTargetWidth > 0 ? descriptor.renderTargetWidth : sizes.map(\.x).min() ?? 0, descriptor.renderTargetHeight > 0 ? descriptor.renderTargetHeight : sizes.map(\.y).min() ?? 0)
-        visibilityLength = descriptor.visibilityResultBuffer?.length ?? 0
+        let outputs = try attachments.map { attachment throws(RenderingError) in try attachment.usages(stages: stages, layers: layers) }
         let visibility = descriptor.visibilityResultBuffer.map { buffer in
-            let access: ResourceAccess = descriptor.visibilityResultType == .accumulate ? .readWrite(stages: .fragment) : .write(stages: .fragment)
-            return PassResourceUsage(resource: buffer, access: access)
+            PassResourceUsage(resource: buffer, access: descriptor.visibilityResultType == .accumulate ? .readWrite(stages: .fragment) : .write(stages: .fragment))
         }
-        usages = outputs.flatMap(\.self) + (visibility.map { [$0] } ?? [])
+        visibilityLength = descriptor.visibilityResultBuffer?.length ?? 0
+        usages = outputs.flatMap(\.self) + [visibility].compactMap(\.self)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLRenderPassAttachmentDescriptor {
+    fileprivate var size: SIMD2<Int>? { texture.map { SIMD2(max(1, $0.width >> level), max(1, $0.height >> level)) } }
+
+    fileprivate func usages(stages: MTLStages, layers: Int) throws(RenderingError) -> [PassResourceUsage] {
+        let resolves = storeAction == .multisampleResolve || storeAction == .storeAndMultisampleResolve
+        try RenderingError.require(!resolves || (texture != nil && resolveTexture != nil), .requiredInput)
+        switch (texture, resolves ? resolveTexture : nil) {
+        case (nil, _): return []
+        case (let source?, let target):
+            let keeps = loadAction == .load || (storeAction != .dontCare && storeAction != .multisampleResolve)
+            try RenderingError.require(storeAction != .unknown, .parameters)
+            try RenderingError.require(source.storageMode != .memoryless || !keeps, .storageMode(.private))
+            let drawn = try PassResourceUsage(
+                attachment: source, access: loadAction == .load ? .readWrite(stages: stages) : .write(stages: stages), level: level, slice: slice, depthPlane: depthPlane, layers: layers)
+            let resolved = try target.map { target throws(RenderingError) in
+                try RenderingError.require(target.device === source.device, .sameDevice)
+                try RenderingError.require(source.sampleCount > 1 && target.sampleCount == 1, .sampleCount(1))
+                try RenderingError.require(target.pixelFormat == source.pixelFormat, .pixelFormat(source.pixelFormat))
+                try RenderingError.require(target.storageMode != .memoryless, .storageMode(.private))
+                try RenderingError.require(SIMD2(max(1, target.width >> resolveLevel), max(1, target.height >> resolveLevel)) == size, .matchingExtent)
+                let usage = try PassResourceUsage(attachment: target, access: .write(stages: stages), level: resolveLevel, slice: resolveSlice, depthPlane: resolveDepthPlane, layers: layers)
+                try RenderingError.require(!StorageIdentity.overlaps(drawn.storageRegions, usage.storageRegions), .disjointStorage)
+                return usage
+            }
+            return [drawn] + [resolved].compactMap(\.self)
+        }
     }
 }

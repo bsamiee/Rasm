@@ -268,13 +268,7 @@ public actor PipelineLibrary {
         return try await compileCompute(compiler: compiler, descriptor: pipelineDescriptor, archives: lookupArchives.withLock { $0 }, label: resolvedLabel)
     }
 
-    public func makeTimestampPrimer() async throws(RenderingError) -> TimestampPrimer {
-        let pipeline = try await pipeline(for: ComputeRequest(TimestampPrimer.functionName, reflects: false))
-        return TimestampPrimer(pipeline: pipeline)
-    }
-
     private nonisolated func compile(_ request: ComputeRequest) async throws(RenderingError) -> any MTLComputePipelineState {
-        let compiler = try request.function == TimestampPrimer.functionName ? device.sharedCompiler() : compiler
         let archives = lookupArchives.withLock { $0 }
         let descriptor = Self.makeDescriptor(request, library: library)
         let dynamicLinking: MTL4PipelineStageDynamicLinkingDescriptor?

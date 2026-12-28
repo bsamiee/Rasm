@@ -32,94 +32,135 @@ package final class TextureExchange: Sendable {
     fileprivate func advance(by steps: Int) { turns.wrappingAdd(steps, ordering: .releasing) }
 }
 
+struct FrameSlot: ~Copyable, Sendable {
+    let allocator: any MTL4CommandAllocator
+    let commandBuffer: any MTL4CommandBuffer
+    var scratch: ScratchArena
+    var argumentTables: ArgumentTablePool
+    var transients: TransientPool
+
+    init(device: any MTLDevice, index: Int, label: String, scratch configuration: ScratchArena.Configuration) throws(RenderingError) {
+        let descriptor = MTL4CommandAllocatorDescriptor()
+        descriptor.label = "\(label).Allocator.\(index)"
+        let allocator = try RenderingError.bridging(as: { error in .creationFailed(.commandAllocator(index), error) }) { try device.makeCommandAllocator(descriptor: descriptor) }
+        let commandBuffer =
+            switch device.makeCommandBuffer() {
+            case let buffer?: buffer
+            case nil: throw RenderingError.unavailable(.commandBuffer(index))
+            }
+        self.allocator = allocator
+        self.commandBuffer = commandBuffer
+        scratch = ScratchArena(device: device, configuration: configuration)
+        argumentTables = ArgumentTablePool(device: device, idleFrames: configuration.idleFrameRetention)
+        transients = TransientPool(device: device, idleFrames: configuration.idleFrameRetention)
+    }
+
+    mutating func begin(label: String?, options: MTL4CommandBufferOptions) {
+        allocator.reset()
+        scratch.reset()
+        argumentTables.reset()
+        transients.beginFrame()
+        commandBuffer.label = label
+        commandBuffer.beginCommandBuffer(allocator: allocator, options: options)
+    }
+
+    mutating func discardFrame() {
+        scratch.discardFrame()
+        transients.discardFrame()
+    }
+
+    mutating func removeAll() {
+        scratch.removeAll()
+        argumentTables.removeAll()
+        transients.removeAll()
+    }
+}
+
 public struct PassGraph: ~Copyable, ~Sendable {
     public let commandQueue: any MTL4CommandQueue
-    public let commandBuffer: any MTL4CommandBuffer
-    public package(set) var scratch: ScratchArena
-    public package(set) var argumentTables: ArgumentTablePool
-    public package(set) var residency = RecordingResidency()
-    private let reservedAllocations = Mutex(SubmissionRetentions())
-    private var measurements: PassMeasurements?
-    private var timestampHeap: (any MTL4CounterHeap)?
     let history: FrameHistory
-    var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
-    private var exchanges: [ObjectIdentifier: Int] = [:]
-    private var tracker: BarrierTracker
-    private var fences: FencePool
-    private var transients: TransientPool
-    private var lent: [ObjectIdentifier: (transient: Pass.Transient, buffer: any MTLBuffer)] = [:]
+    private let fence: any MTLFence
     private let passLimit: Int
+    var slot: FrameSlot
+    private(set) var tracker: BarrierTracker
+    private(set) var measurements: PassMeasurements?
+    var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
+    public package(set) var residency = RecordingResidency()
+    private let reservedAllocations = Mutex<[any MTLAllocation]>([])
+    private var exchanges: [ObjectIdentifier: Int] = [:]
     private var passCount = 0
 
-    init(
-        commandQueue: any MTL4CommandQueue, commandBuffer: any MTL4CommandBuffer, scratch: consuming ScratchArena, argumentTables: consuming ArgumentTablePool, fences: consuming FencePool,
-        transients: consuming TransientPool, tracker: BarrierTracker, history: FrameHistory, timestampHeap: (any MTL4CounterHeap)? = nil, passLimit: Int
-    ) {
+    init(commandQueue: any MTL4CommandQueue, slot: consuming FrameSlot, tracker: BarrierTracker, history: FrameHistory, fence: any MTLFence, passLimit: Int) {
         self.commandQueue = commandQueue
-        self.commandBuffer = commandBuffer
-        self.scratch = scratch
-        self.argumentTables = argumentTables
-        self.fences = fences
-        self.transients = transients
+        self.slot = slot
         self.tracker = tracker
         self.history = history
-        self.timestampHeap = timestampHeap
+        self.fence = fence
         self.passLimit = passLimit
     }
 
-    package var historyRevision: UInt64 { history.revision }
+    public var commandBuffer: any MTL4CommandBuffer { slot.commandBuffer }
+
+    public var scratch: ScratchArena {
+        borrow { slot.scratch }
+        mutate { &slot.scratch }
+    }
 
     // --- [RESOURCES]
 
     public mutating func retain(_ allocation: any MTLAllocation) { residency.retain(allocation) }
 
+    public mutating func retain(object: any AnyObject & Sendable) { residency.retain(object: object) }
+
+    package func retainAllocations(_ retentions: SubmissionRetentions) { reservedAllocations.withLock { $0.append(contentsOf: retentions.allocations) } }
+
     public mutating func buffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
         let length = count.multipliedReportingOverflow(by: MemoryLayout<Element>.stride)
-        let buffer = try transients.buffer(length: length.overflow ? .max : length.partialValue, label: label)
+        let buffer = try slot.transients.buffer(length: length.overflow ? .max : length.partialValue, label: label)
         residency.retain(buffer)
         return buffer
     }
 
     mutating func buffer(for transient: Pass.Transient) throws(RenderingError) -> any MTLBuffer {
-        switch lent[ObjectIdentifier(transient)] {
-        case let held?: return held.buffer
-        case nil:
-            let made = try buffer(of: UInt8.self, count: transient.bytes, label: transient.label)
-            lent[ObjectIdentifier(transient)] = (transient, made)
-            return made
-        }
+        let buffer = try slot.transients.buffer(for: transient)
+        residency.retain(buffer)
+        return buffer
     }
 
     public mutating func texture(_ descriptor: MTLTextureDescriptor, label: String? = nil) throws(RenderingError) -> any MTLTexture {
-        let texture = try transients.texture(descriptor, label: label)
+        let texture = try slot.transients.texture(descriptor, label: label)
         residency.retain(texture)
         return texture
     }
 
     public mutating func argumentTable(buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []) throws(RenderingError) -> any MTL4ArgumentTable {
-        try argumentTables.acquire(residency: &residency, buffers: buffers, textures: textures, samplers: samplers)
+        try slot.argumentTables.acquire(residency: &residency, buffers: buffers, textures: textures, samplers: samplers)
     }
+
+    // --- [HISTORY]
+
+    package var historyRevision: UInt64 { history.revision }
+
+    package mutating func onSubmission(of object: AnyObject, _ run: @escaping @Sendable () -> Void) { submittedHistory[ObjectIdentifier(object)] = run }
 
     package func isPrepared(_ resource: any MTLAllocation) -> Bool { submittedHistory[ObjectIdentifier(resource)] != nil }
 
     @discardableResult package mutating func prepare<Value>(
         _ resource: any MTLAllocation, onSubmission: @escaping @Sendable () -> Void, _ encode: (inout Self) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value? {
-        let identity = ObjectIdentifier(resource)
-        switch submittedHistory[identity] {
-        case .some: return nil
-        case nil:
+        switch isPrepared(resource) {
+        case true: return nil
+        case false:
             let value = try encode(&self)
-            submittedHistory[identity] = onSubmission
+            self.onSubmission(of: resource, onSubmission)
             return value
         }
     }
 
     package mutating func exchange(_ pair: TextureExchange, steps: Int = 1) -> (held: any MTLTexture, next: any MTLTexture) {
-        let identity = ObjectIdentifier(pair)
-        let taken = exchanges[identity, default: 0]
-        exchanges[identity] = taken + steps
-        submittedHistory[identity] = { pair.advance(by: taken + steps) }
+        let taken = exchanges[ObjectIdentifier(pair), default: 0]
+        exchanges[ObjectIdentifier(pair)] = taken + steps
+        onSubmission(of: pair) { pair.advance(by: taken + steps) }
         return pair.textures(after: taken)
     }
 
@@ -137,40 +178,24 @@ public struct PassGraph: ~Copyable, ~Sendable {
         descriptor: MTL4RenderPassDescriptor, label: String?, outputs: [PassResourceUsage], usages: [PassResourceUsage] = [], _ body: (inout RenderPassScope) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
         let attachments = outputs.flatMap(\.storageRegions)
-        let inputs = usages.flatMap(\.storageRegions)
-        try RenderingError.require(!StorageIdentity.overlaps(attachments, inputs), .disjointStorage)
-        let rasterizationRateMap = descriptor.rasterizationRateMap
-        switch rasterizationRateMap {
-        case let map? where map.device !== commandQueue.device: throw .unmet(.sameDevice)
-        case let map?: residency.retain(rasterizationRateMap: map)
-        case nil: ()
-        }
-        let recording = try preparePass(usages + outputs, stages: BarrierTracker.renderStages)
-        switch commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) {
-        case let encoder?:
-            return try executePass(
-                encoder: encoder, label: label, recording: recording,
-                makeScope: { encoder, residency, queue, accesses in RenderPassScope(encoder: encoder, residency: residency, queue: queue, accesses: accesses, attachments: attachments) }, body)
-        case nil: throw .unavailable(.renderEncoder)
-        }
+        try RenderingError.require(!StorageIdentity.overlaps(attachments, usages.flatMap(\.storageRegions)), .disjointStorage)
+        descriptor.rasterizationRateMap.map { residency.retain(object: $0) }
+        let accesses = try admit(usages + outputs, stages: RenderPassScope.stages)
+        return try run(
+            commandBuffer.makeRenderCommandEncoder(descriptor: descriptor), or: .renderEncoder, label: label, accesses: accesses,
+            { encoder, recording in RenderPassScope(encoder: encoder, attachments: attachments, recording: recording) }, body)
     }
 
     public mutating func computePass<Value>(label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout ComputePassScope) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
-        let recording = try preparePass(usages, stages: BarrierTracker.computeStages)
-        switch commandBuffer.makeComputeCommandEncoder() {
-        case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: ComputePassScope.init, body)
-        case nil: throw .unavailable(.computeEncoder)
-        }
+        let accesses = try admit(usages, stages: ComputePassScope.stages)
+        return try run(commandBuffer.makeComputeCommandEncoder(), or: .computeEncoder, label: label, accesses: accesses, ComputePassScope.init, body)
     }
 
     public mutating func machineLearningPass<Value>(
         label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout MachineLearningPassScope) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
-        let recording = try preparePass(usages, stages: .machineLearning)
-        switch commandBuffer.makeMachineLearningCommandEncoder() {
-        case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: MachineLearningPassScope.init, body)
-        case nil: throw .unavailable(.machineLearningEncoder)
-        }
+        let accesses = try admit(usages, stages: MachineLearningPassScope.stages)
+        return try run(commandBuffer.makeMachineLearningCommandEncoder(), or: .machineLearningEncoder, label: label, accesses: accesses, MachineLearningPassScope.init, body)
     }
 
     mutating func metalFXPass<Effect: AnyObject & Sendable>(
@@ -178,131 +203,91 @@ public struct PassGraph: ~Copyable, ~Sendable {
     ) throws(RenderingError) {
         let usages = usages.compactMap(\.self)
         try PassResourceUsage.validateTextureBindings(usages)
+        let barriers = tracker.barriers(for: try admit(usages, stages: .dispatch))
         let supplied = effect[keyPath: binding]
-        let fence: any MTLFence =
-            switch supplied {
-            case let fence? where fence.device === commandQueue.device: fence
-            case .some: throw RenderingError.unmet(.sameDevice)
-            case nil: try fences.acquire()
+        switch barriers.isEmpty && supplied == nil {
+        case true: ()
+        case false:
+            try synchronize { [fence] encoder in
+                barriers.encode(in: encoder, at: .queue, fence: fence, bridge: .dispatch)
+                supplied.map { encoder.waitForFence($0, beforeEncoderStages: .dispatch) }
+                encoder.updateFence(fence, afterEncoderStages: .dispatch)
             }
-        let (accesses, dependencies) = try preparePass(usages, stages: .dispatch, effect: ObjectIdentifier(effect))
-        switch (dependencies.barriers.count, dependencies.fences.count) {
-        case (0, 0): ()
-        default:
-            let encoder: any MTL4ComputeCommandEncoder =
-                switch commandBuffer.makeComputeCommandEncoder() {
-                case let encoder?: encoder
-                case nil: throw .unavailable(.computeEncoder)
-                }
-            var waits = dependencies
-            switch supplied {
-            case let native?: waits.include(.metalFX(native), after: .dispatch, before: .dispatch, visibility: [])
-            case nil: ()
+        }
+        effect[keyPath: binding] = fence
+        encode(commandBuffer)
+        effect[keyPath: binding] = supplied
+        try supplied.map { supplied throws(RenderingError) in
+            residency.retain(object: supplied)
+            try synchronize { [fence] encoder in
+                encoder.waitForFence(fence, beforeEncoderStages: .dispatch)
+                encoder.updateFence(supplied, afterEncoderStages: .dispatch)
             }
-            waits.encodeBarriers(in: encoder, at: .queue)
-            waits.encodeFenceWaits(in: encoder, residency: &residency)
-            encoder.updateFence(fence, afterEncoderStages: .dispatch)
-            encoder.endEncoding()
         }
-        residency.retain(fence: fence)
-        residency.retainReference(effect)
-        switch supplied {
-        case .some: encode(commandBuffer)
-        case nil:
-            effect[keyPath: binding] = fence
-            defer { effect[keyPath: binding] = nil }
-            encode(commandBuffer)
-        }
-        tracker.record(accesses, source: .metalFX(fence))
+        residency.retain(object: effect)
+        tracker.record(BarrierTracker.Accesses(usages.map { usage in usage.staged(in: .framework) }))
     }
 
-    private mutating func preparePass(
-        _ usages: [PassResourceUsage], stages: MTLStages, effect: ObjectIdentifier? = nil
-    ) throws(RenderingError) -> (BarrierTracker.Accesses, BarrierTracker.Dependencies) {
+    private func synchronize(_ encode: (any MTL4ComputeCommandEncoder) -> Void) throws(RenderingError) {
+        switch commandBuffer.makeComputeCommandEncoder() {
+        case let encoder?:
+            encode(encoder)
+            encoder.endEncoding()
+        case nil: throw .unavailable(.computeEncoder)
+        }
+    }
+
+    private mutating func admit(_ usages: [PassResourceUsage], stages: MTLStages) throws(RenderingError) -> BarrierTracker.Accesses {
         passCount += 1
         try RenderingError.require(passCount <= passLimit, .capacity(passCount, limit: passLimit))
-        try BarrierTracker.validate(usages, stages: stages)
-        let device = commandQueue.device
-        switch usages.first(where: { $0.resource.owningDevice.map { $0 !== device } ?? false }) {
-        case .some: throw .unmet(.sameDevice)
-        case nil: usages.forEach { residency.retain($0.resource) }
-        }
-        let accesses = BarrierTracker.Accesses(usages, effect: effect)
-        let dependencies = tracker.dependencies(for: accesses)
-        let aliases = dependencies.fences.values.filter { !$0.aliasStages.isEmpty }
-        switch aliases.count {
-        case 0: ()
-        default:
-            let encoder: any MTL4ComputeCommandEncoder =
-                switch commandBuffer.makeComputeCommandEncoder() {
-                case let encoder?: encoder
-                case nil: throw .unavailable(.computeEncoder)
-                }
-            aliases.forEach { wait in
-                residency.retain(fence: wait.fence)
-                encoder.waitForFence(wait.fence, beforeEncoderStages: .dispatch)
-            }
-            let before = aliases.reduce(MTLStages()) { stages, wait in stages.union(wait.aliasStages) }
-            encoder.barrier(afterStages: .dispatch, beforeQueueStages: before, visibilityOptions: .resourceAlias)
-            encoder.endEncoding()
-        }
-        return (accesses, dependencies)
+        try PassResourceUsage.validate(usages, stages: stages)
+        usages.forEach { usage in residency.retain(usage.resource) }
+        return BarrierTracker.Accesses(usages)
     }
 
-    private mutating func executePass<Encoder: MTL4CommandEncoder, Scope: RecordingScope & ~Copyable, Value>(
-        encoder: Encoder, label: String?, recording: (BarrierTracker.Accesses, BarrierTracker.Dependencies),
-        makeScope: (Encoder, consuming RecordingResidency, BarrierTracker, BarrierTracker.Accesses) -> Scope, _ body: (inout Scope) throws(RenderingError) -> Value
+    private mutating func run<Scope: RecordingScope & ~Copyable, Value>(
+        _ made: Scope.Encoder?, or missing: RenderingError.Resource, label: String?, accesses: BarrierTracker.Accesses, _ open: (Scope.Encoder, consuming PassRecording) -> Scope,
+        _ body: (inout Scope) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
-        defer { encoder.endEncoding() }
-        encoder.label = label
-        let (accesses, dependencies) = recording
-        dependencies.encodeBarriers(in: encoder, at: .queue)
-        dependencies.encodeFenceWaits(in: encoder, residency: &residency)
-        var scope = makeScope(encoder, Swift::exchange(&residency, with: RecordingResidency()), tracker, accesses)
-        defer {
-            swap(&residency, &scope.residency)
-            tracker.record(scope.accesses, source: .encoder)
-        }
-        let value = try body(&scope)
-        switch scope.recordingFailure {
-        case let failure?: throw failure
-        case nil: return value
+        switch made {
+        case nil: throw .unavailable(missing)
+        case let encoder?:
+            defer { encoder.endEncoding() }
+            encoder.label = label
+            tracker.barriers(for: accesses).encode(in: encoder, at: .queue, fence: fence, bridge: Scope.bridge)
+            var scope = open(encoder, PassRecording(residency: Swift::exchange(&residency, with: RecordingResidency()), queue: tracker, fence: fence, accesses: accesses))
+            defer {
+                swap(&residency, &scope.recording.residency)
+                tracker.record(scope.recording.accesses)
+            }
+            let value = try body(&scope)
+            switch scope.recording.failure {
+            case let failure?: throw failure
+            case nil: return value
+            }
         }
     }
 
     // --- [TIMESTAMPS]
 
     public mutating func writeTimestamp(counterHeap: any MTL4CounterHeap, index: Int) {
-        residency.retain(counterHeap: counterHeap)
+        residency.retain(counterHeap)
         commandBuffer.writeTimestamp(counterHeap: counterHeap, index: index)
     }
 
     mutating func measurePasses(labels: [String]) -> PassMeasurements? {
-        measurements = try? PassMeasurements(labels: labels, device: commandQueue.device, reusing: timestampHeap)
-        timestampHeap = measurements?.heap ?? timestampHeap
+        measurements = try? PassMeasurements(labels: labels, device: commandQueue.device)
         return measurements
     }
 
     // --- [SUBMISSION]
 
-    package func retainAllocations(_ retentions: SubmissionRetentions) { reservedAllocations.withLock { $0.allocations.append(contentsOf: retentions.allocations) } }
-
-    consuming func finish() -> FinishedPassGraph {
-        residency.retain(reservedAllocations.withLock { Swift::exchange(&$0, with: SubmissionRetentions()) }.allocations)
-        return FinishedPassGraph(
-            scratch: scratch, argumentTables: argumentTables, fences: fences, transients: transients, tracker: tracker, retentions: residency.finalize(), measurements: measurements,
-            timestampHeap: timestampHeap, submittedHistory: submittedHistory)
+    mutating func finish() throws(RenderingError) -> SubmissionRetentions {
+        residency.retain(reservedAllocations.withLock(\.self))
+        residency.retain(slot.scratch.buffers.map { $0 as any MTLAllocation })
+        let device = commandQueue.device
+        let retentions = residency.retentions
+        try RenderingError.require(retentions.resources.allSatisfy { allocation in allocation.owningDevice.map { $0 === device } ?? true }, .sameDevice)
+        return retentions
     }
-}
-
-struct FinishedPassGraph: ~Copyable {
-    var scratch: ScratchArena
-    var argumentTables: ArgumentTablePool
-    var fences: FencePool
-    var transients: TransientPool
-    var tracker: BarrierTracker
-    let retentions: SubmissionRetentions
-    let measurements: PassMeasurements?
-    let timestampHeap: (any MTL4CounterHeap)?
-    let submittedHistory: [ObjectIdentifier: @Sendable () -> Void]
 }
