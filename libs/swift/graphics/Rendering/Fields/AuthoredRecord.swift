@@ -134,15 +134,6 @@ public struct AuthoredRecord: Equatable, Sendable {
 
     package var reads: [Field] { members.compactMap(\.read) }
 
-    package var controls: [Member] {
-        members.filter { member in
-            switch member.content {
-            case .following: true
-            case .field, .picture, .rows: false
-            }
-        }
-    }
-
     package var pictures: [FieldPicture] {
         members.compactMap { member in
             switch member.content {

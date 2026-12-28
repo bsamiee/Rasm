@@ -217,11 +217,11 @@ extension AuthoredRecord {
             var storage = unsafe field_storage(
                 record: record, lists: arena.list(lists), list_count: lists.count, bytes: chain, capacity: Int(sized?.bytes ?? 0), pictures: slots, picture_capacity: Int(sized?.pictures ?? 0))
             let lowered = unsafe field_graph_lower(&graph, &storage)
-            let field = unsafe lowered.field == 0 ? nil : writer.order[Int(lowered.field) - 1]
+            let field = lowered.field == 0 ? nil : writer.order[Int(lowered.field) - 1]
             return lowered.refusal == .none
                 ? .success(lowered) : .failure(FieldRefusal(cause: lowered.refusal, field: field, reason: lowered.reason, entry: lowered.entry, part: lowered.part))
         }
-        return unsafe lower(into: nil, nil).flatMap { sized -> Result<LoweredRecord, FieldRefusal> in
+        return lower(into: nil, nil).flatMap { sized -> Result<LoweredRecord, FieldRefusal> in
             let chain = unsafe arena.room(Int(sized.bytes))
             let slots = unsafe arena.room(Int(sized.pictures) * MemoryLayout<field_picture_slot>.stride).bindMemory(to: field_picture_slot.self, capacity: Int(sized.pictures))
             return unsafe lower(into: chain, slots, sized: sized).map { lowered -> LoweredRecord in
