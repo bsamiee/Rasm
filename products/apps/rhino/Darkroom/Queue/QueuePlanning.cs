@@ -206,11 +206,11 @@ internal static class QueuePlanning {
             : PanelLayout.Setting(place, workspace.Queue.Target, QueueTarget.All(workspace.Queue.Output), PlaceText,
                 next => ViewRows.Edited(workspace.Document, place, queue => queue with { Target = next }));
         View failure = Preference("Night.OnFailure", workspace.Run.Work.Filter(_ => locked).Bind(static work => work.Data.Failure).IfNone(settings.Failure),
-            [new TakeFailure.Skip(), new TakeFailure.Last(), new TakeFailure.Stop()],
+            [new JobFailure.Skip(), new JobFailure.Last(), new JobFailure.Stop()],
             static failure => Wording.Write(LocalText.Culture, failure switch {
-                TakeFailure.Skip => "Night.Failure.Skip",
-                TakeFailure.Last => "Night.Failure.Last",
-                TakeFailure.Stop => "Night.Failure.Stop",
+                JobFailure.Skip => "Night.Failure.Skip",
+                JobFailure.Last => "Night.Failure.Last",
+                JobFailure.Stop => "Night.Failure.Stop",
             }),
             static (held, value) => held with { Failure = value });
         View after = Preference("Night.Afterwards", settings.After,

@@ -86,7 +86,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private const int RetainedProxySizes = 3;
 
     public static Seq<RenderChannel> CaptureChannels { get; } = FrameSource.ChannelsFor(toSeq(GuideRole.Items)).Strict();
-    public static int KeptPixelBytes { get; } = CaptureChannels.Sum(static channel => channel.PixelBytes);
+    public static int BytesPerPixel { get; } = CaptureChannels.Sum(static channel => channel.PixelBytes);
 
     private readonly StackRun _run;
     private readonly MetalRenderer _renderer;
@@ -135,9 +135,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            let metres = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
            select (UnitsNet.Length.FromMeters(range.Least * metres), UnitsNet.Length.FromMeters(range.Most * metres));
 
-    public Fin<FramePrint> Print => _run.Document.ToFin(Fault.Of(RhinoReason.Missing, nameof(StackRun.Document))).Map(doc => {
+    public Fin<RenderedView> Rendered => _run.Document.ToFin(Fault.Of(RhinoReason.Missing, nameof(StackRun.Document))).Map(doc => {
         FrameSource source = Source;
-        return new FramePrint(_run.Rendering ? source : this, doc, Camera) { Window = Some(source.Window), Time = Time, PreviousCamera = _run.PreviousCamera };
+        return new RenderedView(_run.Rendering ? source : this, doc, Camera) { Window = Some(source.Window), Time = Time, PreviousCamera = _run.PreviousCamera };
     });
 
     IO<Size> IRenderedFrame.Size => IO.pure(Camera.Pixels);
@@ -149,9 +149,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [OPENING]
 
-    public static IO<GradedFrame> Open(StackRun run, TakeFrame take, Option<DocumentStamp> stamp = default)
-        => Open(run with { Document = Some(take.Document), Time = take.Moment.Time, PreviousCamera = take.PreviousCamera }, take.Session, take.Camera, stamp);
-
     public static IO<GradedFrame> Open(StackRun run, RenderSession session, CameraView camera, Option<DocumentStamp> stamp = default)
         => from context in IO.lift(() => run with { Document = run.Document || session.Document }).OnMainThread
            from source in Captured(session, context)
@@ -159,14 +156,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                when(run.Rendering, frame.Follow(session).Scoped(Some(frame._scope))).As().Map(frame))
            select graded;
 
-    public static IO<GradedFrame> Open(StackRun run, FramePrint print, Option<DocumentStamp> stamp = default)
-        => FrameSource.Capture(print.Frame, run.Working, window: print.Window, document: Some(print.Document))
+    public static IO<GradedFrame> Open(StackRun run, RenderedView view, Option<DocumentStamp> stamp = default)
+        => FrameSource.Capture(view.Frame, run.Working, window: view.Window, document: Some(view.Document))
             .Bind(source => Made(run with {
-                Document = Some(print.Document),
+                Document = Some(view.Document),
                 Working = source.Working,
-                Time = print.Time || run.Time,
-                PreviousCamera = print.PreviousCamera || run.PreviousCamera,
-            }, print.Camera, source, stamp));
+                Time = view.Time || run.Time,
+                PreviousCamera = view.PreviousCamera || run.PreviousCamera,
+            }, view.Camera, source, stamp));
 
     private static IO<FrameSource> Captured(RenderSession session, StackRun run)
         => FrameSource.Capture(session.Frame, run.Working, window: session.DataWindow, document: run.Document);

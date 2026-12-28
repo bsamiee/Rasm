@@ -21,7 +21,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     Seq<Guid> Planned) {
     private sealed record CheckIndex(HashMap<Guid, Seq<RenderFinding>> Refusals, HashMap<string, Seq<Guid>> Affected, Seq<RenderFinding> MissingAssets);
 
-    private readonly (Option<WorkItem<QueueJob, QueueProgress>> Work, HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Rows) _takes
+    private readonly (Option<WorkItem<QueueJob, QueueProgress>> Work, HashMap<Guid, (QueuedRender Entry, Option<JobProgress> Take)> Rows) _takes
         = (Work, Indexed(Work));
 
     private readonly (RenderFindings Findings, Seq<Guid> Planned, CheckIndex Index) _checks = (Findings, Planned, Indexed(Findings, Planned));
@@ -38,10 +38,10 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published
         => toHashMap(from work in Work.ToSeq()
                      from checkpoint in work.Checkpoint.ToSeq()
-                     from take in checkpoint.Batch.Takes
+                     from take in checkpoint.Batch.Jobs
                      from destination in take.Destination.ToSeq()
                      from shot in take.Receipts
-                     from frames in checkpoint.Generations.Find(take.Take).ToSeq()
+                     from frames in checkpoint.Generations.Find(take.Job).ToSeq()
                      from kept in frames.Find(shot.Number.IfNone(SequenceNumber.MinValue).To()).ToSeq()
                      from pair in work.Data.Output.Targets.Zip(shot.Files)
                      select ((FileIdentity)new FileIdentity.Print(kept, pair.First.Recipe), (destination.Folder, pair.First, pair.Second)));
@@ -122,7 +122,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
                     : new Progress.Waiting()),
             None: () => Rendering == Some(entry) ? new Progress.Running(None) : new Progress.Waiting()));
 
-    public Option<TakeProgress> TakeOf(Guid entry) => Takes.Find(entry).Bind(static held => held.Take);
+    public Option<JobProgress> TakeOf(Guid entry) => Takes.Find(entry).Bind(static held => held.Take);
 
     public Option<string> Skipped(Guid entry) => TakeOf(entry).Bind(static take => take.Skipped);
 
@@ -144,12 +144,12 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
             ? Work.Filter(static work => work.Status is WorkStatus.Completed).Map(static work => work.UpdatedAt) : None;
         Option<(NodaTime.Duration Remaining, Instant Finish)> forecast = phase is TimelinePhase.Run && CanControlRenderer && !Paused && !Delivering
             ? Estimate.Bind(static estimate => estimate.Prediction) : None;
-        TakeFailure failure = Work.Bind(static work => work.Data.Failure).IfNone(Settings.Failure);
+        JobFailure failure = Work.Bind(static work => work.Data.Failure).IfNone(Settings.Failure);
         Seq<RunTimeline.Row> rows = entries.Map(entry => {
-            Option<TakeProgress> take = TakeOf(entry.Id);
+            Option<JobProgress> take = TakeOf(entry.Id);
             int saved = take.Map(static held => held.Receipts.Count).IfNone(0);
             bool active = !planning && Rendering == Some(entry.Id);
-            bool deferred = !planning && !active && failure is TakeFailure.Last && take.Exists(static held => held.PriorFailure.IsSome);
+            bool deferred = !planning && !active && failure is JobFailure.Last && take.Exists(static held => held.PriorFailure.IsSome);
             Option<string> reason = (!planning ? take.Bind(static held => held.Skipped) : None) || Missing(entry.Id);
             int work = !entry.Active || omitted.Contains(entry.Id) ? 0 : reason.IsSome ? planning ? 0 : saved : entry.Frames;
             Option<NodaTime.Duration> measured = Estimate.Bind(estimate => estimate.Observed(entry.Id));
@@ -204,11 +204,11 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     private CheckIndex Checks => _checks.Findings == Findings && _checks.Planned == Planned ? _checks.Index : Indexed(Findings, Planned);
 
-    private HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Takes => _takes.Work == Work ? _takes.Rows : Indexed(Work);
+    private HashMap<Guid, (QueuedRender Entry, Option<JobProgress> Take)> Takes => _takes.Work == Work ? _takes.Rows : Indexed(Work);
 
-    private static HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Indexed(Option<WorkItem<QueueJob, QueueProgress>> work)
+    private static HashMap<Guid, (QueuedRender Entry, Option<JobProgress> Take)> Indexed(Option<WorkItem<QueueJob, QueueProgress>> work)
         => work.Map(item => {
-            HashMap<Guid, TakeProgress> completed = item.Checkpoint.Map(static progress => progress.Batch.ByTake).IfNone([]);
+            HashMap<Guid, JobProgress> completed = item.Checkpoint.Map(static progress => progress.Batch.ByJob).IfNone([]);
             return toHashMap(item.Data.Entries.Map(entry => (entry.Id, (entry, completed.Find(entry.Id)))));
         }).IfNone([]);
 

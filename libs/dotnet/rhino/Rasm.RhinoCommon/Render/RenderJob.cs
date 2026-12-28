@@ -250,18 +250,13 @@ public sealed unsafe record RenderJob {
 
     internal Seq<Step<RenderSettings>> Steps => [.. View.Map(static view => view.Chosen).ToSeq(), .. Size.Map(static size => size.Chosen).ToSeq(), .. Settings];
 
-    public RenderJob ForMoment(RenderMoment moment, Option<CameraView> previous = default)
+    public RenderJob At(JobFrame frame, Option<CameraView> previous = default)
         => this with {
-            Camera = moment.Camera || Camera,
-            Settings = Settings + moment.Settings,
-            Time = moment.Time || Time,
-            PreviousCamera = previous || PreviousCamera,
+            Camera = frame.Camera || Camera,
+            Settings = Settings + frame.Settings,
+            Time = frame.Time || Time,
+            PreviousCamera = previous || PreviousCamera || frame.Camera,
         };
-
-    public IO<T> Take<T>(RhinoDoc doc, RenderMoment moment, Option<CameraView> previous, Func<TakeFrame, IO<T>> work) {
-        RenderJob job = ForMoment(moment, previous);
-        return job.Run(doc, session => TakeFrame.Read(doc, job, moment, session).Bind(work));
-    }
 
     // --- [FRAMING]
 

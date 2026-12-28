@@ -64,16 +64,6 @@ public closed record FrameSave(FileExtension Extension) {
     public StagedFile Staged(IRenderedFrame frame) => new(Parts, Extension, path => frame.Write(this, path));
 }
 
-public sealed record FramePrint(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {
-    public Option<NodaTime.Duration> Time { get; init; }
-    public Option<CameraView> PreviousCamera { get; init; }
-    public Option<Rectangle> Window { get; init; }
-
-    public static FramePrint Of(TakeFrame take) => new(take.Session.Frame, take.Document, take.Camera) {
-        Time = take.Moment.Time, PreviousCamera = take.PreviousCamera, Window = Some(take.Session.DataWindow),
-    };
-}
-
 public sealed class RenderFrame : IRenderedFrame {
     private readonly IO<Option<RenderWindow>> _window;
     private readonly Option<(RhinoDoc Document, CameraView Camera)> _owner;
