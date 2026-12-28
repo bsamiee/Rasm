@@ -21,12 +21,12 @@
             "tuft": 0.0005,
             "nap": 3e-5
         },
-        "handled_paper": { "source": "Long folds of a railroad map of 1891, Library of Congress 95682120 (public domain). Their color at 0, 0.25, 0.7 and 1.5 mm follows this fall within 1 percent", "base": "paper", "whitening": 0.12, "grime": [0.56, 0.42, 0.29], "gathered": 0.87, "spread": 0.00055 },
+        "handled_paper": { "source": "Long folds of a map of 1891, Library of Congress 95682120 (public domain), up to 1.5 mm away within 2 percent, the color of the sheet assumed", "base": "paper", "whitening": 0.12, "grime": [0.56, 0.42, 0.29], "gathered": 0.87, "spread": 0.00055 },
         "kraft": { "core": [0.52, 0.36, 0.22], "baring": 0.6, "whitening": 0.25, "roughness": 0.88, "tuft": 0.0007, "nap": 4e-5, "spread": 0.0005 },
         "foil": { "baring": 0.0, "roughness": 0.22, "tuft": 0.0001 },
         "film": { "core": [0.9, 0.9, 0.9], "baring": 0.0, "whitening": 1.1, "roughness": 0.35, "tuft": 0.0001, "spread": 0.0004 },
         "cloth": { "core": [0.72, 0.68, 0.6], "baring": 0.3, "roughness": 0.85, "tuft": 0.0005, "nap": 2e-5 },
-        "browned_paper": { "source": "Fold shadows of a map of 1862, Library of Congress 2003630414 (public domain), at six distances up to 6 mm within 1 percent: the same matter, more of it and farther", "base": "handled_paper", "gathered": 2.0, "spread": 0.0023 }
+        "browned_paper": { "source": "Fold shadows of a map of 1862, Library of Congress 2003630414 (public domain), up to 6 mm away within 2 percent by the same matter, the color of the sheet assumed", "base": "handled_paper", "gathered": 2.0, "spread": 0.0023 }
     },
     "material_split": { "gash": { "source": "Holes at 5 of 16 crossings of a map of 1891, a split 15 and 42 mm long from one crossing of a map of 1918, one rim bared by 0.67 mm, Library of Congress 95682120 and 2008620446 (public domain)", "width": 0.0046, "length": 0.017, "crossings": 0.5, "baring": 0.00067 } },
     "material_strands": {
