@@ -49,7 +49,7 @@ public sealed record DistanceProgram(Seq<field_instruction> Steps, [property: De
                 new Vector4(half,
                     shape.Kind.Map(ellipse: shape.Exponent, box: shape.Roundness, polygon: shape.Sides, ring: shape.Exponent, cross: shape.Inset, heart: 0f, triangle: shape.Apex),
                     shape.Kind.Map(ellipse: 0f, box: 0f, polygon: shape.Inset, ring: 1f - shape.Inset, cross: shape.Roundness, heart: 0f, triangle: shape.Roundness)),
-                new Vector4(shape.Kind == ShapeKind.Polygon ? shape.Roundness : 0f, 0f, 0f, 0f)),
+                shape.Oval ? new Vector4(shape.Taper, shape.Bend, 0f, 0f) : new Vector4(shape.Kind == ShapeKind.Polygon ? shape.Roundness : 0f, 0f, 0f, 0f)),
             DistanceField.Capsule capsule => Leaf(shading_distance_field.capsule, frame, copies,
                 new Vector4(capsule.Start, capsule.End.X, capsule.End.Y), new Vector4(capsule.From, capsule.To, 0f, 0f)),
             DistanceField.Traced traced => Leaf(shading_distance_field.picture, frame * Matrix3x2.CreateScale(1f, -1f), copies,

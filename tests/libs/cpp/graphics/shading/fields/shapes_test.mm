@@ -68,6 +68,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Signed-distance primitives agree wi
             {primitive(shading_distance_field_ellipse, {2, 3, 4, 0}), {0, 3}, {0, 4}},
             {primitive(shading_distance_field_ellipse, {2, 2, 0.5F, 0}), {0.5F, 0.5F}, {0, 4}},
             {primitive(shading_distance_field_ellipse, {2, 2, 4, 0}), {squircle_diagonal, squircle_diagonal}, {0, 4}},
+            {primitive(shading_distance_field_ellipse, {2, 2, 2, 0}, {0.5F, 1, 0, 0}), {2, 2}, {0, 2}},
+            {primitive(shading_distance_field_ellipse, {2, 2, 2, 0}, {0.5F, 1, 0, 0}), {-2, 0}, {0, 4}},
             {primitive(shading_distance_field_box, {3, 2, 0, 0}), {4, 3}, {std::numbers::sqrt2_v<float>, 4}},
             {primitive(shading_distance_field_box, {3, 2, 0.5F, 0}), {3, 2}, {float(std::numbers::sqrt2 - 1), 4}},
             {primitive(shading_distance_field_polygon, {2, 2, 4, 0}), {0, 2}, {0, float(2 + std::numbers::sqrt2)}},

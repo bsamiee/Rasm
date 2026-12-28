@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -128,6 +129,13 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     public float Roundness { get; init; }
     public float Exponent { get; init; } = 2f;
+    [Description("How far an ellipse or ring narrows toward its upper tip, negative for the lower tip")]
+    [Range(-1d, 1d)]
+    public float Taper { get; init; }
+
+    [Description("Sideways bend at the upper tip of an ellipse or ring, in half widths")]
+    public float Bend { get; init; }
+
     public int Sides { get; init; } = 5;
     public float Inset { get; init; }
     public float Apex { get; init; }
@@ -139,11 +147,15 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     private float Scale(PixelExtent extent) => LongSide ? (float)int.Max(extent.Width, extent.Height) / extent.ShortSide : 1f;
 
+    internal bool Oval => Kind == ShapeKind.Ellipse || Kind == ShapeKind.Ring;
+
+    private float Span => Oval ? 1f + float.Abs(Taper) + float.Abs(Bend) : 1f;
+
     internal float Reach(PixelExtent extent, Vector2 origin) {
         Vector2 half = Half(extent);
         Vector2 outer = Kind == ShapeKind.Heart
             ? new Vector2(half.X)
-            : new Vector2(half.X * float.Max(1f, Kind == ShapeKind.Triangle ? float.Abs(Apex) : 1f), half.Y);
+            : new Vector2(half.X * float.Max(1f, Kind == ShapeKind.Triangle ? float.Abs(Apex) : Span), half.Y);
         float padding = Kind == ShapeKind.Ellipse ? 0f : float.Max(float.Abs(Roundness), float.Abs(Inset)) * float.Max(half.X, half.Y);
         return Vector2.Distance(origin, DistanceField.Point(extent, Placement.Center)) + outer.Length() + padding;
     }
@@ -160,8 +172,9 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
     internal Fin<DistanceField.Shape> Sized(Vector2 half) {
         bool solid = Positive(half.X) && Positive(half.Y);
         bool finite = float.IsFinite(Roundness) && float.IsFinite(Inset) && float.IsFinite(Apex);
+        bool oval = solid && Positive(Exponent) && Taper is >= -1f and <= 1f && float.IsFinite(Bend);
         return Fault.Unless(
-                Kind.Map(ellipse: solid && Positive(Exponent), box: true, polygon: Sides >= 3 && Positive(half.X) && finite, ring: solid && Positive(Exponent),
+                Kind.Map(ellipse: oval, box: true, polygon: Sides >= 3 && Positive(half.X) && finite, ring: oval,
                     cross: true, heart: Positive(half.X), triangle: solid && finite),
                 ImagingReason.Degenerate, (this, half))
             .Map(_ => new DistanceField.Shape(this, half));
@@ -170,12 +183,12 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
     }
 
     public UnitRect Bounds(PixelExtent extent) {
-        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
+        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * new Vector2(Span, 1f) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
         return new UnitRect(Within(center - reach), Within(center + reach));
     }
 
     public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent) {
-        Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Scale(extent));
+        Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Scale(extent)) / new Vector2(Span, 1f);
         return from width in ShortSideLength.Of(reach.X, extent)
                from height in ShortSideLength.Of(reach.Y, extent)
                select this with { Width = width, Height = height, Placement = Placement with { Center = Within((area.Low.Vector + area.High.Vector) / 2f) } };

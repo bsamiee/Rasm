@@ -20,7 +20,7 @@
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_distance_field : uint32_t {
     shading_distance_field_empty,
-    shading_distance_field_ellipse MEANING("Half its size, the exponent of its outline, 2 for an ellipse, and the share of its shorter half side left open in the middle, 0 for a whole one"),
+    shading_distance_field_ellipse MEANING("Half its size, the exponent of its outline, 2 for an ellipse, and the share of its shorter half side left open in the middle. The next pair narrows one tip from -1 to 1 and bends the positive tip sideways in half widths"),
     shading_distance_field_box MEANING("Half its size, the radius of its corners as a share of its shorter half side, then their smoothness, 0 for round corners and 1 for continuous ones"),
     shading_distance_field_polygon,
     shading_distance_field_cross,
@@ -624,6 +624,24 @@ static inline auto superellipse(const float2 extent, const float exponent, const
     };
 }
 
+static inline auto bent_oval(const float4 figure, const float2 profile) {
+    const auto oval = superellipse(figure.xy, figure.z, figure.w);
+    return [=](const auto x, const auto y) {
+        const auto bent = [&] {
+            const Dual<2> up(primal(y), float2(0.0F, 1.0F));
+            const Dual<2> across(primal(x), float2(1.0F, 0.0F));
+            const Dual<2> along = max(-1.0F, min(up / figure.y, 1.0F));
+            const Dual<2> tip = max(along, 0.0F);
+            const Dual<2> width = max(1.0F - profile.x * along, FLT_EPSILON);
+            const auto point = oval((across - figure.x * profile.y * tip * tip * tip) / width, up);
+            const Dual<2> rate = length(gradient(point.distance));
+            const Dual<2> distance = rate.value > 0.0F ? point.distance / rate : point.distance;
+            return Shape_sample{chained(distance, x, y), point.width * width.value, point.gap * width.value};
+        };
+        return metal::any(metal::abs(profile) > 0.0F) ? bent() : oval(x, y);
+    };
+}
+
 static inline auto rounded_box(const float2 extent, const float radius, const float exponent = 2.0F) {
     return [=](const auto x, const auto y) {
         using metal::abs;
@@ -923,7 +941,7 @@ template <typename Number, typename Pictures = No_pictures>
         case shading_distance_field_empty:
             return {};
         case shading_distance_field_ellipse:
-            return drawn(superellipse(first.xy, first.z, first.w));
+            return drawn(bent_oval(first, second.xy));
         case shading_distance_field_box:
             return drawn(Rounded_rectangle{first.xy, float4(first.z * narrow), first.w});
         case shading_distance_field_polygon:

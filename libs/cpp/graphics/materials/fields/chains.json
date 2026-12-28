@@ -1,5 +1,36 @@
 {
+    "field_figure": {
+        "boteh": { "base": "oval", "source": "Original drop on a cubic spine. The tip sweeps 25.6 mm over a 40 mm rise. Width, taper and exponent are design choices.", "shape": { "first": [0.016, 0.04, 2, 0], "second": [0.82, 1.6, 0, 0] } },
+        "half_drop": { "base": "tiled", "source": "Four columns across a 274 mm swatch. Alternate columns drop by half a repeat.", "shape": { "frame": { "rows": { "[0]": [0.0685, 0.0685], "[1]": [0, 0.137] } } } }
+    },
     "chains": {
+        "nested_paisley": {
+            "width": 0.274,
+            "synonyms": ["boteh", "paisley"],
+            "source": "A new drawing in indigo, madder and gold. Inner heights are three quarters and half the outer height. Each bend in meters decreases as the cube of the height so all three spines coincide. Petal count, proportions and colors are design choices.",
+            "fields": {
+                "outer": { "stage": "field_shape", "depth": 1, "figures": [{ "base": "half_drop" }, { "base": "boteh" }] },
+                "middle": { "stage": "field_shape", "depth": 1, "figures": [{ "base": "half_drop" }, { "base": "boteh", "shape": { "first": [0.011, 0.03, 2, 0], "second": [0.82, 0.9818182, 0, 0] } }] },
+                "inner": { "stage": "field_shape", "depth": 1, "figures": [{ "base": "half_drop" }, { "base": "boteh", "shape": { "first": [0.007, 0.02, 2, 0], "second": [0.82, 0.45714286, 0, 0] } }] },
+                "flower": {
+                    "stage": "field_shape",
+                    "depth": 1,
+                    "place": { "origin": [0, -0.008, 0] },
+                    "figures": [
+                        { "base": "half_drop", "shape": { "second": [1, 0, 2, 0] } },
+                        { "base": "turned", "shape": { "frame": { "rows": { "[2]": [0, 0.003] } }, "second": [8, 0, 1, 0] } },
+                        { "base": "oval", "shape": { "first": [0.0011, 0.0028, 2, 0], "second": [-0.5, 0.28, 0, 0], "frame": { "rows": { "[2]": [0, -0.003] } } } }
+                    ]
+                }
+            },
+            "stages": [
+                { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.007, 0.014, 0.026] } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.71, 0.37, 0.078, 0], "share": { "field": "outer", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.39, 0.037, 0.028, 0], "share": { "field": "middle", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.016, 0.079, 0.161, 0], "share": { "field": "inner", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.95, 0.86, 0.65, 0], "share": { "field": "flower", "lane": "w" } }
+            ]
+        },
         "star_compartments": {
             "width": 0.24,
             "source": "Kaplan’s dodecagon and hexagon net. Four repeats across a 24 cm panel set the side length. The plum, madder, slate, saffron and ivory inks, band proportions and variation are design choices.",
