@@ -94,7 +94,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.PlugIns/Rasm.RhinoCommon.PlugIns.csproj" Exclude="@(ProjectReference->'%(FullPath)')" /> <!-- Host sources open sessions and documents through this package and the ones it references -->
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" Exclude="@(ProjectReference->'%(FullPath)')" /> <!-- Host sources open sessions and documents through this package and the ones it references -->
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" Exclude="@(ProjectReference->'%(FullPath)')" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <ProjectReference Update="$(RepositoryRoot)products/apps/rhino/*/*.csproj" OutputItemType="RhinoPlugIn" ReferenceOutputAssembly="false" Private="false" /> <!-- Suites load the shell Rhino loads and compile against its body -->
         <ProjectReferenceTargets Include="Build" Targets="GetPlugInBody" SkipNonexistentTargets="true" Condition="@(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))" />

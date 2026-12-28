@@ -181,7 +181,7 @@ public sealed record TextureBake(RhinoObject Owner, Size Size) {
     public bool AllowCancel { get; init; }
 
     public unsafe IO<Seq<BakeSide>> Needed(ChangeQueue.BakingFunctions functions, Guid renderer)
-        => IO.lift(() => Native.Value<rhino_bake_need>(this, need => Pinned(surface => RenderNative.rhino_texture_bake_need_read(&surface, (uint)functions, renderer, need)), this))
+        => IO.lift(() => Native.Value<rhino_bake_need>(this, need => Pinned(surface => NativeMethods.rhino_texture_bake_need_read(&surface, (uint)functions, renderer, need)), this))
             .Map(static Seq<BakeSide> (need) => (need.needed, need.double_sided) switch {
                 (false, _) => [],
                 (true, false) => [BakeSide.Front],
@@ -194,7 +194,7 @@ public sealed record TextureBake(RhinoObject Owner, Size Size) {
                 surface = surface, channel = (uint)channel, width = Size.Width, height = Size.Height, front = Side is BakeSide.Front,
                 asynchronous = Asynchronous, allow_cancel = AllowCancel,
             };
-            return RenderNative.rhino_texture_bake(&request, rows, state);
+            return NativeMethods.rhino_texture_bake(&request, rows, state);
         }), this).Bind(Fin<Option<FilePath>> (result) => result switch {
             (rhino_bake_state.written, [var name]) => FilePath.From(name).Map(static path => Some(path)),
             (rhino_bake_state.written, _) => Fault.Of(RhinoReason.Missing, (Owner.Id, channel)),

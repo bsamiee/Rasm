@@ -58,7 +58,7 @@ internal static class ModeStore {
 
     internal static unsafe IO<Guid> Concept
         => (Native.Available
-            ? IO.lift(static () => Native.Value<Guid>(nameof(Concept), DisplayNative.rhino_display_mode_concept_read))
+            ? IO.lift(static () => Native.Value<Guid>(nameof(Concept), NativeMethods.rhino_display_mode_concept_read))
             : Scopes.Acquired(Calls.Many(static () => DisplayModeDescription.GetDisplayModes()))
                 .Bind(static modes => IO.lift(() => modes.Filter(static mode => string.Equals(mode.EnglishName, nameof(Concept), StringComparison.Ordinal))
                     .Head.Map(static mode => mode.Id).ToFin(Fault.Of(RhinoReason.Missing, nameof(Concept))))).Bracket())
@@ -163,7 +163,7 @@ internal static class ModeStore {
     private static IO<T> Configured<T>(DisplayModeDefinition mode, Option<FolderPath> package, Func<DisplayModeDescription, ModeTable, ModePatch, IO<T>> body)
         => Based(mode.Base, mode.AsRegistered, draft =>
             from required in mode.Pipeline.Traverse(pipeline => Native.Available
-                ? IO.lift(() => Native.Value<Unit>(pipeline.Id, _ => DisplayNative.rhino_display_pipeline_find(pipeline.Id)))
+                ? IO.lift(() => Native.Value<Unit>(pipeline.Id, _ => NativeMethods.rhino_display_pipeline_find(pipeline.Id)))
                 : IO.fail<Unit>(Native.Unavailable)).As()
             from staged in Staged(draft, mode.Style.Implied(), mode.Steps, (stated, typed) => mode.Overrides(stated, typed, package))
             from overlaid in Native.Available ? Overlay(draft, staged.Patch.Table) : unitIO
@@ -238,7 +238,7 @@ internal static class ModeStore {
 
     private static IO<T> Installed<T>(Guid id, Guid basis, bool exists, bool persistent, Func<DisplayModeDescription, IO<T>> body)
         => exists ? DisplayModes.With(id, body) :
-            (IO.lift(() => Native.Value<Unit>(id, _ => DisplayNative.rhino_display_mode_copy(basis, id, persistent)))
+            (IO.lift(() => Native.Value<Unit>(id, _ => NativeMethods.rhino_display_mode_copy(basis, id, persistent)))
              >> Scopes.Restoring(DisplayModes.With(id, body), Delete(id))).OnMainThread.Uninterrupted;
 
     internal static IO<Unit> Delete(Guid id)
@@ -246,7 +246,7 @@ internal static class ModeStore {
 
     private static unsafe IO<Option<Guid>> Publish(DisplayModeDescription draft)
         => (from published in IO.lift(() => Native.Value<rhino_mode_publication>(draft.Id,
-                value => DisplayNative.rhino_display_mode_publish((DisplayAttrsMgrListDesc*)draft.NonConstPointer(), value), draft))
+                value => NativeMethods.rhino_display_mode_publish((DisplayAttrsMgrListDesc*)draft.NonConstPointer(), value), draft))
             from signaled in when(published is rhino_mode_publication.payload, IO.lift(() => DisplayModes.Raise([draft.Id]))).As()
             select Conversions.Present(published is not rhino_mode_publication.unchanged, draft.Id)).OnMainThread.Uninterrupted;
 
@@ -283,7 +283,7 @@ internal static class ModeStore {
     // --- [NATIVE]
 
     internal static unsafe IO<HashSet<Guid>> Pipelines
-        => IO.lift(static () => Native.Rows<Guid, Guid>(nameof(Pipelines), static id => id, static rows => DisplayNative.rhino_display_mode_pipelines_read(*rows))
+        => IO.lift(static () => Native.Rows<Guid, Guid>(nameof(Pipelines), static id => id, static rows => NativeMethods.rhino_display_mode_pipelines_read(*rows))
             .Map(static rows => toHashSet(rows))).OnMainThread;
 
     internal static unsafe IO<T> Read<T>(
@@ -296,7 +296,7 @@ internal static class ModeStore {
             using RowReceiver<Seq<(Guid Id, Light Light)>> lights = RowReceiver.Geometry<Guid, (Guid Id, Light Light)>(draft.Id,
                 static (id, geometry) => geometry.ToFin(Fault.Of(RhinoReason.Missing, id)).Bind(value => Conversions.Cast<Light>(value, id)).Map(light => (id, light)));
             Fin<rhino_mode_settings> called = lights.Explained(Native.Value<rhino_mode_settings>(draft.Id,
-                settings => DisplayNative.rhino_display_mode_read((DisplayAttrsMgrListDesc*)draft.NonConstPointer(), settings, rows.Rows, lights.Rows), draft));
+                settings => NativeMethods.rhino_display_mode_read((DisplayAttrsMgrListDesc*)draft.NonConstPointer(), settings, rows.Rows, lights.Rows), draft));
             return from table in rows.Take(called)
                    from rig in lights.Take(called)
                    from settings in called
@@ -325,7 +325,7 @@ internal static class ModeStore {
                 rows = first, row_count = (nuint)rows.Length,
             };
             return Native.Sent(settings, held => Native.Sent<rhino_mode_edit, Fin<Unit>>(edit with { settings = held }, whole =>
-                Native.Value<Unit>(draft.Id, _ => DisplayNative.rhino_display_mode_edit_apply((DisplayAttrsMgrListDesc*)draft.NonConstPointer(), whole), draft, appearance, lights)));
+                Native.Value<Unit>(draft.Id, _ => NativeMethods.rhino_display_mode_edit_apply((DisplayAttrsMgrListDesc*)draft.NonConstPointer(), whole), draft, appearance, lights)));
         }
     }
 }

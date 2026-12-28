@@ -219,7 +219,7 @@ internal sealed unsafe class ShapeArguments {
         request.document = doc.RuntimeSerialNumber;
         return Native.Value<rhino_shape_answer>(request.kind, answer => {
             rhino_shape_request sent = request;
-            return PlugInNative.rhino_shape_get(&sent, answer);
+            return NativeMethods.rhino_shape_get(&sent, answer);
         }, [held, .. owners]);
     }
 

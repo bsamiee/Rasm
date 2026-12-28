@@ -105,7 +105,7 @@ internal sealed record SubDStage(GeometryEdit Edit, SubD Staged, Conditions Cond
         rhino_status Apply(rhino_subd_edit_report* receipt, rhino_rows changes, int* refused) {
             fixed (rhino_subd_component* first = rows) {
                 rhino_subd_edit edit = new() { kind = kind, parameters = parameters, components = first, count = (nuint)rows.Length };
-                return ModelingNative.rhino_subd_edit_apply((ON_Geometry*)Interop.NativeGeometryNonConstPointer(Staged), &edit, receipt, changes, refused);
+                return NativeMethods.rhino_subd_edit_apply((ON_Geometry*)Interop.NativeGeometryNonConstPointer(Staged), &edit, receipt, changes, refused);
             }
         }
 
@@ -286,7 +286,7 @@ public closed record SubDEdit : GeometryEdit {
     // --- [PREVIEW]
 
     public static unsafe IO<Unit> Preview(RhinoDoc document, Guid subject, Option<SubD> shown)
-        => Scopes.Acquired(shown.Traverse(static subd => Calls.Copied(subd)).As()).Bind(held => IO.lift(() => Native.Value<Unit>(subject, _ => ModelingNative.rhino_subd_dynamic_display_set(
+        => Scopes.Acquired(shown.Traverse(static subd => Calls.Copied(subd)).As()).Bind(held => IO.lift(() => Native.Value<Unit>(subject, _ => NativeMethods.rhino_subd_dynamic_display_set(
                 new() { document = document.RuntimeSerialNumber, id = subject },
                 (ON_Geometry*)held.Map(static subd => Interop.NativeGeometryConstPointer(subd)).IfNone(nint.Zero)), held)))
             .Bracket().OnMainThread;
@@ -301,7 +301,7 @@ public sealed record SubDSymmetry {
 
     public static unsafe IO<Option<(SubDSymmetry Symmetry, bool Holds)>> Of(SubD subd)
         => Calls.OnGeometry([subd], IO.lift(() => Native.Value<rhino_subd_symmetry_state>(subd.ObjectType, state =>
-                ModelingNative.rhino_subd_symmetry_read((ON_Geometry*)Interop.NativeGeometryConstPointer(subd), state), subd)
+                NativeMethods.rhino_subd_symmetry_read((ON_Geometry*)Interop.NativeGeometryConstPointer(subd), state), subd)
             .Found
             .Bind(static found => found.Traverse(static state => Conversions.Known(state.symmetry.kind).Map(kind => (Symmetry: new SubDSymmetry {
                 Mirror = Conversions.Present(kind is not rhino_subd_symmetry_kind.rotate, state.symmetry.mirror),
@@ -312,7 +312,7 @@ public sealed record SubDSymmetry {
     public static unsafe IO<Seq<ComponentIndex>> Sets(SubD subd, Seq<ComponentIndex> components)
         => Scopes.Acquired(Calls.Copied(subd)).Bind(own => IO.lift(() => own.Within(components).Bind(held => Native.Rows<ComponentIndex, ComponentIndex>(own.ObjectType, static row => row, rows => {
             fixed (ComponentIndex* first = held.AsSpan())
-                return ModelingNative.rhino_subd_symmetry_sets_read((ON_Geometry*)Interop.NativeGeometryConstPointer(own), first, (nuint)held.Count, *rows);
+                return NativeMethods.rhino_subd_symmetry_sets_read((ON_Geometry*)Interop.NativeGeometryConstPointer(own), first, (nuint)held.Count, *rows);
         }, own)))).Bracket();
 
     internal Fin<rhino_subd_symmetry> Lowered

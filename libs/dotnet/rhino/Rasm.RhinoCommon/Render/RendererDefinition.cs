@@ -194,12 +194,13 @@ public static class RenderRegistrations {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class RendererShell {
-    public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, Seq<Registration> registered)
+    public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host)
         where TDefinition : IDefined<RendererDefinition> {
         RendererDefinition definition = TDefinition.Definition;
         host.PerferBasicContent = definition.PreferBasicContent;
-        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition,
-            registered + definition.Engine.Viewport.Map(static _ => RenderRegistrations.Viewport<DefinedEngine<TDefinition>>()).ToSeq());
+        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition with {
+            Registered = definition.Registered + definition.Engine.Viewport.Map(static _ => RenderRegistrations.Viewport<DefinedEngine<TDefinition>>()).ToSeq(),
+        });
         return (plugIn, new RenderBody(definition, Session.For(typeof(TDefinition).Assembly).ThrowIfFail()));
     }
 }

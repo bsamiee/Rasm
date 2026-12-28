@@ -75,7 +75,7 @@ public static class HeldKeys {
 
     public static unsafe IO<HeldKey> Read
         => IO.lift(static () => Native.Available
-            ? Native.Value<rhino_input_state>(nameof(Read), static state => PlugInNative.rhino_input_state_read(document: 0, state)).Map(static state => (HeldKey)state.keys)
+            ? Native.Value<rhino_input_state>(nameof(Read), static state => NativeMethods.rhino_input_state_read(document: 0, state)).Map(static state => (HeldKey)state.keys)
             : PressedAt(Keyboard.Modifiers, Mouse.Buttons)).OnMainThread;
 
     private static HeldKey PressedAt(Keys keys, MouseButtons buttons)

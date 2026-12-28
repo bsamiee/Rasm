@@ -123,7 +123,7 @@ public static class Appearance {
     public static Fin<float> WorldAxesIconSize => ViewAids().Map(static aids => 2f * aids.axes_icon_length + 4f * aids.axes_icon_label_radius);
 
     private static unsafe Fin<rhino_view_aids> ViewAids(Option<bool> surfaceIndicators = default)
-        => Native.Value<rhino_view_aids>(nameof(ViewAids), prior => Native.Sent(surfaceIndicators, shown => DocumentNative.rhino_view_aids_exchange(shown, prior)));
+        => Native.Value<rhino_view_aids>(nameof(ViewAids), prior => Native.Sent(surfaceIndicators, shown => NativeMethods.rhino_view_aids_exchange(shown, prior)));
 
     // --- [ICONS]
 

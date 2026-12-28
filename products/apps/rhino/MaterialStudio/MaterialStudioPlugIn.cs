@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Toolbars;
 using Rasm.RhinoCommon.Render;
-using Rasm.RhinoCommon.Telemetry;
 
 namespace MaterialStudio;
 

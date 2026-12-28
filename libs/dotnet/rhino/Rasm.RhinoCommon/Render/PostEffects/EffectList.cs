@@ -191,7 +191,7 @@ public static class EffectList {
             => Data(Collection, id).Bind(row => IO.lift(() => {
                 RenderSettingsSource.Changed(before.Effects[id].On, written.Effects[id].On, row.On).Iter(on => row.On = on);
                 RenderSettingsSource.Changed(before.Effects[id].Shown, written.Effects[id].Shown, row.Shown).Iter(shown => row.Shown = shown);
-                return Native.Available ? Native.Value<byte>(id, _ => RenderNative.rhino_post_effect_parameters_restore(
+                return Native.Available ? Native.Value<byte>(id, _ => NativeMethods.rhino_post_effect_parameters_restore(
                     (ON_PostEffects*)Collection.CppPointer, (ON_PostEffects*)before.Collection.CppPointer, (ON_PostEffects*)written.Collection.CppPointer, id),
                     Collection, before.Collection, written.Collection).Map(static _ => unit) : unit;
             }));
@@ -211,7 +211,7 @@ public static class EffectList {
                         PostEffectType.Late => rhino_post_effect_stage.late,
                     },
                 };
-                return RenderNative.rhino_post_effect_parameter_write((ON_PostEffects*)effects.CppPointer, &written);
+                return NativeMethods.rhino_post_effect_parameter_write((ON_PostEffects*)effects.CppPointer, &written);
             }))), effects)));
 
     // --- [TONE_MAPPING]

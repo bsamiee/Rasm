@@ -22,6 +22,7 @@ namespace Rasm.Grasshopper;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record GrasshopperPluginDefinition {
+    public Seq<Hosted> Registered { get; init; }
     public Option<IIcon> Icon { get; init; }
     public Option<string> Licence { get; init; }
     public Option<string> Agreement { get; init; }
@@ -40,15 +41,12 @@ public sealed record PluginMembers(Action OnLoaded, IIcon Icon, Func<Assembly[]>
 }
 
 public closed record Hosted(Type Marker) {
-    internal sealed record Plugin(Type Marker, Func<GrasshopperPluginDefinition> Definition) : Hosted(Marker);
-
     internal sealed record Data(Type Marker, IO<(Type Host, Guid Id)> Registered, Func<Fin<Unit>> Checked) : Hosted(Marker);
 
     internal sealed record Object(Type Marker, Func<Fin<ObjectFactory>> Host) : Hosted(Marker);
 
     public Fin<Unit> Check()
         => Try.lift(() => this switch {
-            Plugin { Definition: var declared } => ignore(declared()),
             Data { Checked: var valid } => valid(),
             Object { Host: var host } => host().Map(static _ => unit),
         }).Run();
@@ -77,8 +75,6 @@ file sealed class HostedAssembly(Assembly body, Func<Fin<Seq<Fin<Type>>>> regist
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Hosting {
-    public static Hosted Plugin<TMarker>() where TMarker : IDefined<GrasshopperPluginDefinition> => new Hosted.Plugin(typeof(TMarker), static () => TMarker.Definition);
-
     public static Hosted Data<TMarker>() where TMarker : IDefined<TypeDefinition>
         => new Hosted.Data(typeof(TMarker), IO.lift(TypeDefinition.Binding<TMarker>.Register), TypeDefinition.Binding<TMarker>.Check);
 
@@ -94,22 +90,16 @@ public static class Hosting {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class PluginShell {
-    public static PluginMembers PlugIn<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<PlugInDefinition> {
+    public static PluginMembers Attach<TDefinition>(Plugin host, bool standalone) where TDefinition : IDefined<GrasshopperPluginDefinition> {
         Assembly body = typeof(TDefinition).Assembly;
-        return Members(host, body, hosted, hosted.Choose(static item => Optional(item as Hosted.Plugin)), () => Session.Run(
-            from id in IO.lift(Conversions.Identified(body))
-            from loaded in InstalledPlugIns.Load(id)
-            select unit));
-    }
-
-    internal static PluginMembers Members(Plugin host, Assembly body, Seq<Hosted> hosted, Seq<Hosted.Plugin> plugins, Func<Fin<Unit>> load) {
-        Fin<GrasshopperPluginDefinition> declared = plugins switch {
-            [] => new GrasshopperPluginDefinition(),
-            [var plugin] => Claimed(plugin.Marker, () => Fin.Succ(plugin.Definition())),
-            _ => Fault.Of(RhinoReason.Taken, plugins.Map(static plugin => plugin.Marker)),
-        };
+        Fin<GrasshopperPluginDefinition> declared = Claimed(typeof(TDefinition), static () => Fin.Succ(TDefinition.Definition));
         GrasshopperPluginDefinition definition = declared.IfFail(static _ => new GrasshopperPluginDefinition());
-        HostedAssembly harvested = new(body, () => load().Bind(_ => Session.For(body)).Bind(owner => owner.Run(IO.lift(() => Registered(hosted)))));
+        HostedAssembly harvested = new(body, () => Load().Bind(_ => Session.For(body)).Bind(owner => owner.Run(IO.lift(() => Registered(definition.Registered)))));
+        Fin<Unit> Load() => standalone
+            ? Session.For(body).Map(static _ => unit).BindFail(_ => Started(host, body))
+            : Session.Run(from id in IO.lift(Conversions.Identified(body))
+                          from loaded in InstalledPlugIns.Load(id)
+                          select unit);
         return new(
             () => ignore(harvested.Admit(host, definition.SkipsRefused, declared).Bind(_ => Session.For(body)).Map(owner => owner.StartAsync(Opened(definition).Scoped())).ThrowIfFail()),
             definition.Icon.IfNone(() => ComponentIcons.Conventional(body, IconResource.Mark).IfNone(() => StandardIcons.LetterDisc(host.Name))),
@@ -167,15 +157,8 @@ public static class PluginShell {
             (host, id));
 
     private static Fin<T> Claimed<T>(Type marker, Func<Fin<T>> claim) => Try.lift(claim).Run().MapFail(error => Fault.Of(RhinoReason.Declined, marker, inner: error));
-}
 
-public static class StandaloneShell {
-    public static PluginMembers Standalone<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<GrasshopperPluginDefinition> {
-        Assembly body = typeof(TDefinition).Assembly;
-        Seq<Hosted.Plugin> plugins = Seq(new Hosted.Plugin(typeof(TDefinition), static () => TDefinition.Definition))
-            + hosted.Choose(static item => Optional(item as Hosted.Plugin).Filter(static plugin => plugin.Marker != typeof(TDefinition)));
-        return PluginShell.Members(host, body, hosted, plugins, () => Session.For(body).Map(static _ => unit).BindFail(_ => Started(host, body)));
-    }
+    // --- [SESSION]
 
     private static Fin<Unit> Started(Plugin host, Assembly body)
         => Conversions.Identified(body)

@@ -170,7 +170,7 @@ public closed record CurveEdit : GeometryEdit {
                 rhino_curve_symmetry symmetry = new() {
                     plane = symmetric.Plane, radius = Conversions.Unset(symmetric.Radius), tolerance = conditions.Tolerances.Absolute, rotate = symmetric.Turned,
                 };
-                return ModelingNative.rhino_curve_symmetrize((ON_Geometry*)Interop.NativeGeometryConstPointer(nurbs), &symmetry, (ON_Geometry**)made);
+                return NativeMethods.rhino_curve_symmetrize((ON_Geometry*)Interop.NativeGeometryConstPointer(nurbs), &symmetry, (ON_Geometry**)made);
             }, nurbs))).Bracket()),
             Involute { Start: var start } => Step.Then<Curve>(curve =>
                 from at in IO.lift(() => curve.Parameter(start))

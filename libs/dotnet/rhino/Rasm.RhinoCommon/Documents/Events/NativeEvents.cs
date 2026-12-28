@@ -26,7 +26,7 @@ internal static unsafe class NativeEvents {
     private static IO<Unit> Registered(string label, rhino_watch watch, NativeEntry<rhino_event> receive)
         => Native.Register(label, receive, (session, context, handle) => {
             rhino_watch held = watch;
-            return DocumentNative.rhino_watch_register(session, &held, new() { on = &Raised, released = &Native.Released, context = context }, handle);
+            return NativeMethods.rhino_watch_register(session, &held, new() { on = &Raised, released = &Native.Released, context = context }, handle);
         }).Map(static _ => unit);
 
     [SupportedOSPlatform("macos")]

@@ -265,7 +265,7 @@ internal static unsafe class MorphControls {
                 };
                 return Native.Geometry<MorphControl>(cage, control => {
                     rhino_control_definition input = definition;
-                    return ModelingNative.rhino_morph_control_create(&input, (ON_Geometry**)control);
+                    return NativeMethods.rhino_morph_control_create(&input, (ON_Geometry**)control);
                 }, guides);
             }
         }
@@ -289,7 +289,7 @@ internal static unsafe class MorphControls {
             RowReceiver.Spanned<rhino_control_definition, Fin<(rhino_control_kind, Morph.Cage, rhino_morph_settings)>>(control.ObjectType, static rows => Raised(rows[0]));
         using RowReceiver<Seq<GeometryBase>> guides = RowReceiver.Geometry(control.ObjectType, static made => Calls.Validated<GeometryBase>(made.ValueUnsafe(), nameof(CageShape)));
         Fin<byte> called = guides.Explained(Native.Value<byte>(control.ObjectType,
-            _ => ModelingNative.rhino_morph_control_read((ON_Geometry*)Interop.NativeGeometryConstPointer(control), definition.Rows, guides.Rows), control));
+            _ => NativeMethods.rhino_morph_control_read((ON_Geometry*)Interop.NativeGeometryConstPointer(control), definition.Rows, guides.Rows), control));
         return from stated in definition.Take(called)
                from read in stated
                from held in guides.Take(called)

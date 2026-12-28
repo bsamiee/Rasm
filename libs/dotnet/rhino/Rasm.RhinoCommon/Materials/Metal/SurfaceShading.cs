@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Metal;
 using ObjCRuntime;
 using Rasm.Imaging.Shading;
@@ -15,8 +16,10 @@ namespace Rasm.RhinoCommon.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SupportedOSPlatform("macos")]
 internal sealed record ShadedSurface(ReachedSurface Reached, TextureMapping Mapping, Transform ToMaterialMeters, bool Translucent);
 
+[SupportedOSPlatform("macos")]
 internal sealed unsafe class SurfaceShading {
     private readonly rhino_handle _shading;
 
@@ -26,7 +29,7 @@ internal sealed unsafe class SurfaceShading {
         => from scope in IO.env
            from handle in Native.Register<Func<rhino_shading_event, Fin<rhino_status>>>(document.RuntimeSerialNumber,
                raised => Session.Run(changed(raised).Scoped(Some(scope)), nameof(SurfaceShading)).Map(static _ => rhino_status.done),
-               (session, context, handle) => ShadingNative.rhino_shading_register(session, document.RuntimeSerialNumber, rhino_shading_flags.none,
+               (session, context, handle) => NativeMethods.rhino_shading_register(session, document.RuntimeSerialNumber, rhino_shading_flags.none,
                    new() { @on = &Raised, released = &Native.Released, context = context }, handle))
            select new SurfaceShading(handle);
 
@@ -57,7 +60,7 @@ internal sealed unsafe class SurfaceShading {
                     })];
                 fixed (rhino_shaded_surface* first = rows) {
                     rhino_shading_edit edit = new() { surfaces = first, surface_count = (nuint)rows.Length, replaces_surfaces = true };
-                    rhino_status status = ShadingNative.rhino_shading_edit_apply(session, _shading, &edit);
+                    rhino_status status = NativeMethods.rhino_shading_edit_apply(session, _shading, &edit);
                     GC.KeepAlive(surfaces);
                     return status;
                 }
@@ -68,7 +71,7 @@ internal sealed unsafe class SurfaceShading {
         => Native.Call<Unit>(nameof(Light), (session, _) => {
             rhino_status status = Native.Sent(around.Map(Row), row => {
                 rhino_shading_edit edit = new() { environment = row, replaces_environment = true };
-                return ShadingNative.rhino_shading_edit_apply(session, _shading, &edit);
+                return NativeMethods.rhino_shading_edit_apply(session, _shading, &edit);
             });
             GC.KeepAlive(around);
             return status;
@@ -88,11 +91,12 @@ internal sealed unsafe class SurfaceShading {
     internal IO<ShadingSnapshot> Snapshot(Guid viewport)
         => Scopes.Acquired(
                 Native.Call<(rhino_shading_view View, nint Snapshot)>(viewport, (session, opened) =>
-                    ShadingNative.rhino_shading_snapshot_open(session, _shading, viewport, &opened->View, (rhino_shading_snapshot**)&opened->Snapshot)),
-                static held => IO.lift(() => ShadingNative.rhino_shading_snapshot_close((rhino_shading_snapshot*)held.Snapshot)))
+                    NativeMethods.rhino_shading_snapshot_open(session, _shading, viewport, &opened->View, (rhino_shading_snapshot**)&opened->Snapshot)),
+                static held => IO.lift(() => NativeMethods.rhino_shading_snapshot_close((rhino_shading_snapshot*)held.Snapshot)))
             .Map(static opened => new ShadingSnapshot(opened.Snapshot, opened.View.viewport, opened.View.generation));
 }
 
+[SupportedOSPlatform("macos")]
 internal sealed unsafe class ShadingSnapshot(nint snapshot, Guid viewport, ulong generation) {
     internal Guid Viewport { get; } = viewport;
     internal ulong Generation { get; } = generation;
@@ -101,7 +105,7 @@ internal sealed unsafe class ShadingSnapshot(nint snapshot, Guid viewport, ulong
         => IO.lift(() => Native.Sent(into.Map(static pixels => new rhino_shading_pixels {
             place_meters_rgba32float = (void*)(nint)pixels.Places.Handle, step_meters_per_pixel_rgba16float = (void*)(nint)pixels.Steps.Handle,
             first_pixel_x = (uint)pixels.First.X, first_pixel_y = (uint)pixels.First.Y, pixels_per_texel = (uint)pixels.Spacing,
-        }), pixels => Native.Rows<rhino_shading_area, rhino_shading_area>(Viewport, identity, areas => ShadingNative.rhino_shading_snapshot_read((rhino_shading_snapshot*)snapshot, pixels, *areas), into))
+        }), pixels => Native.Rows<rhino_shading_area, rhino_shading_area>(Viewport, identity, areas => NativeMethods.rhino_shading_snapshot_read((rhino_shading_snapshot*)snapshot, pixels, *areas), into))
             .Map(static areas => areas.Find(static area => area.visible_pixels > 0u)
                 .Map(static area => new Rectangle((int)area.first_pixel_x, (int)area.first_pixel_y, (int)area.pixel_width, (int)area.pixel_height))));
 
@@ -114,14 +118,14 @@ internal sealed unsafe class ShadingSnapshot(nint snapshot, Guid viewport, ulong
                     mean_texel = &texel, maps = shown, map_count = (nuint)rows.Length,
                     first_pixel_x = (uint)first.X, first_pixel_y = (uint)first.Y, pixels_per_texel = (uint)spacing,
                 };
-                return ShadingNative.rhino_shading_snapshot_show((rhino_shading_snapshot*)snapshot, &material, 1);
+                return NativeMethods.rhino_shading_snapshot_show((rhino_shading_snapshot*)snapshot, &material, 1);
             }
         }, maps));
 
     private static rhino_shading_map Row((IMTLTexture Texture, Seq<int> Floats) map) {
         rhino_shading_map row = new() { texture = (void*)(nint)map.Texture.Handle };
         Span<byte> lanes = row.texel_float_of_lane;
-        lanes.Fill(ShadingNative.rhino_shading_unused_lane);
+        lanes.Fill(NativeMethods.rhino_shading_unused_lane);
         map.Floats.Map(static place => (byte)place).ToArray().CopyTo(lanes);
         return row;
     }

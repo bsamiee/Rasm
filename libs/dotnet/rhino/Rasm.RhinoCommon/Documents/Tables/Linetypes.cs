@@ -187,7 +187,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
         return Step.Write<Linetype>(row => (ordered.Count, Native.Available) switch {
             (0, _) => IO.lift(row.RemoveTaper),
             (_, true) => IO.lift(() => Native.Pinned(ordered, pinned =>
-                Native.Value<byte>(ordered.Count, _ => DocumentNative.rhino_linetype_taper_set((ON_Linetype*)Native.NonConstPointer(row), pinned, (nuint)ordered.Count), row))).Map(unit),
+                Native.Value<byte>(ordered.Count, _ => NativeMethods.rhino_linetype_taper_set((ON_Linetype*)Native.NonConstPointer(row), pinned, (nuint)ordered.Count), row))).Map(unit),
             (2, false) when ordered[0].X is 0d && ordered[1].X is 1d => Managed(row, () => row.SetTaper(ordered[0].Y, ordered[1].Y)),
             (3, false) when ordered[0].X is 0d && ordered[2].X is 1d => Managed(row, () => row.SetTaper(ordered[0].Y, ordered[1], ordered[2].Y)),
             (_, false) => IO.fail<Unit>(Native.Unavailable),
@@ -212,7 +212,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             ? Native.GeometryRows<double, LinetypeShape>(
                     linetype.Name,
                     (offset, geometry) => Conversions.Required(geometry, subject: linetype.Name).Map(held => new LinetypeShape(held, offset)),
-                    rows => DocumentNative.rhino_linetype_shapes_read((ON_Linetype*)Native.ConstPointer(linetype), *rows),
+                    rows => NativeMethods.rhino_linetype_shapes_read((ON_Linetype*)Native.ConstPointer(linetype), *rows),
                     linetype)
             : Native.Unavailable;
 

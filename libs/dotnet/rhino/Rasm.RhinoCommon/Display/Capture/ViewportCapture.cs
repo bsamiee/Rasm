@@ -281,18 +281,18 @@ public sealed class ViewTile {
     private static unsafe Fin<T> Image<T>(object subject, ViewInfo view, rhino_view_capture request, Func<rhino_view_image, Fin<T>> read, DisplayModeDescription? draft = null)
         => Native.Rows<rhino_view_image, Fin<T>>(subject, read, rows => {
             rhino_view_capture capture = Stated(view, request, draft);
-            return DisplayNative.rhino_view_capture_read(&capture, *rows);
+            return NativeMethods.rhino_view_capture_read(&capture, *rows);
         }, view, draft).Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, subject))).Bind(identity);
 
     internal static unsafe IO<rhino_handle> Render(object subject, ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
         => Native.Acquire(subject, (session, render) => {
             rhino_view_capture capture = Stated(view, request, draft);
-            return DisplayNative.rhino_view_render_start(session, &capture, render);
+            return NativeMethods.rhino_view_render_start(session, &capture, render);
         });
 
     private static unsafe IO<Option<T>> Finished<T>(object subject, rhino_handle render, rhino_view_layer layer, Func<rhino_view_image, Fin<T>> read)
         => (from images in use(() => RowReceiver.Of(subject, read))
-            from called in Native.Call<byte>(subject, (session, _) => DisplayNative.rhino_view_render_read(session, render, layer, images.Rows)).Try().Run().As()
+            from called in Native.Call<byte>(subject, (session, _) => NativeMethods.rhino_view_render_read(session, render, layer, images.Rows)).Try().Run().As()
             from found in IO.lift(images.Take(called).Found)
             from value in IO.lift(found.Traverse(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, subject)).Bind(identity)).As())
             select value).Bracket();

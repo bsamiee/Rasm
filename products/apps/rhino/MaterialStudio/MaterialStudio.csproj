@@ -7,14 +7,10 @@
         <Description>Design brick, stone, wood and other surfaces at real size, place them on a model, and export their texture maps</Description>
         <PlugInId>25ff818a-4ae0-4bd6-9fb9-a967be5518f3</PlugInId>
         <SupportedPlatforms>macOS;Windows</SupportedPlatforms>
-        <GenerateRhinoToolbars>true</GenerateRhinoToolbars>
+        <PackageTags>material;texture;pbr;brick;masonry;stone;wood;tile;concrete;weathering</PackageTags>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Yak">
-        <YakKeyword Include="material;texture;pbr;brick;masonry;stone;wood;tile;concrete;weathering" />
-    </ItemGroup>
 
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
@@ -35,22 +31,8 @@
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Materials.Meshes/Rasm.Materials.Meshes.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Display/Rasm.RhinoCommon.Display.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Eto/Rasm.RhinoCommon.Eto.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Imaging/Rasm.RhinoCommon.Imaging.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Materials/Rasm.RhinoCommon.Materials.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Materials.Metal/Rasm.RhinoCommon.Materials.Metal.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Panels/Rasm.RhinoCommon.Panels.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.PlugIns/Rasm.RhinoCommon.PlugIns.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Render/Rasm.RhinoCommon.Render.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Telemetry/Rasm.RhinoCommon.Telemetry.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Widgets/Rasm.RhinoCommon.Widgets.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />

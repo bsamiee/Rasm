@@ -10,12 +10,6 @@
         <_SuiteHost>$(TestHost)$(BenchHost)</_SuiteHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="WPF Application" Condition="'$(_SuiteHost)' == 'wpf'">
-        <TargetFramework>$(RuntimeTargetFramework)-windows</TargetFramework>
-        <RuntimeIdentifiers />
-        <UseWPF>true</UseWPF>
-    </PropertyGroup>
-
     <PropertyGroup Label="Lock File" Condition="'$(_SuiteHost)' != '' and '$(_SuiteHost)' != 'rhino' and '$(NETCoreSdkRuntimeIdentifier)' != '$(MacOSRuntimeIdentifier)'">
         <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath> <!-- The committed lock holds the graph of the macOS app -->
         <RestoreLockedMode>false</RestoreLockedMode>

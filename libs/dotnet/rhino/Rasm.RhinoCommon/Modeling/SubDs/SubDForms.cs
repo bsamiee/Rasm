@@ -132,7 +132,7 @@ public sealed record LimitPatches(SubD.NurbsSurfaceType Size) : IOperation<SubD,
             static (rhino_subd_patch_region row, Option<GeometryBase> value) => Calls.Validated<NurbsSurface>(value.ValueUnsafe(), row.face.component).Map(surface => (surface, SubDRegion.Read(row.face),
                 (SubDRegion.Read(row.edges[0]), SubDRegion.Read(row.edges[1]), SubDRegion.Read(row.edges[2]), SubDRegion.Read(row.edges[3])),
                 Seq(row.vertices[0], row.vertices[1], row.vertices[2], row.vertices[3]))),
-            patches => ModelingNative.rhino_subd_patches_read((ON_Geometry*)Interop.NativeGeometryConstPointer(own), (byte)Size, *patches), own)
+            patches => NativeMethods.rhino_subd_patches_read((ON_Geometry*)Interop.NativeGeometryConstPointer(own), (byte)Size, *patches), own)
             .Map(static patches => new LimitShapes(patches)))).Bracket();
 }
 

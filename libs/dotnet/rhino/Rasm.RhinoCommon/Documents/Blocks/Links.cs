@@ -147,7 +147,7 @@ public static class Links {
         => Native.Available
             ? Commits.Write(doc, EditTransaction.Created(
                 IO.lift(() => Native.Value<Guid>(definition, copy => Native.Sent(name, text =>
-                    DocumentNative.rhino_block_linked_copy(doc.RuntimeSerialNumber, definition, text, update, copy)))),
+                    NativeMethods.rhino_block_linked_copy(doc.RuntimeSerialNumber, definition, text, update, copy)))),
                 made => Definitions.Remove(doc, made, Prune.Delete, deleteReferences: true)))
             : IO.fail<Guid>(Native.Unavailable);
 
@@ -155,7 +155,7 @@ public static class Links {
         => Native.Available
             ? Commits.Write(doc,
                 IO.lift(() => Native.Value<Unit>(definition, _ => Native.Sent(name, text =>
-                    DocumentNative.rhino_block_promote(doc.RuntimeSerialNumber, definition, text)))))
+                    NativeMethods.rhino_block_promote(doc.RuntimeSerialNumber, definition, text)))))
             : IO.fail<Unit>(Native.Unavailable);
 
     // --- [UPDATES]
@@ -211,7 +211,7 @@ public static class Links {
 
     public static unsafe IO<Seq<(LinkedLayer Authored, LinkedLayer Current)>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
         => IO.lift(() => Native.Refusing(refused => Native.Pinned(nested, ids => Native.Rows<rhino_linked_layer, (LinkedLayer Authored, LinkedLayer Current)>(
-            definition, static row => (Settings(row.id, row.reference_file), Settings(row.id, row.current)), rows => DocumentNative.rhino_block_linked_layers_read(
+            definition, static row => (Settings(row.id, row.reference_file), Settings(row.id, row.current)), rows => NativeMethods.rhino_block_linked_layers_read(
                 doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows, refused))))).OnMainThread;
 
     private static LinkedLayer Settings(Guid id, rhino_layer_settings row)

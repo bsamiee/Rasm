@@ -23,7 +23,7 @@ namespace Arches.Tests;
 public sealed class CommandSession : IAsyncLifetime {
     internal XDocument File { get; } = XDocument.Load(Path.ChangeExtension(RhinoPlatform.PlugInFile.To(), ".rui"));
 
-    public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<ArchesPlugIn>([.. Registered.Registration]));
+    public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<ArchesPlugIn>());
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

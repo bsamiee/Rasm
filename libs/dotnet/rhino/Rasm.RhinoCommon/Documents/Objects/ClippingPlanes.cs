@@ -83,7 +83,7 @@ public static unsafe class ClippingPlanes {
     // --- [DYNAMIC_DISPLAY]
 
     public static IO<bool> DynamicDisplay(RhinoDoc doc, Guid id, Option<bool> enabled = default)
-        => IO.lift(() => Native.Value<bool>(id, held => Native.Sent(enabled, stated => DocumentNative.rhino_clipping_dynamic_display_set(Native.Address(doc, id), stated, held)))).OnMainThread;
+        => IO.lift(() => Native.Value<bool>(id, held => Native.Sent(enabled, stated => NativeMethods.rhino_clipping_dynamic_display_set(Native.Address(doc, id), stated, held)))).OnMainThread;
 
     // --- [STEPS]
 

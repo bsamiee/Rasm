@@ -107,7 +107,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
         };
 
     private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryData data, int index, GeometryBase geometry, Option<ObjectAttributes> attributes)
-        => Native.Value<byte>((geometry.ObjectType, Index: index), _ => DocumentNative.rhino_history_result_update(
+        => Native.Value<byte>((geometry.ObjectType, Index: index), _ => NativeMethods.rhino_history_result_update(
                 (void*)data.m_pObjectPairArray, index, (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
                 (ON_3dmObjectAttributes*)attributes.Match(Some: Native.ConstPointer, None: static () => 0)),
                 geometry, attributes.ValueUnsafe(), data)
@@ -143,30 +143,30 @@ public static unsafe class Histories {
 
     private static IO<Func<RhinoObject, Seq<Guid>>> Children(RhinoDoc doc)
         => IO.lift(() => Native.Available
-            ? Native.Rows<rhino_history_link, rhino_history_link>(nameof(Graph), static link => link, links => DocumentNative.rhino_history_links_read(doc.RuntimeSerialNumber, *links))
+            ? Native.Rows<rhino_history_link, rhino_history_link>(nameof(Graph), static link => link, links => NativeMethods.rhino_history_links_read(doc.RuntimeSerialNumber, *links))
                 .Map(static links => links.ToLookup(static link => link.antecedent))
                 .Map<Func<RhinoObject, Seq<Guid>>>(static links => found =>
                     toSeq(links[found.Id]).Filter(link => found.IsReference || !link.reference).Map(static link => link.descendant).Strict())
             : Fin.Succ<Func<RhinoObject, Seq<Guid>>>(static found => Conversions.Rows(found.HistoryChildren())));
 
     public static IO<(bool MissingAntecedents, bool Descendant, bool Antecedent)> Relation(RhinoDoc doc, Guid id, Guid other)
-        => IO.lift(() => Native.Value<rhino_history_relation>((id, other), relation => DocumentNative.rhino_history_relation_read(Native.Address(doc, id), other, relation))
+        => IO.lift(() => Native.Value<rhino_history_relation>((id, other), relation => NativeMethods.rhino_history_relation_read(Native.Address(doc, id), other, relation))
             .Map(static relation => (relation.missing_antecedents, relation.descendant, relation.antecedent))).OnMainThread;
 
     public static IO<HistoryRecordInfo> RecordInfo(RhinoDoc doc, Guid recordId)
         => IO.lift(() => Native.Rows<rhino_history_record, Guid, Guid, Guid, Guid>(recordId, static id => id, static id => id,
-                (facts, antecedents, descendants) => DocumentNative.rhino_history_record_read(doc.RuntimeSerialNumber, recordId, facts, antecedents, descendants))
+                (facts, antecedents, descendants) => NativeMethods.rhino_history_record_read(doc.RuntimeSerialNumber, recordId, facts, antecedents, descendants))
             .Map(read => new HistoryRecordInfo(recordId, read.Value.command, read.Value.version, read.Rows, read.Extra))).OnMainThread;
 
     // --- [BREAKS]
 
     public static IO<int> Broken(bool reset = false)
-        => IO.lift(() => Native.Value<int>(reset, held => DocumentNative.rhino_history_broken_count_read(reset, held))).OnMainThread;
+        => IO.lift(() => Native.Value<int>(reset, held => NativeMethods.rhino_history_broken_count_read(reset, held))).OnMainThread;
 
     public static IO<Unit> ReportBroken(RhinoDoc doc, Option<Command> command = default, bool drag = false)
         => IO.lift(() => {
             Guid id = Conversions.Unset(command.Map(static held => held.Id));
-            return Native.Value<Unit>((id, drag), _ => DocumentNative.rhino_history_broken_report(doc.RuntimeSerialNumber, id, drag));
+            return Native.Value<Unit>((id, drag), _ => NativeMethods.rhino_history_broken_report(doc.RuntimeSerialNumber, id, drag));
         }).OnMainThread;
 
     // --- [REPLAY]
@@ -178,7 +178,7 @@ public static unsafe class Histories {
     public static IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body)
         => IO.lift(static () => Native.Available).Bind(native => native
             ? IO.lift(() => doc.RuntimeSerialNumber).OnMainThread
-                .Bind(static serial => Native.Acquire(serial, (session, handle) => DocumentNative.rhino_history_recording_pause(session, serial, handle)))
+                .Bind(static serial => Native.Acquire(serial, (session, handle) => NativeMethods.rhino_history_recording_pause(session, serial, handle)))
                 .Bind(_ => body).Bracket()
             : Paused(
                 s_recordingPause,
@@ -204,7 +204,7 @@ public static unsafe class Histories {
             .Bind(_ => body).Bracket();
 
     public static IO<Unit> Replay(RhinoDoc doc)
-        => IO.lift(() => Native.Value<byte>(doc.RuntimeSerialNumber, _ => DocumentNative.rhino_history_replay(doc.RuntimeSerialNumber))).OnMainThread.Map(static _ => unit);
+        => IO.lift(() => Native.Value<byte>(doc.RuntimeSerialNumber, _ => NativeMethods.rhino_history_replay(doc.RuntimeSerialNumber))).OnMainThread.Map(static _ => unit);
 
     // --- [PURGES]
 
@@ -215,7 +215,7 @@ public static unsafe class Histories {
             .OnMainThread;
 
     public static IO<Unit> PurgeRecord(RhinoDoc doc, Guid recordId)
-        => IO.lift(() => Native.Value<byte>(recordId, _ => DocumentNative.rhino_history_record_purge(doc.RuntimeSerialNumber, recordId)).Map(static _ => unit))
+        => IO.lift(() => Native.Value<byte>(recordId, _ => NativeMethods.rhino_history_record_purge(doc.RuntimeSerialNumber, recordId)).Map(static _ => unit))
             .OnMainThread;
 
     public static IO<(int Purged, Option<int> Hidden)> Purge(RhinoDoc doc, Option<ObjectTarget> objects = default)

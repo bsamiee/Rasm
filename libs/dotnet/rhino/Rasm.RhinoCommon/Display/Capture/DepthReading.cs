@@ -150,7 +150,7 @@ public sealed class DepthReading {
         return Native.Sent(region, area => Native.Rows<rhino_depth_snapshot, Fin<DepthReading>>(id, snapshot => Decoded(snapshot, camera), rows => {
             rhino_depth_source source = new() { viewport = id, document = document };
             rhino_depth_view request = view with { region = area };
-            return DisplayNative.rhino_depth_read(&source, &request, *rows);
+            return NativeMethods.rhino_depth_read(&source, &request, *rows);
         })).Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, id))).Bind(identity);
     }
 
@@ -199,7 +199,7 @@ public sealed class DepthReading {
                 ? Scopes.Acquired(Calls.Of(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
                 : IO.pure(entry)).OnMainThread
             from scene in Scopes.Acquired(IO.lift(() => Created(source with { Objects = objects }, projection)).OffMainThread,
-                static made => IO.lift(() => DisplayNative.rhino_depth_scene_destroy((rhino_depth_scene*)made)))
+                static made => IO.lift(() => NativeMethods.rhino_depth_scene_destroy((rhino_depth_scene*)made)))
             from grids in IO.env.Bind(environment => IO.lift(() => {
                 Fin<(double[] Depths, uint[]? Ids, uint[]? Triangles)> sampled = Native.Cancelable(stop => Sampled(scene, source, area, stop), environment.Token);
                 environment.Token.ThrowIfCancellationRequested();
@@ -227,7 +227,7 @@ public sealed class DepthReading {
                     plane_count = (nuint)region.Count,
                 })];
                 fixed (rhino_depth_region* clips = clipping) {
-                    return DisplayNative.rhino_depth_scene_create(
+                    return NativeMethods.rhino_depth_scene_create(
                         (ON_Viewport*)Interop.NativeNonConstPointer(projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
                         objects, (nuint)entries.Length, clips, (nuint)clipping.Length, (rhino_depth_scene**)scene);
                 }
@@ -246,7 +246,7 @@ public sealed class DepthReading {
                     area = area, comparison = (rhino_depth_comparison)computed.Comparison, facing = (rhino_depth_facing)computed.Facing, depths = depth, ids = hits, triangles = faces,
                     count = (nuint)depths.Length, cancellation = stop, workers = (uint)computed.Workers.IfNone(0), bands_per_worker = (uint)computed.BandsPerWorker,
                 };
-                return DisplayNative.rhino_depth_scene_sample((rhino_depth_scene*)scene, &request);
+                return NativeMethods.rhino_depth_scene_sample((rhino_depth_scene*)scene, &request);
             }
         }).Map(_ => (Depths: depths, Ids: ids, Triangles: triangles));
     }

@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Host;
 
 public static class GrasshopperHost {
     private static readonly Lazy<Fin<Seq<Fin<Type>>>> s_registered =
-        new(static () => Try.lift(static () => PluginShell.Registered(toSeq(Registered.Hosted)
+        new(static () => Try.lift(static () => PluginShell.Registered(GrasshopperDefinitions.Hosted
             .Filter(static item => !item.Marker.IsAssignableTo(typeof(IDefined<ObjectDefinition>)) || item.Check().IsSucc))).Run());
 
     public static IO<Document> Inert

@@ -25,7 +25,7 @@ Files of the .NET workspace and the change each owns:
 |  [15]   | `.config/dotnet/workloads.json`                            | Workload manifest versions and SDK feature bands                           |
 |  [16]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
 |  [17]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes, lists and member roles, banned symbols          |
-|  [18]   | `.config/dotnet/RhinoHost.targets`                         | Packages, internals, generator and build files of projects Rhino loads     |
+|  [18]   | `.config/dotnet/RhinoHost.targets`                         | Packages, internals and build files of projects Rhino loads     |
 |  [19]   | `.config/dotnet/ConsumerItems.targets`                     | Items a package adds to each project that installs it                      |
 |  [20]   | `Compiler Types` in root targets                           | `closed` and `union` types on frameworks older than `ToolTargetFramework`  |
 |  [21]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license `Rasm.Imaging` names in its project file                |
@@ -44,13 +44,12 @@ Files of the .NET workspace and the change each owns:
 |  [34]   | `libs/dotnet/rhino/*/buildTransitive/`                     | Plug-in layout, icons, Yak manifest, Grasshopper shell, analyzer settings  |
 |  [35]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`         | Metal library compile, embed, and `AnalyzeMetal`                           |
 |  [36]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/` | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics          |
-|  [37]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`               | Plug-in shell generator, packed under `analyzers/` of its library          |
-|  [38]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
-|  [39]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
-|  [40]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
-|  [41]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
-|  [42]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
-|  [43]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
+|  [37]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
+|  [38]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
+|  [39]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
+|  [40]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
+|  [41]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
+|  [42]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
@@ -209,7 +208,7 @@ Catalog rules (`Directory.Packages.props`):
 - `Rhino SDK` rows hold compile references, `Rhino Host` rows hold Rhino.Inside, and `Platform References` rows hold reference packs
 - `assets/sdks/rhino/managed/` holds RhinoCommon, Eto and both Grasshopper APIs. The Mac switch writes XML and local DLLs. Git tracks the documentation and licenses
 - Forge fills the NuGet packages with the Windows daily assemblies for each target framework. The separate Mac reference uses the pinned app and takes the missing Eto XML from the Windows SDK
-- Rhino ships a strong-named Eto assembly. Rhino projects reference `Rasm.RhinoCommon.Eto`, which compiles the controls of `Rasm.Skia.Eto` against that assembly. Other applications use `Rasm.Skia.Eto` with the unsigned assembly from `Eto.Forms`
+- The panels in `Rasm.RhinoCommon` host Skia controls with the strong-named Eto assembly supplied by Rhino
 - Below `ToolTargetFramework`, `Runtime Line` uses `DotNetRuntimeLineMinimum` and bounds EF Core integrations and OpenTelemetry
 - `Transitive Pinning` rows hold packages no project names, pinned in every project but Roslyn components
 - NuGet matches each package ID to an exact name, then the longest matching prefix, then `*`. The fallback source is nuget.org
@@ -457,8 +456,8 @@ Rhino host harness:
 - Rhino waits up to 2 minutes for license readiness unless a debugger is attached
 
 Other hosts and benchmarks:
-- Metal suites and benchmarks set `TestHost` or `BenchHost` to `metal`. Eto suites use `TestHost` `appkit`
-- `TestHost` `wpf` builds a WPF application. Eto suites set it on Windows, where `WpfHost` runs the application on its own STA thread
+- Metal suites and benchmarks set `TestHost` or `BenchHost` to `metal`
+- Rhino’s interface suite exercises Eto panels and dialogs on macOS and Windows
 - `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library that compiles no source
 - That library references its projects for build order alone, which keeps the project graph the same on every system
 - Hosts other than Rhino commit the lock of the macOS app, and restores on other systems write theirs in `obj`
@@ -472,7 +471,7 @@ Other hosts and benchmarks:
 
 Release projects state `Version` in their project file and are packable or publishable:
 - Libraries default to packable. Embedded generators opt out. The Rhino application plug-ins are publishable
-- `Taraz.CSharp` holds its code fixes inside its analyzer assembly, and `Rasm.RhinoCommon.PlugIns` packs `Rasm.RhinoCommon.Shells`
+- `Taraz.CSharp` holds its code fixes inside its analyzer assembly
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Rhino SDK packages pass their compile assets to consumers of a packed library, and the host supplies their assemblies
@@ -498,24 +497,28 @@ Release projects state `Version` in their project file and are packable or publi
 - Version actions of `@rasm/nx-dotnet` write `Version` in the project file and move `AnalyzerReleases.Unshipped.md` rows under a release
 
 Rhino plug-ins:
-- Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.PlugIns.targets` lists
+- Set `PlugInId` and declare `Definition` on `<ProjectName>PlugIn` in the root namespace, or give its qualified type name in `PlugInDefinition`
+- Set `PlugInKind` to `Import`, `Export`, `Digitizer` or `Render` for a specialized Rhino base class. Its definition must implement the corresponding `IDefined<T>` contract
+- The package compiles one entry source for both the body and the small host assembly. A `.rhp` derives from Rhino’s `PlugIn` and a `.gha` from Grasshopper’s `Plugin`
+- Use `GrasshopperDefinition` to add Grasshopper components to a Rhino plug-in. A standalone `.gha` uses `PlugInDefinition` by default
+- The shell loads the adjacent body DLL through its own `AssemblyLoadContext` and resolves dependencies from the SDK’s `.deps.json`. Only runtime delegates and host types cross that boundary
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
 - `usvg`, `resvg` and `svg_to_ico` paint those SVG files
 - `icons/mark.ico` and `icons/mark.png` stand in for the mark on machines without those programs, and a plug-in without a mark has no icon
-- Plug-ins publish into their output folder, which suites load and Yak packs, and drop every file from outside the publish
+- Suites load the built shell. Yak packs the SDK publish folder
 - Bindings load the library beside their assembly or from `runtimes/<rid>/native/` below it, then from the component's runtime assets
 - `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
-- `Rasm.RhinoCommon.PlugIns.targets` writes `manifest.yml` from project properties and lists the files for each system in `yak-files.json` beside it
+- `Rasm.RhinoCommon.targets` writes `manifest.yml` from the project’s assembly and package properties
 - `nx pack` builds one Yak archive per key (`mac`, `win`, or both) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`
 - Without `yak-files.json`, the Nx plugin packs the publish folder apart from earlier archives, targeting `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` takes the archive for the running system or a universal archive, replaces the entire Yak package directory and removes case-insensitive duplicates
-- A release packs both systems on the Mac and pushes each archive through `yak push` with `YAK_TOKEN`
+- A release on the Mac pushes each archive through `yak push` with `YAK_TOKEN`
 - For first use on macOS the installed fixture starts Rhino with `-batchmode -nosplash` in its own profile. A name in the preparation dialog means Rhino queued the file. Confirm registration from the plug-in record and command execution from the command history
 
 Taraz.CSharp:
-- `Analyzers.targets` loads source-built `Taraz.CSharp`, and `Taraz.Rhino` for `RhinoHost` or projects using RhinoCommon, Grasshopper 2, or Eto
+- `Analyzers.targets` loads source-built `Taraz.CSharp`, and `Taraz.Rhino` for `RhinoHost` or projects using RhinoCommon or Grasshopper 2
 - `Taraz.Rhino` keeps its `Taraz.CSharp` package dependency during restore and sets `ReferenceOutputAssembly="false"` during the build
 - Packages hold assemblies under `analyzers/dotnet/roslyn<version>/cs/` of the compiler they reference, a folder older compilers skip
 - `CollectMemberRoles` adds the `MemberRoles.<Name>.txt` of a project and of each project it references, transitive ones included

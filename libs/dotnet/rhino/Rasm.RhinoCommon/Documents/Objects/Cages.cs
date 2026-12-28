@@ -42,12 +42,12 @@ public static unsafe class Cages {
 
     public static IO<Option<(Guid Control, Seq<(Guid Id, bool Live)> Captives)>> Captives(RhinoDoc doc, Guid id)
         => IO.lift(() => Native.Rows<Guid, rhino_captive, (Guid Id, bool Live)>(id, static link => (link.id, link.live),
-                (control, rows) => DocumentNative.rhino_captives_read(Native.Address(doc, id), control, rows))
+                (control, rows) => NativeMethods.rhino_captives_read(Native.Address(doc, id), control, rows))
             .Map(static read => (Control: read.Value, Captives: read.Rows)).Found).OnMainThread;
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change) {
         IO<Seq<Guid>> edited = IO.lift(() => Conversions.Known(change).Bind(valid => Native.Refusing(refused => Native.Pinned(objects.Strict(), captives =>
-            Native.Rows<Guid, Guid>((change, control, objects), static changed => changed, rows => DocumentNative.rhino_captives_change(
+            Native.Rows<Guid, Guid>((change, control, objects), static changed => changed, rows => NativeMethods.rhino_captives_change(
                 Native.Address(doc, control), (rhino_captive_change)valid, captives, (nuint)objects.Count, *rows, refused))))));
         return change is CaptiveChange.Capture ? Commits.Write(doc, edited) : edited.OnMainThread;
     }

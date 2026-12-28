@@ -23,9 +23,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Render/Rasm.RhinoCommon.Render.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Widgets/Rasm.RhinoCommon.Widgets.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>

@@ -159,7 +159,7 @@ public static class DisplayModes {
            }))
            from stale in Native.Available ? held.ToSeq().Bind(prior => Seq(prior, id)).MapM(KeepsPipeline) : IO.pure(Seq<bool>())
            from renewed in when(stale.Exists(identity), IO.lift(() => Optional(viewport.ParentView?.Document).Traverse(static doc =>
-               Native.Value<Unit>(doc.RuntimeSerialNumber, _ => DisplayNative.rhino_display_pipelines_reset(doc.RuntimeSerialNumber))).As().Map(static _ => unit))).As().OnMainThread
+               Native.Value<Unit>(doc.RuntimeSerialNumber, _ => NativeMethods.rhino_display_pipelines_reset(doc.RuntimeSerialNumber))).As().Map(static _ => unit))).As().OnMainThread
            select renewed;
 
     private static IO<bool> KeepsPipeline(Guid mode)

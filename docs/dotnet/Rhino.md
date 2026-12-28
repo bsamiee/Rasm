@@ -8,7 +8,7 @@ Use [functional C#](../functional/CSharp.md) for the form code takes, [DotNet](.
 
 Plug-ins declare what they offer as definition records, and libraries call the host:
 - One `internal` type implements `IDefined<PlugInDefinition>`, its static `Definition` listing commands, views, and effects run at load
-- Shell generator writes the `PlugIn` and loader types Rhino discovers, so no code subclasses `PlugIn`, `Command`, or `Component`
+- The package compiles the host entry class from source. Put commands, views and registrations on the definition. Rhino registers commands during load
 - Command bodies receive the document and run mode and return one `IO<Unit>`, which the library runs, reports, and turns into a `Result`
 - Command names state what a person does, in the form Rhino names its own, and `Presentation` holds caption, help, and icon
 - Properties of a state are stated once and serve prompt options, macros, panels, options pages, menus, and widgets

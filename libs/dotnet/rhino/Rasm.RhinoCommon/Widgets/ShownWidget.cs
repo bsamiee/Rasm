@@ -53,7 +53,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     public IO<WidgetNeeds> UnservedNow { get => field ?? IO.pure(Unserved); internal init; }
 
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline)
-        => OnList<Unit>(pipeline, LiveHandle, list => (session, _) => WidgetNative.rhino_display_list_draw(session, list, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline)))
+        => OnList<Unit>(pipeline, LiveHandle, list => (session, _) => NativeMethods.rhino_display_list_draw(session, list, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline)))
             .Bind(drawn => drawn.IsSome ? unitIO : Painted(pipeline));
 
     // --- [SESSIONS]
@@ -61,7 +61,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     public static HostEvent<bool> Holding(RhinoDoc doc) => Holds.In(doc);
 
     public static unsafe IO<Unit> Focus(RhinoDoc doc)
-        => Native.Call<Unit>(doc.RuntimeSerialNumber, (session, _) => WidgetNative.rhino_host_focus(session, doc.RuntimeSerialNumber));
+        => Native.Call<Unit>(doc.RuntimeSerialNumber, (session, _) => NativeMethods.rhino_host_focus(session, doc.RuntimeSerialNumber));
 
     public static unsafe IO<Seq<ShownWidget>> Of(RhinoDoc doc, Guid associated)
         => from read in atomIO<Fin<Seq<rhino_handle>>>(Fault.Of(RhinoReason.Missing, nameof(Of)))
@@ -71,11 +71,11 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
            select lists.Map(list => Of(owner.document, () => list));
 
     internal static unsafe ShownWidget Of(uint document, Func<rhino_handle> handle)
-        => new(OnList<BoundingBox>(typeof(ShownWidget), handle, list => (session, bounds) => WidgetNative.rhino_display_list_bounds_read(session, list, document: 0, Guid.Empty, bounds))
+        => new(OnList<BoundingBox>(typeof(ShownWidget), handle, list => (session, bounds) => NativeMethods.rhino_display_list_bounds_read(session, list, document: 0, Guid.Empty, bounds))
             .Bind(static bounds => IO.lift(bounds.ToFin(Fault.Of(RhinoReason.Missing, typeof(ShownWidget))))), WidgetNeeds.None) {
             LiveHandle = handle,
             BoundsIn = viewport => OnList<BoundingBox>(viewport, () => viewport == Guid.Empty ? default : handle(),
-                list => (session, bounds) => WidgetNative.rhino_display_list_bounds_read(session, list, document, viewport, bounds)),
+                list => (session, bounds) => NativeMethods.rhino_display_list_bounds_read(session, list, document, viewport, bounds)),
             AcceptsInputIn = viewport => Live(document, viewport, handle),
             Presentation = IO.pure(new WidgetPresentation(viewport => Observed(document, viewport, handle).Map(static shown => shown
                 .Filter(static facts => facts.flags.HasFlag(rhino_display_presentation_flags.attached))
@@ -87,7 +87,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
     internal static unsafe IO<Option<rhino_display_presentation>> Observed(uint document, Guid viewport, Func<rhino_handle> handle)
         => OnList<rhino_display_presentation>(viewport, () => viewport == Guid.Empty ? default : handle(),
-            list => (session, facts) => WidgetNative.rhino_display_list_presentation_read(session, list, document, viewport, facts));
+            list => (session, facts) => NativeMethods.rhino_display_list_presentation_read(session, list, document, viewport, facts));
 
     private static IO<Option<T>> OnList<T>(object subject, Func<rhino_handle> handle, Func<rhino_handle, SessionEntry<T>> entry) where T : unmanaged
         => IO.lift(handle).Bind(list => list.pool is 0u ? IO.pure(Option<T>.None)
@@ -96,7 +96,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
     private static unsafe rhino_status Delivered(Atom<Fin<Seq<rhino_handle>>> read, rhino_session* session, rhino_object owner) {
         Fin<Seq<rhino_handle>> rows = Native.Rows<rhino_handle, rhino_handle>(owner.id, static handle => handle,
-            filled => WidgetNative.rhino_host_lists_read(session, owner, *filled));
+            filled => NativeMethods.rhino_host_lists_read(session, owner, *filled));
         ignore(read.Swap(_ => rows));
         return rhino_status.done;
     }

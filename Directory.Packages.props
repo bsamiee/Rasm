@@ -356,7 +356,6 @@
     <ItemGroup Label="Energy Simulation">
         <PackageVersion Include="DragonflySchema"                                         Version="2.207.3" />                           <!-- Urban energy models of Ladybug Tools Dragonfly -->
         <PackageVersion Include="Femyou"                                                  Version="0.3.0" />                             <!-- Runs FMI co-simulation units, steps them, and reads their variables -->
-        <PackageVersion Include="Honeybee.UI"                                             Version="1.50.3" />                            <!-- Eto.Forms dialogs and editors for building energy model schema objects -->
         <PackageVersion Include="HoneybeeSchema"                                          Version="2.401.0" />                           <!-- Building energy and daylight models of Ladybug Tools Honeybee -->
         <PackageVersion Include="LadybugDisplaySchema"                                    Version="0.708.4" />                           <!-- Ladybug Tools visualization sets for climate and analysis results -->
         <PackageVersion Include="NREL.OpenStudio.linux-x64"                               Version="3.11.0" />                            <!-- OpenStudio SDK with EnergyPlus, gbXML, and Radiance translators for Linux x64 -->
@@ -860,9 +859,6 @@
         <PackageVersion Include="Avalonia.Fonts.Inter"                                    Version="12.2.2" />                            <!-- Inter as the default font on every OS -->
         <PackageVersion Include="Avalonia.Markup.Xaml.Loader"                             Version="12.2.2" />                            <!-- Loads XAML at run time for previews and plug-ins -->
         <PackageVersion Include="Avalonia.Skia"                                           Version="12.2.2" />                            <!-- Skia renderer behind Avalonia -->
-        <PackageVersion Include="Eto.Forms"                                               Version="2.13.0" />                            <!-- Native controls and drawables, the UI toolkit Rhino plug-ins share -->
-        <PackageVersion Include="Eto.Platform.macOS"                                      Version="2.13.0" />                            <!-- AppKit backend over Microsoft.macOS for running Eto outside Rhino -->
-        <PackageVersion Include="Eto.Platform.Wpf"                                        Version="2.13.0" />                            <!-- WPF backend for running Eto outside Rhino on Windows -->
         <PackageVersion Include="FluentIcons.Avalonia"                                    Version="2.1.348" />                           <!-- Fluent icons as Avalonia controls -->
         <PackageVersion Include="FluentIcons.Common"                                      Version="2.1.348" />                           <!-- Fluent icon names and glyphs -->
         <PackageVersion Include="HotAvalonia"                                             Version="3.1.5" />                             <!-- XAML hot reload at application runtime -->
@@ -886,9 +882,6 @@
         <PackageVersion Include="Svg.Model"                                               Version="6.0.0" />                             <!-- Converts an SVG document into drawing commands -->
         <PackageVersion Include="Svg.SceneGraph"                                          Version="6.0.0" />                             <!-- Compiles an SVG document into positioned drawing commands without native Skia -->
         <PackageVersion Include="Svg.Skia"                                                Version="6.0.0" />                             <!-- Renders SVG files on a Skia canvas -->
-        <PackageVersion Include="Vortice.Direct3D12"                                      Version="4.0.0-beta" />
-        <PackageVersion Include="Vortice.DirectX"                                         Version="4.0.0-beta" />
-        <PackageVersion Include="Vortice.DXGI"                                            Version="4.0.0-beta" />
     </ItemGroup>
 
     <ItemGroup Label="View Models">

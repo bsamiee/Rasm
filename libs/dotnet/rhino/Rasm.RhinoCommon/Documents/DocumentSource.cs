@@ -81,7 +81,7 @@ public closed record DocumentSource {
 
     private static unsafe IO<RhinoDoc> Current(DocumentSource source, Func<rhino_documents, uint> serial)
         => IO.lift(() => OperatingSystem.IsMacOS()
-            ? Native.Value<rhino_documents>(source, DocumentNative.rhino_documents_read)
+            ? Native.Value<rhino_documents>(source, NativeMethods.rhino_documents_read)
                 .Map(serial)
                 .Bind(static held => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(held), subject: held))
             : Fault.Of(RhinoReason.Unsupported, source));
@@ -189,6 +189,6 @@ public closed record DocumentSource {
 
     [SupportedOSPlatform("macos")]
     private static IO<Unit> CloseWindow(uint serial)
-        => IO.lift(() => DocumentNative.rhino_document_close(serial).ToFin(serial, unit))
+        => IO.lift(() => NativeMethods.rhino_document_close(serial).ToFin(serial, unit))
             | @catch(static error => error.Only(RhinoReason.Missing), static _ => unitIO);
 }

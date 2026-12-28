@@ -143,7 +143,7 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballMod
         => IO.lift(() => Native.Available ? Native.Value<Transform>(mode, transform => {
             rhino_gumball_frame first = GumballFrames.Lowered(from);
             rhino_gumball_frame last = GumballFrames.Lowered(to);
-            return WidgetNative.rhino_gumball_frame_xform_read(&first, &last, mode, transform);
+            return NativeMethods.rhino_gumball_frame_xform_read(&first, &last, mode, transform);
         }) : Fault.Of(RhinoReason.Unavailable, mode)).OnMainThread;
 
     internal static Option<Vector3d> Axis(GumballMode mode, Plane basis) => mode switch {

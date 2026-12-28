@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Toolbars;
-using Rasm.RhinoCommon.Telemetry;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rhino;
@@ -36,6 +35,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         static (doc, _) => ArchObjects.Definition.States(doc).Read.Map(static arches => !arches.IsEmpty), static (_, _) => unitIO);
 
     public static PlugInDefinition Definition { get; } = new() {
+        Registered = [Registration.CustomObject<ArchBrepObject>(), Registration.CustomObject<ArchCurveObject>()],
         Logger = PlugInTelemetry.Logger(),
         Commands = (s_actions + Seq(ArchPlacement.Definition, ArchSnap.Definition)).Map(static command => command with { Refusal = static (_, error) => ArchReason.Said(error) }).Strict(),
         Views = [ArchPanel.Definition.Panel],

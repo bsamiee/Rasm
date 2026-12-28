@@ -228,7 +228,7 @@ internal sealed unsafe class DisplayList {
     internal rhino_status Add(rhino_session* session, rhino_display_callbacks callbacks, rhino_handle* list) {
         rhino_display_list rows = _rows.Header(_header, None);
         rhino_refused_row refusal = default;
-        rhino_status status = WidgetNative.rhino_display_list_add(session, &rows, callbacks, list, &refusal);
+        rhino_status status = NativeMethods.rhino_display_list_add(session, &rows, callbacks, list, &refusal);
         GC.KeepAlive(this);
         return Reported(status, refusal);
     }
@@ -240,14 +240,14 @@ internal sealed unsafe class DisplayList {
     internal rhino_status Define(rhino_session* session, rhino_handle list, DisplayList prior) {
         rhino_display_list rows = _rows.Header(_header, Some(prior._rows));
         rhino_refused_row refusal = default;
-        rhino_status status = WidgetNative.rhino_display_list_define(session, list, &rows, &refusal);
+        rhino_status status = NativeMethods.rhino_display_list_define(session, list, &rows, &refusal);
         GC.KeepAlive(this);
         return Reported(status, refusal);
     }
 
     private static rhino_status SetValues(rhino_session* session, rhino_handle list, ReadOnlySpan<double> values, rhino_transition transition) {
         fixed (double* data = values)
-            return WidgetNative.rhino_display_list_values_set(session, list, 0u, data, (nuint)values.Length, transition);
+            return NativeMethods.rhino_display_list_values_set(session, list, 0u, data, (nuint)values.Length, transition);
     }
 
     internal rhino_status Sampled(rhino_session* session, rhino_handle list, EditSamples.Stage stage, Seq<(Key Key, Seq<double> Values)> values) {
@@ -264,7 +264,7 @@ internal sealed unsafe class DisplayList {
                     EditSamples.Stage.Released => rhino_value_sample_kind.released,
                 },
             };
-            return WidgetNative.rhino_display_list_samples_set(session, list, &samples);
+            return NativeMethods.rhino_display_list_samples_set(session, list, &samples);
         }
     }
 

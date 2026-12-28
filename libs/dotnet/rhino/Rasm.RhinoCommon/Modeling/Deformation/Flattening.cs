@@ -113,7 +113,7 @@ public closed record Flattening : IOperation<(GeometryBase Source, Seq<GeometryB
                     .Map(geometry => (geometry, row.face_index, Conversions.Present(row.source_index))),
                 receiver => {
                     fixed (nint* first = inputs)
-                        return ModelingNative.rhino_unroll_create((ON_Geometry*)Interop.NativeGeometryConstPointer(source), (ON_Geometry**)first, (nuint)inputs.Length,
+                        return NativeMethods.rhino_unroll_create((ON_Geometry*)Interop.NativeGeometryConstPointer(source), (ON_Geometry**)first, (nuint)inputs.Length,
                             tolerances.Absolute, tolerances.Relative, *receiver, refused);
                 }, source, marks))), static rows => rows.AsEnumerable().Select(static row => row.Value))
             from active in token.Active

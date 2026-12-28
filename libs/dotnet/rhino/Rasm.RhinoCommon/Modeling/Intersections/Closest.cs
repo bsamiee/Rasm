@@ -89,7 +89,7 @@ public sealed record Closest(params Seq<GeometryBase> To) {
 
     [SupportedOSPlatform("macos")]
     private unsafe Fin<Option<ClosestPair>> Measured(Mesh first, Mesh second)
-        => Native.Value<rhino_mesh_proximity>((first.ObjectType, second.ObjectType), pair => ModelingNative.rhino_meshes_closest_points_read(
+        => Native.Value<rhino_mesh_proximity>((first.ObjectType, second.ObjectType), pair => NativeMethods.rhino_meshes_closest_points_read(
                 (ON_Geometry*)Interop.NativeGeometryConstPointer(first), (ON_Geometry*)Interop.NativeGeometryConstPointer(second),
                 Conversions.Unset(Within.Filter(double.IsFinite)), Threaded, pair), first, second).Found
             .Map(found => found.Map(pair => new ClosestPair(Located(first, pair.a), Located(second, pair.b))));

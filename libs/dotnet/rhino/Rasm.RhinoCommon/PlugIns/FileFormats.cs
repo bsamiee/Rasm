@@ -54,11 +54,11 @@ internal sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptio
 
     internal bool HasDialogs { get; } = formats.Exists(static format => format.HasOptions);
 
-    internal static FileTypes<TOptions> Bind<TDefinition>(PlugIn host, Seq<Registration> registered) where TDefinition : IDefined<FileDefinition<TOptions>> {
+    internal static FileTypes<TOptions> Bind<TDefinition>(PlugIn host) where TDefinition : IDefined<FileDefinition<TOptions>> {
         FileDefinition<TOptions> definition = TDefinition.Definition;
         Seq<FileFormat<TOptions>> formats = definition.Formats.ToSeq().Strict();
         Seq<HostView> views = definition.Views + formats.Choose(static format => format.Options.Map(static HostView (dialog) => dialog));
-        return new(new PlugInBody(host, typeof(TDefinition).Assembly, definition with { Views = views }, registered), formats);
+        return new(new PlugInBody(host, typeof(TDefinition).Assembly, definition with { Views = views }), formats);
     }
 
     internal FileTypeList AddFileTypes(TOptions options)

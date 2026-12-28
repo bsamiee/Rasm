@@ -6,14 +6,10 @@
         <Version>0.1.0</Version>
         <Description>Draw arches by their traditional constructions, build them in stone, cut walls to fit and check their line of thrust</Description>
         <PlugInId>07134403-e825-43e4-b711-8fa2f330760a</PlugInId>
-        <GenerateRhinoToolbars>true</GenerateRhinoToolbars>
+        <PackageTags>arch;arcade;masonry;stone;voussoir;keystone;vault;gothic;ogee;opening;thrust</PackageTags>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Yak">
-        <YakKeyword Include="arch;arcade;masonry;stone;voussoir;keystone;vault;gothic;ogee;opening;thrust" />
-    </ItemGroup>
 
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
@@ -32,16 +28,8 @@
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Display/Rasm.RhinoCommon.Display.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Panels/Rasm.RhinoCommon.Panels.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.PlugIns/Rasm.RhinoCommon.PlugIns.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Telemetry/Rasm.RhinoCommon.Telemetry.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Widgets/Rasm.RhinoCommon.Widgets.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>

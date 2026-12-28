@@ -13,7 +13,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.RhinoCommon.Telemetry;
+using Rasm.RhinoCommon.Render;
 
 namespace Darkroom;
 
@@ -26,6 +26,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     internal static LocalDate Today => Clock.GetLocalNow().DateTime.ToLocalDateTime().Date;
 
     public static PlugInDefinition Definition { get; } = new() {
+        Registered = [RenderRegistrations.DefinedEffect<GradeEffect>()],
         Views = [FinishingPanel.Definition, PlugInSettings.Page],
         Commands = [FinishingPanel.Interface.Open, Overlays.Command, .. GradeCommands.All, OutputCapture.Command, OutputExport.Command, LightingSetups.Command, ViewportStyleEditor.Command, SceneLighting.Command, CameraCommands.Camera, QueueCommands.Queue],
         Stored = [ValueHistory.Archive],

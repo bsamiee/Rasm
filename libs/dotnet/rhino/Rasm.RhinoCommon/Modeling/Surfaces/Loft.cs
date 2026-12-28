@@ -136,7 +136,7 @@ public closed record Loft : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                    splits_at_tangents = lofted.SplitsAtTangents,
                };
                fixed (rhino_loft_section* first = rows.AsSpan())
-                   return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, *receiver, refused);
+                   return NativeMethods.rhino_loft_create(&loft, first, (nuint)rows.Count, *receiver, refused);
            }, [.. curves, .. trims.Somes().Map(static trim => trim.Brep)]), order.Between[0].Index))
            select breps;
 }

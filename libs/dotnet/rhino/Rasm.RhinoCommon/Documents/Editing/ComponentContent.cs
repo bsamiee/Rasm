@@ -102,7 +102,7 @@ internal static unsafe class ComponentContent {
 
     internal static Option<UInt128> Digest(CommonObject owner)
         => Native.Available && owner is ObjectAttributes or DimensionStyle or HatchPattern or Linetype or SectionStyle
-            ? Native.Value<rhino_sha1>(owner.GetType(), hash => DocumentNative.rhino_component_hash_read((ON_Object*)Native.ConstPointer(owner), hash), owner)
+            ? Native.Value<rhino_sha1>(owner.GetType(), hash => NativeMethods.rhino_component_hash_read((ON_Object*)Native.ConstPointer(owner), hash), owner)
                 .Map(hash => ContentKeys.Of(owner.GetType().Name, new ReadOnlySpan<byte>(&hash, sizeof(rhino_sha1)))).ToOption()
             : None;
 

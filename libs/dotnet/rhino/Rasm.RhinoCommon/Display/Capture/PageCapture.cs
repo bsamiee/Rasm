@@ -79,7 +79,7 @@ public sealed record PageCapture {
 
     public unsafe IO<Seq<T>> Read<T>(RhinoDoc doc, Rectangle part, Func<PixelView, T> read, Option<Guid> mode = default)
         => Pages(doc).Bind(pages => pages.MapM(page => page.Plain(settings => IO.lift(() => PixelView.Read(part, read, rows => Native.Sent(mode, shown =>
-            DisplayNative.rhino_print_tile_read((CRhinoPrintInfo*)Interop.NativeNonConstPointer(settings), shown, part, *rows)), settings)).OnMainThread).Bracket())).Bracket();
+            NativeMethods.rhino_print_tile_read((CRhinoPrintInfo*)Interop.NativeNonConstPointer(settings), shown, part, *rows)), settings)).OnMainThread).Bracket())).Bracket();
 
     // --- [PAGES]
 

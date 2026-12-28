@@ -86,7 +86,7 @@ public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : ISin
                            cancellation = cancellation,
                            face = face.FaceIndex,
                        };
-                       return ModelingNative.rhino_brep_face_bend((ON_Geometry*)Interop.NativeGeometryConstPointer(held[0]), &bend, (ON_Geometry**)made, refused);
+                       return NativeMethods.rhino_brep_face_bend((ON_Geometry*)Interop.NativeGeometryConstPointer(held[0]), &bend, (ON_Geometry**)made, refused);
                    }
                }, held)), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error)))
            select bent;

@@ -1,8 +1,139 @@
 <Project>
 
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Icons">
+        <RhinoIconColor Condition="'$(RhinoIconColor)' == ''">#212529</RhinoIconColor>
+        <RhinoIconDarkColor Condition="'$(RhinoIconDarkColor)' == ''">#e1e1e1</RhinoIconDarkColor>
+        <RhinoPlugInIconColor Condition="'$(RhinoPlugInIconColor)' == ''">#868e96</RhinoPlugInIconColor>
+        <_IconDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'Icons'))</_IconDir>
+    </PropertyGroup>
+
+    <PropertyGroup Condition="'$(PlugInId)' != ''">
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+        <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
+        <CopyBuildOutputToPublishDirectory>false</CopyBuildOutputToPublishDirectory>
+        <GenerateDependencyFile>true</GenerateDependencyFile>
+        <PublishDocumentationFile>false</PublishDocumentationFile>
+        <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+        <PlugInDefinition Condition="'$(PlugInDefinition)' == ''">$(RootNamespace).$(MSBuildProjectName)PlugIn</PlugInDefinition>
+        <_ShellExtension Condition="'$(TargetExt)' == '.gha'">.gha</_ShellExtension>
+        <_ShellExtension Condition="'$(_ShellExtension)' == ''">.rhp</_ShellExtension>
+        <GrasshopperDefinition Condition="'$(TargetExt)' == '.gha' and '$(GrasshopperDefinition)' == ''">$(PlugInDefinition)</GrasshopperDefinition>
+        <_ShellMode Condition="'$(TargetExt)' == '.gha'">RHINO_COMPONENTS</_ShellMode>
+        <_ShellMode Condition="'$(PlugInKind)' != ''">RHINO_$(PlugInKind.ToUpperInvariant())</_ShellMode>
+        <DefineConstants>$(DefineConstants);$(_ShellMode)</DefineConstants>
+        <_Shell>$(IntermediateOutputPath)$(TargetName).Shell$(_ShellExtension)</_Shell>
+        <_PlugInIcon Condition="Exists('icons/mark.ico')">icons/mark.ico</_PlugInIcon>
+        <_PackageIcon Condition="Exists('icons/mark.png')">icons/mark.png</_PackageIcon>
+        <_PlugInIcon Condition="Exists('icons/mark.svg')">$(_IconDir)PlugIn.ico</_PlugInIcon>
+        <_PackageIcon Condition="Exists('icons/mark.svg')">$(_IconDir)icon.png</_PackageIcon>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup>
         <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.RhinoCommon.globalconfig" />
+        <PackageReference Update="RhinoCommon;Grasshopper2" ExcludeAssets="runtime" />
     </ItemGroup>
+
+    <ItemGroup Condition="'$(PlugInId)' != ''">
+        <Using Include="RhinoEntry.Declaration&lt;$(PlugInDefinition)&gt;" Static="true" Condition="'$(TargetExt)' != '.gha'" />
+        <Using Include="RhinoEntry.Components&lt;$(GrasshopperDefinition)&gt;" Static="true" Condition="'$(GrasshopperDefinition)' != ''" />
+        <_ShellSource Include="$(MSBuildThisFileDirectory)PlugIn.cs" Condition="'$(TargetExt)' != '.gha'" />
+        <_ShellSource Include="$(MSBuildThisFileDirectory)Grasshopper.cs" Condition="'$(GrasshopperDefinition)' != ''" />
+        <Compile Include="@(_ShellSource)" Link="%(Filename)%(Extension)" />
+        <YakKeyword Include="grasshopper2" Condition="'$(GrasshopperDefinition)' != ''" />
+        <YakKeyword Include="@(GrasshopperIoId->'ioid:%(Identity)')" />
+        <None Include="@(IntermediateAssembly)" TargetPath="$(TargetName).dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <None Include="$(_Shell)" TargetPath="$(TargetName)$(_ShellExtension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <None Include="$(_PackageIcon)" TargetPath="icon.png" CopyToPublishDirectory="PreserveNewest" Condition="'$(_PackageIcon)' != ''" />
+        <None Update="layouts/**/*.rhw" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <EmbeddedResource Include="messages/*.json" Exclude="@(EmbeddedResource)" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
+        <AssemblyMetadata Include="Body" Value="$(TargetName).dll" />
+        <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute">
+            <_Parameter1>$(PlugInId)</_Parameter1>
+        </AssemblyAttribute>
+        <PlugInDescription Include="Organization" Exclude="@(PlugInDescription)"><_Parameter2>$(Authors)</_Parameter2></PlugInDescription>
+        <PlugInDescription Include="Icon" Condition="'$(_PlugInIcon)' != ''"><_Parameter2>$([System.IO.Path]::GetFileName('$(_PlugInIcon)'))</_Parameter2></PlugInDescription>
+        <PlugInDescription Include="WebSite" Exclude="@(PlugInDescription)" Condition="'$(PackageProjectUrl)' != ''"><_Parameter2>$(PackageProjectUrl)</_Parameter2></PlugInDescription>
+        <PlugInDescription Update="@(PlugInDescription)">
+            <_Parameter1>Rhino.PlugIns.DescriptionType.%(Identity)</_Parameter1>
+            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
+        </PlugInDescription>
+        <AssemblyAttribute Include="@(PlugInDescription->'Rhino.PlugIns.PlugInDescriptionAttribute')" />
+        <RhinoIcon Include="icons/*.svg" />
+        <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" Condition="Exists('icons/mark.svg')" />
+        <NxRuntimeInput Include="resvg --version;svg_to_ico --version" Condition="Exists('icons/mark.svg')" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Icons">
+        <RhinoIconPart Include="accent" Exclude="@(RhinoIconPart)" Fill="#339af0" Stroke="#0e3a67" />
+        <_IconTone Include="$(_IconDir)light.css" Color="$(RhinoIconColor)" Condition="'@(RhinoIcon)' != ''" />
+        <_IconTone Include="$(_IconDir)dark.css" Color="$(RhinoIconDarkColor)" Condition="'@(RhinoIcon)' != ''" />
+        <_ThemedIcon Include="@(RhinoIcon)" Stylesheet="$(_IconDir)light.css" Painted="$(_IconDir)%(Filename)%(Extension)" ResourcePath="$(_IconDir)icons/%(Filename)%(Extension)" />
+        <_ThemedIcon Include="@(RhinoIcon)" Stylesheet="$(_IconDir)dark.css" Painted="$(_IconDir)%(Filename)_darkmode%(Extension)" ResourcePath="$(_IconDir)icons/%(Filename).dark%(Extension)" />
+        <_PaintedIcon Include="@(_ThemedIcon->'%(Painted)')" />
+        <EmbeddedResource Include="@(_PaintedIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+        <EmbeddedResource Include="@(_PaintedIcon->'%(ResourcePath)')" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
+        <FileWrites Include="@(_PaintedIcon);@(_PaintedIcon->'%(ResourcePath)');@(_IconTone)" />
+        <NxRuntimeInput Include="usvg --version" Condition="'@(_ThemedIcon)' != ''" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PaintIcons" BeforeTargets="CoreCompile" Condition="'@(RhinoIcon)' != '' and '$(DesignTimeBuild)' != 'true'"
+        Inputs="$(MSBuildAllProjects);@(RhinoIcon)" Outputs="@(_PaintedIcon);@(_PaintedIcon->'%(ResourcePath)');$(_PlugInIcon);$(_PackageIcon)">
+        <PropertyGroup>
+            <_IconParts>@(RhinoIconPart->'.%(Identity) { fill: %(Fill)%3B stroke: %(Stroke) }', ' ')</_IconParts>
+        </PropertyGroup>
+        <MakeDir Directories="$(_IconDir);$(_IconDir)icons" />
+        <WriteLinesToFile File="%(_IconTone.FullPath)" Lines="svg { color: %(_IconTone.Color) } $(_IconParts)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <Exec Command="usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot; &quot;%(_ThemedIcon.FullPath)&quot; &quot;%(_ThemedIcon.Painted)&quot;" />
+        <Copy SourceFiles="@(_PaintedIcon)" DestinationFiles="@(_PaintedIcon->'%(ResourcePath)')" />
+        <Exec Condition="'$(PlugInId)' != '' and Exists('icons/mark.svg')" Command="usvg --stylesheet &quot;$(_IconDir)plugin.css&quot; icons/mark.svg &quot;$(_IconDir)plugin.svg&quot;" />
+        <Exec Condition="'$(PlugInId)' != '' and Exists('icons/mark.svg')" Command="svg_to_ico -i &quot;$(_IconDir)plugin.svg&quot; -o &quot;$(_PlugInIcon)&quot; -s 256 -s 48 -s 32 -s 24 -s 16" />
+        <Exec Condition="'$(PlugInId)' != '' and Exists('icons/mark.svg')" Command="resvg -w 64 &quot;$(_IconDir)plugin.svg&quot; &quot;$(_PackageIcon)&quot;" />
+    </Target>
+
+    <Target Name="BuildPlugInShell" AfterTargets="CoreCompile" Condition="'$(PlugInId)' != '' and '$(DesignTimeBuild)' != 'true'"
+        Inputs="$(MSBuildAllProjects);@(_ShellSource);$(MSBuildThisFileDirectory)Body.cs;$(GeneratedAssemblyInfoFile);$(_PlugInIcon);@(ReferencePath)" Outputs="$(_Shell)">
+        <Csc Sources="@(_ShellSource);$(MSBuildThisFileDirectory)Body.cs;$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath)"
+            OutputAssembly="$(_Shell)" TargetType="Library" References="@(ReferencePath)" Resources="$(_PlugInIcon)" DefineConstants="RHINO_SHELL;$(_ShellMode)"
+            NoConfig="true" NoStandardLib="true" Deterministic="$(Deterministic)" LangVersion="$(LangVersion)" Nullable="enable" Optimize="$(Optimize)"
+            PathMap="$(PathMap)" UseSharedCompilation="$(UseSharedCompilation)" ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" />
+        <ItemGroup>
+            <FileWrites Include="$(_Shell)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="GetPlugInBody" Condition="'$(PlugInId)' != ''" DependsOnTargets="ResolvePackageAssets" Returns="@(_PlugInBodyOutput)">
+        <ItemGroup>
+            <_PlugInBodyOutput Include="$(TargetDir)$(TargetName).dll;@(RuntimeTargetsCopyLocalItems->WithMetadataValue('AssetType', 'native'))" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="WriteYakManifest" AfterTargets="ComputeFilesToPublish" BeforeTargets="CopyFilesToPublishDirectory" Condition="'$(PlugInId)' != ''">
+        <PropertyGroup>
+            <_YakManifest>$(IntermediateOutputPath)manifest.yml</_YakManifest>
+            <_YakDescription>$(Description.Replace(`'`, `''`))</_YakDescription>
+        </PropertyGroup>
+        <ItemGroup>
+            <_YakAuthor Include="$(Authors)" />
+            <_YakKeyword Include="guid:$(PlugInId.ToLowerInvariant());$(PackageTags);@(YakKeyword)" />
+            <_YakManifestLine Include="name: $(AssemblyName);version: $(Version);authors:" />
+            <_YakManifestLine Include="@(_YakAuthor->'- %(Identity)')" />
+            <_YakManifestLine Include="description: '$(_YakDescription)'" />
+            <_YakManifestLine Include="license: $(PackageLicenseExpression)" Condition="'$(PackageLicenseExpression)' != ''" />
+            <_YakManifestLine Include="url: $(PackageProjectUrl)" Condition="'$(PackageProjectUrl)' != ''" />
+            <_YakManifestLine Include="icon: icon.png" Condition="'$(_PackageIcon)' != ''" />
+            <_YakManifestLine Include="keywords:" />
+            <_YakManifestLine Include="@(_YakKeyword->Distinct()->'- %(Identity)')" />
+            <_PlugInNative Include="@(_ReferencedNativeAsset->Distinct()->Exists())" Exclude="@(_RuntimeNativeAsset)" />
+            <ResolvedFileToPublish Include="@(_PlugInNative)" RelativePath="runtimes/%(RuntimeIdentifier)/native/%(Filename)%(Extension)" CopyToPublishDirectory="IfDifferent" />
+            <ResolvedFileToPublish Include="$(_YakManifest)" RelativePath="manifest.yml" CopyToPublishDirectory="IfDifferent" />
+            <FileWrites Include="$(_YakManifest)" />
+        </ItemGroup>
+        <WriteLinesToFile File="$(_YakManifest)" Lines="@(_YakManifestLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
 </Project>

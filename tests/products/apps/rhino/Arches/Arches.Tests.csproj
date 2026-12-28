@@ -18,12 +18,7 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.PlugIns/Rasm.RhinoCommon.PlugIns.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Widgets/Rasm.RhinoCommon.Widgets.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>

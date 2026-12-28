@@ -19,10 +19,14 @@ const YakFiles = Schema.fromJsonString(Schema.Struct(Struct.Record(['mac', 'win'
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stagePublish = Effect.fnUntraced(function* (publishRoot: string) {
+const stagePublish = Effect.fnUntraced(function* (publishRoot: string, archives: ReadonlyMap<string, string>) {
     const fs = yield* FileSystem.FileSystem;
     const stage = yield* fs.makeTempDirectoryScoped();
     yield* cloneFile(publishRoot, stage, { recursive: true, dereference: true, filter: (path) => extname(path).toLowerCase() !== '.yak' }).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${publishRoot}`)));
+    for (const [library, archive] of archives) {
+        const locations = yield* fs.glob(PathFilter.select(`**/${library}`), { root: stage });
+        yield* Effect.forEach(locations, (file) => cloneFile(archive, join(stage, dirname(file), basename(archive))), { discard: true });
+    }
     return stage;
 });
 
@@ -44,14 +48,14 @@ const packExecutor = executor(
         const destination = resolve(context.root, outputPath);
         const listed = yield* NxWorkspace.decodeOptionalFile(YakFiles, 'yak-files.json', { root: publishRoot });
         const packages = Option.match(listed, { onNone: () => [[platform, undefined] as const], onSome: (lists) => Struct.keys(lists).map((system) => [system, lists[system]] as const) });
-        const outputs = context.configurationName === 'release' && Option.exists(listed, ({ mac }) => mac !== undefined) ? yield* files : [];
+        const outputs = context.configurationName === 'release' && Option.match(listed, { onNone: () => platform !== 'win', onSome: ({ mac }) => mac !== undefined }) ? yield* files : [];
         const archives = new Map<string, string>(outputs.filter((file) => extname(file) === '.mtl4archive').map((file) => [`lib${basename(file, '.mtl4archive')}.dylib`, resolve(context.root, file)] as const));
         const earlier = yield* fs.glob(YAK_ARCHIVES, { root: destination });
         const built = yield* Effect.forEach(
             packages,
             Effect.fnUntraced(function* ([system, paths]: (typeof packages)[number]) {
                 const stage = yield* paths === undefined
-                    ? stagePublish(publishRoot)
+                    ? stagePublish(publishRoot, archives)
                     : install.stage(
                           paths.flatMap((file) => {
                               const beside = system === 'mac' ? Array.fromNullishOr(archives.get(basename(file))).map((archive) => [join(dirname(file), basename(archive)), archive] as const) : [];

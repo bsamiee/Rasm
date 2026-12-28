@@ -43,7 +43,7 @@ public sealed record EdgeChain(Brep Brep, Seq<(int Trim, bool Reversed)> Trims) 
             samples => {
                 fixed (rhino_edge_chain_link* first = links.AsSpan())
                 fixed (double* parameters = normalized.AsSpan()) {
-                    return ModelingNative.rhino_edge_chain_evaluate((ON_Geometry*)Interop.NativeGeometryConstPointer(Brep), first, (nuint)links.Count,
+                    return NativeMethods.rhino_edge_chain_evaluate((ON_Geometry*)Interop.NativeGeometryConstPointer(Brep), first, (nuint)links.Count,
                         (rhino_tangent_direction)mode, parameters, (nuint)normalized.Count, *samples, refused);
                 }
             }, Brep)).MapFail(error => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index: var index } fault

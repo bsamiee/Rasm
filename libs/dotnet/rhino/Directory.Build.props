@@ -9,10 +9,6 @@
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
-    <ItemDefinitionGroup Label="Projects">
-        <ProjectReference PrivateAssets="none" /> <!-- The shell generator reaches a plug-in through whichever package its author installs -->
-    </ItemDefinitionGroup>
-
     <ItemDefinitionGroup Label="Native Interface">
         <BindingHeader LibraryPath="rasm-rhino" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
         <BindingRemap DeclarationPrefix="rhino_" />

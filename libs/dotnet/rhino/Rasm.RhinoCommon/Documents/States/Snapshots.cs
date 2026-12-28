@@ -88,9 +88,9 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
     }
 
     private static IO<DocumentHold> Temporary(uint document)
-        => Scopes.Owned(Native.Acquire(document, (session, handle) => DocumentNative.rhino_snapshot_temporary_save(session, document, handle)))
+        => Scopes.Owned(Native.Acquire(document, (session, handle) => NativeMethods.rhino_snapshot_temporary_save(session, document, handle)))
             .Map(held => new DocumentHold(
-                Native.Call<byte>(document, (session, _) => DocumentNative.rhino_snapshot_temporary_restore(session, held.Value)).Map(unit), held.Release));
+                Native.Call<byte>(document, (session, _) => NativeMethods.rhino_snapshot_temporary_restore(session, held.Value)).Map(unit), held.Release));
 
     private static IO<DocumentHold> Copied(RhinoDoc doc)
         => from name in IO.lift(Aside)
@@ -133,7 +133,7 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
     private Fin<Option<bool>> PartialRestore(RhinoDoc doc, Guid client, Option<bool> stated = default)
         => Native.Available
             ? Native.Sent(Name, title => Native.Sent(stated, partial => Native.Value<bool>(client, held =>
-                DocumentNative.rhino_snapshot_client_partial_restore_set(doc.RuntimeSerialNumber, title, client, partial, held)))).Map(Some)
+                NativeMethods.rhino_snapshot_client_partial_restore_set(doc.RuntimeSerialNumber, title, client, partial, held)))).Map(Some)
             : Option<bool>.None;
 
     public IO<ReadOnlyMemory<byte>> ReadData(RhinoDoc doc, Guid client) => IO.lift(() => Stored(doc, Name, client)).OnMainThread;
@@ -144,11 +144,11 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
 
     private static Fin<ReadOnlyMemory<byte>> Stored(RhinoDoc doc, Option<string> name = default, Guid client = default)
         => Native.Sent(name, title => Native.Read<byte, ReadOnlyMemory<byte>>(
-            (name, client), static bytes => bytes.ToArray(), rows => DocumentNative.rhino_snapshot_data_read(doc.RuntimeSerialNumber, title, client, *rows)));
+            (name, client), static bytes => bytes.ToArray(), rows => NativeMethods.rhino_snapshot_data_read(doc.RuntimeSerialNumber, title, client, *rows)));
 
     private static Fin<Unit> Store(RhinoDoc doc, ReadOnlyMemory<byte> data, Option<string> name = default, Guid client = default)
         => Native.Sent(name, title => Native.Pinned(data, bytes => Native.Value<Unit>(
-            (name, client), _ => DocumentNative.rhino_snapshot_data_write(doc.RuntimeSerialNumber, title, client, bytes, (nuint)data.Length), doc)));
+            (name, client), _ => NativeMethods.rhino_snapshot_data_write(doc.RuntimeSerialNumber, title, client, bytes, (nuint)data.Length), doc)));
 
     // --- [MATERIALS]
 
@@ -156,7 +156,7 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
         => IO.lift(() => (doc.Snapshots.Count, Native.Available) switch {
             (0, _) => Seq<Guid>(),
             (_, false) => contents,
-            (_, true) => Native.Read<byte, Seq<byte[]>>(nameof(doc.Snapshots), Assigned, rows => DocumentNative.rhino_snapshot_table_read(doc.RuntimeSerialNumber, *rows))
+            (_, true) => Native.Read<byte, Seq<byte[]>>(nameof(doc.Snapshots), Assigned, rows => NativeMethods.rhino_snapshot_table_read(doc.RuntimeSerialNumber, *rows))
                 .Map(stored => contents.Filter(id => stored.Exists(data => data.AsSpan().IndexOf(id.ToByteArray()) >= 0)).Strict())
                 .IfFail(error => Session.Failed(error, nameof(Holding)).Return(contents)),
         }).OnMainThread;
@@ -172,7 +172,7 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
 
     public IO<ViewInfo> ReadView(RhinoDoc doc)
         => Scopes.Transfer(static () => new ViewInfo(), view => IO.lift(() => Native.Sent(Name, title => Native.Value<byte>(
-                Name, _ => DocumentNative.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (ON_3dmView*)view.NonConstPointer()), view)))
+                Name, _ => NativeMethods.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (ON_3dmView*)view.NonConstPointer()), view)))
             .Map(_ => view))
             .OnMainThread;
 }

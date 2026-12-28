@@ -38,7 +38,7 @@ public sealed record RenderWindowView(Func<IO<Option<RenderFrame>>, HostView.Sec
     public bool EveryRenderer { get; init; }
 
     private unsafe IO<Guid> Engine
-        => EveryRenderer ? IO.lift(static () => Native.Value<Guid>(nameof(EveryRenderer), RenderNative.rhino_universal_render_engine_read)) : IO.lift(static () => Session.Product);
+        => EveryRenderer ? IO.lift(static () => Native.Value<Guid>(nameof(EveryRenderer), NativeMethods.rhino_universal_render_engine_read)) : IO.lift(static () => Session.Product);
 
     internal static IO<Unit> Register(RenderTabs tabs, Seq<RenderWindowView> views)
         => Registered(views.Filter(static view => view.Side.IsNone), (_, section, host, engine, plugIn) =>

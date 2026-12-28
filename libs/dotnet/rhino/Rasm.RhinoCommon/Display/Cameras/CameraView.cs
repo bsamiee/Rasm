@@ -476,7 +476,7 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     internal static unsafe Fin<Unit> Edited(ViewportRef row, rhino_viewport_edit edit, object held)
         => Native.Value<Unit>(row.Target, _ => Native.Sent<rhino_viewport_edit, rhino_status>(edit,
-            stated => DisplayNative.rhino_viewport_edit_apply((CRhinoViewport*)Interop.NativeNonConstPointer(row.Viewport), stated)), row.Viewport, held);
+            stated => NativeMethods.rhino_viewport_edit_apply((CRhinoViewport*)Interop.NativeNonConstPointer(row.Viewport), stated)), row.Viewport, held);
 
     // --- [VIEWS]
 

@@ -157,7 +157,7 @@ public closed record DisplayImage {
                             },
                         },
                     };
-                    return DisplayNative.rhino_drawing_add(session, &drawing, handle);
+                    return NativeMethods.rhino_drawing_add(session, &drawing, handle);
                 }
             })),
             Path path => path.Fill.Bind(static fill => fill switch {
@@ -172,7 +172,7 @@ public closed record DisplayImage {
 
     private static unsafe Fin<Unit> Draw(DisplayPipeline pipeline, rhino_handle drawing, System.Drawing.Rectangle destination)
         => Native.Call<Unit>((typeof(DisplayImage), destination), (session, _) => {
-            rhino_status status = DisplayNative.rhino_drawing_draw(session, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), drawing, destination);
+            rhino_status status = NativeMethods.rhino_drawing_draw(session, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), drawing, destination);
             GC.KeepAlive(pipeline);
             return status;
         }).RunSafe();
@@ -206,7 +206,7 @@ public closed record DisplayImage {
                     },
                 },
             };
-            return DisplayNative.rhino_drawing_add(session, &drawing, handle);
+            return NativeMethods.rhino_drawing_add(session, &drawing, handle);
         }
     }
 

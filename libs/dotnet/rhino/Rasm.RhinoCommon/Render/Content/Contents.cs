@@ -403,7 +403,7 @@ public static class Contents {
         => Calls.Accepted(() => content.SaveToFile(file.To(), embed)).OnMainThread;
 
     public static unsafe IO<Unit> Refresh(RenderContent content)
-        => IO.lift(() => Native.Value<byte>(content, _ => RenderNative.rhino_content_refresh((CRhRdkContent*)content.CppPointer), content)).Map(static _ => unit).OnMainThread;
+        => IO.lift(() => Native.Value<byte>(content, _ => NativeMethods.rhino_content_refresh((CRhRdkContent*)content.CppPointer), content)).Map(static _ => unit).OnMainThread;
 
     public static Step<RenderContent> Child(ContentSource source, string slot, params Seq<Step<RenderContent>> edits)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
@@ -422,17 +422,17 @@ public static class Contents {
             >> when(!materials.IsEmpty, Select(doc, RenderContentKind.Material, materials)).As();
 
     public static unsafe IO<Seq<Guid>> Selection(RhinoDoc doc, RenderContentKind kind)
-        => IO.lift(() => Native.Rows<Guid, Guid>(kind, identity, rows => RenderNative.rhino_content_selection_read(doc.RuntimeSerialNumber, (rhino_content_kind)kind, *rows)))
+        => IO.lift(() => Native.Rows<Guid, Guid>(kind, identity, rows => NativeMethods.rhino_content_selection_read(doc.RuntimeSerialNumber, (rhino_content_kind)kind, *rows)))
             .OnMainThread;
 
     public static unsafe IO<Unit> Select(RhinoDoc doc, RenderContentKind kind, Seq<Guid> contents)
         => IO.lift(() => Native.Value<byte>((kind, contents), _ => {
             fixed (Guid* ids = contents.AsSpan())
-                return RenderNative.rhino_content_selection_set(doc.RuntimeSerialNumber, (rhino_content_kind)kind, ids, (nuint)contents.Count);
+                return NativeMethods.rhino_content_selection_set(doc.RuntimeSerialNumber, (rhino_content_kind)kind, ids, (nuint)contents.Count);
         })).Map(static _ => unit).OnMainThread;
 
     public static unsafe IO<T> Batch<T>(RhinoDoc doc, IO<T> edits, Option<int> expectedChanges = default, bool waitCursor = false)
         => (when(IO.lift(() => Native.Available && expectedChanges != Some(1)), Native.Acquire((expectedChanges, waitCursor), (session, handle) =>
-                RenderNative.rhino_content_hold_add(session, Conversions.Unset(expectedChanges), waitCursor, handle)).Map(static _ => unit)).As()
+                NativeMethods.rhino_content_hold_add(session, Conversions.Unset(expectedChanges), waitCursor, handle)).Map(static _ => unit)).As()
             >> (Scopes.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> edits).Bracket()).Bracket();
 }

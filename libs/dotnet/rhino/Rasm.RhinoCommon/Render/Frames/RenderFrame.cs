@@ -112,7 +112,7 @@ public sealed class RenderFrame : IRenderedFrame {
 
     private static unsafe Fin<Option<Guid>> Showing(RenderWindow window, Seq<Guid> known)
         => Native.Available && window.SessionId != Guid.Empty
-            ? Native.Value<rhino_render_window>(window.SessionId, read => RenderNative.rhino_render_window_read(window.SessionId, read), window)
+            ? Native.Value<rhino_render_window>(window.SessionId, read => NativeMethods.rhino_render_window_read(window.SessionId, read), window)
                 .Map(static read => Conversions.Present(read.shown_channel))
             : known.Find(window.IsChannelShown);
 
@@ -224,7 +224,7 @@ public sealed class RenderFrame : IRenderedFrame {
     }
 
     private static unsafe rhino_status Saved(RenderWindow window, rhino_render_file file, rhino_render_file_result* result)
-        => RenderNative.rhino_render_window_save(window.SessionId, &file, result);
+        => NativeMethods.rhino_render_window_save(window.SessionId, &file, result);
 
     // --- [INTEROP]
 
@@ -248,7 +248,7 @@ public sealed class RenderFrame : IRenderedFrame {
         };
 
     private static unsafe Fin<Unit> Set(RenderWindow window, RenderChannel channel, rhino_render_channel stated)
-        => Native.Value<Unit>(channel, _ => Native.Sent<rhino_render_channel, rhino_status>(stated, row => RenderNative.rhino_render_window_channel_set(window.SessionId, row)), window);
+        => Native.Value<Unit>(channel, _ => Native.Sent<rhino_render_channel, rhino_status>(stated, row => NativeMethods.rhino_render_window_channel_set(window.SessionId, row)), window);
 
     private static Fin<Unit> AddWireframe(RenderWindow window, RhinoDoc doc, CameraView camera)
         => camera.Projection().Bind(projection => Try.lift(() => {
@@ -279,8 +279,8 @@ public sealed class RenderFrame : IRenderedFrame {
             blur = (rhino_focal_blur)view.FocalBlurMode, blur_distance = view.FocalBlurDistance, blur_aperture = view.FocalBlurAperture,
             blur_jitter = view.FocalBlurJitter, blur_samples = view.FocalBlurSampleCount,
         };
-        return RenderNative.rhino_render_window_create(doc.RuntimeSerialNumber, &held, pixels.Width, pixels.Height, session);
+        return NativeMethods.rhino_render_window_create(doc.RuntimeSerialNumber, &held, pixels.Width, pixels.Height, session);
     }
 
-    private static unsafe rhino_status Ran(RenderWindow window, rhino_effect_run run, rhino_pixels* pixels) => RenderNative.rhino_render_effects_run(window.SessionId, &run, pixels);
+    private static unsafe rhino_status Ran(RenderWindow window, rhino_effect_run run, rhino_pixels* pixels) => NativeMethods.rhino_render_effects_run(window.SessionId, &run, pixels);
 }

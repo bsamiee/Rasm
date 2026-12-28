@@ -74,5 +74,5 @@ public static class MainLoop {
 
     // --- [HOLDS]
 
-    public static unsafe IO<T> Continuous<T>(IO<T> body) => unitIO.Bind(_ => Native.Available ? (Native.Acquire(nameof(Continuous), SessionNative.rhino_main_loop_hold_add) >> body).Bracket() : body);
+    public static unsafe IO<T> Continuous<T>(IO<T> body) => unitIO.Bind(_ => Native.Available ? (Native.Acquire(nameof(Continuous), NativeMethods.rhino_main_loop_hold_add) >> body).Bracket() : body);
 }

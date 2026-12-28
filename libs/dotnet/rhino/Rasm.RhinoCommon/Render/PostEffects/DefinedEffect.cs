@@ -196,7 +196,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
         private unsafe Fin<Unit> Reported(int rows)
             => Native.Available
-                ? Native.Value<bool>(pipeline, proceed => RenderNative.rhino_post_effect_report((IRhRdkPostEffectPipeline*)pipeline.CppPointer, rows, proceed), pipeline)
+                ? Native.Value<bool>(pipeline, proceed => NativeMethods.rhino_post_effect_report((IRhRdkPostEffectPipeline*)pipeline.CppPointer, rows, proceed), pipeline)
                     .Bind(static resumed => resumed ? Fin.Succ(unit) : Errors.Cancelled)
                 : Try.lift(() => ((IProgress<int>)pipeline).Report(rows)).Run();
     }

@@ -453,5 +453,5 @@ public sealed unsafe record RenderJob {
                        select session;
             }).OnMainThread.Bind(finished);
 
-    private static rhino_status Called(uint document, rhino_render_request request, rhino_render_launch* result) => RenderNative.rhino_render_start(document, &request, result);
+    private static rhino_status Called(uint document, rhino_render_request request, rhino_render_launch* result) => NativeMethods.rhino_render_start(document, &request, result);
 }

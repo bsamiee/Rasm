@@ -88,7 +88,7 @@ public sealed record ViewConduit(RhinoDoc Document) {
         private unsafe IO<Unit> Split((Atom<ViewLine> Line, bool Opposite) side)
             => _hosts.ValueIO.Bind(held => held.ToSeq().Bind(static hosts => hosts.Value).IterM(host => Native.Call<Unit>(side.Line.Value, (session, _) => {
                 rhino_view_side row = side.Line.Value.Beside(side.Opposite);
-                return DisplayNative.rhino_host_split(session, host, &row);
+                return NativeMethods.rhino_host_split(session, host, &row);
             })));
     }
 
@@ -158,7 +158,7 @@ public sealed record ViewConduit(RhinoDoc Document) {
                             },
                         },
                     };
-                    return DisplayNative.rhino_host_add(session, &host, attached);
+                    return NativeMethods.rhino_host_add(session, &host, attached);
                 }
             });
             GC.KeepAlive(this);

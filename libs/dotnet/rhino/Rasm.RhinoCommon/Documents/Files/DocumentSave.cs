@@ -43,7 +43,7 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
     public static unsafe Option<DocumentSave> Of(DocumentSaveEventArgs args)
         => Optional(args.Document).Map(doc => Native.Available
             ? Native.Rows<rhino_file_write, Fin<DocumentSave>>(
-                    args, row => Fact(args.DocumentSerialNumber, row), rows => DocumentNative.rhino_document_file_write_read(args.DocumentSerialNumber, *rows))
+                    args, row => Fact(args.DocumentSerialNumber, row), rows => NativeMethods.rhino_document_file_write_read(args.DocumentSerialNumber, *rows))
                 .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, args.DocumentSerialNumber)))
                 .Bind(static fact => fact)
                 .IfFail(_ => Reported(doc, args))
@@ -98,7 +98,7 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
                 row => Fact(doc.RuntimeSerialNumber, row).Bind(save => row.state is rhino_write_state.canceled
                     ? Errors.Cancelled
                     : Fault.Unless(row.state is rhino_write_state.succeeded, RhinoReason.Unwritable, save).Map(_ => save)),
-                rows => DocumentNative.rhino_document_file_write(
+                rows => NativeMethods.rhino_document_file_write(
                     doc.RuntimeSerialNumber, (CRhinoFileWriteOptions*)Interop.FileWriteOptionsConstPointer(options), text, flags.Stated, flags.Values, *rows),
                 options)
             .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, path)))

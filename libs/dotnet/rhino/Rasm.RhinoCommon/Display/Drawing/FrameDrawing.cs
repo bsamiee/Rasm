@@ -25,7 +25,7 @@ public static class FrameDrawing {
 
     extension(DisplayPipeline pipeline) {
         private unsafe Option<rhino_frame> Facts
-            => Native.Value<rhino_frame>(pipeline, frame => DisplayNative.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline),
+            => Native.Value<rhino_frame>(pipeline, frame => NativeMethods.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline),
                 RhinoMath.ZeroTolerance, draws: false, frame, pass: null, clip_planes: default), pipeline).ToOption();
 
         public bool IsCapturing
@@ -111,11 +111,11 @@ public static class FrameDrawing {
         public unsafe Fin<Unit> DrawNestedFrame(DrawFrameStages stages, Option<Guid> mode = default, int level = 1, bool active = false)
             => Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(mode, id => Native.Value<Unit>(stages, _ => {
                 rhino_frame_nested nested = new() { mode = id, channels = (uint)stages, level = level, active = active };
-                return DisplayNative.rhino_frame_draw_nested((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &nested);
+                return NativeMethods.rhino_frame_draw_nested((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &nested);
             }, pipeline)));
 
         public unsafe Fin<Unit> DrawCapturedFrame(ViewportInfo destination, bool refresh = true)
-            => Try.lift(pipeline.Flush).Run().Bind(_ => Native.Value<Unit>(destination, _ => DisplayNative.rhino_frame_draw_captured(
+            => Try.lift(pipeline.Flush).Run().Bind(_ => Native.Value<Unit>(destination, _ => NativeMethods.rhino_frame_draw_captured(
                 (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), (ON_Viewport*)Interop.NativeNonConstPointer(destination), refresh), pipeline, destination));
     }
 

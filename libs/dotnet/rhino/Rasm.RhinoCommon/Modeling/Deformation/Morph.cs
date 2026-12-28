@@ -250,8 +250,8 @@ public closed record Morph {
         };
 
     private unsafe Fin<NativeResource> Joined(Seq<rhino_morph_definition> definitions)
-        => Native.Pinned(definitions, parts => Native.Value<nint>(this, morph => ModelingNative.rhino_morph_create(parts, (nuint)definitions.Count, (rhino_morph**)morph)))
-            .Map(static address => new NativeResource(address, static held => ModelingNative.rhino_morph_destroy((rhino_morph*)held)));
+        => Native.Pinned(definitions, parts => Native.Value<nint>(this, morph => NativeMethods.rhino_morph_create(parts, (nuint)definitions.Count, (rhino_morph**)morph)))
+            .Map(static address => new NativeResource(address, static held => NativeMethods.rhino_morph_destroy((rhino_morph*)held)));
 
     internal sealed class PointMap(Func<Point3d, Fin<Point3d>> map) {
         private Error? _failure;
@@ -313,7 +313,7 @@ public sealed class PreparedMorph {
     private unsafe Fin<Seq<Point3d>> Moved(Morph.NativeMorph morph, Seq<Point3d> points) {
         Point3d[] moved = [.. points];
         rhino_status status = morph.Handle.Retained(held => {
-            fixed (Point3d* first = moved) return ModelingNative.rhino_morph_apply((rhino_morph*)held, _settings, geometry: null, first, (nuint)moved.Length);
+            fixed (Point3d* first = moved) return NativeMethods.rhino_morph_apply((rhino_morph*)held, _settings, geometry: null, first, (nuint)moved.Length);
         });
         return morph.Answered(status.ToFin(moved.Length, toSeq(moved)))
             .MapFail(error => System.Array.FindIndex(moved, static point => !point.IsValid) switch { < 0 => error, var index => error.Indexed(index) });
@@ -419,7 +419,7 @@ public sealed class PreparedMorph {
         rhino_morph_settings settings = _settings with { preserve_structure = _settings.preserve_structure && piece is not Brep { Faces.Count: > 1 } };
         return Fault.Unless(SpaceMorph.IsMorphable(piece), RhinoReason.Mismatched, piece.ObjectType).Bind(_ => _built switch {
             Morph.NativeMorph native => native.Answered(native.Handle.Retained(morph =>
-                ModelingNative.rhino_morph_apply((rhino_morph*)morph, settings, (ON_Geometry*)Interop.NativeGeometryNonConstPointer(piece), points: null, count: 0)).ToFin(piece.ObjectType, unit)),
+                NativeMethods.rhino_morph_apply((rhino_morph*)morph, settings, (ON_Geometry*)Interop.NativeGeometryNonConstPointer(piece), points: null, count: 0)).ToFin(piece.ObjectType, unit)),
             MorphControl control => Fault.Unless(
                 (control.PreserveStructure = settings.preserve_structure) == control.PreserveStructure && control.Morph(piece), RhinoReason.Declined, piece.ObjectType),
             Func<Point3d, Fin<Point3d>> map => new PointMorph(new Morph.PointMap(map), settings).Applied(piece),

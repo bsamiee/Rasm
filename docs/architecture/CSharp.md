@@ -10,25 +10,10 @@ Library paths read `libs/dotnet/<category>/<Assembly>/<Folder>/<Type>.cs`. Categ
 
 ## [02]-[PACKAGES]
 
-Assemblies are the packages .NET references, versions, packs, and hides behind `internal`:
-- Each assembly is one SDK-style project in a folder of its name, the SDK deriving `AssemblyName`, `RootNamespace`, and `PackageId` from it
-- Executables, plug-ins, and stand-alone tools are products under `products/`, and a generator one library packs is a project beside that library
-- Products reference libraries and the projects of their own product
-- Contracts outside packages implement split into an `.Abstractions` assembly free of implementation dependencies
-
-Use [file organization](../FileOrganization.md#02-packages) to divide a concept by its callers. Each part here is a package of its own, as an assembly loads whole:
-- Target frameworks divide packages as dependencies do
-- Types of `<Prefix>.<Concept>` need no `using` inside `<Prefix>.<Concept>.<Part>`, as C# searches enclosing namespaces
-- Assemblies raise the reasons of the part they extend, and declare a reason type of their own for causes that part cannot name
-- Lightest part binding a native library installs it, and every assembly binding it releases at one version, as a process loads a single copy
-- Operations a heavier part adds to a type of the lighter one sit in an extension block of the heavier part
-- `internal` members a part still reads after a split become public operations of the lighter part, or move into the part reading them
-
-| [INDEX] | [SMELL]                                                         | [REBUILD]                                                    |
-| :-----: | :-------------------------------------------------------------- | :----------------------------------------------------------- |
-|  [01]   | Light part of a split named for a mechanism (`.Api`, `.Shared`) | Concept name on the light part, dependency name on the heavy |
-|  [02]   | Project folder inside another project folder (`CodeFixes/`)     | Sibling folder in the category                               |
-|  [03]   | Reference to a toolkit for value types it declares              | Package of those types, referenced by both                   |
+- Give a library one SDK project. The folder name supplies its assembly name, root namespace and package ID
+- Keep each part in a folder and namespace of that library. Share its internal types, errors and settings
+- Follow [file organization](../FileOrganization.md#02-packages) for a subject people install separately or a host, framework or licence the library cannot carry
+- Put applications, plug-ins and stand-alone tools under `products/`
 
 ## [03]-[ENTRY_FILES]
 
@@ -37,7 +22,7 @@ C# reads no source file as an assembly root: the project file declares each asse
 - Assemblies with domain folders hold at root the project file, `Errors.cs`, and the types their folders share
 - `Errors.cs` holds the assembly's reason type, and in the library owning the generic error, that error and its contract
 - Executables hold `Program.cs`, one static `Program` whose expression-bodied `Main` runs one composed effect, in place of top-level statements
-- Plug-ins hold one `internal` type declaring their definition, in a file of its name at root, and a generator writes the types the host discovers
+- Plug-ins declare their definition and registrations in one root type. The host discovers the entry class compiled from the package’s source
 - Global usings are `Using` items root targets key on a direct reference, and assembly attributes are `AssemblyAttribute` items
 - `buildTransitive/<PackageId>.props` and `.targets` hold MSBuild integration a package imports into consumers, as NuGet imports that name alone
 - Sources a package compiles into each consumer (a native library resolver) pack into `buildTransitive/`

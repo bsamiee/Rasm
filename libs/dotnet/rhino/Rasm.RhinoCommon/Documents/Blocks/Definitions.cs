@@ -418,7 +418,7 @@ public static class Definitions {
 
     public static unsafe IO<int> PurgeCyclic(RhinoDoc doc)
         => Native.Available
-            ? Commits.Write(doc, IO.lift(() => Native.Value<int>(doc.RuntimeSerialNumber, purged => DocumentNative.rhino_block_cyclic_purge(doc.RuntimeSerialNumber, purged))))
+            ? Commits.Write(doc, IO.lift(() => Native.Value<int>(doc.RuntimeSerialNumber, purged => NativeMethods.rhino_block_cyclic_purge(doc.RuntimeSerialNumber, purged))))
             : IO.fail<int>(Native.Unavailable);
 
     public static IO<Unit> Undelete(RhinoDoc doc, Guid definition)

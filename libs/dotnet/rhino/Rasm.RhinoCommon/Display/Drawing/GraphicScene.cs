@@ -371,7 +371,7 @@ file sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, Rec
                     kind = kind,
                     data = data,
                 };
-                return DisplayNative.rhino_preview_draw((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &preview);
+                return NativeMethods.rhino_preview_draw((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &preview);
             }, [pipeline, .. geometry.ToSeq(), .. meshing.ToSeq()]);
         });
 }

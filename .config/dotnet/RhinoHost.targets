@@ -18,10 +18,6 @@
         <Using Include="Rhino.Geometry" />
     </ItemGroup>
 
-    <ItemGroup Label="Plug-In Shells" Condition="'$(_IsRhinoShellOutput)' == 'true' or '$(RhinoInProcess)' == 'true'">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Package consumers get the generator as an analyzer asset, which a project reference does not carry -->
-    </ItemGroup>
-
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
     <Import Project="$(RepositoryRoot)libs/dotnet/rhino/*/buildTransitive/*.targets" />

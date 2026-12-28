@@ -61,8 +61,8 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public static IO<T> Native<T>(IO<T> body) => (RhinoProcess.Native.OnMainThread >> body.OnMainThread).Bracket();
 
-    public static IO<Unit> Applied<TDefinition>(Seq<Registration> registered) where TDefinition : IDefined<PlugInDefinition>
-        => RhinoProcess.Applied(typeof(TDefinition).Assembly, TDefinition.Definition.Apply(registered));
+    public static IO<Unit> Applied<TDefinition>() where TDefinition : IDefined<PlugInDefinition>
+        => RhinoProcess.Applied(typeof(TDefinition).Assembly, TDefinition.Definition.Apply());
 
     public static IO<T> Observed<T>(HostEvent<T> notice, IO<Unit> trigger)
         => IO.env.Bind(caller =>

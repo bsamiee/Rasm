@@ -115,6 +115,6 @@ public readonly ref struct MetalFrame {
 
     private static unsafe Fin<(rhino_frame Frame, MetalFrameInfo Facts)> Read(DisplayPipeline pipeline, double tolerance, bool draws)
         => Native.Rows<(rhino_frame Frame, rhino_frame_pass Pass), rhino_frame_plane, Point4d>(pipeline, static plane => new Point4d(plane.x, plane.y, plane.z, plane.w),
-            (read, planes) => DisplayNative.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), tolerance, draws, &read->Frame, &read->Pass, planes), pipeline)
+            (read, planes) => NativeMethods.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), tolerance, draws, &read->Frame, &read->Pass, planes), pipeline)
             .Map(static read => (read.Value.Frame, new MetalFrameInfo(read.Value.Frame, read.Value.Pass, read.Rows)));
 }

@@ -94,7 +94,7 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
 
     private static unsafe Option<rhino_input_state_flags> Input(RhinoDoc document)
         => (Native.Available
-                ? Native.Value<rhino_input_state>(document, state => WidgetNative.rhino_input_state_read(document.RuntimeSerialNumber, state)).Map(static state => state.flags).ToOption()
+                ? Native.Value<rhino_input_state>(document, state => NativeMethods.rhino_input_state_read(document.RuntimeSerialNumber, state)).Map(static state => state.flags).ToOption()
                 : Some(rhino_input_state_flags.none))
             .Filter(state => (state & (rhino_input_state_flags.overlay_entering | rhino_input_state_flags.in_command | rhino_input_state_flags.prompt_active))
                     is rhino_input_state_flags.none

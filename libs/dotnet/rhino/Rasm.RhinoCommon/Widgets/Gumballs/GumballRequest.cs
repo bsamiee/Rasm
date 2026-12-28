@@ -268,7 +268,7 @@ public sealed record GumballRequest(GumballFrame Frame, params Seq<ObjectReferen
                 measure_scale = MeasureScale,
                 geometry_actions = GeometryActions,
             };
-            return WidgetNative.rhino_gumball_drag_run(&gumball, moved, command);
+            return NativeMethods.rhino_gumball_drag_run(&gumball, moved, command);
         }
     }
 
@@ -279,7 +279,7 @@ public sealed record GumballRequest(GumballFrame Frame, params Seq<ObjectReferen
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rhino_status Painted(void* context, CRhinoDisplayPipeline* pipeline)
         => Native.Dispatch<PreviewContext>(context, held => held.Canvas.Shown.Handle is { pool: not 0 } handle
-            ? WidgetNative.rhino_display_list_draw((rhino_session*)held.Session, handle, pipeline)
+            ? NativeMethods.rhino_display_list_draw((rhino_session*)held.Session, handle, pipeline)
             : rhino_status.done);
 
     // --- [MANAGED]

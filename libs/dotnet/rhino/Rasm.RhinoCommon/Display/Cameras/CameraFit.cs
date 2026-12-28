@@ -61,6 +61,6 @@ public readonly union CameraFit(CameraFit.Extents, DefinedViewportProjection, Is
         => use(static () => new ViewportInfo()).Bind(matched => IO.lift(() => Native.Value<Unit>(view.RuntimeSerialNumber, _ => {
             fixed (Point3d* world = pairs.Map(static pair => pair.World).AsSpan())
             fixed (System.Drawing.Point* screen = pairs.Map(static pair => pair.Screen).AsSpan())
-                return DisplayNative.rhino_perspective_match(view.RuntimeSerialNumber, world, screen, (nuint)pairs.Count, (ON_Viewport*)Interop.NativeNonConstPointer(matched));
+                return NativeMethods.rhino_perspective_match(view.RuntimeSerialNumber, world, screen, (nuint)pairs.Count, (ON_Viewport*)Interop.NativeNonConstPointer(matched));
         }, matched).Map(_ => matched)));
 }

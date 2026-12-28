@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using System.Threading.Channels;
 using Metal;
 using Rasm.Imaging;
@@ -32,6 +33,7 @@ namespace Rasm.RhinoCommon.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SupportedOSPlatform("macos")]
 public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
     public NodaTime.Duration Response { get; init; } = NodaTime.Duration.FromMilliseconds(50);
 
@@ -71,6 +73,7 @@ public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
     }
 }
 
+[SupportedOSPlatform("macos")]
 internal sealed class MaterialPainter : ISurfacePainter {
     private sealed record Laying(Seq<ReachedSurface> Surfaces, HashMap<Guid, TexturePlacement> Mappings, TextureProjection Projection, UnitsNet.Length Width) {
         internal bool Translucent { get; init; }

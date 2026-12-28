@@ -13,7 +13,6 @@ using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia.AppKit;
-using Rasm.Skia.Eto;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -74,7 +73,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
         NSEventModifierMask modifiers = pressed.ModifierFlags & (NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.CommandKeyMask
             | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.ShiftKeyMask);
         return AppKitPaneHost.OutsideText(pressed, responder) && pressed.CharactersIgnoringModifiers is [var key, ..]
-            && Native.Value<rhino_input_state>(document, state => PanelNative.rhino_input_state_read(document.RuntimeSerialNumber, state))
+            && Native.Value<rhino_input_state>(document, state => NativeMethods.rhino_input_state_read(document.RuntimeSerialNumber, state))
                 is Fin<rhino_input_state>.Succ({ flags: var flags }) && Accepts(flags, modifiers, key);
     };
 

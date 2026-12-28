@@ -175,13 +175,13 @@ public static unsafe class Attributes {
         => Native.Pinned(attributes.Map(static held => Native.ConstPointer(held)).Strict(), pointers =>
                 Native.Rows<rhino_display_mode_override, (int Attributes, Option<Guid> Viewport, Guid Mode)>(
                     nameof(DisplayModeOverrides), static row => (checked((int)row.attributes), Conversions.Present(row.viewport), row.mode),
-                    rows => DocumentNative.rhino_attributes_display_modes_read((ON_3dmObjectAttributes**)pointers, (nuint)attributes.Count, *rows), attributes))
+                    rows => NativeMethods.rhino_attributes_display_modes_read((ON_3dmObjectAttributes**)pointers, (nuint)attributes.Count, *rows), attributes))
             .Map(static rows => toHashMap(rows.GroupBy(static row => row.Attributes)
                 .Select(static held => (held.Key, toHashMap(held.Select(static row => (row.Viewport, row.Mode)))))));
 
     internal static Fin<uint> Edit(ObjectAttributes staged, object subject, rhino_attributes_edit edit)
         => Native.Value<uint>(subject, crc => Native.Sent<rhino_attributes_edit, rhino_status>(edit,
-            stated => DocumentNative.rhino_attributes_edit_apply((ON_3dmObjectAttributes*)Native.NonConstPointer(staged), stated, crc)), staged, subject);
+            stated => NativeMethods.rhino_attributes_edit_apply((ON_3dmObjectAttributes*)Native.NonConstPointer(staged), stated, crc)), staged, subject);
 
     public static IO<int> EditDecal(ObjectAttributes staged, DecalEdit edit) {
         IO<int> Apply(rhino_attributes_edit_kind kind, int crc, rhino_attributes_edit_data data)

@@ -33,7 +33,7 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
         (rhino_pipeline_stage_flags replaced, rhino_pipeline_stage_flags observed) = (Flagged(replaces: true), Flagged(replaces: false));
         return Native.Register(this, this, (session, context, handle) => Native.Sent(Name, name => {
             rhino_pipeline pipeline = new() { id = Id, name = name, replaced = replaced, observed = observed & ~replaced, wireframe = Wireframe, shaded = Shaded };
-            return DisplayNative.rhino_pipeline_register(session, &pipeline, new() { on = &On, released = &Native.Released, context = context }, handle);
+            return NativeMethods.rhino_pipeline_register(session, &pipeline, new() { on = &On, released = &Native.Released, context = context }, handle);
         })).Map(unit);
     }
 

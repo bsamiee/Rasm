@@ -93,7 +93,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                         rhino_surface_curve_options options = new() {
                             tolerances = tolerances, levels = levels, max_samples = MaxSamples, periodic = Periodic, fitting_tolerance = tolerance,
                         };
-                        return ModelingNative.rhino_surface_curve_solve((ON_Geometry*)Interop.NativeGeometryConstPointer(surface), first, (nuint)nodes.Count, &options, samples, curve);
+                        return NativeMethods.rhino_surface_curve_solve((ON_Geometry*)Interop.NativeGeometryConstPointer(surface), first, (nuint)nodes.Count, &options, samples, curve);
                     }
                 })
                 select result));

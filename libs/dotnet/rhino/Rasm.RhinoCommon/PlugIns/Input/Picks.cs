@@ -282,7 +282,7 @@ public static class Picks {
             rhino_choice_request request = new() {
                 candidates = candidates, count = (nuint)lowered.Length, at = at, view = view, preferred = Conversions.Unset(preferred), offers_all = offersAll,
             };
-            return PlugInNative.rhino_object_choose(&request, choice);
+            return NativeMethods.rhino_object_choose(&request, choice);
         }
     }
 
@@ -305,7 +305,7 @@ public static class Picks {
                 rhino_pick_filter description = new() {
                     attributes = (uint)parentAttributes, types = objectTypes, ids = ids, id_count = (nuint)named.Length, styles = first, style_count = (nuint)taken.Length,
                 };
-                return PlugInNative.rhino_pick_filter_register(session, &description, callbacks, handle);
+                return NativeMethods.rhino_pick_filter_register(session, &description, callbacks, handle);
             }
         }
     }

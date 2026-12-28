@@ -303,7 +303,7 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
             rhino_surface_intersection options = new() {
                 tolerance = tolerances.Absolute, overlap_tolerance = OverlapTolerance.IfNone(0d), fitting_tolerance = FittingTolerance.IfNone(0d),
             };
-            return ModelingNative.rhino_surface_crossings_read(
+            return NativeMethods.rhino_surface_crossings_read(
                 (ON_Geometry*)Interop.NativeGeometryConstPointer(first), (ON_Geometry*)Interop.NativeGeometryConstPointer(second), &options, crossings.Rows, curves.Rows);
         }, first, second));
         return from rows in crossings.Take(called)

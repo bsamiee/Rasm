@@ -92,7 +92,7 @@ public sealed record DrawState {
                     stands_for_count = (nuint)path.Length,
                     flags = Flags,
                 };
-                return DisplayNative.rhino_frame_push((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
+                return NativeMethods.rhino_frame_push((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
             }
         }, pipeline, this))));
     }
@@ -101,6 +101,6 @@ public sealed record DrawState {
 
     private static unsafe Fin<Unit> PopFrame(DisplayPipeline pipeline, nint prior)
         => (Try.lift(pipeline.Flush).Run(),
-            Native.Value<Unit>(pipeline, _ => DisplayNative.rhino_frame_pop((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), (rhino_prior_frame*)prior), pipeline))
+            Native.Value<Unit>(pipeline, _ => NativeMethods.rhino_frame_pop((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), (rhino_prior_frame*)prior), pipeline))
             .Apply(static (_, _) => unit).As();
 }

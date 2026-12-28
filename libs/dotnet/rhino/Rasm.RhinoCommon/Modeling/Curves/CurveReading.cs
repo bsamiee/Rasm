@@ -148,7 +148,7 @@ public static class CurveReading {
 
         public unsafe IO<Seq<Plane>> Mirrors(Tolerances tolerances)
             => Calls.OnGeometry([curve], curve.Nurbs.Bind(nurbs => IO.lift(() => Native.Rows<Plane, Plane>(curve.ObjectType, static plane => plane, planes =>
-                ModelingNative.rhino_curve_symmetries_read((ON_Geometry*)Interop.NativeGeometryConstPointer(nurbs), tolerances.Absolute, tolerances.Angle, *planes), nurbs))).Bracket());
+                NativeMethods.rhino_curve_symmetries_read((ON_Geometry*)Interop.NativeGeometryConstPointer(nurbs), tolerances.Absolute, tolerances.Angle, *planes), nurbs))).Bracket());
 
         public IO<VectorSubpath> Subpath(Tolerances tolerances, Plane frame)
             => Calls.OnGeometry([curve], (

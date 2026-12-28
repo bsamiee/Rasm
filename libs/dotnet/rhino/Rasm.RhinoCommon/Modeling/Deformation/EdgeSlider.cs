@@ -35,11 +35,11 @@ public static unsafe class EdgeSlider {
            let edges = rows.Choose(static row => row.Edge).Distinct().ToArray()
            let vertices = rows.Choose(static row => row.Vertex).Distinct().ToArray()
            from created in Native.Value<nint>(geometry.ObjectType, made => Created(geometry, edges, vertices, minimumEdgeLength, made), geometry, edges, vertices)
-           select new NativeResource(created, static address => ModelingNative.rhino_edge_slider_destroy((rhino_edge_slider*)address));
+           select new NativeResource(created, static address => NativeMethods.rhino_edge_slider_destroy((rhino_edge_slider*)address));
 
     private static rhino_status Created(GeometryBase geometry, int[] edges, int[] vertices, double minimumEdgeLength, nint* made) {
         fixed (int* edge = edges, vertex = vertices) {
-            return ModelingNative.rhino_edge_slider_create(
+            return NativeMethods.rhino_edge_slider_create(
                 (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
         }
     }
@@ -57,7 +57,7 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
 
     private Fin<(TGeometry Geometry, EdgeSlide Slide, Point3d Point)> Slid(EdgeSlide slide, Option<Point3d> toward)
         => Native.Value<rhino_edge_slide_result>(slide, result => Native.Sent(toward, point =>
-                Held(slider => ModelingNative.rhino_edge_slider_slide((rhino_edge_slider*)slider, slide.Lowered, point, result))))
+                Held(slider => NativeMethods.rhino_edge_slider_slide((rhino_edge_slider*)slider, slide.Lowered, point, result))))
             .Bind(made => {
                 GeometryBase? adopted = Native.AdoptedGeometry((nint)made.geometry);
                 return Conversions.Cast<TGeometry>(adopted, slide)

@@ -234,7 +234,7 @@ internal static class GumballFrames {
                 scale_mode = options.ScaleMode.IsSome ? &scaleMode : null, scale_distance = options.Gripped(Vector3d.Zero), scale_axes = options.StatedGrips,
                 individual = individual,
             };
-            return WidgetNative.rhino_gumball_frames_read(&placement, rows);
+            return NativeMethods.rhino_gumball_frames_read(&placement, rows);
         }
     }
 }

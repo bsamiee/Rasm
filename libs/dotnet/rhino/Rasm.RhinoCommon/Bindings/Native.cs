@@ -81,8 +81,8 @@ internal static unsafe class NativeSession {
         => OperatingSystem.IsMacOS()
             ? Try.lift(() => {
                 rhino_session* opened = null;
-                rhino_status status = SessionNative.rhino_session_open(product, &opened);
-                NativeResource held = new((nint)opened, static address => SessionNative.rhino_session_close((rhino_session*)address));
+                rhino_status status = NativeMethods.rhino_session_open(product, &opened);
+                NativeResource held = new((nint)opened, static address => NativeMethods.rhino_session_close((rhino_session*)address));
                 return status.ToFin(product, held).MapFail(error => Calls.Disposed(Seq(held)).Return(error));
             }).Run().MapFail(static error => error.ToException() is TypeInitializationException { InnerException: { } cause } ? Error.New(cause) : error)
             : Fault.Of(RhinoReason.Unsupported, product);
@@ -270,7 +270,7 @@ public static unsafe class Native {
     public static IO<rhino_handle> Acquire(object subject, SessionEntry<rhino_handle> add)
         => IO.lift(static () => Session.Native).Bind(session => Scopes.Acquired(
             IO.lift(() => session.Invoke<rhino_handle>(subject, (native, handle) => Added(native, handle, add))).OnMainThread,
-            handle => IO.lift(() => session.Invoke<byte>(subject, (native, _) => SessionNative.rhino_session_release(native, handle))).Map(unit).OnMainThread
+            handle => IO.lift(() => session.Invoke<byte>(subject, (native, _) => NativeMethods.rhino_session_release(native, handle))).Map(unit).OnMainThread
                 | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(unit))));
 
     public static IO<rhino_handle> Register<TContext>(object subject, TContext context, NativeRegistration register) where TContext : class
@@ -286,7 +286,7 @@ public static unsafe class Native {
     private static rhino_status Added(rhino_session* session, rhino_handle* handle, SessionEntry<rhino_handle> add) {
         Fin<rhino_status> added = Try.lift(() => add(session, handle)).Run();
         Conversions.Present(handle->pool is not 0 && !added.Exists(static status => status is rhino_status.done), *handle)
-            .Iter(refused => SessionNative.rhino_session_release(session, refused));
+            .Iter(refused => NativeMethods.rhino_session_release(session, refused));
         return added.ThrowIfFail();
     }
 

@@ -315,7 +315,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             let flat = Flatten ? Transform.PlanarProjection(Plane.WorldXY) : Transform.Identity
             let toPlane = Onto.Map(plane => Transform.PlaneToPlane(plane, Plane.WorldXY) * undo)
             let placement = Onto.Match(Some: plane => Transform.PlanarProjection(plane) * undo * flat, None: () => drawn == seen ? flat : flat * seen * undo)
-            let offset = camera.IsParallelProjection ? 0 : ModelingNative.rhino_hidden_line_perspective_clip_count
+            let offset = camera.IsParallelProjection ? 0 : NativeMethods.rhino_hidden_line_perspective_clip_count
             let clip = fun((int index) => Conversions.Present(index - offset).Filter(at => at < clips.Count).Map(at => clips[at]))
             from points in IO.lift(() => Calls.Each(toSeq(drawing.Points).Filter(point => (SectionCuts || point.ClippingPlaneIndex < 0)
                     && (Onto.IsNone || point.PointVisibility is HiddenLineDrawingPoint.Visibility.Visible or HiddenLineDrawingPoint.Visibility.Hidden)),

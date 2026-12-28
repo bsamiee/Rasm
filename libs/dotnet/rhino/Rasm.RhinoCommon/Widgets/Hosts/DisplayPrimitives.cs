@@ -144,7 +144,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                     }
                 }),
                 Primitive.Burst when environment.Choices.Contains(DisplayChoice.LessMotion) => unit,
-                Primitive.Burst { Count: var count and (0u or > WidgetNative.rhino_burst_most_points) } => rows.Failing(Fault.Of(RhinoReason.OutOfRange, count), unit),
+                Primitive.Burst { Count: var count and (0u or > NativeMethods.rhino_burst_most_points) } => rows.Failing(Fault.Of(RhinoReason.OutOfRange, count), unit),
                 Primitive.Burst burst => Add(rhino_primitive_kind.burst, new() {
                     burst = new() {
                         at = programs.Lowered(burst.At), seed = burst.Seed, count = burst.Count, span = burst.Span.TotalSeconds,

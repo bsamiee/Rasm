@@ -233,11 +233,11 @@ public static unsafe class HistoryKey {
     private static IO<Seq<GeometryBase>> Adopted(ReplayHistoryData data, int slot)
         => Scopes.Acquired(IO.lift(() => Conversions.Required(data.Document, subject: data.RecordId).Bind(doc => Native.GeometryRows(
             slot, geometry => Conversions.Required(geometry, subject: slot),
-            rows => DocumentNative.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, rhino_history_value_kind.geometries, slot, *rows), data))));
+            rows => NativeMethods.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, rhino_history_value_kind.geometries, slot, *rows), data))));
 
     private static Fin<Seq<T>> Values<TRow, T>(ReplayHistoryData data, rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged
         => Conversions.Required(data.Document, subject: data.RecordId).Bind(doc => Native.Rows(
-            slot, read, rows => DocumentNative.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, kind, slot, *rows), data));
+            slot, read, rows => NativeMethods.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, kind, slot, *rows), data));
 
     private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values)
         => Written(record, slot, rhino_history_value_kind.geometries, values.Map(static value => Interop.NativeGeometryConstPointer(value)), values);
@@ -284,7 +284,7 @@ public static unsafe class HistoryKey {
 
     private static Fin<Unit> Written<TRow>(HistoryRecord record, int slot, rhino_history_value_kind kind, Seq<TRow> rows, object? owner = null) where TRow : unmanaged
         => Native.Refusing(refused => Native.Pinned(rows, pinned => Native.Value<byte>(
-                (kind, slot), _ => DocumentNative.rhino_history_values_write((CRhinoHistory*)record.Handle, kind, slot, pinned, (nuint)rows.Count, refused), record, owner)))
+                (kind, slot), _ => NativeMethods.rhino_history_values_write((CRhinoHistory*)record.Handle, kind, slot, pinned, (nuint)rows.Count, refused), record, owner)))
             .Map(static _ => unit);
 
     private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)

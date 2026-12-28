@@ -137,7 +137,7 @@ public closed record FrameImage {
         return Native.Sent(mode, id => PixelView.Read(this, read, rows => {
             rhino_frame_image image = request;
             image.mode = id;
-            return DisplayNative.rhino_frame_image_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &image, *rows);
+            return NativeMethods.rhino_frame_image_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &image, *rows);
         }, pipeline));
     }
 }

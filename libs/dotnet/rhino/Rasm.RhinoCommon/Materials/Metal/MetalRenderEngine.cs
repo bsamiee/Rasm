@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Metal;
@@ -28,6 +29,7 @@ namespace Rasm.RhinoCommon.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SupportedOSPlatform("macos")]
 internal sealed class ModelScene {
     private sealed record Shape(Mesh Mesh, bool Solid, MeshIntersectionCache Cache, Point3d Middle, MeshBody Body, HashMap<int, MeshBody> Channels, Option<Transform> Frame);
 
@@ -559,6 +561,7 @@ internal sealed class ModelScene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[SupportedOSPlatform("macos")]
 public static class MetalRenderEngine {
     public static RenderEngine Of(LocalizeStringPair caption, TimeProvider clock, Guid id, SceneSampling? sampling = null)
         => new(caption, clock, start => ModelScene.Open(start, sampling ?? SceneSampling.Moving)) { Viewport = new ViewportMode(id) };

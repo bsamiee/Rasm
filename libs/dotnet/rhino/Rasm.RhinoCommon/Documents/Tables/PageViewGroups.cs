@@ -45,7 +45,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
 
     private static unsafe Fin<Unit> Reordered(RhinoDoc doc, Seq<int> indices)
         => Native.Refusing(refused => Native.Pinned(indices, order => Native.Value<byte>(
-            nameof(Reorder), _ => DocumentNative.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, order, (nuint)indices.Count, refused)))).Map(static _ => unit);
+            nameof(Reorder), _ => NativeMethods.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, order, (nuint)indices.Count, refused)))).Map(static _ => unit);
 
     // --- [PAGES]
 

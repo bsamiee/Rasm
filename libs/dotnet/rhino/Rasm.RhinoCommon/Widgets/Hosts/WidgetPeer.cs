@@ -133,7 +133,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             Refreshed = IO.lift(static () => new object()).Bind(request => serialize(RefreshWith(() => request)).Map(_ => Presentation(request))),
             Defined = Current.Map(static held => held.Authored),
             Edits = LazyInitializer.EnsureInitialized(ref _edits, () => new EditSamples(source.Together, Sampled)),
-            Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => WidgetNative.rhino_display_list_drag(session, _mount.Value.Handle, doc.RuntimeSerialNumber))
+            Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => NativeMethods.rhino_display_list_drag(session, _mount.Value.Handle, doc.RuntimeSerialNumber))
                 | @catch(static error => error.Only(RhinoReason.Declined), static _ => unitIO),
         };
 
@@ -141,7 +141,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         IO.lift(() => _captures.Value.Values.Where(held => ReferenceEquals(held.Request, request)).Select(static held => held.Hold).ToArray()).Bind(active => active.MapM(Interrupted))
             .Map(static outcomes => outcomes.Exists(identity)), () => _captures.Value.Values.Any(held => ReferenceEquals(held.Request, request)));
 
-    private IO<bool> Interrupted(ulong hold) => Native.Call<Unit>(hold, (session, _) => WidgetNative.rhino_display_list_cancel(session, _mount.Value.Handle, hold))
+    private IO<bool> Interrupted(ulong hold) => Native.Call<Unit>(hold, (session, _) => NativeMethods.rhino_display_list_cancel(session, _mount.Value.Handle, hold))
         .Map(static _ => true) | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined), static _ => IO.pure(value: false));
 
     private IO<Option<bool>> PresentedIn(Guid viewport, object request)
@@ -363,7 +363,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             rhino_handle list = _mount.Value.Handle;
             host.lists = &list;
             host.list_count = 1;
-            return WidgetNative.rhino_host_add(session, &host, attached);
+            return NativeMethods.rhino_host_add(session, &host, attached);
         }
 
         return source.Host switch {

@@ -77,7 +77,7 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
                         locked_alone = LockedExclusive,
                         cancellation = cancellation,
                     };
-                    return ModelingNative.rhino_overlaps_read((ON_Geometry**)first, (nuint)pieces.Length, &options, *fates);
+                    return NativeMethods.rhino_overlaps_read((ON_Geometry**)first, (nuint)pieces.Length, &options, *fates);
                 }
             }, objects, Locked), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
     }
@@ -160,6 +160,6 @@ public static class SpatialSearch {
     internal static unsafe Fin<Unit> Indexed(Seq<GeometryBase> geometry, CancellationToken token)
         => toSeq(geometry.Where(static held => held is Curve or Surface or Mesh).Distinct<GeometryBase>(ReferenceEqualityComparer.Instance))
             .FoldM(unit, (_, held) => Native.Cancelable(cancellation =>
-                Native.Value<byte>(held.ObjectType, _ => ModelingNative.rhino_search_tree_build((ON_Geometry*)Interop.NativeGeometryConstPointer(held), cancellation), held), token)
+                Native.Value<byte>(held.ObjectType, _ => NativeMethods.rhino_search_tree_build((ON_Geometry*)Interop.NativeGeometryConstPointer(held), cancellation), held), token)
                 .Map(static _ => unit)).As().BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
 }

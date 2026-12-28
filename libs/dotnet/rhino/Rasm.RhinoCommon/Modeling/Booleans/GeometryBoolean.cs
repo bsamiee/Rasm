@@ -468,7 +468,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
                 };
                 rhino_mesh_boolean* stated = &request;
                 return Native.Value<rhino_mesh_boolean_outcome>(this,
-                    outcome => ModelingNative.rhino_mesh_boolean_create(stated, outcome, pieces.Rows, facts.Rows, log.Rows), subjects, cutters);
+                    outcome => NativeMethods.rhino_mesh_boolean_create(stated, outcome, pieces.Rows, facts.Rows, log.Rows), subjects, cutters);
             }
         }, token), token));
         return from noted in facts.Take(called)

@@ -55,7 +55,7 @@ public sealed record HostPanel(Guid Id) {
         => IsApplication
             ? Panels.IsPanelVisible(Id, isSelectedTab)
             : Native.Available && !doc.IsHeadless
-                ? Native.Value<bool>(Id, visible => PlugInNative.rhino_panel_visible(doc.RuntimeSerialNumber, Id, isSelectedTab, visible))
+                ? Native.Value<bool>(Id, visible => NativeMethods.rhino_panel_visible(doc.RuntimeSerialNumber, Id, isSelectedTab, visible))
                 : RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && Panels.IsPanelVisible(Id, isSelectedTab);
 
     public IO<Option<UnitPoint>> Side(RhinoDoc doc)
@@ -102,7 +102,7 @@ public sealed record HostPanel(Guid Id) {
     public IO<Unit> Show(Option<RhinoDoc> doc = default, bool makeSelectedPanel = true)
         => (from target in IO.lift(() => doc.Filter(open => !IsApplication && !open.IsHeadless && Native.Available))
             from shown in target.Match(
-                Some: open => IO.lift(() => PlugInNative.rhino_panel_open(open.RuntimeSerialNumber, Id, makeSelectedPanel).ToFin(Id, unit)),
+                Some: open => IO.lift(() => NativeMethods.rhino_panel_open(open.RuntimeSerialNumber, Id, makeSelectedPanel).ToFin(Id, unit)),
                 None: () => WhileActive(doc, IO.lift(() => Panels.OpenPanel(Id, makeSelectedPanel))))
             select unit).OnMainThread;
 

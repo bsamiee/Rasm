@@ -300,7 +300,7 @@ public static class Viewports {
            from framed in Try.lift(() => window.SetFrame(target, display: true)).Run()
            select framed;
 
-    public static unsafe Option<nint> Content(RhinoView view) => Native.Value<nint>(view, content => DocumentNative.rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
+    public static unsafe Option<nint> Content(RhinoView view) => Native.Value<nint>(view, content => NativeMethods.rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
 
     [SupportedOSPlatform("macos")]
     public static Option<NSView> Viewed(nint content) => Optional(Runtime.GetNSObject<NSView>(content, owns: false));
@@ -327,14 +327,14 @@ public static class Viewports {
 
     public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default)
         => IO.lift(() => Native.Rows<Guid, Guid>(view.RuntimeSerialNumber, static id => id, ids =>
-            Native.Sent(region, area => DocumentNative.rhino_visible_objects_read(view.RuntimeSerialNumber, area, *ids)))).OnMainThread;
+            Native.Sent(region, area => NativeMethods.rhino_visible_objects_read(view.RuntimeSerialNumber, area, *ids)))).OnMainThread;
 
     public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points)
         => IO.lift(() => new rhino_object_component[points.Count])
             .Bind(hits => IO.lift(() => Native.Value<Unit>(view.RuntimeSerialNumber, _ => {
                 fixed (System.Drawing.Point* at = points.AsSpan())
                 fixed (rhino_object_component* output = hits)
-                    return DocumentNative.rhino_screen_hits_read(view.RuntimeSerialNumber, at, output, (nuint)hits.Length);
+                    return NativeMethods.rhino_screen_hits_read(view.RuntimeSerialNumber, at, output, (nuint)hits.Length);
             }))
                 .Map(_ => toSeq(hits).Map(static hit => Conversions.Present(hit.@object.id).Map(id => (Object: id, Component: Conversions.Present(hit.component)))).Strict()))
             .OnMainThread;

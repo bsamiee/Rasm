@@ -10,7 +10,7 @@ using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Events;
-using Rasm.Skia.Eto;
+using Rasm.RhinoCommon.Panels;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;

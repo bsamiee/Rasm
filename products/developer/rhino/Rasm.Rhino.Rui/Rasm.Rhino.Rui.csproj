@@ -10,7 +10,7 @@
         <OutputType>Exe</OutputType>
         <RollForward>Major</RollForward>
         <UseAppHost>false</UseAppHost>
-        <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies> <!-- Each plug-in build runs its own copy of the writer over the dependencies that plug-in resolved -->
+        <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
         <GenerateDependencyFile>false</GenerateDependencyFile>
         <RhinoHost>true</RhinoHost>
 
@@ -34,7 +34,6 @@
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.PlugIns/Rasm.RhinoCommon.PlugIns.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>
 

@@ -74,7 +74,7 @@ public sealed unsafe record RenderSession {
             from viewport in use(static () => new ViewportInfo())
             from view in IO.lift(() => Native.Value<rhino_render_window>(Id, read => {
                 read->view.viewport = (ON_Viewport*)Interop.NativeNonConstPointer(viewport);
-                return RenderNative.rhino_render_window_read(Id, read);
+                return NativeMethods.rhino_render_window_read(Id, read);
             }, viewport).Map(static read => read.view))
             from size in Frame.Size
             from camera in IO.lift(CameraView.Of(viewport, size, document.ModelUnits,
@@ -99,7 +99,7 @@ public sealed unsafe record RenderSession {
     }
 
     internal static Fin<Unit> Command(Guid session, rhino_render_session_command command)
-        => Native.Value<Unit>(session, _ => RenderNative.rhino_render_session_control(session, command));
+        => Native.Value<Unit>(session, _ => NativeMethods.rhino_render_session_control(session, command));
 
     // --- [LOOKUP]
 
@@ -133,5 +133,5 @@ public sealed unsafe record RenderSession {
         => (IO.lift(() => Native.Rows<rhino_render_session, rhino_render_session>(request.id, identity, rows => Called(request, rows)))
             | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<rhino_render_session>()))).OnMainThread;
 
-    private static rhino_status Called(rhino_render_session_request request, rhino_rows* rows) => RenderNative.rhino_render_sessions_read(&request, *rows);
+    private static rhino_status Called(rhino_render_session_request request, rhino_rows* rows) => NativeMethods.rhino_render_sessions_read(&request, *rows);
 }

@@ -6,13 +6,10 @@
         <Version>0.1.0</Version>
         <Description>Grade renders, compare looks, render every view in a queue, and export finished images for print and screen</Description>
         <PlugInId>b5bac151-510d-4dc3-9f2d-14526e39d793</PlugInId>
+        <PackageTags>render;rendering;postprocessing;grading;color;look;film;halftone;lut;exr;print;animation;batch</PackageTags>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Yak">
-        <YakKeyword Include="render;rendering;postprocessing;grading;color;look;film;halftone;lut;exr;print;animation;batch" />
-    </ItemGroup>
 
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
@@ -40,17 +37,7 @@
         <ProjectReference Include="../../../../libs/dotnet/system/Rasm.Processes/Rasm.Processes.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal.Simulation/Rasm.Metal.Simulation.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Display/Rasm.RhinoCommon.Display.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Imaging/Rasm.RhinoCommon.Imaging.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Panels/Rasm.RhinoCommon.Panels.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.PlugIns/Rasm.RhinoCommon.PlugIns.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Render/Rasm.RhinoCommon.Render.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Telemetry/Rasm.RhinoCommon.Telemetry.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Widgets/Rasm.RhinoCommon.Widgets.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />

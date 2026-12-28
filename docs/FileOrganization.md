@@ -23,25 +23,7 @@ Give a library one complete capability an outside project can use. Keep each pro
 - Put build tools distributed with a library beside it. Give independent tools their own packages
 - Keep packages side by side, none in the folder of another
 
-Divide a concept by its callers. Write what someone installs each part to do, then list the packages, host SDKs and native libraries that caller loads:
-
-| [INDEX] | [CASE]                                                                  | [DIVISION]                             |
-| :-----: | :---------------------------------------------------------------------- | :------------------------------------- |
-|  [01]   | Part needs a dependency its neighbors' callers never use                | Optional part, or a package of its own |
-|  [02]   | Neighbors load dependencies the part never uses                         | Package of its own, below them         |
-|  [03]   | Parts share a dependency, and different callers install them            | Package each                           |
-|  [04]   | Parts have the same callers, and call each other or share private state | One package                            |
-|  [05]   | Part adds no dependency, and its readers already load the package       | Folder                                 |
-
-- Dependencies worth dividing for are host SDKs, UI toolkits, native libraries, storage engines and exporters
-- Optional parts are an extra in Python, a feature in Rust, a subpath in TypeScript and a second target in C++ and Swift. C# has packages alone
-- Lightest part, which every other part references, keeps the concept's name and holds what they all read
-
-Parts reference lighter parts alone. Break a circle at the member that closes it:
-- Type both read -> the lighter part
-- Case of a closed type naming the heavier part -> type of the heavier part
-- Behavior the heavier part supplies -> function or open value the lighter part declares and receives
-- Operation of the heavier part on the lighter one's type -> extension or function in the heavier part
+Keep each part of a library in a folder of that library. Give it a package of its own only when people install the subject independently or it requires a host, framework or licence the library cannot carry. Use the language’s support for optional dependencies within the package.
 
 ## [03]-[ENTRIES]
 

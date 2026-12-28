@@ -86,13 +86,13 @@ public sealed record ViewportDrawing {
                     flags = flags,
                     downgrade = Downgrades.IfNone(noneValue: false),
                 };
-                return DisplayNative.rhino_viewport_settings_add(session, &settings, handle);
+                return NativeMethods.rhino_viewport_settings_add(session, &settings, handle);
             }
         });
 
     public static unsafe IO<uint> MeasuredRate(RhinoDoc doc, ViewportTarget target)
         => Viewports.With(doc, target, row => IO.lift(() => row.View.DisplayPipeline).Bind(pipeline => IO.lift(() => Native.Value<rhino_frame>(target,
-                frame => DisplayNative.rhino_frame_read(
+                frame => NativeMethods.rhino_frame_read(
                     (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, draws: false, frame, pass: null, clip_planes: default), pipeline)
             .Map(static frame => frame.frames_per_second))));
 }

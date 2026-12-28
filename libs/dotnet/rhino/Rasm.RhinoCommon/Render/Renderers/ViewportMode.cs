@@ -158,7 +158,7 @@ internal static unsafe class NativeViewportHost {
                 fast_draw = mode.FastDraw,
                 capture_progress = mode.CaptureProgress,
             };
-            return RenderNative.rhino_realtime_mode_register(session, &registered, new() { on = &Raised, released = &Native.Released, context = context }, handle);
+            return NativeMethods.rhino_realtime_mode_register(session, &registered, new() { on = &Raised, released = &Native.Released, context = context }, handle);
         }));
 
     internal static IO<Unit> Show(rhino_handle mode, uint instance, RenderProgress progress)
@@ -176,11 +176,11 @@ internal static unsafe class NativeViewportHost {
                 locked = progress.Locked,
                 post_effects = progress.Effects,
             };
-            return RenderNative.rhino_realtime_state_set(native, mode, instance, &state);
+            return NativeMethods.rhino_realtime_state_set(native, mode, instance, &state);
         })).Map(static _ => unit);
 
     internal static Fin<Unit> Copied(uint instance, void* source, nint copy, object owner)
-        => Native.Value<byte>(instance, _ => RenderNative.rhino_realtime_copy((ON_Object*)source, (ON_Object*)copy), owner).Map(static _ => unit);
+        => Native.Value<byte>(instance, _ => NativeMethods.rhino_realtime_copy((ON_Object*)source, (ON_Object*)copy), owner).Map(static _ => unit);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static rhino_status Raised(void* context, rhino_realtime_event* raised)

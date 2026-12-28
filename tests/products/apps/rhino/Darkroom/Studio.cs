@@ -32,7 +32,7 @@ namespace Darkroom.Tests;
 
 [CollectionDefinition]
 public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsyncLifetime {
-    public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<DarkroomPlugIn>([.. Registered.Registration]));
+    public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<DarkroomPlugIn>());
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 

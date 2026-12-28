@@ -39,7 +39,7 @@ public record PlugInDefinition {
     public Option<Func<nint, IO<Unit>>> HelpWindow { get; init; }
     public Option<object> Published { get; init; }
 
-    public IO<Unit> Apply(Seq<Registration> registered)
+    public IO<Unit> Apply()
         => from valid in IO.lift(() => Conversions.Unique(Stored, static data => data.Name))
            from session in IO.lift(static () => Session.Current)
            from plugIn in IO.lift(session.PlugIn)
@@ -53,7 +53,7 @@ public record PlugInDefinition {
                    .Bind(baseFolder => FolderPath.From(Path.Join([baseFolder.To(), .. segments.Map(static segment => segment.To())]))),
            }))
            from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
-           from scanned in Registration.Register(plugIn, registered + Registered)
+           from registered in Registration.Register(plugIn, Registered)
            from allowed in IO.lift(License.Match(Some: license => license.Guarded(Commands), None: () => Commands))
            from commands in CommandDefinition.Register(session, plugIn, allowed).Scoped()
            from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })

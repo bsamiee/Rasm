@@ -182,9 +182,9 @@ public closed record RenderChannel {
 
     private static unsafe rhino_channel_source Borrowed(RenderWindow.Channel channel) => new() { kind = rhino_channel_source_kind.channel, source = (void*)channel.ConstPointer() };
 
-    private static unsafe rhino_status Received(rhino_channel_source source, rhino_pixels* pixels) => RenderNative.rhino_channel_read(&source, pixels);
+    private static unsafe rhino_status Received(rhino_channel_source source, rhino_pixels* pixels) => NativeMethods.rhino_channel_read(&source, pixels);
 
-    private static unsafe rhino_status Sent(rhino_channel_source source, rhino_pixels* pixels) => RenderNative.rhino_channel_write(&source, pixels);
+    private static unsafe rhino_status Sent(rhino_channel_source source, rhino_pixels* pixels) => NativeMethods.rhino_channel_write(&source, pixels);
 
     private static nuint Pitch<T>(ReadOnlySpan2D<T> data) where T : unmanaged
         => data.Height is 1 ? (nuint)data.Width * (nuint)sizeof(T) : (nuint)Unsafe.ByteOffset(ref data.DangerousGetReference(), ref data.DangerousGetReferenceAt(1, 0));

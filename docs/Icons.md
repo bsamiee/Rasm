@@ -31,7 +31,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per mode
 - `SpriteSheet.create` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol
 - `SpriteSheet.create` with `url` makes each `SpriteSymbol.href` name the file its sheet is served from
-- Colors come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.PlugIns.targets`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
+- Colors come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.targets`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
 - `webIcons` (`@rasm/iconography/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size
@@ -43,7 +43,7 @@ Each host form, its build owner, and files it writes:
 | :-----: | :------------ | :--------------------------------------------------- | :----------------------------------------------------- |
 |  [01]   | Apple         | `@rasm/nx-swift/icons`, `actool`                     | `AppIcon.icon`, `Assets.car`, `.icns`, `ImageResource` |
 |  [02]   | Adobe UXP     | `@rasm/uxp/vite.node`                                | Plugin and panel PNGs per theme and scale              |
-|  [03]   | Rhino         | `Rasm.RhinoCommon.PlugIns.targets`, `Rasm.Rhino.Rui.targets` | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
+|  [03]   | Rhino         | `Rasm.RhinoCommon.targets`, `Rasm.Rhino.Rui.targets` | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
 |  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                           | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
 |  [05]   | Blender       | `rasm.addons.icons`                                  | Previews tinted per place                              |
 |  [06]   | Chrome        | `@rasm/web-extension/vite.node`                      | Manifest PNG sizes                                     |

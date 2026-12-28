@@ -141,7 +141,7 @@ public static class Annotations {
     public static IO<Unit> DimensionLayer(RhinoDoc doc, Option<Guid> layer) => Layered(doc, Conversions.Unset(layer)).Map(static _ => unit);
 
     private static unsafe IO<Option<Guid>> Layered(RhinoDoc doc, Option<Guid> next)
-        => IO.lift(() => Native.Value<Guid>(doc.RuntimeSerialNumber, layer => Native.Sent(next, stated => DocumentNative.rhino_dimension_layer_set(doc.RuntimeSerialNumber, stated, layer))))
+        => IO.lift(() => Native.Value<Guid>(doc.RuntimeSerialNumber, layer => Native.Sent(next, stated => NativeMethods.rhino_dimension_layer_set(doc.RuntimeSerialNumber, stated, layer))))
             .Map(Conversions.Present).OnMainThread;
 
     // --- [TEXT]
@@ -218,7 +218,7 @@ public static class Annotations {
                 row.list_depth,
                 row.list_ordered,
                 row.list_item_number),
-            rows => DocumentNative.rhino_annotation_runs_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation), *rows),
+            rows => NativeMethods.rhino_annotation_runs_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation), *rows),
             annotation)).OnMainThread;
 
     public static unsafe IO<Unit> WriteRichTextRuns(AnnotationBase annotation, Seq<RichTextRun> runs)
@@ -231,7 +231,7 @@ public static class Annotations {
             return Native.Sent(string.Concat(texts), joined => {
                 return Native.Refusing(refused => Native.Pinned(runs.Map(Lowered), pinned => Native.Value<byte>(
                     annotation.AnnotationType,
-                    _ => DocumentNative.rhino_annotation_runs_write((ON_Geometry*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)runs.Count, refused),
+                    _ => NativeMethods.rhino_annotation_runs_write((ON_Geometry*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)runs.Count, refused),
                     annotation))).Map(static _ => unit);
 
                 rhino_text Held(string text) => new() { units = joined.units + starts[text], count = (nuint)text.Length };
@@ -295,7 +295,7 @@ public static class Annotations {
                     row.is_substituted ? Conversions.Present(Native.Text(row.substitute_name)) : None),
                 rows => {
                     rhino_typeface typeface = new() { font = (ON_Font*)font.ConstPointer() };
-                    return DocumentNative.rhino_font_metrics_read(&typeface, *rows);
+                    return NativeMethods.rhino_font_metrics_read(&typeface, *rows);
                 },
                 font)
             .Bind(rows => Conversions.Required(rows.Head, subject: font.FamilyName))).OnMainThread;
@@ -303,7 +303,7 @@ public static class Annotations {
     public static unsafe IO<(Option<uint> RhinoCount, Seq<string> CandidateNames)> MissingFonts(RhinoDoc doc)
         => iff(IO.lift(static () => Native.Available),
             IO.lift(() => Native.Rows<uint, rhino_text, string>(doc.RuntimeSerialNumber, Native.Text,
-                (missing, rows) => DocumentNative.rhino_missing_fonts_read(doc.RuntimeSerialNumber, missing, rows))
+                (missing, rows) => NativeMethods.rhino_missing_fonts_read(doc.RuntimeSerialNumber, missing, rows))
                 .Map(static read => (RhinoCount: Some(read.Value), CandidateNames: Candidates(read.Rows)))),
             from objects in ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.TextDot).In(doc)
             let geometry = objects.Choose(static item => Optional(item.Geometry)).Strict()
@@ -335,7 +335,7 @@ public static class Annotations {
                         layout = shaped ? rhino_text_layout.shaped : rhino_text_layout.code_points,
                         kerning = kerning,
                     };
-                    return DocumentNative.rhino_text_mesh_create(&typeface, sent, &parameters, *rows);
+                    return NativeMethods.rhino_text_mesh_create(&typeface, sent, &parameters, *rows);
                 },
                 font))
             .Bind(rows => Conversions.Required(rows.Head, subject: text))).OnMainThread;
@@ -364,7 +364,7 @@ public static class Annotations {
     private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Drawn(AnnotationBase annotation, Option<DimensionStyle> style = default, double scale = 1d)
         => Native.Value<rhino_annotation_display>(
                 annotation.AnnotationType,
-                display => DocumentNative.rhino_annotation_display_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation),
+                display => NativeMethods.rhino_annotation_display_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation),
                     (ON_DimStyle*)style.Map(Native.ConstPointer).IfNone(nint.Zero), scale, display),
                 annotation, style)
             .Map(static display => (

@@ -137,7 +137,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     private static unsafe Step<T> Fitted<T, TSource>(Tolerances tolerances, rhino_fit_kind kind, Func<T, IO<TSource>> input) where T : GeometryBase where TSource : T
         => Step.Then<T>(staged => input(staged).Bind(source => IO.lift(() => {
-            Fin<T> result = Native.Geometry<T>(kind, made => ModelingNative.rhino_fit_create(
+            Fin<T> result = Native.Geometry<T>(kind, made => NativeMethods.rhino_fit_create(
                 (ON_Geometry*)Interop.NativeGeometryConstPointer(source), kind, tolerances.Absolute, (ON_Geometry**)made), source);
             return kind is rhino_fit_kind.straighten ? result.Found.Map(fit => fit.IfNone(staged)) : result;
         })).Bracket());
