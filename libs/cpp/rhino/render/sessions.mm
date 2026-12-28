@@ -305,12 +305,21 @@ extern "C" rhino_status rhino_render_sessions_read(const rhino_render_session_re
 extern "C" rhino_status rhino_render_session_control(rhino_uuid id, rhino_render_session_command command) noexcept {
     return values::boundary([id, command] {
         const auto run = [id](rhino_render_session_command known) { return session_of(id).and_then([&](IRhRdkRenderSession& session) { return control(id, session, known); }); };
-        const auto dispose = [run] { return run(rhino_render_session_command_dispose); };
         return values::enumerator_of(command).and_then([&](rhino_render_session_command known) {
-            const bool ends = known >= rhino_render_session_command_complete && known <= rhino_render_session_command_fail;
-            const bool disposes_later = known == rhino_render_session_command_dispose && !values::on_main_thread();
-            return disposes_later ? build_from<values::Rhino_error>([&] { values::post(dispose); })
-                                  : require(ends || values::on_main_thread(), values::Rhino_error::declined).and_then([&] { return run(known); });
+            switch (known) {
+            case rhino_render_session_command_pause:
+            case rhino_render_session_command_resume:
+            case rhino_render_session_command_stop:
+            case rhino_render_session_command_close:
+                return values::require_main_thread().and_then([&] { return run(known); });
+            case rhino_render_session_command_complete:
+            case rhino_render_session_command_cancel:
+            case rhino_render_session_command_fail:
+                return run(known);
+            case rhino_render_session_command_dispose:
+                return values::on_main_thread() ? run(known) : build_from<values::Rhino_error>([&] { values::post([run] { return run(rhino_render_session_command_dispose); }); });
+            }
+            __builtin_verbose_trap("rhino", "session command outside its enumeration");
         });
     });
 }

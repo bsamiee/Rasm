@@ -49,13 +49,12 @@ class Realtime_engine final : public RhRdk::Realtime::DisplayMode, public std::e
     struct Run {
         boost::scope::unique_resource<ON_UUID, Dispose_session> session{};
         std::uint32_t instance;
-        std::chrono::system_clock::time_point started;
         bool captured;
         rhino_realtime_state state{};
         ON_wString status{};
 
-        Run(std::uint32_t id, std::chrono::system_clock::time_point time, bool capture) noexcept
-            : instance{id}, started{time}, captured{capture} {}
+        Run(std::uint32_t id, bool capture) noexcept
+            : instance{id}, captured{capture} {}
 
         auto window() const -> std::optional<IRhRdkRenderWindow&> { return borrowed(RhRdkFindRenderWindow(session.get())); }
     };
@@ -74,7 +73,6 @@ public:
     auto ClassId() const -> const UUID& override { return id_; }
 
     auto StartRenderer(const ON_2iSize& size, const CRhinoDoc& document, const ON_3dmView& view, const ON_Viewport& viewport, const DisplayMode* parent) -> bool override {
-        const auto started = std::chrono::system_clock::now();
         return values::contain(false, [&] {
             const values::Protected_region region;
             const auto mode = mode_.lock();
@@ -84,7 +82,7 @@ public:
                         return require(!pending_ && mode->active(), values::Rhino_error::declined)
                             .and_then([&] { return values::bounded_count<std::uint32_t>(mode->next); })
                             .transform([&](std::uint32_t instance) {
-                                const auto run = std::make_shared<Run>(instance, started, parent != nullptr);
+                                const auto run = std::make_shared<Run>(instance, parent != nullptr);
                                 mode->engines.emplace(instance, weak_from_this());
                                 ++mode->next;
                                 pending_ = run;
@@ -202,13 +200,16 @@ public:
 
     auto Progress() const -> double override { return stated(&rhino_realtime_state::progress); }
 
-    auto IsRendererStarted() const -> bool override { return stated(&rhino_realtime_state::started); }
+    auto IsRendererStarted() const -> bool override { return stated(&rhino_realtime_state::started) != 0; }
 
     auto IsCompleted() const -> bool override { return stated(&rhino_realtime_state::completed); }
 
     auto IsFrameBufferAvailable(const ON_3dmView& view) const -> bool override {
-        const auto shown = read(&Run::state);
-        return shown.frame_available && (shown.locked || read(&Run::captured) || shown.frame == ComputeViewportCRC(view.m_vp));
+        const auto requested = ComputeViewportCRC(view.m_vp);
+        return gate_.run([&] {
+            const auto run = borrowed(running_.get());
+            return run && run->state.frame_available && (run->state.locked || run->captured || run->state.frame == requested);
+        });
     }
 
     auto HUDCallbacks() const -> const IHUDCallbacks* override { return &hud_; }
@@ -284,11 +285,9 @@ private:
 
         auto PostEffectsOn() const -> bool override { return engine_.stated(&rhino_realtime_state::post_effects); }
 
-        auto RenderStartTime() const -> time_t override { return std::chrono::system_clock::to_time_t(engine_.read(&Run::started)); }
+        auto RenderStartTime() const -> time_t override { return std::chrono::system_clock::to_time_t(std::chrono::sys_time<std::chrono::milliseconds>{started()}); }
 
-        auto RenderStartTimeInMilliseconds() const -> ON__UINT64 override {
-            return static_cast<ON__UINT64>(std::chrono::duration_cast<std::chrono::milliseconds>(engine_.read(&Run::started).time_since_epoch()).count());
-        }
+        auto RenderStartTimeInMilliseconds() const -> ON__UINT64 override { return static_cast<ON__UINT64>(started().count()); }
 
         auto Show() const -> bool override { return shows(rhino_realtime_hud_flags_shown); }
 
@@ -324,6 +323,8 @@ private:
         auto EVF(const wchar_t*, void*) -> void* override { return nullptr; }
 
     private:
+        auto started() const -> std::chrono::milliseconds { return std::chrono::milliseconds{engine_.stated(&rhino_realtime_state::started)}; }
+
         auto shows(rhino_realtime_hud_flags flag) const -> bool {
             return engine_.holds([flag](const Realtime_mode& mode) { return magic_enum::enum_flags_test(mode.hud, flag); });
         }

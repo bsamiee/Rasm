@@ -36,7 +36,7 @@ typedef struct rhino_realtime_mode {
     uint8_t reserved[2];
 } rhino_realtime_mode;
 
-typedef enum rhino_realtime_event_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) rhino_realtime_event_kind : uint32_t {
     rhino_realtime_event_kind_start,
     rhino_realtime_event_kind_resize,
     rhino_realtime_event_kind_stop,
@@ -101,16 +101,16 @@ typedef struct rhino_realtime_callbacks {
 typedef struct rhino_realtime_state {
     rhino_text status;
     double progress;
+    int64_t started;
     int32_t pass;
     int32_t maximum_passes;
     uint32_t frame;
-    bool started;
     bool completed;
     bool frame_available;
     bool paused;
     bool locked;
     bool post_effects;
-    uint8_t reserved[6];
+    uint8_t reserved[7];
 } rhino_realtime_state;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
