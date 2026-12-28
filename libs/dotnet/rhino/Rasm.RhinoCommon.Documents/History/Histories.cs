@@ -17,13 +17,6 @@ namespace Rasm.RhinoCommon.Documents.History;
 
 public sealed record HistoryGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph, HashSet<Guid> Missing);
 
-public sealed record HistorySettingsSnapshot(
-    bool RecordingEnabled,
-    bool RecordNextCommand,
-    bool UpdateEnabled,
-    bool ObjectLockingEnabled,
-    bool BrokenRecordWarningEnabled);
-
 public sealed record HistoryRecordInfo(Guid Id, Guid CommandId, int Version, Seq<Guid> Antecedents, Seq<Guid> Descendants);
 
 public abstract record HistoryReplay(int Version) {
@@ -35,6 +28,7 @@ public abstract record HistoryReplay(int Version) {
 }
 
 public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Func<T, IO<Seq<GeometryPair>>> Build) : HistoryReplay(Version) where T : notnull {
+    public bool ReplaceAttributes { get; init; }
 
     // --- [EXECUTION]
 
@@ -58,7 +52,12 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             from inputs in Inputs.Read(data)
             from built in Outputs(inputs)
             let held = data.Results
-            from prepared in IO.lift(() => Calls.Each(built, (pair, index) => Prepared(pair, index, held.ElementAtOrDefault(index)?.ExistingObject)))
+            from prepared in IO.lift(() => Calls.Each(built, (pair, index) => {
+                Option<RhinoObject> existing = Optional(held.ElementAtOrDefault(index)?.ExistingObject);
+                return Prepared(pair with {
+                    Attributes = pair.Attributes.Filter(_ => ReplaceAttributes) || existing.Map(static live => live.Attributes) || pair.Attributes,
+                }, index, existing.ValueUnsafe());
+            }))
             let count = prepared.Count
             from results in count == held.Length ? IO.pure(held) : IO.lift(() => {
                 data.UpdateResultArray(Enumerable.Range(0, count).Select(index => held.ElementAtOrDefault(index)));
@@ -124,25 +123,6 @@ public static unsafe class Histories {
     private static readonly Atom<(int Depth, bool Prior)> s_replayPause = Atom((Depth: 0, Prior: false));
     private static readonly Atom<(int Depth, (bool Recording, bool NextCommand) Prior)> s_recordingPause
         = Atom((Depth: 0, Prior: (Recording: false, NextCommand: false)));
-
-    // --- [SETTINGS]
-
-    public static IO<HistorySettingsSnapshot> Settings { get; }
-        = IO.lift(static () => new HistorySettingsSnapshot(
-            HistorySettings.RecordingEnabled,
-            HistorySettings.RecordNextCommand,
-            HistorySettings.UpdateEnabled,
-            HistorySettings.ObjectLockingEnabled,
-            HistorySettings.BrokenRecordWarningEnabled)).OnMainThread;
-
-    public static IO<Unit> Apply(HistorySettingsSnapshot settings)
-        => IO.lift(() => {
-            HistorySettings.RecordingEnabled = settings.RecordingEnabled;
-            HistorySettings.RecordNextCommand = settings.RecordNextCommand;
-            HistorySettings.UpdateEnabled = settings.UpdateEnabled;
-            HistorySettings.ObjectLockingEnabled = settings.ObjectLockingEnabled;
-            HistorySettings.BrokenRecordWarningEnabled = settings.BrokenRecordWarningEnabled;
-        }).OnMainThread;
 
     // --- [GRAPH]
 
