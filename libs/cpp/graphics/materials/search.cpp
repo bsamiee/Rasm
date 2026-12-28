@@ -226,9 +226,9 @@ class Lexicon {
 public:
     auto numbers(std::string_view text) -> std::vector<std::uint32_t>;
 
-    auto text(material_answer_kind kind, std::string shown, std::string place = {}) -> Search_index::Text {
+    auto text(material_answer_kind kind, std::string shown, std::string place = {}, const char* _Nullable preset = nullptr) -> Search_index::Text {
         auto words = numbers(shown);
-        return {.kind = kind, .shown = std::move(shown), .place = std::move(place), .words = std::move(words)};
+        return {.kind = kind, .shown = std::move(shown), .place = std::move(place), .words = std::move(words), .preset = preset};
     }
 
     auto words() const -> std::vector<std::u32string> {
@@ -439,9 +439,7 @@ auto look_of(Lexicon& lexicon, const Definition& record, const material_stage& s
     std::ranges::for_each(figures | std::views::take(record.name == "material_log" ? figures.size() : 0UZ), [&](std::string_view place) {
         std::ranges::for_each(part_at(record, place), [&](const Definition& part) {
             texts.append_range(part.presets | std::views::transform([&](const material_preset& figure) {
-                auto text = lexicon.text(material_answer_kind_layer, figure.title, std::format("formed[0].{}", place));
-                text.preset = figure.name;
-                return text;
+                return lexicon.text(material_answer_kind_layer, figure.title, std::format("formed[0].{}", place), figure.name);
             }));
         });
     });
@@ -949,6 +947,11 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
     const auto open = std::views::indices(takes ? found.answers.size() : 0U) | std::views::filter([&](std::size_t at) { return !names(found.answers[at]); }) | std::ranges::to<std::vector>();
     const auto asked = std::ranges::find_last_if(open, [&](std::size_t at) { return !is_body && std::ranges::any_of(offered[at].bodies, kin); });
     const auto under = asked.empty() ? std::nullopt : std::optional{Chosen_layer{.word = asked.front(), .layer = *std::ranges::find_if(offered[asked.front()].bodies, kin)}};
+    const auto answer_at = [&](std::size_t at) -> const Search_result::Answer& {
+        const auto& answer = found.answers[at];
+        const auto& figure = under ? under->layer.get().answers[at] : answer;
+        return figure.preset != nullptr && figure.worth > answer.worth ? figure : answer;
+    };
     const auto chosen =
         open
         | std::views::transform([&](std::size_t at) -> std::optional<Chosen_layer> {
@@ -957,7 +960,7 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
               const auto fits = [&](const Search_result& layer) { return other(layer) && (layer.look->role == material_role_wear || index.general.contains(layer.look->family) || kin(layer)); };
               const auto own = std::ranges::find_if(layers, [&](const Search_result& layer) { return other(layer) && kin(layer) && layer.named[at] >= another_ending; });
               const auto fitting = own != layers.end() ? own : std::ranges::find_if(layers, fits);
-              const bool lays = fitting != layers.end() && !(under && under->word == at) && worth(at, *fitting) > found.answers[at].worth;
+              const bool lays = fitting != layers.end() && !(under && under->word == at) && worth(at, *fitting) > answer_at(at).worth;
               return lays ? std::optional{Chosen_layer{.word = at, .layer = *fitting}} : std::nullopt;
           })
         | std::views::join
@@ -979,9 +982,11 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
         };
     };
     const auto& base = is_body || !takes ? *found.look : under ? *under->layer.get().look : index.looks[*found.look->body];
-    auto figures = found.answers | std::views::filter([](const Search_result::Answer& answer) static { return answer.preset != nullptr; });
+    auto figures = open | std::views::filter([&](std::size_t at) { return answer_at(at).preset != nullptr && !std::ranges::contains(chosen, at, &Chosen_layer::word); });
     const auto lay = [&](Laid made) {
-        std::ranges::for_each(figures, [&](const Search_result::Answer& answer) {
+        std::ranges::for_each(figures, [&](std::size_t at) {
+            const auto& answer = answer_at(at);
+            found.answers[at] = answer;
             auto& step = made.design["formed"].get_array()[made.led];
             const auto path = std::string_view{answer.place}.substr(alone.size() + 1U);
             const auto split = path.find('.');
@@ -989,20 +994,13 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
             field = split == std::string_view::npos ? glz::generic(std::string{text_of(answer.preset)}) : json_object({{path.substr(split + 1U), std::string{text_of(answer.preset)}}});
         });
         const auto stood = std::format("formed[{}]", made.led);
-        const auto carried = [&](const Search_result::Answer& answer) {
+        std::ranges::for_each(found.answers, [&](Search_result::Answer& answer) {
             const bool named = !is_body && names(answer);
-            const auto& around = is_body ? stood : made.places.front();
-            return Search_result::Answer{
-                .worth = answer.worth,
-                .closeness = answer.closeness,
-                .kind = named ? material_answer_kind_layer : answer.kind,
-                .text = named ? found.look->title : answer.text,
-                .place = named                             ? around
-                         : answer.place.starts_with(alone) ? around + answer.place.substr(alone.size())
-                                                           : answer.place,
-            };
-        };
-        found.answers = found.answers | std::views::transform(carried) | std::ranges::to<std::vector>();
+            const auto& around = is_body || answer.preset != nullptr ? stood : made.places.front();
+            answer.place = named ? around : answer.place.starts_with(alone) ? around + answer.place.substr(alone.size()) : answer.place;
+            answer.kind = named ? material_answer_kind_layer : answer.kind;
+            answer.text = named ? found.look->title : answer.text;
+        });
         std::ranges::for_each(chosen, [&](const Chosen_layer& row) { answered(row, made.places[static_cast<std::size_t>(std::ranges::find(layers, row.layer.get().look) - layers.begin())]); });
         std::ranges::for_each(under, [&](const Chosen_layer& row) { answered(row, stood); });
         found.design = glz::write_json(glz::generic(std::move(made.design))).value_or(std::string{});
