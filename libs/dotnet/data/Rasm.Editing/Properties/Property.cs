@@ -296,8 +296,12 @@ public static class Property {
     // --- [OPTIONS]
 
     extension<TState, T>(Property<TState, Option<T>> property) where TState : notnull where T : notnull {
-        public Property<TState, T> Inside()
-            => Of<T, T>([]).Under<Option<T>>(static held => held, static (_, inner) => Some(inner)).Under(property);
+        public Property<TState, T> Inside() {
+            Property<TState, T> inside = Of<T, T>([]).Under<Option<T>>(static held => held, static (_, inner) => Some(inner)).Under(property);
+            return inside with {
+                Domain = state => property.Domain(state) is Domain<Option<T>>.Offered { Items: var items } ? new Domain<T>.Offered(items.Somes()) : inside.Domain(state),
+            };
+        }
     }
 
     // --- [MEMBERS]

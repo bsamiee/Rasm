@@ -1,24 +1,15 @@
-using System.Collections.Generic;
 using System.Drawing;
+using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Settings;
 using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ViewportStyle {
-    private sealed record Stated(Property<ViewportStyle> Field, ViewportStyle Style) : IShapeReader<Option<Func<ViewportStyle, Fin<ViewportStyle>>>> {
-        public Option<Func<ViewportStyle, Fin<ViewportStyle>>> Read<T>() where T : notnull
-            => Field is Property<ViewportStyle, T> field
-                ? from value in field.Read(Style).Filter(static held => !EqualityComparer<T>.Default.Equals(held, default))
-                  from write in field.Write
-                  select new Func<ViewportStyle, Fin<ViewportStyle>>(target => write(target, value))
-                : None;
-    }
-
+public sealed record ViewportStyle : IDomains<ViewportStyle> {
     private static readonly ViewportStyle s_empty = new();
 
     public ViewportBackground Background { get; init; } = new();
@@ -31,6 +22,9 @@ public sealed record ViewportStyle {
     public ViewportGrid Grid { get; init; } = new();
     public ViewportLines Lines { get; init; } = new();
     public ViewportIsocurves Isocurves { get; init; } = new();
+    public ViewportSubDReflection SubDReflection { get; init; } = new();
+    public ViewportPoints Points { get; init; } = new();
+    public ViewportControlPolygons ControlPolygons { get; init; } = new();
     public ViewportSection Section { get; init; } = new();
     public ViewportLocked Locked { get; init; } = new();
     public ViewportScene Scene { get; init; } = new();
@@ -42,25 +36,42 @@ public sealed record ViewportStyle {
 
     // --- [FIELDS]
 
-    public static Seq<Property<ViewportStyle>> Fields => Property.Derived<ViewportStyle>();
+    public static Seq<Property<ViewportStyle>> Fields => ModeSettings.Fields;
 
-    public Seq<Property<ViewportStyle>> Changes() => Writes().Map(static row => row.Field);
+    public static Seq<DomainRule<ViewportStyle>> Domains => ModeSettings.Domains;
 
-    public ViewportStyle Without(Property<ViewportStyle> field) => Written(Writes().Filter(row => row.Field.Key != field.Key), s_empty);
+    internal bool IsEmpty => this == s_empty;
 
-    public static ViewportStyle operator +(ViewportStyle basis, ViewportStyle over) => Written(over.Implied().Writes(), basis);
+    public Differences<ViewportStyle> Changes() => Differences.Between(s_empty, this);
 
-    private Seq<(Property<ViewportStyle> Field, Func<ViewportStyle, Fin<ViewportStyle>> Write)> Writes()
-        => Fields.Choose(field => field.Open(new Stated(field, this)).Map(write => (field, write))).Strict();
+    public ViewportStyle Without(Key field) => Changes().Rows.Find(row => row.Key == field).Map(row => row.Without(this).ThrowIfFail()).IfNone(this);
 
-    private static ViewportStyle Written(Seq<(Property<ViewportStyle> Field, Func<ViewportStyle, Fin<ViewportStyle>> Write)> rows, ViewportStyle onto)
-        => rows.Fold(onto, static (held, row) => row.Write(held).ThrowIfFail());
+    public ViewportStyle Rebased(ViewportStyle from, ViewportStyle onto)
+        => Differences.Between(from, onto).Except(Differences.Between(from, this)).Over(this).ThrowIfFail();
 
-    private ViewportStyle Implied()
-        => this with {
+    public static ViewportStyle operator +(ViewportStyle basis, ViewportStyle over) => over.IsEmpty ? basis : over.Implied().Rebased(s_empty, basis);
+
+    public static ViewportStyle operator -(ViewportStyle style, ViewportStyle basis) => style.Rebased(basis, s_empty);
+
+    public HashSet<Key> Idle() {
+        Seq<(Key Group, Property<ViewportStyle, Option<bool>> Visible)> off = ModeSettings.Switches.Filter(held => held.Visible.Read(this).Flatten() == Some(false)).Strict();
+        Seq<Difference<ViewportStyle>> stated = Changes().Rows.Strict();
+        HashSet<Key> keys = toHashSet(stated.Map(static row => row.Key));
+        return toHashSet(stated.Filter(row => off.Exists(held => row.Key != held.Visible.Key && row.Key.Within(held.Group)) || Overruled(row)).Map(static row => row.Key));
+
+        bool Overruled(Difference<ViewportStyle> row) {
+            ViewportStyle alone = row.Over(s_empty).ThrowIfFail();
+            ViewportStyle implied = alone.Implied();
+            return implied != alone && Differences.Between(alone, implied).Rows.Exists(needed => keys.Contains(needed.Key) && needed.Over(this).ThrowIfFail() != this);
+        }
+    }
+
+    internal ViewportStyle Implied() {
+        (ViewportFace front, ViewportFace back) = (Front.Implied(), Back.Implied());
+        return this with {
             Background = Background.Implied(),
-            Front = Front.Implied(),
-            Back = Back.Implied(),
+            Front = front,
+            Back = back,
             Lighting = Lighting.Implied(),
             Shadows = Shadows.Implied(),
             Ground = Ground.Implied(),
@@ -68,79 +79,31 @@ public sealed record ViewportStyle {
             Grid = Grid.Implied(),
             Lines = Lines.Each(static line => line.Implied()),
             Isocurves = Isocurves.Implied(),
+            SubDReflection = SubDReflection.Implied(),
+            ControlPolygons = ControlPolygons.Implied(),
             Section = Section.Implied(),
             Locked = Locked.Implied(),
-            Scene = Scene with { Transparent = Scene.Transparent || Front.Material.Clear || Back.Material.Clear },
+            Scene = Scene with {
+                Shaded = Scene.Shaded || front.Source.Map(static _ => true),
+                Transparent = Scene.Transparent || front.Material.Clear || back.Material.Clear,
+            },
             Contours = Contours.Implied(),
             ParallelLines = ParallelLines.Implied(),
             Painting = Painting.Implied(),
         };
-
-    // --- [MODES]
-
-    public static IO<ViewportStyle> Read(DisplayModeDescription draft)
-        => (from rows in ModeStore.Rows(draft)
-            from runtime in Native.Available
-                ? from rendering in IO.lift(() => DisplayModes.ReadRendering(draft).Map(ViewportRendering.Read))
-                  from contours in IO.lift(() => DisplayModes.ReadIso(draft).Map(ViewportContours.Read))
-                  from lights in DisplayModes.LightRig(draft, static held => IO.pure(ViewportLight.Read(held)))
-                  select (Rendering: rendering, Contours: contours, Lights: lights)
-                : IO.pure((Rendering: new ViewportRendering(), Contours: new ViewportContours(), Lights: Option<Seq<ViewportLight>>.None))
-            from style in IO.lift(() => Read(draft.DisplayAttributes, rows))
-            select style with {
-                Lighting = style.Lighting with { Lights = runtime.Lights },
-                Rendering = runtime.Rendering,
-                Contours = runtime.Contours,
-            }).OnMainThread;
-
-    private static ViewportStyle Read(DisplayPipelineAttributes attributes, ModeTable rows)
-        => new() {
-            Background = ViewportBackground.Read(attributes), Front = ViewportFace.ReadFront(attributes), Back = ViewportFace.ReadBack(attributes),
-            Lighting = ViewportLighting.Read(attributes), Shadows = ViewportShadows.Read(attributes), Ground = ViewportGround.Read(attributes),
-            Workflow = ViewportWorkflow.Read(attributes), Grid = ViewportGrid.Read(attributes), Lines = ViewportLines.Read(attributes, rows),
-            Isocurves = ViewportIsocurves.Read(attributes), Section = ViewportSection.Read(attributes), Locked = ViewportLocked.Read(attributes),
-            Scene = ViewportScene.Read(attributes), Effects = ViewportEffects.Read(attributes), ParallelLines = ViewportParallelLines.Read(rows),
-            Painting = ViewportPainting.Read(rows),
-        };
-
-    public DisplayModeAppearance Appearance() {
-        ViewportStyle stated = Implied();
-        return stated == s_empty ? DisplayModeAppearance.Empty : new DisplayModeAppearance([
-            Step.Write<DisplayModeDescription>(draft => IO.lift(() => stated.Apply(draft.DisplayAttributes))),
-            .. stated.Lighting.Lights.Map(static lights => DisplayModes.Lit(lights)).ToSeq(),
-            .. stated.Rendering.Steps(),
-            .. stated.Contours.Steps(),
-        ], stated.Lines.Rows().AddOrUpdateRange(stated.ParallelLines.Rows().AsIterable()).AddOrUpdateRange(stated.Painting.Rows().AsIterable())) {
-            Runtime = stated.Rendering.Runtime | stated.Effects.Runtime | stated.Contours.Runtime,
-        };
     }
 
-    private Fin<Unit> Apply(DisplayPipelineAttributes attributes) {
-        Background.Apply(attributes);
-        Front.ApplyFront(attributes);
-        Back.ApplyBack(attributes);
-        Lighting.Apply(attributes);
-        Shadows.Apply(attributes);
-        Ground.Apply(attributes);
-        Workflow.Apply(attributes);
-        Grid.Apply(attributes);
-        Isocurves.Apply(attributes);
-        Section.Apply(attributes);
-        Locked.Apply(attributes);
-        Scene.Apply(attributes);
-        Effects.Apply(attributes);
-        return Lines.Apply(attributes);
-    }
+    public static IO<ViewportStyle> Read(DisplayModeDescription mode) => ModeStore.Style(mode);
 
     // --- [PALETTE]
 
     public StylePalette Palette()
         => new(
-            Background.TopLeft.IfNone(Color.White).ToUnicolour(),
-            (Lines.Ink || Section.EdgeColor || Shadows.Color).IfNone(Color.Black).ToUnicolour()) {
-            Horizon = Background.BottomLeft.Filter(color => Background.TopLeft != Some(color)).Map(static color => color.ToUnicolour()),
-            Surface = Front.Shown.Map(static color => color.ToUnicolour()),
-            Accent = Section.Fill.Map(static color => color.ToUnicolour()),
+            RhinoTheme.ToUnicolour(Background.TopLeft.IfNone(Color.White)),
+            RhinoTheme.ToUnicolour((Lines.Ink || Section.EdgeColor || Shadows.Color).IfNone(Color.Black))) {
+            Horizon = Background.BottomLeft.Filter(color => Background.TopLeft != Some(color)).Map(RhinoTheme.ToUnicolour),
+            Surface = Front.Shown.Map(RhinoTheme.ToUnicolour),
+            Accent = Section.Fill.Map(RhinoTheme.ToUnicolour),
         };
 
     public ViewportStyle Recolored(StylePalette palette, double weight = 1d, bool ambient = false) {
@@ -148,10 +111,10 @@ public sealed record ViewportStyle {
         Option<Color> Inked(Option<Color> color) => color.Map(held => held.Shifted(seed.Ink, palette.Ink));
         Option<Color> Papered(Option<Color> color) => color.Map(held => held.Shifted(seed.Paper, palette.Paper));
         Option<Color> Lowered(Option<Color> color) => color.Map(held => held.Shifted(seed.Horizon.IfNone(seed.Paper), palette.Horizon.IfNone(palette.Paper)));
-        Option<Color> ink = Conversions.Present(!palette.Ink.Equals(seed.Ink), palette.Ink).Map(static color => color.ToColor());
+        Option<Color> ink = Conversions.Present(!palette.Ink.Equals(seed.Ink), palette.Ink).Map(RhinoTheme.ToColor);
         ViewportLineStyle Drawn(ViewportLineStyle line) => line with {
             Color = line.IsFixed ? Inked(line.Color) : line.Color,
-            Pixels = line.Pixels.Map(pixels => float.Max(0.25f, float.Round(pixels * (float)weight, 2, MidpointRounding.AwayFromZero))),
+            Pixels = line.Pixels.Map(pixels => pixels > 0f && weight is not 1d ? float.Max(0.25f, float.Round(pixels * (float)weight, 2, MidpointRounding.AwayFromZero)) : pixels),
             ObjectScale = line.ObjectScale.Map(scale => scale * (float)weight),
         };
         return this with {
@@ -161,15 +124,15 @@ public sealed record ViewportStyle {
                 BottomLeft = Lowered(Background.BottomLeft),
                 BottomRight = Lowered(Background.BottomRight),
             },
-            Front = palette.Surface.Filter(color => !seed.Surface.Exists(color.Equals)).Map(static color => color.ToColor()).Map(Front.Painted).IfNone(Front),
+            Front = palette.Surface.Filter(color => !seed.Surface.Exists(color.Equals)).Map(RhinoTheme.ToColor).Map(Front.Painted).IfNone(Front),
             Lines = Lines.Each(line => line.IsFixed || line.IsHidden ? Drawn(line) : ink.Map(color => Drawn(line) with { Color = color, ColorSource = None, Darkening = None }).IfNone(() => Drawn(line)))
                 with { Curves = Drawn(Lines.Curves) },
             Section = Section with {
                 EdgeColor = Inked(Section.EdgeColor),
-                Fill = palette.Accent.Map(static color => color.ToColor()) || Section.Fill,
-                EdgePixels = Section.EdgePixels.Map(pixels => int.Max(1, (int)double.Round(pixels * weight, MidpointRounding.AwayFromZero))),
+                Fill = palette.Accent.Filter(color => !seed.Accent.Exists(color.Equals)).Map(RhinoTheme.ToColor) || Section.Fill,
+                EdgePixels = Section.EdgePixels.Map(pixels => pixels > 0 ? int.Max(1, (int)double.Round(pixels * weight, MidpointRounding.AwayFromZero)) : pixels),
             },
-            Lighting = ambient ? Lighting with { Ambient = Inked(Lighting.Ambient) || Some(palette.Ink.ToColor()) } : Lighting,
+            Lighting = ambient ? Lighting with { Ambient = Inked(Lighting.Ambient) || Some(RhinoTheme.ToColor(palette.Ink)) } : Lighting,
             Shadows = Shadows with { Color = Inked(Shadows.Color) },
         };
     }

@@ -44,7 +44,7 @@ public sealed class PictureLightingTests(Fixtures fixtures) {
             from model in PictureLighting.Of(doc)
             from compared in DisplayModes.Temporary(own, id =>
                 from first in Compared(id, model)
-                from edited in DisplayModes.Edit([id], model.Style.Appearance())
+                from edited in DisplayModes.Edit([id], model.Style)
                 from second in Compared(id, model)
                 select (Before: first, After: second))
             select (model, compared.Before, compared.After)));

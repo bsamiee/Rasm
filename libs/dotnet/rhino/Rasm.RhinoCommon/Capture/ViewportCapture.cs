@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Capture;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CaptureStyle {
-    public sealed record Defined(DisplayModeDefinition Definition, Option<ModeTable> Basis = default) : CaptureStyle;
+    public sealed record Defined(DisplayModeDefinition Definition) : CaptureStyle;
 
     public sealed record Owned(Guid Owner, DisplayModeDefinition Definition) : CaptureStyle;
 }
@@ -50,7 +50,7 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
     private IO<T> Drafted<T>(Func<DisplayModeDescription?, IO<T>> read)
         => Style.Match(
             Some: style => style switch {
-                CaptureStyle.Defined { Definition: var definition, Basis: var basis } => ModeStore.Preview(Mode, definition, basis, read),
+                CaptureStyle.Defined { Definition: var definition } => ModeStore.Preview(Mode, definition, read),
                 CaptureStyle.Owned { Owner: var owner, Definition: var definition } => DisplayModes.Preview(owner, definition, read),
             },
             None: () => read(null));
