@@ -63,7 +63,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
     """A place to draw, with the folder drawn windows are kept in by all they follow from.
 
     `words` run a shell line given as their last argument on another machine that has Mahak installed (`ssh studio`).
-    Without words this machine draws, one window at a time under a limit of one, as a Blender uses every core.
+    Without words this machine draws, one window at a time whatever the limit, as a Blender uses every core.
     """
 
     words: tuple[str, ...]
@@ -75,7 +75,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     async def open(cls, words: tuple[str, ...], limiter: anyio.CapacityLimiter, folder: Path, blender: Path | None = None, /) -> Outcome[Self]:
         """Asks a place what it draws with, which refuses where its drawing code is another."""
-        asked = cls(words=words, limiter=limiter, folder=folder, blender=blender)
+        asked = cls(words=words, limiter=limiter if words else anyio.CapacityLimiter(1), folder=folder, blender=blender)
         return (await make_folder(folder).abind(lambda _: asked.sent({}, ()))).map(lambda answer: msgspec.structs.replace(asked, worker=answer[0]))
 
     async def drawn(self, drawing: Drawing, windows: tuple[Window, ...], /) -> Outcome[Evidence]:

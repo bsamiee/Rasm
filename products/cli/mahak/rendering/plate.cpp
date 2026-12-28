@@ -4,12 +4,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#undef MATERIAL_STAGE
-#undef MATERIAL_FIELD_STAGE
-#undef MATERIAL_JOIN
-#define MATERIAL_STAGE(stage)
-#define MATERIAL_FIELD_STAGE(stage)
-#define MATERIAL_JOIN(stage)
+#undef INSTANTIATE
+#define INSTANTIATE(...)
 
 #include "presets.h"
 

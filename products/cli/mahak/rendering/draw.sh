@@ -7,4 +7,7 @@ enter=()
 processor=()
 [[ ${HOSTTYPE} != x86_64 ]] || processor=(-march=x86-64-v3)
 
-exec "${enter[@]}" bash "${job}/graphics/emulation/lower.sh" "${job}/plate.so" "${job}/plate.ii" -O2 "${processor[@]}" -ffp-contract=fast -fno-math-errno -fno-exceptions -fno-rtti
+lower=("${enter[@]}" bash "${job}/graphics/emulation/lower.sh")
+
+"${lower[@]}" "${job}/plate.o" "${job}/plate.ii" -O2 "${processor[@]}"
+"${lower[@]}" "${job}/plate.so" "${job}/plate.o"
