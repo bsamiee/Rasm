@@ -55,10 +55,10 @@ internal static class CameraRows {
         };
 
     internal static string Projection(CameraView camera)
-        => Wording.Write(LocalText.Culture, camera.Pose.Lens switch {
+        => Wording.Write(LocalText.Culture, camera.Lens switch {
             CameraLens.Parallel => "Camera.Parallel",
+            CameraLens.Perspective { TwoPoint: true } => "Camera.TwoPoint",
             CameraLens.Perspective => "Camera.Perspective",
-            CameraLens.TwoPoint => "Camera.TwoPoint",
         });
 
     // --- [CONTROLS]
@@ -187,10 +187,10 @@ internal static class CameraRows {
         IO<Unit> show = CameraNavigation.Stop(doc) >> Workspace.Write(doc, view => view with { Entry = Some(entry.Id), ShowViewport = true });
         return PanelLayout.Section(Wording.Write(LocalText.Culture, title), [
             PanelLayout.Note(drawn switch {
+                CameraPath.FromPoints { Timed: true } or CameraPath.AboveGround => Wording.Write(LocalText.Culture, "Camera.RecordedPath"),
                 CameraPath.FromPoints { Points.Count: 1 } => Wording.Write(LocalText.Culture, "Camera.FixedPoint"),
                 CameraPath.FromPoints points => Wording.Write(LocalText.Culture, "Camera.PointCount", ("count", points.Vertices.Count)),
                 CameraPath.FromCurve => Wording.Write(LocalText.Culture, "Camera.LinkedCurve"),
-                CameraPath.FromSamples or CameraPath.AboveGround => Wording.Write(LocalText.Culture, "Camera.RecordedPath"),
             }),
             .. Moving(workspace, entry, series, CameraMotion.Settings(path, doc.ModelUnits)),
             new View.Flex(PhysicalAxis.Horizontal, [
@@ -199,16 +199,16 @@ internal static class CameraRows {
                 .. Conversions.Present(drawn is not CameraPath.FromPoints { Points.Count: 1 }, Started(doc, path.Path is CameraPath.AboveGround ? "Camera.ChangeGround" : "Camera.WalkOnGround",
                     CameraMotion.Walk(doc, path.Path).Bind(walk => CameraMotion.Changed(workspace, entry, path.Replaced(walk))))).ToSeq(),
                 .. drawn switch {
+                    CameraPath.FromPoints { Timed: true } or CameraPath.AboveGround => [],
                     CameraPath.FromPoints points => [
                         Button("Camera.EditOnModel", show),
                         .. Conversions.Present(points.Points.Count > 1, Button(planned ? "Camera.EndPlanEdit" : "Camera.EditOnPlan",
                             Workspace.Write(doc, view => view with { PlanPath = Conversions.Present(!planned, (entry.Id, path.Target)) }))).ToSeq(),
                     ],
                     CameraPath.FromCurve curve => Seq(Started(doc, "Camera.EditLinkedCurve", show >> CameraMotion.EditGrips(doc, curve))),
-                    CameraPath.FromSamples or CameraPath.AboveGround => [],
                 },
             ]) { Gap = Gap.Inner },
-            .. drawn is CameraPath.FromPoints { Points.Count: > 1 } edited ? Seq<View>(Points(workspace, entry, path, edited)) : [],
+            .. drawn is CameraPath.FromPoints { Timed: false, Points.Count: > 1 } edited ? Seq<View>(Points(workspace, entry, path, edited)) : [],
         ]) with { Key = new Key.Named(title).Under(PanelInterface.KeyOf(entry.Id)) };
     }
 
@@ -231,7 +231,7 @@ internal static class CameraRows {
         View Placing(string key, Point3d from, int at, CameraPath.FromPoints proposed) {
             Fin<CameraPath.FromPoints> Moved(Point3d position) => proposed.Moved(at, position, doc.ModelAbsoluteTolerance);
             return Started(doc, key, CameraMotion.Picking(doc, CameraMotion.Point(doc, "Camera.PlacePoint", new PointRequest { Base = Some(from) }
-                    .Previewed(move => CameraGuides.RailGuide(Moved(move.At).IfFail(proposed), at, path.Target))))
+                    .Previewed(pick => CameraGuides.RailGuide(Moved(pick.Point).IfFail(proposed), at, path.Target))))
                 .Bind(position => IO.lift(() => Moved(position)).OnMainThread).Bind(next => CameraMotion.Changed(workspace, entry, path.Redrawn(next))));
         }
     }

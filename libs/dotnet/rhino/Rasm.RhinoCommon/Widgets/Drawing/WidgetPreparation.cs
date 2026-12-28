@@ -104,7 +104,7 @@ internal sealed class WidgetPreparation : IDisposable {
     }
 
     private static Request.Shape Shape(Primitive.Built primitive, Tolerances tolerances)
-        => new(primitive.Identity, new Conditions(tolerances) { Fidelity = primitive.Fidelity });
+        => new(primitive.Identity, new Conditions(tolerances) { Quality = primitive.Quality });
 
     private static (Request Key, IO<object> Work, bool Required) Preparation(Primitive.Built primitive, Tolerances tolerances) {
         Request.Shape request = Shape(primitive, tolerances);

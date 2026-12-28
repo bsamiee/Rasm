@@ -203,7 +203,7 @@ auto accepted(const viewport_drawing& drawing) -> std::expected<void, scheduling
         within("lines.levels", lines.levels, 0.0, drawing.levels != nullptr ? double{viewport_most_levels} : 0.0),
         within("lines.edges", lines.edges, lines.triangles > 0U ? 0.0 : 1.0, most),
         within("lines.triangles", lines.triangles, 0.0, most - lines.edges),
-        within("lines.vertices", double{lines.vertices} * lines.pens, 1.0, most),
+        within("lines.vertices", static_cast<double>(lines.vertices) * lines.pens, 1.0, most),
         within_limits(drawing));
 }
 

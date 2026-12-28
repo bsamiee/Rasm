@@ -648,74 +648,74 @@ public sealed record ViewportPainting {
     public Option<bool> Enabled { get; init; }
     public Option<PaintingMedium> Medium { get; init; }
     public Option<PaintingTone> Tone { get; init; }
-    public Option<bool> ToneBeforePaint { get; init; }
+    [Display(Name = "Tone before painting")] public Option<bool> ToneBeforePaint { get; init; }
     public Option<bool> Details { get; init; }
     public Option<bool> Outlines { get; init; }
     public Option<bool> Coloring { get; init; }
-    public Option<bool> Bands { get; init; }
+    [Display(Name = "Color bands")] public Option<bool> Bands { get; init; }
     public Option<bool> Grayscale { get; init; }
     public Option<bool> Tinted { get; init; }
     public Option<bool> Paint { get; init; }
     public Option<bool> Ink { get; init; }
-    public Option<bool> Burn { get; init; }
+    [Display(Name = "Burn-in")] public Option<bool> Burn { get; init; }
     public Option<bool> BurnOnly { get; init; }
     public Option<bool> Comic { get; init; }
 
     // --- [TREATMENT]
 
-    public Option<Color> Color { get; init => field = value.Unnamed(); }
+    [Display(Name = "Line color")] public Option<Color> Color { get; init => field = value.Unnamed(); }
     public Option<Color> BurnFill { get; init => field = value.Unnamed(); }
-    public Option<float> Thickness { get; init; }
-    public Option<float> Weight { get; init; }
-    public Option<float> Levels { get; init; }
-    public Option<float> Intensity { get; init; }
-    public Option<float> Bleed { get; init; }
-    public Option<float> ColorAdjust { get; init; }
-    public Option<float> ColorMag { get; init; }
-    public Option<float> BurnStrength { get; init; }
-    public Option<float> BurnGlow { get; init; }
-    public Option<float> Threshold { get; init; }
-    public Option<float> ToneStrength { get; init; }
-    public Option<float> Contrast { get; init; }
-    public Option<float> Saturation { get; init; }
-    public Option<float> Brightness { get; init; }
-    public Option<float> ComicHatching { get; init; }
-    public Option<float> ComicGrit { get; init; }
-    public Option<float> ComicSketch { get; init; }
-    public Option<float> ComicShade { get; init; }
-    public Option<float> ComicSky { get; init; }
+    [Display(Name = "Line width")] public Option<float> Thickness { get; init; }
+    [Display(Name = "Line darkness")] public Option<float> Weight { get; init; }
+    [Display(Name = "Number of color bands")] public Option<float> Levels { get; init; }
+    [Display(Name = "Band contrast")] public Option<float> Intensity { get; init; }
+    [Display(Name = "Softness")] public Option<float> Bleed { get; init; }
+    [Display(Name = "Exposure")] public Option<float> ColorAdjust { get; init; }
+    [Range(0d, 1d), Display(Name = "Line color alpha")] public Option<float> ColorMag { get; init; }
+    [Range(0d, 3d)] public Option<float> BurnStrength { get; init; }
+    [Range(0d, 2d)] public Option<float> BurnGlow { get; init; }
+    [Display(Name = "Detail threshold")] public Option<float> Threshold { get; init; }
+    [Range(0d, 1d)] public Option<float> ToneStrength { get; init; }
+    [Range(0.25d, 3d)] public Option<float> Contrast { get; init; }
+    [Range(0d, 3d)] public Option<float> Saturation { get; init; }
+    [Range(0.25d, 3d)] public Option<float> Brightness { get; init; }
+    [Range(0d, 2d)] public Option<float> ComicHatching { get; init; }
+    [Range(0d, 3d)] public Option<float> ComicGrit { get; init; }
+    [Range(0d, 1d), Display(Name = "Comic sketchiness")] public Option<float> ComicSketch { get; init; }
+    [Range(0d, 1d), Display(Name = "Comic shade hatching")] public Option<float> ComicShade { get; init; }
+    [Range(0d, 1d), Display(Name = "Comic sky hatching")] public Option<float> ComicSky { get; init; }
 
     // --- [MEDIA]
 
     public Option<Color> WatercolorSkyTop { get; init => field = value.Unnamed(); }
     public Option<Color> WatercolorSkyBottom { get; init => field = value.Unnamed(); }
-    [Range(0d, 2d)] public Option<float> WatercolorPigment { get; init; }
-    public Option<float> WatercolorWashSteps { get; init; }
+    [Range(0d, 1.5d)] public Option<float> WatercolorPigment { get; init; }
+    [Range(0d, 1d)] public Option<float> WatercolorWashSteps { get; init; }
     [Range(0d, 2d)] public Option<float> WatercolorBleed { get; init; }
     [Range(0d, 2d)] public Option<float> WatercolorTexture { get; init; }
-    public Option<float> WatercolorPencilLines { get; init; }
+    [Range(0d, 1d)] public Option<float> WatercolorPencilLines { get; init; }
     [Range(0d, 2d)] public Option<float> WatercolorLineStrength { get; init; }
-    [Range(0d, 2d)] public Option<float> WatercolorPaper { get; init; }
-    public Option<float> WatercolorSplatter { get; init; }
-    public Option<float> WatercolorSplatterReach { get; init; }
-    public Option<float> WatercolorDeckle { get; init; }
-    public Option<float> WatercolorBackground { get; init; }
-    [Range(0d, 2d)] public Option<float> WatercolorLooseness { get; init; }
-    [Range(0d, 2d)] public Option<float> OilBrush { get; init; }
-    public Option<float> OilImpasto { get; init; }
-    public Option<float> OilBristle { get; init; }
+    [Range(0d, 1d), Display(Name = "Watercolor paper grain")] public Option<float> WatercolorPaper { get; init; }
+    [Range(0d, 3d)] public Option<float> WatercolorSplatter { get; init; }
+    [Range(0.25d, 2d)] public Option<float> WatercolorSplatterReach { get; init; }
+    [Range(0d, 2d), Display(Name = "Watercolor deckled edge")] public Option<float> WatercolorDeckle { get; init; }
+    [Range(0d, 2d)] public Option<float> WatercolorBackground { get; init; }
+    [Range(0d, 1d)] public Option<float> WatercolorLooseness { get; init; }
+    [Range(0.5d, 2.5d), Display(Name = "Oil brush size")] public Option<float> OilBrush { get; init; }
+    [Range(0d, 2d), Display(Name = "Oil relief")] public Option<float> OilImpasto { get; init; }
+    [Range(0.5d, 4d), Display(Name = "Oil bristles")] public Option<float> OilBristle { get; init; }
     [Range(0d, 2d)] public Option<float> OilLooseness { get; init; }
-    public Option<float> OilRichness { get; init; }
+    [Range(0d, 2d), Display(Name = "Oil color richness")] public Option<float> OilRichness { get; init; }
     [Range(0d, 2d)] public Option<float> OilDetail { get; init; }
-    [Range(0d, 2d)] public Option<float> OilCanvas { get; init; }
+    [Range(0d, 1d), Display(Name = "Oil canvas texture")] public Option<float> OilCanvas { get; init; }
     [Range(0d, 2d)] public Option<float> CharcoalHatching { get; init; }
     [Range(0d, 2d)] public Option<float> CharcoalSmudge { get; init; }
-    [Range(0d, 2d)] public Option<float> CharcoalLines { get; init; }
-    [Range(0d, 2d)] public Option<float> CharcoalPaper { get; init; }
-    [Range(0d, 2d)] public Option<float> CharcoalTexture { get; init; }
-    [Range(0d, 2d)] public Option<float> PastelLooseness { get; init; }
-    [Range(0d, 2d)] public Option<float> PastelPaper { get; init; }
-    [Range(0d, 2d)] public Option<float> PastelTexture { get; init; }
+    [Range(0d, 2d), Display(Name = "Charcoal line weight")] public Option<float> CharcoalLines { get; init; }
+    [Range(0d, 1d)] public Option<float> CharcoalPaper { get; init; }
+    [Range(0d, 2d), Display(Name = "Charcoal paper texture")] public Option<float> CharcoalTexture { get; init; }
+    [Range(0d, 1d)] public Option<float> PastelLooseness { get; init; }
+    [Range(0d, 3d)] public Option<float> PastelPaper { get; init; }
+    [Range(0d, 2d), Display(Name = "Pastel paper texture")] public Option<float> PastelTexture { get; init; }
 
     internal ViewportPainting Implied() {
         Option<PaintingMedium> medium = Medium || ModeSettings.MediumOf(this);

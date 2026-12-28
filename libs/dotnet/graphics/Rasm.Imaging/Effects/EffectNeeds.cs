@@ -14,8 +14,8 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A step that can read around each pixel: a filter, or a rounding to fewer levels or colors")]
-public readonly union PictureStep(ImageFilter, QuantizationScheme);
+[Description("A step that can read around each pixel: a filter, a rounding to fewer levels or colors, or what is drawn over a picture")]
+public readonly union PictureStep(ImageFilter, QuantizationScheme, ProceduralField);
 
 public sealed record EffectReach(
     [property: Description("Pixels read on every side of one")] int Pixels,
@@ -31,6 +31,9 @@ public sealed record EffectReach(
 
     private static int Shared(EffectReach first, EffectReach second) => (int)Euclid.LeastCommonMultiple(first.Grid, second.Grid);
 }
+
+[Description("Pictures of numbers a step makes of all of a picture, so many times smaller each way, with how far they read around a pixel of it")]
+internal sealed record EffectSweep(int Reduction, int Count, EffectReach Reach, Func<Picture, EffectContext, Fin<Seq<Picture>>> Made);
 
 public sealed record EffectNeeds {
     private sealed record OptionalReader(object State, ImmutableHashSet<object> Ancestors) : IShapeReader<EffectNeeds> {
@@ -51,7 +54,7 @@ public sealed record EffectNeeds {
     public bool Subject { get; init; }
     public bool Time { get; init; }
 
-    [Description("Whether it reads frames of the shot other than the one drawn")]
+    [Description("Whether it reads frames of the shot other than the one drawn, or what those before it have left")]
     public bool Shot { get; init; }
 
     internal static EffectNeeds FromSettings(object state) => Read(state, ImmutableHashSet.Create<object>(ReferenceEqualityComparer.Instance));
@@ -100,12 +103,12 @@ public sealed record EffectNeeds {
 }
 
 public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTransform> Luts, FileCache<PictureSequence> Clips) {
-    internal static FileRules Picture { get; } = new(FileChoice.Open) { Kinds = [("Image", toSeq(ImageFile.Extensions).Strict())] };
+    internal static FileRules Picture { get; } = new(FileChoice.Open) { Kinds = [("Image", toSeq(PictureFile.Extensions).Strict())] };
 
     public Func<string, IO<string>> Resolve { get; init; } = static path => IO.pure(path);
 
     public static EffectFiles Create(int capacity = 16, Option<Func<string, IO<PixelFrame>>> image = default)
-        => new(new FileCache<PixelFrame>(image.IfNone(static path => ImageFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity),
+        => new(new FileCache<PixelFrame>(image.IfNone(static path => PictureFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity),
             new FileCache<PictureSequence>(Clip.Open, capacity));
 
     public IO<Unit> Check(EffectNeeds needs) => Read(needs).Map(unit);

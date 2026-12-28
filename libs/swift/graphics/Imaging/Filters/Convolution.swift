@@ -30,7 +30,7 @@ public import ShadingLayout
     public var down: metal_wrap_mode_code = .clamp
 }
 
-public enum ImageDetail {
+public enum ImageDetail: Sendable {
     public static func restored(
         of source: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into target: any MTLTexture, isDenoised: Bool = false
     ) throws(RenderingError) -> [Pass] {

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.RhinoCommon.Documents;
@@ -37,12 +38,20 @@ public static class FrameDrawing {
         internal (double Pixel, double Paper, double Width) Scale
             => pipeline.Facts.Map(static frame => (frame.pixel_scale, frame.paper_scale, frame.width_scale)).IfNone((1d, s_pixelsPerMillimeter, s_pixelsPerMillimeter));
 
+        private double Density => pipeline.DpiScale is > 0f and var density ? density : 1d;
+
+        internal double DotsPerPixel => pipeline.Scale.Pixel * pipeline.Density;
+
+        [Description("In pixels of 1/96 inch on screen, which Rhino multiplies by the scale of the screen itself for pens and points")]
         public Option<double> PixelsOf(DrawnLength length, Point3d at)
             => length switch {
                 DrawnLength.Pixels { Count: var count } => count * pipeline.Scale.Pixel,
                 DrawnLength.Paper { Length: var size } => size.Millimeters.ToDouble() * pipeline.Scale.Paper,
                 DrawnLength.Model { Units: var units } => pipeline.PixelsPerUnit(at).Map(pixels => units * pixels),
             };
+
+        [Description("In pixels of the picture drawn, as Rhino takes them for flat text, pictures, sprites, arrowheads and rectangles")]
+        public Option<double> DotsOf(DrawnLength length, Point3d at) => pipeline.PixelsOf(length, at).Map(pixels => pixels * pipeline.Density);
 
         public Option<double> UnitsOf(DrawnLength length, Point3d at)
             => length is DrawnLength.Model { Units: var units } ? units
@@ -59,18 +68,7 @@ public static class FrameDrawing {
                     DrawnLength.Model { Units: var units } => (units, CoordinateSystem.World),
                 },
                 None: () => (stated.Thickness * (stated.ThicknessSpace is CoordinateSystem.Screen ? pixel : 1d), stated.ThicknessSpace));
-            float factor = stated.Thickness > 0f ? (float)(thickness / stated.Thickness) : 1f;
-            DisplayPen pen = stated.Duplicate();
-            pen.ThicknessSpace = space;
-            pen.HaloThickness *= factor;
-            pen.PatternScale *= stated.PatternLengthInWorldUnits ? 1f : (float)pixel;
-            pen.Thickness = stated.Thickness > 0f || width.IsSome ? (float)thickness : 0f;
-            _ = stated.TaperAsArray() switch {
-                [var start, var middle, var end] => fun(() => pen.SetTaper(start.Y * factor, end.Y * factor, new Point2f(middle.X, middle.Y * factor)))(),
-                [var start, var end] => fun(() => pen.SetTaper(start.Y * factor, end.Y * factor, new Point2f(0f, -1f)))(),
-                _ => unit,
-            };
-            return pen;
+            return stated.Sized(thickness, space, pixel);
         }
 
         internal float PixelsOf(DisplayPen stated, Option<DrawnLength> width, Point3d at)
@@ -80,7 +78,19 @@ public static class FrameDrawing {
             };
 
         private Option<double> PixelsPerUnit(Point3d at)
-            => pipeline.Viewport is { } viewport && viewport.GetWorldToScreenScale(at, out double dots) && dots > 0d && pipeline.DpiScale > 0f ? dots / pipeline.DpiScale : None;
+            => pipeline.Viewport is { } viewport && viewport.GetWorldToScreenScale(at, out double dots) && dots > 0d ? dots / pipeline.Density : None;
+
+        // --- [PLACES]
+
+        [Description("Where a flat drawing goes in the picture drawn. The area is stated in pixels of 1/96 inch from the upper left of a view of the size given, so it keeps its place and size on every screen, in a print and across the tiles of a large capture")]
+        public RectangleF Placed(Func<SizeF, RectangleF> area) {
+            float scale = (float)pipeline.DotsPerPixel;
+            Rectangle whole = pipeline.IsInTiledDraw(out Size full, out Rectangle tile) ? new Rectangle(-tile.X, -tile.Y, full.Width, full.Height)
+                : pipeline.Viewport is { ViewportType: ViewportType.DetailViewport, Bounds: var detail } ? detail
+                : new Rectangle(System.Drawing.Point.Empty, pipeline.FrameSize);
+            RectangleF stated = area(new SizeF(whole.Width / scale, whole.Height / scale));
+            return new RectangleF(whole.X + stated.X * scale, whole.Y + stated.Y * scale, stated.Width * scale, stated.Height * scale);
+        }
 
         // --- [DRAWS]
 
@@ -113,6 +123,25 @@ public static class FrameDrawing {
                 (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), (ON_Viewport*)Interop.NativeNonConstPointer(destination), refresh), pipeline, destination));
     }
 
+    // --- [PENS]
+
+    extension(DisplayPen pen) {
+        internal DisplayPen Sized(double thickness, CoordinateSystem space, double pattern) {
+            float factor = pen.Thickness > 0f ? (float)(thickness / pen.Thickness) : 1f;
+            DisplayPen sized = pen.Duplicate();
+            sized.ThicknessSpace = space;
+            sized.HaloThickness *= factor;
+            sized.PatternScale *= pen.PatternLengthInWorldUnits ? 1f : (float)pattern;
+            sized.Thickness = (float)thickness;
+            _ = pen.TaperAsArray() switch {
+                [var start, var middle, var end] => fun(() => sized.SetTaper(start.Y * factor, end.Y * factor, new Point2f(middle.X, middle.Y * factor)))(),
+                [var start, var end] => fun(() => sized.SetTaper(start.Y * factor, end.Y * factor, new Point2f(0f, -1f)))(),
+                _ => unit,
+            };
+            return sized;
+        }
+    }
+
     // --- [PIXELS]
 
     extension(PostProcessFrameBufferEventArgs args) {
@@ -131,4 +160,28 @@ public static class FrameDrawing {
             return unit;
         }
     }
+
+    // --- [FACES]
+
+    extension(GeometryBase geometry) {
+        public IO<GeometryBase> DuplicateFaces(Seq<ComponentIndex> faces)
+            => geometry switch {
+                _ when faces.IsEmpty => IO.pure(geometry),
+                Mesh mesh => Scopes.Acquired(Calls.Copied(mesh)).Bind(copy => Scopes.Acquired(Calls.Of(() => copy.Faces.ExtractFaces(faces.Map(static face => face.Index)))))
+                    .Map<GeometryBase>(static part => part),
+                Brep brep => Cut(brep, faces),
+                Extrusion extrusion => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: false)))
+                    .Bind(brep => Cut(brep, faces.Map(extrusion.GetBrepFormComponentIndex))),
+                SubD subd => use(static () => SubDToBrepOptions.DefaultUnpacked).Bind(options => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))))
+                    .Bind(brep => Cut(brep, toSeq(brep.Faces).Filter(face => face.ProxyBrepSubDFaceId switch {
+                        0 => subd.ClosestPoint(face.PointAt(face.Domain(0).Mid, face.Domain(1).Mid), out Point3d _, out SubDComponentParameter parameter)
+                            && faces.Exists(part => part.Index == parameter.ActiveFaceId),
+                        var id => faces.Exists(part => part.Index == id),
+                    }).Map(static face => face.ComponentIndex()).Strict())),
+                _ => IO.fail<GeometryBase>(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType)),
+            };
+    }
+
+    private static IO<GeometryBase> Cut(Brep source, Seq<ComponentIndex> faces)
+        => Scopes.Acquired(Calls.Of(() => source.DuplicateSubBrep(faces.Map(static face => face.Index)))).Map<GeometryBase>(static brep => brep);
 }

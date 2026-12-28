@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects;
@@ -78,12 +79,12 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
 
     public Step<TOwner> Save<TOwner>(T value) where TOwner : CommonObject
         => Step.Write<TOwner>(owner => IO.lift(() => Write(owner, Some(value)))) with {
-            Holds = Some<Func<TOwner, bool>>(owner => Read(owner).Exists(held => held == Some(value))),
+            Holds = owner => Read(owner).Exists(held => held == Some(value)),
         };
 
     public Step<TOwner> Edit<TOwner>(Func<Option<T>, Fin<Option<T>>> change) where TOwner : CommonObject
         => Step.Write<TOwner>(owner => IO.lift(() => Read(owner).Bind(change).Bind(next => Write(owner, next)))) with {
-            Holds = Some<Func<TOwner, bool>>(owner => Read(owner).Exists(held => change(held).Exists(next => next == held))),
+            Holds = owner => Read(owner).Exists(held => change(held).Exists(next => next == held)),
         };
 
     private Fin<Unit> Write(CommonObject owner, Option<T> value)
@@ -177,8 +178,10 @@ public static class DictionaryCodec {
     private static string Entry(CodecKind kind) => kind.Map(json: nameof(CodecKind.Json), msgPack: nameof(CodecKind.MsgPack), cbor: nameof(CodecKind.Cbor));
 }
 
-public static class ArchivableDictionaries {
+public static class AttachedData {
     private static readonly Guid s_shared = new(0x2544A64E, 0x220D, 0x4D65, 0xB8, 0xD4, 0x61, 0x1B, 0xB5, 0x7B, 0x46, 0xC7);
+
+    // --- [DICTIONARIES]
 
     extension(CommonObject owner) {
         internal Option<UserDictionary> SharedDictionary
@@ -192,17 +195,11 @@ public static class ArchivableDictionaries {
         public Fin<Option<T>> Find<T>(string key) where T : notnull
             => (dictionary.TryGetValue(key, out object held), held, typeof(T).IsEnum) switch {
                 (false, _, _) => Option<T>.None,
-                (true, string text, true) => Enum.TryParse(typeof(T), text, ignoreCase: true, out object? parsed)
+                (true, string or byte or sbyte or short or ushort or int or uint or long or ulong, true) =>
+                    Enum.TryParse(typeof(T), Convert.ToString(held, CultureInfo.InvariantCulture), ignoreCase: true, out object? parsed)
                     && (Enum.IsDefined(typeof(T), parsed) || typeof(T).IsDefined(typeof(FlagsAttribute), inherit: false))
-                    ? Conversions.Cast<T>(parsed, key).Map(Some)
-                    : Fault.Of(RhinoReason.Mismatched, (key, text, typeof(T))),
-                (true, byte or sbyte or short or ushort or int or uint or long or ulong, true) =>
-                    Try.lift(() => Convert.ChangeType(held, Enum.GetUnderlyingType(typeof(T)), CultureInfo.InvariantCulture))
-                        .Run()
-                        .MapFail(error => Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T)), inner: error))
-                        .Bind(converted => Enum.IsDefined(typeof(T), converted) || typeof(T).IsDefined(typeof(FlagsAttribute), inherit: false)
-                            ? Conversions.Cast<T>(Enum.ToObject(typeof(T), converted), key).Map(Some)
-                            : Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T)))),
+                        ? Conversions.Cast<T>(parsed, key).Map(Some)
+                        : Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T))),
                 (true, _, _) => Conversions.Cast<T>(held, key).Map(Some),
             };
 
@@ -267,4 +264,47 @@ public static class ArchivableDictionaries {
         public Fin<Unit> Erase(string key)
             => Fault.Unless(!dictionary.ContainsKey(key) || (dictionary.Set(key, val: false) && dictionary.Remove(key)), RhinoReason.Unwritable, key);
     }
+
+    // --- [ARCHIVES]
+
+    internal static Fin<ArchivableDictionary> Dictionary(BinaryArchiveReader reader, object subject)
+        => Try.lift(reader.ReadDictionary).Run().Bind(stored => Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, subject).Bind(_ => Conversions.Required(stored, subject: subject)));
+
+    internal static IO<Unit> Write(BinaryArchiveWriter writer, uint typeCode, ArchivableDictionary dictionary)
+        => use(IO.lift(() => Fault.Unless(writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0), RhinoReason.Declined, typeCode)),
+                _ => Calls.Accepted(() => writer.EndWrite3dmChunk() && !writer.WriteErrorOccured))
+            .Bind(_ => IO.lift(() => {
+                writer.WriteDictionary(dictionary);
+                return Fault.Unless(!writer.WriteErrorOccured, RhinoReason.Unwritable, typeCode);
+            }))
+            .Bracket();
+
+    public static IO<Seq<T>> Read<T>(File3dm archive, Guid plugIn, Func<BinaryArchiveReader, IO<T>> read)
+        => from environment in IO.env
+           from entries in IO.lift(() => Conversions.Rows(archive.PlugInData).Filter(data => data.PlugInId == plugIn).Strict())
+           from values in entries.MapM(entry => Calls.Captured<T>(answer => IO.lift(() => Fault.Unless(
+               archive.PlugInData.TryRead(entry, (_, reader) => {
+                   answer(read(reader).RunSafe(environment)
+                       .Bind(value => Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, plugIn).Map(_ => value)));
+                   return true;
+               }),
+               RhinoReason.Unreadable, plugIn))))
+           select values;
+
+    // --- [USER_DATA]
+
+    public static IO<Unit> Copy(CommonObject source, CommonObject destination)
+        => Hosted(source, destination, IO.lift(() => UserData.Copy(source, destination)));
+
+    public static IO<Unit> Move(CommonObject source, CommonObject destination, bool append)
+        => Hosted(source, destination, IO.lift(() => UserData.MoveUserDataFrom(source)).Bind(id =>
+            id == Guid.Empty
+                ? unitIO
+                : IO.lift(() => UserData.MoveUserDataTo(destination, id, append))
+                    .Catch(error => IO.lift(() => UserData.MoveUserDataTo(source, id, append: true))
+                        .Catch(rollback => IO.fail<Unit>(Error.Many(error, rollback)))
+                        >> IO.fail<Unit>(error))));
+
+    private static IO<T> Hosted<T>(CommonObject first, CommonObject second, IO<T> work)
+        => IO.lift(() => first.IsDocumentControlled || second.IsDocumentControlled).Bind(hosted => hosted ? work.OnMainThread : work).Uninterrupted;
 }

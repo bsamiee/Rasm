@@ -157,7 +157,7 @@ public closed record Morph {
     }
 
     private rhino_morph_settings Settings(Conditions conditions)
-        => new() { tolerance = conditions.Tolerances.Absolute, preserve_structure = PreserveStructure, quick_preview = conditions.Fidelity == Fidelity.Draft };
+        => new() { tolerance = conditions.Tolerances.Absolute, preserve_structure = PreserveStructure, quick_preview = conditions.Quality == Quality.Draft };
 
     // --- [PARTS]
 

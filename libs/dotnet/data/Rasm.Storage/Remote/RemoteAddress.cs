@@ -75,13 +75,12 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
     internal RemoteLimits Receiving => limits;
 
     internal IO<StoreInterpreter> Open()
-        => Post(new Frame.Hello(Frame.Protocol, Frame.SupportedFeatures, Receiving), Receiving, static answer => answer.Expect<Frame.Welcome>())
-            .Bind(welcome => IO.lift((welcome.Receiving ?? RemoteLimits.Default).Validated()).Map(StoreInterpreter (peer) => new RemoteInterpreter(
+        => Post(new Frame.Hello(Frame.Protocol, Receiving), Receiving, static answer => answer.Expect<Frame.Welcome>())
+            .Bind(welcome => IO.lift(welcome.Receiving.Validated()).Map(StoreInterpreter (peer) => new RemoteInterpreter(
                 now,
                 this,
                 welcome.Capabilities & RemoteCatalog.Forwarded,
                 welcome.Types.ToFrozenSet(StringComparer.Ordinal),
-                welcome.Features & Frame.SupportedFeatures,
                 Receiving.SendingTo(peer))));
 
     internal IO<T> Post<T>(Frame frame, RemoteLimits sending, Func<Frame, Fin<T>> decode, bool writes = false) {

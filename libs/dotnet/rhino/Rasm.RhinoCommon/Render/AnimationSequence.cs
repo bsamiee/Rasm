@@ -140,7 +140,7 @@ public closed record AnimationKind {
                 select (AnimationKind)new CameraAndTarget(camera, target),
             AnimationProperties.CaptureTypes.Flythrough =>
                 Path(held.CameraPathId, held.CameraPoints).Map<AnimationKind>(path => new Flythrough(path) {
-                    RecordedTargets = path is CameraPath.FromSamples ? Path(Guid.Empty, held.TargetPoints) : None,
+                    RecordedTargets = path is CameraPath.FromPoints { Timed: true } ? Path(Guid.Empty, held.TargetPoints) : None,
                 }),
             AnimationProperties.CaptureTypes.DaySunStudy or AnimationProperties.CaptureTypes.SeasonalSunStudy =>
                 SunWindow.Read(held).Bind(window => window.Traverse(sun => GeoCoordinate.From(held.Latitude, held.Longitude)
@@ -149,7 +149,7 @@ public closed record AnimationKind {
 
         static Option<CameraPath> Path(Guid curve, Point3d[] points)
             => Conversions.Present(curve).Map<CameraPath>(static id => new CameraPath.FromCurve(id))
-                || (points is { Length: > 0 } ? Some<CameraPath>(new CameraPath.FromSamples(toSeq(points))) : None);
+                || (points is { Length: > 0 } ? Some<CameraPath>(new CameraPath.FromPoints(toSeq(points)) { Timed = true }) : None);
     }
 }
 
@@ -197,14 +197,14 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
                select sequence;
 
         IO<CameraTrack> Moved()
-            => from camera in opening.Match(Some: IO.pure, None: () => new CameraSource.Port(ViewportName.Match<ViewportTarget>(
-                   Some: static name => name, None: static () => ViewportTarget.Active)).Read(doc))
+            => from camera in opening.Match(Some: IO.pure, None: () => CameraView.Read(doc, ViewportName.Match<ViewportTarget>(
+                   Some: static name => name, None: static () => ViewportTarget.Active)))
                from track in IO.lift(() => Moving(doc, camera.In(doc.ModelUnits)).Map(moving => moving.Map(view => view.In(camera.Unit)))).OnMainThread
                select track;
 
         IO<CameraTrack> Keyed(AnimationKind.Keyframes keyframes)
             => from schedule in IO.lift(keyframes.Schedule(Frames))
-               from views in NamedViews.Read(doc, keyframes.Cues.Map(static cue => cue.View), view => new CameraSource.Stored(view).Read(doc)).OnMainThread
+               from views in NamedViewState.Read(doc, keyframes.Cues.Map(static cue => cue.View), view => IO.lift(() => CameraView.Of(view, doc))).OnMainThread
                let keys = views.Zip(schedule, (view, row) => new CameraKeyframe(view) { Departure = row.Cue.Departure, Station = Some(Share(row.Frame, Frames)) }).Strict()
                from track in IO.lift(CameraTrack.Through(keys, s_whole, keyframes.Interpolation, opening))
                select track;
@@ -213,7 +213,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
     private Fin<CameraTrack> Moving(RhinoDoc doc, CameraView opening)
         => Kind switch {
             AnimationKind.Sun or AnimationKind.Keyframes => CameraTrack.Still(opening, s_whole),
-            AnimationKind.Orbit orbit => opening.Aimed(opening.Pose.Frame.Origin, orbit.Pivot)
+            AnimationKind.Orbit orbit => opening.Aimed(opening.Frame.Origin, orbit.Pivot)
                 .Bind(camera => CameraTrack.Orbit(camera, orbit.Pivot, orbit.Axis, orbit.Sweep, s_whole)),
             AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough =>
                 Rails(doc).Bind(rails => CameraTrack.Along(opening, rails.Eye, rails.Aim, s_whole)),
@@ -221,7 +221,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
 
     private Fin<(CameraRail Eye, CameraRail Aim)> Rails(RhinoDoc doc) {
         return Kind switch {
-            AnimationKind.Turntable orbit => Pair(new CameraPath.FromSamples(orbit.Camera) { Closed = true }, new CameraPath.FromSamples(orbit.Target) { Closed = true }),
+            AnimationKind.Turntable orbit => Pair(new CameraPath.FromPoints(orbit.Camera) { Timed = true, Closed = true }, new CameraPath.FromPoints(orbit.Target) { Timed = true, Closed = true }),
             AnimationKind.CameraAndTarget rails => Pair(rails.Camera, rails.Target),
             AnimationKind.Flythrough { RecordedTargets.IsSome: true } flight => flight.RecordedTargets.ToFin(Fault.Of(RhinoReason.Missing, Kind)).Bind(target => Pair(flight.Path, target)),
             AnimationKind.Flythrough flight =>
@@ -287,7 +287,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
         => Kind switch {
             AnimationKind.Sun => IO.pure(System.Array.Empty<(Point3d Eye, Point3d Target)>()),
             AnimationKind.Orbit => Resolve(doc, frameRate: 1d).Bind(sequence => IO.lift(sequence.Frames().Map(frames =>
-                frames.Map(view => view.In(doc.ModelUnits).Pose).Map(static pose => (pose.Frame.Origin, pose.Target)).ToArray()))),
+                frames.Map(view => view.In(doc.ModelUnits)).Map(static view => (view.Frame.Origin, view.Target)).ToArray()))),
             AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => IO.lift(() => Rails(doc).Bind(rails =>
                 toSeq(Enumerable.Range(0, Frames)).Traverse(index => Sampled(doc, rails, index)).As().Map(static samples => samples.ToArray()))),
             AnimationKind.Keyframes => IO.fail<(Point3d Eye, Point3d Target)[]>(Fault.Of(RhinoReason.Unsupported, Kind)),

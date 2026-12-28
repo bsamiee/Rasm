@@ -87,7 +87,7 @@ class Finish(msgspec.Struct, frozen=True, kw_only=True):
 
     def accepts(self, file: Written) -> bool:
         """Whether the file is of a kind, depth and format it takes."""
-        return file.output in self.outputs and file.depth in self.depths and (self.formats is None or file.format.file_format in self.formats)
+        return file.output in self.outputs and file.format.depth in self.depths and (self.formats is None or file.format.file_format in self.formats)
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
@@ -392,7 +392,7 @@ def _lossless_file(scene: bpy.types.Scene, path: Path, files: tuple[Written, ...
     match files:
         case (file,) if (
             file.format.layered
-            and file.depth is Depth.FLOAT
+            and file.format.depth is Depth.FLOAT
             and file.format.values.items() >= {"exr_codec": "ZIP", "use_exr_interleave": False, "color_management": "FOLLOW_SCENE"}.items()
             and file.view is None
             and Path(file.path).is_file()

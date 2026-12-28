@@ -98,16 +98,15 @@ internal static class Films {
                 .Map(_ => new EffectReach(int.CreateSaturating(float.Ceiling(float.Max(texels.X, texels.Y))) + 1)),
             None: static Fin<EffectReach> () => new EffectReach(0));
 
-    internal static unsafe PlannedOperation Planned(ImageFilter.Photographed film)
-        => Planned(nameof(Planners.imaging_film_plan), pins => (nint)pins.Of<Film_photograph>(new[] { Stated(pins, film) }), film.Run,
-            [(uint)film_role.scene, .. Given(film).Filter(static row => row.Picture.IsSome).Map(static row => (uint)row.Role)], (uint)Stated(film.Wanted));
+    internal static PlannedOperation Planned(ImageFilter.Photographed film)
+        => PlannedOperation.Asked(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), film.Run.Extent, Stated(film.Wanted), [
+            film_role.scene, .. Given(film).Filter(static row => row.Picture.IsSome).Map(static row => row.Role),
+        ]);
 
-    internal static unsafe PlannedOperation Planned(ImageFilter.Burned film)
-        => Planned(nameof(Planners.imaging_film_burn_plan), pins => (nint)pins.Of<Imaging_film_burning>(new[] { Stated(film) }), film.Run,
-            [(uint)imaging_film_burn_role.picture, .. film.Heat.ToSeq().Map(static _ => (uint)imaging_film_burn_role.heat)], (uint)Wanted(film));
-
-    private static PlannedOperation Planned(string planner, Func<PinnedMemory, nint> record, FilmRun run, Seq<uint> held, uint wanted)
-        => new(BundledNativeLibrary.Export(planner), record, run.Extent, held.Map(static role => new PlannedResource(role, None, Filled: true)).Strict()) { Wanted = 1UL << (int)wanted };
+    internal static PlannedOperation Planned(ImageFilter.Burned film)
+        => PlannedOperation.Asked(nameof(Planners.imaging_film_burn_plan), _ => Stated(film), film.Run.Extent, Wanted(film), [
+            imaging_film_burn_role.picture, .. film.Heat.ToSeq().Map(static _ => imaging_film_burn_role.heat),
+        ]);
 
     // --- [WORN_PICTURES]
 
@@ -168,6 +167,8 @@ internal static class Films {
             FilmRole.Projected => film_role.projected,
             FilmRole.Picture => film_role.picture,
             FilmRole.Heat => film_role.heat,
+            FilmRole.Returned => film_role.returned,
+            FilmRole.PrintReturned => film_role.print_returned,
         };
 
     private static unsafe Film_photograph Stated(PinnedMemory pins, ImageFilter.Photographed pass) {
@@ -207,8 +208,6 @@ internal static class Films {
         => pins.Of<T>(held.Map(static value => (ReadOnlyMemory<T>)new[] { value }).IfNone(default(ReadOnlyMemory<T>)));
 
     // --- [BURNS]
-
-    internal static Fin<PixelExtent> Cells { get; } = PixelExtent.Validated(FilmTypes.imaging_film_burn_cells, FilmTypes.imaging_film_burn_planes * FilmTypes.imaging_film_burn_cells);
 
     internal static IO<Unit> Burned(Target target, ImageFilter.Burned film)
         => target.Scope.Record(nameof(Planners.imaging_film_burn_plan), _ => Stated(film), (Wanted(film), target.Destination), [

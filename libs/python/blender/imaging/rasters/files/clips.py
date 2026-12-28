@@ -18,6 +18,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.rasters.analysis.registration import magnified
 from rasm.rasters.color.colorimetry import srgb_eotf, srgb_oetf
 from rasm.rasters.files.buffers import applied, reduced
 from rasm.rasters.files.exif import Camera
@@ -65,7 +66,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
                 fields, pictures = _presented(container)
                 rate = float(fields * stream.average_rate) or None
                 shape = float(stream.sample_aspect_ratio)
-                rows = tuple((frame.time or 0.0, float((frame.duration or 0) * frame.time_base), _extent(frame, shape), round(frame.rotation / 90) % 2, _cicp(frame)) for frame in pictures)
+                rows = tuple((frame.time or 0.0, float(frame.duration * frame.time_base), _extent(frame, shape), round(frame.rotation / 90) % 2, _cicp(frame)) for frame in pictures)
             if not rows:
                 return Error(Fault.of(Reason.ABSENT, path, member="video pictures"))
             (_, _, (across, down), turned, cicp), stamps = rows[0], sorted(time for time, *_ in rows)
@@ -117,6 +118,22 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
         """Hashes every picture as `frames` shows it."""
         return self.frames(range(len(self.times)), lambda _, codes: Ok(content_hash(type(self), codes.shape, memoryview(codes))))
 
+    def spans(self, first: float, last: float, /) -> Outcome[tuple[float, ...]]:
+        """Finds the length each picture spans while the camera comes nearer, from those the first and the last one span.
+
+        Returns:
+            Lengths at the pace 48 of its pictures show, or by even steps of scale where those tell a distance over a third away from the stated one.
+        """
+        numbers = tuple(dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(self.times) - 1, min(48, len(self.times)))))
+        whole, step = math.log(last / first), max(1, min(self.size) // 512)
+
+        def paced(nearer: tuple[float, ...], /) -> tuple[float, ...]:
+            scales = -numpy.log(nearer)
+            shares = scales / scales[-1] if whole and math.isclose(scales[-1], whole, rel_tol=0.35) else numpy.linspace(0.0, 1.0, len(numbers))
+            return tuple((first * numpy.exp(whole * numpy.interp(numpy.arange(len(self.times)), numbers, shares))).tolist())
+
+        return self.frames(numbers, lambda _, codes: Ok(codes[::step, ::step].mean(-1))).map(magnified).map(paced)
+
 
 class Part(msgspec.Struct, frozen=True, kw_only=True):
     """What to show of a still, or of the numbered `picture` of a clip: a `region` by its left, top, width and height in upright pixels, the columns and rows it is averaged down to, and the light it is shown with for each of its own."""
@@ -162,7 +179,7 @@ def write_clips(
         stream = container.add_stream("ffv1", rate=exact, options={"level": "3", "coder": "range_tab", "context": "1", "slices": "24", "slicecrc": "1"})
         codec = stream.cctx
         codec.width, codec.height, codec.pix_fmt, codec.gop_size, codec.thread_type, codec.sample_aspect_ratio = width, height, "bgr0", 1, "AUTO", shape
-        codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = primaries, transfer, matrix, int(ColorRange.JPEG)
+        codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = primaries, transfer, matrix, ColorRange.JPEG
         return container, stream
 
     def appended(clip: tuple[av.container.OutputContainer, av.VideoStream], codes: NDArray[numpy.uint8], /) -> None:
@@ -252,7 +269,7 @@ def _fields(stream: av.VideoStream, stored: Iterable[av.VideoFrame], /) -> Gener
 
 
 def _cicp(frame: av.VideoFrame, /) -> CicpCode:
-    return int(frame.color_primaries), int(frame.color_trc), int(frame.colorspace), int(frame.color_range == ColorRange.JPEG)
+    return frame.color_primaries, frame.color_trc, frame.colorspace, int(frame.color_range == ColorRange.JPEG)
 
 
 def _extent(frame: av.VideoFrame, pixel_shape: float, /) -> tuple[int, int]:

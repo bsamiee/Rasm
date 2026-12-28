@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
+using System.IO.Hashing;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -7,6 +9,8 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Video;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Imaging.Skies;
 
@@ -64,13 +68,18 @@ public sealed record Weather : IEffect<Weather> {
 
     public EffectNeeds Needs => Clock.Needs with { OptionalGuides = [PlaneRole.Depth] };
 
+    [Description("A drop shows the scene of the whole picture, so a window reads its own pixels alone")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Reads.Bind(reads => Falling(new Picture.Frame(), context, Some((Input: (Picture)new Picture.Frame(), Context: context))).Bind(falling => reads(falling)).ToOption());
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from camera in context.View
-           from whole in context.Surveyed()
-           select Some<EffectResult>(context.Field(new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
-               Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
-               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
-           }).Converted(s_light, context.Encoding));
+        => context.Surveyed().Bind(whole => Falling(input, context, whole)).Map(falling => Some<EffectResult>(context.Field(falling).Converted(s_light, context.Encoding)));
+
+    private Fin<ProceduralField.Weather> Falling(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
+        => context.View.Map(camera => new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
+            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
+            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
+        });
 }
 
 [Description("The picture seen through a pane that rain strikes, breath fogs and a hand wipes. Drops grow, run down and join from frame to frame")]
@@ -95,16 +104,57 @@ public sealed record WetPane : IEffect<WetPane> {
     [Description("Moment of the storm at which the picture starts"), Range(0d, double.PositiveInfinity), Usual(0d, 3600d)]
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
 
-    [Description("Time from one frame to the next, in which the drops move"), Range(0d, 0.1d), Usual(0.008d, 0.05d)]
-    public NodaTime.Duration Step { get; init; } = NodaTime.Duration.FromSeconds(1d / 30d);
+    [Description("Longest time the drops move at once. A frame that lasts longer moves them several times, and 0 lets them stand"), Range(0d, 0.1d), Usual(0.008d, 0.05d)]
+    public NodaTime.Duration Step { get; init; } = NodaTime.Duration.FromSeconds(0.05d);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => Clock.Needs;
+    private bool Runs => Step > NodaTime.Duration.Zero && Clock.Pace is not 0f;
+
+    public EffectNeeds Needs => Clock.Needs with { Shot = Runs };
+
+    [Description("A drop shows the scene of the whole picture, so a window reads its own pixels and those beside them")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Reads.Bind(reads => reads(new PaneFrame(this, new Picture.Frame()) { Whole = Some<Picture>(new Picture.Frame()) }).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Surveyed().Map(whole => Some<EffectResult>(context.Field(
-            new ProceduralField.WetPane(this, input.Converted(context.Encoding, s_light), (Start + Clock.At(context).Time).TotalSeconds, context.Time.IsSome ? Step : NodaTime.Duration.Zero) {
-                Window = context.Window, Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
-            }).Converted(s_light, context.Encoding)));
+        => from whole in context.Surveyed()
+           from pane in context.Shot.Filter(shot => Runs && context.Time.IsSome && !shot.Unstated && context.Number >= 0).Match<Fin<PaneFrame>>(
+               Some: shot => Streamed(shot.Rate, context),
+               None: () => new PaneFrame(this, input) { Time = Clock.At(context).Time, Runs = Runs && context.Time.IsSome })
+           select Some<EffectResult>(context.Field(pane with {
+               Picture = input.Converted(context.Encoding, s_light),
+               Passing = None,
+               Window = context.Window,
+               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
+           }).Converted(s_light, context.Encoding));
+
+    [Description("The pane at the frame drawn. The steps that lead to it are stated by their numbers and the settings of their moments, so none waits for the picture of an earlier frame")]
+    private Fin<PaneFrame> Streamed(double rate, EffectContext context) {
+        int steps = int.Max(int.CreateSaturating(double.Ceiling(double.Abs(Clock.Pace) / rate / Step.TotalSeconds)), 1);
+        double pace = steps * rate;
+        UInt128 key = new XxHash128().Integer(context.Alone.Key()).Integer(BitConverter.DoubleToUInt64Bits(pace)).GetCurrentHashAsUInt128();
+        return (Picture.Table([Vector4.Zero]), PixelExtent.Validated(1, 1)).Apply(static (nothing, least) => (Nothing: nothing, Least: least)).As().Bind(passing => {
+            return Built(context.Number * steps);
+
+            Fin<PaneFrame> Built(int number) {
+                NodaTime.Duration moment = NodaTime.Duration.FromSeconds(number / pace);
+                return context.Alone.At(moment).Map(static held => (WetPane)held).Map(pane => new PaneFrame(pane, passing.Nothing) {
+                    Number = number,
+                    Key = new XxHash128().Integer(key).Integer(number).GetCurrentHashAsUInt128(),
+                    Earlier = earlier => Built(earlier).Map(StreamFrame (before) => before),
+                    Time = pane.Clock.At(context with { Time = Some(moment) }).Time,
+                    Interval = Some(NodaTime.Duration.FromSeconds(double.Abs(pane.Clock.Pace) / pace)),
+                    Passing = Some(passing.Least),
+                });
+            }
+        });
+    }
+}
+
+[Description("A picture seen through a wet pane, in linear Rec.709. Its drops go on from the picture before. One drawn on the way to another moves them and shows nothing")]
+public sealed record PaneFrame(WetPane Settings, Picture Picture) : StreamFrame(Picture) {
+    [Description("Larger picture this one is a part of, with the place of its first pixel there. The pane covers all of it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    [Description("Scene behind the whole pane at any size, for a part of a larger picture. Without it drops show that part alone")] public Option<Picture> Whole { get; init; }
+    [Description("Water on the pane, drawn as it is in place of the drops of a storm: height in millimeters, slope to the right and down, and micrometers of fog")] public Option<Picture> Form { get; init; }
 }

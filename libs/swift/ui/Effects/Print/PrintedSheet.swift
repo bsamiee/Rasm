@@ -112,6 +112,8 @@ public import ShadingLayout
     public var screens: ImagePrint.Screens
     public var corner: SIMD2<Float>? = nil
 
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { screens.process.refusals }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let gamut = frame.context.working(for: source).gamut

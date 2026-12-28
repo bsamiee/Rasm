@@ -58,7 +58,7 @@ auto crossing(const Quadratic& edge, double height) -> Crossing {
     return {.along = edge.at(std::abs(root) > 0 ? std::clamp(-rest / root, 0.0, 1.0) : 0.0).x, .winding = spans ? (rises ? -1 : 1) : 0};
 }
 
-auto filled(int winding, vector_fill_rule rule) -> bool { return rule == vector_fill_rule_evenodd ? winding % 2 != 0 : winding != 0; }
+auto filled(int winding, vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? winding % 2 != 0 : winding != 0; }
 
 auto finest_of(std::span<const vector_curve> curves) -> double {
     constexpr auto rounding = 0x1p-22;

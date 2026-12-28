@@ -164,7 +164,8 @@ extension Film_damage {
         from picture: any MTLTexture, on stock: Film_stock = .vision_2383, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture], target)
-        var record = self
+        try RenderingError.require(none: refusals)
+        var record = held
         (record.depths, record.pictured) = (film_dye_depths(stock), 1)
         try record.marking.carry(wear)
         return [ImageGPU.kernel("imaging_film_damage", into: target, reading: [picture, drawings, guide], buffers: [wear.following(record)])]
@@ -176,8 +177,8 @@ extension Film_gate {
         from light: any MTLTexture, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([light], target)
-        try RenderingError.require(focal_length.isFinite && focal_length > 0 && opening.isFinite && opening >= 0, .parameters)
-        var record = self
+        try RenderingError.require(none: refusals)
+        var record = held
         try record.marking.carry(wear)
         return [ImageGPU.kernel("imaging_film_gate", into: target, reading: [light, drawings, guide], buffers: [wear.following(record)])]
     }
@@ -188,7 +189,8 @@ extension Light_leak {
         let limit = Int(light_leak_limit_leaks.rawValue)
         try ImageGPU.match([picture].compactMap(\.self), target)
         try RenderingError.require(leaks.count <= limit, .capacity(leaks.count, limit: limit))
-        try RenderingError.require(leaks.allSatisfy { leak in leak.frame.pixel > 0 && leak.distance > 0 && leak.reach > 0 && leak.exposure.isFinite }, .parameters)
-        return [ImageGPU.kernel("imaging_light_leak", into: target, reading: [picture], buffers: [.bytes(leaks.withUnsafeBytes { unsafe Array($0) }), .value(UInt32(leaks.count))])]
+        try RenderingError.require(none: leaks.refusals)
+        try RenderingError.require(leaks.allSatisfy { leak in leak.frame.pixel > 0 }, .parameters)
+        return [ImageGPU.kernel("imaging_light_leak", into: target, reading: [picture], buffers: [.bytes(leaks.map(\.held).withUnsafeBytes { unsafe Array($0) }), .value(UInt32(leaks.count))])]
     }
 }

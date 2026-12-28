@@ -12,25 +12,25 @@ namespace Rasm.Databases.Postgres;
 
 file sealed record Finding(string Subject, string Reason, string? Remedy);
 
-internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchema schema, MaintenanceMode mode, Retention retention,
+internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchema schema, Maintenance policy, bool inspect,
     Func<SqlAccess, Func<DataConnection, IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>>,
         IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>> read) {
     private sealed record MaintenanceCommand(string Subject, long Count, string Statement);
 
     private const long MinimumBytes = 1 << 20;
 
-    internal static Fin<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>> Run(PostgresSources sources, MaintenanceMode mode, Retention retention,
+    internal static Fin<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>> Run(PostgresSources sources, Maintenance policy, bool inspect,
         Func<SqlAccess, Func<DataConnection, IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>>,
             IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>> read)
         => PostgresSchema.Read(sources)
-            .Map<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>>(schema => new PostgresMaintenance(sources, schema, mode, retention, read).Execute);
+            .Map<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>>(schema => new PostgresMaintenance(sources, schema, policy, inspect, read).Execute);
 
     private IO<Seq<MaintenanceStep>> Execute(DataConnection db, Instant at) {
         Seq<string> relations = schema.Tables.Map(static plan => plan.Table.Identifier.ToString())
             + schema.Events.Choose(static item => item is Table table ? Some(table.Identifier.ToString()) : None);
         string kept = "SELECT unnest(to_regclass(root) || ARRAY(SELECT relid FROM pg_partition_tree(to_regclass(root))))"
             + $" FROM unnest({SqlCheck.Listed(relations)}) AS root";
-        string silent = retention.SilentSubscribers.Match(
+        string silent = policy.SilentSubscribers.Match(
             Some: span => $"(database = current_database() AND starts_with(slot_name, {PostgresSources.Owner(sources.Address)})"
                 + $" AND inactive_since <= {(at - span).ToDateTimeOffset().FormatSqlValue()})",
             None: static () => "false");
@@ -50,14 +50,13 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
 
     private IO<Seq<MaintenanceStep>> Apply(DataConnection db, (Func<MaintenanceCommand, MaintenanceStep> Step, Seq<string> Queries) change) {
         IO<Seq<MaintenanceCommand>> rows = PostgresInterpreter.QueryUnion<MaintenanceCommand>(db, change.Queries);
-        return mode switch {
-            MaintenanceMode.Inspect => rows.Map(found => found.Map(change.Step)),
-            MaintenanceMode.Apply => rows.Bind(found => found.MapM(row =>
+        return inspect
+            ? rows.Map(found => found.Map(change.Step))
+            : rows.Bind(found => found.MapM(row =>
                 PostgresInterpreter.Run(db, row.Statement).Map(count => change.Step(count switch { < 0 => row, _ => row with { Count = count } }))
                 | @catch(
                     static error => error.HasException<PostgresException>(),
-                    error => IO.pure<MaintenanceStep>(new MaintenanceStep.Finding(row.Subject, error.Message, row.Statement))))),
-        };
+                    error => IO.pure<MaintenanceStep>(new MaintenanceStep.Finding(row.Subject, error.Message, row.Statement)))));
     }
 
     private IO<Seq<MaintenanceStep>> Observe(DataConnection db, (Seq<SqlAccess> Observers, Seq<string> Queries, bool RequireStandby) finding) {

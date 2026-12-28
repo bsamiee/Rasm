@@ -538,7 +538,7 @@ struct Film_mark {
         const float3 light = metal::clamp(drawn.rgb, 1.0e-6F, 1.0F);
         const float3 covered = metal::powr(light, kind.opacity * pressure * sight.matter);
         const float3 cut = layers.opened(sight.cut * kind.depth * pressure * (1.0F - luminance(light)));
-        const float inside = shape_coverage(shape_sample(rounded_box(0.5F * size * float2(1.0F, tall), 0.0F), local).distance, blur);
+        const float inside = shape_coverage(rounded_box(0.5F * size * float2(1.0F, tall), 0.0F)(local.x, local.y).distance, blur);
         return {inside * drawn.a, float4(kind.depth > 0.0F ? cut : covered, 1.0F), 0.0F};
     }
 
@@ -740,8 +740,7 @@ template <typename Picture, typename Marks, typename Strip>
     const float4 passed = strip(float4(seen.rgb * metal::mix(1.0F, under.share, share), seen.a), straight.texel(film), blur);
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));
     const float2 half_opening = 0.5F * gate.opening * float2(frame.gauge.picture);
-    const float opened =
-        shape_coverage(shape_sample(rounded_box(half_opening, metal::min(gate.corner, metal::min(half_opening.x, half_opening.y))), point).distance, metal::max(gate.edge, frame.pixel));
+    const float opened = shape_coverage(rounded_box(half_opening, metal::min(gate.corner, metal::min(half_opening.x, half_opening.y)))(point.x, point.y).distance, metal::max(gate.edge, frame.pixel));
     const Film_frame lamp = with<&Film_frame::index>(frame, frame.index + gate.stood);
     const float lit = metal::mix(1.0F, opened * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter)), share);
     return float4(passed.rgb * metal::exp10(-change.rgb - change.a) * lit, passed.a);

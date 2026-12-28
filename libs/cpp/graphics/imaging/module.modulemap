@@ -17,6 +17,5 @@ module ImagingLayout {
     exclude header "filters/morphology.hpp"
     exclude header "filters/resizing.hpp"
     exclude header "painting/sites.hpp"
-    exclude header "print/paper.hpp"
     export *
 }

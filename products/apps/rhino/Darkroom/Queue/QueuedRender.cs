@@ -77,15 +77,14 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
         => Opening.Match(Some: IO.pure, None: () => SourceCamera(doc)).Bind(camera => IO.lift(Framed(camera)));
 
     internal IO<CameraView> SourceCamera(RhinoDoc doc)
-        => (View switch {
-            RenderView.Named named => new CameraSource.Named(named.View) { Identity = SourceId },
-            RenderView.Specific => SourceId.Map<CameraSource>(id => new CameraSource.Port(id))
-                .IfNone(() => View.Camera),
-            RenderView.Active or RenderView.Snapshot => View.Camera,
-        }).Read(doc);
+        => View switch {
+            RenderView.Named named => CameraView.Read(doc, new NamedViewState(named.View) { Id = SourceId }),
+            RenderView.Specific => SourceId.Match(Some: id => CameraView.Read(doc, id), None: () => View.Camera(doc)),
+            RenderView.Active or RenderView.Snapshot => View.Camera(doc),
+        };
 
     private Fin<CameraView> Framed(CameraView camera)
-        => Framing.Filter(framing => framing.Fits(camera))
+        => Framing.Filter(framing => framing.Measure.Of(camera).IsSome)
             .Map(framing => OutputCamera(camera).Bind(framing.Apply)).IfNone(() => camera);
 
     internal IO<CameraView> Camera(RhinoDoc doc, int moment)
@@ -148,14 +147,14 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
 
     internal IO<RenderView> Source(RhinoDoc doc)
         => SourceId.Match(Some: id => View switch {
-            RenderView.Named named => NamedViews.Read(doc, id, named.View, static row => IO.pure<RenderView>(new RenderView.Named(row.Name))),
+            RenderView.Named named => new NamedViewState(named.View) { Id = id }.Read(doc, static row => IO.pure<RenderView>(new RenderView.Named(row.Name))),
             RenderView.Specific => Viewports.With(doc, id, static row => IO.pure<RenderView>(new RenderView.Specific(row.Viewport.Name))).OnMainThread,
             RenderView.Active or RenderView.Snapshot => IO.pure(View),
         }, None: () => IO.pure(View));
 
     internal static IO<Option<Guid>> Identify(RhinoDoc doc, RenderView source)
         => (source switch {
-            RenderView.Named named => NamedViews.Read(doc, named.View, static view => IO.pure(Conversions.Present(view.NamedViewId))),
+            RenderView.Named named => new NamedViewState(named.View).Read(doc, static view => IO.pure(Conversions.Present(view.NamedViewId))),
             RenderView.Specific => Viewports.With(doc, source.Target, static view => IO.pure(Conversions.Present(view.Viewport.Id))),
             RenderView.Active or RenderView.Snapshot => IO.pure(Option<Guid>.None),
         }).OnMainThread;
@@ -190,8 +189,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Fin<EffectChain> Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack);
 
     public Option<string> LookName(LookLibrary looks, Option<Guid> activeLook, EffectChain documentStack)
-        => (Look.Bind(looks.Find) || activeLook.Bind(looks.Find)).Map(static look => look.Name)
-            || looks.Matching(documentStack).Map(static look => look.Name);
+        => (Look.Bind(looks.FindStack) || activeLook.Bind(looks.FindStack) || looks.Matching(documentStack)).Map(static look => look.Name);
 
     [Description("This view once more in each proportion, with its longest side, its look and every setting")]
     internal Seq<QueuedRender> InFormats(System.Drawing.Size pixels, params Seq<FrameRatio> ratios) {

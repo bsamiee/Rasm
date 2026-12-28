@@ -12,6 +12,7 @@ from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.operators import call_operator
+from rasm.records.faults import accumulated
 from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.jobs import RenderQueue
 from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
@@ -32,27 +33,15 @@ def place_effect(extension: Extension, addon: Addon) -> EffectPlacement:
 
 
 @pytest.fixture
-def image_area(scene: bpy.types.Scene) -> tuple[bpy.types.Window, bpy.types.Area]:
-    """Turns the largest area of the window that shows the scene into an Image Editor."""
-    manager = bpy.context.window_manager
-    assert manager is not None
-    (window,) = (window for window in manager.windows if window.scene == scene)
-    area = max(window.screen.areas, key=lambda entry: entry.width * entry.height)
-    area.type = "IMAGE_EDITOR"
-    return window, area
-
-
-@pytest.fixture
 def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterator[Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
     row = extension.module("queue").batch
-    dispatcher = settled(row.bound(addon))
     run_type: type[Run] = extension.vendored(Run)
     preferences = bpy.context.preferences
     assert preferences is not None
     paths = preferences.filepaths
     options = settled(row.preference.read(addon))
-    state = dispatcher.state
+    state = extension.module("rasm.render.queues.sent").QUEUES[addon]
 
     with ExitStack() as cleanup:
         cleanup.callback(bpy.ops.wm.save_userpref)
@@ -63,7 +52,7 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             else:
                 cleanup.callback(options.property_unset, key)
             setattr(options, key, value)
-        cleanup.callback(state.close)
+        cleanup.callback(lambda: settled(accumulated(map(state.cancel, tuple(state.preparing)))))
 
         def prepared(source: Path, scope: RenderScope, settings: RunSettings, /) -> tuple[RenderQueue, Run, HostCommands]:
             assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
@@ -73,7 +62,7 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             ((_, process),) = state.preparing.values()
             code = process.wait(timeout=60)
             settled(state.step())
-            held, *_ = settled(state.listed(str(source))).values()
+            held, *_ = state.listed(str(source)).values()
             assert code == 0, held
             assert not held.refused, held
             assert held.sent is not None

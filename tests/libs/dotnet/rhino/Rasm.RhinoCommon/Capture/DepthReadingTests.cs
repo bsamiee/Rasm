@@ -50,7 +50,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
     private static readonly Rectangle s_crop = new(5, 10, 130, 90);
 
     private static IO<T> Computed<T>(Func<DepthReading, IO<T>> read) {
-        CameraView plan = new(new CameraPose(new Plane(new Point3d(0, 0, 20), Vector3d.XAxis, Vector3d.YAxis), Point3d.Origin, new CameraLens.Parallel(7.5d)),
+        CameraView plan = new(new Plane(new Point3d(0, 0, 20), Vector3d.XAxis, Vector3d.YAxis), Point3d.Origin, new CameraLens.Parallel(7.5d),
             new FrustumWindow(-10d, 10d, -7.5d, 7.5d, 1d, 30d), new Size(200, 150), default);
         return RhinoHost.Native(
             from solids in SteppedScene.Solids
@@ -81,10 +81,11 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ThePixelPastTheCropIsRefusedWithItsPlaceInTheList() {
+    public async Task ACroppedReadRejectsTheFirstPixelOutsideTheCropEvenInsideTheFrame() {
         System.Drawing.Point outside = new(s_crop.Right, s_crop.Top);
 
-        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(Computed(reading => IO.lift(() => reading.Samples(s_crop.Location, outside))), RhinoReason.OutOfRange);
+        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(
+            Computed(reading => IO.lift(() => reading.Samples(s_crop.Location, outside, System.Drawing.Point.Empty))), RhinoReason.OutOfRange);
 
         Assert.Equal(Some(1), refusal.Index);
         Assert.Equal(outside, refusal.Subject);

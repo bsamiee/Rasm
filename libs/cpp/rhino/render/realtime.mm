@@ -28,7 +28,6 @@
 #include "rhino/buffers.h"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/registrations.hpp"
 #include "rhino/text.hpp"

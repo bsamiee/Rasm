@@ -11,6 +11,7 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
+using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
 
@@ -76,17 +77,17 @@ internal sealed record PhotoRegion(FilePath File) {
             }) { Align = UnitPoint.Center }).Grown();
 }
 
-internal sealed record Photo(FilePath File, PixelFrame Pixels, Rasm.Skia.Media.ImageSource Picture) {
+internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Picture) {
     private const double LongSide = 2000d;
 
     private readonly Atom<Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<Appearance> Look)>> _measured =
         Atom(Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<Appearance> Look)>.None);
 
     internal static IO<Photo> Open(FilePath file)
-        => MaterialBake.InBackground(from pixels in ImageFile.Open(file.To(), static image => image.Pixels(new())
+        => MaterialBake.InBackground(from pixels in PictureFile.Open(file.To(), static image => image.Pixels(new())
                                          .Bind(static stored => IO.lift(stored.Rebased().Bind(Small))).Bind(static small => small.Cut()))
                                      from picture in IO.lift(MaterialSampling.Shown(pixels))
-                                     select new Photo(file, pixels, new Rasm.Skia.Media.ImageSource.Still(picture)));
+                                     select new Photo(file, pixels, new ImageSource.Still(picture)));
 
     private static Fin<PixelStream> Small(PixelStream whole) {
         double share = double.Min(1d, LongSide / int.Max(whole.Extent.Width, whole.Extent.Height));

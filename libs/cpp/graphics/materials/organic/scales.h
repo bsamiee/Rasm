@@ -84,7 +84,6 @@ struct Nearest_scale {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_scales::nearest(const Skin_place& skin, const uint seed) const -> Nearest_scale {
-    constexpr uint stacked = 4U;
     constexpr float shortest = 1.0F / 3.0F;
     constexpr float farthest = 1.0e3F;
 
@@ -124,8 +123,7 @@ inline auto material_scales::nearest(const Skin_place& skin, const uint seed) co
     const uint home = unrolled<1, int(row_neighbors)>(0U, [&](const int index, const uint held) { return radii[uint(index)].value < radii[held].value ? uint(index) : held; });
     const auto pocketed = [&](const Nearest_scale beside) -> Nearest_scale {
         constexpr float settled = 0x1p-4F;
-        const Ranking<stacked> order =
-            unrolled<0, int(row_neighbors)>(Ranking<stacked>{}, [&](const int index, const Ranking<stacked> held) { return held.met(radii[uint(index)].value, uint(index)); });
+        const Ranking<4U> order = unrolled<0, int(row_neighbors)>(Ranking<4U>{}, [&](const int index, const Ranking<4U> held) { return held.met(radii[uint(index)].value, uint(index)); });
         const auto own = collected<3U>([&](const uint rank) { return members[order.visit(rank)]; });
         const auto way = [&](const uint rank) { return own[rank].apart(skin).value(); };
         const auto clear = [&](const uint rank, const float2 at) __attribute__((always_inline)) {
@@ -155,17 +153,15 @@ inline auto material_scales::nearest(const Skin_place& skin, const uint seed) co
     };
     const auto shingled = [&]() -> Nearest_scale {
         const auto outside = collected<row_neighbors>([&](const uint index) { return meters(radii[index] - 1.0F); });
-        const Ranking<stacked> order = unrolled<0, int(row_neighbors)>(Ranking<stacked>{},
-            [&](const int index, const Ranking<stacked> held) { return outside[uint(index)].value < 0.5F * skin.pixel.value ? held.met(-members[uint(index)].offset.x, uint(index)) : held; });
-        const Pile pile = unrolled<0, int(stacked)>(Pile{home}, [&](const int rank, const Pile held) {
+        const Pile pile = unrolled<0, int(row_neighbors)>(Pile{home}, [&](const int index, const Pile held) {
             const auto covered = [&] {
-                const uint index = order.visit(uint(rank));
-                const Dual<2> area = shape_coverage(outside[index]);
+                const Row_member own = members[uint(index)];
+                const Dual<2> area = shape_coverage(outside[uint(index)]);
                 const Dual<2> shown = held.clear * area;
-                const Dual<2> lifted = saturate(0.5F + members[index].apart(skin)[0] * (0.5F / members[index].half_extent.x));
-                return Pile{shown.value > held.shown ? index : held.top, held.clear * (1.0F - area), held.rise + shown * lifted, metal::max(shown.value, held.shown)};
+                const Dual<2> lifted = saturate(0.5F + own.apart(skin)[0] * (0.5F / own.half_extent.x));
+                return Pile{shown.value > held.shown ? uint(index) : held.top, held.clear * (1.0F - area), held.rise + shown * lifted, metal::max(shown.value, held.shown)};
             };
-            return metal::isfinite(order.order(uint(rank))) && held.clear.value > 0.0F ? covered() : held;
+            return outside[uint(index)].value < 0.5F * skin.pixel.value && held.clear.value > 0.0F ? covered() : held;
         });
         const Row_member top = members[pile.top];
         const Dual<2> edge = unrolled<0, int(row_neighbors)>(-outside[pile.top], [&](const int index, const Dual<2> held) {

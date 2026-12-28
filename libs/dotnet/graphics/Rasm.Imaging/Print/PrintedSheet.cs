@@ -31,7 +31,8 @@ public enum PrintStage {
 
 [Description("Part of a sheet a picture shows, its middle in meters from the middle of the sheet")]
 public sealed record SheetView(PixelExtent Extent, float TexelSize, Vector2 Center = default) {
-    internal Vector2 Size => Extent.Point(Vector2.One) * TexelSize;
+    [Description("Width and height it shows in meters")]
+    public Vector2 Size => Extent.Point(Vector2.One) * TexelSize;
 
     public Fin<SheetView> Part(Rectangle window)
         => PixelExtent.Validated(window.Width, window.Height).Map(size => new SheetView(size, TexelSize,
@@ -72,7 +73,7 @@ public closed record SheetCapture {
     public Picture Of(SheetSurface sheet, PixelExtent pixels, Vector2 size, uint page = 0u) => new Picture.Generated(pixels, new Printing.Captured(sheet, size, this, page));
 }
 
-[Description("A picture printed on paper. The picture covers the whole printed size, given in meters")]
+[Description("A picture in linear Rec.709 light printed on paper. It covers the whole printed size, given in meters")]
 public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 Size, PrintProof Print) {
     private static readonly PixelContent s_values = new PixelContent.Values();
 
@@ -91,6 +92,16 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     public Option<SheetView> Window { get; init; }
 
     public SheetView View => Window.IfNone(() => new SheetView(Pixels, Size.X / Pixels.Width, Middle));
+
+    [Description("All of the sheet at the scale of the picture, with the margins around the print")]
+    public Fin<SheetView> Whole {
+        get {
+            float texel = Size.X / Pixels.Width;
+            return PixelExtent.Validated(Across(Print.Sheet.Paper.SizeWidth), Across(Print.Sheet.Paper.SizeHeight)).Map(extent => new SheetView(extent, texel));
+
+            int Across(UnitsNet.Length side) => int.CreateSaturating(double.Round(side.Meters.ToDouble() / texel));
+        }
+    }
 
     [Description("Sheets of the run printed before this one. Each has fibers, register and faults of the press of its own, and finds the plates worn by the ones before")]
     public uint Impression { get; init; }
@@ -122,7 +133,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     // --- [FORM]
 
     [Description("Strokes drawn along the form, which lead the rows of plates that follow one. The picture leads where nothing else does")]
-    public Seq<BrushStroke> Strokes { get; init; }
+    public Seq<LiquifyStroke> Strokes { get; init; }
 
     [Description("Positions of the surface the picture shows, whose bends lead where no stroke does")]
     public Option<Picture> Positions { get; init; }
@@ -145,6 +156,9 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     }
 
     // --- [PICTURES]
+
+    [Description("The same sheet with its folds and stains, before any ink")]
+    public PrintedSheet Blank() => this with { Toner = new Picture.Pattern(Pixels, 1f) };
 
     public Picture At(PrintStage stage) => new Picture.Generated(Drawn(stage), new Printing.Stage(this, stage));
 
@@ -174,9 +188,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
 
     [Description("How far a picture of one part has to go past it, none where the whole picture or sheet decides")]
     internal Option<EffectReach> Reach
-        => !Print.Fields.IsEmpty || Toner.IsSome || Print.Head.Marks.ResolutionAcross > 0f || !Print.Sheet.Level
-            ? None
-            : new EffectReach(int.CreateSaturating(double.Ceiling(Print.Reach(Middle.Length() + 0.5d * Size.Length()) / View.TexelSize)) + 4);
+        => Toner.IsSome ? None : Print.Reach(Middle.Length() + 0.5d * Size.Length()).Map(meters => new EffectReach(int.CreateSaturating(double.Ceiling(meters / View.TexelSize)) + 4));
 
     // --- [PLATES]
 

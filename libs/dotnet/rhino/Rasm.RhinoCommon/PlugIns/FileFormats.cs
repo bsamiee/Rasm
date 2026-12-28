@@ -16,11 +16,9 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record FileOptionsDialog(nint ParentWindowHandle, string Description, FileExtension Extension);
-
 public sealed record FileFormat<TOptions>(string Description, IterableNE<FileExtension> Extensions, Func<FileRun<TOptions>, IO<Unit>> Run) where TOptions : class {
     public Option<HostView.Dialog> Options { get; init; }
-    public Option<Func<FileOptionsDialog, IO<Unit>>> OptionsDialog { get; init; }
+    public Option<Func<(nint ParentWindowHandle, string Description, FileExtension Extension), IO<Unit>>> OptionsDialog { get; init; }
     public Func<TOptions, bool> Supports { get; init; } = static _ => true;
 
     internal bool HasOptions => Options.IsSome || OptionsDialog.IsSome;
@@ -49,8 +47,7 @@ public sealed record FileRun<TOptions>(FilePath Path, RhinoDoc Document, TOption
             });
 }
 
-public sealed record FileDefinition<TOptions> : IPlugInDefinition where TOptions : class {
-    public required PlugInDefinition PlugIn { get; init; }
+public sealed record FileDefinition<TOptions> : PlugInDefinition where TOptions : class {
     public required IterableNE<FileFormat<TOptions>> Formats { get; init; }
 }
 
@@ -59,11 +56,11 @@ internal sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptio
 
     internal bool HasDialogs { get; } = formats.Exists(static format => format.HasOptions);
 
-    internal static FileTypes<TOptions> Bind<TDefinition>(PlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<FileDefinition<TOptions>> {
+    internal static FileTypes<TOptions> Bind<TDefinition>(PlugIn host, Seq<Registration> registered) where TDefinition : IDefined<FileDefinition<TOptions>> {
         FileDefinition<TOptions> definition = TDefinition.Definition;
         Seq<FileFormat<TOptions>> formats = definition.Formats.ToSeq().Strict();
-        Seq<HostView> views = definition.PlugIn.Views + formats.Choose(static format => format.Options.Map(static HostView (dialog) => dialog));
-        return new(new PlugInBody(host, typeof(TDefinition).Assembly, definition.PlugIn with { Views = views }, members, registered), formats);
+        Seq<HostView> views = definition.Views + formats.Choose(static format => format.Options.Map(static HostView (dialog) => dialog));
+        return new(new PlugInBody(host, typeof(TDefinition).Assembly, definition with { Views = views }, registered), formats);
     }
 
     internal FileTypeList AddFileTypes(TOptions options)
@@ -104,7 +101,7 @@ internal sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptio
                          _ => Fault.Of(RhinoReason.Repeated, (description, extension)),
                      })
              from shown in format.OptionsDialog.Match(
-                 Some: show => show(new FileOptionsDialog(parentWindowHandle, description, wanted)),
+                 Some: show => show((parentWindowHandle, description, wanted)),
                  None: () => format.Options.Match(
                      Some: dialog => (parentWindowHandle == nint.Zero
                          ? Option<RhinoDoc>.None

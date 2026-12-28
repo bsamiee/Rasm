@@ -31,10 +31,10 @@ public sealed class SearchTests(PostgresCluster cluster) {
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Seq<Point> points = toSeq(Enumerable.Range(-8, 17).Select(static i => new Point(i, new float[] { 4, i })));
         _ = await store.Run(Tables.Write(WriteMode.Insert, points)).RunAsync(token);
-        Filter<Point> eligible = Filter.Compare(static (Point p) => p.Id, 0, CompareOp.Ge);
+        Filter<Point> eligible = Filter.Of(static (Point p) => p.Id >= 0);
         await Gen.Int[-16, -1].Select(Gen.Int[1, 1000], Gen.Int[2, 6]).SampleAsync(async (slope, scale, limit) => {
             double direction = Math.Atan2(slope, 4);
-            Seq<Hit<Point>> hits = await store.Run(SearchIndex.Query<Point>(new SearchMode.Vector(new float[] { 4 * scale, slope * scale }), limit, eligible)).RunAsync(token);
+            Seq<Hit<Point>> hits = await store.Run(SearchIndex.Query<Point>(new SearchRequest(Nearest: new ReadOnlyMemory<float>([4 * scale, slope * scale])), limit, eligible)).RunAsync(token);
             (int Id, double Angle)[] expected = [
                 .. points.Where(static point => point.Id >= 0)
                     .Select(point => (point.Id, Angle: Math.Abs(Math.Atan2(point.Id, 4) - direction))).OrderBy(static row => row.Angle).Take(limit),
@@ -59,7 +59,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(
             new Point(1, new float[] { 3, 4 }), new Point(2, new float[] { 1, 0 }), new Point(3, new float[] { -1, 0 })))).RunAsync(token);
-        Seq<Hit<Point>> hits = await store.Run(SearchIndex.Query<Point>(new SearchMode.Vector(new float[] { 1, 0 }), order.Length)).RunAsync(token);
+        Seq<Hit<Point>> hits = await store.Run(SearchIndex.Query<Point>(new SearchRequest(Nearest: new ReadOnlyMemory<float>([1, 0])), order.Length)).RunAsync(token);
         Assert.Equal(order, hits.Select(static hit => hit.Value.Id));
         Assert.All(hits, (hit, i) => Assert.Equal(scores[i], hit.Score, 1e-6));
     }
@@ -69,11 +69,11 @@ public sealed class SearchTests(PostgresCluster cluster) {
         CancellationToken token = TestContext.Current.CancellationToken;
         (string _, PostgresAddress address) = await cluster.DatabaseAsync(token, Points(VectorIndexKind.Hnsw));
         await using Store store = await address.Open(s_now).RunAsync(token);
-        _ = Expect.FailedReason(store.Check(SearchIndex.Query<Point>(new SearchMode.Vector(new float[] { 1, 0, 0 }), 1)), StorageReason.Invalid);
+        _ = Expect.FailedReason(store.Check(SearchIndex.Query<Point>(new SearchRequest(Nearest: new ReadOnlyMemory<float>([1, 0, 0])), 1)), StorageReason.Invalid);
     }
 
     [Theory]
-    [InlineData(HybridFusion.WeightedLinear)]
+    [InlineData(HybridFusion.MaxScore)]
     [InlineData(HybridFusion.ReciprocalRank)]
     public async Task HybridScoresKeepTheVectorContributionWhenOnlyOnePassageContainsThePhrase(HybridFusion fusion) {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -93,11 +93,11 @@ public sealed class SearchTests(PostgresCluster cluster) {
         SearchQuery phrase = SearchQuery.Parse("\"river rock\"").ThrowIfFail();
         await Gen.Int[1, 99].SampleAsync(async percent => {
             double weight = percent / 100d;
-            SearchMode.Hybrid query = new(phrase, new float[] { 1, 0 }, weight, fusion);
+            SearchRequest query = new(phrase, new ReadOnlyMemory<float>([1, 0])) { VectorWeight = weight, Fusion = fusion };
             Seq<Hit<Passage>> hits = await store.Run(SearchIndex.Query<Passage>(query, 3)).RunAsync(token);
             double[] scores = fusion switch {
                 HybridFusion.ReciprocalRank => [(1 - weight) / 61 + weight / 62, weight / 61, weight / 63],
-                HybridFusion.WeightedLinear => [1 - weight + weight * 3 / 5, weight, -weight],
+                HybridFusion.MaxScore => [1 - weight + weight * 3 / 5, weight, -weight],
             };
             Assert.Equal(Enumerable.Range(1, scores.Length).OrderByDescending(id => scores[id - 1]), hits.Select(static hit => hit.Value.Id));
             Assert.All(hits, hit => Assert.Equal(scores[hit.Value.Id - 1], hit.Score, 1e-6));
@@ -117,7 +117,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
             SELECT i, ARRAY[cos(i), sin(i)]::vector FROM generate_series(1, 8000) i;
             """);
         _ = await load.ExecuteNonQueryAsync(token);
-        Seq<MaintenanceStep> findings = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, new Retention())).RunAsync(token);
+        Seq<MaintenanceStep> findings = await store.Run(new Maintenance().Run(inspect: true)).RunAsync(token);
         Assert.Contains(findings.OfType<MaintenanceStep.Finding>(), static finding => finding.Subject is "points" && finding.Remedy.IsSome);
         _ = await store.Run(SearchIndex.Rebuild<Point>()).RunAsync(token);
         await using NpgsqlCommand lists = db.CreateCommand("""
@@ -149,7 +149,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
             new PageText(4, "Rivers carve", "stone"),
             new PageText(5, "River", "carves rock")))).RunAsync(token);
         SearchQuery phrase = SearchQuery.Parse("\"river carves\" -stone").ThrowIfFail();
-        Seq<Hit<PageText>> hits = await store.Run(SearchIndex.Query<PageText>(new SearchMode.Lexical(phrase), 5)).RunAsync(token);
+        Seq<Hit<PageText>> hits = await store.Run(SearchIndex.Query<PageText>(new SearchRequest(phrase), 5)).RunAsync(token);
         Assert.Equal(1, Assert.Single(hits).Value.Id);
     }
 }

@@ -1,8 +1,10 @@
+using System.ComponentModel;
 using Grasshopper2.Components;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Framework;
 using Grasshopper2.Parameters;
+using Grasshopper2.Parameters.Special;
 using Grasshopper2.SpecialObjects;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
@@ -119,12 +121,14 @@ public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Gui
 
 [SmartEnum]
 public sealed partial class Relationship {
-    public static readonly Relationship Inputs = new("Sources", static (_, graph, ids) =>
-        toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateInputs).Select(static node => node.Id)));
-    public static readonly Relationship Outputs = new("Recipients", static (_, graph, ids) =>
-        toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateOutputs).Select(static node => node.Id)));
-    public static readonly Relationship Neighbours = new("Neighbours", static (_, graph, ids) =>
-        toSeq(graph.Value.FindNodes(ids).SelectMany(node => graph.Value.FindImmediateInputs(node).Concat(graph.Value.FindImmediateOutputs(node))).Select(static node => node.Id)));
+    public static readonly Relationship Inputs = new("Sources", static (document, graph, ids) =>
+        toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateInputs).Select(static node => node.Id))
+            + Found(document, ids).Choose(Heard));
+    public static readonly Relationship Outputs = new("Recipients", static (document, graph, ids) =>
+        toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateOutputs).Select(static node => node.Id))
+            + Found(document, ids).Filter(static member => member is Shout).Bind(shout => toSeq(document.Objects.Forwards)
+                .Filter(member => Heard(member) == Some(shout.InstanceId)).Map(static listen => listen.InstanceId)));
+    public static readonly Relationship Neighbours = new("Neighbours", static (document, graph, ids) => Inputs.Next(document, graph, ids) + Outputs.Next(document, graph, ids));
     public static readonly Relationship Content = new("Group Content", static (_, graph, ids) =>
         toSeq(graph.Value.FindNodes(ids).OfType<ConnectiveGroup>().SelectMany(static group => group.Contents)));
     public static readonly Relationship Groups = new("Containing Groups", static (document, _, ids) =>
@@ -154,6 +158,10 @@ public sealed partial class Relationship {
     }
 
     internal static Seq<IDocumentObject> Found(Document document, Seq<Guid> ids) => Conversions.Rows(ids.Distinct().Map(document.Objects.Find));
+
+    [Description("Grasshopper draws no wire from a Shout to what listens to it, and its connectivity has none either")]
+    private static Option<Guid> Heard(IDocumentObject member)
+        => member is Listen { DependencyIndex: Listen.Dependency.Local, ShoutId: var shout } ? Conversions.Present(shout) : None;
 
     private static Seq<Guid> Kin<TKey>(Document document, Seq<Guid> ids, Func<Type, Option<TKey>> key) {
         Func<Type, Option<TKey>> known = memoUnsafe(key);

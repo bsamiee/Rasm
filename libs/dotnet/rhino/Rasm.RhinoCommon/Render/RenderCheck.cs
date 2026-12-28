@@ -173,7 +173,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 }) + writable + space);
 
     private static IO<Unit> Brought(RhinoDoc doc, OutputFolder folder, string path)
-        => from target in IO.lift(() => folder.Of(Conversions.Present(doc.Path).Bind(static model => FilePath.From(model).ToOption()))).OnMainThread
+        => from target in IO.lift(() => folder.Of(doc.SavedFile)).OnMainThread
            from file in IO.lift(FilePath.From(Path.Join(target.To(), Path.GetFileName(path))))
            from copied in FilePublication.Write(file, written =>
                use(() => new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous }))
@@ -290,11 +290,11 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 ? Located(doc, LocalText.Of("Linked block folder")) >> Reload()
                 : (from row in Definition(link.Definition)
                    from path in StockDialog.File(LocalText.Of("Locate {0}", link.Name), new FileRules(FileChoice.Open), doc)
-                   from changed in Plans.Reconcile(doc, [new PlannedDefinition.FromFile(DefinitionMetadata.Of(row), path) {
+                   from changed in Definitions.Reconcile(doc, [new PlannedDefinition.FromFile(DefinitionMetadata.Of(row), path) {
                        Update = row.UpdateType,
                        Layers = row.LayerStyle,
                        SkipNested = row.SkipNestedLinkedDefinitions,
-                       Paths = Conversions.Present(row.SourceArchiveRelativePath).IsSome ? PathStyle.Relative : PathStyle.Absolute,
+                       Relative = row.HasRelativePath,
                    }])
                    select unit).Bracket().OnMainThread;
     }

@@ -12,6 +12,8 @@ namespace Rasm.Skia.Layout;
 public sealed record Stage(SKRect Bounds, float Scale) {
     [Description("The docked panel, by the edge of the area it stands at")]
     public Option<(UnitPoint Edge, SKRect Frame)> Panel { get; init; }
+    [Description("The panel stands in another window than the views, so Tab goes round through both")]
+    public bool PanelFloats { get; init; }
     [Description("The views of the application that panes float over")]
     public Seq<StageRegion> Regions { get; init; }
     public Option<Key> ActiveRegion { get; init; }

@@ -108,7 +108,7 @@ internal static class MaterialGallery {
         });
 
     private static bool IsPhoto(FilePath file)
-        => MaterialSampling.Suggest(file).IsNone && file.Extension.Exists(static extension => ImageFile.Extensions.Contains(extension.To())
+        => MaterialSampling.Suggest(file).IsNone && file.Extension.Exists(static extension => PictureFile.Extensions.Contains(extension.To())
             && !string.Equals(extension.To(), ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase));
 
     // --- [ASKING]
@@ -399,7 +399,7 @@ internal static class MaterialGallery {
 
     internal static IO<Unit> Follow(RhinoDoc doc, HostEvent<MaterialQuery> moved) {
         Ref<GalleryContents> contents = Held(doc);
-        StateReading<Seq<Preset<SavedDesign>>> saved = SavedDesigns.Library.Of(Some(doc));
+        StateReading<Seq<PresetEntry<SavedDesign>>> saved = SavedDesigns.Library.Of(Some(doc));
         IO<Unit> listed = from presets in saved.Read
                           let tiles = presets.Map(MaterialTile.Of).Strict()
                           from known in MaterialLooks.Know(tiles.Choose(static tile => tile.Kept.Bind(static preset => preset.Value.ToOption()).Bind(static design => design.Look).Map(look => (tile.Content, look))))

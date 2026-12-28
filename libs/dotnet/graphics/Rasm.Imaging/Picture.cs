@@ -31,8 +31,8 @@ public closed class Picture : KernelResource {
         public PlaneRole Role { get; } = role;
     }
 
-    public sealed class Image(ImageSource source) : Picture {
-        public ImageSource Source { get; } = source;
+    public sealed class Image(PixelSource source) : Picture {
+        public PixelSource Source { get; } = source;
     }
 
     public sealed class Point(Picture input, ColorTransform transform) : InputPass(input) {
@@ -42,6 +42,9 @@ public closed class Picture : KernelResource {
 
     public sealed class Positional(Picture input, PositionalOperation operation) : InputPass(input) {
         public PositionalOperation Operation { get; } = operation;
+
+        [Description("Larger picture this one is a part of, with the place of its first pixel there, from which the operation counts its places. Unset, it counts them in this one alone")]
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
 
     public sealed class Filtered(Picture input, ImageFilter filter) : InputPass(input) {
@@ -141,12 +144,12 @@ public closed class Picture : KernelResource {
 
     // --- [CONTENT]
 
-    public static Picture Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
+    public static Picture Of(PixelFrame frame) => new Image(new PixelSource.Frame(frame));
 
-    public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new ImageSource.Held(texture, content));
+    public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new PixelSource.Held(texture, content));
 
-    [Description("A picture larger than it should stand in memory, read a band at a time once it is drawn. Equal keys hold equal pixels. ImageFile.Deferred makes one of a file")]
-    public static Picture Of(PixelStream pixels, UInt128 key) => new Image(new ImageSource.Deferred(key, pixels.Content, IO.pure(pixels)));
+    [Description("A picture larger than it should stand in memory, read a band at a time once it is drawn. Equal keys hold equal pixels. PictureFile.Deferred makes one of a file")]
+    public static Picture Of(PixelStream pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
 
     public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
@@ -168,10 +171,10 @@ public closed class Picture : KernelResource {
             Measured => s_values,
             Guide guide => guide.Role.IsColor ? s_colors : s_values,
             Image image => image.Source switch {
-                ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
-                ImageSource.Frame { Data.Content: var content } => Worked(content.WithAlpha(AlphaConvention.Associated)),
-                ImageSource.Held held => held.Content,
-                ImageSource.Deferred deferred => Uploaded(deferred.Content),
+                PixelSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
+                PixelSource.Frame { Data.Content: var content } => Worked(content.WithAlpha(AlphaConvention.Associated)),
+                PixelSource.Held held => held.Content,
+                PixelSource.Deferred deferred => Uploaded(deferred.Content),
             },
             Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
@@ -196,14 +199,15 @@ public closed class Picture : KernelResource {
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
                 or ProceduralField.NoiseMask or ProceduralField.DamagedSignal { Moves: true }
-                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
+                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Burned { Heats: true } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } } => s_values,
+            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Defocused { Gives.IsSome: true } or ImageFilter.Captured { Measures: true } or ImageFilter.Stippled { Places: true } or ImageFilter.Burned { Heats: true } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } or ImageFilter.Brushwork } => s_values,
             Masked => s_values,
             Filtered { Filter: ImageFilter.Photographed { Wanted: FilmRole.Transmitted or FilmRole.Projected or FilmRole.Picture, Working: var working } } =>
                 new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),
             Filtered { Filter: ImageFilter.Photographed } => s_values,
+            Filtered { Filter: ImageFilter.Scale or ImageFilter.Crop or ImageFilter.Transpose, Input.Content: PixelContent.Colors { Alpha: var alpha } content } when alpha == AlphaConvention.Straight => content,
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };
@@ -282,7 +286,7 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
         Picture cut = kept == new Size(Extent.Width, Extent.Height)
             ? whole
             : new Rasm.Imaging.Picture.Filtered(whole, new ImageFilter.Crop(new Rectangle(new Point((Extent.Width - kept.Width) / 2, (Extent.Height - kept.Height) / 2), kept)));
-        return kept == new Size(extent.Width, extent.Height) ? cut : new Rasm.Imaging.Picture.Filtered(cut, new ImageFilter.Scale(extent, Sampling.Lanczos));
+        return kept == new Size(extent.Width, extent.Height) ? cut : new Rasm.Imaging.Picture.Filtered(cut, new ImageFilter.Scale(extent, Resampling.Lanczos));
     }
 
     [Description("Names a picture without reading it")]
@@ -291,7 +295,7 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
 
         static Option<UInt128> Named(Picture picture)
             => picture switch {
-                Rasm.Imaging.Picture.Image { Source: ImageSource.Deferred read } => read.Key,
+                Rasm.Imaging.Picture.Image { Source: PixelSource.Deferred read } => read.Key,
                 Rasm.Imaging.Picture.Point { Input: var input } => Named(input),
                 _ => None,
             };

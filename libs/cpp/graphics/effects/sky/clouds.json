@@ -41,6 +41,7 @@
         },
         "humilis": {
             "base": "congestus",
+            "source": "Margin of about 200 m by aircraft (doi.org/10.1175/2009JAS3129.1), which agrees with rims in public domain NASA pictures from orbit. The share of mixing and the rest are estimated",
             "seed": 7,
             "base_height": 900.0,
             "base_spread": 60.0,
@@ -48,11 +49,12 @@
             "coverage": 0.5,
             "extent": 0.0,
             "updrafts": { "depth_spread": 0.7, "spacing": 1500.0, "radius": 560.0 },
-            "edge": { "turbulence": 650.0, "mixing": 0.5, "mixing_depth": 90.0, "boiling": 1.5 },
+            "edge": { "turbulence": 650.0, "mixing": 0.65, "mixing_depth": 200.0, "boiling": 1.5 },
             "matter": { "water": 0.0005 }
         },
         "mediocris": {
             "base": "congestus",
+            "source": "Margin of about 200 m by aircraft (doi.org/10.1175/2009JAS3129.1), which agrees with rims in public domain NASA pictures from orbit. The share of mixing and the rest are estimated",
             "seed": 4,
             "base_height": 900.0,
             "base_spread": 45.0,
@@ -60,7 +62,7 @@
             "coverage": 0.75,
             "extent": 0.0,
             "updrafts": { "depth_spread": 0.5, "spacing": 1500.0, "radius": 800.0 },
-            "edge": { "turbulence": 900.0, "mixing": 0.45, "mixing_depth": 100.0, "boiling": 2.5 },
+            "edge": { "turbulence": 900.0, "mixing": 0.65, "mixing_depth": 200.0, "boiling": 2.5 },
             "matter": { "water": 0.0007 }
         },
         "pileus": { "base": "congestus", "seed": 12, "updrafts": { "cap": 140.0 } },
@@ -183,11 +185,12 @@
         "asperitas": { "base": "stratus", "seed": 28, "base_height": 1100.0, "base_spread": 260.0, "depth": 900.0, "sheet": { "cell": 3200.0, "wave": 0.35, "wavelength": 3500.0, "breaking": 0.25, "hanging": 220.0, "pouch": 2600.0, "underside": 0.7 }, "edge": { "protrusion": 0.12, "mixing": 0.2 } },
         "mammatus": {
             "base": "altostratus",
+            "source": "Pouches 1 to 3 km wide and up to 1 km deep by radar (Trömel and others 2017, doi.org/10.1175/MWR-D-16-0187.1). The rest is estimated",
             "seed": 29,
             "base_height": 5200.0,
             "base_spread": 80.0,
             "depth": 1600.0,
-            "sheet": { "cell": 12000.0, "swelling": 0.0, "hanging": 450.0, "pouch": 950.0 },
+            "sheet": { "cell": 12000.0, "swelling": 0.0, "hanging": 700.0, "pouch": 2000.0 },
             "edge": { "turbulence": 500.0, "protrusion": 0.12, "mixing": 0.15, "mixing_depth": 60.0, "interface": 30.0 },
             "matter": { "condensate": 1e-6, "water": 0.00025 }
         },
@@ -259,6 +262,7 @@
         },
         "poster": {
             "base": "mediocris",
+            "source": "Drawn. A flat cloud for a poster, after no real one",
             "seed": 37,
             "base_spread": 0.0,
             "coverage": 0.7,

@@ -24,8 +24,8 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         Instant revised = Instant.FromUtc(2025, 2, 3, 4, 5) + NodaTime.Duration.FromTicks(17);
         DocumentSet<int[]> views = new("Views", RhinoJson.Info<int[]>(), WriteVersion: 4);
 
-        bool deleted = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(store =>
-            store.Run(views.Put("North", [5, 2, 7])).Bind(_ => store.Run(Document.Delete(views.Name, "Old"))), IO.pure(revised)));
+        bool deleted = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(revised), store =>
+            store.Run(views.Put("North", [5, 2, 7])).Bind(_ => store.Run(Document.Delete(views.Name, "Old")))));
 
         Assert.True(deleted);
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
@@ -50,15 +50,15 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         DocumentSet<int> looks = new("Looks", RhinoJson.Info<int>(), new SchemaRange(Maximum: 5));
 
-        (Seq<Stored<Unit>> first, Seq<Stored<Unit>> next, DocumentEntry<int> found) = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(store =>
+        (Seq<Stored<Unit>> first, Seq<Stored<Unit>> next, Option<DocumentEntry<int>> found) = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue), store =>
             from first in store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "other", Limit: 2)))
             from next in store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "plan-0", Limit: 2)))
             from found in store.Run(looks.Read("plan-X"))
-            select (first, next, found), IO.pure(Instant.MinValue)));
+            select (first, next, found)));
 
         Assert.Equal(["plan-0", "plan-X"], first.Map(static row => row.Key));
         Assert.Equal(["plan-X", "plan-a"], next.Map(static row => row.Key));
-        Stored<EncodedBytes> raw = Assert.IsType<DocumentEntry<int>.Newer>(found).Raw;
+        Stored<EncodedBytes> raw = Assert.IsType<DocumentEntry<int>.Incompatible>(Assert.Single(found.ToSeq())).Raw;
         EncodedBytes content = raw.Value;
         Assert.Equal((Some(6), Newer), (raw.SchemaVersion, Encoding.UTF8.GetString(content.Bytes.Span)));
         Assert.Equal(before, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
@@ -69,8 +69,8 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         FilePath path = FilePath.From(await fixtures.PathAsync("broken.3dm")).ThrowIfFail();
         byte[] damaged = "3D Geometry File Format"u8.ToArray();
         await File.WriteAllBytesAsync(path, damaged, TestContext.Current.CancellationToken);
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(new ArchiveAddress(path).Use(
-            static store => store.Run(Document.Delete("Views", "Old")), IO.pure(Instant.MinValue)), RhinoReason.Unreadable);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),
+            static store => store.Run(Document.Delete("Views", "Old"))), RhinoReason.Unreadable);
 
         Assert.Equal((path, true), (Assert.IsType<FilePath>(fault.Subject), fault.Inner.IsSome));
         Assert.Equal(damaged, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -11,17 +12,6 @@ using Rhino.DocObjects.Tables;
 namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-[SmartEnum]
-public sealed partial class GroupAct {
-    public static readonly GroupAct Hide = new(static (table, index) => table.Hide(index));
-    public static readonly GroupAct Show = new(static (table, index) => table.Show(index));
-    public static readonly GroupAct Lock = new(static (table, index) => table.Lock(index));
-    public static readonly GroupAct Unlock = new(static (table, index) => table.Unlock(index));
-
-    [UseDelegateFromConstructor]
-    internal partial int Run(GroupTable table, int index);
-}
 
 public sealed record GroupSpec(string Name, ObjectTarget Members) {
     internal IO<Seq<Guid>> Resolve(RhinoDoc doc) => Members.In(doc).Map(static rows => rows.Map(static row => row.Id).Distinct().Strict());
@@ -39,19 +29,10 @@ public static class Groups {
     public static IO<Group> Find(RhinoDoc doc, ComponentRef<Group> address)
         => IO.lift(() => doc.Groups).Bind(table => address.Find(table)).OnMainThread;
 
-    public static IO<Seq<Guid>> Members(RhinoDoc doc, ComponentRef<Group> address)
-        => Find(doc, address).Map(group => Members(doc.Groups, group)).OnMainThread;
-
     private static Seq<Guid> Members(GroupTable table, Group group)
         => Conversions.Rows(table.GroupMembers(group.Index)).Map(static row => row.Id).Strict();
 
-    public static IO<int> ObjectCount(RhinoDoc doc, ComponentRef<Group> address)
-        => Find(doc, address).Map(group => doc.Groups.GroupObjectCount(group.Index)).OnMainThread;
-
     // --- [TEXT]
-
-    public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> ReadText(RhinoDoc doc, ComponentRef<Group> address)
-        => Find(doc, address).Bind(static held => UserText.Read(held)).OnMainThread;
 
     public static IO<Unit> WriteText(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
         => Commits.Write(doc,
@@ -88,7 +69,7 @@ public static class Groups {
             IO.lift(() => doc.Groups).Bind(table => address.Find(table, deleted: true))
                 .Bind(group => {
                     int index = group.Index;
-                    return EditTransaction.Created(Calls.Accepted(() => doc.Groups.Undelete(index)), _ => Dropped(doc, [index]));
+                    return EditTransaction.Created(Calls.Accepted(() => doc.Groups.Undelete(index)), _ => Dropped(doc, index));
                 }));
 
     public static IO<HashMap<int, int>> RemapObjects(RhinoDoc doc, ObjectTarget targets)
@@ -105,27 +86,29 @@ public static class Groups {
 
     private static IO<int> Copied(RhinoDoc doc, int source)
         => from original in TryFind(doc, source)
-           from index in EditTransaction.Created(
-               IO.lift(() => Conversions.Present(doc.Groups.Add()).ToFin(Fault.Of(RhinoReason.Declined, source))), added => Dropped(doc, [added]))
+           from index in Created(doc, [])
            from copy in Find(doc, index)
            from text in original.Traverse(static known => UserText.Read(known)).As()
            from written in UserText.Write(copy, text.IfNone(HashMap<EqStringOrdinalIgnoreCase, string, string>()).Map(static value => Some(value)))
            select index;
 
-    public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)
-        => Commits.Write(doc, Find(doc, address).Bind(held => EditTransaction.Keep(doc, Members(doc.Groups, held)) >> IO.lift(() => act.Run(doc.Groups, held.Index))));
+    [Description("Hides, shows, locks or unlocks the members through the group table, and answers how many changed")]
+    public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, Func<GroupTable, int, int> act)
+        => Commits.Write(doc, Find(doc, address).Bind(held => EditTransaction.Keep(doc, Members(doc.Groups, held)) >> IO.lift(() => act(doc.Groups, held.Index))));
+
+    internal static IO<int> Created(RhinoDoc doc, Seq<Guid> members, Option<string> name = default)
+        => EditTransaction.Keep(doc, members) >> EditTransaction.Created(
+            IO.lift(() => Conversions.Present(doc.Groups.Add(name.ValueUnsafe(), members)).ToFin(Fault.Of(name.IsSome ? RhinoReason.Taken : RhinoReason.Declined, (name, members)))),
+            index => Dropped(doc, index));
 
     private static IO<Group> Added(RhinoDoc doc, string name, Seq<Guid> members)
-        => from kept in EditTransaction.Keep(doc, members)
-           from index in EditTransaction.Created(
-               IO.lift(() => Conversions.Present(doc.Groups.Add(name, members)).ToFin(Fault.Of(RhinoReason.Taken, name))), index => Dropped(doc, [index]))
+        => from index in Created(doc, members, Some(name))
            from added in Find(doc, index)
            let missing = toSeq(members.Except(Members(doc.Groups, added))).Strict()
            from joined in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, (name, missing)))
            select added;
 
-    private static IO<Unit> Dropped(RhinoDoc doc, Seq<int> indices)
-        => IO.lift(() => Calls.Each(indices, (index, at) => Fault.Unless(doc.Groups.IsDeleted(index) || doc.Groups.Delete(index), RhinoReason.Declined, index, at))).Map(unit);
+    private static IO<Unit> Dropped(RhinoDoc doc, int index) => Calls.Accepted(() => doc.Groups.IsDeleted(index) || doc.Groups.Delete(index));
 
     private static (bool Renamed, Seq<Guid> Missing, Seq<Guid> Extras) Differences(RhinoDoc doc, Group live, string name, Seq<Guid> members) {
         Seq<Guid> held = Members(doc.Groups, live);

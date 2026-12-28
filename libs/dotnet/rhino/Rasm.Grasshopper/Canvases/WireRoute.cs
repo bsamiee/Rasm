@@ -104,13 +104,13 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
 
     private sealed class Drawing(Canvas canvas, Document document) {
         private readonly Thread _thread = Thread.CurrentThread;
-        private readonly Dictionary<(PointF Source, PointF Target), (IParameter Source, IParameter Target)> _pairs =
-            toSeq(document.Objects.AllWires).Choose(wire => Sockets(document, wire))
+        private Dictionary<(PointF Source, PointF Target), (IParameter Source, IParameter Target)> Pairs
+            => field ??= toSeq(document.Objects.AllWires).Choose(wire => Sockets(document, wire))
                 .GroupBy(static pair => (pair.Source.Outlet, pair.Target.Inlet), static pair => (pair.Source.Owner, pair.Target.Owner))
                 .Where(static group => group.Count() is 1).ToDictionary(static group => group.Key, static group => group.Single());
 
         internal Option<(IParameter Source, IParameter Target)> Find(PointF source, PointF target)
-            => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document) && _pairs.TryGetValue((source, target), out (IParameter Source, IParameter Target) pair)
+            => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document) && Pairs.TryGetValue((source, target), out (IParameter Source, IParameter Target) pair)
                 ? Some(pair) : None;
     }
 

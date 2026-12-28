@@ -43,7 +43,7 @@ internal sealed record Pointers {
     internal Option<Latch> Latch { get; init; }
     internal Seq<Seq<Key>> Hover { get; init; }
     internal Option<Nearest> Nearest { get; init; }
-    internal HashMap<Seq<Key>, (float From, float Distance, NodaTime.Duration Start, TimingCurve Curve)> Coasts { get; init; }
+    internal HashMap<Seq<Key>, (float Distance, float Travelled, NodaTime.Duration Start, TimingCurve Curve)> Coasts { get; init; }
     internal Option<(Seq<Key> Owner, float Velocity, NodaTime.Duration At)> Flung { get; init; }
     internal Option<(Seq<Key> Node, View Content)> Help { get; init; }
     internal Option<Seq<Key>> HelpDismissed { get; init; }
@@ -100,14 +100,13 @@ internal sealed record Pointers {
     internal Pointers Coasting(HashMap<Key, PaneTree> trees, NodaTime.Duration now)
         => (from flung in Flung
             from tree in flung.Owner.Head.Bind(trees.Find)
-            from scroller in tree.ScrollerAt(flung.Owner)
             from layout in tree.Index.Find(flung.Owner)
             let curve = Tweens.Timed(layout).Throw
             from start in curve.At(NodaTime.Duration.Zero)
             from left in curve.At(now - flung.At)
             let distance = (float)(flung.Velocity * left.Rate / (start.Rate * start.Rate))
             where float.IsFinite(distance) && distance is not 0f
-            select this with { Coasts = Coasts.AddOrUpdate(flung.Owner, (scroller.Value, distance, now, curve)), Flung = None })
+            select this with { Coasts = Coasts.AddOrUpdate(flung.Owner, (distance, 0f, now, curve)), Flung = None })
             .IfNone(() => this with { Flung = None });
 
     internal Pointers Stopped(Func<Seq<Key>, bool> scroll)
@@ -267,9 +266,9 @@ internal sealed record Pointers {
            select preview(at);
 
     internal static Option<(Seq<Key> Path, Fin<IO<Unit>> Answer)> Accepted(
-        Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> targets, DataTransfer transfer, Seq<Key> held = default) {
+        Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, DropPosition Position)> targets, DataTransfer transfer, Seq<Key> held = default) {
         Seq<(Seq<Key> Path, Fin<IO<Unit>> Answer)> replies = targets.Map(target =>
-            (target.Target, target.Drop.Own.Bind(own => own(held, target.Placement)).IfNone(() => target.Drop.Accepted(transfer, target.Child, target.Placement))));
+            (target.Target, target.Drop.Own.Bind(own => own(held, target.Position)).IfNone(() => target.Drop.Accepted(transfer, target.Child, target.Position))));
         return replies.Find(reply => !Unfit(reply.Answer, transfer)) || replies.Head;
     }
 

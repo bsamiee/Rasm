@@ -38,6 +38,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_role : uint32_
 #define ROLE(role, width) ANNOTATED("role", material_role_##role, width)
 
 #ifdef __METAL_VERSION__
+struct Surface_loss;
 struct Surface_state;
 #define STAGE \
     static constexpr constant uint surfaces = 1U; \
@@ -45,14 +46,13 @@ struct Surface_state;
 #define JOIN \
     static constexpr constant uint surfaces = 2U; \
     auto operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const->Surface_state;
-#define WEAR \
+#define LOSS(moved, ...) \
     static constexpr constant uint surfaces = 1U; \
-    auto lost(const Surface_state held) const -> Dual<2>; \
-    auto operator()(const Surface_state held, const Dual<2> taken) const->Surface_state;
-#define BREAK \
-    static constexpr constant uint surfaces = 1U; \
+    static constexpr constant bool moves = moved; \
     auto lost(const Surface_state held) const -> Surface_loss; \
-    auto operator()(const Surface_state held, const Surface_state found) const->Surface_state;
+    auto operator()(const Surface_state held, __VA_ARGS__) const->Surface_state;
+#define WEAR LOSS(false, const Dual<2> taken)
+#define BREAK LOSS(true, const Surface_state found)
 #else
 #define STAGE
 #define JOIN
@@ -121,44 +121,6 @@ struct Surface_corner {
     auto distance() const -> Dual<2>;
 };
 
-struct Marked_wear {
-    Dual<2> depth MEANING("Meters gone, as the mean over a texel") = 0.0F;
-    float marked MEANING("Of those meters, what marks narrower than the texel took, the rest gone evenly") = 0.0F;
-    float struck MEANING("Share of the texel such marks touched") = 0.0F;
-
-    static auto of(const Dual<2> loss) -> Marked_wear {
-        const float marked = metal::min(metal::max(loss.value, 0.0F), metal::sqrt(metal::max(loss.variance, 0.0F)));
-        const float power = marked * marked;
-        return {loss.without_unresolved_variance(), marked, safe_div(power, power + loss.variance)};
-    }
-
-    auto even() const -> Dual<2> { return depth - marked; }
-
-    auto deep() const -> float { return safe_div(marked, struck); }
-
-    auto joined(const Marked_wear other) const -> Marked_wear { return {depth + other.depth, marked + other.marked, 1.0F - (1.0F - struck) * (1.0F - other.struck)}; }
-
-    MEANING("What of it is left below a layer that thick") auto under(const Dual<2> laid) const -> Marked_wear {
-        const float reached = even().value - metal::max(laid.value, 0.0F);
-        const float evenly = metal::max(reached, 0.0F);
-        const float deeper = metal::max(reached + deep(), 0.0F) - evenly;
-        const float through = evenly > 0.0F ? 1.0F : struck * float(deeper > 0.0F);
-        const Dual<2> left(evenly + struck * deeper, (depth.slope - laid.slope) * through);
-        return laid.value > 0.0F || depth.value <= 0.0F ? Marked_wear{left, struck * deeper, deeper > 0.0F ? struck : 0.0F} : *this;
-    }
-
-    MEANING("Share of the matter of a layer that it took") auto bared(const float thickness) const -> float {
-        const float evenly = metal::saturate(safe_div(even().value, thickness));
-        return evenly + metal::min(struck * (1.0F - evenly), safe_div(marked, thickness));
-    }
-
-    MEANING("Share of the area where it went through a layer") auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> {
-        const Dual<2> left = thickness - even();
-        const Dual<2> open = shape_coverage(left, blend);
-        return struck > 0.0F ? open + (shape_coverage(left - deep(), blend) - open) * struck : open;
-    }
-};
-
 struct Surface_surroundings {
     float3 sky;
     Differential visibility;
@@ -166,24 +128,16 @@ struct Surface_surroundings {
     float finest MEANING("Radius of the first of those shapes where their slopes were measured on the relief, 0 where they were not");
     float narrowest MEANING("Radius their convexity is held at from the first, each after it 4 times as wide") = 0.0F;
     metal::array<Differential, 2> runoff;
-    Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it, as the mean over a texel");
-    float marked MEANING("Of that depth, what marks narrower than the texel took") = 0.0F;
-    float struck MEANING("Share of the texel such marks touched") = 0.0F;
+    Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it. A texel is formed apart for its marks and for the face between them, so this is what went at one place");
     Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
     float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
     float rightward MEANING("1 where right on the raster is the right of someone who looks at the face from outside, -1 on a mirrored chart") = 1.0F;
     MATERIAL_PROPERTIES(NOTHING, AROUND_MEMBER, NOTHING)
 
-    auto wear() const -> Marked_wear { return {max(worn, 0.0F), metal::clamp(marked, 0.0F, metal::max(worn.value, 0.0F)), struck}; }
+    MEANING("Share of the matter of a layer that later events take") auto bared(const float thickness) const -> float { return metal::saturate(safe_div(worn.value, thickness)); }
 
-    auto bared(const float thickness) const -> float { return wear().bared(thickness); }
-
-    auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> { return wear().pierced(thickness, blend); }
-
-    [[gnu::always_inline]] auto worn_by(const Marked_wear later) const -> Surface_surroundings {
-        return with<&Surface_surroundings::worn, &Surface_surroundings::marked, &Surface_surroundings::struck>(*this, later.depth, later.marked, later.struck);
-    }
+    MEANING("Share of the area where they go through a layer") auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> { return shape_coverage(thickness - worn, blend); }
 
     MEANING("A way right and down for someone who faces the surface upright, along the right and the down of the raster, shorter the flatter it lies") auto along_gravity(const float2 way) const
         -> float2 {
@@ -314,9 +268,10 @@ struct Surface_unit {
     metal::packed_float3 neighbor_center MEANING("Middle of the neighbor in wall coordinates"){0.0F, 0.0F, 0.0F};
     metal::packed_float3 neighbor_half_extent MEANING("Finished half length, height and depth of the neighbor"){0.0F, 0.0F, 0.0F};
     metal::packed_float3 neighbor_along MEANING("Direction of the neighbor's length in wall coordinates"){0.0F, 0.0F, 0.0F};
-    metal::packed_float2 period MEANING("Repeat of the layout, 0 where it does not repeat"){0.0F, 0.0F};
     metal::packed_int3 address MEANING("Place along its course, course, and layer into the wall"){0, 0, 0};
     metal::packed_float2 course MEANING("Step on the wall, y up, from its course to the one counted next, the joint included. It ignores the tilt and the turns of the piece"){0.0F, 0.0F};
+    Differential set_out MEANING("Meters past the nearest line its place was set out between, halfway through each joint as drawn and before any course or piece strayed, below 0 inside, infinite "
+                                 "where its sides are not square to its courses") = Dual<2>(INFINITY);
     float projection MEANING("Meters its kind or figure stands proud of the wall line, before tolerance, tilt and bow") = 0.0F;
     float layers MEANING("Units lying over each other here, 1 where none laps") = 1.0F;
     float mirrored MEANING("-1 where a mirror of the pattern turned the unit over, 1 elsewhere") = 1.0F;
@@ -339,6 +294,8 @@ struct Surface_state {
     Surface_location stock;
     Pattern_period period MEANING("Repeat of the wall, which no layout changes. A pattern closes on what of it its own place lies on, by on(at)");
     Dual<2> bed MEANING("Height of the ground under the last layer, the lowest where none lies") = -INFINITY;
+    Differential ice MEANING("Share of the matter lying loose on that ground that is ice, as it lay before feet pressed it, 0 for dust, sand and bare ground"){};
+    Differential overburden MEANING("Meters laid over or into loose matter since it came to lie, as leaves on snow and between two falls of it"){};
     MATERIAL_PROPERTIES(HELD_MEMBER, NOTHING, NOTHING)
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
@@ -438,8 +395,12 @@ struct Surface_state {
 };
 
 struct Surface_loss {
-    Dual<2> depth MEANING("Meters of matter gone below the face the event met");
-    Surface_location site MEANING("Place on the finished wall the matter now in view was formed at");
+    Dual<2> depth MEANING("Meters of matter gone below the face the event met, as the mean over a texel");
+    float struck MEANING("Share of the texel the event touched, 1 where it works the whole face, however deep it goes from place to place");
+    Surface_location site MEANING("Place on the finished wall the matter now in view was formed at, where the event moved it");
+
+    [[gnu::always_inline]] Surface_loss(const Dual<2> gone, const float share = 1.0F, const Surface_location place = {})
+        : depth(gone), struck(share), site(place) {}
 };
 
 template <typename Recipe, auto... Stage>
@@ -504,7 +465,7 @@ template <typename Stage>
 [[gnu::always_inline]] static inline auto unformed(const Surface_location at,
     const Surface_surroundings surroundings = {.sky = float3(material_texel_unformed().sky), .visibility = Dual<2>(material_texel_unformed().visibility)},
     const Pattern_period period = {}) -> Surface_state {
-    return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .unit = {.within = at * float3(1.0F, -1.0F, 1.0F), .period = period.length}};
+    return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .unit = {.within = at * float3(1.0F, -1.0F, 1.0F)}};
 }
 
 template <typename T>

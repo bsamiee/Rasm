@@ -4,6 +4,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.Xml;
 using Rasm.Drafting;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
@@ -110,8 +111,8 @@ public closed record PageSource {
                 .Bind(rows => rows.Filter(row => kind.ForAll(held => row.Viewport.ViewportType == held)).MapM(row => Page(doc, row, request.Settings(row)))),
             Named { Name: var name, Viewport: var viewport, Request: var request } =>
                 from row in Viewports.Resolve(doc, viewport)
-                from index in NamedViews.Find(doc, name)
-                from page in Page(doc, row, Projected(doc, row, index, request))
+                from known in new NamedViewState(name).Read(doc, static _ => unitIO)
+                from page in Page(doc, row, Projected(doc, row, name, request))
                 select Seq(page),
             Sheet { Page: var target, Print: var print, Steps: var steps } =>
                 from row in Viewports.Resolve(doc, target)
@@ -132,10 +133,9 @@ public closed record PageSource {
                 : None)
             .Map(owner => new PrintedPage(settings, text => FieldText.Format(doc, text, obj: owner, topParent: owner)));
 
-    private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, int index, CaptureRequest request)
-        => (from stored in use(Calls.Of(() => doc.NamedViews[index]))
-            from free in use(() => new ViewportRef(row.View, new RhinoViewport(row.Viewport)))
-            from restored in NamedViews.Applied(doc, index, stored, free.Viewport, new RestorePacing.Immediate())
+    private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, string name, CaptureRequest request)
+        => (from free in use(() => new ViewportRef(row.View, new RhinoViewport(row.Viewport)))
+            from shown in NamedViewState.Shown(doc, name, free.Viewport)
             from settings in request.Settings(free)
             select settings).Bracket().OnMainThread;
 }
@@ -288,8 +288,8 @@ public static class Captures {
 
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
         => (from rows in Viewports.Resolve(doc, views)
-            from unselected in Preference.Shared(doc, typeof(Selection), Preference.Of(Selection.Read(doc), held => held.Select(doc, SelectionChange.Replaced)))
-                .Held(Selection.Empty)
+            from unselected in Preference.Shared(doc, typeof(SelectionSet), Preference.Of(SelectionSet.Read(doc), held => held.Select(doc, SelectionChange.Replace)))
+                .Held(SelectionSet.Empty)
             from bare in rows.IterM(row => Seq(ViewportLook.Grid, ViewportLook.Axes, ViewportLook.ConstructionZAxis, ViewportLook.WorldAxes).IterM(look =>
                 Preference.Shared(doc, (row.Id, look), look.Of(doc, row.Target)).Held(value: false)))
             from inactive in Viewports.Views(rows).Choose(static view => Optional(view as RhinoPageView)).IterM(page =>

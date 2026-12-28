@@ -59,7 +59,6 @@ DIGIT_KEYS: Final[Mapping[str, int]] = MappingProxyType({
     key: index for index, name in enumerate(("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE")) for key in (name, f"NUMPAD_{index + 1}")
 })
 MOST_STRIPS: Final = 9
-SLICE_MEMORY: Final = 512 * 2**20
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -293,7 +292,7 @@ class SliceComparison[K: Hashable]:
             focused, width = self.focus == index, max(0.0, clip.width - 2.0 * margin)
             canvas.clipped(clip, partial(canvas.text, picture.label, (clip.center[0], clip.y + margin), color=ink, anchor=(0.5, 0.0), width=width))
             if index in {self.focus, self.pointed}:
-                frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent if focused else display_color(ui.gizmo_primary), radius=0.0, edge_width=2.0 if focused else 1.0))
+                frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent if focused else display_color(ui.gizmo_primary), edge_width=2.0 if focused else 1.0))
             badge = iface("Pinned") if picture.pinned else str(index + 1)
             across, up = max(unit, canvas.text_size(badge)[0] + 1.5 * margin), unit * 0.85
             if clip.width >= across + margin and clip.height >= up + 2.0 * margin:
@@ -666,11 +665,11 @@ def captured(tiles: EffectTiles, addon: Addon, context: bpy.types.Context) -> Op
     return shown_slot(active, space).filter(lambda shown: shown[0] == active).bind(lambda shown: held(*shown))
 
 
-def _slice_side(region: bpy.types.Region, count: int, /) -> int:
-    """Returns the longer side in pixels each picture renders at: its size on screen, up to an equal share of the memory a comparison takes."""
+def _slice_side(region: bpy.types.Region, count: int, /, *, memory: int = 512 * 2**20) -> int:
+    """Returns the longer side in pixels each picture renders at: its size on screen, up to an equal share of `memory` bytes."""
     frame = image_rect(region)
     shown = max(min(frame.width, region.width), min(frame.height, region.height))
-    return max(1, round(min(shown, math.sqrt(SLICE_MEMORY / (4 * numpy.dtype(numpy.float32).itemsize * max(1, count))))))
+    return max(1, round(min(shown, math.sqrt(memory / (4 * numpy.dtype(numpy.float32).itemsize * max(1, count))))))
 
 
 def _outdated(group: tuple[AreaRef, Identifier], size: int, candidate: Hashable, /) -> bool:

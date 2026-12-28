@@ -85,8 +85,8 @@ internal static class PanelInterface {
     internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
 
     private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
-        => IO.lift(static () => InstalledPlugIns.Identity(Materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
-            Some: id => InstalledPlugIns.Load(id)
+        => InstalledPlugIns.Find(Materials).Bind(plugIn => plugIn.Match(
+            Some: info => InstalledPlugIns.Load(info.Id)
                 .Bind(_ => new Macro(Materials, []).Completed(document)),
             None: () => Contents.ShowMaterials(document)
                 >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
@@ -346,9 +346,9 @@ internal static class FinishingPanel {
 
     internal static IO<Unit> Page(Workspace workspace, Key page, Func<WorkspaceView, WorkspaceView>? change = null)
         => from shown in Interface.Show(workspace.Document, expand: true)
-           from closed in Workspace.Write(workspace.Document, view => {
-               WorkspaceView closed = (workspace with { View = view }).CloseSheet().View;
-               return change is null ? closed : change(closed);
+           from closed in workspace.Write(live => {
+               Workspace closed = live.CloseSheet();
+               return change is null ? closed : closed with { View = change(closed.View) };
            })
            from opened in shown.Arrange(layout => layout with { Tool = page })
            select unit;

@@ -5,6 +5,7 @@
 
 #include "displays.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "signals.h"
 
@@ -50,9 +51,11 @@ typedef struct imaging_video {
     float wear PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time this frame stands on the face, which wears it") USUAL(0.0F, 1.0F);
     uint32_t width SUPPLIED("Pixels of a picture given to the display, 0 where it has the size of the view");
     uint32_t height SUPPLIED("Rows of them");
+    metal_grid_origin origin SUPPLIED("First pixel of the finished picture in the whole one, for a part of it");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole one, 0 where the finished picture is all of it");
 } imaging_video;
 
-static_assert(sizeof(imaging_video) == 3744U && alignof(imaging_video) == 8U);
+static_assert(sizeof(imaging_video) == 3768U && alignof(imaging_video) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

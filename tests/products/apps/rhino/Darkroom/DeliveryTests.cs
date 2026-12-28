@@ -110,9 +110,9 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         ];
         (_, OutputCapture capture) = await studio.PlacedAsync([.. rows.Select(static row => row.Target), .. rows.Select(static row => row.Target with { Omitted = [row.Omitted] })]);
 
-        (Seq<FilePath> files, Seq<ImageFile.Document> documents) = await RhinoHost.RunAsync((
+        (Seq<FilePath> files, Seq<PictureFile.Document> documents) = await RhinoHost.RunAsync((
             from written in Written(doc, capture, LookLibrary.Empty, stack, shot)
-            from decoded in written.MapM(static file => ImageFile.Document.Read(file.To()))
+            from decoded in written.MapM(static file => PictureFile.Document.Read(file.To()))
             select (written, decoded)).OnMainThread);
 
         Assert.Distinct(files);
@@ -138,8 +138,8 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
 
         (Seq<Seq<string>> sheets, PixelFrame depth) = await RhinoHost.RunAsync((
             from files in Written(doc, capture, LookLibrary.Empty, EffectChain.Empty, shot)
-            from layers in files.MapM(static file => ImageFile.Layers(file.To()))
-            from distance in ImageFile.Read(files[0].To(), Some("Depth"))
+            from layers in files.MapM(static file => PictureFile.Layers(file.To()))
+            from distance in PictureFile.Read(files[0].To(), Some("Depth"))
             select (layers, distance)).OnMainThread);
 
         Assert.NotEmpty(sheets[1]);
@@ -179,7 +179,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Equal(file, opened.Path);
         Assert.Equal(away, held);
         Assert.NotEqual(away, landed);
-        RhinoHost.PointsClose(camera.Pose.Frame.Origin, landed, RhinoMath.SqrtEpsilon);
+        RhinoHost.PointsClose(camera.Frame.Origin, landed, RhinoMath.SqrtEpsilon);
         Assert.Equal(Some(camera), shown.Camera);
         Assert.Contains("Render", shown.Sheets.Skip(1).Map(static sheet => sheet.Label), StringComparer.Ordinal);
         Assert.True(closed.IsNone);
@@ -265,7 +265,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Header header = await HeaderAsync(Made(".exr"));
         Assert.Equal(camera, Viewed(header));
         Assert.All(header.Channels, static channel => Assert.Equal(PixelType.Float, channel.PixelType));
-        PixelFrame map = await RhinoHost.RunAsync(ImageFile.Read(Made(".exr").To(), values: true));
+        PixelFrame map = await RhinoHost.RunAsync(PictureFile.Read(Made(".exr").To(), values: true));
         Assert.Equal((96, 64), (map.Size.Width, map.Size.Height));
         Assert.All(Enumerable.Range(0, 96 * 64), index => {
             (int y, int x) = int.DivRem(index, 96);
@@ -333,8 +333,8 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Distinct(made.Prepend(occupied));
         Assert.Equal(toHashSet(made.Prepend(occupied)), toHashSet(await RhinoHost.RunAsync(folder.Files([]))));
         Assert.Equal(sentinel, await File.ReadAllBytesAsync(occupied.To(), token));
-        PixelFrame dim = await RhinoHost.RunAsync(ImageFile.Read(made[0].To()));
-        PixelFrame bright = await RhinoHost.RunAsync(ImageFile.Read(made[1].To()));
+        PixelFrame dim = await RhinoHost.RunAsync(PictureFile.Read(made[0].To()));
+        PixelFrame bright = await RhinoHost.RunAsync(PictureFile.Read(made[1].To()));
         float[] raised = [.. dim.Block.ToArray().Select(static (value, lane) => lane % 4 is 3 ? value : 4f * value)];
         Assert.Contains(raised.Index(), static lane => lane.Index % 4 is not 3 && lane.Item > 0.01f);
         Expect.Close(raised, bright.Block, 0.002f);

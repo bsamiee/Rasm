@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Text;
@@ -37,6 +38,13 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
     internal IQueryable<T> Unlocked<T>(IQueryable<T> rows) where T : class
         => Postgres ? rows.AsPostgreSQL().ForUpdateSkipLockedHint() : rows;
 
+    [Description("Text as an index holds it, folded by SearchIndex.Folding")]
+    public string Folded(string operand)
+        => Postgres
+            ? $"translate({operand}, '{SearchIndex.Folding.From}', '{SearchIndex.Folding.To}')"
+            : SearchIndex.Folding.From.Index().Aggregate(operand, static (text, letter)
+                => $"replace({text}, '{letter.Item}', '{string.Concat(SearchIndex.Folding.To.Skip(letter.Index).Take(1))}')");
+
     internal string Existing(string column) => Postgres ? "DO SELECT" : $"DO UPDATE SET {column} = EXCLUDED.{column}";
 
     internal Fin<Unit> KeyedStatements(WriteMode mode)
@@ -69,7 +77,7 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
                     mapping,
                     parts => Logical(parts, " AND ", identityValue: true),
                     parts => Logical(parts, " OR ", identityValue: false),
-                    static inner => inner.Map(static held => $"NOT ({held})"),
+                    static inner => inner.Map(static held => $"({held}) IS NOT TRUE"),
                     (reference, column, op, value) => Literal(reference, column, value, mapping, options)
                         .Map(literal => Compared(Quote(names, column.ColumnName), op, literal)),
                     (reference, column, values) => values.IsEmpty
@@ -111,16 +119,16 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
 
     private Fin<string> Literal(ColumnDescriptor column, FilterValue value)
         => value switch {
-            FilterValue.Flag { Value: var flag } => Boolean(flag),
-            FilterValue.Integer { Value: var number } => number.ToString(CultureInfo.InvariantCulture),
-            FilterValue.Real { Value: var real } when double.IsFinite(real) => real.ToString("R", CultureInfo.InvariantCulture),
-            FilterValue.Exact { Value: var exact } => Postgres ? exact.ToString(CultureInfo.InvariantCulture) : $"'{exact.ToString("G29", CultureInfo.InvariantCulture)}'",
-            FilterValue.Text { Value: var text } => Text(column, text),
-            FilterValue.Uuid { Value: var id } => Postgres ? $"'{id:D}'::uuid" : $"X'{Convert.ToHexString(id.ToByteArray(bigEndian: true))}'",
-            FilterValue.Timestamp { Value: var instant } => Postgres
+            bool flag => Boolean(flag),
+            long number => number.ToString(CultureInfo.InvariantCulture),
+            double real when double.IsFinite(real) => real.ToString("R", CultureInfo.InvariantCulture),
+            decimal exact => Postgres ? exact.ToString(CultureInfo.InvariantCulture) : $"'{exact.ToString("G29", CultureInfo.InvariantCulture)}'",
+            string text => Text(column, text),
+            Guid id => Postgres ? $"'{id:D}'::uuid" : $"X'{Convert.ToHexString(id.ToByteArray(bigEndian: true))}'",
+            Instant instant => Postgres
                 ? $"timestamptz '{InstantPattern.ExtendedIso.Format(instant)}'"
                 : instant.ToUnixTimeTicks().ToString(CultureInfo.InvariantCulture),
-            FilterValue.CalendarDate { Value: var date } => $"{(Postgres ? "date " : "")}'{LocalDatePattern.Iso.Format(date.WithCalendar(CalendarSystem.Iso))}'",
+            LocalDate date => $"{(Postgres ? "date " : "")}'{LocalDatePattern.Iso.Format(date.WithCalendar(CalendarSystem.Iso))}'",
             FilterValue.Binary { Value: var bytes } => Binary(Convert.ToHexString(bytes.AsSpan())),
             FilterValue.Choice { Ordinal: var ordinal }
                 when !Postgres && StoreSchema.Underlying(column.GetConvertedDbDataType().SystemType) == typeof(ulong)
@@ -130,12 +138,12 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
                     or DataType.Int32 or DataType.UInt32 or DataType.Int64 or DataType.UInt64
                 ? ordinal.ToString(CultureInfo.InvariantCulture)
                 : Text(column, name),
-            FilterValue.Span { Value: var span } when span.ToInt128Nanoseconds() / (Postgres ? NodaConstants.NanosecondsPerMicrosecond : 1) is var units
+            NodaTime.Duration span when span.ToInt128Nanoseconds() / (Postgres ? NodaConstants.NanosecondsPerMicrosecond : 1) is var units
                 && units >= long.MinValue && units <= long.MaxValue
                 => Postgres
                     ? string.Create(CultureInfo.InvariantCulture, $"interval '{(long)units} microseconds'")
                     : ((long)units).ToString(CultureInfo.InvariantCulture),
-            FilterValue.Real or FilterValue.Span => Fault.Of(StorageReason.Invalid, (Column: column.MemberName, Value: value)),
+            double or NodaTime.Duration => Fault.Of(StorageReason.Invalid, (Column: column.MemberName, Value: value)),
         };
 
     private string Boolean(bool value) => Postgres ? value ? "true" : "false" : value ? "1" : "0";

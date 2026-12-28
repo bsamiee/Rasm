@@ -179,6 +179,13 @@ extension RenderingError {
         }
     }
 
+    package static func require(none refusals: some Collection<Refusal>) throws(Self) {
+        switch refusals.first {
+        case let refusal?: throw .refused(refusal)
+        case nil: ()
+        }
+    }
+
     package static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture, type: MTLTextureType = .type2D) throws(Self) {
         try require(target.textureType == type && inputs.allSatisfy { $0.textureType == type }, .textureType(type))
         try require(inputs.allSatisfy { input in input.device === target.device }, .sameDevice)

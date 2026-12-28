@@ -109,8 +109,8 @@ internal import simd
             return light
         }
         let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: scene.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
-        let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in Pass.Plan.Stream() }
-        _ = try graph.encode(plan(seen: view, at: frame.context.time, after: frame.context.frameTiming?.elapsed ?? 0, reading: given, writing: [.picture: .texture(target)], following: stream))
+        let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in TimedStream() }
+        _ = try graph.encode(plan(seen: view, at: frame.context.time, after: stream.interval(to: frame.context.time, in: &graph), reading: given, writing: [.picture: .texture(target)], following: stream.stream))
         try textures.present(target, as: metal_pixel_encoding(encoding: linear, alpha: .premultiplied), in: frame, into: &graph)
     }
 

@@ -3,7 +3,8 @@
 def pairs: split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: (.[1:] | join(" "))});
 
 (.records | map(.presets |= reduce .[]? as $look ([]; if any(.[]; .name == $look.name) then map(if .name == $look.name then $look else . end) else . + [$look] end)) | INDEX(.name)) as $records
-| ($types | pairs | from_entries) as $types
+| ($types | split("\n") | map(select(. != "") | split(" "))) as $named
+| ($named | map({key: .[0], value: .[1]}) | from_entries) as $types
 | ($headers | pairs | map({key: .value, value: .key}) | from_entries) as $spaces
 | ($homes | split("\n") | map(capture("^(?<path>.*):\\} (?<key>\\w+);$") | {key, value: $spaces[.path]}) | from_entries) as $spaces
 
@@ -118,8 +119,9 @@ def native($look; $prefix): "new() { \([.parameters[] | . as $member | "\($prefi
            else map(figure({float32: "f", uint32: "u"}[$member.scalar] // "")) | if length == 1 then .[0] else "new(\(join(", ")))" end end end)
     | "\($member.path | escaped) = \(.)"] | join(", ")) }";
 
-def unrolled($record): .values as $values | reduce ($record.parameters[] | select(.count != null and ($values[.path] | type) == "array")) as $member (.;
-    ($member.lanes // 1) as $lanes | .values += ([range(($values[$member.path] | length) / $lanes) as $index | {"\($member.path)[\($index)]": $values[$member.path][$index * $lanes:][:$lanes]}] | add // {}));
+def unrolled($record): def lists($prefix): .parameters[] | "\($prefix)\(.path)" as $at | if .count != null then {$at, lanes: (.lanes // 1)} elif .kind == "part" then $records[.part] // empty | lists("\($at).") else empty end;
+    .values as $values | reduce ($record | lists("") | select(($values[.at] | type) == "array")) as {$at, $lanes} (.;
+        .values += ([range(($values[$at] | length) / $lanes) as $index | {"\($at)[\($index)]": $values[$at][$index * $lanes:][:$lanes]}] | add // {}));
 
 def texts($firsts; $look; $prefix): def changed($look; $prefix): $firsts[.name] as $first
         | [texts($firsts; $look; $prefix) | select(.text != $first[.name]) | "\(.name) = \(.text)"];
@@ -148,9 +150,19 @@ def meant: . as $record | if .meaning != null then . else .meaning = (first($rec
     | $holder.parameters[] | select(.path == $when.path) | .cases[] | select(.name == $when.case) | .meaning // empty) // null) end;
 
 def limits: .member as $member | .shape as $shape
-    | if $shape.type == "uint" or ($shape.form | IN("quantity", "float", "share", "vector", "whole") | not) or ($member.least == null and $member.most == null) or ($member.least == -2147483648 and $member.most == 2147483647) then empty
-      else "Range(\($member.least | bound($shape.quantity) // "double.NegativeInfinity"), \($member.most | bound($shape.quantity) // "double.PositiveInfinity"))",
+    | if $shape.type == "uint" or ($shape.form | IN("quantity", "float", "share", "vector", "whole") | not) then empty
+      else (if ($member.least == null and $member.most == null) or ($member.least == -2147483648 and $member.most == 2147483647) then empty
+            else "Range(\($member.least | bound($shape.quantity) // "double.NegativeInfinity"), \($member.most | bound($shape.quantity) // "double.PositiveInfinity"))" end),
           (if $member.usual_least == null then empty else "Usual(\($member.usual_least | bound($shape.quantity)), \($member.usual_most | bound($shape.quantity)))" end) end;
+
+def credits: [(select(.family != null) | "Family = \(.family | tojson)"), (select(.source != null) | "Source = \(.source | tojson)"), (select(.synonyms != null) | "Synonyms = [\(.synonyms | map(tojson) | join(", "))]")]
+    | if . == [] then "" else " { \(join(", ")) }" end;
+
+def looks: . as $record | "Preset<Rasm.Imaging.Shading.\(.name)>" as $preset | "internal static class \(.name | typed | split(".") | last)Presets {",
+    (.presets[] | . as $look | "    internal static \($preset) \(look($record.name)) { get; } = new(\(.name | tojson), \(.title | tojson), \($record | native($look; "")))\(credits);"),
+    "",
+    "    internal static Seq<\($preset)> All { get; } = [\([.presets[] | look($record.name)] | join(", "))];",
+    "}", "";
 
 def record($firsts): . as $record | (.name | bare) as $name | [properties] as $properties | [.presets[]? | look($record.name)] as $looks
     | $firsts[.name] as $first
@@ -159,11 +171,10 @@ def record($firsts): . as $record | (.name | bare) as $name | [properties] as $p
     | (meant | described | select(. != null) | "[\(.)]"),
       "public sealed partial record \($name)\(if $looks == [] then "" else " : INamedValues<\($name)>" end) {",
       "    public static \($name) Default { get; } = new();",
-      (.presets[]? as $look | $record | [texts($firsts; $look; "") | select(.text != $first[.name]) | "\(.name) = \(.text)"]
+      ((.presets[]? | unrolled($record)) as $look | $record | [texts($firsts; $look; "") | select(.text != $first[.name]) | "\(.name) = \(.text)"]
           | "    public static \($name) \($look | look($record.name)) { get; } = \(if . == [] then "Default" else "new() { \(join(", ")) }" end);"),
       (if $looks == [] then empty else "    public static Seq<Preset<\($name)>> Presets { get; } = [",
-          (.presets[] | "        new(\(.name | tojson), \(.title | tojson), \(look($record.name)))"
-              + ([(select(.family != null) | "Family = \(.family | tojson)"), (select(.source != null) | "Source = \(.source | tojson)"), (select(.synonyms != null) | "Synonyms = [\(.synonyms | map(tojson) | join(", "))]")] | if . == [] then "" else " { \(join(", ")) }" end) + ","),
+          (.presets[] | "        new(\(.name | tojson), \(.title | tojson), \(look($record.name)))\(credits),"),
           "    ];",
           "    static Seq<(string Name, \($name) Value)> INamedValues<\($name)>.NamedValues => Presets.Map(static preset => (preset.Title, preset.Value));" end),
       "",
@@ -247,10 +258,11 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
     reduce ($records[] | select((.presets // []) != []) | .name) as $name ({}; authored($name))) as $authored
 | [$records[] | select($authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed
 | def settled($name): if has($name) or $types[$name] != null then . else reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; settled($part)) | . as $firsts
-      | .[$name] = ($records[$name] | [texts($firsts; .presets[0] // {values: {}}; "")] | map({key: .name, value: .text}) | from_entries) end;
+      | .[$name] = ($records[$name] | . as $record | [texts($firsts; .presets[0] // {values: {}} | unrolled($record); "")] | map({key: .name, value: .text}) | from_entries) end;
   def declared: (reduce $listed[].name as $name ({}; settled($name))) as $firsts | ($listed[] | . as $record | choices as $choices | .parameters[] | select(IN(.path; $choices[])) | union($record)),
       ([$listed[] | choices as $choices | .parameters[] | select(.enumeration != null and (IN(.path; $choices[]) | not) and (given | not) and $types[.enumeration] == null and $spaces[.enumeration] == $space)] | unique_by(.enumeration)[] | enumeration),
-      ($listed[] | record($firsts));
+      ($listed[] | record($firsts)),
+      ($named[] | select(.[2] == "true") | $records[.[0]] // empty | select($spaces[.name] == $space) | looks);
   def filled(fill): "internal static unsafe class \($space | split(".") | last)Parameters {", ($listed[] | fill), "}";
   ["System.ComponentModel", "System.ComponentModel.DataAnnotations", "Rasm.Editing.Properties", "Rasm.Imaging"] as $declaring
 | ["System.Numerics", "Rasm.ClangSharp", ($usings | split(";")[] | select(. != ""))] as $filling

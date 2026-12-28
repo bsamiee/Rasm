@@ -36,11 +36,11 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         RenderQueue queue = new(new FolderAddress(folder), folder, clock.ValueIO);
         Atom<Seq<int>> begun = Atom(Seq<int>());
 
-        StageManifest pending = await new FolderAddress(saved).Use(store =>
+        StagedSet pending = await new FolderAddress(saved).Use(IO.pure(Instant.FromUnixTimeSeconds(1)), store =>
             from stage in store.Run(StagedSet.Prepare(Guid.NewGuid(), nameof(StagedFile), [(Name, Name)]))
             from written in IO.lift(() => File.WriteAllBytes(Path.Join(saved.To(), stage.Entries[0].StagedKey), payload))
             from manifest in sealedBefore ? store.Run(stage.Seal(DigestKind.Xxh128)) : IO.pure(stage)
-            select manifest, IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(TestContext.Current.CancellationToken);
+            select manifest).RunAsync(TestContext.Current.CancellationToken);
         _ = await SubmittedAsync(queue, program, ("study", 2));
         _ = await RhinoHost.RunAsync(
             from leases in Leased(queue)

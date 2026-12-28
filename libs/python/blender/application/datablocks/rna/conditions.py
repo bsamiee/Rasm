@@ -34,7 +34,7 @@ class Condition(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def opposed(self) -> str:
         """Phrase of the negated requirement."""
-        return f"opposite of {self.message}"
+        return f"no {self.message}"
 
     def check(self, context: bpy.types.Context, item: BpyStruct | None = None) -> Outcome[None]:
         """Returns unmet fault holding the requirement phrase."""
@@ -86,17 +86,12 @@ class Present(Condition, frozen=True, kw_only=True):
 
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return self.descriptor.owner_of(context, item).bind(lambda owner: option.of_optional(getattr(owner, self.descriptor.prop.identifier))).is_some()
+        return self.descriptor.owner_of(context, item).bind(lambda owner: option.of_optional(getattr(owner, self.descriptor.identifier))).is_some()
 
     @property
     @override
     def message(self) -> str:
         return self.descriptor.prop.name
-
-    @property
-    @override
-    def opposed(self) -> str:
-        return f"no {self.descriptor.prop.name}"
 
 
 class Not(Condition, frozen=True, kw_only=True):
@@ -125,7 +120,7 @@ class Count(Condition, frozen=True, kw_only=True):
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         def bounded(owner: RnaOwner, /) -> bool:
-            size = sum(self.where is None or self.where.holds(context, value) for value in getattr(owner, self.collection.prop.identifier))
+            size = sum(self.where is None or self.where.holds(context, value) for value in getattr(owner, self.collection.identifier))
             return self.least <= size <= (size if self.most is None else self.most)
 
         return self.collection.owner_of(context, item).map(bounded).default_value(value=False)
@@ -134,7 +129,7 @@ class Count(Condition, frozen=True, kw_only=True):
     @override
     def message(self) -> str:
         items = self.collection.prop.name if self.where is None else f"{self.collection.prop.name} ({self.where.message})"
-        return f"at least {self.least} {items}" if self.most is None else f"{self.least} to {self.most} {items}"
+        return f"{self.least} or more {items}" if self.most is None else f"{self.least} to {self.most} {items}"
 
 
 class JobRunning(Condition, frozen=True, kw_only=True):
@@ -150,11 +145,6 @@ class JobRunning(Condition, frozen=True, kw_only=True):
     @override
     def message(self) -> str:
         return f"running {self.kind} job"
-
-    @property
-    @override
-    def opposed(self) -> str:
-        return f"no running {self.kind} job"
 
 
 class AddonEnabled(Condition, frozen=True, kw_only=True):

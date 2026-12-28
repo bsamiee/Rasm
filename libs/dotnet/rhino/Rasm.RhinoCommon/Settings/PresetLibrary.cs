@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using MathNet.Numerics;
@@ -33,7 +35,7 @@ public closed record PresetLocation {
     public sealed record Shared(FolderPath Folder) : PresetLocation;
 }
 
-public sealed record Preset<T>(Guid Id, string Name, Fin<T> Value) where T : notnull {
+public sealed record PresetEntry<T>(Guid Id, string Name, Fin<T> Value) where T : notnull {
     public Option<PresetLocation> Location { get; init; }
 
     internal Option<PresetCopy> Origin { get; init; }
@@ -43,21 +45,21 @@ public sealed record Preset<T>(Guid Id, string Name, Fin<T> Value) where T : not
 
 internal sealed record PresetCopy(PresetLocation Location, Option<PresetRecord> Record, Option<(string Key, Revision Revision)> File = default);
 
-internal sealed record PresetRecord(Guid Id, string Name, JsonElement Value) {
+internal sealed record PresetRecord(Guid Id, string Name, JsonElement Value, int Version = 1) {
     public bool Equals(PresetRecord? other)
-        => other is not null && Id == other.Id && string.Equals(Name, other.Name, StringComparison.Ordinal) && JsonElement.DeepEquals(Value, other.Value);
+        => other is not null && (Id, Version) == (other.Id, other.Version) && string.Equals(Name, other.Name, StringComparison.Ordinal) && JsonElement.DeepEquals(Value, other.Value);
 
     public override int GetHashCode() => HashCode.Combine(Id, StringComparer.Ordinal.GetHashCode(Name));
 }
 
-public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateReading<Seq<PresetLocation>> locations, IO<Instant> now, int version = 1)
+public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateReading<Seq<PresetLocation>> locations, IO<Instant> now)
     where T : notnull {
     private sealed record Move(PresetCopy Source, PresetRecord Target);
 
-    private sealed record FileChange(PresetLocation At, string Key, Option<Preset<T>> Before, Option<PresetRecord> After);
+    private sealed record FileChange(PresetLocation At, string Key, Option<PresetEntry<T>> Before, Option<PresetRecord> After);
 
     private sealed record Held {
-        internal HashMap<PresetLocation, Seq<Preset<T>>> Listed { get; init; }
+        internal HashMap<PresetLocation, Seq<PresetEntry<T>>> Listed { get; init; }
         internal HashSet<PresetLocation> Unreachable { get; init; }
         internal HashSet<(Option<PresetLocation> At, string Key)> Writing { get; init; }
         internal HashMap<(uint Document, Guid Id), Move> Moves { get; init; }
@@ -65,26 +67,29 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private static readonly StoreCodec<PresetRecord> s_record = RhinoJson.Info<PresetRecord>();
 
-    private readonly DictionaryCodec<Seq<PresetRecord>> _rows = DictionaryCodec.Json<Seq<PresetRecord>>(name, version);
-    private readonly DocumentSet<PresetRecord> _files = new(name, s_record, new SchemaRange(version, version), version);
+    private readonly DictionaryCodec<Seq<PresetRecord>> _rows = DictionaryCodec.Json<Seq<PresetRecord>>(name, version: 2, static node => node);
+    private readonly DocumentSet<PresetRecord> _files = new(name, s_record);
     private readonly Channel<Unit> _gate = Channel.CreateBounded<Unit>(1);
     private readonly Ref<Held> _held = Ref(new Held());
-    private readonly Ref<HashMap<PresetLocation, Owned<LiveSnapshot<PresetRecord>>>> _watching = Ref(HashMap<PresetLocation, Owned<LiveSnapshot<PresetRecord>>>());
-    private readonly Atom<(long Serial, Seq<(Option<Preset<T>> Before, Option<Preset<T>> After)> Others)> _changes =
-        Atom((Serial: 0L, Others: Seq<(Option<Preset<T>> Before, Option<Preset<T>> After)>()));
+    private readonly Ref<HashMap<PresetLocation, Owned<LiveView<Seq<DocumentEntry<PresetRecord>>>>>> _watching = Ref(HashMap<PresetLocation, Owned<LiveView<Seq<DocumentEntry<PresetRecord>>>>>());
+    private readonly Atom<(long Serial, Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)> Others)> _changes =
+        Atom((Serial: 0L, Others: Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)>()));
 
-    public Seq<Preset<T>> Stock { get; init; }
+    public Seq<PresetEntry<T>> Stock { get; init; }
+
+    [Description("Raises a preset by one version each, from the form of the first release on. Every preset states the version it was written at, so old ones read and those of a newer release stay as they are")]
+    public Seq<Func<JsonNode, Fin<JsonNode>>> Migrations { get; init; }
 
     // --- [READS]
 
-    public StateReading<Seq<Preset<T>>> Of(Option<RhinoDoc> doc)
+    public StateReading<Seq<PresetEntry<T>>> Of(Option<RhinoDoc> doc)
         => new(Listed(doc), Source.merge(locations.Changed, (HostEvent.Of(_changes).Signal() + new HostEvent<Unit>(name, deliver => locations.Read.Bind(places =>
             doc.ToSeq().Bind(open => Documents(places).Choose(place => place.Open(open).Changed)).IterM(changed => changed.Subscribe(deliver))))).Feed));
 
-    public HostEvent<Seq<(Option<Preset<T>> Before, Option<Preset<T>> After)>> Changed
+    public HostEvent<Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)>> Changed
         => HostEvent.Of(_changes).Choose(static held => Conversions.Present(!held.Others.IsEmpty, held.Others));
 
-    private IO<Seq<Preset<T>>> Listed(Option<RhinoDoc> doc)
+    private IO<Seq<PresetEntry<T>>> Listed(Option<RhinoDoc> doc)
         => from places in locations.Read
            from listed in places.MapM(place => Listing(doc, place))
            let rows = (Stock + listed.Flatten()).Strict()
@@ -94,11 +99,11 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
                .Filter(row => !documented.Contains(row.Id) || !Moving(held, doc, row.Id).Exists(source => Some(source.Location) == row.Location))
                .DistinctBy(static row => row.Id)).Strict();
 
-    private IO<Seq<Preset<T>>> Listing(Option<RhinoDoc> doc, PresetLocation place)
+    private IO<Seq<PresetEntry<T>>> Listing(Option<RhinoDoc> doc, PresetLocation place)
         => place is PresetLocation.Document document
             ? doc.Match(
                 Some: open => Reported(place, Rows(document.Open(open)).Map(rows => rows.Map(record => Opened(place, record, None)).Strict())),
-                None: static () => IO.pure(Seq<Preset<T>>()))
+                None: static () => IO.pure(Seq<PresetEntry<T>>()))
             : from live in Live(place)
               from held in _held.ValueIO
               from rows in live.Bind(_ => held.Listed.Find(place)).Match(
@@ -106,7 +111,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
                   None: () => Reported(place, Serialized(Read(place).Bind(current => Retained(place, current))).Map(static kept => kept.After)))
               select rows;
 
-    private IO<Seq<Preset<T>>> Reported(PresetLocation place, IO<Seq<Preset<T>>> read)
+    private IO<Seq<PresetEntry<T>>> Reported(PresetLocation place, IO<Seq<PresetEntry<T>>> read)
         => read.Bind(rows => _held.Exchange(held => held with { Unreachable = held.Unreachable.Remove(place) }).Map(_ => rows))
             | @catch(Lasting, error =>
                 from prior in _held.Exchange(held => held with { Unreachable = held.Unreachable.AddOrUpdate(place) })
@@ -120,24 +125,28 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     // --- [RECORDS]
 
-    private Preset<T> Opened(PresetLocation place, PresetRecord record, Option<(string Key, Revision Revision)> file)
+    private PresetEntry<T> Opened(PresetLocation place, PresetRecord record, Option<(string Key, Revision Revision)> file)
         => new(record.Id, Named(record.Name, record.Id), Decoded(record)) {
             Location = Some(place), Origin = Some(new PresetCopy(place, Some(record), file)),
         };
 
-    private static Preset<T> Unreadable(PresetLocation place, string key, Revision revision, Error error) {
+    private static PresetEntry<T> Unreadable(PresetLocation place, string key, Revision revision, Error error) {
         Guid id = Guid.TryParse(key, CultureInfo.InvariantCulture, out Guid parsed) ? parsed : Uuid.NewNameBased(Guid.Empty, key);
         return new(id, Named(key, id), error) { Location = Some(place), Origin = Some(new PresetCopy(place, None, Some((key, revision)))) };
     }
 
     private static string Named(string text, Guid id) => Conversions.Present(text.Trim()).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
 
-    private Fin<T> Decoded(PresetRecord record) => RhinoJson.Decoded(name, () => record.Value.Deserialize(json));
+    private Fin<T> Decoded(PresetRecord record)
+        => Fault.Unless(record.Version <= Migrations.Count + 1, RhinoReason.Unreadable, (record.Name, record.Version))
+            .Bind(_ => RhinoJson.Decoded(name, () => JsonSerializer.SerializeToNode(record.Value, RhinoJson.Options)))
+            .Bind(node => Preference.Raised(node, record.Version, Migrations))
+            .Bind(node => RhinoJson.Decoded(name, () => node.Deserialize(json)));
 
-    private Fin<PresetRecord> Encoded(Preset<T> preset)
+    private Fin<PresetRecord> Encoded(PresetEntry<T> preset)
         => from title in Conversions.Present(preset.Name.Trim()).ToFin(Fault.Of(RhinoReason.Unqualified, preset.Name))
            from record in preset.Value.Match<Fin<PresetRecord>>(
-               Succ: value => new PresetRecord(preset.Id, title, JsonSerializer.SerializeToElement(value, json)),
+               Succ: value => new PresetRecord(preset.Id, title, JsonSerializer.SerializeToElement(value, json), Migrations.Count + 1),
                Fail: error => preset.Origin.Bind(static origin => origin.Record).Map(record => record with { Name = title }).ToFin(error))
            select record;
 
@@ -156,52 +165,50 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         };
 
     private IO<TOut> Run<TOut>(PresetLocation place, Operation<TOut> operation)
-        => IO.lift(() => Address(place)).Bind(address => address.Use(store => store.Run(operation), now));
+        => IO.lift(() => Address(place)).Bind(address => address.Use(now, store => store.Run(operation)));
 
-    private IO<Seq<Preset<T>>> Read(PresetLocation place)
+    private IO<Seq<PresetEntry<T>>> Read(PresetLocation place)
         => Live(place).Bind(watched => watched.Match(
-                Some: live => live.Refresh().Map(static snapshot => snapshot.Entries) | @catch(static error => error.Is(Errors.Closed), _ => Run(place, _files.ListValues())),
+                Some: live => live.Refresh().Map(static reading => reading.Value) | @catch(static error => error.Is(Errors.Closed), _ => Run(place, _files.ListValues())),
                 None: () => Run(place, _files.ListValues())))
             .Map(entries => Entries(place, entries));
 
-    private Seq<Preset<T>> Entries(PresetLocation place, Seq<DocumentEntry<PresetRecord>> entries)
+    private Seq<PresetEntry<T>> Entries(PresetLocation place, Seq<DocumentEntry<PresetRecord>> entries)
         => Ordered(entries.Choose(entry => entry switch {
             DocumentEntry<PresetRecord>.Decoded { Stored: var stored } => Some(Opened(place, stored.Value, Some((stored.Key, stored.Revision)))),
             DocumentEntry<PresetRecord>.Corrupt { Metadata: var metadata, Error: var error } => Some(Unreadable(place, metadata.Key, metadata.Revision, error)),
-            DocumentEntry<PresetRecord>.Newer { Raw: var raw } => Some(Unreadable(place, raw.Key, raw.Revision, Fault.Of(RhinoReason.Unreadable, (raw.Key, raw.SchemaVersion)))),
-            DocumentEntry<PresetRecord>.Older { Raw: var raw } => Some(Unreadable(place, raw.Key, raw.Revision, Fault.Of(RhinoReason.Unreadable, (raw.Key, raw.SchemaVersion)))),
-            DocumentEntry<PresetRecord>.Missing => None,
+            DocumentEntry<PresetRecord>.Incompatible { Raw: var raw } => Some(Unreadable(place, raw.Key, raw.Revision, Fault.Of(RhinoReason.Unreadable, (raw.Key, raw.SchemaVersion)))),
         }));
 
-    private static Seq<Preset<T>> Ordered(Seq<Preset<T>> rows)
+    private static Seq<PresetEntry<T>> Ordered(Seq<PresetEntry<T>> rows)
         => toSeq(rows.OrderBy(static row => row.Name, StringComparer.Create(LocalText.Culture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase))).Strict();
 
     // --- [WRITES]
 
-    public IO<Preset<T>> Add(Option<RhinoDoc> doc, string preset, PresetLocation to, T value, Option<string> said = default)
-        => IO.lift(static () => Guid.CreateVersion7()).Bind(id => Save(doc, new Preset<T>(id, preset, value) { Location = Some(to) }, said));
+    public IO<PresetEntry<T>> Add(Option<RhinoDoc> doc, string preset, PresetLocation to, T value, Option<string> said = default)
+        => IO.lift(static () => Guid.CreateVersion7()).Bind(id => Save(doc, new PresetEntry<T>(id, preset, value) { Location = Some(to) }, said));
 
-    public IO<Preset<T>> Save(Option<RhinoDoc> doc, Preset<T> preset, Option<string> said = default)
+    public IO<PresetEntry<T>> Save(Option<RhinoDoc> doc, PresetEntry<T> preset, Option<string> said = default)
         => from to in IO.lift(preset.Location.ToFin(Fault.Of(RhinoReason.Unwritable, preset.Name)))
            from record in IO.lift(() => Encoded(preset))
            from file in Write(doc, said.IfNone(preset.Name), preset.Id, preset.Origin, Some(new PresetCopy(to, Some(record))))
            select Opened(to, record, file);
 
-    public IO<Unit> Delete(Option<RhinoDoc> doc, Preset<T> preset, Option<string> said = default)
+    public IO<Unit> Delete(Option<RhinoDoc> doc, PresetEntry<T> preset, Option<string> said = default)
         => from origin in IO.lift(preset.Origin.ToFin(Fault.Of(RhinoReason.Unwritable, preset.Name)))
            from written in Write(doc, said.IfNone(preset.Name), preset.Id, Some(origin), None)
            select unit;
 
-    public IO<Preset<T>> Import(Option<RhinoDoc> doc, FilePath source, PresetLocation to, Option<string> said = default)
+    public IO<PresetEntry<T>> Import(Option<RhinoDoc> doc, FilePath source, PresetLocation to, Option<string> said = default)
         => from read in FilePublication.Read(source, StoreCodec.Json<JsonElement>(RhinoJson.Options))
            from root in IO.lift(read.ToFin(Fault.Of(RhinoReason.Missing, source)))
            let record = RhinoJson.Decoded(name, () => root.Deserialize(RhinoJson.Info<PresetRecord>()))
-               .IfFail(_ => new PresetRecord(Guid.Empty, Path.GetFileNameWithoutExtension(source.To()), root))
+               .IfFail(_ => new PresetRecord(Guid.Empty, Path.GetFileNameWithoutExtension(source.To()), root, Migrations.Count + 1))
            from value in IO.lift(() => Decoded(record))
            from added in Add(doc, record.Name, to, value, said)
            select added;
 
-    public IO<Unit> Export(Preset<T> preset, FilePath target)
+    public IO<Unit> Export(PresetEntry<T> preset, FilePath target)
         => IO.lift(() => Encoded(preset)).Bind(record => FilePublication.Write(target, record, s_record, FileWriteMode.CreateNew));
 
     private IO<Option<(string Key, Revision Revision)>> Write(Option<RhinoDoc> doc, string said, Guid id, Option<PresetCopy> before, Option<PresetCopy> after) {
@@ -239,8 +246,8 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private static (Option<PresetLocation> At, string Key) Claimed(Guid id) => (None, id.ToString("D", CultureInfo.InvariantCulture));
 
-    private static Fin<Option<FileChange>> Planned(PresetLocation at, Seq<Preset<T>> rows, Guid id, Option<PresetCopy> before, Option<PresetCopy> pending, Option<PresetCopy> after) {
-        Seq<Preset<T>> held = rows.Filter(row => row.Id == id).Strict();
+    private static Fin<Option<FileChange>> Planned(PresetLocation at, Seq<PresetEntry<T>> rows, Guid id, Option<PresetCopy> before, Option<PresetCopy> pending, Option<PresetCopy> after) {
+        Seq<PresetEntry<T>> held = rows.Filter(row => row.Id == id).Strict();
         Option<(string Key, Revision Revision)> file = held.Head.Bind(static row => row.File);
         Option<PresetCopy> read = before.Filter(copy => copy.Location == at);
         Option<PresetRecord> next = after.Filter(copy => copy.Location == at).Bind(static copy => copy.Record);
@@ -350,10 +357,10 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     // --- [WATCHING]
 
-    private IO<Option<LiveSnapshot<PresetRecord>>> Live(PresetLocation place)
+    private IO<Option<LiveView<Seq<DocumentEntry<PresetRecord>>>>> Live(PresetLocation place)
         => IO.lift(() => _watching.Value.Find(place)).Bind(found => found.Match(
-            Some: static watch => watch.Value.State.Map(state => Conversions.Present(state is not LiveState.Disposed, watch.Value)),
-            None: static () => IO.pure(Option<LiveSnapshot<PresetRecord>>.None)));
+            Some: static watch => watch.Value.Read.Map(reading => Conversions.Present(reading.State is not LiveState.Disposed, watch.Value)),
+            None: static () => IO.pure(Option<LiveView<Seq<DocumentEntry<PresetRecord>>>>.None)));
 
     private IO<Unit> WatchFolders
         => from places in locations.Read.Map(static rows => toSeq(rows.Filter(static place => place is not PresetLocation.Document).Distinct()).Strict())
@@ -367,20 +374,18 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
                >> Signalled([])).As()
            select unit;
 
-    private IO<LiveSnapshot<PresetRecord>> Watch(PresetLocation place)
-        => Scopes.Started<LiveSnapshot<PresetRecord>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(store =>
-            ChangeNotice.Snapshot(store, _files).Using(snapshot =>
+    private IO<LiveView<Seq<DocumentEntry<PresetRecord>>>> Watch(PresetLocation place)
+        => Scopes.Started<LiveView<Seq<DocumentEntry<PresetRecord>>>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(now, store =>
+            _files.Live(store).Using(snapshot =>
                 from changes in snapshot.Subscribe()
-                from started in Serialized(snapshot.Read.Bind(initial => Retained(place, Entries(place, initial.Entries))))
+                from started in Serialized(snapshot.Read.Bind(initial => Retained(place, Entries(place, initial.Value))))
                 from ready in publish(snapshot)
                 from watched in changes.ReduceIO(unit, (_, next) => (next.State switch {
-                    LiveState.Live => Serialized(snapshot.Read.Bind(latest => Retained(place, Entries(place, latest.Entries))))
+                    LiveState.Live => Serialized(snapshot.Read.Bind(latest => Retained(place, Entries(place, latest.Value))))
                         .Bind(kept => Differences(kept.Before, kept.After, None) is { IsEmpty: false } others ? Signalled(others) : unitIO) | @catch(Lasting, Failed),
-                    LiveState.Reconnecting { Cause: var cause } => Failed(cause),
-                    LiveState.Failed { Cause: var cause } => Failed(cause),
-                    LiveState.Disposed => unitIO,
+                    LiveState.Reconnecting or LiveState.Failed or LiveState.Disposed => next.Cause.Match(Some: Failed, None: static () => unitIO),
                 }).Map(static _ => Reduced.Continue(unit)))
-                select unit), now)));
+                select unit))));
 
     private IO<Unit> Refreshed(Seq<PresetLocation> folders, Guid settled)
         => Serialized(folders.MapM(place => Read(place).Bind(rows => Retained(place, rows, Some(settled)))
@@ -388,24 +393,24 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
             .Bind(changes => Signalled(changes.Flatten().Strict()))
             | @catch(Lasting, error => Failed(error) >> Signalled([]));
 
-    private IO<(Option<Seq<Preset<T>>> Before, Seq<Preset<T>> After)> Retained(PresetLocation place, Seq<Preset<T>> current, Option<Guid> settled = default) {
+    private IO<(Option<Seq<PresetEntry<T>>> Before, Seq<PresetEntry<T>> After)> Retained(PresetLocation place, Seq<PresetEntry<T>> current, Option<Guid> settled = default) {
         return _held.Exchange(held => held with { Listed = held.Listed.AddOrUpdate(place, Kept(held)) }).Map(prior => (prior.Listed.Find(place), Kept(prior)));
 
-        Seq<Preset<T>> Kept(Held held) {
-            bool Writing(Preset<T> row) => settled != Some(row.Id) && held.Writing.Contains(Claimed(row.Id));
+        Seq<PresetEntry<T>> Kept(Held held) {
+            bool Writing(PresetEntry<T> row) => settled != Some(row.Id) && held.Writing.Contains(Claimed(row.Id));
             return Ordered(current.Filter(row => !Writing(row)) + held.Listed.Find(place).IfNone([]).Filter(Writing));
         }
     }
 
-    private static Seq<(Option<Preset<T>> Before, Option<Preset<T>> After)> Differences(Option<Seq<Preset<T>>> prior, Seq<Preset<T>> current, Option<Guid> settled) {
-        HashMap<Guid, Preset<T>> after = Keyed(current);
+    private static Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)> Differences(Option<Seq<PresetEntry<T>>> prior, Seq<PresetEntry<T>> current, Option<Guid> settled) {
+        HashMap<Guid, PresetEntry<T>> after = Keyed(current);
         return prior.Map(Keyed).ToSeq().Bind(before => toSeq(before.Keys.Union(after.Keys)).Filter(id => settled != Some(id)).Map(id => (Before: before.Find(id), After: after.Find(id))))
             .Filter(static row => row.Before.Bind(static held => held.File) != row.After.Bind(static held => held.File)).Strict();
 
-        static HashMap<Guid, Preset<T>> Keyed(Seq<Preset<T>> rows) => toHashMap(rows.DistinctBy(static row => row.Id).Select(static row => (row.Id, row)));
+        static HashMap<Guid, PresetEntry<T>> Keyed(Seq<PresetEntry<T>> rows) => toHashMap(rows.DistinctBy(static row => row.Id).Select(static row => (row.Id, row)));
     }
 
-    private IO<Unit> Signalled(Seq<(Option<Preset<T>> Before, Option<Preset<T>> After)> others) => _changes.SwapIO(held => (held.Serial + 1, others)).Map(unit);
+    private IO<Unit> Signalled(Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)> others) => _changes.SwapIO(held => (held.Serial + 1, others)).Map(unit);
 
     private IO<TOut> Serialized<TOut>(IO<TOut> work)
         => IO.liftVAsync(scope => _gate.Writer.WriteAsync(unit, scope.Token).ToUnit()).Using(_ => work, _ => IO.lift(() => ignore(_gate.Reader.TryRead(out _))));
@@ -417,8 +422,8 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Preset {
-    public static Option<Preset<T>> Stepped<T>(Seq<Preset<T>> listed, Option<Guid> current, int steps) where T : notnull {
+public static class PresetEntry {
+    public static Option<PresetEntry<T>> Stepped<T>(Seq<PresetEntry<T>> listed, Option<Guid> current, int steps) where T : notnull {
         int at = current.Bind(id => toSeq(listed.Index()).Find(row => row.Item.Id == id)).Map(static row => row.Index).IfNone(steps > 0 ? -1 : 0);
         return listed.At((int)Euclid.Modulus((long)at + steps, int.Max(listed.Count, 1)));
     }

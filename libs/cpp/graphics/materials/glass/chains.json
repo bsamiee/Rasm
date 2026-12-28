@@ -192,7 +192,7 @@
                 "figure": {
                     "stage": "field_shape",
                     "figures": [
-                        { "base": "ring", "shape": { "first": [0.056, 0.056, 2.0, 0.004] } },
+                        { "base": "ring", "shape": { "first": [0.056, 0.056, 2.0, 0.996] } },
                         { "base": "star", "shape": { "first": [0.044, 0.044, 8.0, 0.235] } }
                     ],
                     "place": { "origin": [0.075, 0.075, 0.0] }

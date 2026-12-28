@@ -1,8 +1,11 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rhino;
 using Rhino.PlugIns;
@@ -14,17 +17,20 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union LicenseRequest(LicenseBuildType, LicenseCapabilities);
-
-public sealed record LicenseDefinition(LicenseRequest Request, Func<string, IO<LicenseData>> Validate, Func<Option<LicenseLease>, IO<Unit>> LeaseChanged) {
+public sealed record LicenseDefinition(Either<LicenseBuildType, LicenseCapabilities> Request, Func<string, IO<LicenseData>> Validate) {
     public Option<string> TextMask { get; init; }
-}
 
-public enum EntitlementState {
-    Entitled,
-    Denied,
-    TransientFailure,
-    NotApplicable,
+    [Description("Commands of the plug-in that refuse with the reason while no license is held. With none stated here, the plug-in loads with its license alone")]
+    public Seq<CommandDefinition> Commands { get; init; }
+
+    public Func<Option<LicenseLease>, IO<Unit>> LeaseChanged { get; init; } = static _ => unitIO;
+
+    internal Fin<Seq<CommandDefinition>> Guarded(Seq<CommandDefinition> registered) {
+        FrozenSet<string> licensed = Commands.Map(static command => command.EnglishName).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        Seq<string> absent = toSeq(licensed.Except(registered.Map(static command => command.EnglishName), StringComparer.OrdinalIgnoreCase)).Strict();
+        return Fault.Unless(absent.IsEmpty, RhinoReason.Missing, absent)
+            .Map(_ => registered.Map(command => licensed.Contains(command.EnglishName) ? command with { Allowed = Licensing.Allowed >> command.Allowed } : command).Strict());
+    }
 }
 
 public sealed record Authorization(Seq<string> Scope) {
@@ -39,24 +45,41 @@ public sealed record Authorization(Seq<string> Scope) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Licensing {
-    private static readonly AtomHashMap<HostSession, (HostMembers Members, Option<LicenseDefinition> License)> s_bound =
-        AtomHashMap<HostSession, (HostMembers, Option<LicenseDefinition>)>();
+    private sealed record Holding(HostSession Owner, LicenseDefinition License) {
+        internal Atom<Fin<Unit>> State { get; } = Atom<Fin<Unit>>(Absent(Owner));
 
-    internal static IO<Unit> Held(HostSession owner, HostMembers members, Option<LicenseDefinition> license)
-        => Scopes.Released(() => s_bound.Remove(owner)) >> IO.lift(() => s_bound.AddOrUpdate(owner, (members, license)));
+        internal Unit Settle(Fin<Unit> state)
+            => State.Swap(_ => state).Match(
+                Succ: _ => SessionLogger.Told(Owner, "License held"),
+                Fail: error => SessionLogger.Told(Owner, $"License not held: {error.Message}"));
 
-    private static IO<(HostMembers Members, Option<LicenseDefinition> License)> Bound
-        => IO.lift(static () => Session.Current
-            .Bind(static owner => s_bound.Find(owner).ToFin(Fault.Of(RhinoReason.Unavailable, owner.Assembly))));
+        internal static Error Absent(HostSession owner)
+            => Fault.Of(RhinoReason.Missing, LocalText.Of("License of {0}", owner.PlugIn.Map(static plugIn => plugIn.Name).IfFail("")).Local);
+    }
+
+    private static readonly ConditionalWeakTable<HostSession, Holding> s_held = [];
+
+    private static IO<Holding> Held
+        => IO.lift(static () => Session.Current.Bind(static Fin<Holding> (owner) => s_held.TryGetValue(owner, out Holding? held)
+            ? held
+            : Fault.Of(RhinoReason.Unavailable, typeof(LicenseDefinition))));
 
     // --- [REQUESTS]
 
-    internal static IO<Unit> Request(HostMembers members, LicenseDefinition license)
-        => Callbacks(license).Bind(callbacks => IO.lift(() => guard(license.Request switch {
-            LicenseBuildType build => members.GetLicenseByBuildType(build, callbacks.Validate, callbacks.Lease),
-            LicenseCapabilities capabilities => members.GetLicense(capabilities, license.TextMask.ValueUnsafe(), callbacks.Validate, callbacks.Lease),
-            null => false,
-        }, Errors.Cancelled).ToFin())).OnMainThread;
+    internal static IO<Unit> Allowed => Held.Bind(static held => IO.lift(held.State.Value));
+
+    internal static IO<Unit> Request(LicenseDefinition license)
+        => (from owner in IO.lift(static () => Session.Current)
+            from plugIn in IO.lift(owner.PlugIn)
+            let held = new Holding(owner, license)
+            from kept in IO.lift(() => s_held.AddOrUpdate(owner, held))
+            from callbacks in Callbacks(held)
+            from accepted in IO.lift(() => license.Request.Match(
+                Left: build => plugIn.GetLicense(build, callbacks.Validate, callbacks.Lease),
+                Right: capabilities => plugIn.GetLicense(capabilities, license.TextMask.ValueUnsafe(), callbacks.Validate, callbacks.Lease)))
+            from settled in IO.lift(() => held.Settle(accepted ? unit : held.State.Value))
+            from required in IO.lift(guard(accepted || !license.Commands.IsEmpty, Errors.Cancelled).ToFin())
+            select unit).OnMainThread;
 
     // --- [STATUS]
 
@@ -67,23 +90,27 @@ public static class Licensing {
     public static IO<Seq<LicenseStatus>> All => IO.lift(static () => Conversions.Rows(LicenseUtils.GetLicenseStatus())).OnMainThread;
 
     public static IO<Option<(string Name, string Organization)>> Owner
-        => Bound.Bind(static bound => IO.lift(() => bound.Members.GetLicenseOwner(out string owner, out string organization) ? Some((owner, organization)) : None)).OnMainThread;
+        => IO.lift(static () => Session.PlugIn.Map(static Option<(string Name, string Organization)> (plugIn) =>
+            plugIn.GetLicenseOwner(out string owner, out string organization) ? Some((Name: owner, Organization: organization)) : None)).OnMainThread;
 
     // --- [ACTIONS]
 
     public static IO<Unit> Enter(LicenseBuildType build, bool standalone)
         => (from interactive in RhinoProcess.Interactive
-            from bound in Bound
-            from license in IO.lift(bound.License.ToFin(Fault.Of(RhinoReason.Missing, typeof(LicenseDefinition))))
-            from callbacks in Callbacks(license)
-            from entered in IO.lift(() => Fault.Unless(bound.Members.AskUserForLicense(
-                build, standalone, license.TextMask.ValueUnsafe(), RhinoEtoApp.MainWindow, callbacks.Validate, callbacks.Lease), RhinoReason.Declined, build))
-            select entered).OnMainThread;
+            from held in Held
+            from plugIn in IO.lift(held.Owner.PlugIn)
+            from callbacks in Callbacks(held)
+            from entered in IO.lift(() => Fault.Unless(plugIn.AskUserForLicense(
+                build, standalone, held.License.TextMask.ValueUnsafe(), RhinoEtoApp.MainWindow, callbacks.Validate, callbacks.Lease), RhinoReason.Declined, build))
+            select held.Settle(unit)).OnMainThread;
 
     public static IO<Unit> Return(Option<Guid> product = default)
         => product.IsSome
             ? Asked(product, LicenseUtils.ReturnLicense)
-            : Bound.Bind(static bound => IO.lift(() => Fault.Unless(bound.Members.ReturnLicense(), RhinoReason.Declined, nameof(Return)))).OnMainThread;
+            : (from held in Held
+               from plugIn in IO.lift(held.Owner.PlugIn)
+               from returned in Calls.Accepted(plugIn.ReturnLicense)
+               select held.Settle(Holding.Absent(held.Owner))).OnMainThread;
 
     public static IO<Unit> CheckOut(Option<Guid> product = default) => Asked(product, LicenseUtils.CheckOutLicense);
 
@@ -106,7 +133,7 @@ public static class Licensing {
     public static IO<Unit> LogOut => Shown(LicenseUtils.LogoutOfCloudZoo);
 
     public static IO<Unit> SetCapabilities(LicenseCapabilities capabilities, Guid license, Option<string> textMask = default)
-        => Bound.Bind(bound => IO.lift(() => bound.Members.SetLicenseCapabilities(textMask.ValueUnsafe(), capabilities, license))).OnMainThread;
+        => IO.lift(static () => Session.PlugIn).Bind(plugIn => IO.lift(() => plugIn.SetLicenseCapabilities(textMask.ValueUnsafe(), capabilities, license))).OnMainThread;
 
     private static IO<Unit> Shown(Func<bool> dialog, [CallerMemberName] string operation = "")
         => (RhinoProcess.Interactive >> IO.lift(() => Fault.Unless(dialog(), RhinoReason.Declined, operation))).OnMainThread;
@@ -121,20 +148,30 @@ public static class Licensing {
 
     // --- [CALLBACKS]
 
-    private static IO<(ValidateProductKeyDelegate Validate, OnLeaseChangedDelegate Lease)> Callbacks(LicenseDefinition license)
-        => from owner in IO.lift(static () => Session.Current)
-           let glyph = IconResource.PlugIn(owner.Assembly)
-           from icon in glyph.Traverse(static art => Icons.DrawingIcon(art, IconSlot.Banner)).As()
+    private static IO<(ValidateProductKeyDelegate Validate, OnLeaseChangedDelegate Lease)> Callbacks(Holding held)
+        => from icon in IconResource.PlugIn(held.Owner.Assembly).Traverse(static art => Icons.DrawingIcon(art, IconSlot.Banner)).As()
            select (Validate: (ValidateProductKeyDelegate)((productKey, out licenseData) => {
-               Fin<LicenseData> result = owner.Run(IO.lift(() => license.Validate(productKey)).Flatten(), nameof(LicenseDefinition.Validate));
+               Fin<LicenseData> result = held.Owner.Run(IO.lift(() => held.License.Validate(productKey)).Flatten(), nameof(LicenseDefinition.Validate));
                licenseData = result.IfFail(static error => new LicenseData { ErrorMessage = error.Messages() });
                return result.Match(Succ: static _ => ValidateResult.Success,
-                   Fail: static error => error.IsCancellation ? ValidateResult.ErrorHideMessage : ValidateResult.ErrorShowMessage);
+                   Fail: error => error.IsCancellation
+                       ? ValidateResult.ErrorHideMessage
+                       : ignore(held.State.Swap(state => state.IsFail ? error : state)).Return(ValidateResult.ErrorShowMessage));
            }), Lease: (OnLeaseChangedDelegate)((args, out answer) => {
                answer = icon.ValueUnsafe();
-               _ = owner.Run(IO.lift(() => license.LeaseChanged(args.Lease is { LeaseId.Length: > 0 } lease ? Some(lease) : None)).Flatten(),
-                   nameof(LicenseDefinition.LeaseChanged));
+               Option<LicenseLease> lease = Kept(args);
+               _ = held.Settle(lease.Map(static _ => unit).ToFin(Holding.Absent(held.Owner)));
+               _ = held.Owner.Run(IO.lift(() => held.License.LeaseChanged(lease)).Flatten(), nameof(LicenseDefinition.LeaseChanged));
            }));
+
+    [Description("Rhino frees a lease with its event, so a plug-in receives a copy it can hold")]
+    private static Option<LicenseLease> Kept(LicenseLeaseChangedEventArgs args) {
+        LicenseLease lent = args.Lease;
+        Option<LicenseLease> kept = Conversions.Present(lent.LeaseId).Map(id => new LicenseLease(lent.ProductId, lent.GroupName, lent.GroupId, lent.UserName, lent.UserId,
+            lent.ProductTitle, lent.ProductVersion, lent.ProductEdition, id, lent.IssuedAt, lent.Expiration, lent.RenewableUntil ?? DateTime.UnixEpoch));
+        GC.KeepAlive(args);
+        return kept;
+    }
 }
 
 public static class Accounts {
@@ -175,12 +212,15 @@ public static class Accounts {
 
     // --- [ENTITLEMENT]
 
-    public static IO<(EntitlementState State, Option<string> Detail)> CheckEntitlement
+    [Description("What the marketplace signed for this Rhino, or none where Rhino was not bought there. Fails as declined once the marketplace denied it, and as unavailable while it cannot tell")]
+    public static IO<Option<string>> Entitlement
         => IO.lift(CloudHostUtils.CheckEntitlement)
-            >> IO.lift(static (EntitlementState State, Option<string> Detail) () => CloudHostUtils.AppliesToThisInstance switch {
-                false => (EntitlementState.NotApplicable, None),
-                true when CloudHostUtils.IsStartupDenied(out string reason) => (EntitlementState.Denied, Conversions.Present(reason)),
-                true when CloudHostUtils.IsEntitled => (EntitlementState.Entitled, Conversions.Present(CloudHostUtils.Signature)),
-                true => (EntitlementState.TransientFailure, Conversions.Present(CloudHostUtils.DenyReason)),
+            >> IO.lift(static Fin<Option<string>> () => CloudHostUtils.AppliesToThisInstance switch {
+                false => Option<string>.None,
+                true when CloudHostUtils.IsStartupDenied(out string reason) => Refused(RhinoReason.Declined, reason),
+                true when CloudHostUtils.IsEntitled => Some(CloudHostUtils.Signature ?? ""),
+                true => Refused(RhinoReason.Unavailable, CloudHostUtils.DenyReason),
             });
+
+    private static Error Refused(RhinoReason reason, string? said) => Fault.Of(reason, nameof(Entitlement), inner: Conversions.Present(said).Map(static text => Error.New(text)));
 }

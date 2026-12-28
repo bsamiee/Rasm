@@ -138,7 +138,7 @@ internal static class FileRows {
             ("current", int.Min(active.Total, active.Done + 1)), ("total", active.Total)), Wording.Reason(LocalText.Culture, "Refusal.Files.Writing")))
             .IfNone(() => (empty, plan.IsNone, missing, delivery.Failure.IsSome) switch {
                 (true, _, _, _) or (_, _, true, false) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Choose"), FinishingPanel.Page(workspace, PanelInterface.Views,
-                    view => workspace.Prints.IsEmpty ? view : view with { Sheet = new SheetState.Results(view.Sheet.Seen) })),
+                    view => workspace.Prints.IsEmpty ? view : view with { Tool = Some<PictureTool>(new PictureTool.Results()) })),
                 (_, true, _, true) or (_, _, true, true) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Retry"), DeliveryReading.Refresh(workspace.Document)),
                 (_, true, _, _) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Preparing"), Wording.Reason(LocalText.Culture, "Files.Preparing")),
                 _ => (plan.Exists(delivery.AllWritten) ? Reveal : Deliver with { Name = verb }).Button(form.State),

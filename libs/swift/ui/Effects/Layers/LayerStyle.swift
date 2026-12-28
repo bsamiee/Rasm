@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import Foundation
 public import Imaging
 public import Interface
@@ -10,10 +11,10 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LayerStyle: Editable, Equatable, Sendable {
-    public enum Ink: Equatable, Sendable {
-        case even(EffectColor)
-        case regions([EffectColor])
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerStyle: Editable, Equatable, Sendable {
+    @TaggedCodable(tag: "kind") public enum Ink: Equatable, Sendable {
+        case even(_ color: EffectColor)
+        case regions(_ colors: [EffectColor])
         case content(pull: CGFloat)
     }
 
@@ -119,7 +120,7 @@ extension LayerStyle {
 
     private func isStressed(in context: EffectContext) -> Bool {
         switch (context.contrast, line, ink) {
-        case (.increased, .some, .even(.theme)): true
+        case (.increased, .some, .even(.token)): true
         case (_, _, _): false
         }
     }

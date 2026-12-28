@@ -22,7 +22,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.Render;
 using Wacton.Unicolour;
 
@@ -67,21 +66,20 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
         => document.Filter(_ => SharedObjectId || SharedMaterialId).Match(
             Some: doc => Viewports.With(doc, ViewportTarget.Active, row =>
                 from tolerances in Tolerances.Read(doc, Some(Viewports.SpaceIn(Some(row.Viewport))))
-                from info in use(() => new ViewportInfo(row.Viewport))
-                from pose in IO.lift(CameraPose.Of(info))
+                from shown in CameraView.Read(doc, row)
                 let view = camera.In(Viewports.Units(doc, Some(row.Viewport)))
                 let size = row.Viewport.Size
-                let client = from matched in Conversions.Present(view.Pose.Matches(pose, tolerances), view)
+                let client = from matched in Conversions.Present(view.StandsWith(shown, tolerances), view)
                              let at = row.Viewport.WorldToClient(matched.Sheet.PointAt((float)point.X, 1d - (float)point.Y))
                              where at.IsValid && at.X >= 0d && at.X < size.Width && at.Y >= 0d && at.Y < size.Height
                              select new System.Drawing.Point((int)at.X, (int)at.Y)
                 from hits in client.Match(
-                    Some: at => Picks.Find(doc, new PickRequest(new PickRegion.At(at)) {
+                    Some: at => Picks.Find(doc, new PickRequest(at) {
                         PickMode = Some(Rhino.Input.Custom.PickMode.Shaded), SubObjectSelectionEnabled = Some(value: true),
                     }),
                     None: static () => IO.pure(Seq<PickCapture>()))
                 let picked = hits.Filter(hit => ObjectCandidates.IsEmpty || ObjectCandidates.Exists(id => id == hit.ObjectId))
-                    .AsEnumerable().MinBy(hit => hit.SelectionPoint.Map(location => location.DistanceTo(view.Pose.Frame.Origin)).IfNone(double.PositiveInfinity))
+                    .AsEnumerable().MinBy(hit => hit.SelectionPoint.Map(location => location.DistanceTo(view.Frame.Origin)).IfNone(double.PositiveInfinity))
                 select (from hit in Optional(picked)
                         from found in Optional(doc.Objects.FindId(hit.ObjectId))
                         select this with {
@@ -200,11 +198,11 @@ public sealed class FrameSource : IRenderedFrame {
 
     public IO<FrameSource> Resized(PixelExtent size)
         => size == Light.Size ? IO.pure(this) :
-           from light in Scaled(Light, size, Sampling.Lanczos)
+           from light in Scaled(Light, size, Resampling.Lanczos)
            from guides in Guides.MapM(guide => Scaled(guide.Frame, size, StackRun.Sampled(guide.Role.Plane)).Map(frame => (guide.Role, frame)))
            select new FrameSource(light, guides, FrameArchive.Placed(Window, Light.Size, size), Owners);
 
-    internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Sampling sampling)
+    internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Resampling sampling)
         => frame.Size == size ? IO.pure(frame) : MetalRenderer.Default.Bind(renderer => renderer.Rendered(StackRun.Scaled(Picture.Of(frame), frame.Size, size, sampling), size))
             .Map(rendered => rendered.As(rendered.Content.Encoded(frame.Content.Encoding)));
 
@@ -235,7 +233,7 @@ public sealed class FrameSource : IRenderedFrame {
         Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);
         return new DistanceField.Inverted(DistanceField.Shape.Box(half)).Drawn(FieldPlacement.Default, size).Map(inside => new Mask(
             MaskOperation.Multiply, MaskKey.Value,
-            Some<Picture>(inside.Through(FieldAnswer.Curved(static share => (1f - float.CosPi(share)) / 2f, (float)feather / size.ShortSide)).Measured(size)), Inverted: false));
+            Some<Picture>(inside.Through(static share => (1f - float.CosPi(share)) / 2f, (float)feather / size.ShortSide).Measured(size)), Inverted: false));
     }
 
     private static IO<PixelFrame> Spliced(PixelFrame prior, PixelFrame patch, Rectangle area, Option<Mask> mask)

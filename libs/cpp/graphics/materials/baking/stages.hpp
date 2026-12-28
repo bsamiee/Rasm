@@ -36,9 +36,7 @@ struct Dispatch {
 
 struct Kept_tile {
     std::map<std::size_t, id<MTLBuffer>> states{};
-    id<MTLBuffer> _Nullable depths{};
-    id<MTLBuffer> _Nullable losses{};
-    id<MTLBuffer> _Nullable places{};
+    std::array<id<MTLBuffer> _Nullable, 3U> history{};
 };
 
 struct Surface_cut {
@@ -118,6 +116,7 @@ private:
     auto restates(const Forming_step& step) const -> bool;
     auto region_within(const Tile& tile, metal_grid_origin continued, const Relief_survey& survey) const -> Material_region;
     auto most(std::size_t Forming_plan::* part) const -> std::size_t;
+    auto history_bytes(std::size_t depths, std::size_t losses, std::size_t places) const -> std::array<std::size_t, 3U>;
     auto holds(const Kept_tile& kept, std::size_t begun) const -> bool;
     auto shorten(std::size_t unchanged) -> void;
     auto inherit(std::vector<float> depths, std::size_t unchanged) -> void;

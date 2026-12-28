@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Data.Common;
 using ClickHouse.Driver.ADO;
 using LinqToDB.Mapping;
@@ -193,9 +194,9 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
         await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 1, 7, now()), (2, 1, 11, now()), (3, 1, 13, now())");
         _ = await seed.ExecuteNonQueryAsync(token);
-        Filter<Sample> firstTwo = Filter.Compare(static (Sample row) => row.Id, 3, CompareOp.Lt);
+        Filter<Sample> firstTwo = Filter.Of(static (Sample row) => row.Id < 3);
         Assert.Equal(2L, await store.Run(Tables.Update(firstTwo, [FieldUpdate.Set(static (Sample row) => row.Value, -1L)])).RunAsync(token));
-        Operation<long> remove = Tables.Delete(Filter.Compare(static (Sample row) => row.Value, 0L, CompareOp.Lt));
+        Operation<long> remove = Tables.Delete(Filter.Of(static (Sample row) => row.Value < 0L));
         Assert.Equal(2L, await store.Run(remove).RunAsync(token));
         Assert.Equal(0L, await store.Run(remove).RunAsync(token));
         await using DbCommand remaining = raw.CreateCommand("SELECT Id, Value FROM samples");
@@ -234,7 +235,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
     }
 
     [Fact]
-    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select(new RowQuery<Sample>(Order: [new(s_id, SortOrder.Ascending)])));
+    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select(new RowQuery<Sample>(Order: [new(s_id, ListSortDirection.Ascending)])));
 
     [Fact]
     public Task AQueryPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush()
@@ -259,7 +260,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
     public static TheoryData<Operation<long>> Mutations {
         get {
             Seq<Sample> rows = [new Sample(1, 1, 7, s_at)];
-            Filter<Sample> matches = Filter.Compare(static (Sample row) => row.Id, 1);
+            Filter<Sample> matches = Filter.Of(static (Sample row) => row.Id == 1);
             return [
                 Tables.Write(WriteMode.Update, rows),
                 Tables.Write(WriteMode.Delete, rows),

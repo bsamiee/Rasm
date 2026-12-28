@@ -6,12 +6,11 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
-#include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/sequences.h"
 #include "layers.h"
 #include "lobes.h"
+#include "properties.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,9 +42,10 @@ struct Fiber_response {
     float4 cosines;
     float4 variances;
     float4 headings;
-    float scale;
+    float turning MEANING("Variance light gains in its turn around the fiber");
     Energy outgoing;
     float4 metamerism;
+    fluorescence glow;
 
     auto normal() const -> float3 { return frame[2]; }
 
@@ -57,7 +57,7 @@ struct Fiber_response {
         const float4 across = cosines * cosine / variance;
         const float4 along = metal::exp(across - (sines * light.x + 1.0F) / variance) * scaled_bessel(across) / (variance * -expm1(-2.0F / variance));
 
-        const float width = 2.0F * metal::sqrt(scale * scale + 3.0F * M_1_PI_F * M_1_PI_F * blur);
+        const float width = logistic_width(safe_div(blur, metal::max(cosine * cosine, blur)));
         const float4 turns = (metal::precise::atan2(light.y, light.z) - headings) / math_tau;
         const float4 slopes = metal::cosh(math_tau * (turns - metal::rint(turns)) / width);
         const float4 around(1.0F / (width * metal::precise::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
@@ -75,35 +75,40 @@ struct Fiber_response {
         const float variance = variances[lobe];
         const float lean = 1.0F + variance * metal::log(metal::max(random.y, FLT_EPSILON) + (1.0F - random.y) * metal::exp(-2.0F / variance));
         const float sine = cosines[lobe] * metal::sqrt(metal::max(1.0F - lean * lean, 0.0F)) * metal::cospi(2.0F * random.z) - sines[lobe] * lean;
-        const float width = 2.0F * scale;
+        const float width = logistic_width();
         const float logistic_draw = metal::clamp(2.0F * fraction - 1.0F, FLT_EPSILON - 1.0F, 1.0F - FLT_EPSILON);
         const float turn = lobe < 3U ? width * metal::atanh(logistic_draw * metal::precise::tanh(M_PI_F / width)) : M_PI_F * logistic_draw;
         const float2 heading = metal::sqrt(metal::max(1.0F - sine * sine, 0.0F)) * bearing(headings[lobe] + turn);
         return frame * float3(sine, heading.y, heading.x);
     }
 
-    template <typename Room, typename Lights>
-    [[gnu::always_inline]] auto lit(const Surroundings<Room, Lights> around) const -> Seen_light {
-        constexpr uint taps = 16U;
-        const auto looked = [&](const Mirror_lobe look) { return around.room.arriving(look); };
-        const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(shares[int(order)], [&] { return blob(order).reflected(looked); }); };
-        const auto ring = [&] { return 0.5F * (looked(Mirror_lobe::lambertian(normal())) + looked(Mirror_lobe::lambertian(-normal()))); };
-        const Response<Fiber_response> response{*this, basis(normal()), outgoing.total()};
-        const auto shone = [&](const uint lamp, const float3 sum) {
-            const Light even{with<&metal_light::radiance>(metal_light(around.lamps.held[lamp]), packed_float3(1.0F))};
-            return sum + around.lamps.lamp_seen(lamp).lit(response.illuminated<taps>(even, around.point, sample_sequence(uint2(0U), 0U, 0U, taps)), metamerism);
-        };
-        return {fold(Steps<metal_most_lamps>(around.lamps.count), fold(Steps<3U>(), contribution(shares[3], ring), sent), shone), float3(0.0F)};
+    template <typename Around>
+    [[gnu::always_inline]] auto lit(const Around around) const -> Seen_light {
+        constexpr float widest_step = 1.0F / 24.0F;
+        const float nearer = metal::precise::tanh(0.5F * M_PI_F / logistic_width());
+        const float front = 0.5F + 0.5F * nearer * nearer;
+        const auto sides = [&](const auto found) { return 0.5F * (found(Mirror_lobe::lambertian(normal())) + found(Mirror_lobe::lambertian(-normal()))); };
+        const auto ring = [&] { return sides([&](const Mirror_lobe side) { return around.arriving(side); }); };
+        const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(front * shares[int(order)], [&] { return around.arriving(blob(order, nearer)); }); };
+        const float3 surrounded = fold(Steps<3U>(), contribution(shares * float4(float3(1.0F - front), 1.0F), ring), sent);
+        const auto struck = responding<1U>(outgoing.mirrored, metamerism, Steady{}, [&](const Incidence at) { return evaluate(at.inside, M_SQRT2_F * at.radius).value; });
+        const float3 shone = around.gathered(1.0F / (3.0F * metal::min3(variances[1], turning, widest_step)), struck);
+        const auto excited = [&](const Mirror_lobe side) { return around.received(side, Cosine_response{float3(0.0F)}, glow).glow; };
+        return {surrounded + shone + (glow.yield > 0.0F ? (1.0F - shares[0]) * sides(excited) : float3(0.0F)), float3(0.0F)};
     }
 
 private:
-    MEANING("One of its three lobes as a room lights it, round the direction most of its light takes") auto blob(const uint order) const -> Mirror_lobe {
-        constexpr float logistic_width = 1.6F;
+    auto logistic_width(const float blur = 0.0F) const -> float { return 2.0F * M_1_PI_F * metal::sqrt(3.0F * (turning + blur)); }
+
+    MEANING("One of its three lobes as a room lights it, about the direction most of its light takes. It holds what leaves within a right angle of that around the fiber, half of it as near as the "
+            "lobe does") auto
+    blob(const uint order, const float nearer) const -> Mirror_lobe {
+        constexpr float normal_quartile = 0.6744898F;
         const float2 turned = bearing(headings[order]).yx;
-        const float3 axis = frame * float3(-sines[order], cosines[order] * turned);
-        const float2 widths = metal::min(M_SQRT2_F * float2(metal::sqrt(variances[order]), logistic_width * scale * cosines[order]), 1.0F);
+        const float2 quartiles(normal_quartile * metal::sqrt(variances[order]), logistic_width() * metal::atanh(0.5F * nearer) * cosines[order]);
+        const float2 widths = metal::min(Mirror_lobe::width_over_quartile * quartiles, 1.0F);
         const metal::float2x3 spread(widths.x * (frame * float3(cosines[order], sines[order] * turned)), widths.y * (frame * float3(0.0F, turned.y, -turned.x)));
-        const metal::float3x3 surface = basis(axis, axis);
+        const metal::float3x3 surface = basis(frame * float3(-sines[order], cosines[order] * turned));
         const float2 along = surface[0] * spread;
         const float2 across = surface[1] * spread;
         const float2 reach = metal::max(float2(metal::length(along), metal::length(across)), Mirror_lobe::narrowest);
@@ -130,6 +135,11 @@ struct Fiber {
     float3 axis;
     float3 normal;
     float4 metamerism = float4(0.0F);
+    fluorescence glow = {};
+
+    static auto of(const metal_fiber optics, const metal_surface_properties& surface, const float3 axis, const float3 normal) -> Fiber {
+        return {optics, absorbing(surface.base.rgb * surface.base.a, optics.spread), axis, normal, surface.metamerism, glow_of(surface)};
+    }
 
     static auto absorbing(const float3 color, const float spread) -> float3 {
         const float crossed = fold(Steps<sizeof(absorption_fit) / sizeof(float)>(), 0.0F, [&](const uint power, const float held) { return held * spread + absorption_fit[power]; });
@@ -170,9 +180,10 @@ struct Fiber {
             .cosines = metal::abs(cosine * leaned - sine * risen),
             .variances = variance * float4(1.0F, 0.25F, 4.0F, 4.0F),
             .headings = 2.0F * (metal::asin(offset) - order * metal::asin(bent)) + M_PI_F * order,
-            .scale = metal::sqrt(M_PI_F / 8.0F * turning * turning + 3.0F * M_1_PI_F * M_1_PI_F * azimuthal),
+            .turning = M_PI_F * M_PI_F * M_PI_F / 24.0F * turning * turning + azimuthal,
             .outgoing = {.mirrored = shares * float4(1.0F)},
             .metamerism = metamerism,
+            .glow = glow,
         };
     }
 

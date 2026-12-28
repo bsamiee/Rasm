@@ -8,29 +8,14 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 internal readonly record struct EdgeSide(int Face, Vector3d Normal, Vector3d Into);
 
-internal readonly record struct EdgePiece(int Edge, Interval Span, Line Chord, EdgeSide First, Option<EdgeSide> Second) {
+internal sealed record EdgePiece(int Edge, Interval Span, Line Chord, EdgeSide First, Option<EdgeSide> Second) {
     internal Seq<EdgeSide> Sides => First.Cons(Second.ToSeq());
 
-    internal Seq<(int First, int Second)> Faces {
-        get {
-            int face = First.Face;
-            return Second.ToSeq().Map(other => (int.Min(face, other.Face), int.Max(face, other.Face)));
-        }
-    }
+    internal Seq<(int First, int Second)> Faces => Second.ToSeq().Map(other => (int.Min(First.Face, other.Face), int.Max(First.Face, other.Face)));
 
-    internal double Turn {
-        get {
-            Vector3d normal = First.Normal;
-            return Second.Map(other => Vector3d.VectorAngle(normal, other.Normal)).IfNone(0d);
-        }
-    }
+    internal double Turn => Second.Map(other => Vector3d.VectorAngle(First.Normal, other.Normal)).IfNone(0d);
 
-    internal EdgeKind Kind {
-        get {
-            Vector3d into = First.Into;
-            return Second.Map(other => into * other.Normal > 0d ? EdgeKind.InnerCorner : EdgeKind.Arris).IfNone(EdgeKind.Boundary);
-        }
-    }
+    internal EdgeKind Kind => Second.Map(other => First.Into * other.Normal > 0d ? EdgeKind.InnerCorner : EdgeKind.Arris).IfNone(EdgeKind.Boundary);
 }
 
 internal sealed record MeshFacets(Point3d[] Centers, Vector3d[] Normals, double[] Areas, Seq<EdgePiece> Edges) {
@@ -68,7 +53,7 @@ internal sealed record MeshFacets(Point3d[] Centers, Vector3d[] Normals, double[
         bool several = bodies.SetCount > 1;
         ILookup<bool, Seam> split = seams.ToLookup(seam => seam.Sides.Count is not 2 || (several && Vector3d.VectorAngle(seam.Sides[0].Normal, seam.Sides[1].Normal) > tolerances.Angle));
         Seq<Seam> loose = toSeq(split[true]).Strict();
-        return Search.Overlaps(loose.Map(static seam => seam.Chord.BoundingBox).Strict(), tolerances.Absolute).Map(pairs => {
+        return SpatialSearch.Overlaps(loose.Map(static seam => seam.Chord.BoundingBox).Strict(), tolerances.Absolute).Map(pairs => {
             ForestDisjointSet<int> lines = TopologyGraph.Partition(Enumerable.Range(0, loose.Count),
                 pairs.Filter(pair => pair.First != pair.Second && Overlaps(tolerances.Absolute, loose[pair.First].Chord, loose[pair.Second].Chord)));
             return toSeq(split[false]).Strict() + toSeq(loose.Map(static (seam, index) => (Seam: seam, Index: index)).GroupBy(row => lines.FindSet(row.Index), static row => row.Seam))

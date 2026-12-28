@@ -55,7 +55,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
     public async Task ExportedHighlightsStayVisibleInAStandardDecodeAndExpandInOthersAndInItsOwn(ImageFormat container) {
         string path = await fixtures.PathAsync("light" + container.Extension);
-        await WriteAsync(path, new ImageFile.GainMap(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
+        await WriteAsync(path, new PictureFile.GainMap(s_scene, container) { Quality = 100 }, FileMetadata.Empty with { Software = Some("Studio") });
         using NSUrl address = NSUrl.FromFilename(path);
         using CGImageSource? source = CGImageSource.FromUrl(address);
         Assert.NotNull(source);
@@ -70,8 +70,8 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         (int dark, int bright, int middle) = (s_extent.Width / 4, 3 * s_extent.Width / 4, s_extent.Height / 2);
 
         float baseHighlight = reader.Sample(standard, bright, middle).X;
-        PixelFrame own = await ImageFile.Read(path).RunAsync(TestContext.Current.CancellationToken);
-        PixelFrame plain = await ImageFile.Open(path, static image => IO.lift(image.Standard.ToFin(Errors.None)).Bind(static held => held).Bind(static pixels => pixels.Cut()))
+        PixelFrame own = await PictureFile.Read(path).RunAsync(TestContext.Current.CancellationToken);
+        PixelFrame plain = await PictureFile.Open(path, static image => IO.lift(image.Standard.ToFin(Errors.None)).Bind(static held => held).Bind(static pixels => pixels.Cut()))
             .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.InRange(baseHighlight - reader.Sample(standard, dark, middle).X, 0.1f, 1f);
@@ -90,7 +90,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         DateTimeOffset capture = new(2026, 4, 3, 10, 9, 8, TimeSpan.Zero);
         FileMetadata metadata = new(None, Some(capture), None, Map(("Credit", "North: Studio")));
         string path = await fixtures.PathAsync(nameof(CaptureTimeAndCreditSurviveExportWithoutASoftwareTag) + container.Extension);
-        await WriteAsync(path, new ImageFile.GainMap(s_scene, container, 100), metadata);
+        await WriteAsync(path, new PictureFile.GainMap(s_scene, container) { Quality = 100 }, metadata);
 
         using NSUrl address = NSUrl.FromFilename(path);
         using CGImageSource? reopened = CGImageSource.FromUrl(address);
@@ -114,7 +114,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         destination.AddImage(image, new CGImageDestinationOptions { TiffDictionary = new CGImagePropertiesTiff { Software = Software } });
         Assert.True(destination.Close());
 
-        FileMetadata metadata = await ImageFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken);
+        FileMetadata metadata = await PictureFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(Some(Software), metadata.Software);
     }
@@ -124,14 +124,14 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     [InlineData(101)]
     public async Task OutOfRangeQualityIsRefusedBeforeAnyBytesAreWritten(int quality) {
         await using MemoryStream stream = new();
-        ImageFile image = new ImageFile.GainMap(s_scene, ImageFormat.Jpeg, quality);
+        PictureFile image = new PictureFile.GainMap(s_scene, ImageFormat.Jpeg) { Quality = quality };
 
         await Expect.FailReasonAsync(image.Write(FileMetadata.Empty, stream), ImagingReason.Range);
 
         Assert.Equal(0L, stream.Length);
     }
 
-    private static async Task WriteAsync(string path, ImageFile image, FileMetadata metadata) {
+    private static async Task WriteAsync(string path, PictureFile image, FileMetadata metadata) {
         await using FileStream output = File.Create(path);
         await image.Write(metadata, output).RunAsync(TestContext.Current.CancellationToken);
     }

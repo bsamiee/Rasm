@@ -158,10 +158,11 @@ def prepare_cycles(
     scope: ExitStack, context: bpy.types.Context, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, receiver: bpy.types.Object, /, *selected: bpy.types.Object, samples: int | None = None
 ) -> None:
     """Hands an object to Cycles in what it wears until the scope closes, every value as its shader gives it off where a number of `samples` is stated."""
+    exact = {"samples": samples, "use_adaptive_sampling": False, "time_limit": 0.0, "film_exposure": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 0.0}
     unwrap(write(scene.render, {"engine": "CYCLES"}, scope=scope))
-    unwrap(write(layer, {"material_override": None}, scope=scope))
+    unwrap(write(layer, {"material_override": None, **({} if samples is None else {"samples": 0})}, scope=scope))
     for cycles in struct_at(scene, "cycles", bpy.types.PropertyGroup).to_list() if samples is not None else ():
-        unwrap(write(cycles, {"samples": samples, "use_adaptive_sampling": False, "film_exposure": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 0.0}, scope=scope))
+        unwrap(write(cycles, exact, scope=scope))
     scope.enter_context(context.temp_override(screen=None, view_layer=layer, active_object=receiver, object=receiver, selected_objects=[receiver, *selected]))
 
 

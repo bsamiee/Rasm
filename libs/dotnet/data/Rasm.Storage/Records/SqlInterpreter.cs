@@ -140,9 +140,9 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
                             ColumnRef.Of(static (WorkRow row) => row.VisibleAt),
                             ColumnRef.Of(static (WorkRow row) => row.Id),
                         ],
-                        Filter.Compare(static (WorkRow row) => row.Status, WorkStatus.Ready) | Filter.Compare(static (WorkRow row) => row.Status, WorkStatus.Leased),
+                        Filter.Of(static (WorkRow row) => row.Status == WorkStatus.Ready || row.Status == WorkStatus.Leased),
                         Descending: [ColumnRef.Of(static (WorkRow row) => row.Priority)]),
-                    new SchemaSpec<WorkRow>.Check($"{dialect.TablePrefix}work_status", Filter.In(static (WorkRow row) => row.Status, toSeq(Enum.GetValues<WorkStatus>()))),
+                    new SchemaSpec<WorkRow>.Check($"{dialect.TablePrefix}work_status", Filter.Of(static (WorkRow row) => Enum.GetValues<WorkStatus>().AsEnumerable().Contains(row.Status))),
                     new SchemaSpec<WorkRow>.Traffic(Workload.Hot),
                     .. Noticed(dialect, static row => row.Queue, ColumnRef.Of(static (WorkRow row) => row.Status)),
                 ]);
@@ -252,28 +252,27 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
 
     // --- [MAINTENANCE]
 
-    protected IO<Seq<MaintenanceStep>> Cleared<TId>(DataConnection db, Instant at, MaintenanceMode mode, Retention retention)
-        => from values in Removed<CellRow<EncodedBytes>, TId>(db, mode, rows => rows.Where(row => row.ExpiresAt <= at))
-           from work in retention.FinishedWork.Map(kept => at - kept).Traverse(before => Removed<WorkRow, TId>(
+    protected IO<Seq<MaintenanceStep>> Cleared<TId>(DataConnection db, Instant at, Maintenance policy, bool inspect)
+        => from values in Removed<CellRow<EncodedBytes>, TId>(db, inspect, rows => rows.Where(row => row.ExpiresAt <= at))
+           from work in policy.FinishedWork.Map(kept => at - kept).Traverse(before => Removed<WorkRow, TId>(
                db,
-               mode,
+               inspect,
                rows => rows.Where(row => row.Status != WorkStatus.Ready && row.Status != WorkStatus.Leased && row.UpdatedAt <= before
                    && (row.HeldKey == null || row.DedupeFor == null || MaintenanceSql.Passed(row.UpdatedAt, row.DedupeFor, at, NodaConstants.NanosecondsPerTick))))).As()
            select values + work.ToSeq().Flatten();
 
-    private IO<Seq<MaintenanceStep>> Removed<TRow, TId>(DataConnection db, MaintenanceMode mode, Func<IQueryable<TRow>, IQueryable<TRow>> spent) where TRow : class {
+    private IO<Seq<MaintenanceStep>> Removed<TRow, TId>(DataConnection db, bool inspect, Func<IQueryable<TRow>, IQueryable<TRow>> spent) where TRow : class {
         int batch = db.Options.BulkCopyOptions.MaxBatchSize is > 0 and var countLimit ? countLimit : 10_000;
         EntityDescriptor entity = db.MappingSchema.GetEntityDescriptor(typeof(TRow));
         Expression<Func<TRow, TId>> rowId = entity.Column<TRow, TId>(Dialect.RowIdColumn);
-        return (mode switch {
-            MaintenanceMode.Inspect => IO.liftAsync(env => spent(db.GetTable<TRow>()).LongCountAsync(env.Token)),
-            MaintenanceMode.Apply => +Monad.recur(0L, removed => IO
+        return (inspect
+            ? IO.liftAsync(env => spent(db.GetTable<TRow>()).LongCountAsync(env.Token))
+            : +Monad.recur(0L, removed => IO
                 .liftAsync(env => {
                     IQueryable<TId> taken = Dialect.Unlocked(spent(db.GetTable<TRow>()).Take(batch)).Select(rowId).AsCte();
                     return db.GetTable<TRow>().TagQuery(nameof(Maintain)).Where(StoreMapping.Compose(rowId, value => taken.Contains(value))).DeleteAsync(env.Token);
                 })
-                .Map(count => count < batch ? Next.Done<long, long>(removed + count) : Next.Loop<long, long>(removed + count))),
-        })
+                .Map(count => count < batch ? Next.Done<long, long>(removed + count) : Next.Loop<long, long>(removed + count))))
             .Map(count => Emptied(entity.Name.ToString(), count));
     }
 
@@ -281,7 +280,7 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
 
     // --- [SEARCH]
 
-    protected Fin<Execution<Seq<Hit<TRow>>>> Searched<TRow, TId>(SearchMode mode, int limit, string rowId, Seq<ColumnDescriptor> fields,
+    protected Fin<Execution<Seq<Hit<TRow>>>> Searched<TRow, TId>(SearchRequest request, int limit, string rowId, Seq<ColumnDescriptor> fields,
         Option<Expression<Func<TRow, bool>>> predicate,
         Func<Expression<Func<TRow, TId>>, Seq<(string Text, bool IsPhrase, bool IsExcluded)>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> lexical,
         Func<Expression<Func<TRow, TId>>, ReadOnlyMemory<float>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> nearest,
@@ -290,18 +289,18 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
         where TRow : class where TId : notnull {
         EntityDescriptor entity = Mapping.GetEntityDescriptor(typeof(TRow));
         Expression<Func<TRow, TId>> id = entity.Column<TRow, TId>(rowId);
-        Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> words = mode.Words.Map(static query => query.Lexemes.Strict());
+        Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> words = request.Words.Map(static query => query.Lexemes.Strict());
         bool fieldOnly = words.Exists(static lexemes => lexemes.IsEmpty);
-        int depth = mode.CandidateDepth(limit);
+        int depth = request.Depth(limit);
         Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> active = words.Filter(static lexemes => !lexemes.IsEmpty);
-        return from enabled in Fault.Unless(!fieldOnly || !fields.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Mode: mode.GetType()))
-               from valid in SearchIndex.ValidateFusion(mode, vectorMetric)
-               from run in mode is SearchMode.Lexical && fieldOnly
-                   ? predicate.ToFin(Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical))))
+        return from enabled in Fault.Unless(!fieldOnly || !fields.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), request.IsHybrid))
+               from valid in request.Fused(vectorMetric)
+               from run in fieldOnly && request.Nearest.IsNone
+                   ? predicate.ToFin(Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Words: words)))
                        .Map<Func<DataConnection, IO<Seq<Hit<TRow>>>>>(filter => db => IO.liftAsync(env => Ordered(
                                db.GetTable<TRow>().TagQuery(nameof(QueryIndex)).Where(filter), entity, id).Take(limit).ToArrayAsync(env.Token))
                            .Map(static rows => toSeq(rows).Map(static row => new Hit<TRow>(row, 0d, [])).Strict()))
-                   : (active.Traverse(terms => lexical(id, terms, depth)).As(), mode.Nearest.Traverse(embedding => nearest(id, embedding, depth)).As())
+                   : (active.Traverse(terms => lexical(id, terms, depth)).As(), request.Nearest.Traverse(embedding => nearest(id, embedding, depth)).As())
                        .Apply(Ranked).As()
                from plan in Session(SqlAccess.Read, run, Some(IsolationLevel.RepeatableRead))
                select plan;
@@ -313,7 +312,7 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
             return db =>
                 from matches in text.Match(Some: run => run(db), None: static () => IO.pure(Seq<(TId Row, double Score)>()))
                 from nearestHits in vectors.Match(Some: run => run(db), None: static () => IO.pure(Seq<(TId Row, double Score)>()))
-                from ranked in IO.lift(SearchIndex.Fuse(mode, matches, nearestHits, limit, vectorMetric, tieBreaker))
+                from ranked in IO.lift(SearchIndex.Fuse(request, matches, nearestHits, limit, vectorMetric, tieBreaker))
                 from found in Read(db, highlight, id, fields, ranked)
                 select found;
         }

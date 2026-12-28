@@ -137,7 +137,8 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
                 };
                 const auto lit = [&] {
                     const Dual<2> rim = rim_of();
-                    return found.behind(float3(1.0F), metal::mix(wall.turned(rim), shape_coverage(rim - 1.0F).value, frosting), below);
+                    const float chord = 2.0F * radius * drawn_out / across_view * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
+                    return found.clouded(float3(1.0F), metal::mix(wall.turned(rim), shape_coverage(rim - 1.0F).value, frosting), below, chord);
                 };
                 return below > 0.0F && below < body ? lit() : found;
             });
@@ -153,7 +154,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const float middle = metal::clamp((0.5F * (shallowest + deepest) - front) / metal::max(way.z, level), 0.0F, 0.5F * body);
         return Embedded_body{}
             .over(drawn, seen)
-            .behind(float3(1.0F), (1.0F - seen) * filled * metal::mix(wall.turned(), 1.0F, frosting), middle)
+            .clouded(float3(1.0F), (1.0F - seen) * filled * metal::mix(wall.turned(), 1.0F, frosting), middle)
             .seen_in(held, uint(material_solid_constituent_inclusion));
     };
     return layers > 0U && metal::min3(spacing, diameter, body) > 0.0F ? risen() : held;
@@ -170,7 +171,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const auto drawn = [&] {
             const Strand_guide path{passed, plane_axis(at, float2(-inward.y, inward.x)), false};
             const float share = window * frosting * strands.sampled(path).coverage();
-            return Embedded_body{}.behind(float3(1.0F), share, metal::min(from, held.surface.thickness)).seen_in(held, uint(material_solid_constituent_inclusion));
+            return Embedded_body{}.clouded(float3(1.0F), share, metal::min(from, held.surface.thickness)).seen_in(held, uint(material_solid_constituent_inclusion));
         };
         return window > 0.0F ? drawn() : held;
     };

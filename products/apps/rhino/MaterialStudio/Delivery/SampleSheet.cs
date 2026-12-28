@@ -268,7 +268,7 @@ internal static class SampleSheet {
                    select lit)
                from shown in IO.lift(() => light.Straight.Converted(ColorEncoding.Srgb))
                from stream in use(static () => new MemoryStream())
-               from written in MaterialBake.InBackground(new ImageFile.Png(shown, OutputDepth.UInt8, Alpha: false).Write(FileMetadata.Empty, stream))
+               from written in MaterialBake.InBackground(new PictureFile.Raster(shown, ImageFormat.Png, OutputDepth.UInt8) { Alpha = false }.Write(FileMetadata.Empty, stream))
                from bitmap in use(() => new Bitmap(new MemoryStream(stream.ToArray())))
                select (PageMark)new PageMark.Image(bitmap, (at.Left, at.Bottom), (at.Width, at.Height));
 

@@ -577,7 +577,7 @@ auto Shading::update(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass
         const auto notify = [&](const ON_UUID& id, rhino_shading_event_kind news) {
             callbacks.notify(rhino_shading_event{.viewport = std::bit_cast<rhino_uuid>(id), .generation = view->generation, .kind = news, .reserved = 0U});
         };
-        const auto closes = [&](const ON_UUID& id) { return id != drawn && !viewport::resolve_viewport(document, std::bit_cast<rhino_uuid>(id)); };
+        const auto closes = [&](const ON_UUID& id) { return id != drawn && !viewport::viewport_in(document, std::bit_cast<rhino_uuid>(id)); };
         into.published = view;
         notify(drawn, kind);
         std::ranges::for_each(viewports | std::views::keys | std::views::filter(closes) | std::ranges::to<std::vector>(), [&](const ON_UUID& id) {
@@ -701,7 +701,7 @@ auto Shading::show(const View& view, std::vector<Material> materials) -> void {
     const auto into = borrowed(awaits ? &*awaited : found != viewports.end() ? &found->second : nullptr);
     std::ranges::for_each(into, keep);
     std::ranges::for_each(stale(), [this](const ON_UUID& id) {
-        std::ignore = viewport::resolve_viewport(document, std::bit_cast<rhino_uuid>(id)).transform([](const CRhinoViewport& shown) static {
+        std::ignore = viewport::viewport_in(document, std::bit_cast<rhino_uuid>(id)).transform([](const CRhinoViewport& shown) static {
             std::ranges::for_each(borrowed(shown.ParentView()), [](CRhinoView& held) static { held.Redraw(); });
         });
     });
@@ -755,7 +755,7 @@ extern "C" rhino_status rhino_shading_snapshot_read(rhino_shading_snapshot* snap
     return values::boundary(
         [=](rhino_shading_snapshot& held) {
             return held.visibility().and_then([&](const std::shared_ptr<const Visibility>& visibility) {
-                return (pixels != nullptr ? visibility->read(*held.engine, *pixels) : std::expected<void, values::Rhino_error>{}).transform([&] { values::deliver(areas, visibility->areas); });
+                return (pixels != nullptr ? visibility->read(*held.engine, *pixels) : std::expected<void, values::Rhino_error>{}).and_then([&] { return values::answer(areas, visibility->areas); });
             });
         },
         borrowed(snapshot));
@@ -768,9 +768,8 @@ extern "C" rhino_status rhino_shading_snapshot_show(rhino_shading_snapshot* snap
                 return traverse(rows, [&](const rhino_shading_material& row) { return Material::of(visibility, row); });
             };
             const auto show = [&](std::vector<Material> shown) {
-                auto deliver = [weak = held.shading, view = held.view, rows = std::move(shown)]() mutable {
-                    std::ranges::for_each(borrowed(weak.lock().get()), [&](Shading& shading) { shading.show(*view, std::move(rows)); });
-                };
+                auto deliver = [weak = held.shading, view = held.view, rows = std::move(shown)](
+                                   this auto&) { std::ranges::for_each(borrowed(weak.lock().get()), [&](Shading& shading) { shading.show(*view, std::move(rows)); }); };
                 values::on_main_thread() ? deliver() : values::post(std::move(deliver));
             };
             return build_from(decode, held.visibility(), values::elements_of(materials, count)).and_then([&](std::vector<Material> decoded) {

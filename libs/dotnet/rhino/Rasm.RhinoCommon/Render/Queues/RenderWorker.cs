@@ -49,6 +49,7 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
         internal Step Step { get; init; }
         internal HashSet<Guid> Passed { get; init; }
         internal int Missed { get; init; }
+        internal int Unwritten { get; init; }
     }
 
     private static readonly NamePart s_machine = NamePart.Create("render");
@@ -120,9 +121,10 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
            select unit;
 
     private IO<Next<Round, Unit>> Served(Store store, WorkerId owner, OpenModel models, Round round) {
+        IO<Round> Later(Error error, NodaTime.Duration wait, Round next) => IO.lift(() => Session.Failed(error)) >> Waited(wait).Map(_ => next with { Step = Step.Rendered });
         IO<Round> taken = Alone(Taken(store, owner, models, round))
-            | @catch(error => round.Missed < Retries && Unreachable(error), error =>
-                IO.lift(() => Session.Failed(error)) >> Waited(Silence).Map(_ => round with { Step = Step.Rendered, Missed = round.Missed + 1 }));
+            | @catch(Unwritable, error => Later(error, Delay * (round.Unwritten + 1), round with { Unwritten = round.Unwritten + 1 }))
+            | @catch(error => round.Missed < Retries && Unreachable(error), error => Later(error, Silence, round with { Missed = round.Missed + 1 }));
         return from done in taken
                from waited in when(done.Step is Step.Waiting, Waited(Interval)).As()
                from asked in s_workers.Exchange(held => (held.Find(Here).Flatten().IsSome, done.Step) switch {
@@ -137,6 +139,9 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
 
     private static bool Unreachable(Error error)
         => error.HasException<IOException>() || Seq(StorageReason.Unavailable, StorageReason.NotFound, StorageReason.AccessDenied, StorageReason.Contended).Exists(reason => reason.IsCauseOf(error));
+
+    [Description("Whether a folder here has no room or cannot be written. That says nothing about the job, which another machine can have room for")]
+    internal static bool Unwritable(Error error) => error.Only(RhinoReason.Unwritable) || StorageReason.Full.IsCauseOf(error);
 
     private static IO<T> Alone<T>(IO<T> body)
         => IO.lift(static () => FolderPath.From(Path.Join(RhinoApp.GetDataDirectory(localUser: true, forceDirectoryCreation: true), s_machine.To())))
@@ -193,6 +198,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private readonly AsyncManualResetEvent _going = new(initialState: true);
     private readonly Atom<Option<RhinoDoc>> _document = Atom(Option<RhinoDoc>.None);
     private readonly Atom<Option<WorkOutcome>> _yields = Atom(Option<WorkOutcome>.None);
+    private readonly Atom<Option<Error>> _unwritten = Atom(Option<Error>.None);
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _saving = new(1);
     private readonly long _taken = worker.Clock.GetTimestamp();
@@ -257,21 +263,26 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
                 OnFailure = error => WorkOutcome.Retry(worker.Delay, Some(error.Message)),
                 OnShutdown = () => Returned,
             }, scope => Rendered(scope, models))
-            from settled in Settled(outcome)
+            from settled in Settled(outcome, models)
+            from written in _unwritten.ValueIO.Bind(static refusal => refusal.Match(Some: IO.fail<Unit>, None: static () => unitIO))
             select unit).Bracket();
 
     private Seq<QueuedJob> Submitted(Seq<QueuedJob> jobs) => jobs.Filter(job => job.Submission == opening.Submission);
 
-    private IO<Unit> Settled(LeaseRunOutcome outcome)
+    private IO<Unit> Settled(LeaseRunOutcome outcome, OpenModel models)
         => outcome.Lease is LeaseOutcome.Lost ? worker.Report(new QueueEvent.Failed(Job, Fault.Of(StorageReason.Fenced, (opening.Title, owner.Host), inner: outcome.Cause), Again: true)) :
             from after in worker.Queue.Read(store, worker.Programs)
             let job = after.Find(found => found.Id == opening.Id).IfNone(() => Job)
             let together = Submitted(after).Strict()
+            from finished in when(job.Ended, IO.lift(worker.Queue.Model(opening.Submission)).Bind(path => models.At(path)).Bind(doc => On(doc)(job).Finish)
+                | @catch(static error => !error.Is(Errors.Cancelled) && !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)))).As()
             from tiles in when(job.State is JobState.Finished or JobState.Cancelled, IO.lift(Tiles).Bind(RenderQueue.Removed)).As()
             from model in when(together.Count >= opening.Together && together.ForAll(static found => found.State is JobState.Finished),
                 IO.lift(worker.Queue.Model(opening.Submission)).Bind(static file => IO.lift(() => File.Delete(file.To())))).As()
             from told in worker.Report(new QueueEvent.Settled(job, after))
             select unit;
+
+    private Func<QueuedJob, (IO<JobPlan> Plan, IO<Unit> Finish)> On(RhinoDoc doc) => program.On(doc, _job.ValueIO.Map(static job => job.Kept), Keep);
 
     private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope, OpenModel models)
         => IO.liftVAsync(async env => {
@@ -298,19 +309,23 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope, RhinoDoc doc)
         => (from shown in Scopes.Acquired(_document.SwapIO(_ => Some(doc)), _ => _document.SwapIO(static _ => None).Map(unit))
             from closing in DocumentEvents.Closing.In(doc).Within(_ => _yields.SwapIO(_ => Conversions.Present(RhinoApp.IsClosing, Returned)) >> Stopped)
-            let turn = program.On(doc, _job.ValueIO.Map(static job => job.Kept), Keep)
-            from plan in turn(Job).Plan
+            from plan in On(doc)(Job).Plan
             from rendered in RhinoApp.IsRunningHeadless ? Planned(scope, doc, plan, new WorkProgress<Unit>(opening.Frames))
                 : WorkProgress.Metered<Unit>(opening.Title, opening.Frames, meter => Planned(scope, doc, plan, meter))
-            from finished in turn(Job).Finish
             select WorkOutcome.Complete).Bracket()
             | @catch(error => error.Is(Errors.Cancelled) && _yields.Value.IsSome, _ => IO.lift(() => _yields.Value.IfNone(Returned)))
-            | @catch(Recoverable, error =>
-                from failed in Save(scope, job => job with { Failure = Some(error.Message), Frame = None })
-                from others in when(worker.Failure is JobFailure.Stop, worker.Queue.Read(store, worker.Programs).Bind(jobs => Submitted(jobs)
-                    .Filter(job => job.Id != opening.Id && !job.Ended).IterM(job => worker.Queue.Cancel(job.Id).Map(unit)))).As()
-                from outcome in Refused(error, worker.Failure is JobFailure.Last && Tries <= worker.FrameRetries)
-                select outcome);
+            | @catch(Recoverable, error => Failed(scope, error));
+
+    [Description("Tries the job again later or gives it up. Without room for its files it goes behind the others, and the try is not counted")]
+    private IO<WorkOutcome> Failed(LeaseScope<JsonElement, JsonElement> scope, Error error) {
+        bool unwritten = RenderWorker.Unwritable(error);
+        return from failed in Save(scope, job => job with { Failure = Some(error.Message), Frame = None, Attempt = unwritten ? lease.Attempt : job.Attempt })
+               from others in when(!unwritten && worker.Failure is JobFailure.Stop, worker.Queue.Read(store, worker.Programs).Bind(jobs => Submitted(jobs)
+                   .Filter(job => job.Id != opening.Id && !job.Ended).IterM(job => worker.Queue.Cancel(job.Id).Map(unit)))).As()
+               from noted in _unwritten.SwapIO(_ => Conversions.Present(unwritten, error))
+               from outcome in Refused(error, unwritten || (worker.Failure is JobFailure.Last && Tries <= worker.FrameRetries))
+               select outcome;
+    }
 
     private IO<WorkOutcome> Refused(Error error, bool again)
         => worker.Report(new QueueEvent.Failed(Job, error, again)).Map(_ => again ? WorkOutcome.Retry(worker.Delay, Some(error.Message)) : WorkOutcome.DeadLetter(error.Message));
@@ -324,7 +339,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
                 | @catch(Recoverable, error => Again(error, _job.Value.Rendered.Count > start.Rendered.Count ? 0 : retry)))).As());
 
         IO<Next<int, Unit>> Again(Error error, int retry)
-            => worker.Failure is JobFailure.Last || retry >= worker.FrameRetries ? IO.fail<Next<int, Unit>>(error)
+            => worker.Failure is JobFailure.Last || retry >= worker.FrameRetries || RenderWorker.Unwritable(error) ? IO.fail<Next<int, Unit>>(error)
                 : worker.Report(new QueueEvent.Failed(Job, error, Again: true)).Map(_ => Next.Loop<int, Unit>(retry + 1));
 
         IO<Unit> Pass()

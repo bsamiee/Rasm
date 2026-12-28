@@ -1,6 +1,9 @@
+using System.ComponentModel;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Rhino.Geometry.Intersect;
 using SuperLinq;
@@ -66,14 +69,22 @@ public closed record Interior {
                 .Apply((_, _) => new Planar(curve, plane)).As();
     }
 
-    // --- [OWNERSHIP]
+    // --- [FIELDS]
 
-    internal IO<Interior> Detached
-        => this switch {
+    [Description("Signed distance everywhere, negative inside, to be read while the shape is held")]
+    public IO<T> Field<T>(Conditions conditions, Func<ScalarField, IO<T>> sampled)
+        => (from held in this switch {
             Solid solid => DetachedFrom(solid.Brep, Solid.Validated),
             Closed closed => DetachedFrom(closed.Mesh, Closed.Validated),
             Planar planar => DetachedFrom(planar.Curve, curve => Planar.Validated(curve, planar.Plane)),
-        };
+        }
+            from bounds in IO.lift(() => (held switch {
+                Solid solid => Some<GeometryBase>(solid.Brep),
+                Closed closed => Some<GeometryBase>(closed.Mesh),
+                Planar => Option<GeometryBase>.None,
+            }).Traverse(static shape => shape.GetBoundingBox(accurate: true).ToBounds()).As())
+            from value in sampled(new ScalarField.Function(point => held.Distance(conditions, point.ToPoint3d()).IfFail(double.NaN), bounds, MinimumSlope: 1d))
+            select value).Bracket();
 
     private IO<Interior> DetachedFrom<T, TInterior>(T geometry, Func<T, Fin<TInterior>> wrap) where T : GeometryBase where TInterior : Interior
         => geometry.IsDocumentControlled

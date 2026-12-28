@@ -121,7 +121,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             previews = _objects.Add(drag.Previews.AsSpan()),
             pressure = DisplayRows.Indexed(drag.Pressure, programs.First),
             flags = s_permits.Filter(row => drag.Guide.Permits.HasFlag(row.Permit)).Fold(rhino_drag_flags.none, static (flags, row) => flags | row.Flag)
-                | (drag.Guide.CurveMarks is CurveSnapMarks.None ? rhino_drag_flags.none : rhino_drag_flags.curve_marks)
+                | ((drag.Guide.Permits & GuidePermits.CurveSnapMarks) is GuidePermits.None ? rhino_drag_flags.none : rhino_drag_flags.curve_marks)
                 | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
                 | (drag.GridSnap ? rhino_drag_flags.grid_snap : rhino_drag_flags.none)
                 | (drag.AcrossViewports ? rhino_drag_flags.portable : rhino_drag_flags.none)
@@ -235,7 +235,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 kind = rhino_primitive_kind.picture,
                 data = new() {
                     picture = new() {
-                        camera = camera.Pose.Frame, across = sheet.X, up = sheet.Y, depth = camera.TargetDepth,
+                        camera = camera.Frame, across = sheet.X, up = sheet.Y, depth = camera.TargetDepth,
                         crop_across = new Interval((float)crop.Low.X, (float)crop.High.X), crop_down = new Interval((float)crop.Low.Y, (float)crop.High.Y),
                         edge_from = new Vector2d(from.X, from.Y), edge_to = new Vector2d(to.X, to.Y),
                         width = (uint)camera.Pixels.Width, height = (uint)camera.Pixels.Height,
@@ -247,7 +247,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                             PictureProjection.Standing => rhino_picture_projection.standing,
                             PictureProjection.Worn => rhino_picture_projection.worn,
                         },
-                        parallel = camera.Pose.Lens is CameraLens.Parallel, snaps_to_pixels = picture is { SnapCropToPixels: true, FrameGroup.IsNone: true },
+                        parallel = camera.Lens is CameraLens.Parallel, snaps_to_pixels = picture is { SnapCropToPixels: true, FrameGroup.IsNone: true },
                     }
                 },
             }), picture))();
@@ -282,6 +282,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 => rows.Failing(Fault.Of(RhinoReason.Invalid, model), frame),
             Primitive.Inset.Model { Camera.Fit: var fitted } model => frame with {
                 source = rhino_inset_source.model,
+                format = styles.Format(model.Format),
                 data = new() {
                     model = new() {
                         viewport = model.Viewport.IfNone(Guid.Empty),

@@ -1,0 +1,503 @@
+using System.Collections.Generic;
+using System.ComponentModel;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.Traversals;
+using Rhino;
+using Rhino.DocObjects;
+using Rhino.DocObjects.Custom;
+
+namespace Rasm.RhinoCommon.Documents.Objects;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum GripCommit { InPlace, Copies, GroupedCopies }
+
+public enum GripOrigin { Original, Current }
+
+public closed record GripSet {
+    public sealed record Off : GripSet;
+
+    public sealed record ControlPoints : GripSet;
+
+    public sealed record EditPoints : GripSet;
+
+    public sealed record Custom(Guid Kind) : GripSet;
+
+    public static GripSet Of(RhinoObject owner)
+        => owner switch {
+            { GripsOn: false } => new Off(),
+            { EditPointGripsOn: true } => new EditPoints(),
+            _ => FromKind(owner.EnabledGripsId),
+        };
+
+    internal static GripSet FromKind(Guid kind) => kind == Guid.Empty ? new ControlPoints() : new Custom(kind);
+}
+
+public closed record GripReference(Guid OwnerId, GripSet Set) {
+    public sealed record Indexed(Guid OwnerId, GripSet Set, int Index) : GripReference(OwnerId, Set) {
+        public Indexed(Guid ownerId, Guid kind, int index) : this(ownerId, GripSet.FromKind(kind), index) { }
+    }
+
+    public sealed record SubD(Guid OwnerId, GripSet Set, uint ComponentId) : GripReference(OwnerId, Set) {
+        public SubD(Guid ownerId, Guid kind, uint componentId) : this(ownerId, GripSet.FromKind(kind), componentId) { }
+    }
+
+    public sealed record Installed(Guid OwnerId, GripSet Set, uint DocumentSerial, uint OwnerSerial, uint GripSerial) : GripReference(OwnerId, Set) {
+        internal Fin<GripObject> Current(RhinoDoc doc, Option<int> index = default)
+            => doc.RuntimeSerialNumber != DocumentSerial
+                ? Fault.Of(RhinoReason.Mismatched, this, index)
+                : RhinoObject.FromRuntimeSerialNumber(GripSerial) switch {
+                    GripObject { IsDeleted: false, Owner: { IsDeleted: false, Document.RuntimeSerialNumber: var document } owner } found
+                        when document == DocumentSerial && owner.RuntimeSerialNumber == OwnerSerial && owner.Id == OwnerId && GripSet.Of(owner) == Set => found,
+                    _ => Fault.Of(RhinoReason.Missing, this, index),
+                };
+    }
+
+    public static Option<GripReference> Of(GripObject grip)
+        => Optional(grip.Owner).Bind(owner => GripSet.Of(owner) switch {
+            GripSet.Off => Option<GripReference>.None,
+            var set => Some(Of(owner.Id, set, grip)),
+        });
+
+    public static Option<Installed> InstalledOf(GripObject grip)
+        => grip is { IsDeleted: false, Owner: { IsDeleted: false, Document: { IsClosing: false } doc } owner } && GripSet.Of(owner) is not GripSet.Off and var set
+            ? Some(new Installed(owner.Id, set, doc.RuntimeSerialNumber, owner.RuntimeSerialNumber, grip.RuntimeSerialNumber))
+            : None;
+
+    public IO<GripObject> Find(RhinoDoc doc)
+        => IO.lift(() => this is Installed held ? held.Current(doc) : Conversions.Required(doc.Objects.FindId(OwnerId), subject: this).Bind(owner =>
+            Fault.Unless(GripSet.Of(owner) == Set, RhinoReason.Mismatched, this)
+                .Bind(_ => Unique(Available(owner).Filter(row => row.Reference == this).Map(static row => row.Grip), this)))).OnMainThread;
+
+    internal static Seq<(GripReference Reference, GripObject Grip)> Available(RhinoObject owner) {
+        Guid id = owner.Id;
+        GripSet set = GripSet.Of(owner);
+        return set is GripSet.Off ? [] : Conversions.Rows(owner.GetGrips()).Map(grip => (Of(id, set, grip), grip));
+    }
+
+    internal static Fin<Seq<(GripReference Reference, GripObject Grip)>> Resolve(Seq<GripReference> grips, Seq<RhinoObject> owners) {
+        FrozenSet<Guid> semantic = grips.Filter(static key => key is not Installed).Map(static key => key.OwnerId).ToFrozenSet();
+        ILookup<GripReference, GripObject> available = owners.Filter(owner => semantic.Contains(owner.Id)).Bind(Available)
+            .ToLookup(static row => row.Reference, static row => row.Grip);
+        FrozenDictionary<uint, RhinoObject> installed = owners.DistinctBy(static owner => owner.RuntimeSerialNumber)
+            .ToFrozenDictionary(static owner => owner.RuntimeSerialNumber);
+        return Calls.Each(grips, (key, index) => (key switch {
+            Installed held when installed.TryGetValue(held.OwnerSerial, out RhinoObject? owner) && owner.Document is { } doc => held.Current(doc, index),
+            Installed => Fault.Of(RhinoReason.Missing, key, index),
+            Indexed or SubD => Unique(available[key], key, index),
+        }).Map(active => (Reference: key, Grip: active)))
+            .Map(static found => toSeq(found.DistinctBy(static row => row.Grip.RuntimeSerialNumber)).Strict());
+    }
+
+    private static Fin<GripObject> Unique(IEnumerable<GripObject> matches, GripReference key, Option<int> index = default)
+        => matches.Take(2).ToArray() switch {
+            [GripObject found] => found,
+            [] => Fault.Of(RhinoReason.Missing, key, index),
+            _ => Fault.Of(RhinoReason.Mismatched, key, index),
+        };
+
+    private static GripReference Of(Guid owner, GripSet set, GripObject grip)
+        => grip.SubDComponentId switch {
+            0u => new Indexed(owner, set, grip.Index),
+            var component => new SubD(owner, set, component),
+        };
+}
+
+public closed record GripControlPoint {
+    public sealed record Curve(int Index) : GripControlPoint;
+    public sealed record Surface(int U, int V) : GripControlPoint;
+    public sealed record Cage(int R, int S, int T) : GripControlPoint;
+    public sealed record Mesh(uint Vertex) : GripControlPoint;
+    public sealed record SubD(uint Component) : GripControlPoint;
+}
+
+public sealed record GripPublication(
+    uint DocumentSerial, Seq<(ObjectRevision Owner, Option<ObjectRevision> Installed)> Revisions, Seq<ObjectRevision> PendingRevisions, Option<Error> Refusal) {
+    public Seq<Guid> Pending => PendingRevisions.Map(static revision => revision.Id).Strict();
+
+    public Seq<Guid> Updated => Revisions.Choose(static row => row.Installed.Map(static installed => installed.Id)).Strict();
+}
+
+public readonly union GripMotion(Transform, Vector3d, Point3d, SpaceMorph, Func<Seq<Point3d>, IO<Seq<Point3d>>>);
+
+public sealed record CustomGripsDefinition<T>(
+    ObjectGripsType GripsType,
+    Func<RhinoObject, Fin<(T State, Seq<Point3d> Locations)>> Build,
+    Func<T, Seq<Point3d>, Fin<GeometryBase>> Geometry) where T : notnull {
+    public Option<Func<T, Seq<Point3d>, GripsDrawEventArgs, IO<Unit>>> Drawn { get; init; }
+
+    public Option<Func<T, MeshType, IO<Unit>>> UpdatedMesh { get; init; }
+
+    public Option<Func<T, int, (int Dr, int Ds, int Dt), bool, Option<int>>> Neighbor { get; init; }
+
+    public IO<Unit> Register<TGrips>(Func<T, Seq<Point3d>, TGrips> create) where TGrips : DefinedObjectGrips<TGrips, T>, IDefined<CustomGripsDefinition<T>>
+        => IO.lift(() => CustomObjectGrips.RegisterGripsEnabler(
+            owner => Optional(owner).Iter(live => Build(live).Iter(pair => {
+                TGrips grips = create(pair.State, pair.Locations);
+                if (!live.EnableCustomGrips(grips)) grips.Dispose();
+            })),
+            typeof(TGrips))).OnMainThread;
+}
+
+public abstract class DefinedObjectGrips<TSelf, T> : CustomObjectGrips
+    where TSelf : DefinedObjectGrips<TSelf, T>, IDefined<CustomGripsDefinition<T>> where T : notnull {
+    private readonly T _state;
+
+    protected DefinedObjectGrips(T state, Seq<Point3d> locations) : base(TSelf.Definition.GripsType) {
+        _state = state;
+        foreach (Point3d point in locations) {
+            CustomGripObject? grip = new();
+            try {
+                grip.OriginalLocation = point;
+                AddGrip(grip);
+                grip = null;
+            } finally {
+                grip?.Dispose();
+            }
+        }
+    }
+
+    private Seq<Point3d> CurrentLocations()
+        => toSeq(Range(0, GripCount)).Map(index => Grip(index).CurrentLocation).Strict();
+
+    protected sealed override GeometryBase? NewGeometry()
+        => TSelf.Definition.Geometry(_state, CurrentLocations())
+            .Map(static geometry => geometry.IsDocumentControlled ? geometry.Duplicate() : geometry).ToOption().ValueUnsafe();
+
+    protected sealed override void OnDraw(GripsDrawEventArgs args) {
+        TSelf.Definition.Drawn.Iter(draw => ignore(Session.Run(draw(_state, CurrentLocations(), args))));
+        base.OnDraw(args);
+    }
+
+    protected sealed override void OnUpdateMesh(MeshType meshType) {
+        TSelf.Definition.UpdatedMesh.Iter(update => ignore(Session.Run(update(_state, meshType))));
+        base.OnUpdateMesh(meshType);
+    }
+
+    protected sealed override GripObject? NeighborGrip(int gripIndex, int dr, int ds, int dt, bool wrap)
+        => TSelf.Definition.Neighbor
+            .Bind(find => find(_state, gripIndex, (dr, ds, dt), wrap))
+            .Filter(index => index >= 0 && index < GripCount)
+            .Match(Some: Grip, None: () => base.NeighborGrip(gripIndex, dr, ds, dt, wrap));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static unsafe class ObjectGrips {
+    private readonly record struct GripPose(Point3d Original, Point3d Current, double Weight, bool Moved, Option<Transform> Full) {
+        internal static Fin<GripPose> Of(RhinoDoc doc, GripObject grip) {
+            GripPose Pose(Option<Transform> full) => new(grip.OriginalLocation, grip.CurrentLocation, grip.Weight, grip.Moved, full);
+            return Native.Available ? ReadTransformation(doc, grip).Map(read => Pose(Conversions.Present(read.Full, read.Value))) : Pose(None);
+        }
+    }
+
+    private readonly record struct GripEdit(GripReference.Installed Address, GripPose Before, Action<GripObject> Place, bool Changes) {
+        internal ObjectRevision Owner => new(Address.OwnerId, Address.OwnerSerial);
+    }
+
+    // --- [RESOLUTION]
+
+    public static IO<Seq<GripReference>> Read(RhinoDoc doc, ObjectTarget owners)
+        => owners.In(doc).Map(static found => found.Bind(GripReference.Available).Map(static row => row.Reference).Strict()).OnMainThread;
+
+    public static IO<Seq<GripReference.Installed>> Capture(RhinoDoc doc, Seq<GripReference> grips)
+        => IO.lift(() => Resolved(doc, grips).Bind(found => Calls.Each(found, static (grip, index) => Installed(grip, index)))).OnMainThread;
+
+    private static Fin<GripReference.Installed> GripAt(RhinoDoc doc, uint serial, Option<int> index = default)
+        => RhinoObject.FromRuntimeSerialNumber(serial) is GripObject { IsDeleted: false } found ? Installed(found, index)
+                .Bind(address => Fault.Unless(address.DocumentSerial == doc.RuntimeSerialNumber, RhinoReason.Mismatched, address, index).Map(_ => address))
+            : Fault.Of(RhinoReason.Missing, serial, index);
+
+    private static Fin<GripReference.Installed> Installed(GripObject grip, Option<int> index)
+        => GripReference.InstalledOf(grip).ToFin(Fault.Of(RhinoReason.Missing, grip.OwnerId, index));
+
+    private static Fin<Seq<GripObject>> Resolved(RhinoDoc doc, Seq<GripReference> grips)
+        => from owners in Calls.Each(grips.Map(static grip => grip.OwnerId).Distinct(), (id, index) => Conversions.Required(doc.Objects.FindId(id), index, id))
+           from rows in GripReference.Resolve(grips, owners)
+           select rows.Map(static row => row.Grip).Strict();
+
+    // --- [PUBLICATION]
+
+    public static IO<Seq<Guid>> Commit(RhinoDoc doc, ObjectTarget owners, GripCommit commit)
+        => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Write(doc,
+            Published(doc, owners, valid, keepStationary: false).Bind(result => IO.lift(result.Refusal.Match(
+                Some: error => Fin.Fail<Seq<Guid>>(Fault.Of(RhinoReason.Declined, result, inner: error)),
+                None: () => result.Updated)))));
+
+    [Description("Writes moved grips into their objects as one undo step. A cage goes last, as it replaces the objects it holds")]
+    public static IO<Committed<GripPublication>> Publish(RhinoDoc doc, ObjectTarget owners, GripCommit commit, string name, Option<Redraw> redraw = default)
+        => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Record(doc, name, Published(doc, owners, valid, keepStationary: true), redraw));
+
+    private static IO<GripPublication> Published(RhinoDoc doc, ObjectTarget owners, GripCommit commit, bool keepStationary)
+        => owners.In(doc).Map(static found => HeldFirst(found).Map(ObjectRevision.Of).Distinct().Strict())
+            .Bind(targets => Written(doc, targets, commit, () => PublishOwners(doc, targets, commit, keepStationary))).OnMainThread;
+
+    private static IO<GripPublication> Written(RhinoDoc doc, Seq<ObjectRevision> owners, GripCommit commit, Func<Fin<GripPublication>> publish)
+        => EditTransaction.Rewriting(doc, owners.Map(static owner => owner.Id).Distinct().Strict(), IO.lift(publish)).Bind(made => commit is GripCommit.GroupedCopies
+            ? Groups.RemapObjects(doc, new ObjectTarget.Ids(made.Updated)).Map(_ => made)
+                .Catch(static error => !error.Is(Errors.Cancelled), error => IO.pure(made with { Refusal = made.Refusal || Some(error) })).As()
+            : IO.pure(made));
+
+    private static Seq<RhinoObject> HeldFirst(Seq<RhinoObject> owners) => toSeq(owners.OrderBy(static owner => owner is MorphControlObject));
+
+    private static Fin<Unit> Active(RhinoDoc doc)
+        => Fault.Unless(RhinoDoc.ActiveDoc is { IsClosing: false } active && active.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unsupported, doc.RuntimeSerialNumber);
+
+    private static Fin<GripPublication> PublishOwners(RhinoDoc doc, Seq<ObjectRevision> owners, GripCommit commit, bool keepStationary) {
+        GripPublication empty = new(doc.RuntimeSerialNumber, [], [], None);
+        return owners.IsEmpty ? empty : Active(doc)
+            .Map(_ => owners.FoldWhile(empty, Install, static step => step.State.Refusal.IsNone))
+            .Map(made => made with { PendingRevisions = owners.Skip(made.Revisions.Count).Strict() });
+
+        GripPublication Install(GripPublication result, ObjectRevision owner)
+            => Try.lift(() => Updated(owner)).Run().Match(
+                Succ: installed => result with { Revisions = result.Revisions.Add((owner, installed)) },
+                Fail: error => result with { Refusal = Some(error) });
+
+        Fin<Option<ObjectRevision>> Updated(ObjectRevision owner)
+            => from live in Conversions.Required(doc.Objects.FindId(owner.Id), subject: owner)
+               from shown in Fault.Unless(live.GripsOn && live.RuntimeSerialNumber == owner.RuntimeSerialNumber, RhinoReason.Mismatched, owner)
+               let updated = Optional(doc.Objects.GripUpdate(live, deleteOriginal: commit is GripCommit.InPlace)).Map(ObjectRevision.Of)
+               from settled in Fault.Unless(updated.IsSome || (keepStationary && !Conversions.Rows(live.GetGrips()).Exists(static grip => grip.Moved)), RhinoReason.Declined, owner)
+               select updated;
+    }
+
+    // --- [MOTION]
+
+    public static IO<Unit> Drag(RhinoDoc doc, Seq<GripReference> grips, (Vector3d By, Line Pointer, Guid Viewport) motion) {
+        Seq<GripReference.Installed> installed = grips.Choose(static grip => Optional(grip as GripReference.Installed)).Strict();
+        return (installed.Count == grips.Count ? IO.pure(installed) : Capture(doc, grips)).Bind(held => IO.lift(() => {
+            Seq<uint> serials = held.Map(static grip => grip.GripSerial).Strict();
+            return serials.IsEmpty ? unit : Native.Refusing(refused => Native.Pinned(serials, indices => Native.Value<byte>(motion, _ =>
+                DocumentNative.rhino_grips_drag(doc.RuntimeSerialNumber, motion.Viewport, motion.Pointer, motion.By, indices, (nuint)serials.Count, refused)))).Map(static _ => unit);
+        })).OnMainThread;
+    }
+
+    public static IO<Unit> Move(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin = GripOrigin.Original)
+        => PlanMotion(doc, grips, motion, origin).Bind(edits => IO.lift(() => Unmoved(doc, edits).Map(Placed))).OnMainThread;
+
+    public static IO<Committed<GripPublication>> PublishMotion(
+        RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin, GripCommit commit, string name,
+        Option<Redraw> redraw = default, Option<Seq<Point3d>> expectedCurrent = default)
+        => IO.lift(() => Conversions.Known(commit))
+            .Bind(valid => PlanMotion(doc, grips, motion, origin, expectedCurrent).Bind(edits => Commits.Record(doc, name,
+                Written(doc, edits.Map(static edit => edit.Owner), valid, () => PublishMotion(doc, edits, valid)), redraw))).OnMainThread;
+
+    private static IO<Seq<GripEdit>> PlanMotion(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin, Option<Seq<Point3d>> expectedCurrent = default) {
+        Fin<(GripReference.Installed Address, GripPose Before)> CapturePose(GripObject grip, int index)
+            => from address in Installed(grip, index)
+               from pose in GripPose.Of(doc, grip)
+               select (address, pose);
+
+        return (from start in IO.lift(() => Conversions.Known(origin))
+                let current = start is GripOrigin.Current
+                from captured in IO.lift(() => Resolved(doc, grips).Bind(found => Calls.Each(found, CapturePose)))
+                let live = captured.Map(static row => row.Before.Current).Strict()
+                from same in IO.lift(Fault.Unless(expectedCurrent.ForAll(expected => expected.SequenceEqual(live)), RhinoReason.Mismatched, grips))
+                from points in Positions(motion, current ? live : captured.Map(static row => row.Before.Original).Strict())
+                let targets = points.Strict()
+                from sized in IO.lift(Fault.Unless(targets.Count == captured.Count, RhinoReason.Mismatched, (targets.Count, captured.Count)))
+                from edits in IO.lift(() => Calls.Each(captured, (row, index) => PlanEdit(row.Address, row.Before, targets[index], motion, current, index)))
+                select edits).OnMainThread;
+    }
+
+    private static Fin<GripEdit> PlanEdit(GripReference.Installed address, GripPose before, Point3d target, GripMotion motion, bool current, int index)
+        => Fault.Unless(target.IsValid, RhinoReason.Invalid, target, index).Bind(_ => motion switch {
+            Transform transform => Fault.Ensure(current ? transform * before.Full.IfNone(() => Transform.Translation(before.Current - before.Original)) : transform,
+                static value => value.IsValid && value.IsAffine, RhinoReason.Invalid)
+                .Map(next => new GripEdit(address, before, grip => grip.Move(next),
+                    before.Full.Match(Some: previous => previous != next, None: () => target != before.Current || !transform.IsTranslation))),
+            Vector3d delta when !current => new GripEdit(address, before, grip => grip.Move(delta), target != before.Current || before.Full.IsSome),
+            Vector3d or Point3d or SpaceMorph or Func<Seq<Point3d>, IO<Seq<Point3d>>> => new GripEdit(address, before, grip => grip.Move(target), target != before.Current),
+            null => Fault.Of(RhinoReason.Invalid, nameof(motion), index),
+        });
+
+    private static Fin<Seq<(GripEdit Edit, GripObject Grip)>> Unmoved(RhinoDoc doc, Seq<GripEdit> edits)
+        => Calls.Each(edits, (edit, index) =>
+            from grip in edit.Address.Current(doc, index)
+            from pose in GripPose.Of(doc, grip)
+            from same in Fault.Unless(pose == edit.Before, RhinoReason.Mismatched, edit.Address, index)
+            select (Edit: edit, Grip: grip));
+
+    private static Unit Placed(Seq<(GripEdit Edit, GripObject Grip)> held) => held.Iter(static row => row.Edit.Place(row.Grip));
+
+    private static Fin<GripPublication> PublishMotion(RhinoDoc doc, Seq<GripEdit> plan, GripCommit commit) {
+        Seq<GripEdit> changes = plan.Filter(static edit => edit.Changes).Strict();
+        Seq<ObjectRevision> moved = changes.Map(static edit => edit.Owner).Distinct().Strict();
+        FrozenSet<uint> edited = changes.Map(static edit => edit.Address.GripSerial).ToFrozenSet();
+        return from owners in Calls.Each(moved, (owner, index) => Conversions.Required(doc.Objects.Find(owner.RuntimeSerialNumber), index, owner).Bind(live =>
+                   Fault.Unless(Conversions.Rows(live.GetGrips()).ForAll(grip => !grip.Moved || edited.Contains(grip.RuntimeSerialNumber)), RhinoReason.Taken, owner, index).Map(_ => live)))
+               from held in Unmoved(doc, changes)
+               from published in Settled(Try.lift(() => {
+                   _ = Placed(held);
+                   return PublishOwners(doc, HeldFirst(owners).Map(ObjectRevision.Of).Strict(), commit, keepStationary: true);
+               }).Run())
+               select published;
+
+        Fin<GripPublication> Settled(Fin<GripPublication> outcome) {
+            Seq<ObjectRevision> installed = outcome.Match(
+                Succ: static result => result.Revisions.Filter(static row => row.Installed.IsSome).Map(static row => row.Owner).Strict(),
+                Fail: static _ => []);
+            Seq<Error> failures = changes.Filter(edit => commit is not GripCommit.InPlace || !installed.Exists(owner => owner == edit.Owner))
+                .Choose(edit => Try.lift(() => Restore(doc, edit)).Run().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))).Strict();
+            return failures.IsEmpty ? outcome : outcome.Match(
+                Succ: result => result with { Refusal = Some(Error.Many(result.Refusal.ToSeq() + failures)) },
+                Fail: error => Fin.Fail<GripPublication>(Error.Many(Seq(error) + failures)));
+        }
+    }
+
+    private static Fin<Unit> Restore(RhinoDoc doc, GripEdit edit)
+        => edit.Address.Current(doc).Map(grip => {
+            grip.UndoMove();
+            return edit.Before.Full.Match(
+                Some: transform => grip.Move(transform),
+                None: () => Conversions.Present(edit.Before.Moved, edit.Before.Current).Iter(at => grip.Move(at)));
+        }).BindFail(static error => error.Only(RhinoReason.Missing, RhinoReason.Mismatched) ? unit : error);
+
+    private static IO<Seq<Point3d>> Positions(GripMotion motion, Seq<Point3d> origins)
+        => motion switch {
+            Transform transform => IO.lift(() => Fault.Unless(transform.IsValid && transform.IsAffine, RhinoReason.Invalid, transform).Map(_ => origins.Map(origin => transform * origin))),
+            Vector3d delta => IO.lift(() => Fault.Unless(delta.IsValid, RhinoReason.Invalid, delta).Map(_ => origins.Map(origin => origin + delta))),
+            Point3d location => IO.lift(() => Fault.Unless(location.IsValid, RhinoReason.Invalid, location).Map(_ => origins.Map(_ => location))),
+            SpaceMorph morph => IO.lift(() => origins.Map(morph.MorphPoint).Strict()),
+            Func<Seq<Point3d>, IO<Seq<Point3d>>> map => origins.IsEmpty ? IO.pure(origins) : map(origins),
+            null => IO.fail<Seq<Point3d>>(Fault.Of(RhinoReason.Invalid, nameof(motion))),
+        };
+
+    public static IO<Unit> UndoMove(RhinoDoc doc, Seq<GripReference> grips)
+        => Capture(doc, grips).Bind(held => IO.lift(() => held.FoldM(unit, (_, address) => address.Current(doc).Map(grip => fun(grip.UndoMove)())).As())).OnMainThread;
+
+    // --- [EDITS]
+
+    public static IO<Seq<Guid>> Show(RhinoDoc doc, ObjectTarget owners, GripSet set)
+        => owners.In(doc).Bind(found => IO.lift(() => Calls.Each(found, (owner, index) => {
+            ObjectRevision revision = ObjectRevision.Of(owner);
+            GripSet prior = GripSet.Of(owner);
+            bool turned = set switch {
+                _ when prior == set => true,
+                GripSet.Off => TurnedOff(owner),
+                GripSet.ControlPoints => owner.EnableGrips(Guid.Empty),
+                GripSet.EditPoints => owner.EnableEditPointGrips(),
+                GripSet.Custom { Kind: var kind } => kind != Guid.Empty && owner.EnableGrips(kind),
+            };
+            return from accepted in Fault.Unless(turned, RhinoReason.Declined, revision, index)
+                   from current in Conversions.Required(doc.Objects.FindId(revision.Id), index, revision)
+                   from same in Fault.Unless(current.RuntimeSerialNumber == revision.RuntimeSerialNumber, RhinoReason.Mismatched, revision, index)
+                   from shown in Fault.Unless(GripSet.Of(current) == set, RhinoReason.Mismatched, revision, index)
+                   select Conversions.Present(prior != set, revision.Id);
+        }).Map(static changes => changes.Somes().Strict()))).OnMainThread;
+
+    internal static IO<Unit> Reshown(RhinoDoc doc, Guid owner, GripSet set)
+        => when(set is not GripSet.Off, Show(doc, new ObjectTarget.Ids([owner]), set).Map(unit) | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO)).As();
+
+    private static bool TurnedOff(RhinoObject owner) {
+        owner.GripsOn = false;
+        return !owner.GripsOn;
+    }
+
+    public static IO<Unit> Delete(RhinoDoc doc, Seq<GripReference> grips)
+        => Capture(doc, grips).Bind(found => found.IsEmpty ? unitIO : Commits.Write(doc,
+            toSeq(found.GroupBy(static grip => new ObjectRevision(grip.OwnerId, grip.OwnerSerial))).IterM(held => Deleted(doc, held.Key, toSeq(held).Strict())))).OnMainThread;
+
+    private static IO<Unit> Deleted(RhinoDoc doc, ObjectRevision owner, Seq<GripReference.Installed> grips)
+        => IO.lift(() => WithoutGrips(doc, owner, grips)) >> Reshown(doc, owner.Id, grips[0].Set);
+
+    private static Fin<Unit> WithoutGrips(RhinoDoc doc, ObjectRevision owner, Seq<GripReference.Installed> grips)
+        => from active in Active(doc)
+           from live in Conversions.Required(doc.Objects.Find(owner.RuntimeSerialNumber), subject: owner)
+           from indices in Calls.Each(grips, (address, index) => address.Current(doc, index).Map(static grip => grip.Index)).Map(static found => found.Distinct().Strict())
+           from deleted in KeepingHistory(doc, live, () => Fault.Unless(doc.Objects.DeleteGrips(live, indices) == indices.Count, RhinoReason.Declined, owner))
+           select deleted;
+
+    private static Fin<Unit> KeepingHistory(RhinoDoc doc, RhinoObject owner, Func<Fin<Unit>> replace) {
+        (Guid id, bool copies) = (owner.Id, owner.CopyHistoryOnReplace());
+        owner.SetCopyHistoryOnReplace(bCopy: true);
+        try {
+            return replace();
+        } finally {
+            owner.SetCopyHistoryOnReplace(copies);
+            doc.Objects.FindId(id)?.SetCopyHistoryOnReplace(copies);
+        }
+    }
+
+    public static IO<Unit> SetWeight(RhinoDoc doc, GripReference grip, double weight)
+        => (from valid in IO.lift(() => Fault.Unless(weight is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, weight))
+            from found in grip.Find(doc)
+            from weighted in IO.lift(() => Fault.Unless(found.Weight is not RhinoMath.UnsetValue, RhinoReason.Unsupported, grip))
+            from written in unless(found.Weight == weight, IO.lift(() => {
+                found.Weight = weight;
+                return Fault.Unless(found.Weight == weight, RhinoReason.Declined, grip);
+            })).As()
+            select written).OnMainThread;
+
+    // --- [FACTS]
+
+    public static IO<Seq<GripReference.Installed>> Neighbors(RhinoDoc doc, GripReference grip, bool wrap = false)
+        => grip.Find(doc).Bind(found => IO.lift(() => Native.Rows<uint, uint>(
+                grip, static serial => serial, rows => DocumentNative.rhino_grip_read(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, wrap, cvs: default, *rows))
+            .Bind(serials => Calls.Each(serials, (serial, index) => GripAt(doc, serial, index))))).OnMainThread;
+
+    public static IO<(Transform Value, bool Full)> Transformation(RhinoDoc doc, GripReference grip)
+        => grip.Find(doc).Bind(found => IO.lift(() => ReadTransformation(doc, found))).OnMainThread;
+
+    private static Fin<(Transform Value, bool Full)> ReadTransformation(RhinoDoc doc, GripObject grip, Option<bool> watched = default)
+        => Native.Value<rhino_grip_xform>(grip.RuntimeSerialNumber, row => Native.Sent(watched,
+            enabled => DocumentNative.rhino_grip_xform_set(doc.RuntimeSerialNumber, grip.RuntimeSerialNumber, enabled, row)))
+            .Map(static row => (row.value, row.full));
+
+    public static IO<Unit> WatchTransformation(RhinoDoc doc, GripReference grip, bool enabled = true)
+        => grip.Find(doc).Bind(found => IO.lift(() => ReadTransformation(doc, found, enabled))).Map(static _ => unit).OnMainThread;
+
+    // --- [CONTROL_POINTS]
+
+    public static IO<Seq<GripControlPoint>> ControlPoints(RhinoDoc doc, GripReference grip)
+        => grip.Find(doc).Bind(found => IO.lift(() => Native.Available
+            ? Native.Rows<rhino_grip_cv, GripControlPoint>(grip, ControlPoint,
+                rows => DocumentNative.rhino_grip_read(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, wrap: false, *rows, neighbors: default))
+            : found.Owner is { ObjectType: ObjectType.Mesh or ObjectType.Cage or ObjectType.MorphControl } ? Native.Unavailable : ManagedControls(found))).OnMainThread;
+
+    private static GripControlPoint ControlPoint(rhino_grip_cv cv)
+        => cv.kind switch {
+            rhino_grip_cv_kind.curve => new GripControlPoint.Curve(cv.i),
+            rhino_grip_cv_kind.surface => new GripControlPoint.Surface(cv.i, cv.j),
+            rhino_grip_cv_kind.cage => new GripControlPoint.Cage(cv.i, cv.j, cv.k),
+            rhino_grip_cv_kind.mesh => new GripControlPoint.Mesh((uint)cv.i),
+            rhino_grip_cv_kind.subd => new GripControlPoint.SubD((uint)cv.i),
+        };
+
+    private static rhino_grip_cv ControlPoint(GripControlPoint point)
+        => point switch {
+            GripControlPoint.Curve(var at) => new() { kind = rhino_grip_cv_kind.curve, i = at },
+            GripControlPoint.Surface(var u, var v) => new() { kind = rhino_grip_cv_kind.surface, i = u, j = v },
+            GripControlPoint.Cage(var r, var s, var t) => new() { kind = rhino_grip_cv_kind.cage, i = r, j = s, k = t },
+            GripControlPoint.Mesh(var vertex) => new() { kind = rhino_grip_cv_kind.mesh, i = unchecked((int)vertex) },
+            GripControlPoint.SubD(var component) => new() { kind = rhino_grip_cv_kind.subd, i = unchecked((int)component) },
+        };
+
+    private static Seq<GripControlPoint> ManagedControls(GripObject grip)
+        => grip.SubDComponentId is > 0u and var component ? [new GripControlPoint.SubD(component)] : SplineControls(grip);
+
+    private static Seq<GripControlPoint> SplineControls(GripObject grip)
+        => grip.GetCurveCVIndices(out int[] curve) > 0 ? toSeq(curve).Map<GripControlPoint>(static index => new GripControlPoint.Curve(index)).Strict()
+            : grip.GetSurfaceCVIndices(out Tuple<int, int>[] surface) > 0
+                ? toSeq(surface).Map<GripControlPoint>(static index => new GripControlPoint.Surface(index.Item1, index.Item2)).Strict() : [];
+
+    public static IO<Option<GripReference.Installed>> OfControlPoint(RhinoDoc doc, Guid owner, GripControlPoint point)
+        => IO.lift(() => ControlPoint(point) switch { { i: < 0 } or { j: < 0 } or { k: < 0 } => Fault.Of(RhinoReason.OutOfRange, point),
+            var cv when Native.Available => Native.Value<uint>((owner, point), grip => DocumentNative.rhino_grip_find(Native.Address(doc, owner), cv, grip)).Found
+                .Bind(found => found.Traverse(serial => GripAt(doc, serial)).As()),
+            { kind: rhino_grip_cv_kind.cage or rhino_grip_cv_kind.mesh } => Native.Unavailable,
+            _ => FindManagedControl(doc, owner, point),
+        }).OnMainThread;
+
+    private static Fin<Option<GripReference.Installed>> FindManagedControl(RhinoDoc doc, Guid owner, GripControlPoint point)
+        => Conversions.Required(doc.Objects.FindId(owner), subject: owner)
+            .Bind(held => Conversions.Rows(held.GetGrips()).Filter(grip => ManagedControls(grip).Contains(point)).Take(2).ToArray() switch {
+                [] => Option<GripReference.Installed>.None,
+                [GripObject grip] => Installed(grip, default).Map(static found => Some(found)),
+                _ => Fault.Of(RhinoReason.Mismatched, owner),
+            });
+}

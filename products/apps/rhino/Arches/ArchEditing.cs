@@ -43,14 +43,10 @@ internal static class ArchEditing {
     internal const string AlongCurve = "Along";
     internal const string Straight = nameof(Straight);
 
-    private static readonly ObjectRequest s_pickArches = new(ObjectType.Curve | ObjectType.Brep) {
-        Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsSome), End = new SelectionEnd.OnEnter(),
-    };
-
-    private static readonly Prompt<Seq<ObjRef>, Seq<Guid>> s_arches = Prompt.Of("Select arches", s_pickArches,
-        static picks => IO.lift(() => ArchState.OwnersOf(picks.Choose(static pick => Optional(pick.Object()))).Map(static owner => owner.Id).Strict()));
-
-    private static Prompt<Seq<Guid>> Arches(CommandRun run) => s_arches with { Request = s_pickArches with { HoldsPreselectedObjects = run.Mode is RunMode.Scripted } };
+    private static Prompt<Seq<Guid>> Arches(CommandRun run)
+        => Prompt.Of("Select arches", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
+            Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsSome), Maximum = None, HoldsPreselectedObjects = run.Mode is RunMode.Scripted,
+        }, static picks => IO.lift(() => ArchState.OwnersOf(picks.Choose(static pick => Optional(pick.Object()))).Map(static owner => owner.Id).Strict()));
 
     // --- [VALUES]
 
@@ -63,7 +59,7 @@ internal static class ArchEditing {
 
     internal static IO<Unit> Edit(CommandRun run)
         => from held in ArchState.SelectedOwners(run.Document)
-           from ids in held.IsEmpty ? s_arches.Ask(run.Document) : IO.pure(held)
+           from ids in held.IsEmpty ? Arches(run).Ask(run.Document) : IO.pure(held)
            from selected in Selected(run.Document, ids)
            let source = ArchState.Selected(run.Document, ids.Head)
            from edited in run.Edit("Value to change", source, static state => s_values.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(),
@@ -75,7 +71,7 @@ internal static class ArchEditing {
 
     internal static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids)
         => IO.lift(() => ids.Choose(id => Optional(doc.Objects.FindId(id))).Bind(ArchObjects.Definition.ObjectIds).Strict())
-            .Bind(parts => Selection.OfObjects(parts).Select(doc, SelectionChange.Replaced));
+            .Bind(parts => SelectionSet.OfObjects(parts).Select(doc, SelectionChange.Replace));
 
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source, Func<Commit<ArchState>, IO<Unit>> written) => [
         new Command<ArchState>.Run(_ =>
@@ -106,13 +102,12 @@ internal static class ArchEditing {
     ];
 
     private static IO<int> AskBay(RhinoDoc doc, ArchState row)
-        => (Prompt.Of("Arch of the row to change, or its number", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
+        => Prompt.Of("Arch of the row to change, or its number", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
             Filter = Some<GetObjectGeometryFilter>((found, _, _) => ArchObjects.Definition.OwnerOf(found).Exists(owner => owner.Id == row.Owner)),
             PreSelect = false, DeselectAllBeforePostSelect = false, AlreadySelectedObjectSelect = true,
         }, picks => IO.lift(() => Conversions.Present(picks[0].SelectionPoint()).Map(at => row.Arch.Stood.Map((bay, index) => (Index: index, Distance: bay.Span.DistanceTo(at)))
-                .MinBy(static bay => bay.Distance).Index).ToFin(Fault.Of(ArchReason.NoArch, row.Owner)))) with {
-            Accepts = new() { Values = [AcceptedValue.Of(new Domain<int>.Measured(Scale.Count.Within(1d, row.Bays)), static number => IO.pure(number - 1))] },
-        }).Ask(doc);
+                .MinBy(static bay => bay.Distance).Index).ToFin(Fault.Of(ArchReason.NoArch, row.Owner))))
+            .OnTyped(new Domain<int>.Measured(Scale.Count.Within(1d, row.Bays)), static number => IO.pure(number - 1)).Ask(doc);
 
     // --- [PLACING]
 
@@ -128,13 +123,13 @@ internal static class ArchEditing {
         GumballPlacement placement = new() { Basis = Some<GumballBasis>(datum), Viewport = target };
         return from subjects in IO.lift(() => owners.Traverse(id => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(owner => ArchObjects.Definition.ObjectIds(owner)
                    .Traverse(member => Conversions.Required(doc.Objects.FindId(member), subject: member)
-                       .Map(static held => new GumballSubject(held.Id) { RuntimeSerial = Some(held.RuntimeSerialNumber) })).As())).As()
+                       .Map(static held => new ObjectReference(held.Id) { RuntimeSerial = Some(held.RuntimeSerialNumber) })).As())).As()
                    .Map(static groups => groups.Flatten().Distinct().Strict()))
-               from frame in GumballFrames.Resolve(doc, subjects, placement)
-               from moved in Viewports.With(doc, target, row => Prompt.Of(name, GumballRequest.For(frame)
+               from gumball in GumballRequest.On(doc, subjects, placement)
+               from moved in Viewports.With(doc, target, row => Prompt.Of(name, gumball
                    .Previewed(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)) with { Steps = None }).Ask(doc))
                from changed in moved.ObjectTransform.Filter(static transform => !transform.IsIdentity).Traverse(transform =>
-                   from accepted in GumballFrames.Resolve(doc, subjects, placement)
+                   from accepted in GumballRequest.On(doc, subjects, placement)
                    from placed in Commits.Commit(doc, name, ObjectEdits.Transform(doc,
                        new ObjectTarget.Serials(accepted.Subjects.Choose(static subject => subject.RuntimeSerial)), transform,
                        deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews(Deferred: true))
@@ -146,7 +141,7 @@ internal static class ArchEditing {
 
     public static CommandDefinition Thrust { get; } = new("ArchThrust", static run =>
         from request in new Stages<ThrustVisibility, (Seq<Guid> Ids, ThrustVisibility Shown)>(ThrustVisibility.Toggle, shown => Arches(run)
-            .Bind(ids => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Done((ids, shown))))) {
+            .Bind(ids => IO.pure(Next.Done<ThrustVisibility, (Seq<Guid> Ids, ThrustVisibility Shown)>((ids, shown))))) {
             Rows = [.. Enum.GetValues<ThrustVisibility>().Select(static choice => Row.Change<ThrustVisibility>(choice.ToString(), _ => choice))],
         }.Ask(run.Document)
         from arches in IO.lift(() => request.Ids.Choose(id => Optional(run.Document.Objects.FindId(id)).Bind(static owner => ArchObjects.Definition.State(owner).ToOption())
@@ -166,7 +161,7 @@ internal static class ArchEditing {
     };
 
     private static IO<string> Pushed(Arch arch, QuantityFormat format)
-        => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustSolutions.Sentence(standing, format, bay))
+        => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustSolutions.Sentence(standing, bay).Written(format))
             | @catch(static error => error.IsExpected && !error.IsCancellation, error => IO.pure(ThrustSolutions.Unavailable(bay, error)))).IfNone(IO.pure(ArchReason.NoStones.Message))
             .Map(said => $"{ArchState.Titled(arch.Shape)} · {said}");
 

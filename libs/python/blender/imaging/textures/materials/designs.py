@@ -374,7 +374,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             name = "design" if self.substance is None else self.substance.name
             made = self.library.native.create("material_design_compile", name, self.handle, textures=pictures, texture_count=len(pictures), backing=None)
             held, places = tuple(picture for picture in pictures if picture is not None), tuple(image.place for image in self.images)
-            return made.map(lambda handle: Program(library=self.library, name=name, width=self.width, places=places, pictures=held, handle=handle))
+            return made.map(lambda handle: Program(library=self.library, name=name, width=self.width, places=places, pictures=held, native=handle))
 
         return self.library.device.bind(lambda _: completed(map(texture, self.images))).bind(compiled)
 

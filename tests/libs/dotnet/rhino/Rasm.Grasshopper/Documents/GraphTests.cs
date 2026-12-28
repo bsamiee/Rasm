@@ -7,6 +7,7 @@ using QuikGraph;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
@@ -39,9 +40,9 @@ public sealed class GraphTests {
             from observed in IO.lift(() => {
                 CancellationToken token = TestContext.Current.CancellationToken;
                 Assert.Equal(shortcut, Assert.Single(wires.Redundant()));
-                Assert.Equal(shortcut, Assert.Single(Assert.Single(wires.Path(shortcut.Source, shortcut.Target, token).ToSeq())));
-                Assert.True(wires.Path(graph[2].InstanceId, shortcut.Source, token).IsNone);
-                Assert.True(wires.Path(shortcut.Source, Guid.NewGuid(), token).IsNone);
+                Assert.Equal(shortcut, Assert.Single(Assert.Single(wires.Graph.ShortestPath(shortcut.Source, shortcut.Target, cancellationToken: token).ToSeq())));
+                Assert.True(wires.Graph.ShortestPath(graph[2].InstanceId, shortcut.Source, cancellationToken: token).IsNone);
+                Assert.True(wires.Graph.ShortestPath(shortcut.Source, Guid.NewGuid(), cancellationToken: token).IsNone);
             })
             select unit).Bracket().OnMainThread);
 

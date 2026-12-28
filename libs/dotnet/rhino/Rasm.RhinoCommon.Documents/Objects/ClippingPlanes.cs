@@ -41,8 +41,8 @@ public closed record ClipParticipation {
         => IO.lift(() => toHashSet(Listed.ToSeq().Bind(static held => toSeq(held.Layers))
             .Choose(index => Optional(doc.Layers.FindIndex(index)).Filter(static layer => !layer.IsDeleted).Map(static layer => layer.Id)))).OnMainThread;
 
-    internal Option<ClipParticipation> Moved(int source, int target)
-        => Listed.Filter(held => held.Layers.Contains(source)).Map(held => Of(held.Objects, held.Layers.Remove(source).TryAdd(target), held.Excluded));
+    internal Option<ClipParticipation> Moved(FrozenSet<int> sources, int target)
+        => Listed.Filter(held => held.Layers.Exists(sources.Contains)).Map(held => Of(held.Objects, held.Layers.Filter(layer => !sources.Contains(layer)).TryAdd(target), held.Excluded));
 
     internal void Write(ClippingPlaneSurface surface) {
         _ = Listed.Match(Some: held => surface.SetClipParticipation(held.Objects, held.Layers, held.Excluded), None: surface.ClearClipParticipationLists);
@@ -99,7 +99,7 @@ public static unsafe class ClippingPlanes {
             surface.SetExtents(0, u, syncDomain: true);
             surface.SetExtents(1, v, syncDomain: true);
             return Fault.Unless(Sized(surface), RhinoReason.Declined, (u, v));
-        })) with { Holds = Some<Func<ClippingPlaneSurface, bool>>(Sized) };
+        })) with { Holds = Sized };
 
         bool Sized(ClippingPlaneSurface surface) => (surface.GetExtents(0), surface.GetExtents(1)) == (u, v);
     }
@@ -117,15 +117,12 @@ public static unsafe class ClippingPlanes {
         => Step.Write<ClippingPlaneSurface>(surface => DimensionStyles.Table.Find(doc, style)
             .Bind(found => IO.lift(() => { surface.DimensionStyleId = found.Id; })));
 
-    public static Step<ClippingPlaneSurface> DimensionStyle(Option<Guid> id)
-        => Step.Set(static (ClippingPlaneSurface surface) => surface.DimensionStyleId, Conversions.Unset(id));
-
     public static Step<ClippingPlaneSurface> Viewports(Seq<Guid> viewports) {
         HashSet<Guid> wanted = toHashSet(viewports);
         return Step.Of<ClippingPlaneSurface>(surface => {
             HashSet<Guid> held = toHashSet(surface.ViewportIds());
             return (held - wanted).ForAll(surface.RemoveClipViewportId) && (wanted - held).ForAll(surface.AddClipViewportId);
-        }) with { Holds = Some<Func<ClippingPlaneSurface, bool>>(surface => toHashSet(surface.ViewportIds()) == wanted) };
+        }) with { Holds = surface => toHashSet(surface.ViewportIds()) == wanted };
     }
 
     // --- [FILLS]

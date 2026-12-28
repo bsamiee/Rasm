@@ -15,8 +15,8 @@ import PyOpenColorIO
 
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.shaders import Shaders
+from rasm.mahak.subjects.designs import Design
 from rasm.mahak.subjects.sources import Provenance, Route
-from rasm.mahak.subjects.surfaces import Design
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
@@ -169,5 +169,5 @@ def pixels(design: Design, picture: Picture, /) -> Outcome[Pixels]:
     def linear(image: ImageFile, /) -> Outcome[ImageFile]:
         return space_processor(config, image.colorspace, REC709_SCENE).map(lambda convert: image.transformed(convert, REC709_SCENE))
 
-    held = design.picture(picture.file).bind(lambda path: read_file(path, config))
+    held = design.lookup.found(picture.file).bind(lambda path: read_file(path, config))
     return held.bind(linear if picture.role == "picture" else Ok).map(lambda image: image.rgba().astype(numpy.float16))

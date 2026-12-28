@@ -52,12 +52,13 @@ static_assert(sizeof(effect_sky_fog) == 152U && alignof(effect_sky_fog) == 8U &&
 #ifdef __METAL_VERSION__
 
 struct Fog_ray {
+    const constant effect_sky_fog& fog;
     float altitude;
     float slope;
 
-    static auto along(const Ray sight) -> Fog_ray {
+    static auto along(const constant effect_sky_fog& fog, const Ray sight) -> Fog_ray {
         constexpr float level = 1.0e-12F;
-        return {sight.origin.y, metal::abs(sight.direction.y) < level ? metal::copysign(level, sight.direction.y) : sight.direction.y};
+        return {fog, sight.origin.y, metal::abs(sight.direction.y) < level ? metal::copysign(level, sight.direction.y) : sight.direction.y};
     }
 
     auto at(const float distance) const -> float { return metal::fma(slope, distance, altitude); }
@@ -66,6 +67,44 @@ struct Fog_ray {
 #pragma METAL fp math_mode(safe)
         const float2 reached = (float2(lowest, highest) - altitude) / slope;
         return {metal::max(crossed.first, metal::min(reached.x, reached.y)), metal::min(crossed.last, metal::max(reached.x, reached.y))};
+    }
+
+    auto density(const float start, const float end) const -> float {
+#pragma METAL fp math_mode(safe)
+        const float low = (metal::min(start, end) - fog.height) / fog.thickness;
+        const float run = metal::abs(end - start) / fog.thickness;
+        return fog.profile == effect_sky_profile_layer ? effect_sky_layer_density(low, run) : effect_sky_falling_density(low, run);
+    }
+
+    auto depth(const shading::Ray_interval crossed) const -> float { return fog.extinction * crossed.length() * density(at(crossed.first), at(crossed.last)); }
+
+    template <typename Share>
+    auto uneven(const shading::Ray_interval crossed, const Share share) const -> float {
+#pragma METAL fp math_mode(safe)
+        constexpr float faint = 6.0F;
+        constexpr float opaque = 8.0F;
+
+        struct Reached {
+            float depth;
+            float edge;
+        };
+
+        const bool layered = fog.profile == effect_sky_profile_layer;
+        const shading::Ray_interval dense = between(layered ? fog.height - fog.thickness : -INFINITY, fog.height + (layered ? fog.thickness : faint * fog.thickness), crossed);
+        const float entered = at(dense.first);
+        const float scale = metal::min(fog.thickness / metal::abs(slope) + 1.0F / fog.extinction, 1.0F / (fog.extinction * density(entered, entered)));
+        const float near = metal::min(dense.length(), opaque * scale);
+        const float opening = near < dense.length() ? 0.5F : 1.0F;
+        const Steps<effect_sky_most_fog_samples> steps(fog.samples);
+        const auto place = [&](const float part) {
+            const float opened = scale * expm1(metal::min(part / opening, 1.0F) * log1p(near / scale));
+            return dense.first + (part > opening ? near * metal::powr(dense.length() / near, (part - opening) / (1.0F - opening)) : opened);
+        };
+        return fold(steps, Reached{0.0F, crossed.first}, [&](const uint index, const Reached held) {
+            const float last = index + 1U < steps.count ? place(float(index + 1U) / float(steps.count)) : crossed.last;
+            const float taken = depth({held.edge, last});
+            return Reached{taken > 0.0F ? metal::fma(taken, share(place((float(index) + 0.5F) / float(steps.count))), held.depth) : held.depth, last};
+        }).depth;
     }
 };
 
@@ -97,46 +136,6 @@ struct Fog_fields {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto fog_density(const constant effect_sky_fog& fog, const float start, const float end) -> float {
-#pragma METAL fp math_mode(safe)
-    const float low = (metal::min(start, end) - fog.height) / fog.thickness;
-    const float run = metal::abs(end - start) / fog.thickness;
-    return fog.profile == effect_sky_profile_layer ? effect_sky_layer_density(low, run) : effect_sky_falling_density(low, run);
-}
-
-static inline auto fog_depth(const constant effect_sky_fog& fog, const Fog_ray ray, const shading::Ray_interval crossed) -> float {
-    return fog.extinction * crossed.length() * fog_density(fog, ray.at(crossed.first), ray.at(crossed.last));
-}
-
-template <typename Share>
-static inline auto uneven_fog_depth(const constant effect_sky_fog& fog, const Fog_ray ray, const shading::Ray_interval crossed, const Share share) -> float {
-#pragma METAL fp math_mode(safe)
-    constexpr float faint = 6.0F;
-    constexpr float opaque = 8.0F;
-
-    struct Reached {
-        float depth;
-        float edge;
-    };
-
-    const bool layered = fog.profile == effect_sky_profile_layer;
-    const shading::Ray_interval dense = ray.between(layered ? fog.height - fog.thickness : -INFINITY, fog.height + (layered ? fog.thickness : faint * fog.thickness), crossed);
-    const float entered = ray.at(dense.first);
-    const float scale = metal::min(fog.thickness / metal::abs(ray.slope) + 1.0F / fog.extinction, 1.0F / (fog.extinction * fog_density(fog, entered, entered)));
-    const float near = metal::min(dense.length(), opaque * scale);
-    const float opening = near < dense.length() ? 0.5F : 1.0F;
-    const Steps<effect_sky_most_fog_samples> steps(fog.samples);
-    const auto place = [&](const float at) {
-        const float opened = scale * expm1(metal::min(at / opening, 1.0F) * log1p(near / scale));
-        return dense.first + (at > opening ? near * metal::powr(dense.length() / near, (at - opening) / (1.0F - opening)) : opened);
-    };
-    return fold(steps, Reached{0.0F, crossed.first}, [&](const uint index, const Reached held) {
-        const float last = index + 1U < steps.count ? place(float(index + 1U) / float(steps.count)) : crossed.last;
-        const float taken = fog_depth(fog, ray, {held.edge, last});
-        return Reached{taken > 0.0F ? metal::fma(taken, share(place((float(index) + 0.5F) / float(steps.count))), held.depth) : held.depth, last};
-    }).depth;
-}
-
 [[gnu::always_inline]] static inline auto fog_over(
     const float4 color, const Fog_sight sight, const float distance, const Fog_fields host, const device uchar* const fields, const constant effect_sky_fog& fog) -> float4 {
     constexpr float farthest = 1.0e7F;
@@ -147,8 +146,8 @@ static inline auto uneven_fog_depth(const constant effect_sky_fog& fog, const Fo
         return metal::max(extinction, 0.0F) / fog.extinction;
     };
     const auto fogged = [&] {
-        const Fog_ray ray = Fog_ray::along(sight.ray);
-        const float coverage = -expm1(-(fields_form == uint(field_chain_form_none) ? fog_depth(fog, ray, crossed) : uneven_fog_depth(fog, ray, crossed, share)));
+        const Fog_ray ray = Fog_ray::along(fog, sight.ray);
+        const float coverage = -expm1(-(fields_form == uint(field_chain_form_none) ? ray.depth(crossed) : ray.uneven(crossed, share)));
         const float cosine = metal::clamp(metal::dot(sight.ray.direction, float3(fog.toward)), -1.0F, 1.0F);
         const imaging_density_transfer paint = fog.paint;
         return paint(Density_tone{.density = coverage, .cosine = cosine}, paint.colors, paint.glow, coverage).over(color, paint.absorbed);

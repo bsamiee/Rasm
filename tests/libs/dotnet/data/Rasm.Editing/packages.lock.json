@@ -18,7 +18,7 @@
         "type": "Direct",
         "requested": "[5.0.0-beta-78.p1adbc611, )",
         "resolved": "5.0.0-beta-78.p1adbc611",
-        "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE+imGIalgSdXyrPqm9wLg1Cw=="
+        "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE\u002BimGIalgSdXyrPqm9wLg1Cw=="
       },
       "LanguageExt.Streaming": {
         "type": "Direct",
@@ -96,15 +96,6 @@
         "requested": "[6.0.0-pre021, )",
         "resolved": "6.0.0-pre021",
         "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
-      },
-      "UnitsNet.Serialization.SystemTextJson": {
-        "type": "Direct",
-        "requested": "[6.0.0-pre021, )",
-        "resolved": "6.0.0-pre021",
-        "contentHash": "B9PaXwcmjMNlcaLYoVg2q57A8/85E8EkDPQIRDwwXuSWiP\u002BoPKP7TaABaYmx/qb1hyjw4rTqO4TOLAhTncZQ/Q==",
-        "dependencies": {
-          "UnitsNet": "6.0.0-pre021"
-        }
       },
       "Wacton.Unicolour": {
         "type": "Direct",
@@ -237,6 +228,7 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
+          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
@@ -255,6 +247,8 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "NodaTime": "[3.3.7, )",
+          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "QuikGraph": "[2.5.0, )"
         }
       },
@@ -385,6 +379,15 @@
           "NCalc.Parser": "7.7.0"
         }
       },
+      "NodaTime.Serialization.SystemTextJson": {
+        "type": "CentralTransitive",
+        "requested": "[1.4.0, )",
+        "resolved": "1.4.0",
+        "contentHash": "jGe0WLNAoRb3efOgsa5iecmMuzP\u002BLNdtw2Rs4N9\u002B2pS4YN\u002Bkg8e9Z48Jk47WWebcpqF81YdWT2KNInbXZXTS7w==",
+        "dependencies": {
+          "NodaTime": "[3.0.0, 4.0.0)"
+        }
+      },
       "QuikGraph": {
         "type": "CentralTransitive",
         "requested": "[2.5.0, )",
@@ -428,6 +431,15 @@
         "requested": "[11.0.0-beta02, )",
         "resolved": "11.0.0-beta02",
         "contentHash": "b2Q3shtd8W6ke0gHK3ntSSEE2sxDH6XmHJnfWSTyD6XKfdHKhpg74WJJVSjGEVIOgCkrn2qu9qxLHcPEWULnqQ=="
+      },
+      "UnitsNet.Serialization.SystemTextJson": {
+        "type": "CentralTransitive",
+        "requested": "[6.0.0-pre021, )",
+        "resolved": "6.0.0-pre021",
+        "contentHash": "B9PaXwcmjMNlcaLYoVg2q57A8/85E8EkDPQIRDwwXuSWiP\u002BoPKP7TaABaYmx/qb1hyjw4rTqO4TOLAhTncZQ/Q==",
+        "dependencies": {
+          "UnitsNet": "6.0.0-pre021"
+        }
       },
       "xunit.analyzers": {
         "type": "CentralTransitive",

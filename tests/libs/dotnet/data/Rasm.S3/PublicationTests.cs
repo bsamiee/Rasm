@@ -25,13 +25,13 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         }, token);
         Guid stage = Guid.NewGuid();
         string pending;
-        StageManifest batch;
+        StagedSet batch;
         await using (Store writer = await address.Open(s_now).RunAsync(token)) {
             batch = await writer.Run(StagedSet.Prepare(stage, "work", [("a", "second"), ("b", "first")])).RunAsync(token);
             pending = batch.Entries[1].StagedKey;
             _ = await writer.Run(Blob.Write(new BlobTarget.Named(batch.Entries[0].StagedKey), new BlobSource.Bytes("A"u8.ToArray()))).RunAsync(token);
             _ = await writer.Run(Blob.Write(new BlobTarget.Named(pending), new BlobSource.Bytes("B"u8.ToArray()))).RunAsync(token);
-            StageManifest sealedSet = await writer.Run(batch.Seal(DigestKind.Sha256)).RunAsync(token);
+            StagedSet sealedSet = await writer.Run(batch.Seal(DigestKind.Sha256)).RunAsync(token);
             _ = await writer.Run(sealedSet.Commit()).RunAsync(token);
         }
 
@@ -47,16 +47,16 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         _ = await server.Client.DeleteObjectAsync(address.Bucket, "first", token);
         await using Store recovery = await address.Open(IO.pure(Instant.FromUnixTimeSeconds(0))).RunAsync(token);
         _ = await Expect.FailReasonAsync(recovery.Run(batch.Discard()), StorageReason.PreconditionFailed);
-        StageManifest recovered = Assert.Single(await recovery.Run(StagedSet.Recover("work", NodaTime.Duration.Zero,
+        StagedSet recovered = Assert.Single(await recovery.Run(StagedSet.Recover("work", NodaTime.Duration.Zero,
             Some<Precondition>(new Precondition.Absent()))).RunAsync(token));
-        StageState.Published committed = Assert.IsType<StageState.Published>(recovered.State);
+        Assert.Equal(StagePhase.Published, recovered.State.Phase);
         Assert.Equal(stage, recovered.StageId);
-        Assert.Equal(["second", "first"], committed.Receipts.Select(static receipt => receipt.Key));
-        Assert.Equal(published.ETag, Assert.Single(committed.Receipts[0].Revision.ToSeq()).To());
-        Assert.Equal(SHA256.HashData("A"u8), committed.Receipts[0].Digest.Bytes.ToArray());
-        Assert.Equal(SHA256.HashData("B"u8), committed.Receipts[1].Digest.Bytes.ToArray());
+        Assert.Equal(["second", "first"], recovered.Receipts.Select(static receipt => receipt.Key));
+        Assert.Equal(published.ETag, Assert.Single(recovered.Receipts[0].Revision.ToSeq()).To());
+        Assert.Equal(SHA256.HashData("A"u8), recovered.Receipts[0].Digest.Bytes.ToArray());
+        Assert.Equal(SHA256.HashData("B"u8), recovered.Receipts[1].Digest.Bytes.ToArray());
         using GetObjectResponse first = await server.Client.GetObjectAsync(address.Bucket, "first", token);
-        Assert.Equal(first.ETag, Assert.Single(committed.Receipts[1].Revision.ToSeq()).To());
+        Assert.Equal(first.ETag, Assert.Single(recovered.Receipts[1].Revision.ToSeq()).To());
         using StreamReader reader = new(first.ResponseStream);
         Assert.Equal("B", await reader.ReadToEndAsync(token));
         Assert.Equal(published.VersionId, (await server.Client.GetObjectMetadataAsync(address.Bucket, "second", token)).VersionId);
@@ -68,7 +68,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = (await server.BucketAsync(token)) with { StageLeaseDuration = TimeSpan.FromSeconds(6) };
         await using (Store writer = await address.Open(s_now).RunAsync(token)) {
-            StageManifest stage = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("a", "page")])).RunAsync(token);
+            StagedSet stage = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("a", "page")])).RunAsync(token);
             _ = await server.Client.PutObjectAsync(new PutObjectRequest {
                 BucketName = address.Bucket, Key = Assert.Single(stage.Entries).StagedKey, ContentBody = "pending", UseChunkEncoding = false,
             }, token);
@@ -94,11 +94,11 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
         await using Store writer = await address.Open(s_now).RunAsync(token);
-        StageManifest batch = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("x", "public/x"), ("y", "public/y")])).RunAsync(token);
+        StagedSet batch = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("x", "public/x"), ("y", "public/y")])).RunAsync(token);
         await Task.WhenAll(batch.Entries.Select(entry => server.Client.PutObjectAsync(new PutObjectRequest {
             BucketName = address.Bucket, Key = entry.StagedKey, ContentBody = "made", UseChunkEncoding = false,
         }, token)));
-        StageManifest sealedSet = await writer.Run(batch.Seal(DigestKind.Sha256)).RunAsync(token);
+        StagedSet sealedSet = await writer.Run(batch.Seal(DigestKind.Sha256)).RunAsync(token);
         _ = await server.Client.PutObjectAsync(new PutObjectRequest {
             BucketName = address.Bucket, Key = batch.Entries[1].StagedKey, ContentBody = "edit", UseChunkEncoding = false,
         }, token);
@@ -142,7 +142,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         using GetObjectResponse saved = await server.Client.GetObjectAsync(address.Bucket, key, token);
         Assert.Equal(digest, await SHA256.HashDataAsync(saved.ResponseStream, token));
         Assert.Equal(saved.ETag, Assert.Single(outcome.Value.Revision.ToSeq()).To());
-        _ = Assert.IsType<WriteOutcome<FileReceipt>.Created>(outcome);
+        Assert.False(outcome.Deduplicated);
         ListMultipartUploadsResponse pending = await server.Client.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = address.Bucket, Prefix = key }, token);
         Assert.Equal(matches ? [] : [upload.UploadId], (pending.MultipartUploads ?? []).Select(static item => item.UploadId), StringComparer.Ordinal);
     }

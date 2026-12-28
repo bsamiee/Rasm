@@ -19,7 +19,7 @@ public sealed class EditTransaction {
 
         internal Option<ObjectAttributes> Attributes { get; } = attributes.Map(static row => row.Duplicate());
 
-        internal int Selection { get; } = found.IsSelected(checkSubObjects: false);
+        internal ObjectSelection Selection { get; } = ObjectSelection.Of(found);
 
         internal GripSet Grips { get; } = GripSet.Of(found);
 
@@ -121,14 +121,11 @@ public sealed class EditTransaction {
 
     public IO<T> Apply<T>(IO<T> write, Func<T, IO<Unit>> restore) => Applied(write, restore, recorded: false, created: false);
 
-    public static IO<T> Recorded<T>(IO<T> write, Func<T, IO<Unit>> restore) => Registered(write, restore, created: false);
+    public static IO<T> Recorded<T>(IO<T> write, Func<T, IO<Unit>> restore) => Registered(unitIO, write, (_, written) => restore(written), created: false);
 
-    public static IO<T> Created<T>(IO<T> create, Func<T, IO<Unit>> remove) => Registered(create, remove, created: true);
+    public static IO<T> Created<T>(IO<T> create, Func<T, IO<Unit>> remove) => Registered(unitIO, create, (_, made) => remove(made), created: true);
 
-    public static IO<T> Recorded<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore)
-        => IO.lift(Restoring).Bind(running => running.Match(
-            Some: edit => prior.Scoped(Some(edit._scope)).Bind(held => edit.Applied(write, written => restore(held, written), recorded: true, created: false)),
-            None: () => write));
+    public static IO<T> Recorded<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore) => Registered(prior, write, restore, created: false);
 
     public static IO<T> Held<T>(IO<DocumentHold> hold, IO<T> write, bool coversObjects = false) {
         IO<DocumentHold> acquired = Scopes.Acquired(hold, static held => held.Release);
@@ -142,8 +139,10 @@ public sealed class EditTransaction {
 
     private IO<T> Covered<T>(IO<T> write) => (IO.lift(() => { _covers++; }) >> write).Ensuring(IO.lift(() => { _covers--; }));
 
-    private static IO<T> Registered<T>(IO<T> write, Func<T, IO<Unit>> restore, bool created)
-        => IO.lift(Restoring).Bind(running => running.Match(Some: edit => edit.Applied(write, restore, recorded: true, created), None: () => write));
+    private static IO<T> Registered<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore, bool created)
+        => IO.lift(Restoring).Bind(running => running.Match(
+            Some: edit => prior.Scoped(Some(edit._scope)).Bind(held => edit.Applied(write, written => restore(held, written), recorded: true, created)),
+            None: () => write));
 
     private IO<T> Applied<T>(IO<T> write, Func<T, IO<Unit>> restore, bool recorded, bool created)
         => (from open in IO.lift(() => Fault.Unless(!_closed, RhinoReason.Unavailable, nameof(EditTransaction)))
@@ -223,15 +222,14 @@ public sealed class EditTransaction {
     private IO<Unit> Reselected
         => IO.lift(() => _writes.Bind(static writes => RhinoDoc.Live(writes.Document)))
             .Bind(open => open.Traverse(doc => toSeq(_objects)
-                .Choose(static row => row.Value.Filter(static prior => prior.Selection > 0 || prior.Grips is not GripSet.Off).Map(prior => (Id: row.Key, Prior: prior))).Strict()
+                .Choose(static row => row.Value.Filter(static prior => prior.Selection.On || prior.Grips is not GripSet.Off).Map(prior => (Id: row.Key, Prior: prior))).Strict()
                 .IterM(row => Reselect(doc, row.Id, row.Prior))).As()).Map(unit);
 
     private static IO<Unit> Reselect(RhinoDoc doc, Guid id, Prior prior)
         => IO.lift(() => Optional(doc.Objects.FindId(id))).Bind(found => found.Traverse(live =>
-            IO.lift(() => Conversions.Present(prior.Selection > 0 && live.IsSelected(checkSubObjects: false) is 0, live).Iter(held => ignore(held.Select(
-                on: true, syncHighlight: true, persistentSelect: prior.Selection is 2, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true))))
-            >> when(prior.Grips is not GripSet.Off && !live.GripsOn,
-                Grips.Show(doc, new ObjectTarget.Ids([id]), prior.Grips).Map(unit) | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO)).As()).As()).Map(unit);
+            IO.lift(() => Conversions.Present(prior.Selection.On && !ObjectSelection.Of(live).On, live).Iter(held => ignore(held.Select(
+                on: true, syncHighlight: true, prior.Selection.PersistentSelect, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true))))
+            >> unless(live.GripsOn, ObjectGrips.Reshown(doc, id, prior.Grips)).As()).As()).Map(unit);
 
     private static Fin<Unit> Restored(RhinoDoc doc, Guid id, Option<Prior> prior, DocumentWrites writes) {
         Option<RhinoObject> live = Optional(doc.Objects.FindId(id));
@@ -253,15 +251,12 @@ public sealed class EditTransaction {
     private static bool Replaced(RhinoDoc doc, Guid id, Prior prior)
         => (Optional(RhinoObject.FromRuntimeSerialNumber(prior.Serial)).Bind(static held => Optional(held.Geometry)) || prior.Copy.Map(static copy => copy.Geometry))
             .Exists(geometry => prior.Replaceable.Exists(held => held switch {
-                IDefinedObject defined => defined.Renewed(geometry).Exists(renewed => Renewed(doc, id, renewed)),
+                IDefinedObject defined => defined.Renewed(geometry).Exists(renewed => {
+                    using (renewed) return ObjectEdits.Swapped(doc, id, renewed);
+                }),
                 CustomCurveObject or CustomBrepObject or CustomMeshObject or CustomPointObject => false,
                 _ => ObjectEdits.Swapped(doc, id, geometry, ignoreModes: true),
             }));
-
-    private static bool Renewed(RhinoDoc doc, Guid id, RhinoObject renewed) {
-        using ObjRef target = new(doc, id);
-        using (renewed) return doc.Objects.Replace(target, renewed);
-    }
 
     private static Fin<Unit> Deleted(RhinoDoc doc, Guid id)
         => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(live => Fault.Unless(doc.Objects.Delete(live, quiet: true, ignoreModes: true), RhinoReason.Declined, id));

@@ -115,12 +115,6 @@ public sealed record LaidObject {
            select new LaidObject(measured, finish with { Design = design }, held.Overrides, placement, reach, Quantities.From(1d, units.Length).Meters.ToDouble(),
                [.. shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))]);
 
-    [Description("Maps of the finish on this object, with what stands around it. Read answers a picture of the whole object at the sizes its Extent gives")]
-    public IO<FinishMaps> Maps()
-        => from forming in IO.lift(static () => DesignMaterial.Forming)
-           from maps in forming.Maps(this)
-           select maps;
-
     // --- [CHARTS]
 
     [Description("Largest picture with no side longer than this, at the size it was measured or larger. A texel keeps it from getting finer than that width on the object")]

@@ -36,8 +36,11 @@ typedef struct SUBJECT(form) material_anatomy {
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the spine, from head to tail");
     float spine PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Distance of the spine from the origin");
     float breadth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance either side of the spine over which the back keeps its skin") USUAL(0.02F, 0.5F);
-    float transition PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance beyond it over which back gives way to belly") USUAL(0.03F, 0.5F);
-    float flank PARAMETER(parameter_unit_one, -0.95F, 8.0F, "Width a cell gains from spine to belly, over its width at the spine") USUAL(-0.7F, 2.0F);
+    float transition PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance beyond it over which back gives way to flank, and flank to belly") USUAL(0.03F, 0.5F);
+    float flank PARAMETER(parameter_unit_one, -0.95F, 8.0F, "Width a cell gains from spine to flank, over its width at the spine") USUAL(-0.7F, 2.0F);
+    float girth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from the spine around the flank to where the belly starts, 0 for a flank as far as the piece reaches") USUAL(0.0F, 0.5F);
+    float underside PARAMETER(parameter_unit_one, -0.95F, 8.0F, "Width a cell gains from spine to belly there, as the scales of a crocodile shrink on its flank and grow again below")
+        USUAL(-0.5F, 1.0F);
     float nape PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Distance along the spine from the origin to where the neck starts to give way to the back");
     float neck PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which it does, 0 for a piece without a neck") USUAL(0.05F, 0.6F);
     packed_float2 limbs PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Distances along the spine from the origin to the fore and hind limbs, at the edge of the belly");
@@ -49,6 +52,8 @@ typedef struct SUBJECT(form) material_anatomy {
     float drift PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of how far the lie of the skin strays from the spine, over one region");
     float region PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a region of the animal") USUAL(0.05F, 0.6F);
 #ifdef __METAL_VERSION__
+    auto lowered() const -> float { return metal::max(girth, breadth + transition); }
+
     auto widened(const float counted) const -> float;
 
     auto mapped(const Surface_location at, const uint seed) const -> struct Skin_place;
@@ -215,8 +220,11 @@ inline auto Skin_place::drawn(const Dual<2> x, const Dual<2> y) const -> Skin_pl
 inline auto material_regions::operator()(const Skin_place& skin) const -> Dual<2> { return belly != 0.0F || neck != 0.0F ? exp(M_LN2_F * (belly * skin.belly + neck * skin.neck)) : Dual<2>(1.0F); }
 
 inline auto material_anatomy::widened(const float counted) const -> float {
-    const float beyond = metal::abs(counted) - breadth;
-    return 1.0F + flank * metal::saturate(safe_div((1.0F + 0.5F * flank) * beyond, transition, float(beyond > 0.0F)));
+    const float past = metal::abs(counted) - breadth;
+    const float2 before(0.0F, flank);
+    const float2 after(flank, girth > 0.0F ? underside : flank);
+    const float2 beyond(past, past - transition / (1.0F + 0.5F * flank) - (lowered() - breadth - transition) / (1.0F + flank));
+    return 1.0F + metal::dot(after - before, metal::saturate(safe_div((1.0F + 0.5F * (before + after)) * beyond, float2(transition), float2(beyond > 0.0F))));
 }
 
 inline auto material_anatomy::mapped(const Surface_location at, const uint seed) const -> Skin_place {
@@ -228,13 +236,19 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
         Dual<2> gathered;
     };
 
+    struct Span {
+        Dual<2> width;
+        Dual<2> counted;
+        Dual<2> share = 0.0F;
+    };
+
     const auto strayed = [&](const uint lane) {
         return drift * region > 0.0F ? rough<octaves>(at, patch_wavelength * region, softness, branch(seed, lane)).without_unresolved_variance() * drift : Dual<2>();
     };
     const float2 rearward = bearing(heading);
     const float2 drawn_out(1.0F / (1.0F + stretch), metal::sqrt(1.0F + stretch));
     const metal::float2x2 frame = metal::float2x2(float2(drawn_out.x, 0.0F), float2(0.0F, drawn_out.y)) * metal::transpose(rotation(rearward));
-    const bool level = flank == 0.0F && bow == 0.0F && reach * gathering == 0.0F;
+    const bool level = flank == 0.0F && girth * underside == 0.0F && bow == 0.0F && reach * gathering == 0.0F;
     const metal::float2x2 sides = level ? frame * at.tile() : metal::float2x2(0.0F);
     const Dual<2> x = strayed(0U);
     const Dual<2> y = strayed(1U);
@@ -242,35 +256,36 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
     const Dual<2> behind = lane(rearward);
     const Dual<2> beside = lane(float2(-rearward.y, rearward.x)) - spine;
     const float side = metal::copysign(1.0F, beside.value);
-    const auto drawn_to_limbs = [&] {
-        const float2 joints(limbs);
-        const Dual<2> below = side * beside - (breadth + transition);
-        return fold(Steps<2U>(), Lie{behind, beside, 0.0F}, [&](const uint limb, const Lie held) {
-            const Dual<2> past = behind - joints[int(limb)];
-            const Dual<2> near = exp((squared(past) + squared(below)) * (-0.5F / (reach * reach)));
-            return Lie{held.along + past * near * gathering, held.across + below * near * (side * gathering), max(held.gathered, near)};
-        });
-    };
-    const Lie lie = reach > 0.0F ? drawn_to_limbs() : Lie{behind, beside, 0.0F};
+    const float2 joints(limbs);
+    const Dual<2> below = side * beside - (breadth + transition);
+    const Lie lie = fold(Steps<2U>(reach > 0.0F ? 2U : 0U), Lie{behind, beside, 0.0F}, [&](const uint limb, const Lie held) {
+        const Dual<2> past = behind - joints[int(limb)];
+        const Dual<2> near = exp((squared(past) + squared(below)) * (-0.5F / (reach * reach)));
+        return Lie{held.along + past * near * gathering, held.across + below * near * (side * gathering), max(held.gathered, near)};
+    });
     const Dual<2> aside = lie.across * drawn_out.y;
     const Dual<2> turned = aside * bow;
     const Dual<2> secant = sqrt(1.0F + squared(turned));
     const Dual<2> lengthwise = lie.along * drawn_out.x + aside * (turned / (1.0F + secant));
     const Dual<2> away = side * aside;
-    const Dual<2> beyond = max(0.0F, away - breadth);
-    const Dual<2> band = min(beyond, transition);
-    const Dual<2> lowered = safe_div(band, transition, float(beyond.value > 0.0F));
-    const Dual<2> width = sqrt(1.0F + flank * (2.0F + flank) * lowered);
-    const Dual<2> counted = min(away, breadth) + 2.0F * band / (1.0F + width) + (beyond - band) / (1.0F + flank);
+    const auto crossed = [&](const Span held, const float start, const float own, const float next) {
+        const Dual<2> beyond = max(0.0F, away - start);
+        const Dual<2> band = min(beyond, transition);
+        const Dual<2> share = safe_div(band, transition, float(beyond.value > 0.0F));
+        const Dual<2> width = beyond.value > 0.0F ? sqrt(own * own + (next * next - own * own) * share) : held.width;
+        return Span{width, held.counted + 2.0F * band / (own + width) + (beyond - band) / next - beyond / own, share};
+    };
+    const Span flanked = crossed(Span{1.0F, away}, breadth, 1.0F, 1.0F + flank);
+    const Span whole = girth > 0.0F ? crossed(flanked, lowered(), 1.0F + flank, 1.0F + underside) : flanked;
     const Surface_location laid = skin_location(lengthwise, aside, with<&Surface_location::sides>(at, metal::array<metal::packed_float3, 2>{{float3(sides[0], 0.0F), float3(sides[1], 0.0F)}}));
     return {
         *this,
         laid,
         lengthwise,
         aside,
-        side * counted,
-        width,
-        breadth + transition > 0.0F ? max(smoothstep(0.0F, 1.0F, lowered), lie.gathered) : lie.gathered,
+        side * whole.counted,
+        whole.width,
+        breadth + transition > 0.0F ? max(smoothstep(0.0F, 1.0F, flanked.share), lie.gathered) : lie.gathered,
         neck > 0.0F ? 1.0F - smoothstep(nape, nape + neck, lengthwise) : Dual<2>(),
         laid.pixel()
     };

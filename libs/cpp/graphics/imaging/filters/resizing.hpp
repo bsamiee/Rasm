@@ -54,12 +54,16 @@ namespace graphics::imaging {
 
 auto resized(scheduling::Plan& plan, scheduling::Resource picture, const imaging_resizing& resizing, const scheduling_resource& output) -> scheduling::Resource;
 
-inline auto resized(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const scheduling_resource& output) -> scheduling::Resource {
+inline auto resized(
+    scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const scheduling_resource& output, metal_grid_origin origin = {}, metal_grid_origin whole = {})
+    -> scheduling::Resource {
     return resized(plan,
         picture,
         imaging_resizing{
             .columns = content.extent[0],
             .rows = content.extent[1],
+            .origin = origin,
+            .whole = whole,
             .growing = {.filter = imaging_resampling_filter_cubic, .softness = 1.0F},
             .across = metal_wrap_mode_code_clamp,
             .down = metal_wrap_mode_code_clamp

@@ -160,15 +160,6 @@ struct Layer_planes<Texture_layer, Read> {
 };
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto layer_texel(const Layer_site<Layer> at, const uint2 texel) -> float4 {
-    return at.clamped(at.site.bounds.xy + (float2(texel) + 0.5F) * at.site.pixel);
-}
-
-static inline auto layer_texel(const Layer_site<Texture_layer> at, const uint2 texel) -> float4 {
-    return at.layer.texture.read(texel + uint2(metal::rint((at.site.bounds.xy - at.layer.canvas.xy) / at.site.pixel)));
-}
-
-template <typename Layer>
 struct Layer_texels {
     const thread Layer_site<Layer>* at;
     bool numbers;
@@ -181,7 +172,13 @@ struct Layer_texels {
 
     auto light(const float2 point) const -> float4 { return at->site.linear(at->clamped(at->site.bounds.xy + point * at->site.pixel)); }
 
-    auto read(const uint2 texel) const -> float4 { return at->site.linear(layer_texel(*at, texel)); }
+    auto read(const uint2 texel) const -> float4 {
+        if constexpr (metal::is_same_v<Layer, Texture_layer>) {
+            return at->site.linear(at->layer.texture.read(texel + uint2(metal::rint((at->site.bounds.xy - at->layer.canvas.xy) / at->site.pixel))));
+        } else {
+            return light(shading::sample_position(texel));
+        }
+    }
 
     [[gnu::always_inline]] auto operator()(const float2 point, const Texture_filter filter) const -> float4 {
         const auto even = [&] { return texture_slopes(*this, point, filter.across, filter.down, Catmull_rom{}).value; };

@@ -26,6 +26,15 @@
         "resolved": "1.7.0",
         "contentHash": "9I0aqynrvPmJ6Hr4tM9VABVKFogg0gZtnUbbKzawhpw0uAIUTxACEWQXRez3ZFYjmXIyQLTe7zM96zffnnUHVg=="
       },
+      "Egami.Heic": {
+        "type": "Direct",
+        "requested": "[1.7.0, )",
+        "resolved": "1.7.0",
+        "contentHash": "TaxEuBjArjNWM5Q0ovP0aXd3PYX/siWVRS2ZrQAenQK5BuopOz3ss3h2axKHNFQ83Si0/6DofalVQxfPUSVSvw==",
+        "dependencies": {
+          "Egami": "[1.7.0]"
+        }
+      },
       "ErrorProne.NET.CoreAnalyzers": {
         "type": "Direct",
         "requested": "[0.9.0-beta.4, )",
@@ -79,15 +88,6 @@
         "requested": "[3.3.7, )",
         "resolved": "3.3.7",
         "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm\u002BRkDvxrFDJfIxi7nr32ZgzVW\u002BzCTBr827\u002BKG/4r5owpchUjqx8tO4K2ZtpOw=="
-      },
-      "NodaTime.Serialization.SystemTextJson": {
-        "type": "Direct",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "jGe0WLNAoRb3efOgsa5iecmMuzP\u002BLNdtw2Rs4N9\u002B2pS4YN\u002Bkg8e9Z48Jk47WWebcpqF81YdWT2KNInbXZXTS7w==",
-        "dependencies": {
-          "NodaTime": "[3.0.0, 4.0.0)"
-        }
       },
       "PolyType": {
         "type": "Direct",
@@ -308,7 +308,6 @@
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "Nerdbank.MessagePack": "[1.5.70-alpha, )",
           "NodaTime": "[3.3.7, )",
-          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
@@ -325,6 +324,8 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "NodaTime": "[3.3.7, )",
+          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "QuikGraph": "[2.5.0, )"
         }
       },
@@ -458,6 +459,15 @@
         "requested": "[2.6.0, )",
         "resolved": "2.6.0",
         "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
+      },
+      "NodaTime.Serialization.SystemTextJson": {
+        "type": "CentralTransitive",
+        "requested": "[1.4.0, )",
+        "resolved": "1.4.0",
+        "contentHash": "jGe0WLNAoRb3efOgsa5iecmMuzP\u002BLNdtw2Rs4N9\u002B2pS4YN\u002Bkg8e9Z48Jk47WWebcpqF81YdWT2KNInbXZXTS7w==",
+        "dependencies": {
+          "NodaTime": "[3.0.0, 4.0.0)"
+        }
       },
       "QuikGraph": {
         "type": "CentralTransitive",

@@ -6,7 +6,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using NodaTime.Serialization.SystemTextJson;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
@@ -180,5 +179,5 @@ internal static class EffectChainJson {
                 new ChainConverter(catalog), new VaryingConverter(), new RowConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(),
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()),
             },
-        }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).WithCases().GetTypeInfo(typeof(EffectChain));
+        }.WithCases().GetTypeInfo(typeof(EffectChain));
 }

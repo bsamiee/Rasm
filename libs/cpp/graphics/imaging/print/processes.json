@@ -1,4 +1,193 @@
 {
+    "Print_proof": {
+        "offset": {
+            "source": "Usual angles, black at 45 degrees and the strong inks 30 apart. Ink limit estimated",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 3.2, "gain_compensation": 1.0, "trap": 5e-5 }, "stock": "coated" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "black", "ink": "offset_black", "screen": { "base": "offset", "angle": 0.785398 }, "press": "offset", "neutral": 0.6 },
+                { "name": "cyan", "ink": "offset_cyan", "screen": { "base": "offset", "angle": 0.261799 }, "press": "offset" },
+                { "name": "magenta", "ink": "offset_magenta", "screen": { "base": "offset", "angle": 1.308997 }, "press": "offset" },
+                { "name": "yellow", "ink": "offset_yellow", "screen": "offset", "press": "offset" }
+            ]
+        },
+        "stochastic_offset": { "base": "offset", "plates": { "black": { "screen": "stochastic" }, "cyan": { "screen": "stochastic" }, "magenta": { "screen": "stochastic" }, "yellow": { "screen": "stochastic" } } },
+        "offset_two_inks": { "source": "Usual angles where no black prints, the strongest ink at 45 degrees and the other 30 away", "base": "offset", "plates": [{ "name": "cyan", "screen": { "angle": 0.785398 } }, { "name": "magenta" }] },
+        "offset_on_card": {
+            "source": "Ruling usual for uncoated sheets, 133 to 150",
+            "base": "offset",
+            "process": { "separation": { "ink_limit": 3.0 }, "stock": "card" },
+            "plates": [
+                { "name": "black", "ink": "uncoated_black", "screen": { "ruling": 150.0 }, "press": "offset_on_card" },
+                { "name": "cyan", "ink": "uncoated_cyan", "screen": { "ruling": 150.0 }, "press": "offset_on_card" },
+                { "name": "magenta", "ink": "uncoated_magenta", "screen": { "ruling": 150.0 }, "press": "offset_on_card" },
+                { "name": "yellow", "ink": "uncoated_yellow", "screen": { "ruling": 150.0 }, "press": "offset_on_card" }
+            ]
+        },
+        "rotogravure": {
+            "source": "Estimated. Each unit dries its ink before the next",
+            "base": "offset",
+            "process": { "stock": { "grade": { "weight": 0.06 } } },
+            "plates": [
+                { "name": "black", "screen": { "base": "rotogravure", "angle": 0.785398 }, "press": "rotogravure" },
+                { "name": "cyan", "screen": { "base": "rotogravure", "angle": 1.047198 }, "press": "rotogravure", "run": 1 },
+                { "name": "magenta", "screen": { "base": "rotogravure", "angle": 0.523599 }, "press": "rotogravure", "run": 2 },
+                { "name": "yellow", "screen": "rotogravure", "press": "rotogravure", "run": 3 }
+            ]
+        },
+        "color_laser": {
+            "source": "Estimated",
+            "base": "offset",
+            "process": { "separation": { "ink_limit": 2.6, "trap": 0.0 }, "stock": "office" },
+            "plates": [
+                { "name": "black", "ink": "toner_black", "screen": { "base": "color_laser", "angle": 0.785398 }, "press": "color_laser" },
+                { "name": "cyan", "ink": { "refusal": 0.0 }, "screen": { "base": "color_laser", "angle": 1.308997 }, "press": "color_laser" },
+                { "name": "magenta", "ink": { "refusal": 0.0 }, "screen": { "base": "color_laser", "angle": 0.261799 }, "press": "color_laser" },
+                { "name": "yellow", "screen": { "base": "color_laser", "ruling": 186.0 }, "press": "color_laser" }
+            ]
+        },
+        "newsprint": {
+            "source": "Usual angles, black at 45 degrees and the strong inks 30 apart. Ink limit estimated",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 2.4, "gain_compensation": 0.6 }, "stock": "newsprint" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "black", "ink": "newsprint_black", "screen": { "base": "newsprint", "angle": 0.785398 }, "press": "newsprint", "neutral": 0.7 },
+                { "name": "cyan", "ink": "newsprint_cyan", "screen": { "base": "newsprint", "angle": 0.261799 }, "press": "newsprint" },
+                { "name": "magenta", "ink": "newsprint_magenta", "screen": { "base": "newsprint", "angle": 1.308997 }, "press": "newsprint" },
+                { "name": "yellow", "ink": "newsprint_yellow", "screen": "newsprint", "press": "newsprint" }
+            ]
+        },
+        "black_newsprint": { "base": "newsprint", "plates": [{ "name": "black" }] },
+        "comic_page": {
+            "source": "My Secret Marriage 8, July 1954, Internet Archive, public domain, a page taken as 10.25 inches high: 0.45 mm from dot to dot, cyan near 78 degrees and magenta near 48. Tints of 25 and 50 % as the trade names them, legionofandy.com. Angle of the yellow and the drawing plate estimated",
+            "base": "newsprint",
+            "process": { "separation": { "ink_limit": 3.0, "gain_compensation": 1.0 } },
+            "plates": [
+                { "name": "black", "screen": { "ruling": 0.0, "tool": 8e-5 }, "press": "comic_page", "neutral": 1.0 },
+                { "name": "cyan", "screen": { "base": "comic_page", "angle": 1.361357 }, "press": "comic_page", "tints": [0.25, 0.5, 0.0] },
+                { "name": "magenta", "screen": { "base": "comic_page", "angle": 0.837758 }, "press": "comic_page", "tints": [0.25, 0.5, 0.0] },
+                { "name": "yellow", "screen": { "base": "comic_page", "angle": 0.0 }, "press": "comic_page", "tints": [0.25, 0.5, 0.0] }
+            ]
+        },
+        "risograph": {
+            "source": "Estimated",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 2.6, "gain_compensation": 0.5 }, "stock": "recycled" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "yellow", "ink": "risograph_yellow", "screen": "grain_touch", "press": "risograph" },
+                { "name": "fluorescent_pink", "ink": "risograph_fluorescent_pink", "screen": "grain_touch", "press": "risograph" },
+                { "name": "blue", "ink": "risograph_blue", "screen": "grain_touch", "press": "risograph" }
+            ],
+            "head": { "marks": "risograph", "errors": "stencil", "sizes": 1 }
+        },
+        "screen_print": {
+            "source": "Estimated",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 3.0, "gain_compensation": 0.8 }, "stock": "card" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "yellow", "ink": "hansa_yellow", "screen": { "base": "screen_print", "angle": 0.392699 }, "press": "screen_print" },
+                { "name": "red", "ink": "pyrrole_red", "screen": { "base": "screen_print", "angle": 0.916298 }, "press": "screen_print" },
+                { "name": "blue", "ink": "phthalo_blue", "screen": { "base": "screen_print", "angle": 1.439897 }, "press": "screen_print" },
+                { "name": "black", "ink": "carbon_black", "screen": { "base": "screen_print", "angle": 1.178097 }, "press": "screen_print", "neutral": 0.8 }
+            ]
+        },
+        "screen_print_on_dark": {
+            "base": "screen_print",
+            "process": { "separation": { "ink_limit": 4.0, "absolute": 1.0 }, "stock": "black_card" },
+            "plates": [{ "name": "white", "ink": "opaque_white", "screen": { "base": "screen_print", "angle": 1.178097 }, "press": "screen_print", "growth": -0.00025 }, { "name": "yellow" }, { "name": "red" }, { "name": "blue" }]
+        },
+        "flexography": { "source": "Estimated", "process": { "separation": "uncorrected", "stock": "coated" }, "sheet": "flat", "light": "window", "plates": [{ "name": "red", "ink": "pyrrole_red", "screen": { "tool": 6e-5 }, "press": "flexography" }] },
+        "letterpress": {
+            "source": "Estimated",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 2.0, "gain_compensation": 0.6 }, "stock": "cotton" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "red", "ink": "pyrrole_red", "screen": { "tool": 8e-5 }, "press": "letterpress" },
+                { "name": "black", "ink": "carbon_black", "screen": { "base": "letterpress", "angle": 0.785398 }, "press": "letterpress", "neutral": 0.9 }
+            ]
+        },
+        "rubber_stamp": { "source": "Estimated", "process": { "separation": "uncorrected", "stock": "office" }, "sheet": "flat", "light": "window", "plates": [{ "name": "violet", "ink": "stamp_violet", "screen": { "tool": 0.00016 }, "press": "rubber_stamp", "neutral": 1.0 }] },
+        "thermography": {
+            "source": "Estimated",
+            "process": { "separation": "uncorrected", "stock": "cotton" },
+            "sheet": "flat",
+            "light": "raking",
+            "plates": [
+                { "name": "black", "ink": "uncoated_black", "screen": { "tool": 4e-5 }, "press": "offset_on_card", "neutral": 1.0 },
+                { "name": "resin", "ink": "clear_varnish", "screen": { "tool": 6e-5 }, "press": "thermography", "tones": "inks", "run": 1 }
+            ]
+        },
+        "engraving": { "source": "Estimated", "process": { "separation": { "base": "uncorrected", "gain_compensation": 0.8 }, "stock": "plate_paper" }, "sheet": "intaglio", "light": "raking", "plates": [{ "name": "black", "ink": "vine_black", "screen": "engraving", "press": "engraving", "neutral": 1.0 }] },
+        "mezzotint": { "base": "engraving", "process": { "stock": "soft_plate_paper" }, "plates": [{ "name": "black", "ink": "bone_black", "screen": "mezzotint", "press": "mezzotint" }] },
+        "photogravure": { "base": "engraving", "process": { "separation": "uncorrected" }, "plates": [{ "name": "black", "ink": "bone_black", "screen": "photogravure", "press": "photogravure" }] },
+        "crayon_lithograph": { "source": "Estimated", "process": { "separation": "uncorrected", "stock": "plate_paper" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "offset_black", "screen": "crayon", "press": "crayon_lithograph", "neutral": 1.0 }] },
+        "spattered_lithograph": {
+            "source": "Shapes drawn with a brush, their rounding estimated",
+            "process": { "separation": "uncorrected", "stock": "plate_paper" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [{ "name": "black", "ink": "offset_black", "screen": { "tool": 0.00015 }, "press": "spattered_lithograph", "neutral": 1.0 }]
+        },
+        "linocut": {
+            "source": "Estimated",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 3.0 }, "stock": "laid" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "ochre", "ink": "yellow_ochre", "screen": { "tool": 0.0007 }, "press": "linocut" },
+                { "name": "green", "ink": "phthalo_green", "screen": { "tool": 0.0006 }, "press": "linocut" },
+                { "name": "black", "ink": "carbon_black", "screen": { "tool": 0.0005 }, "press": "linocut", "neutral": 1.0 }
+            ]
+        },
+        "woodblock": {
+            "source": "Estimated",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 3.0 }, "stock": "washi" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "yellow", "ink": "gamboge", "screen": { "tool": 0.0005 }, "press": "woodblock" },
+                { "name": "indigo", "ink": "indigo", "screen": { "tool": 0.0005 }, "press": "woodblock" },
+                { "name": "blue", "ink": "prussian_blue", "screen": { "tool": 0.0004 }, "press": "woodblock" },
+                { "name": "black", "ink": "lampblack", "screen": { "tool": 0.00025 }, "press": "woodblock", "neutral": 0.9 }
+            ]
+        },
+        "photocopy": { "source": "Estimated", "process": { "separation": "uncorrected", "stock": "office" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "toner_black", "screen": { "tool": 3e-5 }, "press": "photocopy", "neutral": 1.0 }] },
+        "thermal": {
+            "source": "Estimated",
+            "process": { "separation": { "base": "uncorrected", "gain_compensation": 0.6 }, "stock": "thermal" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [{ "name": "black", "ink": "thermal_black", "screen": "thermal", "press": "thermal", "neutral": 1.0 }],
+            "head": { "marks": "thermal", "errors": "single_dots", "sizes": 1 }
+        },
+        "facsimile": { "base": "thermal", "head": { "marks": "facsimile" } },
+        "dot_matrix": {
+            "source": "Estimated",
+            "process": { "separation": { "base": "uncorrected", "gain_compensation": 0.6 }, "stock": "fanfold" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [{ "name": "black", "ink": "ribbon_black", "screen": "dot_matrix", "press": "dot_matrix", "neutral": 1.0 }],
+            "head": { "marks": "dot_matrix", "errors": "single_dots", "sizes": 1 }
+        },
+        "inkjet": {
+            "source": "SureColor P5000 brochure: three sizes of droplet",
+            "process": { "separation": { "base": "uncorrected", "ink_limit": 3.2 }, "stock": "cotton_rag" },
+            "sheet": "flat",
+            "light": "window",
+            "plates": [
+                { "name": "black", "ink": "inkjet_black", "screen": "inkjet", "press": "inkjet", "neutral": 0.6 },
+                { "name": "cyan", "ink": "inkjet_cyan", "screen": "inkjet", "press": "inkjet" },
+                { "name": "magenta", "ink": "inkjet_magenta", "screen": "inkjet", "press": "inkjet" },
+                { "name": "yellow", "ink": "inkjet_yellow", "screen": "inkjet", "press": "inkjet" }
+            ],
+            "head": { "marks": "inkjet", "errors": "droplets", "sizes": 3 }
+        }
+    },
     "Print_press": {
         "offset": {
             "source": "Misregistration puts two colors 0.05 mm apart in the mean and 4 % of sheets past 0.10 mm, the aim and the limit of a printer working to ISO 12647-2, typos.cz QM-005-2019. The rest estimated",
@@ -23,6 +212,34 @@
             "starvation": 0.02,
             "mottle": { "amount": 0.1, "width": 0.001, "length": 0.001 }
         },
+        "rotogravure": {
+            "source": "Estimated. Walls of 7 um between cells of 143, a film inside the 1 to 20 um pffc-online.com states, and cells the roller presses short on a rough sheet",
+            "film": 3e-6,
+            "depth": 0.55,
+            "land": 0.1,
+            "roughness": 0.3,
+            "absorbed": 0.5,
+            "spread": 2e-6,
+            "raggedness": 3e-6,
+            "rim": 2.4e-5,
+            "rim_gain": 0.25,
+            "starvation": 0.012,
+            "misregistration": 5e-5,
+            "skew": 0.0001,
+            "mottle": { "amount": 0.05, "width": 0.0004, "length": 0.0004 }
+        },
+        "color_laser": {
+            "source": "Estimated. Grains of 10 um, and 40 specks to a mm2 between four toners",
+            "film": 6e-6,
+            "roughness": 0.3,
+            "spread": 4e-6,
+            "raggedness": 5e-6,
+            "rounding": 1.2e-5,
+            "starvation": 0.004,
+            "misregistration": 4e-5,
+            "mottle": { "amount": 0.4, "width": 1e-5, "length": 1e-5 },
+            "splatter": { "shape": "spot", "spacing": 0.00032, "size": 1.6e-5, "size_spread": 0.4, "roughness": 0.3 }
+        },
         "flexography": {
             "source": "Pale line in the middle of the 20 to 100 um along a rim that ink is squeezed out of, Sauer, Daume and Dörsam 2015, jpmtr.org. Raggedness from the 10 to 20 um the edge of a dot takes, doi.org/10.3390/app112210601. Film inside the 2 to 3 um pffc-online.com states for flexography. The rest estimated",
             "film": 2.5e-6,
@@ -39,6 +256,7 @@
             "mottle": { "amount": 0.03, "width": 0.0006, "length": 0.0006 }
         },
         "newsprint": {
+            "source": "Spread inside the 15 to 20 um fitted to the tints of IFRA26S, color.org/chardata/IFRA26S.txt. The rest estimated",
             "film": 1.5e-6,
             "roughness": 0.9,
             "spread": 1.8e-5,
@@ -50,6 +268,14 @@
             "ghost_offset": [0.0003, 0.0011],
             "mottle": { "amount": 0.12, "width": 0.0005, "length": 0.0005 },
             "streaks": { "amount": 0.03, "width": 0.004, "length": 0.4, "angle": 1.570796 }
+        },
+        "comic_page": {
+            "source": "My Secret Marriage 8, July 1954, Internet Archive, public domain: a tint of 25 % printed as 33, which is 20 um of creep at 56 lines an inch, and red about 0.5 mm off its outline, the mean between two plates that each stray by 0.28. The share of paper left in a solid estimated",
+            "base": "newsprint",
+            "spread": 2e-5,
+            "starvation": 0.07,
+            "misregistration": 0.00028,
+            "ghost": 0.0
         },
         "risograph": {
             "source": "Register and skew estimated. Shops warn of up to 5 mm of shift between passes, risogeist.com/Risograph. Path of the feed tire 1 inch wide, down the middle, intranet.mcad.edu riso-info.pdf and web.faa.illinois.edu riso_print_guide.pdf. Its circumference and lift by eye",
@@ -67,6 +293,7 @@
             "streaks": { "amount": 0.05, "width": 0.0015, "length": 0.15, "angle": 1.570796 }
         },
         "screen_print": {
+            "source": "Estimated",
             "film": 1.2e-5,
             "roughness": 0.6,
             "spread": 1.2e-5,
@@ -79,10 +306,34 @@
             "mottle": { "amount": 0.03, "width": 0.0015, "length": 0.0015 },
             "streaks": { "amount": 0.04, "width": 0.002, "length": 0.3, "angle": 1.570796 }
         },
-        "letterpress": { "film": 4e-6, "roughness": 0.5, "spread": 2e-5, "raggedness": 1e-5, "rim": 7e-5, "rim_gain": 0.35, "bite": 0.00014, "starvation": 0.025, "misregistration": 0.00012, "skew": 0.0005, "mottle": { "amount": 0.09, "width": 0.0007, "length": 0.0007 } },
-        "engraving": { "film": 1.2e-5, "roughness": 0.5, "spread": 6e-6, "raggedness": 8e-6, "bite": -6e-5, "starvation": 0.004, "mottle": { "amount": 0.12, "width": 0.0004, "length": 0.0004 } },
-        "mezzotint": { "film": 6e-6, "roughness": 0.8, "spread": 1.5e-5, "raggedness": 1.5e-5, "bite": -2e-5, "starvation": 0.004, "mottle": { "amount": 0.2, "width": 0.0005, "length": 0.0005 } },
+        "letterpress": { "source": "Estimated", "film": 4e-6, "roughness": 0.5, "spread": 2e-5, "raggedness": 1e-5, "rim": 7e-5, "rim_gain": 0.35, "bite": 0.00014, "starvation": 0.025, "misregistration": 0.00012, "skew": 0.0005, "mottle": { "amount": 0.09, "width": 0.0007, "length": 0.0007 } },
+        "rubber_stamp": {
+            "source": "Dark ring, filled inner corners and patches of 50 stamps, O. P. Jasuja, J. K. Sharma and J. Anand, Rubber stamp impressions, repozytorium.uni.wroc.pl. Every size estimated",
+            "film": 1.5e-6,
+            "roughness": 0.9,
+            "absorbed": 1.0,
+            "spread": 5e-5,
+            "raggedness": 2e-5,
+            "rim": 7e-5,
+            "rim_gain": 0.9,
+            "starvation": 0.04,
+            "dryness": 0.1,
+            "mottle": { "amount": 0.2, "width": 0.0018, "length": 0.0018 },
+            "streaks": { "amount": 0.05, "width": 0.0008, "length": 0.0008 }
+        },
+        "thermography": {
+            "source": "Height beside the 76 um of an old patent and the 75 to 200 um a printer states, both read through a search. The rest estimated",
+            "film": 0.00011,
+            "roughness": 0.05,
+            "spread": 4.5e-5,
+            "raggedness": 4e-6,
+            "rounding": 0.00014,
+            "mottle": { "amount": 0.14, "width": 0.0005, "length": 0.0005 }
+        },
+        "engraving": { "source": "Estimated", "film": 1.2e-5, "roughness": 0.5, "spread": 6e-6, "raggedness": 8e-6, "bite": -6e-5, "starvation": 0.004, "mottle": { "amount": 0.12, "width": 0.0004, "length": 0.0004 } },
+        "mezzotint": { "source": "Estimated. Part of a tone in the depth of the film, as the scraper wears the burr down", "film": 6e-6, "depth": 0.4, "roughness": 0.8, "spread": 1.5e-5, "raggedness": 1.5e-5, "bite": -2e-5, "starvation": 0.004, "mottle": { "amount": 0.2, "width": 0.0005, "length": 0.0005 } },
         "linocut": {
+            "source": "Estimated",
             "film": 9e-6,
             "roughness": 0.5,
             "spread": 3e-5,
@@ -96,10 +347,33 @@
             "mottle": { "amount": 0.2, "width": 0.0005, "length": 0.0005 },
             "chatter": { "amount": 0.035, "width": 0.0007, "length": 0.009, "angle": 0.5 }
         },
-        "woodblock": { "film": 2e-6, "roughness": 0.95, "spread": 3e-5, "raggedness": 4e-5, "bite": 2e-5, "starvation": 0.04, "misregistration": 0.0003, "skew": 0.0008, "mottle": { "amount": 0.12, "width": 0.0012, "length": 0.0012 }, "streaks": { "amount": 0.22, "width": 0.0006, "length": 0.05, "angle": 0.02 } },
-        "thermal": { "film": 1e-6, "roughness": 0.4, "spread": 4e-6, "raggedness": 6e-6, "starvation": 0.01, "mottle": { "amount": 0.06, "width": 0.0003, "length": 0.0003 }, "streaks": { "amount": 0.08, "width": 0.0005, "length": 0.3, "angle": 1.570796 } },
-        "photocopy": { "film": 8e-6, "roughness": 0.45, "spread": 6e-6, "raggedness": 1.4e-5, "starvation": 0.01, "mottle": { "amount": 0.08, "width": 0.0004, "length": 0.0004 } },
-        "dot_matrix": { "film": 2e-6, "roughness": 0.9, "spread": 1e-5, "raggedness": 1.6e-5, "rim": 5e-5, "rim_gain": 0.2, "bite": 2.5e-5, "starvation": 0.12, "mottle": { "amount": 0.25, "width": 0.0009, "length": 0.0009 }, "streaks": { "amount": 0.1, "width": 0.0028, "length": 0.2 } },
+        "woodblock": {
+            "source": "Estimated",
+            "film": 2e-6,
+            "roughness": 0.95,
+            "spread": 3e-5,
+            "raggedness": 4e-5,
+            "bite": 2e-5,
+            "starvation": 0.04,
+            "misregistration": 0.0003,
+            "skew": 0.0008,
+            "mottle": { "amount": 0.12, "width": 0.0012, "length": 0.0012 },
+            "streaks": { "amount": 0.22, "width": 0.0006, "length": 0.05, "angle": 0.02 }
+        },
+        "thermal": { "source": "Estimated", "film": 1e-6, "roughness": 0.4, "spread": 4e-6, "raggedness": 6e-6, "starvation": 0.01, "mottle": { "amount": 0.06, "width": 0.0003, "length": 0.0003 }, "streaks": { "amount": 0.08, "width": 0.0005, "length": 0.3, "angle": 1.570796 } },
+        "photocopy": {
+            "source": "Estimated, with the wide solids and the specks of the copiers in copying.json",
+            "film": 8e-6,
+            "roughness": 0.45,
+            "spread": 6e-6,
+            "raggedness": 1.4e-5,
+            "rim": 0.0005,
+            "rim_gain": 0.35,
+            "starvation": 0.01,
+            "mottle": { "amount": 0.08, "width": 0.0004, "length": 0.0004 },
+            "splatter": { "shape": "spot", "spacing": 0.0026, "size": 8.7e-5, "size_spread": 0.35, "roughness": 0.24 }
+        },
+        "dot_matrix": { "source": "Estimated", "film": 2e-6, "roughness": 0.9, "spread": 1e-5, "raggedness": 1.6e-5, "rim": 5e-5, "rim_gain": 0.2, "bite": 2.5e-5, "starvation": 0.12, "mottle": { "amount": 0.25, "width": 0.0009, "length": 0.0009 }, "streaks": { "amount": 0.1, "width": 0.0028, "length": 0.2 } },
         "crayon_lithograph": {
             "source": "Film from the 1 to 2 um pffc-online.com states for lithography. Starvation from the 0.4 % left bare in the solids of Cleveland Museum of Art 2024.57. Spread 0, as the grain was measured on the print. The rest estimated",
             "film": 2e-6,
@@ -119,55 +393,19 @@
             "starvation": 0.004,
             "mottle": { "amount": 0.08, "width": 0.0005, "length": 0.0005 }
         },
-        "inkjet": { "source": "Film of 0.1 um at the most ink laid, by electron microscope, patent EP2844494B1. Roughness estimated. Spread 0, as the dot was measured on the sheet", "film": 1e-7, "roughness": 0.88 },
+        "inkjet": {
+            "source": "Film of 0.1 um at the most ink laid, by electron microscope, patent EP2844494B1. Roughness, the fibers that tooth an edge and the stray drops estimated. Spread 0, as the dot was measured on the sheet",
+            "film": 1e-7,
+            "roughness": 0.88,
+            "raggedness": 6e-6,
+            "splatter": { "shape": "spot", "spacing": 0.002, "size": 1.8e-5, "size_spread": 0.3 }
+        },
         "spattered_lithograph": {
             "source": "Cleveland Museum of Art 2023.145, 527 mm2 of open paper. Our drops, drawn and counted at the 28 um of its scan, give 4,469, 1,897, 616 and 88 wider than 56, 84, 168 and 336 um where the sheet has 4,785, 1,952, 560 and 79, and 10.9 % of ink where it has 10.6 %. Outlines estimated",
             "base": "crayon_lithograph",
             "splatter": { "shape": "spot", "spacing": 0.000169, "clear": 0.08, "burst": 0.006, "size": 3e-5, "size_spread": 0.94, "roughness": 0.2 }
         }
     },
-    "Plate_marks": { "sheetfed": { "title": "Sheet-fed", "source": "Lines of a quarter point. The rest chosen", "distance": 0.003, "length": 0.005, "width": 8.8e-5, "target": 0.003, "wedge": 0.005, "label": 0.004 } },
-    "Plate_setter": { "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated. The margin chosen", "resolution": 2400.0, "margin": 0.015, "marks": "sheetfed" } },
-    "Print_plate": {
-        "offset": { "screen": "offset", "press": "offset" },
-        "stochastic_offset": { "source": "Ruling gives dots of 20 um", "screen": { "base": "offset", "ruling": 1270.0, "lattice": { "columns": 160, "aspect": 1.0 }, "grain": "stochastic" }, "press": "offset" },
-        "offset_on_card": { "source": "Ruling usual for uncoated sheets, 133 to 150", "screen": { "base": "offset", "ruling": 150.0 }, "press": "offset_on_card" },
-        "flexography": { "screen": { "tool": 6e-5 }, "press": "flexography" },
-        "newsprint": { "screen": "newsprint", "press": "newsprint" },
-        "risograph": { "screen": "grain_touch", "press": "risograph" },
-        "screen_print": { "screen": "screen_print", "press": "screen_print" },
-        "letterpress": { "press": "letterpress" },
-        "engraving": { "screen": "engraving", "press": "engraving" },
-        "mezzotint": { "screen": "mezzotint", "press": "mezzotint" },
-        "linocut": { "press": "linocut" },
-        "woodblock": { "press": "woodblock" },
-        "thermal": { "screen": "thermal", "press": "thermal" },
-        "photocopy": { "screen": { "tool": 3e-5 }, "press": "photocopy" },
-        "dot_matrix": { "screen": "dot_matrix", "press": "dot_matrix" },
-        "crayon_lithograph": { "source": "Grains of 86 um, fitted to Cleveland Museum of Art 2024.57 and 1964.27", "screen": { "ruling": 86.0, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "clumped" }, "press": "crayon_lithograph" },
-        "photogravure": { "source": "Ruling gives the grain the length of edge its fitted size has", "screen": { "ruling": 277.0, "lattice": { "columns": 44, "aspect": 1.0 }, "grain": "resin_dust" }, "press": "photogravure" },
-        "inkjet": { "source": "Dots of 40 um in chance order, for a print without the head", "screen": { "ruling": 168.0, "lattice": { "columns": 42, "aspect": 1.0 }, "grain": "stochastic" }, "press": "inkjet" },
-        "spattered_lithograph": { "source": "Shapes drawn with a brush, their rounding estimated", "screen": { "tool": 0.00015 }, "press": "spattered_lithograph" }
-    },
-    "Print_process": {
-        "offset": { "separation": { "ink_limit": 3.2, "gain_compensation": 1.0, "trap": 5e-5, "economy": 0.0001 }, "stock": "coated" },
-        "offset_on_card": { "separation": { "ink_limit": 3.0, "gain_compensation": 1.0, "trap": 5e-5, "economy": 0.0001 }, "stock": "card" },
-        "flexography": { "separation": { "ink_limit": 1.0, "economy": 0.0001 }, "stock": "coated" },
-        "newsprint": { "separation": { "ink_limit": 2.4, "gain_compensation": 0.6, "economy": 0.0001 }, "stock": "newsprint" },
-        "risograph": { "separation": { "ink_limit": 2.6, "gain_compensation": 0.5, "economy": 0.0001 }, "stock": "recycled" },
-        "screen_print": { "separation": { "ink_limit": 3.0, "gain_compensation": 0.8, "economy": 0.0001 }, "stock": "card" },
-        "letterpress": { "separation": { "ink_limit": 2.0, "gain_compensation": 0.6, "economy": 0.0001 }, "stock": "cotton" },
-        "engraving": { "separation": { "ink_limit": 1.0, "gain_compensation": 0.8, "economy": 0.0001 }, "stock": "plate_paper" },
-        "mezzotint": { "separation": { "ink_limit": 1.0, "gain_compensation": 0.8, "economy": 0.0001 }, "stock": "soft_plate_paper" },
-        "linocut": { "separation": { "ink_limit": 3.0, "economy": 0.0001 }, "stock": "laid" },
-        "woodblock": { "separation": { "ink_limit": 3.0, "economy": 0.0001 }, "stock": "washi" },
-        "thermal": { "separation": { "ink_limit": 1.0, "gain_compensation": 0.6, "economy": 0.0001 }, "stock": "thermal" },
-        "photocopy": { "separation": { "ink_limit": 1.0, "economy": 0.0001 }, "stock": "office" },
-        "dot_matrix": { "separation": { "ink_limit": 1.0, "gain_compensation": 0.6, "economy": 0.0001 }, "stock": "fanfold" },
-        "screen_print_on_dark": { "separation": { "ink_limit": 4.0, "gain_compensation": 0.8, "absolute": 1.0, "economy": 0.0001 }, "stock": "black_card" },
-        "crayon_lithograph": { "separation": { "ink_limit": 1.0, "economy": 0.0001 }, "stock": "plate_paper" },
-        "photogravure": { "separation": { "ink_limit": 1.0, "economy": 0.0001 }, "stock": "plate_paper" },
-        "inkjet": { "separation": { "ink_limit": 3.2, "economy": 0.0001 }, "stock": "cotton_rag" },
-        "spattered_lithograph": { "separation": { "ink_limit": 1.0, "economy": 0.0001 }, "stock": "plate_paper" }
-    }
+    "Print_separation": { "uncorrected": { "source": "Estimated", "ink_limit": 1.0, "economy": 0.0001 } },
+    "Plate_setter": { "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated, marks drawn in lines of a quarter point. The rest chosen", "resolution": 2400.0, "margin": 0.015, "marks": { "distance": 0.003, "length": 0.005, "width": 8.8e-5, "target": 0.003, "wedge": 0.005, "label": 0.004 } } }
 }

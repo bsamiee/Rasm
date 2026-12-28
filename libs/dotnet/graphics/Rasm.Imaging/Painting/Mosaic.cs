@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.Numerics;
 using System.Numerics.Tensors;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -23,6 +24,9 @@ public closed record Tiling : ProceduralField {
 
         [Description("Number of the piece at each pixel, 0 between pieces, with the greatest of those numbers")]
         public Option<(Picture Regions, uint Greatest)> Drawing { get; init; }
+
+        [Description("Middle of a piece in each texel, in pixels right and down and below 0 for none, with the size of that picture. The points arrangement sets a piece at each")]
+        public Option<(Picture Places, PixelExtent Extent)> Points { get; init; }
     }
 
     [Description("A picture set in the characters of a sheet")]
@@ -73,6 +77,9 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     [Description("Glasses of the rows beside a contour, from the contour outward")]
     public Seq<MosaicGlass> Borders { get; init; }
 
+    [Description("Middle of each piece as a share of the picture, which the points arrangement sets")]
+    public Seq<Vector2> Points { get; init; }
+
     [Description("What rows of tesserae run along, in place of what the picture shows by itself")]
     public Option<FormGuides> Form { get; init; }
 
@@ -92,9 +99,10 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
                from lead in Form.Traverse(guides => guides.Led(input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
                from glasses in Table(Glasses)
                from borders in Table(Borders)
+               from points in Points.IsEmpty ? Fin.Succ(Option<(Picture Places, PixelExtent Extent)>.None) : Placed(context).Map(Some)
                let draw = Clock.At(context).Period
                select Some(context.Replacement(new Tiling.Laid(input, this, context.Seeded(Cuts.Seed, draw), context.Seeded(Setting.Seed, draw), context.Working) {
-                   Lead = lead.IfNone(static () => new FormLead()), Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders,
+                   Lead = lead.IfNone(static () => new FormLead()), Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders, Points = points,
                }));
 
         Fin<Option<Picture>> Table(Seq<MosaicGlass> held)
@@ -103,11 +111,20 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
                 : Picture.Table([.. held.Map(glass => context.Working.Linear(glass.Color) with { W = glass.Mirror })]).Map(Some);
     }
 
+    private Fin<(Picture Places, PixelExtent Extent)> Placed(EffectContext context) {
+        const int Columns = 1 << 12;
+        int rows = (Points.Count + Columns - 1) / Columns;
+        int columns = rows is 1 ? Points.Count : Columns;
+        return from places in Picture.Table([.. Points.Map(point => new Vector4(context.Extent.Point(point), 0f, 0f)), .. Enumerable.Repeat(new Vector4(-1f), rows * columns - Points.Count)], columns)
+               from extent in PixelExtent.Validated(columns, rows)
+               select (places, extent);
+    }
+
     private static Fin<uint> Greatest(Picture regions)
         => regions switch {
             Picture.Generated { Field: VectorView { Reading: VectorReading.Shape, Drawing: var drawing } }
                 => drawing.Shapes().Map(static (shape, index) => shape.Number.IfNone((uint)index + 1u)).Max(0u),
-            Picture.Image { Source: ImageSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, UInt32Samples: var samples } } }
+            Picture.Image { Source: PixelSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, UInt32Samples: var samples } } }
                 => samples.Map(static held => Enumerable.Range(0, held.Height).Max(row => TensorPrimitives.Max(held.Span.GetRowSpan(row))))
                     .ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples))),
             _ => Fault.Of(ImagingReason.Unsupported, regions.Content),

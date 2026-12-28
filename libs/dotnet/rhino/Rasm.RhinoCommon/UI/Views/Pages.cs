@@ -89,7 +89,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 }
 
 internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable {
-    private sealed record PageContext(uint Serial, Seq<RhinoObject> Objects, Selection Selection, Option<RhinoViewport> Viewport) {
+    private sealed record PageContext(uint Serial, Seq<RhinoObject> Objects, SelectionSet Selection, Option<RhinoViewport> Viewport) {
         internal Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(Serial));
 
         internal Seq<(Guid Id, uint Revision)> Targets { get; } = Objects.Map(static item => (item.Id, item.RuntimeSerialNumber)).Strict();
@@ -149,14 +149,14 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     private PageContext Capture(ObjectPropertiesPageEventArgs e) {
         Seq<RhinoObject> rows = Conversions.Rows(e.Objects).Strict();
-        return new(e.DocRuntimeSerialNumber, rows, Selection.Of(rows, SupportsSubObjects), Optional(e.Viewport));
+        return new(e.DocRuntimeSerialNumber, rows, SelectionSet.Of(rows, SupportsSubObjects), Optional(e.Viewport));
     }
 
     private RowScope Scope(IO<Option<PageContext>> read)
         => new(_page.Identity, _context.Bind(static held => held.Document)) {
             Objects = read.Map(static current => current.Map(static held => held.Objects).IfNone([])).OnMainThread,
             Viewport = read.Map(static current => current.Bind(static held => held.Viewport)).OnMainThread,
-            Selected = read.Map(static current => current.Map(static held => held.Selection).IfNone(Selection.Empty)).OnMainThread,
+            Selected = read.Map(static current => current.Map(static held => held.Selection).IfNone(SelectionSet.Empty)).OnMainThread,
             Modify = edit => Calls.Captured<ObjectPropertiesPageEventArgs, Unit>(callback => ModifyPage(args => callback(args)),
                 args => (Scopes.Changed(() => _editing, active => _editing = active, value: true) >> edit).Bracket()
                     .Ensuring(IO.lift(() => UpdatePage(args)))).OnMainThread,

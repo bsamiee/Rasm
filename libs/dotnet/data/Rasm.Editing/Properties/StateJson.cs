@@ -75,10 +75,10 @@ public static class StateJson {
     }
 
     extension(JsonSerializerOptions options) {
-        [Description("The same options with what a state holds written and read without a converter of the caller's own: cases of a closed record, items of a fixed set, keyed values, quantities, colors and collections of LanguageExt")]
+        [Description("The same options with what a state holds written and read without a converter of the caller's own: cases of a closed record, items of a fixed set, keyed values, quantities, durations and dates, colors and collections of LanguageExt")]
         public JsonSerializerOptions WithCases()
             => new(options) {
-                TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(Cased),
+                TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, NodaTimeJson.Instance, options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(Cased),
                 IncludeFields = true,
                 NumberHandling = options.NumberHandling | JsonNumberHandling.AllowNamedFloatingPointLiterals,
                 Converters = {

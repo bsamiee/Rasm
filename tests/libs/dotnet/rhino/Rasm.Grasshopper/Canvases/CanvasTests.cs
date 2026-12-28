@@ -82,6 +82,20 @@ public sealed class CanvasTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    public Task TwoPlugInsReleaseOneDenialInAnyOrderAndTheLastOneHandsTheCanvasBack()
+        => RhinoHost.RunAsync((
+            from canvas in use(static () => new Canvas { WindowSelectWires = true })
+            let denied = canvas.Deny(static actions => actions.AllowDrag, static actions => actions.AlloWireSelect)
+            let held = fun(() => (canvas.AllowedActions.AllowDrag, canvas.WindowSelectWires))
+            from first in Scopes.Owned(denied)
+            from second in Scopes.Owned(denied)
+            from released in first.Release
+            from still in IO.lift(held)
+            from ended in second.Release
+            from observed in IO.lift(() => Assert.Equal(((false, false), (true, true)), (still, held())))
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
     public Task ScopedWiringHonoursEitherVetoAtBothEndsAndRestoresTheOriginalFilters()
         => RhinoHost.RunAsync((
             from canvas in use(static () => new Canvas())

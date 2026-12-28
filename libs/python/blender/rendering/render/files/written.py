@@ -14,7 +14,6 @@ import msgspec
 import OpenImageIO
 
 from rasm.nodes.trees.links import nested
-from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.cameras import render_views
 from rasm.render.files.nodes import FileItems, FileLabels
@@ -53,11 +52,6 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
             for form in (OutputFormat.stored(settings),)
             for path, view in paths
         )
-
-    @property
-    def depth(self) -> Depth | None:
-        """Storage of a channel, `None` for a movie."""
-        return self.format.depth
 
     def placed(self, folder: str, /) -> Self:
         """Returns the file where it belongs, out of a folder of this name it was written aside to."""

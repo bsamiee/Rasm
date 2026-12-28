@@ -67,8 +67,6 @@ static_assert(sizeof(material_preference) == 56U && sizeof(material_line_source)
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
 
-static inline auto lies_flat(const Surface_location at) -> bool { return metal::all(float2(at.dx.z, at.dy.z) == 0.0F); }
-
 struct Ground_frame {
     metal::float3x3 axes MEANING("Right, down and out for someone who faces the surface upright, the same on every chart of an object, and those of the material where it lies in its plane");
     metal::float2x2 pull MEANING("That right and down along the first two, shorter the flatter the face lies");
@@ -77,14 +75,12 @@ struct Ground_frame {
     static auto of(const Surface_state held) -> Ground_frame {
         const auto& around = held.surroundings;
         const metal::float3x3 raster = surface_axes(held.site);
-        const metal::float2x2 seen(around.along_gravity(float2(1.0F, 0.0F)), around.along_gravity(float2(0.0F, 1.0F)));
-        const float slant = metal::length(seen[1]);
-        const auto level = [&]() -> Ground_frame { return {metal::float3x3(1.0F), metal::float2x2((raster * float3(seen[0], 0.0F)).xy, (raster * float3(seen[1], 0.0F)).xy), true}; };
-        const auto bent = [&]() -> Ground_frame {
-            const auto unit = [&](const int side, const float2 usual) { return raster * float3(safe_div(seen[side], float2(slant), usual), 0.0F); };
-            return {metal::float3x3(unit(0, float2(around.rightward, 0.0F)), unit(1, float2(0.0F, 1.0F)), raster[2]), metal::float2x2(slant), false};
-        };
-        return lies_flat(held.site) ? level() : bent();
+        const float3 right = raster * float3(around.along_gravity(float2(1.0F, 0.0F)), 0.0F);
+        const float3 down = raster * float3(around.along_gravity(float2(0.0F, 1.0F)), 0.0F);
+        const float3 slant(metal::length(down));
+        return metal::all(float2(held.site.dx.z, held.site.dy.z) == 0.0F)
+                   ? Ground_frame{metal::float3x3(1.0F), metal::float2x2(right.xy, down.xy), true}
+                   : Ground_frame{metal::float3x3(safe_div(right, slant, raster[0] * around.rightward), safe_div(down, slant, raster[1]), raster[2]), metal::float2x2(slant.x), false};
     }
 };
 

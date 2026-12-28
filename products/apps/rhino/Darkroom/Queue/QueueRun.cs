@@ -97,6 +97,10 @@ internal static partial class QueueRun {
 
     internal static IO<Unit> Use(RhinoDoc doc, KeptGeneration frame) => Shown(doc, frame).Bind(job => RenderPreview.Use(doc, frame, job));
 
+    [Description("Makes the render before the newest one the view's own. Once more brings back the one it replaced")]
+    internal static IO<Unit> UseEarlier(RhinoDoc doc, Guid entry)
+        => KeptFrames.Pair(entry, 0).Bind(pair => IO.lift(pair.Previous.ToFin(Fault.Of(FinishingReason.NoEarlierRender, entry)))).Bind(kept => Use(doc, kept));
+
     private static IO<Option<Guid>> Shown(RhinoDoc doc, KeptGeneration frame)
         => Read(doc).Map(reading => reading.JobOf(frame.Entry).Filter(job => job.Completed.Exists(number => number == frame.Moment))
             .Map(static job => job.Job.Id));
@@ -221,7 +225,7 @@ internal static partial class QueueRun {
            from folder in assigned.Match(
                Some: IO.pure,
                None: () => Prompt.Of(Wording.Write(LocalText.Culture, "Queue.FolderPrompt"), new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Folder))))
-                   .Ask(doc).Bind(static entered => IO.lift(FolderPath.From(entered.Value))))
+                   .Ask(doc).Bind(static entered => IO.lift(FolderPath.From(entered))))
            from started in assigned.IsNone ? ViewRendering.Start(folder)
                : IO.lift(() => ignore(ProcessEnvironment.WithInherited(Session.Activities.Map(static source => source.Name).ToOption(), inherited => Session.StartAsync(
                    ViewRendering.Rendered(folder).Ensuring(RhinoProcess.Quit.OnMainThread), nameof(RenderFolder),

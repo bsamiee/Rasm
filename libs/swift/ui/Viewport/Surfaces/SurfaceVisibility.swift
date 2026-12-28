@@ -30,7 +30,7 @@ extension SurfacePicture {
         var record = occlusion.held
         (record.camera, record.filter.pixel) = (try camera.view(of: points.texture), pixel)
         return Pass.Plan(
-            viewport_occlusion_plan, record, reading: reading([SurfaceRole(viewport_occlusion_role.scene): scene, SurfaceRole(viewport_occlusion_role.light): light]),
+            unsafe viewport_occlusion_plan, record, reading: reading([SurfaceRole(viewport_occlusion_role.scene): scene, SurfaceRole(viewport_occlusion_role.light): light]),
             writing: Dictionary(uniqueKeysWithValues: results.map { role, texture in (SurfaceRole(role), .texture(texture)) }), library: Self.library)
     }
 
@@ -59,7 +59,7 @@ extension SurfacePicture {
         var record = shadow.record.held
         (record.camera, record.sun, record.up) = (try camera.view(of: picture), try direction(shadow.toward), try shadow.up.map(direction) ?? record.up)
         return Pass.Plan(
-            viewport_shadow_plan, record, reading: reading([SurfaceRole(viewport_shadow_role.scene): scene]), writing: [SurfaceRole(viewport_shadow_role.picture): .texture(picture)],
+            unsafe viewport_shadow_plan, record, reading: reading([SurfaceRole(viewport_shadow_role.scene): scene]), writing: [SurfaceRole(viewport_shadow_role.picture): .texture(picture)],
             library: Self.library)
     }
 
@@ -68,7 +68,7 @@ extension SurfacePicture {
         record.camera = try camera.view(of: picture)
         (record.plane, record.tolerance, record.alignment) = reflection.plane.map { plane in (plane.record(from: camera.origin), record.tolerance, record.alignment) } ?? (record.plane, .infinity, 0)
         return Pass.Plan(
-            viewport_reflection_plan, record, reading: reading([SurfaceRole(viewport_reflection_role.scene): scene]), writing: [SurfaceRole(viewport_reflection_role.picture): .texture(picture)],
+            unsafe viewport_reflection_plan, record, reading: reading([SurfaceRole(viewport_reflection_role.scene): scene]), writing: [SurfaceRole(viewport_reflection_role.picture): .texture(picture)],
             library: Self.library)
     }
 }

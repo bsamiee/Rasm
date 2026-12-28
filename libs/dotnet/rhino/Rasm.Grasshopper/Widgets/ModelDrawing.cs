@@ -61,26 +61,26 @@ internal sealed record MaterialSurfaces(MaterialAppearance Appearance, bool Rais
             .Map(sized => new TextureLayout(sheet.At with { Width = sized.Key }, shapes, toSeq(sized).Map(static row => row.Piece).Distinct().Strict())).Strict();
     }
 
-    internal Seq<Figure> Figures(DisplayMaterial material, Func<TextureLayout, Option<HashMap<SurfacePiece, Seq<Mesh>>>> meshes)
-        => Surfaces.Map(Figure (surface) => new Figure.Held(
+    internal Seq<Graphic> Graphics(DisplayMaterial material, Func<TextureLayout, Option<HashMap<SurfacePiece, Seq<Mesh>>>> meshes)
+        => Surfaces.Map(Graphic (surface) => new Graphic.Held(
             new DrawState {
                 ModelTransform = Conversions.Present(!surface.Motion.IsIdentity, surface.Motion),
                 ZBiasMode = Conversions.Present(Raised, ZBiasMode.TowardsCamera),
             },
             [surface.Layout.Bind(meshes).Bind(placed => placed.Find(surface.Piece)).Match(
-                Some: placed => new Figure.Geometry(material, placed.Map(static GeometryBase (mesh) => mesh)),
-                None: () => new Figure.Geometry(material, surface.Piece.Shape) { Faces = surface.Piece.Faces })]));
+                Some: placed => new Graphic.Geometry(material, placed.Map(static GeometryBase (mesh) => mesh)),
+                None: () => new Graphic.Geometry(material, surface.Piece.Shape) { Faces = surface.Piece.Faces })]));
 }
 
 internal sealed class ModelDrawing {
     private readonly Atom<Seq<MaterialSurfaces>> _surfaces = Atom(Seq<MaterialSurfaces>());
-    private readonly Atom<Seq<Figure>> _figures = Atom(Seq<Figure>());
+    private readonly Atom<Seq<Graphic>> _graphics = Atom(Seq<Graphic>());
     private readonly Ref<Option<Owned<uint>>> _conduit = Ref(Option<Owned<uint>>.None);
     private readonly Ref<HashMap<MaterialAppearance, Owned<Ref<Option<Owned<DisplayMaterial>>>>>> _materials =
         Ref(HashMap<MaterialAppearance, Owned<Ref<Option<Owned<DisplayMaterial>>>>>());
     private readonly Ref<HashMap<TextureLayout, Owned<HashMap<SurfacePiece, Seq<Mesh>>>>> _meshes = Ref(HashMap<TextureLayout, Owned<HashMap<SurfacePiece, Seq<Mesh>>>>());
 
-    internal BoundingBox Bounds => _figures.Value.Fold(BoundingBox.Empty, static (box, figure) => BoundingBox.Union(box, figure.Bounds));
+    internal BoundingBox Bounds => _graphics.Value.Fold(BoundingBox.Empty, static (box, graphic) => BoundingBox.Union(box, graphic.Bounds));
 
     internal BoundingBox BoundsIn(RhinoDoc model) => _conduit.Value.Exists(held => held.Value == model.RuntimeSerialNumber) ? Bounds : BoundingBox.Empty;
 
@@ -109,11 +109,11 @@ internal sealed class ModelDrawing {
     }
 
     private Unit Drawn()
-        => ignore(_figures.Swap(_ => _surfaces.Value.Bind(shown => _materials.Value.Find(shown.Appearance).Bind(static slot => slot.Value.Value).ToSeq().Bind(material =>
-            shown.Figures(material.Value, layout => _meshes.Value.Find(layout).Map(static meshes => meshes.Value)))).Strict()));
+        => ignore(_graphics.Swap(_ => _surfaces.Value.Bind(shown => _materials.Value.Find(shown.Appearance).Bind(static slot => slot.Value.Value).ToSeq().Bind(material =>
+            shown.Graphics(material.Value, layout => _meshes.Value.Find(layout).Map(static meshes => meshes.Value)))).Strict()));
 
     private IO<uint> Attached(RhinoDoc document)
-        => new ViewConduit(document) { Figures = _figures }.Enable().Map(_ => document.RuntimeSerialNumber);
+        => new ViewConduit(document) { Graphics = _graphics }.Enable().Map(_ => document.RuntimeSerialNumber);
 
     // --- [RESOURCES]
 

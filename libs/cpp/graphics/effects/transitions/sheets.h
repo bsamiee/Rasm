@@ -219,11 +219,6 @@ struct Drape {
 
 // --- [GENIE]
 
-struct Funnel_section {
-    float center;
-    float width;
-};
-
 struct Funnel_sample {
     float2 point;
     float2 scale;
@@ -452,15 +447,6 @@ template <typename Pictures>
 
 // --- [GENIE]
 
-template <typename Profile>
-static inline auto funnel_source(const float2 point, const float2 ends, const float source_center, const Profile profile) -> Funnel_sample {
-    const float height = metal::max(ends.y - ends.x, 1e-4F);
-    const float along = (point.y - ends.x) / height;
-    const Funnel_section section = profile(along);
-    const float width = metal::max(section.width, 1e-3F);
-    return {float2(source_center + (point.x - section.center) / width, along), float2(width, height)};
-}
-
 static inline auto funneled(const effect_transition_genie& genie, const float2 uv, const float progress) -> Funnel_sample {
     const bool sideways = genie.edge == effect_transition_edge_left || genie.edge == effect_transition_edge_right;
     const bool mirrored = genie.edge == effect_transition_edge_top || genie.edge == effect_transition_edge_left;
@@ -473,11 +459,13 @@ static inline auto funneled(const effect_transition_genie& genie, const float2 u
     const float2 phases(passed(genie.near), passed(genie.far));
     const float edge = metal::max(low.y, high.y);
     const float2 ends = metal::mix(float2(0.0F, 1.0F), float2(metal::mix(edge, metal::min(low.y, high.y), genie.kept), edge), phases.yx);
-    const Funnel_sample source = funnel_source(flipped(turned(uv)), ends, 0.5F, [&](const float along) -> Funnel_section {
-        const float share = metal::mix(phases.x * (0.5F - 0.5F * metal::cospi(metal::saturate(along))), 1.0F, genie.kept * phases.y);
-        return {metal::mix(0.5F, 0.5F * (low.x + high.x), share), metal::mix(1.0F, high.x - low.x, share)};
-    });
-    return {turned(flipped(source.point)), turned(source.scale)};
+    const float2 point = flipped(turned(uv));
+    const float height = metal::max(ends.y - ends.x, 1e-4F);
+    const float along = (point.y - ends.x) / height;
+    const float share = metal::mix(phases.x * (0.5F - 0.5F * metal::cospi(metal::saturate(along))), 1.0F, genie.kept * phases.y);
+    const float center = metal::mix(0.5F, 0.5F * (low.x + high.x), share);
+    const float width = metal::max(metal::mix(1.0F, high.x - low.x, share), 1e-3F);
+    return {turned(flipped(float2(0.5F + (point.x - center) / width, along))), turned(float2(width, height))};
 }
 
 template <typename Pictures>

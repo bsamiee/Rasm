@@ -60,13 +60,10 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
         };
 
     internal static IO<Unit> Open(Workspace workspace, StripSource source, Option<Guid> look = default)
-        => Workspace.Write(workspace.Document, view => {
-            Workspace live = workspace with { View = view };
-            return (live.ShowsSheet ? live.CloseSheet() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source) {
-                Page = look.Bind(id => live.Looks.Stacks.Map(static (saved, index) => (saved.Id, Index: index)).Find(item => item.Id == id))
-                    .Map(static item => item.Index / ComparisonPage.Length).IfNone(0),
-            }))).View;
-        });
+        => workspace.Write(live => live.Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source) {
+            Page = look.Bind(id => live.Looks.Stacks.Map(static (saved, index) => (saved.Id, Index: index)).Find(item => item.Id == id))
+                .Map(static item => item.Index / ComparisonPage.Length).IfNone(0),
+        }))));
 
     // --- [STEPS]
 

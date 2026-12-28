@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Numerics.Tensors;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -11,6 +13,7 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using Grasshopper2.Framework;
 using Grasshopper2.Parameters;
+using Grasshopper2.Parameters.Special;
 using Grasshopper2.SpecialObjects;
 using Grasshopper2.Types.Colour;
 using Grasshopper2.UI.Canvas;
@@ -121,9 +124,8 @@ public sealed class DocumentEdit {
     // --- [ARRANGEMENT]
 
     public static DocumentEdit Move(ObjectQuery objects, SizeF by)
-        => Over(objects, (_, found, actions) => Fault.Unless(float.IsFinite(by.Width) && float.IsFinite(by.Height), RhinoReason.Invalid, by)
-            .Bind(_ => (by == SizeF.Empty ? [] : found).FoldM(unit, (_, member) => Conversions.Required(member.Attributes, subject: member.InstanceId)
-                .Bind(attributes => Recorded(actions, () => attributes.Move(by.Width, by.Height), new PivotAction(member)))).As()));
+        => Over(objects, (document, found, actions) => Fault.Unless(float.IsFinite(by.Width) && float.IsFinite(by.Height), RhinoReason.Invalid, by)
+            .Map(_ => Landed(by == SizeF.Empty ? [] : ObjectPlacement.Movable(document, found).Map(member => (member, member.Attributes.Pivot + by)), actions)));
 
     public static DocumentEdit Resize(ObjectQuery objects, SizeF to)
         => Over(objects, (_, found, actions) => Fault.Unless(
@@ -132,10 +134,13 @@ public sealed class DocumentEdit {
                 .Bind(resizable => resizable.Size.Equals(to) ? unit : Recorded(actions, () => resizable.Size = to, new ResizeAction(member)))).As()));
 
     public static DocumentEdit Arrange(ObjectQuery objects, params Seq<ObjectPlacement> placements)
-        => Over(objects, (document, found, actions) => ObjectPlacement.Arranged(document, found, placements, SnappingSettings.Current).Iter(move => {
+        => Over(objects, (document, found, actions) => Landed(ObjectPlacement.Arranged(document, found, placements, SnappingSettings.Current), actions));
+
+    private static Unit Landed(Seq<(IDocumentObject Object, PointF Pivot)> moves, ActionList actions)
+        => moves.Strict().Iter(move => {
             actions.Add(new PivotAction(move.Object));
             move.Object.Attributes.Pivot = move.Pivot;
-        }));
+        });
 
     public static DocumentEdit Group(ObjectQuery objects, string name, Option<OpenColor.Family> colour = default)
         => Over(objects, (document, found, actions) => colour.Traverse(Conversions.Known).As()
@@ -350,12 +355,25 @@ public sealed class DocumentEdit {
     private static Guid Gesture(Guid gesture) => Conversions.Present(gesture).IfNone(Guid.NewGuid);
 
     private static Fin<Unit> Assigned(Document document, IParameter parameter, ITree data, Option<ITree> expected, Guid gesture, ActionList actions)
-        => Member(document, parameter).Bind(_ => Fault.Unless(expected.ForAll(before => ReferenceEquals(before, parameter.PersistentDataWeak)
-            && !parameter.IsDriven()), RhinoReason.Declined, parameter.InstanceId)).Map(_ => {
-                actions.Add(new PersistentDataAction(parameter, gesture));
-                parameter.PersistentDataWeak = data;
-                return parameter.ParentObject is IDeclaredHost host ? host.Host.Assigned(actions) : unit;
-            });
+        => from located in Member(document, parameter)
+           from current in Fault.Unless(expected.ForAll(before => ReferenceEquals(before, parameter.PersistentDataWeak) && !parameter.IsDriven()),
+               RhinoReason.Declined, parameter.InstanceId)
+           from stored in parameter is NumberSliderObject slider ? Slid(slider, data, gesture, actions)
+               : Recorded(actions, () => parameter.PersistentDataWeak = data, new PersistentDataAction(parameter, gesture))
+           select parameter.ParentObject is IDeclaredHost host ? host.Host.Assigned(actions) : unit;
+
+    private static Fin<Unit> Slid(NumberSliderObject slider, ITree data, Guid gesture, ActionList actions)
+        => from pear in Conversions.Required(data.LeafCount is 1 ? data.Pears[0] : null, subject: slider.InstanceId)
+           from number in pear.Converted<double>(slider.InstanceId)
+           from finite in Fault.Unless(double.IsFinite(number.Item), RhinoReason.Invalid, number.Item)
+           from moved in Recorded(actions, () => slider.InternalSlider.SetLimits(slider.InternalNumber.WithValue(decimal.CreateSaturating(number.Item))),
+               new GestureAction((ObjectAction)Restoring(slider), gesture))
+           select unit;
+
+    [Description("Puts the number of a slider back through its grip. The grip keeps the number and writes the data, so data alone would leave the grip behind")]
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("Grasshopper2.Parameters.Special.NumberSliderObject+SliderNumberUndoAction, Grasshopper2")]
+    private static extern object Restoring(NumberSliderObject slider);
 
     // --- [PLACING]
 

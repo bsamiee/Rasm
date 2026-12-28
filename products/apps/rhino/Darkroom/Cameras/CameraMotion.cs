@@ -9,7 +9,6 @@ using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Units;
@@ -59,7 +58,7 @@ internal static class CameraMotion {
             .. path.Path is CameraPath.AboveGround ? Seq(
                 Walked(nameof(CameraPath.AboveGround.Height), static walk => walk.Height, static (walk, height) => walk with { Height = height }),
                 Walked(nameof(CameraPath.AboveGround.Stride), static walk => walk.Stride, static (walk, stride) => walk with { Stride = stride })) : [],
-            .. path.Drawn() is CameraPath.FromPoints { Points.Count: > 1 } ? Seq(Setting(nameof(CameraPath.FromPoints.Smooth),
+            .. path.Drawn() is CameraPath.FromPoints { Timed: false, Points.Count: > 1 } ? Seq(Setting(nameof(CameraPath.FromPoints.Smooth),
                 static held => held.Drawn() is CameraPath.FromPoints drawn ? Some(drawn.Smooth) : None,
                 static (held, smooth) => held.Drawn() is CameraPath.FromPoints drawn ? Some(held.Redrawn(drawn with { Smooth = smooth })) : None, new Domain<bool>.Any())) : [],
         ];
@@ -94,7 +93,7 @@ internal static class CameraMotion {
         return CameraNavigation.Start(doc, "Camera.AddMotion",
             from method in Offered<AnimationKind>(doc, "Camera.AddMotion", [
                 ("AddView.Turntable", entry.Camera(doc).Bind(camera => IO.lift<AnimationKind>(() =>
-                    new AnimationKind.Orbit(camera.In(doc.ModelUnits).Pose.Target, Vector3d.ZAxis, double.Tau)).OnMainThread)),
+                    new AnimationKind.Orbit(camera.In(doc.ModelUnits).Target, Vector3d.ZAxis, double.Tau)).OnMainThread)),
                 ("Camera.Connect", Connected(workspace, entry.SourceId)),
                 ("AddView.FlyThrough", Rail(doc, target: false).Map<AnimationKind>(static path => new AnimationKind.Flythrough(path))),
                 ("Camera.AimAlongPath", from eye in Rail(doc, target: false)
@@ -158,7 +157,7 @@ internal static class CameraMotion {
 
     internal static IO<CameraPath> Walk(RhinoDoc doc, CameraPath path)
         => Picking(doc, Prompt.Of(Wording.Write(LocalText.Culture, "Camera.PickGround"),
-            new ObjectRequest(ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.SubD | ObjectType.Mesh) { End = new SelectionEnd.OnEnter() }).Ask(doc))
+            new ObjectRequest(ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.SubD | ObjectType.Mesh) { Maximum = None }).Ask(doc))
             .Map(static picks => picks.Map(static pick => pick.ObjectId).Distinct().Strict())
             .Bind(ground => IO.lift<CameraPath>(() => path is CameraPath.AboveGround walk ? walk with { Ground = ground } : new CameraPath.AboveGround(path, ground,
                 Quantities.As(UnitsNet.Length.FromMeters(1.65d), doc.ModelUnits), Quantities.As(UnitsNet.Length.FromMeters(0.75d), doc.ModelUnits))).OnMainThread);
@@ -169,7 +168,7 @@ internal static class CameraMotion {
                 Fault.Unless(Viewports.SpaceIn(row.Viewport).Equals(Space.Model) && pick.Point.IsValid, RhinoReason.Invalid, pick.Point).Map(_ => pick.Point)))).Ask(doc);
 
     internal static IO<T> Picking<T>(RhinoDoc doc, IO<T> pick)
-        => Workspace.PickingCamera(doc, MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> pick);
+        => Workspace.PickingCamera(doc, FinishingPanel.Interface.Prompted(doc, pick));
 
     internal static IO<Unit> EditGrips(RhinoDoc doc, CameraPath.FromCurve path)
         => IO.lift(() => path.Find(doc).Bind(curve => Fault.Unless(curve.EnableEditPointGrips() || curve.EnableGrips(Guid.Empty), RhinoReason.Declined, path.CurveId)).Map(_ => {
@@ -303,7 +302,7 @@ internal static class CameraCommands {
         };
 
     private static IO<Unit> Entered<T>(CommandRun run, Bound<T> value) where T : notnull
-        => run.Ask(value.Name, new ValueRequest<T>(value.Domain) { Default = value.Value }).Bind(entered => value.Write(EditPhase.Commit, entered.Value));
+        => run.Ask(value.Name, new ValueRequest<T>(value.Domain) { Default = value.Value }).Bind(entered => value.Write(EditPhase.Commit, entered));
 
     private static IO<Unit> Moving(CommandRun run, Func<Workspace, QueuedRender, AnimationSeries, IO<Unit>> act)
         => from workspace in Workspace.Read(run.Document)

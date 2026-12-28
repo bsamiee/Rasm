@@ -43,7 +43,7 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
             new(4, "red old oak", "plain"),
         ];
         _ = await store.Run(Tables.Write(WriteMode.Insert, rows)).RunAsync(token);
-        SearchMode.Lexical query = new(SearchQuery.Parse("\"red oak\" -obsolete").ThrowIfFail());
+        SearchRequest query = new(SearchQuery.Parse("\"red oak\" -obsolete").ThrowIfFail());
         Seq<Hit<Sheet>> hits = await store.Run(SearchIndex.Query<Sheet>(query, 4)).RunAsync(token);
         Assert.Equal(Seq(2, 1), hits.Map(static hit => hit.Value.Id));
         Assert.True(hits[0].Score > hits[1].Score);
@@ -55,14 +55,29 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
     }
 
     [Fact]
+    public async Task APersianRowIsFoundHoweverAKeyboardWritesItAndOnlyWhereEveryWordStands() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreAddress address = await AddressAsync(Sheets);
+        await using Store store = await address.Open(Now).RunAsync(token);
+        _ = await store.Run(Tables.Write<Sheet>(WriteMode.Insert, [
+            new(1, "کتاب\u200Cخانه\u0654 م\u064Fدیر", "۱۴۰۵"), new(2, "کتاب مدیر", "۱۴۰۴"), new(3, "خانه", "۱۴۰۵"),
+        ])).RunAsync(token);
+        SearchRequest typed = new(SearchQuery.Parse("\u0643تاب خانه مد\u064Aر ١٤٠٥").ThrowIfFail());
+        Hit<Sheet> hit = Assert.Single(await store.Run(SearchIndex.Query<Sheet>(typed, 3)).RunAsync(token));
+        Assert.Equal(1, hit.Value.Id);
+        Assert.Equal(["کتاب", "خانه\u0654", "م\u064Fدیر"], hit.Highlights.Bind(static field => field.Spans.Map(span => (field.Field, Span: span)))
+            .Filter(static found => string.Equals(found.Field, nameof(Sheet.Title), StringComparison.Ordinal)).Map(found => hit.Value.Title[found.Span]));
+    }
+
+    [Fact]
     public async Task AFilteredNearestNeighborCanLieBeyondEveryUnfilteredCandidate() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync(Points(index, quantization, dimensions: 8));
         await using Store store = await address.Open(Now).RunAsync(token);
         Seq<Point> points = toSeq(Enumerable.Range(1, 64).Select(static id => new Point(id, id >= 60, new float[] { id, 0, 0, 0, 0, 0, 0, 0 })));
         _ = await store.Run(Tables.Write(WriteMode.Insert, points)).RunAsync(token);
-        Filter<Point> visible = Filter.Compare(static (Point point) => point.Visible, value: true);
-        SearchMode.Vector origin = new(new float[8]);
+        Filter<Point> visible = Filter.Of(static (Point point) => point.Visible);
+        SearchRequest origin = new(Nearest: new ReadOnlyMemory<float>(new float[8]));
         Seq<Hit<Point>> nearest = await store.Run(SearchIndex.Query(origin, 2, Some(visible))).RunAsync(token);
         Assert.Equal(Seq(60, 61), nearest.Map(static hit => hit.Value.Id));
         Assert.Equal(1d / 61d, nearest[0].Score, 10);
@@ -77,14 +92,14 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
             new(1, "notes", "oak oak oak"), new(2, "index", "oak oak"), new(3, "notes", "oak"),
         ])).RunAsync(token);
         SearchGrammar grammar = new(FieldAliases: HashMap(("section", nameof(Sheet.Title))));
-        SearchMode.Lexical mode = new(SearchQuery.Parse("oak SECTION:notes", grammar).ThrowIfFail());
-        Filter<Sheet> eligible = Filter.Compare(static (Sheet row) => row.Id, 1, CompareOp.Gt);
+        SearchRequest mode = new(SearchQuery.Parse("oak SECTION:notes", grammar).ThrowIfFail());
+        Filter<Sheet> eligible = Filter.Of(static (Sheet row) => row.Id > 1);
         Assert.Equal(3, Assert.Single(await store.Run(SearchIndex.Query<Sheet>(mode, 1, eligible)).RunAsync(token)).Value.Id);
     }
 
     [Theory]
     [InlineData(HybridFusion.ReciprocalRank)]
-    [InlineData(HybridFusion.WeightedLinear)]
+    [InlineData(HybridFusion.MaxScore)]
     public async Task ShiftingTheWeightReversesTheWinnerWithoutDroppingTheVectorOnlyHit(HybridFusion fusion) {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync(Passages);
@@ -92,7 +107,7 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
         _ = await store.Run(Tables.Write<Passage>(WriteMode.Insert, [
             new(1, "oak", new float[] { 3, 4 }), new(2, "ash", new float[] { 1, 0 }),
         ])).RunAsync(token);
-        SearchMode.Hybrid lexical = new(SearchQuery.Parse("oak").ThrowIfFail(), new float[] { 1, 0 }, 0.01d, fusion);
+        SearchRequest lexical = new(SearchQuery.Parse("oak").ThrowIfFail(), new ReadOnlyMemory<float>([1, 0])) { VectorWeight = 0.01d, Fusion = fusion };
         Seq<Hit<Passage>> words = await store.Run(SearchIndex.Query<Passage>(lexical, 2)).RunAsync(token);
         Seq<Hit<Passage>> vectors = await store.Run(SearchIndex.Query<Passage>(lexical with { VectorWeight = 0.99d }, 2)).RunAsync(token);
         Assert.Equal(Seq(1, 2), words.Map(static hit => hit.Value.Id));
@@ -107,6 +122,6 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
     public async Task NonFiniteCoordinatesAreRefusedBeforeRanking(float coordinate) {
         StoreAddress address = await AddressAsync(Points(index, quantization, dimensions: 2));
         await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(store.Check(SearchIndex.Query<Point>(new SearchMode.Vector(new float[] { 1, coordinate }), 1)), StorageReason.Invalid);
+        _ = Expect.FailedReason(store.Check(SearchIndex.Query<Point>(new SearchRequest(Nearest: new ReadOnlyMemory<float>([1, coordinate])), 1)), StorageReason.Invalid);
     }
 }

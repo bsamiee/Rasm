@@ -1,7 +1,6 @@
 #include "spacings.h"
 
 #import <Metal/MTLBuffer.h>
-#import <Metal/MTLTypes.h>
 
 #include <algorithm>
 #include <array>
@@ -31,7 +30,6 @@
 #include "following.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/repeats.h"
 #include "library.hpp"
 #include "records.hpp"
@@ -40,9 +38,6 @@
 using data::outcomes::each;
 using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
-using graphics::scheduling::Pass;
-using graphics::scheduling::Range;
-using graphics::scheduling::Schedule;
 
 #pragma clang assume_nonnull begin
 
@@ -93,11 +88,6 @@ struct Closing {
 struct Solved {
     double value;
     float change;
-};
-
-struct Variant_buffers {
-    std::vector<Pass> passes{};
-    id<MTLBuffer> steps{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -329,43 +319,28 @@ auto spacing_rows(std::vector<Pattern_record> records, std::span<const std::span
 
 // --- [MEASURING]
 
-auto prepared(const Library& library, const Node& node, const Pattern_record& record) -> std::expected<Variant_buffers, Failure> {
-    constexpr auto row = material_stated_steps_limit * sizeof(Pattern_steps);
-    const auto& definition = *library.catalog->record(node.stage);
-    const auto steps = scheduling::buffer(library.queue->memory(), record.variants() * row, MTLResourceStorageModeShared);
-    return steps.and_then([&](id<MTLBuffer> found) {
-        Variant_buffers made{.steps = found};
-        const auto varied = [&](std::size_t variant) -> std::expected<void, Failure> {
-            return with_made_lists(definition, record.written(node.made, variant), node.place).and_then([&](const Record_bytes& bytes) {
-                return uploaded(library.queue->memory(), bytes).transform([&](id<MTLBuffer> held) {
-                    made.passes.push_back({
-                        .kernel = {.name = record.kernel},
-                        .grid = MTLSizeMake(1U, 1U, 1U),
-                        .arguments = {{.slot = 0U, .value = Range{.buffer = held, .offset = bytes.laid_at(record.at)}}, {.slot = 1U, .value = Range{.buffer = found, .offset = variant * row}}},
-                        .written = {found},
-                    });
-                });
-            });
-        };
-        return each(std::views::indices(record.variants()), varied).transform([&] { return std::move(made); });
-    });
-}
-
 auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
     const auto& library = *program.library;
     auto records = pattern_records(program.surfaces, *library.catalog, [&](std::string_view kernel) { return library.queue->library(std::string{kernel}) != nil; });
-    std::vector<Variant_buffers> variants{};
-    const auto prepare = [&](const Pattern_record& record) {
-        return prepared(library, program.surfaces.nodes[record.node], record).transform([&](Variant_buffers made) { variants.push_back(std::move(made)); });
+    std::vector<Question> questions{};
+    const auto vary = [&](const Pattern_record& record) {
+        const auto& node = program.surfaces.nodes[record.node];
+        return each(std::views::indices(record.variants()), [&](std::size_t variant) {
+            return with_made_lists(*library.catalog->record(node.stage), record.written(node.made, variant), node.place).transform([&](Record_bytes made) {
+                questions.push_back({.kernel = record.kernel, .record = std::move(made), .at = record.at});
+            });
+        });
     };
-    const auto run = [&] { return library.queue->submit([&](Schedule& schedule) { return each(variants, [&](const Variant_buffers& made) { return schedule.run(std::span{made.passes}); }); }); };
-    const auto read = [&] {
-        const auto steps = variants | std::views::transform([](const Variant_buffers& made) static {
-            return data::outcomes::borrowed(static_cast<const Pattern_steps*>(made.steps.contents), made.passes.size() * material_stated_steps_limit);
-        }) | std::ranges::to<std::vector>();
+    const auto read = [&](id<MTLBuffer> _Nullable found) {
+        auto left = data::outcomes::borrowed(static_cast<const Pattern_steps*>(found.contents), questions.size() * material_stated_steps_limit);
+        std::vector<std::span<const Pattern_steps>> steps{};
+        std::ranges::for_each(records, [&](const Pattern_record& record) {
+            const auto own = steps.emplace_back(left.first(record.variants() * material_stated_steps_limit));
+            left = left.subspan(own.size());
+        });
         return spacing_rows(std::move(records), steps);
     };
-    return each(records, prepare).and_then([&] { return variants.empty() ? std::expected<void, Failure>{} : run(); }).transform(read);
+    return each(records, vary).and_then([&] { return asked(library, questions, material_stated_steps_limit * sizeof(Pattern_steps)); }).transform(read);
 }
 
 }

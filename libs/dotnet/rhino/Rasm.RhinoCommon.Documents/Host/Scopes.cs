@@ -1,4 +1,8 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Traversals;
@@ -32,9 +36,29 @@ file sealed class Lease<T>(T value, Func<T, IO<Unit>> release) {
             .Bind(close => close is null ? unitIO : close(Value).Blocking);
 }
 
+file sealed class LayeredProperty<T>(Func<T> read, Action<T> write) {
+    private readonly LinkedList<Func<T, T>> _changes = [];
+    private T? _original;
+
+    internal void Add(LinkedListNode<Func<T, T>> change) {
+        _original = _changes.Count is 0 ? read() : _original;
+        _changes.AddLast(change);
+        Write();
+    }
+
+    internal void Remove(LinkedListNode<Func<T, T>> change) {
+        if (change.List is null) return;
+        _changes.Remove(change);
+        Write();
+    }
+
+    private void Write() => write(_changes.Aggregate(_original!, static (held, change) => change(held)));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Scopes {
+    private static readonly ConditionalWeakTable<object, ConcurrentDictionary<PropertyInfo, object>> s_layered = [];
 
     // --- [RELEASES]
 
@@ -45,6 +69,17 @@ public static class Scopes {
 
     public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value)
         => IO.lift(read).Bind(prior => Released(IO.lift(() => write(prior)).OnMainThread) >> IO.lift(() => write(value))).OnMainThread;
+
+    [Description("Changes a host's property for the scope. Scopes that hold one property together can end in any order, and the last one puts the original value back")]
+    public static IO<Unit> Changed<TOwner, T>(TOwner owner, Expression<Func<TOwner, T>> property, Func<T, T> change, Action<TOwner, T>? write = null) where TOwner : class
+        => (from member in IO.lift(Fin<PropertyInfo> () => property.Body is MemberExpression { Member: PropertyInfo { CanRead: true, CanWrite: true } held }
+                ? held : Fault.Of(RhinoReason.Unsupported, property))
+            let layered = (LayeredProperty<T>)s_layered.GetOrCreateValue(owner).GetOrAdd(member, held => new LayeredProperty<T>(
+                () => (T)held.GetValue(owner)!, value => (write ?? ((target, next) => held.SetValue(target, next)))(owner, value)))
+            let layer = new LinkedListNode<Func<T, T>>(change)
+            from released in Released(IO.lift(() => layered.Remove(layer)).OnMainThread)
+            from changed in IO.lift(() => layered.Add(layer))
+            select unit).OnMainThread;
 
     public static IO<T> Retained<T>(T live, IO<T> acquire) where T : class
         => IO.env.Bind(environment => acquire.Scoped(Some(environment)).Bind(value =>

@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
@@ -8,11 +9,11 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Blur: RenderedEffect {
-    public enum Opening: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Blur: RenderedEffect {
+    @TaggedCodable(tag: "kind") public enum Opening: Equatable, Sendable {
         case even(softness: Float = 0.42)
-        case lens(Lens_pupil, highlights: Float = 0)
-        case picture(Image, highlights: Float = 0)
+        case lens(_ pupil: Lens_pupil, highlights: Float = 0)
+        case picture(_ picture: FieldPicture, highlights: Float = 0)
     }
 
     public var radius: EffectLength = 12
@@ -50,13 +51,13 @@ public import SwiftUI
     private func draw(_ record: imaging_blur, in frame: EffectFrame) -> EffectDraw {
         let (wide, narrow) = (abs(Double(record.radius.x)), abs(Double(record.radius.y)))
         let (along, across) = (cos(angle.radians), sin(angle.radians))
-        let (image, reach): (Image?, CGSize) =
+        let (picture, reach): (FieldPicture?, CGSize) =
             switch opening {
             case .even: (nil, CGSize(width: hypot(wide * along, narrow * across), height: hypot(wide * across, narrow * along)))
             case .lens: (nil, .square(lens_reach(record.pupil) * Float(max(wide, narrow))))
-            case .picture(let image, _): (image, CGSize(width: abs(wide * along) + abs(narrow * across), height: abs(wide * across) + abs(narrow * along)))
+            case .picture(let picture, _): (picture, CGSize(width: abs(wide * along) + abs(narrow * across), height: abs(wide * across) + abs(narrow * along)))
             }
-        return EffectDraw(record, picture: image.map(FieldPicture.image), reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true)
+        return EffectDraw(record, picture: picture, reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true)
     }
 
     // --- [TEXTURES]
@@ -64,14 +65,24 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
+        let opened = try graph.texture(of: opening.drawing, over: textures, in: frame)
         let work = imaging_blur_work(blur: record(in: frame, share: share.value), frame: imaging_blur_frame(frame, of: source)).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, opening: textures.picture, into: output))]
+            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, opening: opened, into: output))]
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Blur.Opening {
+    fileprivate var drawing: FieldPicture? {
+        switch self {
+        case .even, .lens: nil
+        case .picture(let picture, _): picture
+        }
+    }
+}
 
 extension imaging_blur_frame {
     internal init(_ frame: EffectFrame, of picture: any MTLTexture) {

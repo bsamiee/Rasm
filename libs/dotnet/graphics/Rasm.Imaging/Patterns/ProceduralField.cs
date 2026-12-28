@@ -24,10 +24,14 @@ public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture
 
     internal bool Whole => Value is 1f && !IsVarying;
 
-    [Description("What it follows, between the share it keeps where the picture is 0 and the whole of it where the picture is 1. None where it is the same everywhere")]
-    public Option<(Field Field, FieldAnswer Answer)> Followed
-        => Coverage.Filter(_ => IsVarying).Map(picture => (Field.Of(Some(picture)), FieldAnswer.Straight((0f, Value * Least), (1f, Value))));
+    [Description("It at each place, between the share it keeps where the picture is 0 and the whole of it where the picture is 1. None where it is the same everywhere")]
+    public Option<Field> Followed => Coverage.Filter(_ => IsVarying).Map(picture => Field.Of(Some(picture)).X.Through((0f, Value * Least), (1f, Value)));
 
+    [Description("Share of that magnitude at each place, from 0 to 1. None where it is the same everywhere")]
+    internal Option<Picture> Shares
+        => Coverage.Filter(_ => IsVarying).Map(Picture (coverage) => new Picture.Point(coverage.Opaque, new ColorTransform.Range(Some((0f, Least * Value / Magnitude)), Some((1f, Value / Magnitude)))));
+
+    [Description("Farthest it goes from 0")]
     public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
 }
 
@@ -40,14 +44,9 @@ public closed record ProceduralField {
         public float Persistence { get; init; } = 1.9f;
     }
 
+    [Description("Matter a noise forms, with its colors worked out and the place of a sun behind it in its own lengths")]
     public sealed record DensityLayer(
-        NoiseSource Source, NoiseSource Bend, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
-        Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction, float Contrast, Vector2 Lighting, float Shadow,
-        float Lit, float Risen, float Level, float Bank) : ProceduralField {
-        [Description("Lengths the matter is carried to the right for each it stands higher")] public float Lean { get; init; }
-        [Description("Place of a sun behind it and the distance of the eye before it, in lengths of the matter, with the light added around that sun and how closely it gathers there")]
-        public Option<(Vector3 Sun, float Light, float Gathering)> Backlight { get; init; }
-    }
+        NoiseTexture Settings, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding, Option<Vector2> Sun) : ProceduralField;
 
     // --- [GUIDES]
 
@@ -77,8 +76,8 @@ public closed record ProceduralField {
 
     public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : ProceduralField;
 
-    public sealed record Peaks(
-        Picture Input, Picture Finest, Picture Fine, Picture Coarse, Picture Coarsest, Picture Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
+    [Description("Where the light of a picture stands above its surroundings. The size is the radius of the largest peak in pixels")]
+    public sealed record Peaks(Picture Input, float Size, float Stops, float Within, Gamut Working) : ProceduralField;
 
     // --- [OPTICS]
 
@@ -184,17 +183,13 @@ public closed record ProceduralField {
         public Option<Picture> WholeDepth { get; init; }
     }
 
-    [Description("A picture seen through a wet pane, whose drops a renderer keeps from frame to frame")]
-    public sealed record WetPane(Skies.WetPane Settings, Picture Scene, [property: Description("Seconds since the storm began")] double Time, NodaTime.Duration Step) : ProceduralField {
-        [Description("Larger picture this one is a part of, with the place of its first pixel there. The pane covers all of it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-        [Description("Scene behind the whole pane at any size, for a part of a larger picture. Without it drops show that part alone")] public Option<Picture> Whole { get; init; }
-        [Description("Water on the pane, drawn as it is in place of the drops of a storm: height in millimeters, slope to the right and down, and micrometers of fog")] public Option<Picture> Form { get; init; }
-    }
-
     [Description("A scene wetted, flooded or snowed under by a storm. Linear Rec.709")]
     public sealed record GroundWeather(Skies.GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
+        [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Light of that larger picture at any size. Without it wet ground mirrors this part alone")] public Option<Picture> Whole { get; init; }
+        public Option<Picture> WholeDepth { get; init; }
         [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
     }
 

@@ -49,9 +49,9 @@ public sealed class TableTests(RasterFixture ui) {
     [Fact]
     public void ARowMovesInItsTableWhateverFormTheTableHandsItOnIn() {
         Seq<Key> keys = [new Key.Named("brick"), new Key.Named("slate"), new Key.Named("glass")];
-        Atom<Seq<(Seq<Key> Rows, Key Beside, Placement At)>> moved = Atom(Seq<(Seq<Key> Rows, Key Beside, Placement At)>());
+        Atom<Seq<(Seq<Key> Rows, Key Beside, DropPosition At)>> moved = Atom(Seq<(Seq<Key> Rows, Key Beside, DropPosition At)>());
         CollectionView<Key> table = Tabled<Key>(keys, identity, [new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
-            Moved = Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((rows, beside, at) => Observe(moved)((rows, beside, at))),
+            Moved = Some<Func<Seq<Key>, Key, DropPosition, Fin<IO<Unit>>>>((rows, beside, at) => Observe(moved)((rows, beside, at))),
             Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => "brick"),
         };
         Mount mount = ui.Open(table, new SKSize(320f, 240f));
@@ -61,7 +61,7 @@ public sealed class TableTests(RasterFixture ui) {
         _ = Dispatch(mount, (Pointer(EditPhase.Begin, new SKPoint(from.MidX, from.MidY)), 10, None), (Pointer(EditPhase.Preview, below), 40, None),
             (Pointer(EditPhase.Commit, below), 70, None));
 
-        Assert.Equal((Seq(keys[0]), keys[2], Placement.After), Assert.Single(moved.Value));
+        Assert.Equal((Seq(keys[0]), keys[2], DropPosition.After), Assert.Single(moved.Value));
     }
 
     [Fact]

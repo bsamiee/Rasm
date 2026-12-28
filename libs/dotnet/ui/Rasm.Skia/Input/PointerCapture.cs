@@ -121,7 +121,7 @@ internal closed record PointerCapture {
         return (movable.Bind(held => Pointers.Edge(held.Frame, held.Tree, at).Map(edge => Grabbed(held.Frame, Some(edge))))
             || (from top in hits.Head
                 from scroller in Pointers.Thumb(map, top)
-                select (mount with { Pointers = mount.Pointers with { Capture = new Handle(top, at, scroller.Value) } }).Handled)
+                select (mount with { Pointers = mount.Pointers with { Capture = new Handle(top, at, scroller.Thumb) } }).Handled)
             || lifted.Filter(static held => held.Opens).Map(static held => held.Next)
             || mount.Chained(map, map.Chain(hits), hits.Head, InputAction.Press, Pointers.Staged(map, pane, at), (owner, over) => Pressed(mount, owner, over, pointer, now))
             || (from over in hits.Head
@@ -150,7 +150,7 @@ internal closed record PointerCapture {
                    let trail = owner.Interaction.RecordsTrail
                    let press = Pressing(mount, pointer) with {
                        RecordsTrail = trail,
-                       Trail = trail ? [new StrokePoint(pointer.At, now) { Stylus = pointer.Stylus }] : [],
+                       Trail = trail ? [new PointerPoint(pointer.At, now) { Stylus = pointer.Stylus }] : [],
                    }
                    let aim = new HitTarget(tree, owner with { Interaction = mount.Keys.Editing(owner) }, over)
                    let held = owner.Interaction is Interaction.Press button ? button.Held : Option<Func<bool, IO<Unit>>>.None
@@ -176,8 +176,8 @@ internal closed record PointerCapture {
             Handle handle => (from at in pointer.Location
                               from tree in handle.Owner.Head.Bind(held.Laid.Trees.Find)
                               from scroller in tree.ScrollerAt(handle.Owner)
-                              select held.Changed(tree.Adjust(scroller.Owner, _ => handle.Start + scroller.ThumbRatio
-                                  * scroller.Axis.Of(at - handle.From)))).IfNone(held).Handled,
+                              select held.Changed(tree.Adjust(scroller.Owner, value => scroller.ThumbRatio > 0f
+                                  ? (handle.Start + scroller.Axis.Of(at - handle.From)) * scroller.ThumbRatio : value))).IfNone(held).Handled,
             Pane grip => Shifted(held, pane, grip, pointer, now),
         };
     }

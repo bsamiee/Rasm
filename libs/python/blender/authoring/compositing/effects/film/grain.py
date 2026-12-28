@@ -31,7 +31,6 @@ from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scor
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -71,8 +70,6 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
     scan_width: Annotated[Input[Positive], msgspec.Meta(description="Width of one scan over greater frame side")] = 1.0
     tones: Tones = Tones()
     pattern: RandomPattern = RandomPattern()
-
-    requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:

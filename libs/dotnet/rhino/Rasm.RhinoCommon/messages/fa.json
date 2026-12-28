@@ -1,0 +1,20 @@
+{
+    "Press Enter when done": "پس از پایان، Enter را بزنید",
+    "Do not show again": "دیگر نشان داده نشود",
+    "Undo": "واگرد",
+    "Redo": "انجام دوباره",
+    "Clear": "پاک کردن",
+    "Move": "جابه‌جایی",
+    "Limit": "حد",
+    "  all {0}": "  همهٔ {0}",
+    "  {0} of {1} reach it": "  {0} از {1} به آن می‌رسند",
+    "Previous rows": "ردیف‌های پیشین",
+    "Next rows": "ردیف‌های بعدی",
+    "Loading": "در حال بارگذاری",
+    "Unavailable": "در دسترس نیست",
+    "Starting": "در حال راه‌اندازی",
+    "Loading {0}": "بارگذاری \u2068{0}\u2069",
+    "Loading plug-ins": "بارگذاری افزونه‌ها",
+    "Preparing viewports": "آماده‌سازی نماها",
+    "Rhino Templates": "الگوهای Rhino"
+}

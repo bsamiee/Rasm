@@ -173,6 +173,19 @@ def bordered(border: Rectangle | None, /, *, crop: bool) -> Mapping[str, Value]:
     return {"use_border": False} if border is None else {**{member: getattr(border, field) for field, member in EDGES}, "use_crop_to_border": crop, "use_border": True}
 
 
+def pixel_region(pixels: tuple[int, int, int, int], size: tuple[int, int], /) -> Rectangle:
+    """Returns the part of a frame of `size` columns and rows that is a rectangle of its pixels, for `RenderCall.region` or a render border.
+
+    Blender multiplies it by the size in single precision and drops the fraction, so each edge lies in the middle of its pixel.
+
+    Args:
+        pixels: Left, bottom, width and height, from the bottom left of the frame.
+        size: Columns and rows of the frame.
+    """
+    (x, y, width, height), (across, up) = pixels, size
+    return Rectangle(left=(x + 0.5) / across, bottom=(y + 0.5) / up, right=min((x + width + 0.5) / across, 1.0), top=min((y + height + 0.5) / up, 1.0))
+
+
 def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Rectangle]:
     """Returns the part of the frame objects cover as the scene camera sees them, for `RenderCall.region` or a render border.
 
@@ -304,4 +317,4 @@ def render_rasters(scene: bpy.types.Scene, namespace: str, /) -> Outcome[tuple[R
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Framing", "add_overscan", "base_framing", "projected_region", "remove_overscan", "render_rasters", "stated_rasters"]
+__all__ = ["Framing", "add_overscan", "base_framing", "pixel_region", "projected_region", "remove_overscan", "render_rasters", "stated_rasters"]

@@ -39,7 +39,7 @@ public sealed class LayoutTests {
     public Task AJointAlignmentAndStackUsesVisualOrderAndUndoesInOneStep()
         => Gen.Int[1, 80].Select(Gen.Int[-500, 500]).SampleAsync(static async (gap, origin) => {
             PointF[] pivots = [new(origin + 375, 196), new(origin, 72), new(origin + 159, 121)];
-            Seq<ObjectPlacement> row = [ObjectPlacement.Align(Orientation.Vertical, 0), ObjectPlacement.Space(Orientation.Horizontal, gap)];
+            Seq<ObjectPlacement> row = [new ObjectPlacement.Align(Orientation.Vertical, 0), new ObjectPlacement.Stack(Orientation.Horizontal, gap)];
             await RhinoHost.RunAsync((
                 from graph in Placed(pivots)
                 from stacked in Arranged(graph, row)
@@ -60,7 +60,7 @@ public sealed class LayoutTests {
     public Task DistributionWithoutAFixedGapKeepsTheOuterEdgesAndEqualisesTheSpaceBetweenNeighbours()
         => RhinoHost.RunAsync((
             from graph in Placed([new(300, 91), new(170, -30), new(-100, 16)])
-            from distributed in Arranged(graph, ObjectPlacement.Space(Orientation.Horizontal))
+            from distributed in Arranged(graph, new ObjectPlacement.Distribute(Orientation.Horizontal))
             from observed in IO.lift(() => Assert.Equal([new PointF(300, 91), new PointF(100, -30), new PointF(-100, 16)], Pivots(graph)))
             select unit).Bracket().OnMainThread);
 
@@ -68,7 +68,7 @@ public sealed class LayoutTests {
     public Task LayeringAndLevellingAReversedWireKeepsTheFirstTiedPivotAnchored()
         => RhinoHost.RunAsync((
             from graph in Placed([new(200, 121), new(200, 72)], (1, 0))
-            from layered in Arranged(graph, ObjectPlacement.Layered, ObjectPlacement.Level)
+            from layered in Arranged(graph, new ObjectPlacement.Layered(), new ObjectPlacement.Level())
             from observed in IO.lift(() => {
                 Assert.Equal(200f, Pivots(graph)[0].X);
                 Assert.True(Bounds(graph)[1].Right < Bounds(graph)[0].Left);
@@ -85,7 +85,7 @@ public sealed class LayoutTests {
                 Assert.True(graph.Document.Objects.Add(container));
                 Assert.All(graph.Relays.Take(2), relay => container.AddContent(relay.InstanceId));
             })
-            let grid = ObjectPlacement.SnapTo(SnapSpace.CreateOrthogonal(0, 0, 20, 30))
+            let grid = new ObjectPlacement.SnapTo(SnapSpace.CreateOrthogonal(0, 0, 20, 30))
             let moves = ObjectPlacement.Arranged(graph.Document, [container, graph[0]], [grid], SnappingSettings.Default)
             from snapped in graph.Document.Edit(("Snap", "Group"), DocumentEdit.Arrange(Seq(container.InstanceId, graph[0].InstanceId), grid))
             from observed in IO.lift(() => {
@@ -97,11 +97,30 @@ public sealed class LayoutTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    public Task MovingAGroupCarriesItsMembersAndTheWholeDockOfASliderInOneUndoStep()
+        => RhinoHost.RunAsync((
+            from graph in Placed([new(-19, 32), new(56, -79), new(127, 163), new(300, 163)])
+            let container = new GroupObject()
+            from grouped in IO.lift(() => {
+                Guid dock = Guid.NewGuid();
+                Assert.True(graph.Document.Objects.Add(container));
+                Assert.All(graph.Relays.Take(2), relay => container.AddContent(relay.InstanceId));
+                Assert.All(graph.Relays.Skip(1).Take(2), relay => relay.CustomValues.Set("Attr.Platoon", dock));
+            })
+            from moved in graph.Document.Edit(("Move", "Group"), DocumentEdit.Move(Seq(container.InstanceId, graph[0].InstanceId), new SizeF(10, -4)))
+            from observed in IO.lift(() => {
+                Assert.Equal([new PointF(-9, 28), new PointF(66, -83), new PointF(137, 159), new PointF(300, 163)], Pivots(graph));
+                graph.Document.Undo.Undo();
+                Assert.Equal([new PointF(-19, 32), new PointF(56, -79), new PointF(127, 163), new PointF(300, 163)], Pivots(graph));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
     public Task TidySeparatesOverlappingNeighboursWithoutReversingThem()
         => RhinoHost.RunAsync((
             from graph in Placed([new(30, 72), new(30, 73)])
             let overlap = Bounds(graph)[0].Bottom - Bounds(graph)[1].Top
-            from tidied in Arranged(graph, ObjectPlacement.Tidy)
+            from tidied in Arranged(graph, new ObjectPlacement.Tidy())
             from observed in IO.lift(() => {
                 Assert.True(overlap > 0f);
                 Assert.True(Bounds(graph)[0].Bottom <= Bounds(graph)[1].Top);
@@ -114,7 +133,7 @@ public sealed class LayoutTests {
             from graph in Placed([new(-100, 0), new(230, 205), new(500, 400)])
             let frame = new RectangleF(100, 100, 300, 250)
             let sizes = Bounds(graph).Map(static box => box.Size).Strict()
-            from framed in Arranged(graph, ObjectPlacement.Within(frame))
+            from framed in Arranged(graph, new ObjectPlacement.Within(frame))
             from observed in IO.lift(() => {
                 Assert.All(Bounds(graph), box => Assert.True(frame.Contains(box)));
                 Assert.Equal(sizes, Bounds(graph).Map(static box => box.Size));

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Eto.Drawing;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
@@ -75,12 +76,13 @@ public closed record DisplayImage {
             => Format.Stride(Size, RowBytes.Match(
                 Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Bytes), (nuint)Data.Length);
 
+        internal Fin<System.Drawing.Bitmap> Painted => Stride.Bind(stride => new PixelView(Size, stride, Format, Data.Span, BottomUp).ToBitmap());
+
         public Fin<DisplayBitmap> Bitmap()
-            => Stride.Bind(stride => new PixelView(Size, stride, Format, Data.Span, BottomUp).ToBitmap())
-                .Bind(bitmap => Try.lift(() => {
-                    using (bitmap)
-                        return new DisplayBitmap(bitmap);
-                }).Run());
+            => Painted.Bind(bitmap => Try.lift(() => {
+                using (bitmap)
+                    return new DisplayBitmap(bitmap);
+            }).Run());
     }
 
     public sealed record Path(VectorPath Outline) : DisplayImage {
@@ -94,17 +96,48 @@ public closed record DisplayImage {
                     points.Map(static point => new Vector2d(point.Real, point.Imaginary)).AsSpan().CopyTo(row.points);
                     return row;
                 }));
+
+        internal Path Scaled(double scale) => scale is 1d ? this : new(Outline.Transformed(Matrix3x2.CreateScale((float)scale))) {
+            Fill = Fill.Map<PathFill>(fill => fill switch {
+                System.Drawing.Color color => color,
+                ColorGradient gradient => Graded(gradient, scale),
+                PathFill.Texture texture => texture with { Placement = Transform.Scale(Point3d.Origin, scale) * texture.Placement },
+            }),
+            Stroke = Stroke.Map(pen => pen.Sized(pen.Thickness * scale, pen.ThicknessSpace, scale)),
+        };
+
+        private static ColorGradient Graded(ColorGradient gradient, double scale) {
+            ColorGradient scaled = gradient.Duplicate();
+            (scaled.StartPoint, scaled.EndPoint) = (gradient.StartPoint * scale, gradient.EndPoint * scale);
+            return scaled;
+        }
     }
 
+    // --- [DRAWING]
+
     internal IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Loaded
-        => Native.Available
-            ? Added.Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area))
-            : Scopes.Acquired(this switch {
-                Pixels pixels => IO.lift(() => pixels.Bitmap()),
-                Svg svg => svg.Raster.Bind(static pixels => IO.lift(() => pixels.Bitmap())),
-                Path => IO.fail<DisplayBitmap>(Fault.Of(RhinoReason.Unavailable, typeof(Path))),
-            }).Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(bitmap => (pipeline, area) =>
-                Try.lift(() => pipeline.DrawBitmap(bitmap, area.X, area.Y, area.Width, area.Height)).Run());
+        => this switch {
+            Svg svg => Sized(static (_, area) => area.Size, size => (svg with { Size = size }).Raster.Bind(static pixels => Scopes.Acquired(IO.lift(() => pixels.Bitmap()))), Laid),
+            Path path => Sized(static (pipeline, _) => pipeline.DotsPerPixel, scale => path.Scaled(scale).Added, Draw),
+            Pixels pixels when !Native.Available => Scopes.Acquired(IO.lift(() => pixels.Bitmap()))
+                .Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(image => (pipeline, area) => Laid(pipeline, image, area)),
+            Pixels => Added.Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area)),
+        };
+
+    private static IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Sized<TSize, T>(
+        Func<DisplayPipeline, System.Drawing.Rectangle, TSize> size, Func<TSize, IO<T>> made, Func<DisplayPipeline, T, System.Drawing.Rectangle, Fin<Unit>> draw) where TSize : IEquatable<TSize>
+        => from scope in IO.env
+           from held in IO.lift(static () => Ref(Option<Owned<(TSize Size, T Value)>>.None))
+           select fun((DisplayPipeline pipeline, System.Drawing.Rectangle area) => {
+               TSize wanted = size(pipeline, area);
+               return held.Value.Map(static drawn => drawn.Value).Filter(drawn => drawn.Size.Equals(wanted)).Match(
+                   Some: IO.pure,
+                   None: () => Scopes.Replace(held, made(wanted).Map(value => (Size: wanted, Value: value))))
+                   .Scoped(Some(scope)).RunSafe().Bind(drawn => draw(pipeline, drawn.Value, area));
+           });
+
+    private static Fin<Unit> Laid(DisplayPipeline pipeline, DisplayBitmap image, System.Drawing.Rectangle area)
+        => Try.lift(() => pipeline.DrawBitmap(image, area.X, area.Y, area.Width, area.Height)).Run();
 
     public unsafe IO<rhino_handle> Added
         => this switch {
@@ -138,8 +171,8 @@ public closed record DisplayImage {
                     .Ensuring(texture.Traverse(static owned => owned.Release).As())),
         };
 
-    private unsafe Fin<Unit> Draw(DisplayPipeline pipeline, rhino_handle drawing, System.Drawing.Rectangle destination)
-        => Native.Call<Unit>((Type: GetType(), Destination: destination), (session, _) => {
+    private static unsafe Fin<Unit> Draw(DisplayPipeline pipeline, rhino_handle drawing, System.Drawing.Rectangle destination)
+        => Native.Call<Unit>((typeof(DisplayImage), destination), (session, _) => {
             rhino_status status = HostNative.rhino_drawing_draw(session, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), drawing, destination);
             GC.KeepAlive(pipeline);
             return status;

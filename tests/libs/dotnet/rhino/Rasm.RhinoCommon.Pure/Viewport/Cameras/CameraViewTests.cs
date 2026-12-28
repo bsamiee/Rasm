@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Pure.Tests.Viewport.Cameras;
 
 public sealed class CameraViewTests {
     private static readonly CameraView s_view = new(
-        new CameraPose(Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4)),
+        Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4),
         new FrustumWindow(-1, 4, -2, 1, 1, 50), new(5, 3), default);
     private static readonly Tolerances s_tolerances = Tolerances.Validated(1e-6d, 1e-6d, 1e-6d).ThrowIfFail();
 
@@ -31,11 +31,11 @@ public sealed class CameraViewTests {
 
     [Fact]
     public void ParallelFramingPreservesWorldExtentsAndReflectionWhenDepthChanges() {
-        CameraView plan = s_view with { Pose = s_view.Pose with { Lens = new CameraLens.Parallel(2) } };
+        CameraView plan = s_view with { Lens = new CameraLens.Parallel(2) };
         CameraView clipped = plan with { Window = plan.Window with { Near = 2, Far = 100 } };
         Assert.True(plan.SameFraming(clipped));
         Assert.False(plan.SameProjection(clipped));
-        Assert.False(plan.SameFraming(clipped with { Pose = plan.Pose with { Lens = new CameraLens.Parallel(2, Reflected: true) } }));
+        Assert.False(plan.SameFraming(clipped with { Lens = new CameraLens.Parallel(2) { Scale = new Vector3d(1d, 1d, -1d) } }));
         Assert.False(plan.SameFraming(clipped with { Window = new FrustumWindow(-2, 8, -4, 2, 2, 100) }));
     }
 
@@ -45,9 +45,17 @@ public sealed class CameraViewTests {
             System.Drawing.Size pixels = new(2 * halfWidth + 1, 2 * halfHeight + 1);
             CameraView original = s_view with { Pixels = pixels };
             (CameraView padded, Rectangle crop) = original.Overscanned(0.5d).ThrowIfFail();
+            FrustumWindow source = s_view.Window;
+            FrustumWindow expanded = padded.Window;
+            double dx = (expanded.Right - expanded.Left) / padded.Pixels.Width;
+            double dy = (expanded.Top - expanded.Bottom) / padded.Pixels.Height;
 
             Assert.Equal(new Rectangle(halfWidth + 1, halfHeight + 1, pixels.Width, pixels.Height), crop);
             Assert.Equal(new System.Drawing.Size(crop.Left + crop.Right, crop.Top + crop.Bottom), padded.Pixels);
+            Assert.Equal(source.Left, expanded.Left + crop.Left * dx, precision: 12);
+            Assert.Equal(source.Right, expanded.Left + crop.Right * dx, precision: 12);
+            Assert.Equal(source.Top, expanded.Top - crop.Top * dy, precision: 12);
+            Assert.Equal(source.Bottom, expanded.Top - crop.Bottom * dy, precision: 12);
             UnitRect visible = padded.VisibleWindow(original, s_tolerances).ToFin(Fault.Of(RhinoReason.Missing, crop)).ThrowIfFail();
             Expect.Close(new((float)crop.Left / padded.Pixels.Width, (float)crop.Top / padded.Pixels.Height), visible.Low.Vector, 1e-6d);
             Expect.Close(new((float)crop.Right / padded.Pixels.Width, (float)crop.Bottom / padded.Pixels.Height), visible.High.Vector, 1e-6d);
@@ -60,26 +68,12 @@ public sealed class CameraViewTests {
     public void BothMarginsMustFitAlongsideTheDataWindow(int width, int height) => Expect.FailedReason((s_view with { Pixels = new(width, height) }).Overscanned(0.25d), RhinoReason.OutOfRange);
 
     [Fact]
-    public void SizingToTheCurrentPictureKeepsAStretchedWindowAndAnotherSizeKeepsItsShortSide() {
+    public void SizingToTheCurrentPictureKeepsAStretchedWindowAndConformingIsIdempotent() {
         CameraView stretched = s_view with { Pixels = new(10, 3) };
         Assert.Equal(stretched, stretched.Sized(stretched.Pixels).ThrowIfFail());
+        Assert.Equal(stretched, stretched.Conformed(stretched).ThrowIfFail());
         Assert.Equal(new FrustumWindow(-3.5d, 6.5d, -2d, 1d, 1d, 50d), s_view.Sized(stretched.Pixels).ThrowIfFail().Window);
     }
-
-    [Fact]
-    public void ASubjectKeptInTheShotStaysInsideEveryFormatAroundTheSameCenter()
-        => Gen.Float[0f, 1f].Array[4].Select(Gen.Int[1, 4_000], Gen.Int[1, 4_000]).Sample(static (edges, width, height) => {
-            UnitRect kept = new(UnitPoint.Clamped(new(float.Min(edges[0], edges[1]), float.Min(edges[2], edges[3]))),
-                UnitPoint.Clamped(new(float.Max(edges[0], edges[1]), float.Max(edges[2], edges[3]))));
-            FrustumWindow source = s_view.Window;
-
-            FrustumWindow sized = s_view.Sized(new System.Drawing.Size(width, height), kept).ThrowIfFail().Window;
-
-            Seq(kept.Low.X, kept.High.X).Iter(x => Assert.InRange(double.Lerp(source.Left, source.Right, (float)x), sized.Left - 1e-6, sized.Right + 1e-6));
-            Seq(kept.Low.Y, kept.High.Y).Iter(y => Assert.InRange(double.Lerp(source.Top, source.Bottom, (float)y), sized.Bottom - 1e-6, sized.Top + 1e-6));
-            Assert.Equal(source.Left + source.Right, sized.Left + sized.Right, 1e-6 * sized.Width);
-            Assert.Equal((double)width / height, sized.Aspect, 1e-6 * width / height);
-        });
 
     [Theory]
     [InlineData(0, 3)]

@@ -104,7 +104,7 @@ extension Field {
     public static func shape(
         _ figures: [field_figure], picture: FieldPicture? = nil, at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0
     ) -> Self {
-        let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: UInt32(max(0, depth)))
+        let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: UInt32(clamping: depth))
         let pictures: [FieldMember<field_shape>] = unsafe picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
         return unsafe Self(AuthoredRecord(record, [.rows(figures, at: \.figures)] + pictures))
     }
@@ -141,6 +141,6 @@ extension Field {
     }
 
     public func moved(by offset: Double = 0, pace: Double = 1, hold: Double = 0, period: Double = 0, returning: Bool = false) -> Self {
-        Self(field_time(clock: 0, offset: Float(offset), pace: Float(pace), hold: Float(max(0, hold)), period: Float(max(0, period)), returning: returning ? 1 : 0), .field(self, at: \.clock))
+        Self(field_time(clock: 0, offset: Float(offset), pace: Float(pace), hold: Float(hold), period: Float(period), returning: returning ? 1 : 0), .field(self, at: \.clock))
     }
 }

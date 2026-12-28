@@ -142,8 +142,8 @@ struct Arrangement {
         const float nearest = metal::min(metal::min(placed[0].z, placed[1].z), metal::min(placed[2].z, placed[3].z));
         const float horizon = 0x1p-12F * metal::length(float3(matrix[0].z, matrix[1].z, matrix[2].z));
         const bool ahead = nearest > horizon;
-        const auto flat = [&](const uint corner) { return placed[corner].xy / placed[corner].z; };
-        const metal::array<float2, 4> points{{flat(0U), flat(1U), flat(2U), flat(3U)}};
+        const auto flat = [&](const int corner) { return placed[corner].xy / placed[corner].z; };
+        const metal::array<float2, 4> points{{flat(0), flat(1), flat(2), flat(3)}};
         const float2 limit(window.extent[0], window.extent[1]);
         const float2 low = ahead ? metal::min(metal::min(points[0], points[1]), metal::min(points[2], points[3])) - margin : float2(0.0F);
         const float2 high = ahead ? metal::max(metal::max(points[0], points[1]), metal::max(points[2], points[3])) + margin : limit;

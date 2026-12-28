@@ -4,10 +4,8 @@ public import Rendering
 
 // --- [KEYS] ----------------------------------------------------------------------------
 
-extension Peak_key: ImageKernel {
-    public static let function = "imaging_peak_key"
-
-    public func passes(
-        from source: any MTLTexture, finest: any MTLTexture, fine: any MTLTexture, coarse: any MTLTexture, coarsest: any MTLTexture, brightest: any MTLTexture, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source, finest, fine, coarse, coarsest], sampling: [brightest])] }
+extension imaging_peak_key {
+    public func plan(of picture: any MTLTexture, into matte: any MTLTexture) -> Pass.Plan {
+        Pass.Plan(imaging_peak_key_plan, self, reading: [imaging_peak_key_role.picture: .texture(picture)], writing: [.matte: .texture(matte)], library: .imaging)
+    }
 }

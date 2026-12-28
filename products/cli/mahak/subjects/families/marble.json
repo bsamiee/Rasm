@@ -13,7 +13,7 @@
         "reference": "Fractured Veined Marble Polished Stone_13394_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_rock", "base": "emperador", "minerals": { "calcite": { "body": { "color": [0.02, 0.0165, 0.015] } }, "impurity": { "body": { "color": [0.075, 0.062, 0.055] } } } },
+            { "stage": "material_rock", "base": "emperador", "minerals": { "dolomite": { "body": { "color": [0.02, 0.0165, 0.015] } }, "impurity": { "body": { "color": [0.075, 0.062, 0.055] } } } },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },

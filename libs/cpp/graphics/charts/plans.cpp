@@ -109,7 +109,7 @@ auto planned(const chart_marks_drawing& drawing, const scheduling_request& reque
             scheduling::counts(marks.count),
             {.resources = {bins}, .records = {Record{shown}, Record{data::outcomes::borrowed(drawing.shapes, marks.shapes)}}});
         const auto sums = summed(plan, seen, marks.count);
-        kept(plan, sums, marks.count, Resource::none, plan.result(chart_marks_role_rows, scheduling::counts(marks.count)));
+        plan.deliver(chart_marks_role_rows, kept(plan, sums, marks.count));
         plan.output({.function = "chart_marks_counted", .grid = {1U, 1U, 1U}},
             as_role(chart_marks_role_counts, scheduling::buffer(4U * sizeof(std::uint32_t))),
             {.resources = {sums}, .records = {Record{marks.count}}});

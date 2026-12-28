@@ -57,7 +57,7 @@ public sealed class ObjectBlobTests(RustFs server) : BlobTests {
 public sealed class ObjectStageTests(RustFs server) : StageTests {
     protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
         S3Address address = await server.BucketAsync();
-        return (address, (key, bytes) => address.Use(store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))), Now)
+        return (address, (key, bytes) => address.Use(Now, store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))))
             .RunAsync(TestContext.Current.CancellationToken).AsTask());
     }
 
@@ -75,7 +75,7 @@ public sealed class ObjectStageTests(RustFs server) : StageTests {
         (StoreAddress address, _) = await WorkspaceAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
         _ = Expect.FailedReason(store.Check(StagedSet.Recover("jobs", NodaTime.Duration.Zero, condition)), StorageReason.Unsupported);
-        StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunAsync(token);
+        StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunAsync(token);
         _ = Expect.FailedReason(store.Check(stage.Commit(condition)), StorageReason.Unsupported);
     }
 }

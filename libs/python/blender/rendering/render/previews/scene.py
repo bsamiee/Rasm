@@ -161,8 +161,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 return (
                     combined(write(scene, settings), self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome))
                     .map(lambda *_: (staging.time or SceneFrame.of(source)).apply(scene))
-                    .bind(lambda _: combined(CAMERA_OBJECT.placed(addon, scene), SUN_OBJECT.placed(addon, scene)))
-                    .bind(partial(arranged, scene))
+                    .bind(lambda _: combined(CAMERA_OBJECT.placed(addon, scene), SUN_OBJECT.placed(addon, scene)).bind(partial(arranged, scene)))
                 )
 
             return self.scene.acquire(addon.manifest.id, lambda: bpy_call("Preview", bpy.data.scenes.new, "Preview")).bind(prepared)

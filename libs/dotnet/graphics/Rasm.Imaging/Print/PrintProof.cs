@@ -29,7 +29,7 @@ public closed record Printing : ProceduralField {
 
     [Description("Directions rows run along, averaged over so many pixels: those of strokes, then of a surface, then of a normal map, and of the picture where none of them leads. None crosses an outline")]
     public sealed record Form(Picture Picture, float Smoothing) : Printing {
-        public Seq<BrushStroke> Strokes { get; init; }
+        public Seq<LiquifyStroke> Strokes { get; init; }
         public Option<Picture> Positions { get; init; }
         public Option<Picture> Normals { get; init; }
         public Option<Picture> Outlines { get; init; }
@@ -78,9 +78,6 @@ public sealed partial record PagePhotograph {
 }
 
 public sealed partial record WholeSheet {
-    internal bool Level
-        => Folds.IsEmpty && Curls.IsEmpty && Rips.IsEmpty && Fasteners.IsEmpty && Paper.Crushing.Count is 0 && Marks.ForAll(static mark => mark.Carrying == Length.Zero);
-
     [Description("The sheet with one more rip along a line, drawn from the edge it starts at")]
     public WholeSheet Ripped(PaperRip rip, params Seq<RipPoint> line)
         => this with { Rips = Rips.Add(rip with { First = (uint)Points.Count, Count = line.Count }), Points = Points + line };
@@ -163,7 +160,7 @@ public sealed partial record PrintProof {
     }
 
     [Description("Inks laid without a fault of the press on a sheet without tooth, as a clean halftone")]
-    public PrintProof Faultless
+    public PrintProof Faultless()
         => EachPlate(static plate => plate with {
             Ink = plate.Ink with { Refusal = 0f },
             Press = plate.Press with {
@@ -171,8 +168,11 @@ public sealed partial record PrintProof {
                 Rim = Length.Zero,
                 RimGain = 0f,
                 GapLoss = 0f,
+                Rounding = Length.Zero,
                 Bite = Length.Zero,
                 Starvation = 0f,
+                LeanRight = 0f,
+                LeanDown = 0f,
                 Dryness = 0f,
                 Wear = Length.Zero,
                 Misregistration = Length.Zero,
@@ -234,14 +234,19 @@ public sealed partial record PrintProof {
 
     // --- [WINDOWS]
 
-    [Description("Farthest in meters that the ink of one place is decided by another, for a picture whose corners lie this far from the middle of the sheet")]
-    internal double Reach(double farthest) {
+    [Description("Farthest in meters that the ink of one place is decided by another, for a picture whose corners lie this far from the middle of the sheet. None where all of the picture decides it")]
+    internal Option<double> Reach(double farthest) {
         const double Deviations = 4d;
-        return Meters(Process.Separation.Trap) + Deviations * Meters(Process.Stock.Spread) + Plates.Map(plate => {
+        const double RimReach = 5d;
+        const double GapReach = 2.2d;
+        bool whole = !Fields.IsEmpty || Head.Marks.ResolutionAcross > 0f || Sheet.Marks.Exists(static mark => mark.Carrying > Length.Zero)
+            || Sheet is { Paper.Duplex: > 0f } or { Paper.Crushing.Count: > 0 } or { Folds.IsEmpty: false } or { Curls.IsEmpty: false } or { Rips.IsEmpty: false } or { Fasteners.IsEmpty: false };
+        return whole ? None : Meters(Process.Separation.Trap) + Deviations * Meters(Process.Stock.Spread) + Plates.Map(plate => {
             PrintPress press = plate.Press;
             double turned = double.Abs(plate.Turn.Radians) + Deviations * press.Skew.Radians.ToDouble() + float.Abs(plate.Stretch);
             return Far(plate.OffsetRight, plate.OffsetDown) + Deviations * Meters(press.Misregistration) + turned * farthest + Far(press.SlurRight, press.SlurDown)
                 + double.Max(Meters(press.Spread), 0d) + double.Abs(Meters(plate.Growth))
+                + double.Max(Meters(plate.Screen.Tool), plate.Screen.Ruling > 0f ? 0d : double.Max(RimReach * Meters(press.Rim), GapReach * Meters(press.Gap)))
                 + double.Max(press.Ghost > 0f ? Far(press.GhostOffsetRight, press.GhostOffsetDown) : 0d, press.Feed.Lift > 0f ? Meters(press.Feed.Circumference) : 0d);
         }).Max(0d);
 

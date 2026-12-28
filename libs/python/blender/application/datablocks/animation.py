@@ -421,20 +421,19 @@ def sample(owner: BpyStruct, path: str, frames: Iterable[float] | None = None, *
         A value for each frame, or a row for each frame when the path names a whole array. A member with no F-curve holds `default`, or its present value.
         Without frames the one row is what the member holds now.
     """
-    held = None if frames is None else tuple(frames)
+    held = () if frames is None else tuple(frames)
 
     def sampled(member: _Numbers) -> NDArray[numpy.float64]:
         block, name = member.place or (None, "")
-        curves = held_curves(block, slot) if block is not None and held is not None else None
+        curves = held_curves(block, slot) if block is not None else None
 
         def column(index: int, value: float) -> NDArray[numpy.float64]:
-            if held is None:
-                return numpy.array((value,), dtype=numpy.float64)
             if curves is None or (curve := curves.find(name, index=index)) is None:
                 return numpy.full(len(held), value if default is None else default, dtype=numpy.float64)
             return member.stored(numpy.fromiter(map(curve.evaluate, held), dtype=numpy.float32, count=len(held)))
 
-        table = numpy.stack(tuple(starmap(column, zip(member.channels, map(float, member.values), strict=True))), axis=-1)
+        now = member.values.astype(numpy.float64)[None]
+        table = now if frames is None else numpy.stack(tuple(starmap(column, zip(member.channels, now[0].tolist(), strict=True))), axis=-1)
         return table if member.whole else table[:, 0]
 
     return _Numbers.of(owner, path).bind(lambda member: bpy_call(owner, sampled, member))

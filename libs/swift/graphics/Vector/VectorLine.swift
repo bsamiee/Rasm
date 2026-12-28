@@ -52,33 +52,40 @@ extension VectorLine {
         case .cubic(_, let one, let other, let end): path.addCurve(to: placed(end), control1: placed(one), control2: placed(other))
         }
         let pieces = VectorSegment.contours(of: path.flattened(threshold: CGFloat(tolerance))).joined().map(\.endpoints)
-        let places = pieces.prefix(1).map(\.start) + pieces.map(\.end)
+        let places: [SIMD2<Float>] = pieces.prefix(1).map(\.start) + pieces.map(\.end)
         let lengths = places.adjacentPairs().map { one, other in simd_distance(one, other) }.reductions(0, +)
         let whole = max(lengths.last ?? 0, .leastNormalMagnitude)
-        return zip(places, lengths).map { place, length in Point(place, width: max(0, first + (last - first) * length / whole)) }
+        return zip(places, lengths).map { place, length in
+            let grown: Float = (last - first) * length / whole
+            return Point(place, width: max(0, first + grown))
+        }
     }
 
     public static func paths(along stations: [field_branch_station]) -> [[Point]] {
         func point(_ station: field_branch_station) -> Point { Point(SIMD2(station.position.x, station.position.y), width: 2 * station.radius) }
         return stations.indices.chunked { row, next in Int(stations[next].parent) == row + 1 }.map { path in
             let fork = Int(stations[path.lowerBound].parent)
-            return (fork > 0 ? [stations[fork - 1]] : []).map(point) + stations[path].map(point)
+            let parent: [field_branch_station] = fork > 0 ? [stations[fork - 1]] : []
+            return (parent + stations[path]).map(point)
         }.filter { path in path.count > 1 }
     }
 
     var stations: [(point: Point, distance: Float)] {
-        let held = points.filter { point in point.place.x.isFinite && point.place.y.isFinite && point.width.isFinite }.chunked { one, other in one.place == other.place }.compactMap(\.last)
+        let finite = points.filter { point in point.place.x.isFinite && point.place.y.isFinite && point.width.isFinite }
+        let held = finite.chunked { one, other in one.place == other.place }.compactMap(\.last)
         let distances = held.adjacentPairs().map { one, other in simd_distance(one.place, other.place) }.reductions(0, +)
         let all = zip(held, distances).map { point, distance in (point: point, distance: distance) }
         let end = shown * (distances.last ?? 0)
         let beyond = all.partitioningIndex { station in station.distance >= end }
-        switch (shown > 0, shown < 1 && beyond > 0 && beyond < all.count) {
+        let isInside = beyond > 0 && beyond < all.count
+        switch (shown > 0, shown < 1 && isInside) {
         case (false, _): return []
         case (true, false): return all
         case (true, true):
             let (from, to) = (all[beyond - 1], all[beyond])
             let share = (end - from.distance) / (to.distance - from.distance)
-            let cut = Point(simd_mix(from.point.place, to.point.place, SIMD2(repeating: share)), width: from.point.width + share * (to.point.width - from.point.width))
+            let width: Float = from.point.width + share * (to.point.width - from.point.width)
+            let cut = Point(simd_mix(from.point.place, to.point.place, SIMD2(repeating: share)), width: width)
             return all[..<beyond] + [(point: cut, distance: end)]
         }
     }
@@ -112,8 +119,9 @@ extension VectorLine {
             return ribbon
         }
         let extent = SIMD2(Float(target.width), Float(target.height))
+        let (across, down) = (SIMD4<Float>(2 / extent.x, 0, 0, 0), SIMD4<Float>(0, -2 / extent.y, 0, 0))
         let view = vector_ribbon_view(
-            transform: metal_packed_float4x4(rows: (SIMD4(2 / extent.x, 0, 0, 0), SIMD4(0, -2 / extent.y, 0, 0), .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: 1, nearest: 0x1p-20, moving: 0)
+            transform: metal_packed_float4x4(rows: (across, down, .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: 1, nearest: 0x1p-20, moving: 0)
         let drawing = VectorRibbons(
             strokes: pens.map(\.stroke), paints: pens.map(\.color), joined: VectorRibbons.Joined(paths: .array(paths), joints: .array(joints), distances: .array(stations.map(\.distance))), view: view,
             page: page, heights: heights, gathers: pens.contains { pen in pen.color.w < 1 || pen.stroke.medium != nil })

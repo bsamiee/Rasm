@@ -33,12 +33,12 @@
         },
         "coated_cloth": {
             "synonyms": ["imitation leather", "leatherette", "vinyl upholstery"],
-            "source": "A film laid on a woven base and pressed with the grain of milled leather. Thickness, pressure and color estimated",
+            "source": "A film laid on a woven base and pressed with the grain of milled leather, as deep everywhere as one roll leaves it. Thickness, pressure and color estimated",
             "width": 0.1,
             "stages": [
                 { "stage": "material_weave", "base": "coating_base" },
                 { "stage": "material_sheeting", "base": "upholstery_vinyl" },
-                { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell", "grain": "pebble" }] }
+                { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell", "grain": { "base": "pebble", "patching": 0.0 } }] }
             ]
         },
         "worn_coated_cloth": {
@@ -222,7 +222,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "vinyl" },
-                { "stage": "material_pressing", "base": "even", "with": [{ "stage": "material_hide", "base": "haircell", "grain": "pebble" }] },
+                { "stage": "material_pressing", "base": "even", "with": [{ "stage": "material_hide", "base": "haircell", "grain": { "base": "pebble", "patching": 0.0 } }] },
                 { "stage": "material_marks", "base": "vdi_18" }
             ]
         },

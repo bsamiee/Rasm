@@ -138,8 +138,8 @@ public sealed class ValkeyCacheTests(EvictingValkey server, Fixtures fixtures) :
         _ = await local.Run(load).RunAsync(token);
         _ = Expect.FailedReason(local.Check(load.In(new Scope.Batch())), StorageReason.Unsupported);
         _ = Expect.FailedReason(remote.Check(load), StorageReason.Unsupported);
-        _ = Expect.FailedReason(remote.Check(Cache.Evict("tiles", 1)), StorageReason.Unsupported);
-        _ = await remote.Run(Cache.Evict("tiles", "one").In(new Scope.Batch())).RunAsync(token);
+        _ = Expect.FailedReason(remote.Check(Cache.Remove("tiles", 1)), StorageReason.Unsupported);
+        _ = await remote.Run(Cache.Remove("tiles", "one").In(new Scope.Batch())).RunAsync(token);
         Assert.Equal(2, await local.Run(Cache.Entry("tiles", "one", codec).GetOrAdd(static () => IO.pure(2))).RunAsync(token));
     }
 

@@ -9,7 +9,6 @@ internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
-internal import Synchronization
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,22 +22,6 @@ internal import simd
             switch self {
             case .line(let angle): angle
             case .motion(let vectors, _): vectors.isWhole ? .zero : nil
-            }
-        }
-    }
-
-    private final class Runs: Sendable {
-        let stream = Pass.Plan.Stream()
-        private let shown = Mutex<Double?>(nil)
-
-        func interval(to time: Double, in graph: inout PassGraph) -> Double {
-            let passed = shown.withLock { shown in shown.map { shown in time - shown } } ?? 0
-            graph.onSubmission(of: self) { [self] in shown.withLock { shown in shown = time } }
-            switch passed {
-            case ..<0:
-                stream.removeAll()
-                return 0
-            default: return passed
             }
         }
     }
@@ -127,7 +110,7 @@ internal import simd
         switch record(in: frame, share: limit.value, encoding: shading_color_encoding(primaries: primaries, transfer: .linear)) {
         case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
         case let record?:
-            let runs = try textures.session.resources(of: Self.self, for: (source.width, source.height), in: graph) { _ throws(RenderingError) in Runs() }
+            let runs = try textures.session.resources(of: Self.self, for: (source.width, source.height), in: graph) { _ in TimedStream() }
             let interval = runs.interval(to: frame.context.time, in: &graph)
             let motion = try motion(session: textures.session, in: graph)
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {

@@ -78,9 +78,8 @@ public sealed class InteractionTests(RasterFixture ui) {
     private (Mount Shown, Atom<Seq<Edit<float>>> Edits) Slid(PhysicalAxis along, float value) {
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
         View face = new Interaction.Drag<float>(new Bound<float>(s_slider, "Value", Some(value), Observe(edits)) { Settable = true }, Grips.Along(along, Lens.identity<float>())) {
-            Fine = Factor.Unit,
             Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
-        }.Drawn(new PlotPlane.Track(along, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()) with {
+        }.Drawn(new PlotPlane.Track(along, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()).Styled(new DragStyle { Fine = Factor.Unit }) with {
             Key = s_slider,
             Width = Fixed(200f),
             Height = Fixed(200f),
@@ -162,9 +161,9 @@ public sealed class InteractionTests(RasterFixture ui) {
 
     [Fact]
     public void AClosedTraceClosesOnlyOnReleaseAndKeepsTheVerticesInPointerOrder() {
-        Atom<Seq<(Seq<StrokePoint> Trail, EditPhase Phase)>> strokes = Atom(Seq<(Seq<StrokePoint>, EditPhase)>());
+        Atom<Seq<(Seq<PointerPoint> Trail, EditPhase Phase)>> strokes = Atom(Seq<(Seq<PointerPoint>, EditPhase)>());
         Key key = new Key.Named(nameof(strokes));
-        Func<(Seq<StrokePoint>, EditPhase), IO<Unit>> record = Observe(strokes);
+        Func<(Seq<PointerPoint>, EditPhase), IO<Unit>> record = Observe(strokes);
         View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Positioned(Vector2.Zero, new View.Layers())) {
             Key = key,
             Width = Fixed(200f), Height = Fixed(200f),
@@ -180,11 +179,11 @@ public sealed class InteractionTests(RasterFixture ui) {
         Mount moving = Dispatch(start, (Pointer(EditPhase.Begin, first), 1, None), (Pointer(EditPhase.Preview, second), 2, None),
             (Pointer(EditPhase.Preview, third), 3, None));
 
-        Seq<StrokePoint> preview = strokes.Value.Last.IfNone(() => throw Xunit.Sdk.FailException.ForFailure("The stroke produced no preview.")).Trail;
+        Seq<PointerPoint> preview = strokes.Value.Last.IfNone(() => throw Xunit.Sdk.FailException.ForFailure("The stroke produced no preview.")).Trail;
         Assert.NotEqual(preview.Head, preview.Last);
         _ = Dispatch(moving, (Pointer(EditPhase.Commit, last), 4, None));
 
-        Seq<StrokePoint> committed = Assert.Single(strokes.Value, static stroke => stroke.Phase == EditPhase.Commit).Trail;
+        Seq<PointerPoint> committed = Assert.Single(strokes.Value, static stroke => stroke.Phase == EditPhase.Commit).Trail;
         SKPoint[] vertices = [first, second, third, last, first];
         Assert.Equal(vertices.Length, committed.Count);
         Assert.All(vertices, (point, index) => {

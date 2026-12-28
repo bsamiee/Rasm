@@ -104,9 +104,7 @@ public sealed class OperationTests(Fixtures fixtures) {
                 _ => unitIO,
             }
             select rows;
-        await using LiveView<Stored<Unit>> view = new(store, read, static row => row.Key,
-            row => new DocumentSet<int>(Collection, codec, WriteVersion: row.SchemaVersion).Put(row.Key, 1).Map(static _ => unit),
-            await store.Run(list).RunAsync(token));
+        await using LiveView<Seq<Stored<Unit>>> view = new(store, await store.Run(list).RunAsync(token), read);
         IO<Unit> tail = (IO.lift(sourceIdle.SetResult) >> idle)
             .Ensuring(IO.lift(releasing.SetResult) >> IO.liftAsync(env => released.WaitAsync(env.Token).ToUnit()));
         Source<ChangeNotice> next = new(SourceT.liftIO<IO, ChangeNotice>(IO.liftAsync(env => nextNotice.Task.WaitAsync(env.Token))));
@@ -115,18 +113,18 @@ public sealed class OperationTests(Fixtures fixtures) {
             .RunAsync(token);
         Task stopping;
         try {
-            _ = await view.Start(subscription).RunAsync(token);
+            _ = await view.Start(subscription, IO.fail<WatchSubscription>(Errors.Closed)).RunAsync(token);
             await captured.Task.WaitAsync(token);
 
             _ = await store.Run(new DocumentSet<int>(Collection, codec, WriteVersion: 3).Put("b", 2)).RunAsync(token);
-            await view.Apply(static row => row with { SchemaVersion = 2 }, "a").RunAsync(token);
-            Seq<Stored<Unit>> refreshed = await view.Read.RunAsync(token);
+            _ = await view.Apply(static _ => new DocumentSet<int>(Collection, new StoreCodec<int>.MsgPack(), WriteVersion: 2).Put("a", 1).Map(static _ => unit)).RunAsync(token);
+            Seq<Stored<Unit>> refreshed = (await view.Read.RunAsync(token)).Value;
             resume.SetResult(unit);
             nextNotice.SetResult(notice);
             await staleSettled.Task.WaitAsync(token);
             await sourceIdle.Task.WaitAsync(token);
             Assert.Equal(Seq(("a", Some(2)), ("b", Some(3))), refreshed.Map(static row => (row.Key, row.SchemaVersion)));
-            Assert.Equal(refreshed, await view.Read.RunAsync(token));
+            Assert.Equal(refreshed, (await view.Read.RunAsync(token)).Value);
 
             stopping = view.DisposeAsync().AsTask();
             await releasing.Task.WaitAsync(token);
@@ -167,7 +165,7 @@ public sealed class OperationTests(Fixtures fixtures) {
     [Fact]
     public void ADeepFilterPreservesTheComparisonAndTheParityOfItsNegations() {
         const int Depth = (1 << 17) + 1;
-        Filter<Lot> nested = Enumerable.Range(0, Depth).Aggregate(Filter.Compare(static (Lot row) => row.Number, 7), static (filter, _) => !filter);
+        Filter<Lot> nested = Enumerable.Range(0, Depth).Aggregate(Filter.Of(static (Lot row) => row.Number == 7), static (filter, _) => !filter);
         Expression<Func<Lot, bool>> predicate = nested.Predicate(new MappingSchema()).ThrowIfFail();
         (bool negated, Expression leaf) = Enumerable.Range(0, Depth).Aggregate(
             (Negated: false, Leaf: predicate.Body),

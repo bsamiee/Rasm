@@ -135,8 +135,8 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                     where.Traverse(filter => dialect.ToSql(mapping, _options, filter)).As())
                 .Apply((_, unique, columns, condition) => new Definition<T>([], Indexes: [new SqliteIndex(index, unique, columns, condition)]))
                 .As(),
-            SchemaSpec<T>.Traffic => new Definition<T>([]),
-            SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Statistics or SchemaSpec<T>.Notices or SchemaSpec<T>.Partitioned or SchemaSpec<T>.ForeignKey { Period.IsSome: true }
+            SchemaSpec<T>.Traffic or SchemaSpec<T>.Statistics or SchemaSpec<T>.Notices => new Definition<T>([]),
+            SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Partitioned or SchemaSpec<T>.ForeignKey { Period.IsSome: true }
                 => Fault.Of(StorageReason.Unsupported, (table.ObjectType, spec)),
             SchemaSpec<T>.Bm25 { Name: var index, Columns: var weighted, Config: var config } => (
                     Fault.Unless(
@@ -150,7 +150,7 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                                 .Find(tokenizer => string.Equals(config, tokenizer, StringComparison.Ordinal) || config.StartsWith($"{tokenizer} ", StringComparison.Ordinal))
                                 .Map(_ => config))
                         .ToFin(Fault.Of(StorageReason.Invalid, (table.ObjectType, config))))
-                .Apply((_, columns, tokenizer) => Lexical<T>(table.Name.Name, rowId, index, columns, tokenizer))
+                .Apply((_, columns, tokenizer) => Lexical<T>(table.Name.Name, rowId, index, columns, tokenizer, dialect.Folded))
                 .As(),
             SchemaSpec<T>.Vector { Name: var index, Column: var member, Dimensions: var dimensions, Metric: var metric, Kind: var kind, Quantization: var quantization } => (
                     from column in table.Described(member)
@@ -217,24 +217,31 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
     private static Fin<Definition<T>> Clause<T>(SchemaSpec<T> spec, EntityDescriptor table, ColumnRef<T> member, string text) where T : class
         => table.Described(member).Map(column => new Definition<T>([], [(column, spec, text)]));
 
-    private static Definition<T> Lexical<T>(string table, string rowId, string index, Seq<(ColumnDescriptor Column, double Weight)> columns, string tokenizer) where T : class {
+    private static Definition<T> Lexical<T>(string table, string rowId, string index, Seq<(ColumnDescriptor Column, double Weight)> columns, string tokenizer,
+        Func<string, string> folded) where T : class {
         Seq<string> quoted = columns.Map(static entry => entry.Column.ColumnName.Quoted());
         string listed = string.Join(", ", quoted);
+        string source = $"{index}_source";
+        string Cells(string row) => string.Join(", ", quoted.Map(column => folded(row + column)));
         return new(
             new SqliteObject(
+                SqliteObjectKind.View,
+                table,
+                source,
+                $"CREATE VIEW {source.Quoted()}({rowId.Quoted()}, {listed}) AS SELECT {rowId.Quoted()}, {Cells("")} FROM {table.Quoted()}").Cons(new SqliteObject(
                     SqliteObjectKind.Lexical,
                     table,
                     index,
-                    $"CREATE VIRTUAL TABLE {index.Quoted()} USING fts5({listed}, content={table.Quoted('\'')}, "
+                    $"CREATE VIRTUAL TABLE {index.Quoted()} USING fts5({listed}, content={source.Quoted('\'')}, "
                     + $"content_rowid={rowId.Quoted('\'')}, tokenize={tokenizer.Quoted('\'')})")
                 .Cons(Triggers(
                     table,
                     index,
                     quoted.Add(rowId.Quoted()),
                     $"INSERT INTO {index.Quoted()}(rowid, {listed}) "
-                    + $"VALUES (new.{rowId.Quoted()}, {string.Join(", ", columns.Map(static entry => $"new.{entry.Column.ColumnName.Quoted()}"))})",
+                    + $"VALUES (new.{rowId.Quoted()}, {Cells("new.")})",
                     $"INSERT INTO {index.Quoted()}({index.Quoted()}, rowid, {listed}) "
-                    + $"VALUES ('delete', old.{rowId.Quoted()}, {string.Join(", ", columns.Map(static entry => $"old.{entry.Column.ColumnName.Quoted()}"))})")),
+                    + $"VALUES ('delete', old.{rowId.Quoted()}, {Cells("old.")})"))),
             Lexical: new SqliteLexical(index, columns));
     }
 
@@ -250,8 +257,14 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
                 $"{index}_{row.Suffix}",
                 $"CREATE TRIGGER {$"{index}_{row.Suffix}".Quoted()} AFTER {row.Event} BEGIN {row.Body}; END"));
 
-    private static Fin<Option<string>> Indexed(VectorIndexKind kind, VectorQuantization quantization, int dimensions)
-        => (kind, quantization) switch {
+    private static Fin<Option<string>> Indexed(Option<VectorIndexKind> kind, Option<VectorQuantization> quantization, int dimensions) {
+        VectorIndexKind method = kind.IfNone(VectorIndexKind.Flat);
+        VectorQuantization preferred = (method, dimensions % 8, dimensions) switch {
+            (VectorIndexKind.DiskAnn, 0, _) or (VectorIndexKind.Flat, 0, >= 256) => VectorQuantization.Bit,
+            (VectorIndexKind.DiskAnn, _, _) => VectorQuantization.Int8,
+            _ => VectorQuantization.Float32,
+        };
+        return (method, quantization.IfNone(preferred)) switch {
             (VectorIndexKind.DiskAnn or VectorIndexKind.Flat, VectorQuantization.Bit) when dimensions % 8 is not 0
                 => Fault.Of(StorageReason.Invalid, (kind, quantization, dimensions)),
             (VectorIndexKind.DiskAnn, VectorQuantization.Bit) => Some("diskann(neighbor_quantizer=binary)"),
@@ -261,4 +274,5 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
             (VectorIndexKind.Flat, VectorQuantization.Float32) => Option<string>.None,
             _ => Fault.Of(StorageReason.Unsupported, (kind, quantization)),
         };
+    }
 }

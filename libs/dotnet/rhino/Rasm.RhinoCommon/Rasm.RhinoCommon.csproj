@@ -102,11 +102,21 @@
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerImageUsage" />
         <Publicize Include="RhinoCommon:Rhino.PersistentSettings.GetValue" />
         <Publicize Include="RhinoCommon:Rhino.PersistentSettings.TryGetSettingsValue" />
+        <Publicize Include="RhinoCommon:Rhino.PlugIns.FileImportPlugIn.MakeReferenceTableName" />
+        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.AskUserForLicense" />
+        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.GetLicense" />
+        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.GetLicenseOwner" />
         <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.RegisterCommand" />
+        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.ReturnLicense" />
+        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.SetLicenseCapabilities" />
         <Publicize Include="RhinoCommon:Rhino.Render.Variant" />
         <Publicize Include="RhinoCommon:Rhino.RhinoApp.add_SettingsSaved" />
         <Publicize Include="RhinoCommon:Rhino.RhinoApp.remove_SettingsSaved" />
         <Publicize Include="RhinoCommon:Rhino.Runtime.CloudHostUtils.IsStartupDenied" />
+        <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.DismissBootSplash" />
+        <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.HasBootSplash" />
+        <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.OpenNewDocument" />
+        <Publicize Include="RhinoCommon:Rhino.Runtime.Skin.SetBootSplashProgress" />
         <Publicize Include="RhinoCommon:Rhino.SettingValue" />
     </ItemGroup>
 

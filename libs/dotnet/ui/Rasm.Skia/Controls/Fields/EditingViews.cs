@@ -142,7 +142,6 @@ public static class EditingViews {
                     Adjustment.Number number => measured.Assigned(value, index, number.Value),
                 })),
             }) {
-                Fine = measured.Fine,
                 Detents = measured.Stops.Map(project).Distinct().Strict(),
                 Face = (key, _) => new View.Layers { Accessibility = Grips.Index(key).Bind(index => measured.Spoken(index)).IfNone(AccessibilityProperties.Empty) },
             };

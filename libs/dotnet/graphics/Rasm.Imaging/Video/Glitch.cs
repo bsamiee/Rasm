@@ -64,7 +64,7 @@ public sealed record Glitch(
             },
             Evenness = 0.75f, Sizes = Patterns.Distribution.PerLevel(1f, 3), Levels = 3,
         },
-        Factor.Unit, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, MatrixCoefficients.Rec601, 0f, 0f, WrapMode.Periodic, 0) {
+        Factor.Unit, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, MatrixCoefficients.Rec709, 0f, 0f, WrapMode.Clamp, 0) {
         BlockShift = ShortSideLength.Create(0.02f),
     };
 
@@ -81,10 +81,10 @@ public sealed record Glitch(
     public ShortSideLength Split { get; init; } = ShortSideLength.Create(0f);
 
     [Description("Red separation relative to the split reach")]
-    [Usual(0d, 2d)] public float RedSplit { get; init; } = 1.3f;
+    [Usual(0d, 2d)] public float RedSplit { get; init; } = 1f;
 
     [Description("Blue separation relative to the split reach")]
-    [Usual(0d, 2d)] public float BlueSplit { get; init; } = 0.7f;
+    [Usual(0d, 2d)] public float BlueSplit { get; init; } = 1f;
 
     [Description("Range of signal corruption in stops")]
     [Range(0d, 16d)] public float CorruptionStops { get; init; } = 4f;
@@ -148,6 +148,7 @@ public sealed record Glitch(
         => new("Corruption", Default with {
             BlockShift = ShortSideLength.Create(0.008f),
             ChromaCorruption = 0.6f,
+            Wrap = WrapMode.Periodic,
         }) { Motions = [new Motion(Property.Of(static (Glitch state) => state.Blocks.Density.Value).Key, MotionCurve.Bursts.Default)] };
 
     public static EffectLook<Glitch> BlockGlitch
@@ -155,6 +156,9 @@ public sealed record Glitch(
             Aspect = Factor.Clamped(6f),
             BlockShift = ShortSideLength.Create(0.1f),
             Split = ShortSideLength.Create(0.06f),
+            RedSplit = 1.3f,
+            BlueSplit = 0.7f,
+            Wrap = WrapMode.Periodic,
         }) { Motions = Corruption.Motions.Add(new Motion(Property.Of(static (Glitch state) => state.Split).Key, MotionCurve.Bursts.Default)) };
 
     private bool Moves => (!Blocks.IsEmpty && (BlockShift.IsSome || BlockLift.IsSome || Freeze != Vector2.Zero || Clip.IsSome)) || Tear.IsSome || Drift.IsSome || Torn > 0f;

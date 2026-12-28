@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Metal;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
@@ -193,10 +194,10 @@ public sealed class MaterialPainter : ISurfacePainter {
            from evaluator in texture.Traverse(static held => use(Calls.Of(() => held.CreateEvaluator(RenderTexture.TextureEvaluatorFlags.Normal)))).As().OnMainThread
            from extent in IO.lift(PixelExtent.Validated(1_024, 512))
            select (from held in texture from sampled in evaluator select (Mode: held.GetInternalEnvironmentMappingMode(), Power: held.IsHdrCapable() ? 1f : gamma, Sampled: sampled)).Match<SceneSurroundings>(
-               Some: read => new SceneSurroundings.Panorama(new PixelFrame(System.Drawing.Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
+               Some: read => new SceneSurroundings.Panorama(Picture.Of(new PixelFrame(System.Drawing.Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
                    pixels => Seen(pixels, extent, direction => RenderTexture.GetEnvironmentMappingProjection(read.Mode, direction, out float u, out float v)
                        ? Light(read.Sampled.GetColor(new Point3d(u, v, 0d), new Vector3d(1d / extent.Width, 0d, 0d), new Vector3d(0d, 1d / extent.Height, 0d)), read.Power)
-                       : Vector4.Zero))) { Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f) },
+                       : Vector4.Zero)))),
                None: () => SceneSurroundings.Backdrop.Even(Light(color, gamma).AsVector3()));
 
     private static Vector4 Light(Color4f color, float power)
@@ -206,7 +207,7 @@ public sealed class MaterialPainter : ISurfacePainter {
         for (int y = 0; y < extent.Height; y++)
             for (int x = 0; x < extent.Width; x++) {
                 (double across, double up) = (((2 * x) + 1d) / extent.Width - 1d, 0.5d - (y + 0.5d) / extent.Height);
-                light(new Vector3d(double.SinPi(across) * double.CosPi(up), double.CosPi(across) * double.CosPi(up), double.SinPi(up))).CopyTo(pixels[(4 * (y * extent.Width + x))..]);
+                light(new Vector3d(double.CosPi(across) * double.CosPi(up), -double.SinPi(across) * double.CosPi(up), double.SinPi(up))).CopyTo(pixels[(4 * (y * extent.Width + x))..]);
             }
     }
 

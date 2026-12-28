@@ -84,13 +84,14 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 cell = shading::sample_position(position) * float(screen.lattice.columns) / float2(texture_extent(output));
+    const Screen_mark mark = screen.mark;
     const auto pictured = [&](const float2 at) {
-        const float2 place = at / float2(screen.mark.size) + 0.5F;
+        const float2 place = at / float2(mark.size) + 0.5F;
         const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
         return inside ? luminance(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}))
                       : 1.0F + metal::length(at);
     };
-    const float order = metal::is_null_texture(picture) ? marks_order(screen, cell, [&](const float2 at) { return mark_growth(screen.mark, at); }) : marks_order(screen, cell, pictured);
+    const float order = metal::is_null_texture(picture) ? marks_order(screen, cell, [&](const float2 at) { return mark.reached(at); }) : marks_order(screen, cell, pictured);
     output.write(float4(order), position);
 }
 
@@ -138,7 +139,7 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
     const uint3 position = grid_index();
     const float texel = process.texel_size;
-    const float2 sheet = printed_place(places, position.xy, Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel));
+    const float2 sheet = printed_place(process, places, position.xy, texture_extent(output));
     const auto edge = [&](const uint index, const uint lane, const float2 point) {
         const device Print_plate& plate = print_plates(process)[index];
         const float2 pictured = point - float2(process.place);
@@ -159,12 +160,13 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     constant uint& group [[buffer(2)]]) {
     const uint2 position = grid_position();
     const float texel = process.texel_size;
-    const float2 sheet = printed_place(places, position, Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position, texel));
+    const float2 sheet = printed_place(process, places, position, texture_extent(output));
     const float2 pitch = raster_pitch(settings);
     const float2 span = texel / pitch;
     const float resolved = screen_resolved(metal::min(span.x, span.y));
     const auto edges = [&](const float2 point) { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / texel; };
-    const auto mean = [&](const float2 point) { return 0.5F - area_average(raster, point / pitch, metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
+    const float2 first = float2(uint2(settings.origin.x, settings.origin.y));
+    const auto mean = [&](const float2 point) { return 0.5F - area_average(raster, point / pitch - first, metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
     const auto marked = [&](const uint index, const uint lane) {
         return smeared(process, index, sheet, [&](const float2 place) {
             const float2 point = place - float2(process.place) + 0.5F * float2(process.size);

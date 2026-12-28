@@ -35,7 +35,9 @@ public sealed partial record GlareCause {
 }
 
 [Description("Light that leaves where it was headed and lands around it, in the air, at the blades and on the glass of the lens, in the film and in the eye")]
-public sealed partial record GlareScene : IEffect<GlareScene> {
+public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareScene> {
+    public static Seq<DomainRule<GlareScene>> Domains { get; } = [DomainRule.Of(static (GlareScene state) => state.Opening, static _ => EffectFiles.Picture)];
+
     public static GlareScene Starburst { get; } = new() { Glare = Glare.Default, Causes = [], Star = Diffraction.Colorless with { Dispersion = 1f } };
 
     public static GlareScene Sparkle { get; } = new() {
@@ -62,6 +64,7 @@ public sealed partial record GlareScene : IEffect<GlareScene> {
             + Seq(new EffectLook<GlareScene>("starburst", Starburst), new EffectLook<GlareScene>("sparkle", Sparkle), new EffectLook<GlareScene>("wet_lens", WetLens) { Caption = "Wet lens" });
 
     [Description("Star a light becomes as it bends around the blades of the opening and what stands in it")] public Option<Diffraction> Star { get; init; }
+    [Description("Picture hung in the opening of the lens, by which light passes, as eyelashes or a cut shape, which its star then shows")] public Option<string> Opening { get; init; }
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
     [Description("Where dirt and drops lie on the front of the lens, which light up by the factor of the glare")] public Coverage Soil { get; init; } = CoverageSource.Soil.Default;
     [Description("Angle the greater side of the picture spans, by which the air and the eye scatter. That of the camera where none is stated, or 45 degrees")]
@@ -73,7 +76,7 @@ public sealed partial record GlareScene : IEffect<GlareScene> {
     public bool Idle => Star.IsNone && !Spreads;
 
     public EffectNeeds Needs
-        => From.Needs + Soiled.Map(static soil => soil.Needs).IfNone(EffectNeeds.None) + (Glare.Air.Scatters ? new() { OptionalGuides = [PlaneRole.Depth] } : EffectNeeds.None);
+        => new EffectNeeds { Images = Star.IsSome ? Opening.ToSeq() : [] } + From.Needs + Soiled.Map(static soil => soil.Needs).IfNone(EffectNeeds.None) + (Glare.Air.Scatters ? new() { OptionalGuides = [PlaneRole.Depth] } : EffectNeeds.None);
 
     [Description("Light from afar comes from the whole picture at a small size, so a window reads as far as the levels it draws itself and as far as a star lands")]
     public Option<EffectReach> Reach(EffectContext context)
@@ -115,13 +118,13 @@ public sealed partial record GlareScene : IEffect<GlareScene> {
     private Fin<(Picture Light, ImageFilter.Glare Spread)> Lit(Picture input, EffectContext context, double radian)
         => from coverage in From.Plane(input, context)
            let light = context.Decoded(input)
-           from starred in Star.Traverse(star => Starred(star, light, coverage, context)).As()
+           from opening in Opening.Filter(_ => Star.IsSome).Traverse(context.Image).As()
+           from starred in Star.Traverse(star => Starred(new PointSpread.Diffraction(star, context.Working) { Opening = opening.Map(static frame => Picture.Of(frame)) }, light, coverage, context)).As()
            select (starred.IfNone(light), new ImageFilter.Glare(this, radian, context.Working) { From = coverage, Distance = Glare.Air.Scatters ? context.Guide(PlaneRole.Depth) : None });
 
-    private Fin<Picture> Starred(Diffraction star, Picture light, Option<Picture> coverage, EffectContext context) {
+    private Fin<Picture> Starred(PointSpread.Diffraction star, Picture light, Option<Picture> coverage, EffectContext context) {
         ImageFilter.BrightPass bright = new(Glare.Threshold, Glare.Knee) { From = coverage };
-        return new PointSpread.Diffraction(star, context.Working)
-            .Convolved(new Picture.Point(new Picture.Filtered(light, bright with { Highlights = Glare.Highlights }),
+        return star.Convolved(new Picture.Point(new Picture.Filtered(light, bright with { Highlights = Glare.Highlights }),
                 new ColorTransform.Affine(Matrix4x4.CreateScale(context.Working.Linear(Glare.Tint).AsVector3()))), context.Canvas, WrapMode.Black)
             .Map(Picture (spread) => new Picture.Filtered(light, new ImageFilter.Residual(new Picture.Filtered(light, bright), spread)));
     }

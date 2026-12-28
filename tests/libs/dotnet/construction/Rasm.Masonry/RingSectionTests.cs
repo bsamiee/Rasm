@@ -68,6 +68,30 @@ public sealed class RingSectionTests {
     }
 
     [Fact]
+    public void RingsOfAPointedArchFillItsThicknessUpToThePoint() {
+        RingSection section = Laid(ArchType.Equilateral, new ArchRing(0.24) { Count = 21, Orders = [new(), new(), new()] });
+        Assert.Equal(section.Opening(0d, 1e-7).Area - section.Shape.Profile.Line.Opening(1e-7).Area, section.Units(1e-7).Sum(static unit => unit.Face.Area), 1e-5);
+    }
+
+    public static TheoryData<int, Seq<int>, Seq<int>> Bonds
+        => new() {
+            { 2, [2], [1, 1] },
+            { 3, [2, 1], [1, 2] },
+            { 6, [2, 2, 2], [1, 2, 2, 1] },
+        };
+
+    [Theory]
+    [MemberData(nameof(Bonds), DisableDiscoveryEnumeration = true)]
+    public void ABondedRingTurnsLongBricksAndHeadersAsAtSavannahRosewellAndNorthMainStreet(int headers, Seq<int> atFoot, Seq<int> next) {
+        Seq<MasonryUnit> units = Laid(ArchType.Semicircular, new ArchRing(0.3) { Orders = [new() { Headers = headers }] }).Units(1e-6);
+        Assert.Equal(atFoot, Lengths(-6));
+        Assert.Equal(next, Lengths(-5));
+        Assert.Equal(atFoot, Lengths(6));
+
+        Seq<int> Lengths(int place) => units.Filter(unit => unit.Address.Place == place).Map(unit => (int)double.Round(Complex.Abs(unit.Beds[0].Span) * headers / 0.3)).Strict();
+    }
+
+    [Fact]
     public void HollowCrownedBacksFollowCurvatureAndTallLancetsKeepTheirExactApex() {
         RingSection lancet = RingSection.Of(ArchShape.First(ArchType.Lancet).Risen(5d), new ArchRing(0.2)).ThrowIfFail();
         const double Radius = 25.25 + 0.2;

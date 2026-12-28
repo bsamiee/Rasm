@@ -69,7 +69,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
 
     [Description("The maps asked for where it shows them, or did when the model was opened, whichever machine and version formed them. An undo then brings them back")]
     internal Option<MaterialBake> Standing(TState state, FinishMaps maps, PixelExtent extent)
-        => (Shown.ToSeq() + _opened.Value.Filter(held => held.State.Equals(state)).Map(static held => held.Bake).ToSeq()).Choose(bake => bake.As(maps, extent)).Head
+        => (Shown.ToSeq() + _opened.Value.Filter(held => held.State.Equals(state)).Map(static held => held.Bake).ToSeq()).Choose(bake => bake.Answering(maps, extent)).Head
             .Map(bake => ignore(_opened.Swap(held => held || Some((state, bake)))).Return(bake));
 
     [Description("Whether another version of the library than the one in hand formed the maps it shows. They stay until a person forms them again")]
@@ -250,7 +250,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
 
     [Description("Every type of material a design needs, for the definition of a plug-in. Designs form on the processor unless something faster is handed over")]
     public static Seq<Registration> Registered(TimeProvider clock, Option<DesignForming> forming = default) => [
-        Registrations.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
+        Registration.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
             >> Contents.BeforeRender<DesignMaterial>(static material => material.Prepare())
             >> Contents.Changes.Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, change))
                 .PerTurn().Within(static changes => toSeq(changes.Distinct().GroupBy(static change => change.Document)).IterM(static alike => RhinoDoc.Live(alike.Key).Map(doc =>
@@ -258,7 +258,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             >> RenderEvents.SettingsChanged
                 .Choose(static change => Conversions.Present(change.Setting is RenderSetting.GammaLinearWorkflow, change.Document.RuntimeSerialNumber))
                 .PerTurn().Within(static rows => rows.Distinct().Choose(RhinoDoc.Live).IterM(Recoded), Delivery.Started).Scoped()),
-        Registrations.Content<FormedMaterial>(Contents.BeforeRender<FormedMaterial>(static material => material.Prepare())),
+        Registration.Content<FormedMaterial>(Contents.BeforeRender<FormedMaterial>(static material => material.Prepare())),
     ];
 
     [Description("Forms again those that something in the model wears. Rhino counts the uses of a material some time after an assignment, so they are looked up")]
@@ -348,12 +348,10 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     [Description("Forms the maps again by the version of the library in hand, and those of every object formed from this design as soon as an ObjectForming follows the model. They are seen as they were until then")]
     public IO<Unit> Renew
         => from forming in IO.lift(static () => Forming)
-           from walls in IO.lift(() => Walls).OnMainThread
-           from left in walls.IterM(static wall => wall.Outdated)
+           from left in IO.lift(() => Walls).OnMainThread.Bind(static walls => walls.IterM(static wall => wall.Outdated))
            from own in Outdated
            from asked in _settled.SwapIO(static _ => None)
-           from finish in IO.lift(Binding.Read).OnMainThread
-           from followed in Follow(finish)
+           from followed in IO.lift(Binding.Read).OnMainThread.Bind(Follow)
            select followed;
 
     // --- [SIMULATION]
@@ -361,7 +359,11 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     protected override IO<Unit> Simulated(MaterialFinish state, Material simulation, RenderTexture.TextureGeneration generation) {
         bool cold = generation is RenderTexture.TextureGeneration.Allow && _settled.Value != Some(state.Formation);
         bool waits = cold && Forming.IsSucc && !RhinoApp.IsOnMainThread;
-        return (waits ? Formed(state, Optional(DocumentAssoc)).Map(static bake => Some(bake)) : IO.lift(() => Shown))
+        Option<RhinoDoc> document = Optional(DocumentAssoc);
+        return (waits
+                ? +(Shown.Traverse(bake => bake.Unpack(document)).As().Bind(_ => MaterialBake.Of(state, document, (maps, extent) => Standing(state, maps, extent))).Map(static bake => Some(bake))
+                    | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, Name).Return(Shown))))
+                : IO.lift(() => Shown))
             .Bind(held => IO.lift(() => Written(held, state, simulation, generation)))
             >> when(cold && !waits, Follow(state)).As();
     }
@@ -397,19 +399,8 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
            from stages in IO.lift(MaterialBake.Stages(request.Finish).Traverse(static side => PixelExtent.Validated(side, side)).As())
            let asked = request.Preview && Standing(request.Finish, maps, stages[^1]).IsNone ? stages : [stages[^1]]
            from formed in asked.IterM(extent => when(IO.lift(() => Current(request) && !(request.Preview && _settled.Value == Some(request.Finish.Formation))),
-               Formed(request.Finish, maps, extent, gamma).Bind(bake => Live(request).Bind(_ => Kept(bake)).OnMainThread)).As())
+               Standing(request.Finish, maps, extent).Match(Some: bake => bake.Coded(gamma), None: () => MaterialBake.Of(maps, request.Finish, extent, gamma)).Bind(bake => Live(request).Bind(_ => Kept(bake)).OnMainThread)).As())
            select formed;
-
-    private IO<MaterialBake> Formed(MaterialFinish finish, Option<RhinoDoc> document)
-        => from gamma in MaterialBake.Decoding(document)
-           from unpacked in Shown.Traverse(bake => bake.Unpack(document)).As()
-           from maps in finish.Maps(document)
-           from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
-           from bake in Formed(finish, maps, extent, gamma)
-           select bake;
-
-    private IO<MaterialBake> Formed(MaterialFinish finish, FinishMaps maps, PixelExtent extent, float gamma)
-        => Standing(finish, maps, extent).Match(Some: bake => bake.Coded(gamma), None: () => MaterialBake.Of(maps, finish, extent, gamma));
 
     private IO<Unit> Completed(Request request)
         => _requested.SwapIO(active => active.Filter(held => !ReferenceEquals(held, request))).Map(unit);

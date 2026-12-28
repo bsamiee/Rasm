@@ -56,6 +56,7 @@ using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::materials::answered;
 using graphics::materials::borrowed;
+using graphics::materials::Environment;
 using graphics::materials::independent;
 using graphics::materials::levels_of;
 using graphics::materials::Library;
@@ -172,6 +173,7 @@ struct Lighting {
 struct Surface_key {
     std::vector<std::byte> whole;
     std::vector<std::byte> domain;
+    std::vector<std::byte> around;
 };
 
 struct Surface_rows {
@@ -204,6 +206,7 @@ struct Bake_place {
 
 struct Held_bake {
     Bake_place place;
+    std::vector<std::byte> around;
     std::shared_ptr<material_bake> bake;
 };
 
@@ -497,16 +500,22 @@ auto particular(const material_instance& instance) -> std::vector<std::byte> {
 
 auto surface_key(const material_shape& shape, const material_surface& surface, std::size_t slot, packed_float2 extent) -> Surface_key {
     const auto baked = [&] {
+        const auto environment = data::outcomes::borrowed(surface.environment);
+        const auto raises = [](const material_environment& stated) static {
+            const Environment held{stated};
+            return held.outline || held.normals() != nil || held.supplied(material_property_height) != nil;
+        };
+        auto around = environment.transform([&](const material_environment& stated) { return surrounded(shape, stated, slot); }).value_or(std::vector<std::byte>{});
         auto domain = facts(extent, surface.corner, surface.texels, repeats(shape, extent));
-        domain.append_range(
-            data::outcomes::borrowed(surface.environment).transform([&](const material_environment& around) { return surrounded(shape, around, slot); }).value_or(std::vector<std::byte>{}));
+        domain.append_range(environment.transform(raises).value_or(false) ? around : std::vector<std::byte>{});
         auto whole = facts(surface.program->state.get());
         whole.append_range(domain);
+        whole.append_range(around);
         whole.append_range(data::outcomes::borrowed(surface.instance).transform(particular).value_or(std::vector<std::byte>{}));
-        return Surface_key{.whole = std::move(whole), .domain = std::move(domain)};
+        return Surface_key{.whole = std::move(whole), .domain = std::move(domain), .around = std::move(around)};
     };
     const auto given = [&] { return facts(surface.texel, shape.contents == 0U ? surface.rows : nullptr, shape.contents, shape.contents == 0U ? 0UZ : slot, surface.row_mask, extent); };
-    return surface.program != nullptr ? baked() : Surface_key{.whole = given(), .domain = {}};
+    return surface.program != nullptr ? baked() : Surface_key{.whole = given(), .domain = {}, .around = {}};
 }
 
 // --- [BAKES]
@@ -535,20 +544,24 @@ auto finest_of(material_domain domain) -> material_domain {
     return domain;
 }
 
-auto opened(const material_surface& surface, const material_domain& domain, const std::optional<Bake_place>& place, std::vector<Held_bake>& bakes)
+auto opened(const material_surface& surface, const material_domain& domain, const std::optional<Bake_place>& place, const std::vector<std::byte>& around, std::vector<Held_bake>& bakes)
     -> std::expected<std::shared_ptr<material_bake>, Failure> {
     const auto instance = data::outcomes::borrowed(surface.instance);
     const auto found = std::ranges::find_if(bakes, [&](const Held_bake& held) { return place == held.place; });
     const auto edited = [&] {
         std::ranges::rotate(bakes.begin(), found, std::ranges::next(found));
-        const auto bake = bakes.front().bake;
-        return bake->edit(*surface.program, instance).transform([&] { return bake; });
+        auto& held = bakes.front();
+        const auto surroundings = data::outcomes::borrowed(surface.environment).value_or(material_environment{});
+        return held.bake->edit(*surface.program, instance, held.around != around ? std::optional<const material_environment&>{surroundings} : std::nullopt).transform([&] {
+            held.around = around;
+            return held.bake;
+        });
     };
     const auto created = [&] {
         return material_bake::create(*surface.program, instance, domain, data::outcomes::borrowed(surface.environment), place ? held_share : whole_share, scheduling_pace_shared)
             .transform([&](auto made) {
                 const std::shared_ptr<material_bake> bake{std::move(made)};
-                std::ranges::for_each(place, [&](const Bake_place& at) { bakes.insert(bakes.begin(), Held_bake{.place = at, .bake = bake}); });
+                std::ranges::for_each(place, [&](const Bake_place& at) { bakes.insert(bakes.begin(), Held_bake{.place = at, .around = around, .bake = bake}); });
                 return bake;
             });
     };
@@ -617,7 +630,7 @@ auto form_surface(const Library& library,
         return graphics::scheduling::valid({{.holds = program.state->library.get() == &library, .reason = "the program belongs to another material library"},
                                                {.holds = std::max(domain.width, domain.height) <= library.longest_side(), .reason = "the maps exceed this device's resolution"},
                                                {.holds = std::isfinite(surface.corner.x) && std::isfinite(surface.corner.y), .reason = "the bake needs a finite corner"}})
-            .and_then([&] { return opened(surface, domain, place, bakes); })
+            .and_then([&] { return opened(surface, domain, place, key.around, bakes); })
             .and_then(rendered);
     };
     return !positive(extent) ? failure(Cause::invalid, "maps state their finite positive extent in meters") : surface.program != nullptr ? baked() : supplied();
@@ -1653,10 +1666,13 @@ auto sampler_for(material_scene& scene, std::span<const std::shared_ptr<const Su
     constexpr auto most = std::uint64_t{1U} << 28U;
     auto& held = scene.samplers;
     const auto known = std::ranges::find(held, surface, &Held_sampler::surface);
-    const auto idle = std::ranges::find_if(
-        held, [&](const Held_sampler& row) { return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && row.surface->extent.x == surface->extent.x; });
+    const auto fits = [&](const Held_sampler& row) {
+        return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && row.surface->extent.x == surface->extent.x;
+    };
+    const auto own = std::ranges::find_if(held, [&](const Held_sampler& row) { return fits(row) && row.surface->source->owner == surface->source->owner; });
+    const auto idle = own != held.end() ? own : std::ranges::find_if(held, fits);
     const auto edited = [&] {
-        return graphics::materials::edit_sampler(*idle->sampler, *surface->source).transform([&] {
+        return graphics::materials::edit_sampler(*idle->sampler, *surface->source, idle->surface->key.around != surface->key.around).transform([&] {
             idle->surface = surface;
             return std::ref(*idle->sampler);
         });

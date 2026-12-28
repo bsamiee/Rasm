@@ -4,7 +4,6 @@ using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Rhino.DocObjects;
@@ -23,8 +22,6 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     protected override RhinoDocCommonTable<DimensionStyle> Host(RhinoDoc doc) => doc.DimStyles;
 
-    protected override DimensionStyle Fresh() => new();
-
     protected override DimensionStyle Copy(DimensionStyle live) => live.Duplicate();
 
     protected override string FreeName(RhinoDoc doc) => doc.DimStyles.GetUnusedStyleName();
@@ -38,19 +35,6 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     protected override int CurrentIndex(RhinoDoc doc) => doc.DimStyles.CurrentIndex;
 
     protected override bool Activate(RhinoDoc doc, int index) => doc.DimStyles.SetCurrent(index, quiet: true);
-
-    protected internal override Func<DimensionStyle, bool> InUse(RhinoDoc doc) {
-        HashSet<Guid> used = toHashSet((ObjectTarget.All.InSpace(ActiveSpace.None, ObjectType.Annotation | ObjectType.ClipPlane).Settings
-                    .Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings)))
-                + Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Bind(static definition => Conversions.Rows(definition.GetObjects())))
-            .Choose(static user => user switch {
-                AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
-                ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
-                _ => Option<Guid>.None,
-            }));
-        ILookup<Guid, Guid> children = Live(doc).ToLookup(static style => style.ParentId, static style => style.Id);
-        return row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || children[row.Id].Any(child => doc.DimStyles.Find(child, ignoreDeleted: true) is not null);
-    }
 
     // --- [CONTENT]
 
@@ -66,11 +50,6 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     }
 
     // --- [EFFECTIVE]
-
-    public static IO<System.Drawing.Bitmap> Preview(DimensionStyle style, System.Drawing.Size pixels, bool transparent = false)
-        => IO.lift(() => Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels))
-            .Bind(_ => Scopes.Acquired(Calls.Of(() => style.CreatePreviewBitmap(pixels.Width, pixels.Height, transparent))))
-            .OnMainThread;
 
     internal static IO<DimensionStyle> Parent(RhinoDoc doc, AnnotationBase annotation)
         => IO.lift(() => {
@@ -106,12 +85,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                 Action write = overridden ? () => style.SetFieldOverride(known) : () => style.ClearFieldOverride(known);
                 write();
                 return unit;
-            }))) with {
-            Holds = Some<Func<DimensionStyle, bool>>(style => style.IsFieldOverriden(field) == overridden),
-        };
-
-    public static Step<DimensionStyle> ClearAllFieldOverrides()
-        => Step.Write<DimensionStyle>(static style => IO.lift(style.ClearAllFieldOverrides)) with { Holds = Some<Func<DimensionStyle, bool>>(static style => !style.HasFieldOverrides) };
+            }))) with { Holds = style => style.IsFieldOverriden(field) == overridden };
 
     public static Step<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics)
         => Step.Write<DimensionStyle>(staged =>

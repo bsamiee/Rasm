@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB;
@@ -84,6 +85,14 @@ public sealed record ColumnRef<T> where T : class {
             || (op.IsOrdered && !Leaf.IsEnum && (Leaf == typeof(NodaTime.Instant) || Leaf == typeof(NodaTime.LocalDate) || Leaf == typeof(NodaTime.Duration)
                 || Type.GetTypeCode(Leaf) is TypeCode.String or (>= TypeCode.Char and <= TypeCode.Decimal)));
 
+    internal Option<FilterValue> Lowered(object? value)
+        => FilterValue.Optioned(value).Map(held => held switch {
+            long number when Leaf.IsEnum => FilterValue.Of(Enum.ToObject(Leaf, number)),
+            decimal number when Leaf.IsEnum => FilterValue.Of(Enum.ToObject(Leaf, decimal.ToUInt64(number))),
+            long letter when Leaf == typeof(char) => FilterValue.Of((char)letter),
+            _ => held,
+        });
+
     internal Fin<FilterValue> ParseValue(string text)
         => Try.lift(() => FilterValue.Parse(Leaf, text)).Run()
             .MapFail(error => Fault.Of(StorageReason.Invalid, (Row: typeof(T), Column: MemberName, Value: text), inner: error))
@@ -145,12 +154,12 @@ public sealed record ColumnRef<T> where T : class {
             ? Expression.MakeBinary(kind, Expression.Call(ColumnRef.s_ordinal, access, constant), Expression.Constant(0))
             : Expression.MakeBinary(kind, access, constant);
 
-    internal Fin<(Expression Equal, Expression After)> Seek(ParameterExpression row, ColumnDescriptor column, SortOrder order, FilterValue value, MappingSchema mapping)
+    internal Fin<(Expression Equal, Expression After)> Seek(ParameterExpression row, ColumnDescriptor column, ListSortDirection order, FilterValue value, MappingSchema mapping)
         => Operands(row, column, value, mapping, (access, bound) => (
             StoreMapping.Equal(access, bound),
             order switch {
-                SortOrder.Ascending => StoreMapping.GreaterThan(access, bound),
-                SortOrder.Descending => StoreMapping.LessThan(access, bound),
+                ListSortDirection.Ascending => StoreMapping.GreaterThan(access, bound),
+                ListSortDirection.Descending => StoreMapping.LessThan(access, bound),
             }));
 
     private Fin<TResult> Operands<TResult>(ParameterExpression row, ColumnDescriptor? column, FilterValue value, MappingSchema mapping,
@@ -184,10 +193,16 @@ public static class ColumnRef {
             .Strict();
 
     public static ColumnRef<T> Of<T, TValue>(Expression<Func<T, TValue>> member) where T : class
-        => Stripped(member.Body) is MemberExpression { Member: PropertyInfo property, Expression: var source } && source == member.Parameters[0]
-            ? ColumnRef<T>.Of(property)
-            : throw new ArgumentException($"{member} reads no property of its parameter", nameof(member));
+        => Read<T>(member.Body, member.Parameters[0]) ?? throw new ArgumentException($"{member} reads no property of its parameter", nameof(member));
 
-    private static Expression Stripped(Expression body)
-        => body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand } ? Stripped(operand) : body;
+    internal static ColumnRef<T>? Read<T>(Expression body, ParameterExpression row) where T : class
+        => body switch {
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand }
+                when Type.GetTypeCode(StoreSchema.Underlying(body.Type)) is var held
+                    && (held is TypeCode.Object || held >= Type.GetTypeCode(StoreSchema.Underlying(operand.Type))) => Read<T>(operand, row),
+            MemberExpression { Member: PropertyInfo property, Expression: var source } when source == row => ColumnRef<T>.Of(property),
+            MemberExpression { Member.Name: nameof(Nullable<>.Value), Expression: { } source } when Nullable.GetUnderlyingType(source.Type) is not null
+                => Read<T>(source, row),
+            _ => null,
+        };
 }

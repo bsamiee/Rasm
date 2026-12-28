@@ -1,6 +1,6 @@
 #pragma once
 
-#import <Metal/Metal.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 #include <simd/packed.h>
 
@@ -53,12 +53,12 @@ public:
     struct State {
         scheduling::Stream frames{};
         id<MTLBuffer> _Nullable measures{};
-        std::array<Placed, simulation_quantities> fields{};
+        std::array<Placed, simulation_quantity_count> fields{};
         std::vector<std::shared_ptr<const Lease>> leases{};
 
         auto texture(simulation_fluid_role role) const -> id<MTLTexture> _Nullable { return static_cast<id<MTLTexture>>(frames.resource(role)); }
 
-        auto measured(simulation_measure measure) const -> float { return data::outcomes::borrowed(static_cast<const float*>(measures.contents), simulation_measures)[measure]; }
+        auto measured(simulation_measure measure) const -> float { return data::outcomes::borrowed(static_cast<const float*>(measures.contents), simulation_measure_count)[measure]; }
     };
 
     static auto open(const simulation_domain& domain, const simulation_resolution& resolution) -> std::expected<Fluid, scheduling::Failure>;

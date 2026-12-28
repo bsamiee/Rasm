@@ -28,7 +28,7 @@ public sealed record MaterialImage(string Place, string Path, bool Color) {
     [Description("Held in memory, under a path made from its content. No file stands there until the design is saved")]
     public Option<PixelFrame> Picture { get; init; }
 
-    public IO<PixelFrame> Open() => Picture.Map(static held => IO.pure(held)).IfNone(() => ImageFile.Read(Path, values: !Color));
+    public IO<PixelFrame> Open() => Picture.Map(static held => IO.pure(held)).IfNone(() => PictureFile.Read(Path, values: !Color));
 
     [Description("One number for its content, the same in memory as in the file a design saves it to")]
     internal IO<UInt128> Digest => Picture.Match(
@@ -38,7 +38,7 @@ public sealed record MaterialImage(string Place, string Path, bool Color) {
 
     private IO<UInt128> Written(PixelFrame picture)
         => (from stream in use(static () => new MemoryStream())
-            from file in IO.lift(ImageFile.Of(picture, Path, SavedDepth))
+            from file in IO.lift(PictureFile.Of(picture, Path, SavedDepth))
             from written in file.Write(FileMetadata.Empty, stream)
             from started in IO.lift(() => stream.Position = 0L)
             from number in Read(stream)

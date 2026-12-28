@@ -57,7 +57,7 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[stitchable]] auto imaging_overlaid(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
+[[stitchable]] auto imaging_overlaid(const float4 color, const uint2 position, const uint4 part, const device uchar* const step) -> float4 {
     const imaging_overlay drawn = parameters_of<imaging_overlay>(step);
-    return overlaid(color, position, extent, drawn);
+    return overlaid(color, position + part.xy, part.zw, drawn);
 }

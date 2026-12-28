@@ -1,12 +1,13 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SurfaceRegion: Equatable, Sendable {
-    @MemberwiseInit(.public) public struct Arc: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Arc: Equatable, Sendable {
         public var middle: Angle
         public var width: Angle
     }
@@ -39,6 +40,30 @@ public struct SurfaceRegion: Equatable, Sendable {
     }
 }
 
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension SurfaceRegion: Codable {
+    private enum CodingKeys: CodingKey { case frame, radii, smoothness, hole, arc, rounding }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.container(keyedBy: CodingKeys.self)
+        let radii: [CGFloat] = try stated.decode(forKey: .radii, default: Array(repeating: 0, count: 4))
+        self.init(
+            try stated.decode(forKey: .frame), radii: try RectangleCornerRadii(stated: radii, at: stated.codingPath + [CodingKeys.radii]), smoothness: try stated.decode(forKey: .smoothness, default: 1),
+            hole: try stated.decode(forKey: .hole, default: 0), arc: try stated.decode(forKey: .arc), rounding: try stated.decode(forKey: .rounding, default: 0))
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        try stated.encode(frame, forKey: .frame)
+        try stated.encode(radii.stated, forKey: .radii)
+        try stated.encode(smoothness, forKey: .smoothness)
+        try stated.encode(hole, forKey: .hole)
+        try stated.encodeIfPresent(arc, forKey: .arc)
+        try stated.encode(rounding, forKey: .rounding)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceRegion {
@@ -57,8 +82,8 @@ extension SurfaceRegion {
     internal func record(isRTL: Bool, offset: CGPoint = .zero) -> effect_layer_region {
         let turns = arc.map { arc in SIMD2(Float(arc.middle.degrees / 360 + 0.25), Float(arc.width.degrees / 360)) } ?? .zero
         return effect_layer_region(
-            rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL),
-            part: .zero, arc: isRTL ? turns * SIMD2(-1, 1) : turns, hole: Float(min(max(hole, 0), 1)), rounding: Float(max(rounding, 0)), smoothness: Float(min(max(smoothness, 0), 1)),
-            range: 0, growth: 0, tracing: .none, first_side: 0, sides: 0, reserved: (0, 0))
+            rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL), part: .zero,
+            arc: isRTL ? turns * SIMD2(-1, 1) : turns, hole: Float(hole), rounding: Float(rounding), smoothness: Float(smoothness), range: 0, growth: 0, tracing: .none, first_side: 0, sides: 0,
+            reserved: (0, 0))
     }
 }

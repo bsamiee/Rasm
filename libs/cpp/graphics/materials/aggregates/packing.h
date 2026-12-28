@@ -1,11 +1,11 @@
 #pragma once
 
-#include "clustering.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "marks.h"
 #include "matrix.h"
 
 #ifdef __METAL_VERSION__
@@ -802,7 +802,7 @@ inline auto material_packing::shaped(const Site site, const float3 normal) const
         const bool yields = wanted.x > 0.3F;
         const float2 crowded = fold(Steps<3U>(), float2(0.0F), [&](const uint, const float2 load) {
             const float2 filled = metal::min(wanted + (yields ? 0.5F : 1.0F) * parting * coated * load * load, crowding);
-            return yields ? filled * (1.0F + 0.5F * filled * filled * filled) : metal::min(safe_div(-metal::log(1.0F - filled * filled), filled), fullest);
+            return yields ? filled * (1.0F + 0.5F * filled * filled * filled) : metal::min(safe_div(-log1p(-filled * filled), filled), fullest);
         });
         const float2 blocked = metal::exp(metal::min((shell * across + 1.2F * held.displaced) / open, 2.3F));
         const float2 loads = crowded * blocked;
@@ -811,7 +811,7 @@ inline auto material_packing::shaped(const Site site, const float3 normal) const
         const float2 ends(sizes.fine, sizes.coarse);
         const float2 inverse = safe_div(float2(1.0F), ends * ends * ends);
         const float solid = body * safe_div(3.0F * metal::log(metal::max(safe_div(ends.y, ends.x, 1.0F), 1.0F)), inverse.x - inverse.y, ends.y * ends.y * ends.y);
-        const float pitch = metal::powr(solid * occupancy * even / metal::max(loads.x, FLT_EPSILON), 1.0F / 3.0F);
+        const float pitch = metal::powr(solid * occupancy * even / metal::max(loads.x, 0x1p-40F), 1.0F / 3.0F);
         const auto entered = [&] {
             const float girth = metal::powr(slenderness, 1.0F / 3.0F);
             auto next = held.grades;

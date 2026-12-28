@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Numerics;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Interchange;
@@ -70,7 +71,7 @@ public sealed record ObjectMaps([property: Description("Texels on the longer sid
 
     private static IO<PixelFrame> Baked(TextureBake bake, TextureType role)
         => bake.Run(role).Bind(result => result switch {
-            BakedTexture.Written { Path: var path } => MaterialBake.InBackground(Imaging.Files.ImageFile.Read(path.To(), values: !MaterialTexture.Colored(role))
+            BakedTexture.Written { Path: var path } => MaterialBake.InBackground(PictureFile.Read(path.To(), values: !MaterialTexture.Colored(role))
                 .Bind(static picture => IO.lift(() => picture.Content.Encoding.IsSome ? picture.Converted(ColorEncoding.LinearSrgb) : picture))),
             BakedTexture.Canceled => IO.fail<PixelFrame>(Errors.Cancelled),
             BakedTexture.Submitted => IO.fail<PixelFrame>(Fault.Of(RhinoReason.Declined, role)),

@@ -492,8 +492,8 @@ def _displaced(node: ReadNode, /) -> Expr:
     return Expr.of(bpy.types.ShaderNodeVectorDisplacement, packed((along, out, across)).term, 0.0, scale, socket_type=bpy.types.NodeSocketVector, space="TANGENT")
 
 
-def _placed(kind: type[bpy.types.Node], inputs: Mapping[str | int, Input], /, **members: str) -> Expr:
-    """Places a shader over its inputs by name or position."""
+def _placed(kind: type[bpy.types.Node], inputs: Mapping[str, Input], /, **members: str) -> Expr:
+    """Places a shader over its inputs by name."""
     return Expr.of(kind, inputs=inputs, socket_type=bpy.types.NodeSocketShader, members=members)
 
 
@@ -509,11 +509,11 @@ def _shares(factor: Input, below: Input, above: Input, /) -> Input:
         case int() | float() if not 0.0 < factor < 1.0:
             return above if factor >= 1.0 else below
         case _:
-            return None if below is above is None else _placed(bpy.types.ShaderNodeMixShader, {0: factor, 1: below, 2: above})
+            return None if below is above is None else Expr.of(bpy.types.ShaderNodeMixShader, factor, below, above, socket_type=bpy.types.NodeSocketShader)
 
 
 def _sum(first: Input, second: Input, /) -> Input:
-    return _placed(bpy.types.ShaderNodeAddShader, {0: first, 1: second}) if first is not None and second is not None else value_or(first, second)
+    return Expr.of(bpy.types.ShaderNodeAddShader, first, second, socket_type=bpy.types.NodeSocketShader) if first is not None and second is not None else value_or(first, second)
 
 
 def _changed(shader: Input, change: Callable[[dict[str, Input]], Mapping[str, Input]], /) -> Input:

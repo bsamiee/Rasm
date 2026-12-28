@@ -238,7 +238,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     internal IO<Revision> Sent()
         => Body is UploadBody.Stored { Source: var source } && !Store.Has(Single ? Copy : S3Conditions.CopyPartSource | Completion)
             ? IO.lift(Store.Requires(S3Conditions.ReadMatching)).Bind(_ => UploadBody.Encode(Store.WriterSpillBytes, DigestKind.Xxh128,
-                output => Store.Read(source.Blob.Key, new BlobRead.Full(), Some(source.Blob.Revision), source.Version)
+                output => Store.Read(source.Blob.Key, new BlobRead(), Some(source.Blob.Revision), source.Version)
                     .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.NotFound, source.Blob.Key))))
                     .Map(static opened => opened.Content)
                     .Using(input => IO.liftAsync(env => input.CopyToAsync(output, env.Token).ToUnit())),
@@ -279,11 +279,11 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 from verified in Store.Digested(held, digest.Kind)
                 let receipt = new FileReceipt(Key, Body.Length, digest, Revision: verified.Blob.Revision) { Headers = Some(verified.Blob.Headers) }
                 from matches in IO.lift(Fault.Unless(verified.Holds(receipt), StorageReason.Corrupt, Key))
-                select receipt).Map<WriteOutcome<FileReceipt>>(static receipt => new WriteOutcome<FileReceipt>.Deduplicated(receipt));
+                select receipt).Map(static receipt => new WriteOutcome<FileReceipt>(receipt, Deduplicated: true));
     }
 
     private WriteOutcome<FileReceipt> Outcome(ContentDigest digest, Revision revision)
-        => new WriteOutcome<FileReceipt>.Created(new FileReceipt(Key, Body.Length, digest, Revision: revision) { Headers = Some(Headers with { ContentType = Some(ContentType) }) });
+        => new(new FileReceipt(Key, Body.Length, digest, Revision: revision) { Headers = Some(Headers with { ContentType = Some(ContentType) }) });
 
     // --- [MULTIPART]
 
@@ -407,7 +407,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         },
                 source switch {
                     BlobSource.Stored { Key: var key } => store.ValidKey(key).Map(static _ => unit),
-                    BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.Input or BlobSource.PathWriter => unit,
+                    BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter => unit,
                 },
                 ObjectMetadata.Validated(headers))
             .Apply((destination, _, effective) => Available(store, source, destination.When, continuation.IsSome)
@@ -439,20 +439,14 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
             BlobSource.Bytes { Data: var data } => IO
                 .lift(() => ContentDigest.Compute(digest, data.Span))
                 .Bind(computed => sent(UploadBody.Of(data), headers, HashMap((digest, computed)))),
-            BlobSource.File { Path: var path } => Encoded(path, output => IO.lift(() => new FileStream(path, new FileStreamOptions {
-                Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-            })).Using(input => (
-                from before in Stamp(input, path)
-                from _ in IO.liftAsync(env => input.CopyToAsync(output, env.Token).ToUnit())
-                from after in Stamp(input, path)
-                select before == after && output.Position == before.Length).Bind(stable => IO.lift(Fault.Unless(stable, StorageReason.Corrupt, path)))),
+            BlobSource.File { Path: var path } => Encoded(path, output => FileStamp.Of(path).Bind(stamp => stamp.Held(path,
+                    IO.lift(() => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
+                        .Using(input => IO.liftAsync(env => input.CopyToAsync(output, env.Token).ToUnit())))),
                 headers with {
                     ContentType = headers.ContentType
                         || Some(AmazonS3Util.MimeTypeFromExtension(Path.GetExtension(path.To()))).Filter(static type => type is not MediaTypeNames.Application.Octet),
                 }),
             BlobSource.Writer { Encode: var encode } => Encoded(typeof(BlobSource.Writer), encode, headers),
-            BlobSource.Input { Open: var open } => Encoded(typeof(BlobSource.Input),
-                output => open().Using(input => IO.liftAsync(env => input.CopyToAsync(output, env.Token).ToUnit())), headers),
             BlobSource.PathWriter native => IO.lift(() => Directory.CreateTempSubdirectory()).Using(
                 folder => from name in IO.lift(() => Path.ChangeExtension(Path.GetRandomFileName(), native.Suffix.Map(static ext => ext.To()).ValueUnsafe()))
                           from path in IO.lift(FilePath.From(Path.Combine(folder.FullName, name)))
@@ -469,13 +463,6 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         IO<WriteOutcome<FileReceipt>> Encoded(object subject, Func<Stream, IO<Unit>> encode, BlobHeaders effective)
             => store.Answered(subject, UploadBody.Encode(store.WriterSpillBytes, digest, encode, (body, written) => sent(body, effective, HashMap((digest, written)))));
     }
-
-    private static IO<(long Length, DateTime Written, Option<(ulong VolumeId, ulong FileId)> Identity)> Stamp(FileStream file, FilePath path)
-        => from handle in FilePublication.Identity(file.SafeFileHandle, path)
-           from linked in FilePublication.Identity(path, follow: true)
-           from matched in guard<Error>(handle.IsSome && handle == linked, () => Fault.Of(StorageReason.Corrupt, path))
-           from stamp in IO.lift(() => (file.Length, File.GetLastWriteTimeUtc(file.SafeFileHandle), handle))
-           select stamp;
 }
 
 internal sealed record MultipartSession(string UploadId, Option<ChecksumAlgorithm> Algorithm, Option<ChecksumType> ChecksumType, bool Owned,

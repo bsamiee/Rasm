@@ -7,11 +7,11 @@ public import ShadingLayout
 
 extension metal_light {
     public static func distant(toward way: SIMD3<Float>, irradiance: SIMD3<Float>, angularRadius: Float = 0.00465) -> Self {
-        imaging_irradiance_lamp(metal_light_shape_distant, .init(way), angularRadius, .init(irradiance))
+        metal_light_facing(metal_light_shape_distant, .init(way), angularRadius, .init(irradiance))
     }
 
     public static func ball(at place: SIMD3<Double>, in camera: Camera, irradiance: SIMD3<Float>, radius: Float = 0.05) -> Self {
-        imaging_irradiance_lamp(metal_light_shape_sphere, .init(camera.scene(place)), radius, .init(irradiance))
+        metal_light_facing(metal_light_shape_sphere, .init(camera.scene(place)), radius, .init(irradiance))
     }
 }
 
@@ -34,7 +34,7 @@ extension Relighting {
         record.lamps = UInt32(clamping: lamps.count)
         let reading: [relighting_role: Pass.Plan.Resource?] = measures.merging([.scene: scene]) { _, scene in scene }.mapValues { texture in .texture(texture) }
         return Pass.Plan(reading: reading, writing: results.mapValues { texture in .texture(texture) }, library: .imaging) { [record] request, storage, size, refusal in
-            unsafe lamps.withUnsafeBufferPointer { lamps in
+            lamps.withUnsafeBufferPointer { lamps in
                 unsafe withUnsafePointer(to: Relit_scene(relighting: record, present: present, lamps: lamps.baseAddress)) { scene in
                     unsafe imaging_relight_plan(scene, request, storage, size, refusal)
                 }

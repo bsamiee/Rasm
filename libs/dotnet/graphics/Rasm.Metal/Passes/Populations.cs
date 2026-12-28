@@ -31,12 +31,12 @@ public static class Populations {
            from fits in DrawnEffect.Fits(nameof(Planners.effect_population_layer_fits),
                bind => Record(layer with { Crowding = Crowded(layer.Points, layer.Crowding) }, program, bind), layer.Window.Map(static held => held.Extent).IfNone(extent))
            let elements = Followed(
-               new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, FieldControl.Place(static (ref metal_population_parameters held) => ref held.elements))
+               new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref metal_population_parameters held) => ref held.elements))
            let followed = layer.Points.Clusters.Fold(elements, static (graph, clusters) =>
-               Followed(graph, clusters.Places, FieldControl.Place(static (ref metal_population_parameters held) => ref held.clusters)))
+               Followed(graph, clusters.Places, Field.Offset(static (ref metal_population_parameters held) => ref held.clusters)))
            from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, program, plane => bind(plane)), followed,
                DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(KernelRecord.Walked).IfNone([]))
-           select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Sampling.Linear))]);
+           select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Resampling.Linear))]);
 
     [Description("Elements from which a level is drawn as its mean, as a count of places takes it. None does where density follows a field, as that thins the level elsewhere")]
     internal static float Crowded(PointPopulation points, float crowding) => points.Elements.Density.IsVarying ? 0f : crowding;

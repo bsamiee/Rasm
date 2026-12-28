@@ -244,21 +244,6 @@ effect_scrim_legible(const effect_scrim style, const simd_float4 text, const flo
 
 // --- [LEGIBILITY]
 
-[[gnu::always_inline]] static inline auto scrim_measured(const thread effect_scrim& record, const Site at, const float side, const float softened) -> float {
-    const auto pictured = [&] {
-        const float2 stored = at.image.sample(at.uv()).rg;
-        return side * metal::max(side * stored.x, side * metal::mix(stored.x, stored.y, record.history));
-    };
-    switch (record.measure) {
-    case effect_scrim_measure_content:
-        return softened;
-    case effect_scrim_measure_picture:
-        return pictured();
-    case effect_scrim_measure_level:
-        return record.level;
-    }
-}
-
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_scrim& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at.site;
@@ -271,7 +256,21 @@ template <typename Layer>
         const float4 base = metal::mix(content, soft, record.softening * cover);
         const float pole = luminance(float3(record.tint));
         const float side = pole < record.bound ? 1.0F : -1.0F;
-        const float around = metal::max(scrim_measured(record, site, side, luminance(soft)), 0.0F);
+        const auto measured_around = [&] {
+            const auto pictured = [&] {
+                const float2 stored = site.image.sample(site.uv()).rg;
+                return side * metal::max(side * stored.x, side * metal::mix(stored.x, stored.y, record.history));
+            };
+            switch (record.measure) {
+            case effect_scrim_measure_content:
+                return luminance(soft);
+            case effect_scrim_measure_picture:
+                return pictured();
+            case effect_scrim_measure_level:
+                return record.level;
+            }
+        };
+        const float around = metal::max(measured_around(), 0.0F);
         const float own = metal::mix(around, metal::max(luminance(base), 0.0F), metal::saturate(base.a));
         const float measured = smooth_maximum(side * own, side * around, record.detail * around);
         const float held = smooth_minimum(measured, side * record.bound, record.knee * metal::abs(record.bound - pole));
@@ -358,13 +357,6 @@ template <typename Layer>
 
 // --- [LEVELS]
 
-static inline auto level_waves(const float2 lengths, const float across, const float span, const float2 phase, const float shift, const float amplitude) -> float2 {
-    const float2 weight = lengths / (lengths.x + lengths.y);
-    const float2 turn = 2.0F * (across / lengths + phase + shift);
-    const float2 mean = (metal::cospi(2.0F * phase) - metal::cospi(2.0F * (span / lengths + phase))) * lengths / (math_tau * span);
-    return amplitude * float2(metal::dot(metal::sinpi(turn) - mean, weight), metal::dot(metal::cospi(turn) * (math_tau / lengths), weight));
-}
-
 [[gnu::always_inline]] static inline auto drawn(const thread effect_level& record, const Site at) -> float4 {
     const effect_level_surface surface = record.surface;
     const float2 local = at.position - at.bounds.xy;
@@ -392,9 +384,15 @@ static inline auto level_waves(const float2 lengths, const float across, const f
         const float climbed = meniscus > 0.0F && wall.distance < INFINITY ? climbing() : 0.0F;
         const auto stirred = [&] { return record.noise * perlin_noise(float3(across / metal::max(lengths.x, lengths.y), bearing(math_tau * record.phase[0])), record.seed); };
         const float shift = record.noise > 0.0F && amplitude > 0.0F ? stirred() : 0.0F;
-        const auto above = [&](const float2 waves) { return (surface.height - waves.x - climbed - fallen) * metal::rsqrt(1.0F + waves.y * waves.y); };
-        const float near = above(level_waves(lengths, across, span, float2(record.phase), shift, amplitude));
-        const float far = above(level_waves(lengths.yx, across, span, float2(record.back_phase), shift, record.back[0] * amplitude));
+        const auto above = [&](const float2 long_and_short, const float2 phase, const float height) {
+            const float2 weight = long_and_short / (lengths.x + lengths.y);
+            const float2 turn = 2.0F * (across / long_and_short + phase + shift);
+            const float2 mean = (metal::cospi(2.0F * phase) - metal::cospi(2.0F * (span / long_and_short + phase))) * long_and_short / (math_tau * span);
+            const float2 waves = height * float2(metal::dot(metal::sinpi(turn) - mean, weight), metal::dot(metal::cospi(turn) * (math_tau / long_and_short), weight));
+            return (surface.height - waves.x - climbed - fallen) * metal::rsqrt(1.0F + waves.y * waves.y);
+        };
+        const float near = above(lengths, float2(record.phase), amplitude);
+        const float far = above(lengths.yx, float2(record.back_phase), record.back[0] * amplitude);
         const float4 color = body((fallen - surface.height) / below);
         const float glow = record.crest * record.rim.a * metal::exp(metal::min(near, 0.0F) / metal::max(amplitude + meniscus, at.pixel));
         const float4 lit = float4(color.rgb + color.a * glow * record.rim.rgb, color.a) * shape_coverage(near, at.pixel);
@@ -407,32 +405,31 @@ static inline auto level_waves(const float2 lengths, const float across, const f
 
 // --- [PROGRESS]
 
-struct Mark_pictures {
-    Site at;
-
-    auto guided(const float2 light, const float2 uv) const -> float {
-        const auto lit = [&] { return (srgb_encoded(float3(luminance(at.linear(at.color)))).x - light.x) / (light.y - light.x); };
-        const auto pictured = [&] { return at.image.held() ? at.image.sample(uv).r : 0.0F; };
-        return metal::saturate(light.x != light.y ? lit() : pictured());
-    }
-};
-
-[[gnu::always_inline]] static inline auto front_passed(const thread effect_front& record, const Site at) -> float {
-    const Mark_pictures pictures{at};
-    const Transition_location place{.uv = at.uv(), .extent = at.extent(), .pixel = float2(at.pixel)};
-    const auto field = Wipe_field<Mark_pictures>::of(record.wipe, record.seed, place, pictures);
-    const auto arrival = [&](const float2 beside) { return field(place.beside(beside)); };
-    const float apart = record.progress - arrival(float2(0.0F));
-    const float steepness = metal::length(central_difference(arrival, float2(0.0F), 0.5F)) / at.pixel;
-    constexpr float whole = 1.0F / float(HALF_EPSILON);
-    return record.progress >= 2.0F ? whole : safe_div(apart, steepness, metal::copysign(whole, apart));
-}
-
 [[gnu::always_inline]] static inline auto drawn(const thread effect_front& record, const Site at) -> float4 {
+    struct Pictures {
+        Site at;
+
+        auto guided(const float2 light, const float2 uv) const -> float {
+            const auto lit = [&] { return (srgb_encoded(float3(luminance(at.linear(at.color)))).x - light.x) / (light.y - light.x); };
+            const auto pictured = [&] { return at.image.held() ? at.image.sample(uv).r : 0.0F; };
+            return metal::saturate(light.x != light.y ? lit() : pictured());
+        }
+    };
+
     const Shape_contour outline = outline_contour(at, record.source, record.flow, at.items<effect_layer_region>(), record.regions);
     const float inside = record.opacity * mark_coverage(at, record.source, outline);
+    const auto travelled = [&] {
+        constexpr float whole = 1.0F / float(HALF_EPSILON);
+        const Pictures pictures{at};
+        const Transition_location place{.uv = at.uv(), .extent = at.extent(), .pixel = float2(at.pixel)};
+        const auto field = Wipe_field<Pictures>::of(record.wipe, record.seed, place, pictures);
+        const auto arrival = [&](const float2 beside) { return field(place.beside(beside)); };
+        const float apart = record.progress - arrival(float2(0.0F));
+        const float steepness = metal::length(central_difference(arrival, float2(0.0F), 0.5F)) / at.pixel;
+        return record.progress >= 2.0F ? whole : safe_div(apart, steepness, metal::copysign(whole, apart));
+    };
     const auto marked = [&] {
-        const float passed = front_passed(record, at);
+        const float passed = travelled();
         const float inner = metal::min(record.width * (1.0F - record.feather), record.width - 0.5F * at.pixel);
         const float crest = metal::saturate(2.0F * record.width / at.pixel) * (1.0F - metal::smoothstep(inner, metal::max(record.width, inner + at.pixel), metal::abs(passed)));
         const float edge = record.pictured != 0U && crest > 0.0F ? at.image.sample(at.uv()).r : 0.0F;
@@ -459,18 +456,17 @@ struct Mark_pictures {
 
 // --- [ATTENTION]
 
-static inline auto light_falling(const float share, const float power) -> float {
-    const float left = 1.0F - metal::smoothstep(0.0F, 1.0F, share);
-    return left > 0.0F ? metal::powr(left, power) : 0.0F;
-}
-
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_spotlight& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at.site;
     const Shape_contour outline = outline_contour(site, record.source, record.flow, site.items<effect_layer_region>(), record.regions);
     const bool measured = record.source != effect_layer_outline_source_alpha;
-    const float outside = 1.0F - (measured ? light_falling(outline.distance / metal::max(record.feather, site.pixel), record.falloff) : site.color.a);
-    const float lit = measured && record.width > 0.0F && outline.distance > 0.0F ? light_falling(outline.distance / record.width, record.falloff) : 0.0F;
+    const auto falling = [&](const float share) {
+        const float left = 1.0F - metal::smoothstep(0.0F, 1.0F, share);
+        return left > 0.0F ? metal::powr(left, record.falloff) : 0.0F;
+    };
+    const float outside = 1.0F - (measured ? falling(outline.distance / metal::max(record.feather, site.pixel)) : site.color.a);
+    const float lit = measured && record.width > 0.0F && outline.distance > 0.0F ? falling(outline.distance / record.width) : 0.0F;
     const auto shaded = [&] {
         const float4 content = record.softening > 0.0F ? at.soft(site.position, metal::float2x2(outside * record.softening)) : site.linear(site.color);
         const float4 muted(metal::mix(content.rgb, float3(luminance(content.rgb)), outside * record.muting), content.a);
@@ -480,20 +476,6 @@ template <typename Layer>
 }
 
 // --- [ACTIVITY]
-
-[[gnu::always_inline]] static inline auto orb_light(const thread effect_orb& record, const float3 at, const float2 loop) -> float3 {
-    const float radius = metal::length(at);
-    const float2 around = rotation(record.swirl * (1.0F + record.agitation) * (1.0F - radius) + loop.y) * at.xz;
-    const float3 spun = record.frequency * (1.0F + record.agitation) * float3(around.x, at.y, around.y);
-    const float3 drift(0.0F, loop);
-    const float2 waves(perlin_noise(spun + drift, record.seed), perlin_noise(spun.yzx - drift, branch(record.seed, 1U)));
-    const float2 across = waves * safe_div(record.turbulence, record.sheet);
-    const float2 sheets = record.sheet > 0.0F ? metal::exp(-across * across) : float2(0.0F);
-    const float3 shells = metal::saturate(1.0F - metal::abs(2.0F * radius - float3(0.0F, 1.0F, 2.0F)));
-    const float energy = record.resting + record.level + metal::dot(float3(record.bands), shells);
-    const float3 ribbons = record.ribbon.rgb * (record.ribbon.a * record.ribbon_gain * sheets.x * sheets.y);
-    return record.haze * record.color.rgb + energy * (0.5F * (sheets.x + sheets.y) * record.color.rgb + ribbons);
-}
 
 [[gnu::always_inline]] static inline auto drawn(const thread effect_orb& record, const Site at) -> float4 {
     const float radius = metal::max(at.pixel, 0.5F * at.side() - record.rim);
@@ -507,8 +489,21 @@ template <typename Layer>
         const float kept = metal::exp(-record.depth * step);
         const float2 loop = bearing(math_tau * record.phase);
         const float offset = at.draw();
+        const auto glowing = [&](const float3 inside) {
+            const float reached = metal::length(inside);
+            const float2 around = rotation(record.swirl * (1.0F + record.agitation) * (1.0F - reached) + loop.y) * inside.xz;
+            const float3 spun = record.frequency * (1.0F + record.agitation) * float3(around.x, inside.y, around.y);
+            const float3 drift(0.0F, loop);
+            const float2 waves(perlin_noise(spun + drift, record.seed), perlin_noise(spun.yzx - drift, branch(record.seed, 1U)));
+            const float2 across = waves * safe_div(record.turbulence, record.sheet);
+            const float2 sheets = record.sheet > 0.0F ? metal::exp(-across * across) : float2(0.0F);
+            const float3 shells = metal::saturate(1.0F - metal::abs(2.0F * reached - float3(0.0F, 1.0F, 2.0F)));
+            const float energy = record.resting + record.level + metal::dot(float3(record.bands), shells);
+            const float3 ribbons = record.ribbon.rgb * (record.ribbon.a * record.ribbon_gain * sheets.x * sheets.y);
+            return record.haze * record.color.rgb + energy * (0.5F * (sheets.x + sheets.y) * record.color.rgb + ribbons);
+        };
         const float4 marched = fold(Steps<uint(effect_orb_steps)>(), float4(0.0F, 0.0F, 0.0F, 1.0F), [&](const uint index, const float4 held) {
-            return float4(held.rgb + held.a * (1.0F - kept) * orb_light(record, float3(place, facing - step * (float(index) + offset)), loop), held.a * kept);
+            return float4(held.rgb + held.a * (1.0F - kept) * glowing(float3(place, facing - step * (float(index) + offset))), held.a * kept);
         });
         return coverage * record.color.a * float4(record.emission * marched.rgb, metal::mix(record.opacity[1], record.opacity[0], marched.a));
     };

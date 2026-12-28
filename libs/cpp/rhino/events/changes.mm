@@ -4,9 +4,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <utility>
 
 #include "rhino/errors.hpp"
+#include "rhino/registrations.hpp"
 #include "rhino/render/sessions.hpp"
 
 namespace rhino::events {
@@ -95,13 +95,7 @@ struct Watched_documents final : Document_changes {
 
 auto watch_documents() -> std::shared_ptr<const Document_changes> {
     [[clang::no_destroy]] static constinit std::weak_ptr<Watched_documents> current{};
-    const auto start = [] static {
-        auto watched = std::make_shared<Watched_documents>();
-        current = watched;
-        return watched;
-    };
-    auto held = current.lock();
-    return held ? std::move(held) : start();
+    return values::shared_while_held(current, [] static { return std::make_shared<Watched_documents>(); });
 }
 
 }

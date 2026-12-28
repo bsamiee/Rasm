@@ -85,8 +85,7 @@ private struct MaterialXSource {
         let shown = elements.values.filter { node in !Self.parts.contains(node.name ?? "") }.sorted { one, other in one.path < other.path }
         let nodes = OrderedDictionary(uniqueKeysWithValues: shown.map { node in (node.path, SurfaceGraph.Node(node.name ?? "", node.text("type") ?? "", inputs(of: node))) })
         func graph(_ element: XMLElement, _ surface: SurfaceGraph.Value?) -> SurfaceGraph {
-            let stated = element.text("statement").flatMap { text in try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) } ?? [:]
-            var graph = SurfaceGraph(element.text("name") ?? element.path, at: element.path, stating: OrderedDictionary(uniqueKeysWithValues: stated.sorted { one, other in one.key < other.key }))
+            var graph = SurfaceGraph(element.text("name") ?? element.path, at: element.path, stating: OrderedDictionary(json: element.text("statement")))
             (graph.nodes, graph.surface, graph.displacement) = (nodes, surface, element.port("displacementshader").flatMap(value))
             graph.unread = root.elements(forName: "xi:include").compactMap { link in link.text("href") }
             return graph
@@ -376,7 +375,7 @@ extension MaterialBake {
         let reads = files.map { file -> @Sendable (material_texel) -> SIMD4<Float> in { texel in file.lanes(of: texel) } }
         let bounds = try await bounds(of: reads, within: found.measure, lower)
         let maps = zip(files, bounds).map { file, bounds in
-            let peak = max(bounds.most.x, file.lanes.count > 1 ? bounds.most.y : bounds.most.x, file.lanes.count > 2 ? bounds.most.z : bounds.most.x)
+            let peak = file.lanes.indices.prefix(3).map { lane in bounds.most[lane] }.max() ?? 0
             let least = file.lanes.count > 1 && bounds.least.min() >= 0 ? 0 : bounds.least.x
             let range = file.isColor ? 0...max(1, peak) : found.limits(of: file.lanes[0], isColor: false) ?? least...max(least, peak)
             return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: found.channels[file.lanes[0].stored]?.unit == parameter_unit_meter))

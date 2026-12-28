@@ -69,10 +69,10 @@ typedef enum metal_noise_limit : uint32_t { metal_noise_limit_stages = 4U, metal
 typedef struct SUBJECT(pattern) metal_octaves_parameters {
     float detail PARAMETER(parameter_unit_one, 0.0F, metal_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
-    float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F);
+    float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F) PER_PIECE;
     float damping PARAMETER(parameter_unit_one, 0.0F, 100.0F, "How far steep ground below flattens an octave, which leaves ridges crisp and valleys smooth") USUAL(0.0F, 2.0F);
     float advection PARAMETER(parameter_unit_one, -10.0F, 10.0F, "How far an octave slides along the slope below it") USUAL(-0.5F, 0.5F);
-    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of an octave against the one below it") USUAL(-3.1415927F, 3.1415927F);
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of an octave against the one below it") USUAL(-3.1415927F, 3.1415927F) PER_PIECE;
 } metal_octaves_parameters;
 
 typedef struct SUBJECT(pattern) metal_perlin_parameters {
@@ -111,7 +111,7 @@ typedef struct SUBJECT(pattern) metal_wave_noise_parameters {
     metal_wave_type_code type;
     metal_wave_profile_code profile;
     float phase PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Place along a wave at which the pattern starts") USUAL(-3.1416F, 3.1416F);
-    float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F);
+    float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F) PER_PIECE;
 } metal_wave_noise_parameters;
 
 typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_noise {
@@ -120,7 +120,7 @@ typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_no
         0.0F,
         INFINITY,
         "Distance from one swell, cell or wave to the next along each axis of its place, 0 to leave an axis out so the pattern runs on along it. Where the place repeats it is fitted to close at the "
-        "edge") SUBJECT(pattern);
+        "edge") SUBJECT(pattern) PER_PIECE;
     packed_float3 drift PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length it travels a second along each axis") SUBJECT(motion);
     float evolution PARAMETER(parameter_unit_hertz, 0.0F, INFINITY, "Times a second it turns into another pattern, 0 to keep one") USUAL(0.0F, 4.0F) SUBJECT(motion);
     float period PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which its patterns come back to the first, 0 for never") USUAL(0.0F, 30.0F) SUBJECT(motion);
@@ -717,7 +717,7 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
             const auto broken = [&](const metal::matrix<float, 3, L> offset, const metal::matrix<float, 3, L> direction, const float3 squared) __attribute__((always_inline)) -> Dual<L> {
                 const auto window = impulse_window(squared);
                 const float3 points = lanes_of<3, float>([&](const int lane) { return metal::dot(offset[lane], direction[lane]); });
-                const auto scaled = [&](const metal::matrix<float, 3, L> axes, const float3 weights) {
+                const auto scaled = [&](const auto axes, const float3 weights) {
                     return metal::matrix<float, 3, L>(axes[0] * weights.x, axes[1] * weights.y, axes[2] * weights.z);
                 };
                 const auto radial = metal::transpose(offset);
@@ -875,18 +875,6 @@ static inline auto white(const Point point, const uint field) -> float4 {
     return unit_draws(lattice_at(point).cell, field);
 }
 
-template <int Columns, int Rows>
-static inline auto noise_footprint(const metal::matrix<float, Columns, Rows> frame) -> float {
-    const float scale = metal::max(metal::length(frame[0]), metal::length(frame[1]));
-    const auto singular = [&] {
-        const auto a = frame[0] / scale;
-        const auto b = frame[1] / scale;
-        const float2 widths(metal::length_squared(a), metal::length_squared(b));
-        return scale * metal::sqrt(0.5F * (widths.x + widths.y + metal::length(float2(widths.x - widths.y, 2.0F * metal::dot(a, b)))));
-    };
-    return scale > 0.0F ? singular() : 0.0F;
-}
-
 static inline auto white_noise(const uint seed) {
     return field_of([](const auto at) {
 #pragma METAL fp math_mode(safe)
@@ -896,7 +884,7 @@ static inline auto white_noise(const uint seed) {
         const auto steps = at.footprint();
         const auto lattice = Lattice<rank>::at(at.at.value(), at.period, at.slant);
         const auto reach = 0.5F * (metal::abs(steps[0]) + metal::abs(steps[1]));
-        const float seen = frequency_clamp(0.5F * noise_footprint(steps));
+        const float seen = frequency_clamp(0.5F * footprint_width(steps));
         const auto low = metal::vec<int, L>(metal::floor(lattice.local - reach));
         const auto high = metal::vec<int, L>(metal::ceil(lattice.local + reach)) - 1;
         const auto cells = Cell_window<L>::between(low, metal::max(low, high), 4U);
@@ -1005,15 +993,14 @@ static inline auto undulation(const Surface_location at, const float3 pitch, con
 
 // --- [SHOT_NOISE]
 
-MEANING("What strewn elements a pixel cannot tell apart add up to there. The place decides it, closing on its tile, and it settles to the mean as their number grows. Extent holds the sides of one, "
-        "crowd how many lie over a point, one the variance of what each adds over its mean squared, 1 where all are alike, and fan how far they stray from the first axis over their length") template <int
+MEANING("What strewn elements a pixel cannot tell apart add up to there. The place decides it, closing on its tile, and it settles to the mean as the pixel holds more of them. Extent is the sides of "
+        "one, variance that of what lies over a point over its mean squared, 1 over their number where all are alike, and fan how far they stray from the first axis over their length") template <int
         L>
 static inline auto shot_noise(const metal::vec<float, L> point,
     const metal::matrix<float, 2, L> steps,
     const metal::float2x2 sides,
     const metal::vec<float, L> extent,
-    const float crowd,
-    const float one,
+    const float variance,
     const uint seed,
     const float fan = 1.0F) -> Shot_noise {
     constexpr float most = 4.0F;
@@ -1023,11 +1010,10 @@ static inline auto shot_noise(const metal::vec<float, L> point,
     const auto right = steps[0] / extent;
     const auto down = steps[1] / extent;
     const float met = metal::dot(right, down);
-    const float number = crowd * metal::sqrt((1.0F + metal::length_squared(right)) * (1.0F + metal::length_squared(down)) - met * met);
+    const float left = metal::min(variance * metal::rsqrt((1.0F + metal::length_squared(right)) * (1.0F + metal::length_squared(down)) - met * met), most);
     const auto strayed = [&]() -> Shot_noise {
-        const float variance = metal::min(one / number, most);
         const float narrow = unrolled<1, L>(extent[0], [&](const int axis, const float least) { return metal::min(least, extent[axis]); });
-        const float octave = metal::max(metal::log2(grain * noise_footprint(steps) / narrow), 0.0F);
+        const float octave = metal::max(metal::log2(grain * footprint_width(steps) / narrow), 0.0F);
         const float finer = metal::floor(octave);
         const auto drawn = [&](const float level) {
             const float pixel = narrow * metal::exp2(level);
@@ -1038,16 +1024,16 @@ static inline auto shot_noise(const metal::vec<float, L> point,
         };
         const float blend = 0.5F * metal::smoothstep(0.0F, 1.0F, octave - finer);
         const float3 strays = drawn(finer) * metal::cospi(blend) + drawn(finer + 1.0F) * metal::sinpi(blend);
-        return {lognormal(lognormal_deviation(metal::sqrt(variance)), strays.x), metal::sqrt(variance) * strays.yz, variance};
+        return {lognormal(lognormal_deviation(metal::sqrt(left)), strays.x), metal::sqrt(left) * strays.yz, left};
     };
-    return metal::min(one, number) > 0.0F ? strayed() : Shot_noise{};
+    return left > 0.0F ? strayed() : Shot_noise{};
 }
 
 MEANING("The same for strands along a guide, round one that closes the rings it turns in") static inline auto shot_noise(
-    const Strand_guide guide, const float2 extent, const float crowd, const float one, const uint seed, const float fan) -> Shot_noise {
+    const Strand_guide guide, const float2 extent, const float variance, const uint seed, const float fan) -> Shot_noise {
     const float turn = guide.closed ? math_tau * metal::exp2(metal::rint(metal::log2(metal::max(guide.across.value, extent.y)))) : 1.0F;
     const metal::float2x2 sides = guide.closed ? metal::float2x2(float2(turn, 0.0F), float2(0.0F)) : guide.tile;
-    return shot_noise(float2(guide.along.value * turn, guide.across.value), metal::transpose(guide.metric()), sides, extent, crowd, one, seed, fan);
+    return shot_noise(float2(guide.along.value * turn, guide.across.value), metal::transpose(guide.metric()), sides, extent, variance, seed, fan);
 }
 
 // --- [NOISE_FIELDS]

@@ -22,7 +22,7 @@ public enum ConduitPresence {
 }
 
 public sealed record ViewConduit(RhinoDoc Document) {
-    public Atom<Seq<Figure>> Figures { get; init; } = Atom(Seq<Figure>());
+    public Atom<Seq<Graphic>> Graphics { get; init; } = Atom(Seq<Graphic>());
     public Atom<Seq<ObjectLook>> Looks { get; init; } = Atom(Seq<ObjectLook>());
     public Option<(Atom<ViewLine> Line, bool Opposite)> Side { get; init; }
 
@@ -42,8 +42,8 @@ public sealed record ViewConduit(RhinoDoc Document) {
     public Seq<Action<DrawObjectEventArgs>> PreDrawObject { get; init; }
     public Seq<Action<DrawObjectEventArgs>> PostDrawObject { get; init; }
 
-    private Seq<Figure> Managed => Figures.Value.Filter(static figure => figure.Hosted.IsNone).Strict() switch {
-        { IsEmpty: false } rows when Side.IsSome => [new Figure.Held(new DrawState { Side = Side }, rows)],
+    private Seq<Graphic> Managed => Graphics.Value.Filter(static graphic => graphic.Hosted.IsNone).Strict() switch {
+        { IsEmpty: false } rows when Side.IsSome => [new Graphic.Held(new DrawState { Side = Side }, rows)],
         var rows => rows,
     };
 
@@ -62,12 +62,12 @@ public sealed record ViewConduit(RhinoDoc Document) {
         private readonly Ref<Option<Owned<Seq<rhino_handle>>>> _hosts = Ref(Option<Owned<Seq<rhino_handle>>>.None);
 
         internal IO<Unit> Open()
-            => from scene in FigureScene.Open(owner.Managed)
+            => from scene in GraphicScene.Open(owner.Managed)
                let handlers = new ConduitHandlers(owner, scene, viewport => _attached.Value.Exists(held => held.Views.ForAll(views => views.ContainsKey(viewport))))
                from released in Scopes.Released(IO.lift(handlers.Detach).OnMainThread)
                from observed in handlers.Observed
                from attached in Refresh(handlers)
-               from drawn in HostEvent.Of(owner.Figures).Within(_ => Redrawn(scene.Update(owner.Managed) >> Refresh(handlers)))
+               from drawn in HostEvent.Of(owner.Graphics).Within(_ => Redrawn(scene.Update(owner.Managed) >> Refresh(handlers)))
                from looked in HostEvent.Of(owner.Looks).Within(_ => Refresh(handlers))
                from restyled in (DocumentEvents.SelectionChanged.In(owner.Document).Choose(_ => owner.Looking(static held => held.Selection is not SelectionFilter.Any))
                    + DocumentEvents.BlocksChanged.In(owner.Document).Choose(_ => owner.Looking(static held => !held.Objects.IsEmpty))).PerTurn().Within(_ => Refresh(handlers, again: true))
@@ -79,7 +79,7 @@ public sealed record ViewConduit(RhinoDoc Document) {
             => (from views in owner.Resolved(_attached.Value.IsSome)
                 let next = new Attachment(views.Map(static rows => toHashMap(rows.Map(static row =>
                         (row.Id, (row.View.RuntimeSerialNumber, row.Detail.Map(static detail => detail.RuntimeSerialNumber)))))),
-                    owner.Figures.Value.Choose(static figure => figure.Hosted).Strict(), owner.Looks.Value.Filter(static look => !look.Effects.IsEmpty).Strict(), handlers.Draws)
+                    owner.Graphics.Value.Choose(static graphic => graphic.Hosted).Strict(), owner.Looks.Value.Filter(static look => !look.Effects.IsEmpty).Strict(), handlers.Draws)
                 from attached in when(again || _attached.Value != Some(next), Redrawn(
                     Scopes.Replace(_hosts, owner.Hosts(next)).Scoped(Some(scope)) >> _attached.SwapIO(_ => Some(next)) >> IO.lift(() => handlers.Attach(views)))).As()
                 select unit).Bracket().Uninterrupted;
@@ -119,8 +119,7 @@ public sealed record ViewConduit(RhinoDoc Document) {
     private IO<Seq<rhino_handle>> Hosts(Attachment next) {
         bool acts = !next.Lists.IsEmpty || !next.Looks.IsEmpty || Lighting.IsSome || !ClippingPlanes.IsEmpty || DepthRange.IsSome;
         Seq<Guid> views = next.Views.Map(static held => toSeq(held.Keys)).IfNone([]).Strict();
-        return !acts || (next.Views.IsSome && views.IsEmpty) ? IO.pure(Seq<rhino_handle>())
-            : Native.Available ? Attached(next, views).Map(static host => Seq(host)) : IO.fail<Seq<rhino_handle>>(Native.Unavailable);
+        return !acts || (next.Views.IsSome && views.IsEmpty) ? IO.pure(Seq<rhino_handle>()) : Attached(next, views).Map(static host => Seq(host));
     }
 
     private unsafe IO<rhino_handle> Attached(Attachment next, Seq<Guid> views)
@@ -170,51 +169,47 @@ public sealed record ViewConduit(RhinoDoc Document) {
 
 internal sealed class ConduitHandlers {
     private readonly ViewConduit _owner;
-    private readonly FigureScene _scene;
+    private readonly GraphicScene _scene;
     private readonly Func<Guid, bool> _bound;
-    private readonly DisplayConduit _conduit;
+    private readonly DisplayConduit _frames;
+    private readonly Seq<DisplayConduit> _others;
     private readonly Seq<Action<DrawObjectEventArgs>> _before;
     private readonly Seq<Action<DrawObjectEventArgs>> _after;
 
-    internal ConduitHandlers(ViewConduit owner, FigureScene scene, Func<Guid, bool> bound) {
+    internal ConduitHandlers(ViewConduit owner, GraphicScene scene, Func<Guid, bool> bound) {
         (_owner, _scene, _bound) = (owner, scene, bound);
         (_before, _after) = (Halved(owner.PreDrawObject), Halved(owner.PostDrawObject));
-        _conduit = (owner.ObjectCulling.IsEmpty && _before.IsEmpty, owner.PostProcessFrameBuffer.IsEmpty) switch {
-            (true, true) => new Frames(this),
-            (false, true) => new Objects(this),
-            (true, false) => new Pixels(this),
-            (false, false) => new ObjectsAndPixels(this),
-        };
+        (_frames, _others) = (new Frames(this), Seq(
+            Conversions.Present<DisplayConduit>(!owner.ObjectCulling.IsEmpty || !_before.IsEmpty, new Objects(this)),
+            Conversions.Present<DisplayConduit>(!owner.PostProcessFrameBuffer.IsEmpty, new Pixels(this))).Somes().Strict());
     }
 
-    internal bool Draws => _scene.Draws || _conduit is Objects or Pixels;
+    internal bool Draws => _scene.Draws;
 
     // --- [REGISTRATION]
 
     internal IO<Unit> Observed
         => HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h)
-                .Choose(args => Conversions.Present(Reaches(args), args)).Subscribe(args => Draw(args, FigureStage.BeforeTransparentObjects))
+                .Choose(args => Conversions.Present(Reaches(args), args)).Subscribe(args => Draw(args, GraphicStage.BeforeTransparentObjects))
             >> when(!_after.IsEmpty, IO.lift(_owner.Scope.Compile).Bind(matches =>
                 HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
                     .Choose(args => Conversions.Present(Reaches(args) && args.RhinoObject is { } subject && matches(subject), args))
                     .Subscribe(args => Run(_after, args, nameof(ViewConduit.PostDrawObject))))).As()
             >> _owner.Background.Traverse(Filled).As().Map(unit);
 
-    internal Unit Attach(Option<Seq<ViewportRef>> views) {
-        ignore(Detach());
-        _conduit.SpaceFilter = _owner.Space;
-        _owner.Scope.ApplyTo(_conduit);
-        Action<RhinoViewport> bind = _owner.Presence is ConduitPresence.Exclusive ? _conduit.ExclusiveBind : _conduit.Bind;
-        views.Iter(rows => rows.Iter(row => bind(row.Viewport)));
-        _conduit.Enabled = Draws && views.ForAll(static rows => !rows.IsEmpty);
-        return unit;
-    }
+    internal Unit Attach(Option<Seq<ViewportRef>> views)
+        => Detach().Return((Draws ? _others.Add(_frames) : _others).Iter(conduit => {
+            conduit.SpaceFilter = _owner.Space;
+            _owner.Scope.ApplyTo(conduit);
+            Action<RhinoViewport> bind = _owner.Presence is ConduitPresence.Exclusive ? conduit.ExclusiveBind : conduit.Bind;
+            views.Iter(rows => rows.Iter(row => bind(row.Viewport)));
+            conduit.Enabled = views.ForAll(static rows => !rows.IsEmpty);
+        }));
 
-    internal Unit Detach() {
-        _conduit.Enabled = false;
-        _conduit.UnbindAll();
-        return unit;
-    }
+    internal Unit Detach() => _others.Add(_frames).Iter(static conduit => {
+        conduit.Enabled = false;
+        conduit.UnbindAll();
+    });
 
     // --- [REACH]
 
@@ -232,8 +227,8 @@ internal sealed class ConduitHandlers {
 
     // --- [DRAWING]
 
-    private void Draw(DrawEventArgs args, params ReadOnlySpan<FigureStage> stages) {
-        if (_scene.Draws && Owns(args))
+    private void Draw(DrawEventArgs args, params ReadOnlySpan<GraphicStage> stages) {
+        if (Draws && Owns(args))
             _scene.Draw(args.Display, stages);
     }
 
@@ -285,28 +280,22 @@ internal sealed class ConduitHandlers {
 
     // --- [CONDUITS]
 
-    private class Frames(ConduitHandlers handlers) : DisplayConduit {
-        protected ConduitHandlers Handlers { get; } = handlers;
-
-        protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => Handlers.Include(e);
-        protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => (Handlers._owner.ZoomExtents ? Handlers : null)?.Include(e);
+    private sealed class Frames(ConduitHandlers handlers) : DisplayConduit {
+        protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => handlers.Include(e);
+        protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => (handlers._owner.ZoomExtents ? handlers : null)?.Include(e);
         protected override void PreDrawObjects(DrawEventArgs e)
-            => Handlers.Draw(e, Handlers._owner.Presence is ConduitPresence.Exclusive ? [FigureStage.BeforeObjects, FigureStage.BeforeTransparentObjects] : [FigureStage.BeforeObjects]);
-        protected override void PostDrawObjects(DrawEventArgs e) => Handlers.Draw(e, FigureStage.AfterObjects);
-        protected override void DrawForeground(DrawEventArgs e) => Handlers.Draw(e, e.Display.IsCapturing ? [FigureStage.Foreground, FigureStage.Overlay] : [FigureStage.Foreground]);
-        protected override void DrawOverlay(DrawEventArgs e) => Handlers.Draw(e, e.Display.IsCapturing ? [] : [FigureStage.Overlay]);
+            => handlers.Draw(e, handlers._owner.Presence is ConduitPresence.Exclusive ? [GraphicStage.BeforeObjects, GraphicStage.BeforeTransparentObjects] : [GraphicStage.BeforeObjects]);
+        protected override void PostDrawObjects(DrawEventArgs e) => handlers.Draw(e, GraphicStage.AfterObjects);
+        protected override void DrawForeground(DrawEventArgs e) => handlers.Draw(e, e.Display.IsCapturing ? [GraphicStage.Foreground, GraphicStage.Overlay] : [GraphicStage.Foreground]);
+        protected override void DrawOverlay(DrawEventArgs e) => handlers.Draw(e, e.Display.IsCapturing ? [] : [GraphicStage.Overlay]);
     }
 
-    private class Objects(ConduitHandlers handlers) : Frames(handlers) {
-        protected override void ObjectCulling(CullObjectEventArgs e) => Handlers.Run(Handlers.Selects(e.RhinoObject) ? Handlers._owner.ObjectCulling : [], e, nameof(ObjectCulling));
-        protected override void PreDrawObject(DrawObjectEventArgs e) => Handlers.Run(Handlers.Selects(e.RhinoObject) ? Handlers._before : [], e, nameof(PreDrawObject));
+    private sealed class Objects(ConduitHandlers handlers) : DisplayConduit {
+        protected override void ObjectCulling(CullObjectEventArgs e) => handlers.Run(handlers.Selects(e.RhinoObject) ? handlers._owner.ObjectCulling : [], e, nameof(ObjectCulling));
+        protected override void PreDrawObject(DrawObjectEventArgs e) => handlers.Run(handlers.Selects(e.RhinoObject) ? handlers._before : [], e, nameof(PreDrawObject));
     }
 
-    private sealed class Pixels(ConduitHandlers handlers) : Frames(handlers) {
-        protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) => Handlers.Run(Handlers._owner.PostProcessFrameBuffer, e, nameof(PostProcessFrameBuffer));
-    }
-
-    private sealed class ObjectsAndPixels(ConduitHandlers handlers) : Objects(handlers) {
-        protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) => Handlers.Run(Handlers._owner.PostProcessFrameBuffer, e, nameof(PostProcessFrameBuffer));
+    private sealed class Pixels(ConduitHandlers handlers) : DisplayConduit {
+        protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) => handlers.Run(handlers._owner.PostProcessFrameBuffer, e, nameof(PostProcessFrameBuffer));
     }
 }

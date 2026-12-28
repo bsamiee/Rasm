@@ -2,6 +2,7 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Traversals;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -9,8 +10,14 @@ namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MeshPlacement(MeshShape Shape) {
+    private readonly (double X, double Y, double Z)? _origin;
+
     public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
-    public (double X, double Y, double Z) Origin { get; init; } = Shape.Origin;
+    public (double X, double Y, double Z) Origin {
+        get => _origin ?? Shape.Origin;
+        init => _origin = value;
+    }
+
     public uint Identity { get; init; }
 
     [Description("Shelters the others alone, as the leaves of a tree do. No water runs over it")]
@@ -22,14 +29,16 @@ public sealed unsafe class MeshScene : IDisposable {
 
     public (double X, double Y, double Z) Origin { get; }
 
-    private MeshScene(nint scene, (double X, double Y, double Z) origin)
-        => (Native, Origin) = (new NativeResource(scene, static address => NativeMethods.mesh_scene_destroy((mesh_scene*)address)), origin);
+    private MeshScene(nint scene, (double X, double Y, double Z) origin) {
+        Native = new(scene, static address => NativeMethods.mesh_scene_destroy((mesh_scene*)address));
+        Origin = origin;
+    }
 
     public void Dispose() => Native.Dispose();
 
     public static IO<MeshScene> Of(Seq<MeshPlacement> placements, Option<IProgress<double>> progress = default)
         => (from token in cancelToken
-            from shapes in placements.TraverseM(static placed => placed.Shape.Held).As()
+            from shapes in placements.MapM(static placed => placed.Shape.Held)
             let origin = placements.Head.Map(static placed => placed.Origin).IfNone(default((double X, double Y, double Z)))
             from scene in IO.lift(() => {
                 mesh_placement[] stated = Rows(placements.Map((placed, index) => new mesh_placement {
@@ -40,8 +49,8 @@ public sealed unsafe class MeshScene : IDisposable {
                 nuint* at = &refused;
                 mesh_scene* made = null;
                 mesh_scene** opened = &made;
-                return NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => Checked(
-                        NativeMethods.mesh_scene_create(First(stated), (nuint)stated.Length, cancelled, share, at, opened), nameof(MeshPlacement), (int)*at))
+                return NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => Checked(
+                        NativeMethods.mesh_scene_create(First(stated), (nuint)stated.Length, cancelled, share, at, opened), nameof(MeshPlacement), (int)*at), token)
                     .Map(_ => new MeshScene((nint)(*opened), origin));
             })
             select scene).Bracket();

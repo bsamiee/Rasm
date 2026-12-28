@@ -39,11 +39,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline float material_fading_dose(const float lightfastness, const float filtered) {
-    const float first_class = -1.514F + 0.310F * filtered;
-    const float class_rate = 0.900F + 0.259F * filtered;
-    return __builtin_expf(first_class + class_rate * (lightfastness - 1.0F));
-}
+static inline float material_fading_dose(const float lightfastness, const float filtered) { return __builtin_expf(0.310F * filtered - 1.514F + (0.900F + 0.259F * filtered) * (lightfastness - 1.0F)); }
 
 #ifdef __METAL_VERSION__
 
@@ -58,7 +54,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
+[[gnu::always_inline]] static inline auto incident_daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
     constexpr float path = 0.4F;
     const Surface_surroundings around = held.surroundings;
     const float3 toward = held.toward(lean, heading);
@@ -73,7 +69,8 @@ static inline float material_fading_dose(const float lightfastness, const float 
     constexpr float noticed = 0.04F;
     constexpr float behind_glass = 1.585F;
     constexpr float absorption_tail = 0.05F;
-    const float light = metal::min(years, held.age) * brightness * (1.0F - hidden) * metal::mix(daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, patch, unevenness, seed).value;
+    const float light =
+        metal::min(years, held.age) * brightness * (1.0F - hidden) * metal::mix(incident_daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, patch, unevenness, seed).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const auto kept = [&](const float lasting) {
         const float dose = lasting > 0.0F ? light * daylight_year * noticed / material_fading_dose(lasting, filtered) : 0.0F;
@@ -86,9 +83,8 @@ static inline float material_fading_dose(const float lightfastness, const float 
     const float perished = -expm1(-loosened);
     const Band_spectrum bare = Pigment::from(float3(undyed)).absorption;
     const Surface_state faded = redyed(held, [&](const Band_spectrum own) { return own * Band_spectrum(left.zzzy, left.yyxx) + bare * Band_spectrum(1.0F - left.zzzy, 1.0F - left.yyxx); });
-    const auto crazed = [&] { return crazes.sampled(straight_guide(held.site, direction, held.period)); };
     const float parted = crazes.active() ? metal::saturate(safe_div(open, holding, float(open > 0.0F))) : 0.0F;
-    const Strand_sample cracks = parted > 0.0F ? crazed() : Strand_sample{};
+    const Strand_sample cracks = parted > 0.0F ? crazes.sampled(straight_guide(held.site, direction, held.period)) : Strand_sample{};
     const float3 absorbed = yellowing * struck * metal::exp((rgb_wavelengths.z - rgb_wavelengths) / absorption_tail);
     const auto aged = turbid(faded.surface, whitening * loosened * (1.0F - held.wear) + glinting * parted * cracks.coverage(), Band_spectrum::reflecting(absorbed));
     const auto matte = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::coat_roughness>(

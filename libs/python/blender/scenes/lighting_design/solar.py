@@ -8,12 +8,15 @@ import math
 from typing import Annotated, Final, Self
 import zoneinfo
 
+from expression import Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 from pvlib import spa
 
+from rasm.lighting_design.rigs.placement import Rig
+from rasm.lighting_design.rigs.skies import CLEAR_HAZE, Haze
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Bearing, Count, Finite, Inclination
 from rasm.records.structs import ArrayRecord
@@ -54,6 +57,13 @@ class Site(msgspec.Struct, frozen=True, kw_only=True):
     def clock(self) -> zoneinfo.ZoneInfo:
         """Time zone of site clock."""
         return zoneinfo.ZoneInfo(self.zone)
+
+    def daylight(self, moment: Annotated[datetime.datetime, msgspec.Meta(tz=True)], /, *, heading: Bearing = 0.0, haze: Haze = CLEAR_HAZE) -> Outcome[Rig]:
+        """Returns the day over the site at a moment, its sun where the air bends it to, seen by a camera that looks along a heading clockwise from true north. An `OUTSIDE` fault holds the height of a sun below the horizon."""
+        position = SunPosition.at(self, numpy.array([moment.timestamp()])).apparent()
+        azimuth, elevation = position.azimuth.item(), position.elevation.item()
+        day = partial(Rig.daylight, azimuth=math.remainder(heading + math.pi - azimuth, math.tau), haze=haze, altitude=self.altitude)
+        return Ok(elevation).filter_with(lambda height: height >= 0.0, lambda height: Fault.of(Reason.OUTSIDE, moment, f"{math.degrees(height):.1f}°", member="a sun above the horizon")).map(day)
 
 
 class SunPosition(ArrayRecord, frozen=True, kw_only=True, eq=False):

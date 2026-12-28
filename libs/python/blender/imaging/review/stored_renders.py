@@ -97,7 +97,7 @@ class RenderFiles(msgspec.Struct, frozen=True):
     @property
     def codes(self) -> Option[Path]:
         """Integer file the render wrote, Nothing where it wrote none."""
-        return option.of_optional(next(self.folder.glob("codes.*"), None))
+        return option.of_optional(min(self.folder.glob("codes.*"), default=None))
 
     def keep_frame(self, source: Path, /) -> Outcome[Path]:
         """Takes the multilayer file in."""

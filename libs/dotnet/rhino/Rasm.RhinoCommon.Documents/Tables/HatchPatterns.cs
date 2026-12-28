@@ -25,8 +25,6 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     protected override RhinoDocCommonTable<HatchPattern> Host(RhinoDoc doc) => doc.HatchPatterns;
 
-    protected override HatchPattern Fresh() => new();
-
     protected override HatchPattern Copy(HatchPattern live) => new(live);
 
     protected override string FreeName(RhinoDoc doc) => doc.HatchPatterns.GetUnusedHatchPatternName();
@@ -42,21 +40,10 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
         return doc.HatchPatterns.CurrentHatchPatternIndex == index;
     }
 
-    protected internal override Func<HatchPattern, bool> InUse(RhinoDoc doc) {
-        Lazy<HashSet<int>> used = new(() => UnusedRows.Used(doc, ModelComponentType.HatchPattern));
-        return row => BuiltIn(row) || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || used.Value.Contains(row.Index);
-    }
-
-    internal static bool BuiltIn(HatchPattern row) {
+    protected internal override bool Stays(RhinoDoc doc, HatchPattern row) {
         using HatchPattern solid = HatchPattern.Defaults.Solid;
-        return string.Equals(row.Name, solid.Name, StringComparison.Ordinal);
+        return base.Stays(doc, row) || string.Equals(row.Name, solid.Name, StringComparison.Ordinal);
     }
-
-    public static IO<Unit> Export(string path, Seq<HatchPattern> patterns)
-        => from validPath in IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(path), RhinoReason.Unqualified, path))
-           from validRows in IO.lift(() => Fault.Unless(!patterns.IsEmpty, RhinoReason.Missing, path))
-           from written in Calls.Accepted(() => HatchPattern.WriteToFile(path, patterns))
-           select written;
 
     // --- [CONTENT]
 
@@ -125,17 +112,4 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
             .Map(_ => toSeq(pattern.CreatePreviewGeometry(pixels.Width, pixels.Height, angle.Radians.ToDouble()))
                 .Map(static line => (From: new Vector2((float)line.FromX, (float)-line.FromY), To: new Vector2((float)line.ToX, (float)-line.ToY)))
                 .Strict())).OnMainThread;
-
-    public static IO<T> Displayed<T>(Hatch hatch, HatchPattern pattern, double scale, Func<(Seq<Curve> Bounds, Seq<Line> Lines, Option<Brep> Solid), IO<T>> body)
-        => (from valid in IO.lift(() => Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale))
-            from display in Scopes.Captured(
-                () => {
-                    hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
-                    return (Bounds: bounds, Lines: lines, Solid: solid);
-                },
-                static made => Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq())
-            from bounds in Calls.Many(() => display.Bounds ?? [], minimum: 0)
-            from solid in Calls.Maybe(() => display.Solid)
-            from value in body((bounds, toSeq(display.Lines ?? []), solid))
-            select value).Bracket().OnMainThread;
 }

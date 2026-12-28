@@ -245,7 +245,7 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address,
     private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     protected override StoreCapabilities Capabilities
-        => StoreCapabilities.Values | (changed.IsSome ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
+        => StoreCapabilities.Values | (changed.IsSome ? StoreCapabilities.Watch : StoreCapabilities.None);
 
     protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
         => Execution.Direct(IO.lift(() => SettingsNode.Find(settings, Segments(keyspace))
@@ -341,13 +341,14 @@ internal static class SettingAccess {
     }.ToFrozenDictionary();
 
     public static SettingAccess<T> Of<T>(string name, Option<T> fallback, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
-        => s_types.GetValueOrDefault(typeof(T)) is SettingAccess<T> typed ? typed : Encoded(name, fallback, migrations);
+        => migrations.IsEmpty && s_types.GetValueOrDefault(typeof(T)) is SettingAccess<T> typed ? typed : Encoded(name, fallback, migrations);
 
     private static SettingAccess<T> Encoded<T>(string name, Option<T> fallback, Seq<Func<JsonNode, Fin<JsonNode>>> migrations) where T : notnull {
+        bool plain = migrations.IsEmpty && typeof(T).IsEnum;
         return new(
             typeof(string),
             (entry, rest) => Found(entry, rest).Map(static found => found.Map(static read => read.State)),
-            (entry, rest, value) => s_text.Write(entry, rest, typeof(T).IsEnum
+            (entry, rest, value) => s_text.Write(entry, rest, plain
                 ? Enum.Format(typeof(T), value, rest ? "D" : "G")
                 : Preference.Encoded(name, value, rest ? None : s_text.Read(entry, false).IfFail(static _ => None), migrations)),
             (node, key, check) => s_text.Guard(node, key, text => Read(text).Exists(read => check(read.State)))) {
@@ -358,7 +359,7 @@ internal static class SettingAccess {
             => s_text.Read(entry, rest).Bind(found => found.Bind(Conversions.Present).Traverse(text => Read(text)).As());
 
         Fin<(T State, Seq<(Key Setting, Error Reason)> Refused)> Read(string text)
-            => typeof(T).IsEnum
+            => plain
                 ? Enum.TryParse(typeof(T), text, out object? value)
                     ? Conversions.Cast<T>(value, name).Map(static held => (State: held, Refused: Seq<(Key Setting, Error Reason)>()))
                     : Fault.Of(RhinoReason.Unreadable, (name, text))

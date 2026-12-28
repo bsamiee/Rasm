@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -18,6 +19,7 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Geometry.Intersect;
 using Rhino.Input.Custom;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -30,7 +32,13 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     ScalarScope scope, Atom<Option<(Guid Viewport, Point2d Client)>> pointer, Func<Guid, WidgetPart, WidgetStyleState, bool> stated,
     Option<SolvedTheme> theme, FontCollection fonts,
     Func<Paintings.Asset, DisplayPipeline, Rectangle, Unit> present, object request) {
-    private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model);
+    private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model) {
+        internal Option<Seq<(Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> Spaced { get; init; }
+        internal Seq<RectangleF> Taken { get; init; }
+
+        internal Seq<LabelPlace> Places(Primitive.Label label)
+            => Spaced.Map(held => held.Filter(row => ReferenceEquals(row.Label, label)).Map(static row => row.Place)).IfNone(label.Places);
+    }
 
     private static readonly BoundingBox s_unit = new(-1d, -1d, -1d, 1d, 1d, 1d);
     private const int Samples = 64;
@@ -38,6 +46,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private readonly ILookup<object, WidgetPart> _sites = widget.Parts.Bind(static part => part.Group.ToSeq().Add(part))
         .DistinctBy(static part => (part.Identity, DisplayIdentity.Site.Of(part)))
         .ToLookup(static part => part.Identity, System.Collections.Generic.ReferenceEqualityComparer.Instance);
+    private readonly AtomHashMap<Guid, ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> _spaced =
+        AtomHashMap<Guid, ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>>();
 
     internal Widget Shown { get; } = widget;
     internal WidgetPresence Presence { get; } = presence;
@@ -65,17 +75,23 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private ScalarScope In(RhinoViewport viewport, double dpi, Option<Point2d> contact, double pointSize, DisplayPipeline? pipeline, bool complete = false) {
         Option<ViewportScreen> screen = Viewports.Screen(viewport);
         Size size = viewport.Size;
+        ScalarScope standing = Scope with {
+            Viewport = at => new Point2d((float)at.X * size.Width / dpi, (float)at.Y * size.Height / dpi),
+            Place = at => (from projection in screen.Filter(_ => at.IsValid)
+                           from sight in Viewports.Sight(viewport, Viewports.ToParent(projection.Port, dpi * at))
+                           select sight.PointAt(0.5d)).IfNone(() => Scope.Place(at)),
+        };
+        Option<Point3d> Origin(WidgetPart part) => part.Placed(standing).ToOption().Map(static moved => moved * Point3d.Origin);
         Option<Point2d> Client(Point3d place) => screen.Bind(projection => projection.Project(place));
         double Distance(WidgetPart part, Point3d at)
             => (from pointing in contact
-                from model in Placed(part, Scope, viewport, dpi).ToOption()
+                from model in Placed(part, standing, viewport, dpi).ToOption()
                 from place in Client(model * at)
                 select place.DistanceTo(pointing) / dpi).IfNone(double.MaxValue);
         bool Fits(WidgetPart part) => Origin(part).Exists(viewport.IsVisible);
-        return Scope with {
+        return standing with {
             PointSize = pointSize,
             In = (part, state) => (!complete || state == WidgetStyleState.Disabled || state == WidgetStyleState.Selected) && stated(viewport.Id, part, state),
-            Viewport = at => new Point2d((float)at.X * size.Width / dpi, (float)at.Y * size.Height / dpi),
             Projected = (part, axis) => Origin(part).Bind(Client).Map(place => place[axis] / dpi).IfNone(double.NaN),
             Proximity = part => Distance(part, Point3d.Origin),
             ProximityAt = Distance,
@@ -107,14 +123,19 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             ScalarScope evaluated = In(frame, part, viewport.Id);
             return Visible(part, evaluated)
                 ? (from model in Placed(part, evaluated, viewport, dpi).ToOption()
+                   from inverse in model.TryGetInverse(out Transform back) ? Some(back) : Option<Transform>.None
+                   let within = evaluated with {
+                       Placed = (_, other, axis) => (inverse * new Point3d(evaluated.Placed(evaluated, other, 0), evaluated.Placed(evaluated, other, 1), evaluated.Placed(evaluated, other, 2)))[axis],
+                       Place = at => inverse * evaluated.Place(at),
+                   }
                    let idle = Shown.SheetFor(part, Presence.StyleSheet).For(part)
                    let style = idle.ForState(evaluated.Resolved(part))
                    let reveal = style.Revealed(part, evaluated)
                    where reveal > 0d
                    let focused = part.Group.IsNone && evaluated.In(part, WidgetStyleState.Focused)
-                       ? Some(idle.ForState(Some(WidgetStyleState.Focused)).Painted(evaluated, Resolved, dpi * Presence.EffectiveScale, Some(idle), reveal))
+                       ? Some(idle.ForState(Some(WidgetStyleState.Focused)).Painted(within, Resolved, dpi * Presence.EffectiveScale, Some(idle), reveal))
                        : None
-                   select new Placement(part, style.Painted(evaluated, Resolved, dpi * Presence.EffectiveScale, Some(idle), reveal), focused, reveal, model))
+                   select new Placement(part, style.Painted(within, Resolved, dpi * Presence.EffectiveScale, Some(idle), reveal), focused, reveal, model))
                 : None;
         });
 
@@ -131,7 +152,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     internal BoundingBox Bounds
         => !Presence.Visible ? BoundingBox.Empty : Shown.Parts.Filter(part => Visible(part, Scope))
-            .Choose(part => part.Placed(Scope).ToOption().Map(model => BoundsOf(part, model, Scope)))
+            .Choose(part => part.Placed(Scope).ToOption().Map(model => BoundsOf(part, model, Scope))).Filter(static box => box.IsValid)
             .Fold(BoundingBox.Empty, BoundingBox.Union);
 
     internal Option<BoundingBox> BoundsIn(RhinoViewport viewport)
@@ -139,15 +160,13 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
            where Presence.Visible && pipeline.DpiScale > 0f
            let dpi = pipeline.DpiScale
            let evaluated = In(viewport, dpi, Pointing(viewport), pipeline.DisplayPipelineAttributes.PointRadius, pipeline: null)
-           let bounds = Placed(viewport, dpi, evaluated).Map(row => BoundsOf(row.Part, row.Model, row.Appearance.Scope))
+           let bounds = Placed(viewport, dpi, evaluated, part => part.Placed(Scope).Exists(static model => (model * Point3d.Origin).IsValid)).Map(row => BoundsOf(row.Part, row.Model, row.Appearance.Scope))
                .Filter(box => box.IsValid && viewport.IsVisible(box)).Fold(BoundingBox.Empty, BoundingBox.Union)
            where bounds.IsValid
            select bounds;
 
     private Option<Point2d> Pointing(RhinoViewport viewport)
         => pointer.Value.Filter(held => held.Viewport == viewport.Id).Map(static held => held.Client);
-
-    private Option<Point3d> Origin(WidgetPart part) => part.Placed(Scope).ToOption().Map(static moved => moved * Point3d.Origin);
 
     private Fin<Transform> Placed(WidgetPart part, ScalarScope scope, RhinoViewport viewport, double dpi)
         => part.Placed(scope).Bind(Fin<Transform> (Transform model) => (part.Frame, Origin: model * Point3d.Origin) switch {
@@ -178,9 +197,9 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         Option<(WidgetPart Part, Point3d Anchor, double Distance, double Depth, Option<Point3d> Surface, Option<Point3d> Image, bool Background)>
             Nearest(ViewportScreen screen, Line sight) {
             using PickContext pick = new() { View = viewport.ParentView, PickStyle = PickStyle.CrossingPick, PickLine = sight };
-            return toSeq(Placed(viewport, dpi, evaluated, part => (accepts?.Invoke(part) ?? true)
+            return toSeq(Spaced(_spaced.Find(viewport.Id), Placed(viewport, dpi, evaluated, part => (accepts?.Invoke(part) ?? true)
                     && (Live(part) || (observe && part is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true }
-                        or { Step.IsSome: true } or { Scroll.IsSome: true } or { Tooltip.IsSome: true } or { Fields.IsEmpty: false })))
+                        or { Step.IsSome: true } or { Scroll.IsSome: true } or { Tooltip.IsSome: true } or { Fields.IsEmpty: false }))))
                 .Choose(row => Pick(row, viewport, screen, at, dpi, pick, pipeline))
                 .OrderBy(row => (row.Background, !Live(row.Part), row.Part.Rank.IfNone(int.MaxValue), row.Distance, row.Depth))).Head;
         }
@@ -222,7 +241,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         return Scope with {
             PointSize = live.PointSize,
             In = (held, state) => Measured(held).Exists(measured => measured.States.Contains(state)),
-            Viewport = point => new Point2d((float)point.X * screen.Port.Width / dpi, (float)point.Y * screen.Port.Height / dpi),
+            Viewport = live.Viewport,
+            Place = live.Place,
             PointAt = held => Measured(held).Map(static measured => measured.Units).IfNone(0d),
             Proximity = held => Distance(held, Point3d.Origin),
             ProximityAt = Distance,
@@ -280,8 +300,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                select new Point3d((pointer.X - box.Left) / box.Width, (pointer.Y - box.Top) / box.Height, 0d);
 
         bool LabelHit(Primitive.Label label, WidgetAppearance look, bool ring)
-            => Label(viewport, screen, label.Readout, model * label.At.Value(evaluated), label.Places, label.Along.Map(direction => model * direction), look, ring)
-                .Exists(placed => placed.Contains(pointer, (float)radius));
+            => Options(viewport, screen, label.Readout, model * label.At.Value(evaluated), row.Places(label), label.Along.Map(direction => model * direction), look, ring)
+                .Head.Exists(option => option.Placed.Contains(pointer, (float)radius));
 
         double LabelGap(Primitive.Label label)
             => LabelHit(label, appearance, ring: false) || focused.Exists(look => LabelHit(label, look, ring: true)) ? 0d : double.PositiveInfinity;
@@ -351,15 +371,20 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 .IfFail(_ => pipeline.IsVisible(place))
             : pipeline.IsVisible(place);
 
-    private Unit Painted(DisplayPipeline pipeline, RhinoViewport viewport, Option<DrawFrameStages> stage, bool complete)
-        => Placed(viewport, pipeline.DpiScale, In(viewport, pipeline.DpiScale,
+    private Unit Painted(DisplayPipeline pipeline, RhinoViewport viewport, Option<DrawFrameStages> stage, bool complete) {
+        Seq<Placement> rows = Placed(viewport, pipeline.DpiScale, In(viewport, pipeline.DpiScale,
             complete ? None : Pointing(viewport), pipeline.DisplayPipelineAttributes.PointRadius, pipeline, complete: complete),
-            part => !complete || Shown.Output || part.Output).Iter(row => row.Part.Primitives
+            part => !complete || Shown.Output || part.Output).Strict();
+        Option<ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> spaced =
+            stage.ForAll(static pass => pass == DrawFrameStages.DrawOverlay) ? Some(Spaced(pipeline, viewport, rows)) : None;
+        spaced.Filter(_ => !complete).Iter(held => _spaced.AddOrUpdate(viewport.Id, held));
+        return Spaced(spaced, rows).Iter(row => row.Part.Primitives
             .Filter(primitive => stage.ForAll(pass => pass == Layer(row, primitive)))
             .Iter(primitive => {
                 row.Focused.Iter(focus => Drawn(pipeline, row, focus, primitive, focused: true));
                 Drawn(pipeline, row, row.Appearance, primitive, focused: false);
             }));
+    }
 
     private static DrawFrameStages Layer(Placement row, Primitive primitive)
         => primitive is Primitive.Label or Primitive.Image or Primitive.Inset or Primitive.Path { ScreenRectangle: true }
@@ -381,8 +406,9 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Grip grip => Mark(pipeline, moved, grip.At.Value(evaluated), grip, appearance),
             Primitive.Path { Through: [var at] } => appearance.DrawMarker(pipeline, moved * at.Value(evaluated)).ThrowIfFail(),
             Primitive.Ruler ruler => Ruled(pipeline, row, ruler, appearance, labeled: !focused),
-            Primitive.Label label => Lettered(pipeline, label.Readout, moved * label.At.Value(evaluated), label.Places,
+            Primitive.Label label when focused => Lettered(pipeline, label.Readout, moved * label.At.Value(evaluated), row.Places(label),
                 label.Along.Map(direction => moved * direction), appearance, focused),
+            Primitive.Label label => row.Spaced.IfNone([]).Filter(held => ReferenceEquals(held.Label, label)).Iter(held => Lettered(pipeline, held.Placed)),
             Primitive.Image image => focused ? unit : Imaged(pipeline, pipeline.ModelTransform * moved * image.At.Value(evaluated), image, appearance, evaluated),
             Primitive.Inset.Pixels inset => Inset(pipeline, pipeline.ModelTransform * moved, inset, appearance, evaluated),
             Primitive.Built or Primitive.Painting or Primitive.Burst or Primitive.Field or Primitive.Inset or CameraPicture => unit,
@@ -513,16 +539,14 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     private Unit Ruled(DisplayPipeline pipeline, Placement row, Primitive.Ruler ruler, WidgetAppearance appearance, bool labeled) {
         ScalarScope evaluated = appearance.Scope;
-        Transform moved = row.Model;
         (Scalar from, Scalar to) = ruler.Drawn.IfNone(() => ruler.Track.Domain);
-        return (from.Value(evaluated), to.Value(evaluated)) switch {
-            var (start, end) when double.IsFinite(start) && double.IsFinite(end) => ruler.Track.OnCurve(evaluated, curve => Shares(Samples)
-                .Map(share => ruler.Track.Located(evaluated, curve, double.Lerp(start, end, share)).Map(frame => moved * frame.Origin))
-                .Traverse(static at => at).As()
-                .Map(rail => Stroke(pipeline, rail, appearance).Map(_ => Ticked(pipeline, row, ruler, appearance, (start, end), rail, curve, labeled)).IfFail(unit)))
-                .IfFail(unit),
-            _ => unit,
-        };
+        (double start, double end) = (from.Value(evaluated), to.Value(evaluated));
+        return double.IsFinite(start) && double.IsFinite(end) ? ruler.Track.OnCurve(evaluated, curve =>
+                from frames in ruler.Track.Located(evaluated, curve, Shares(Samples).Map(share => double.Lerp(start, end, share)).Strict())
+                let rail = frames.Map(frame => row.Model * frame.Origin).Strict()
+                from stroked in Stroke(pipeline, rail, appearance)
+                select Ticked(pipeline, row, ruler, appearance, (start, end), rail, curve, labeled)).IfFail(unit)
+            : unit;
     }
 
     private Unit Ticked(DisplayPipeline pipeline, Placement row, Primitive.Ruler ruler, WidgetAppearance appearance,
@@ -565,19 +589,17 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             : None;
         Seq<double> marks = graduation.Marks.IsEmpty
             ? Stepped(graduation.Step, span)
-            : graduation.Marks.Map(mark => mark.Value(evaluated)).Filter(value => value >= low && value <= high);
-        return marks.Map(value => (Value: value, Major: labelsIndex.Exists(index => index == ticksIndex || Carries(ruler.Graduations[index], value, evaluated))))
-            .Iter(mark => ignore(ruler.Track.Located(evaluated, curve, mark.Value)
-                .Map(frame => (Frame: frame, At: moved * frame.Origin, Across: Across(pipeline, moved, frame, ruler.Facing)))
-                .Map(tick => appearance.Stroke.Filter(static stroke => stroke.A > 0).Iter(stroke => {
-                    double length = mark.Major ? ruler.Major : between.Exists(rung => Carries(rung, mark.Value, evaluated)) ? ruler.Medium : ruler.Minor;
-                    Sided(ruler.Side).Iter(side => pipeline.DrawLine(tick.At, tick.At + tick.Across * side * length * perPoint, stroke));
-                })
-                    .Return(mark.Major ? tickLabel.Iter(labelAppearance => Lettered(pipeline,
-                        new Readout(new ReadoutRun.Value(mark.Value, labels.Map(static label => label.Format).IfNone(graduation.Format))),
-                        tick.At + tick.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + labelAppearance.Style.Gap.IfNone(4d)) * perPoint,
-                        LabelPlace.On, ruler.AlignedLabels ? Some(moved * tick.Frame.XAxis) : None, labelAppearance)) : unit))
-                .IfFail(unit)));
+            : graduation.Marks.Map(mark => mark.Value(evaluated)).Filter(value => value >= low && value <= high).Strict();
+        return ruler.Track.Located(evaluated, curve, marks).Map(frames => marks.Zip(frames, (value, frame) => (Value: value, Frame: frame, At: moved * frame.Origin,
+                Across: Across(pipeline, moved, frame, ruler.Facing), Major: labelsIndex.Exists(index => index == ticksIndex || Carries(ruler.Graduations[index], value, evaluated))))
+            .Iter(mark => appearance.Stroke.Filter(static stroke => stroke.A > 0).Iter(stroke => {
+                double length = mark.Major ? ruler.Major : between.Exists(rung => Carries(rung, mark.Value, evaluated)) ? ruler.Medium : ruler.Minor;
+                Sided(ruler.Side).Iter(side => pipeline.DrawLine(mark.At, mark.At + mark.Across * side * length * perPoint, stroke));
+            })
+                .Return(mark.Major ? tickLabel.Iter(labelAppearance => Lettered(pipeline,
+                    new Readout(new ReadoutRun.Value(mark.Value, labels.Map(static label => label.Format).IfNone(graduation.Format))),
+                    mark.At + mark.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + labelAppearance.Style.Gap.IfNone(4d)) * perPoint,
+                    LabelPlace.On, ruler.AlignedLabels ? Some(moved * mark.Frame.XAxis) : None, labelAppearance, taken: row.Taken)) : unit))).IfFail(unit);
     }
 
     private static Seq<double> Stepped(double step, (double From, double To) span)
@@ -601,27 +623,83 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     // --- [TEXT]
 
-    private Option<PlacedReadout> Label(RhinoViewport viewport, ViewportScreen screen, Readout readout, Point3d at,
+    private static Seq<Placement> Spaced(Option<ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> spaced, Seq<Placement> rows)
+        => spaced.Map(held => (Labels: held, Taken: toSeq(held.SelectMany(static labels => labels).Select(static label => label.Placed.Bounds)).Strict())).Match(
+            Some: held => rows.Map(row => row with { Spaced = Some(toSeq(held.Labels[row.Part]).Strict()), Taken = held.Taken }), None: () => rows);
+
+    [Description("Of labels that would cover each other, the one with the higher priority and then the nearer one stays. The other takes the free place of least cost, which grows with the lines it would cover, or goes. A label leaves the place it had only for a clearly better one")]
+    private ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)> Spaced(DisplayPipeline pipeline, RhinoViewport viewport, Seq<Placement> rows) {
+        Option<ViewportScreen> screen = Viewports.Screen(viewport);
+        Option<ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> before = _spaced.Find(viewport.Id);
+        double dpi = pipeline.DpiScale * Presence.EffectiveScale;
+        Seq<(Line Line, RectangleF Box, double Weight)> lines = screen.Map(seen => rows.Bind(row => Covers(seen, pipeline.ModelTransform * row.Model, row)).Strict()).IfNone([]);
+        return toSeq(rows.Bind(row => row.Part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Label)).Map(label => (
+                    Row: row, Label: label, Model: pipeline.ModelTransform * row.Model, At: pipeline.ModelTransform * row.Model * label.At.Value(row.Appearance.Scope))))
+                .OrderBy(held => (-(long)held.Label.Priority, (held.At - viewport.CameraLocation) * viewport.CameraDirection)))
+            .Fold(Seq<(WidgetPart Part, Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>(), (kept, next) => screen
+                .Bind(seen => Options(viewport, seen, next.Label.Readout, next.At, next.Label.Places.Filter(place => place.Cost <= next.Label.Most),
+                        next.Label.Along.Map(direction => next.Model * direction), next.Row.Appearance)
+                    .FoldWhile(Option<(double Rank, LabelPlace Place, PlacedReadout Placed)>.None,
+                        (best, option) => Ranked(option, next.Row.Part, next.Label, new RectangleF(PointF.Empty, seen.Port.Size), kept.Map(static held => held.Placed.Bounds))
+                            .Filter(rank => best.ForAll(held => rank < held.Rank)).Map(rank => (Rank: rank, option.Place, option.Placed)) || best,
+                        pair => pair.State.ForAll(best => pair.Value.Place.Cost - best.Placed.Bounds.Height / dpi < best.Rank)))
+                .Map(best => kept.Add((next.Row.Part, next.Label, best.Place, best.Placed))).IfNone(kept))
+            .ToLookup(static held => held.Part, static held => (held.Label, held.Place, held.Placed), System.Collections.Generic.ReferenceEqualityComparer.Instance);
+
+        Option<double> Ranked((LabelPlace Place, PlacedReadout Placed) option, WidgetPart part, Primitive.Label label, RectangleF room, Seq<RectangleF> taken) {
+            RectangleF box = option.Placed.Bounds;
+            return Conversions.Present(room.Contains(box) && !taken.Exists(box.IntersectsWith), option.Place.Cost)
+                .Map(cost => cost + lines.Filter(line => line.Box.IntersectsWith(box)).Sum(line => line.Weight * Within(line.Line, box)) / dpi)
+                .Filter(cost => cost <= label.Most)
+                .Map(cost => cost - (before.Exists(held => held[part].Any(row => ReferenceEquals(row.Label, label) && row.Place == option.Place)) ? box.Height / dpi : 0d));
+        }
+
+        static double Within(Line line, RectangleF box)
+            => Intersection.LineBox(line, new BoundingBox(box.Left, box.Top, 0d, box.Right, box.Bottom, 0d), RhinoMath.ZeroTolerance, out Interval span)
+                ? line.Length * double.Max(0d, double.Min(1d, span.Max) - double.Max(0d, span.Min)) : 0d;
+    }
+
+    private Seq<(Line Line, RectangleF Box, double Weight)> Covers(ViewportScreen screen, Transform moved, Placement row) {
+        ScalarScope evaluated = row.Appearance.Scope;
+        return row.Appearance.Style.Cover.Filter(weight => weight > 0d && row.Appearance.Pen.IsSome).ToSeq().Bind(weight => row.Part.Primitives.Bind(Rails)
+            .Bind(static rail => rail.Zip(rail.Tail)).Choose(step =>
+                from start in screen.Project(moved * step.First)
+                from end in screen.Project(moved * step.Second)
+                select (new Line(start.X, start.Y, 0d, end.X, end.Y, 0d), RectangleF.FromLTRB((float)double.Min(start.X, end.X), (float)double.Min(start.Y, end.Y),
+                    (float)double.Max(start.X, end.X), (float)double.Max(start.Y, end.Y)), weight)));
+
+        Seq<Seq<Point3d>> Rails(Primitive primitive) => primitive switch {
+            Primitive.Path { ScreenRectangle: true } => [],
+            Primitive.Path or Primitive.Sector => primitive.WithOutline(evaluated, _document.ModelAbsoluteTolerance, static outlines => outlines.Map(Rail).Strict(), Seq<Seq<Point3d>>()),
+            Primitive.Ruler ruler => ruler.Track.OnCurve(evaluated, static curve => Fin.Succ<Seq<Seq<Point3d>>>([Rail(curve)])).IfFail(Seq<Seq<Point3d>>()),
+            Primitive.Geometry { Value: Curve curve } => [Rail(curve)],
+            Primitive.Geometry or Primitive.Built or Primitive.Shape or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset or Primitive.Painting
+                or Primitive.Image or Primitive.Object or Primitive.Grip or CameraPicture => [],
+        };
+
+        static Seq<Point3d> Rail(Curve curve)
+            => (curve.TryGetPolyline(out Polyline through) ? toSeq(through) : Shares(Samples).Map(share => curve.PointAt(curve.Domain.ParameterAt(share)))).Strict();
+    }
+
+    private Seq<(LabelPlace Place, PlacedReadout Placed)> Options(RhinoViewport viewport, ViewportScreen screen, Readout readout, Point3d at,
         Seq<LabelPlace> places, Option<Vector3d> along, WidgetAppearance appearance, bool focused = false)
-        => from anchor in screen.Project(at)
-           let clip = new RectangleF(0f, 0f, screen.Port.Width, screen.Port.Height)
-           let format = RhinoQuantities.Of(viewport.ParentView?.Document ?? _document, Viewports.SpaceIn(Some(viewport)), coordinates: true)
-           let angle = along.Bind(direction => screen.Project(at + direction)).Map(end => end - anchor)
-               .Filter(static axis => !axis.IsTiny()).Map(static axis => (float)double.Ieee754Remainder(double.Atan2(axis.Y, axis.X), double.Pi)).IfNone(0f)
-           let placeAt = readout.Placer(fonts, theme, appearance, format, anchor, radians: angle, focused: focused)
-           from shown in toSeq(toSeq(places.OrderBy(static place => place.Cost)).Choose(placeAt)
-               .Map(placed => (Placed: placed, Visible: RectangleF.Intersect(clip, placed.Bounds)))
-               .Filter(static candidate => candidate.Visible is { Width: > 0f, Height: > 0f })
-               .OrderBy(static candidate => candidate.Placed.Bounds != candidate.Visible)).Head
-           select shown.Placed;
+        => (from anchor in screen.Project(at)
+            let format = RhinoQuantities.Of(viewport.ParentView?.Document ?? _document, Viewports.SpaceIn(Some(viewport)), coordinates: true)
+            let angle = along.Bind(direction => screen.Project(at + direction)).Map(end => end - anchor)
+                .Filter(static axis => !axis.IsTiny()).Map(static axis => (float)double.Ieee754Remainder(double.Atan2(axis.Y, axis.X), double.Pi)).IfNone(0f)
+            let placeAt = readout.Placer(fonts, theme, appearance, format, anchor, radians: angle, focused: focused)
+            select toSeq(places.OrderBy(static place => place.Cost)).Choose(place => placeAt(place).Map(placed => (Place: place, Placed: placed)))).IfNone([]);
 
     private Unit Lettered(DisplayPipeline pipeline, Readout readout, Point3d at, Seq<LabelPlace> places, Option<Vector3d> along,
-        WidgetAppearance appearance, bool focused = false)
+        WidgetAppearance appearance, bool focused = false, Seq<RectangleF> taken = default)
         => (from screen in Viewports.Screen(pipeline.Viewport)
-            from placement in Label(pipeline.Viewport, screen, readout, pipeline.ModelTransform * at, places,
+            from found in Options(pipeline.Viewport, screen, readout, pipeline.ModelTransform * at, places,
                 along.Map(direction => pipeline.ModelTransform * direction), appearance, focused)
-            select (screen.Port, Placed: placement)).Iter(row => present(new Paintings.Asset.Label(row.Placed.Key, row.Placed.Draw),
-                pipeline, Parent(row.Placed.Raster, row.Port)));
+                .Find(option => option.Placed.Bounds.IntersectsWith(new RectangleF(PointF.Empty, screen.Port.Size)) && !taken.Exists(option.Placed.Bounds.IntersectsWith))
+            select found.Placed).Iter(placed => Lettered(pipeline, placed));
+
+    private Unit Lettered(DisplayPipeline pipeline, PlacedReadout placed)
+        => present(new Paintings.Asset.Label(placed.Key, placed.Draw), pipeline, Parent(placed.Raster, pipeline.Viewport.Bounds));
 
     // --- [IMAGES]
 

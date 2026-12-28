@@ -121,25 +121,6 @@ auto send(const rhino_rows& receiver, std::span<const Row> rows, std::span<ON_Ge
                : outcome_of(receiver.receive(receiver.context, static_cast<const void*>(rows.data()), std::max(rows.size(), geometry.size()), geometry.empty() ? nullptr : geometry.data()));
 }
 
-auto deliver(const rhino_rows& receiver, std::ranges::contiguous_range auto&& rows) -> void {
-    const std::span held{rows};
-    send(receiver, std::span<const typename decltype(held)::value_type>{held}, {}).value();
-}
-
-template <typename Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-    requires std::ranges::contiguous_range<const Rows>
-auto deliver(const rhino_rows& receiver, const Rows& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
-    const std::span<const std::ranges::range_value_t<const Rows>> held{rows};
-    return data::outcomes::require(held.empty() || held.size() == made.size(), Rhino_error::mismatched).and_then([&] {
-        std::vector<ON_Geometry*> slots;
-        slots.reserve(made.size());
-        std::ranges::for_each(made, [&slots](std::unique_ptr<Geometry>& owned) { slots.push_back(owned.release()); });
-        const auto sent = send(receiver, held, std::span{slots});
-        std::ranges::for_each(slots, std::default_delete<ON_Geometry>{});
-        return sent;
-    });
-}
-
 // --- [ANSWERS]
 
 template <std::ranges::contiguous_range Rows>
@@ -154,14 +135,21 @@ auto answer(const rhino_rows& receiver, const Row& row) -> std::expected<void, R
     return send(receiver, std::span<const Row>{&row, 1U}, {});
 }
 
-template <std::derived_from<ON_Geometry> Geometry>
-auto answer(const rhino_rows& receiver, std::vector<std::unique_ptr<Geometry>> made) -> std::expected<void, Rhino_error> {
-    return deliver(receiver, std::span<const std::byte>{}, std::span{made});
-}
-
 template <typename Row, std::derived_from<ON_Geometry> Geometry>
 auto answer(const rhino_rows& receiver, Geometry_rows<Row, Geometry> made) -> std::expected<void, Rhino_error> {
-    return deliver(receiver, made.rows, std::span{made.geometry});
+    return data::outcomes::require(made.rows.empty() || made.rows.size() == made.geometry.size(), Rhino_error::mismatched).and_then([&] {
+        std::vector<ON_Geometry*> slots;
+        slots.reserve(made.geometry.size());
+        std::ranges::for_each(made.geometry, [&slots](std::unique_ptr<Geometry>& owned) { slots.push_back(owned.release()); });
+        const auto sent = send(receiver, std::span<const Row>{made.rows}, std::span{slots});
+        std::ranges::for_each(slots, std::default_delete<ON_Geometry>{});
+        return sent;
+    });
+}
+
+template <std::derived_from<ON_Geometry> Geometry>
+auto answer(const rhino_rows& receiver, std::vector<std::unique_ptr<Geometry>> made) -> std::expected<void, Rhino_error> {
+    return answer(receiver, Geometry_rows<std::byte, Geometry>{.geometry = std::move(made)});
 }
 
 template <typename... Lent, std::invocable<Text_rows&, Lent&...> Work>

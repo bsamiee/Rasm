@@ -79,7 +79,6 @@ struct simulation_particles {
 namespace {
 
 using data::outcomes::borrowed;
-using graphics::scheduling::Bound;
 using graphics::scheduling::Failure;
 using graphics::scheduling::refused;
 using graphics::scheduling::reported;
@@ -120,15 +119,11 @@ auto Particles::stepped(Step& step, const Scene& scene, const State& before) con
     const auto record = step_of(*scene.design, step.moment.start(), step.moment.interval);
     const auto named = pictures(record);
     const auto solved = [&](const std::vector<field_picture_slot>& slots) {
-        std::vector<Bound> resources(simulation_particles_role_pictures + slots.size());
+        auto resources = bound_after(simulation_particles_role_pictures, slots);
         resources[simulation_particles_role_before].resource = before.particles;
         resources[simulation_particles_role_order_before].resource = before.order;
         resources[simulation_particles_role_store_before].resource = before.store;
         resources[simulation_particles_role_homes_before].resource = before.homes;
-        std::ranges::for_each(std::views::zip(slots, resources | std::views::drop(simulation_particles_role_pictures)), [](auto pair) static {
-            auto& [slot, bound] = pair;
-            bound.resource = (__bridge id<MTLTexture>)slot.texture;
-        });
         std::ranges::for_each(std::views::repeat(scene.design->air, scene.design->air ? 1 : 0), [&](const std::shared_ptr<const Track<Fluid>>& air) {
             std::ranges::for_each(step.state(*air).transform([](const Fluid::State& state) static { return std::vector{state}; }).value_or({}), [&](const Fluid::State& state) {
                 resources[simulation_particles_role_velocity].resource = state.texture(simulation_fluid_role_velocity);

@@ -232,7 +232,7 @@ typedef struct SUBJECT(pattern) field_ornament {
     shading_ornament_rows_rows made SUPPLIED("Bands and pieces worked out from the design");
     shading_ornament_strap strap;
     field_placement place SUBJECT(pattern);
-    float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length of the side of a tile, in the lengths of its basis") SUBJECT(pattern);
+    float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length of the side of a tile, in the lengths of its basis") SUBJECT(pattern) PER_PIECE;
     shading_ornament_reading reading;
     shading_border border MEANING("Outline the design runs along, standing in the middle of its width with whole repeats from corner to corner. A width of 0 spreads it over the plane");
 #ifdef __METAL_VERSION__

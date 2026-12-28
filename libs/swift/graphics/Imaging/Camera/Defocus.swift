@@ -21,12 +21,13 @@ extension imaging_defocus {
     }
 
     public func plan(of shapes: imaging_defocus_shapes, through opening: (any MTLTexture)? = nil, into sheet: any MTLTexture) -> Pass.Plan {
-        Self.plan(over: sheet, reading: [.aperture: opening].compactMapValues(\.self), following: Data(), into: [.shapes: sheet]) { chain in
+        let bound: [imaging_defocus_role: (any MTLTexture)?] = [.aperture: opening]
+        return Self.plan(over: sheet, reading: bound.compactMapValues(\.self), following: Data(), into: [.shapes: sheet]) { chain in
             unsafe imaging_defocus_shot(fields: chain, defocus: self, shapes: shapes, halvings: 0, origin: .init(), whole: .init())
         }
     }
 
-    private static func plan(
+    @safe private static func plan(
         over picture: any MTLTexture, reading bound: [imaging_defocus_role: any MTLTexture], following fields: Data, into results: [imaging_defocus_role: any MTLTexture],
         stating shot: @escaping @Sendable (UnsafeRawPointer?) -> imaging_defocus_shot
     ) -> Pass.Plan {

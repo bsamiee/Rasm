@@ -27,7 +27,7 @@ internal static class Surfaces {
                 None: () => from ramp in RampTable.Of(tones.Colors, drawn.View.Working)
                             from row in PixelFrame.Row(ramp.Samples.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(drawn.View.Working)))
                             select drawn with { Table = Picture.Of(row) }),
-            SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Dashes.Count <= (int)ShadingTypes.hatch_most_dashes), ImagingReason.Miscounted, print.Marks).Map(_ => drawn),
+            SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Family.Lengths.Count <= (int)ShadingTypes.hatch_most_dashes), ImagingReason.Miscounted, print.Marks).Map(_ => drawn),
             AmbientOcclusion or SurfaceReflection or SurfaceRelief or SurfaceTexture or SurfaceReading => Fin.Succ(drawn),
         }).Map(ready => Work.Draw(ready, extent, Drawn));
 
@@ -41,7 +41,7 @@ internal static class Surfaces {
             SurfaceReading.Bounce bounce => scope.Record(nameof(Planners.viewport_occlusion_plan), _ => Searched(view, bounce.Search),
                 (viewport_occlusion_role.bounced, destination), [.. Seen<viewport_occlusion_role>(view), (viewport_occlusion_role.light, bounce.Light)]),
             SurfaceReading.Shade shade => scope.Record(nameof(Planners.imaging_relight_plan), pins => Relit(view, shade.Compared with { Lamps = [] }, pins),
-                (relighting_role.light, destination), [(relighting_role.scene, shade.Scene), (relighting_role.depth, view.Distances)]),
+                (relighting_role.light, destination), [(relighting_role.scene, shade.Scene), (relighting_role.depth, view.Points)]),
             SurfaceReading.Fitted fit => scope.Record(nameof(Planners.viewport_normal_plan),
                 _ => new viewport_normal_fit { camera = view.Camera.Metric(), reach = (float)fit.Reach.Meters, samples = (uint)fit.Samples },
                 (viewport_normal_role.picture, destination), Seen<viewport_normal_role>(view)),
@@ -64,16 +64,14 @@ internal static class Surfaces {
                 .. Seen<viewport_tone_role>(view), (viewport_tone_role.table, drawn.Table), (viewport_tone_role.color, drawn.Scene),
                 (viewport_tone_role.measure, view.Measure), (viewport_tone_role.tint, view.Tint),
             ]),
-            SurfaceTexture texture => from picture in IO.pure(texture.Picture.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated
-                                          ? new Picture.Positional(texture.Picture, new PositionalOperation.Alpha(AlphaConvention.Straight)) : texture.Picture)
-                                      from texels in scope.Texture(picture)
+            SurfaceTexture texture => from texels in scope.Texture(texture.Picture)
                                       from laid in scope.Record(nameof(Planners.viewport_texture_plan), _ => Textured(view, texture, (uint)texels.Width, (uint)texels.Height),
                                           (viewport_texture_role.result, destination), [
-                                              .. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, picture), (viewport_texture_role.under, drawn.Scene),
+                                              .. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, texture.Picture), (viewport_texture_role.under, drawn.Scene),
                                           ])
                                       select laid,
             DepthRelight relight => scope.Record(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins), (relighting_role.picture, destination), [
-                (relighting_role.scene, drawn.Scene), (relighting_role.depth, view.Distances), (relighting_role.normals, view.Normals), (relighting_role.albedo, view.Albedo),
+                (relighting_role.scene, drawn.Scene), (relighting_role.depth, view.Points), (relighting_role.normals, view.Normals), (relighting_role.albedo, view.Albedo),
                 (relighting_role.light, view.Light), (relighting_role.hidden, view.Hidden), (relighting_role.open, view.Open), (relighting_role.bounced, view.Bounced),
             ]),
             SurfacePrint print => scope.Record(nameof(Planners.viewport_mark_plan), pins => Laid(view, print, pins),
@@ -139,8 +137,8 @@ internal static class Surfaces {
     private static Option<metal_light> Shining(ViewSurface view, RelightLamp lamp) {
         Vector3 light = view.Working.Linear(lamp.Color).AsVector3() * lamp.Intensity;
         return lamp.Place is LampPlace.Shaped { Lamp: var shaped }
-            ? Some(LampRecords.Placed(shaped, identity)).Map(stated => stated with { radiance = Vector3.Transform(stated.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * light })
-            : lamp.Place.From(view.Camera).Map(place => LampRecords.Placed(EffectLamp.Facing(place, light, lamp.AngularRadius), identity));
+            ? Some(shaped.Parameters()).Map(stated => stated with { radiance = Vector3.Transform(stated.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * light })
+            : lamp.Place.From(view.Camera).Map(place => EffectLamp.Facing(place, light, lamp.AngularRadius).Parameters());
     }
 
     // --- [TONES]
@@ -199,7 +197,7 @@ internal static class Surfaces {
                     aspect = lit.Aspect,
                     lamps = (uint)lit.Lamps.Count,
                 },
-                lamps = pins.Of<metal_light>(lit.Lamps.Map(static lamp => LampRecords.Placed(lamp, identity)).ToArray()),
+                lamps = pins.Of<metal_light>(lit.Lamps.Map(static lamp => lamp.Parameters()).ToArray()),
             },
             SurfaceReading.Openness or SurfaceReading.Bounce or SurfaceReading.Shade or SurfaceReading.Fitted => Alone(measure),
         };
@@ -229,7 +227,7 @@ internal static class Surfaces {
                 outline = print.OutlineInk.Map(view.Working.Linear).IfNone(ink), outline_width = Points(print.Outline),
                 reach = print.Reach.Map(static reach => (float)reach.Meters).IfNone(float.PositiveInfinity), count = (uint)print.Marks.Count, seed = unchecked((uint)print.Seed),
             },
-            rows = pins.Of<viewport_mark>(print.Marks.Map(mark => Row(mark, (float)print.Angle.Radians, mark.Ink.Map(view.Working.Linear).IfNone(ink))).ToArray()),
+            rows = pins.Of<viewport_mark>(print.Marks.Map(mark => Row(mark, print.Angle, mark.Ink.Map(view.Working.Linear).IfNone(ink))).ToArray()),
             sheets = pins.Of<viewport_sheet>(planes.Map(Sheet).ToArray()), sheet_count = (uint)planes.Count, whole = view.Window.Whole(view.Camera.Metric()),
             visible = view.Height.Map(static height => (double)height.Meters).IfNone(0d),
         };
@@ -237,22 +235,11 @@ internal static class Surfaces {
         return marking;
     }
 
-    private static viewport_mark Row(SurfaceMark mark, float turn, Vector4 ink) {
-        viewport_mark row = new() {
-            family = new hatch_family {
-                angle = turn + (float)mark.Angle.Radians, origin = mark.Origin, spacing = mark.Spacing, shift = mark.Shift, pen = Points(mark.Pen), wander = mark.Wander, wave = mark.Wave,
-                marks = new Stroke_marks {
-                    length = mark.Length, width = mark.Width, onset = mark.Onset, full = mark.Full, breaking = mark.Breaking, jitter = mark.Jitter, shortening = mark.Shortening,
-                    thinning = mark.Thinning, unevenness = mark.Unevenness, leaning = (float)mark.Leaning.Radians,
-                    pressure = new Vector2(mark.Pressure.Start, mark.Pressure.End), taper = new Vector2(mark.Taper.Start, mark.Taper.End),
-                },
-                dashes = (uint)mark.Dashes.Count,
-            },
-            ink = ink, material = mark.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface), cut = mark.Cut.IfNone((uint)InternalMetalTypes.viewport_every_surface),
+    private static viewport_mark Row(SurfaceMark mark, UnitsNet.Angle turn, Vector4 ink)
+        => new() {
+            family = (mark.Family with { Angle = mark.Family.Angle + turn }).Parameters(), ink = ink,
+            material = mark.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface), cut = mark.Cut.IfNone((uint)InternalMetalTypes.viewport_every_surface),
         };
-        mark.Dashes.AsSpan().CopyTo(row.family.lengths);
-        return row;
-    }
 
     private static viewport_sheet Sheet(ScenePlane plane) {
         (Vector3 across, Vector3 up) = Squared(plane);

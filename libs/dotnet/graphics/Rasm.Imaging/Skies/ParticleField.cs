@@ -192,7 +192,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         float spread = float.Pow(Depth, DepthVariation / Layers);
         float speed = ScreenSpeed / distance;
         float seconds = (float)Clock.At(context).Held.TotalSeconds;
-        return from placed in context.Scattered(input, places.Receded(distance), Clock.At(context).Held, reach: 0f, draw: layer)
+        return from placed in context.Scattered(input, places.Receded(distance), Clock.At(context).Held, draw: layer)
                let drawn = context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + speed * seconds * new Vector2(along, up) }), inks) {
                    Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * seconds),
                    Lens = Defocus.Map(radius => new PopulationLens(Aperture) {
@@ -212,7 +212,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         float crossed = travel.Length() * (float)Shutter.Seconds.TotalSeconds;
         return crossed * context.Canvas.ShortSide <= 0.5f ? drawn
             : Picture.Table([new Vector4(travel * context.Canvas.ShortSide, 1f, 0f)]).Map(moved => context.Field(new Reprojection.Blur(drawn, Shutter, NodaTime.Duration.FromSeconds(1), ShortSideLength.Create(crossed), CameraMotionBlur.Default.Taps) {
-                Motion = new Picture.Filtered(moved, new ImageFilter.Scale(context.Extent, Sampling.Nearest)), Seed = context.Seeded(Elements.Seed, layer),
+                Motion = new Picture.Filtered(moved, new ImageFilter.Scale(context.Extent, Resampling.Nearest)), Seed = context.Seeded(Elements.Seed, layer),
             }));
     }
 
@@ -220,7 +220,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     private Fin<Picture> Veil(RampTable inks, EffectContext context) {
         Vector4 sum = inks.Samples.Aggregate(Vector4.Zero, static (held, ink) => held + new Vector4(ink.AsVector3() * ink.W, ink.W));
         return context.Associated([new Vector4(sum.AsVector3() / sum.W, 1f - float.Pow(1f - Haze, 1f / Layers))])
-            .Map(Picture (texel) => new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)));
+            .Map(Picture (texel) => new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Resampling.Nearest)));
     }
 
     [Description("Light and cover of a particle in one color")]

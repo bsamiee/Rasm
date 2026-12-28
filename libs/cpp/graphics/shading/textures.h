@@ -492,13 +492,18 @@ static inline auto sampled(const metal::texture2d<float, metal::access::sample> 
 
 // --- [FOOTPRINTS]
 
-static inline auto footprint_axes(const metal::float2x2 steps) -> float2 {
+MEANING("Longest way across what two steps of a pixel span") template <int Columns, int Rows>
+static inline auto footprint_width(const metal::matrix<float, Columns, Rows> steps) -> float {
     const float longest = metal::max(metal::length(steps[0]), metal::length(steps[1]));
-    const metal::float2x2 unit = steps * safe_div(1.0F, longest);
-    const float2 squared(metal::length_squared(unit[0]), metal::length_squared(unit[1]));
-    const float excess = metal::length(float2(squared.x - squared.y, 2.0F * metal::dot(unit[0], unit[1])));
-    const float major = metal::sqrt(0.5F * (squared.x + squared.y + excess));
-    return longest * float2(major, safe_div(metal::abs(wedge(unit[0], unit[1])), major));
+    const auto right = steps[0] * safe_div(1.0F, longest);
+    const auto down = steps[1] * safe_div(1.0F, longest);
+    const float2 squared(metal::length_squared(right), metal::length_squared(down));
+    return longest * metal::sqrt(0.5F * (squared.x + squared.y + metal::length(float2(squared.x - squared.y, 2.0F * metal::dot(right, down)))));
+}
+
+static inline auto footprint_axes(const metal::float2x2 steps) -> float2 {
+    const float major = footprint_width(steps);
+    return float2(major, safe_div(metal::abs(wedge(steps[0], steps[1])), major));
 }
 
 template <typename Texture, typename Map = Sample_identity>

@@ -21,12 +21,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     private sealed record Sheet(MeasuredObject Measured) : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
         public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
-            => from faces in IO.lift(() => {
-                Point3d[] points = Measured.Mesh.Vertices.ToPoint3dArray();
-                return toSeq(Measured.Mesh.Faces.ToIntArray(asTriangles: true).Chunk(3)).Map(face => toSeq(face)
-                        .Map(vertex => (points[vertex], new Point2d(Measured.Mesh.TextureCoordinates[vertex]))).Strict())
-                    .Filter(static face => face.ForAll(static corner => corner.Item2 is { X: >= 0d, Y: >= 0d })).Strict();
-            })
+            => from faces in IO.lift(() => Textured(Measured.Mesh).Filter(static face => face.ForAll(static corner => corner.Lengths is { X: >= 0d, Y: >= 0d })).Strict())
                from mapping in MeshMapping(new Plane(Measured.Mesh.GetBoundingBox(accurate: false).Center, Vector3d.XAxis, Vector3d.YAxis), Transform.Identity, 1d, faces)
                select Seq(new TexturePlacement(channel, mapping));
     }
@@ -89,10 +84,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                     from cleared in row.Material.MappingChannel.Traverse(channel => TexturePlacement.Cleared(doc, design.Name, [owner], channel)).As()
                     from assigned in Target(owner.Id, row.Row.Faces).Assign(doc, new StoredMaterial(design))
                     select unit)
-                from used in Contents.Used(doc)
-                from removed in Contents.Remove(doc, toSeq(held.Map(static row => row.Material).DistinctBy(static material => material.Id)).Filter(material => !used.Contains(material.Id))
-                    .Map<RenderContent>(static material => material).Strict())
-                select removed)).As()
+                from removed in Contents.Purge(doc, RenderContentKind.Material, Some(held.Map(static row => row.Material.Id).Distinct().Strict()))
+                select unit)).As()
             select held.Count).Bracket().OnMainThread;
 
     private static MaterialTarget Target(Guid owner, Seq<ComponentIndex> faces)
@@ -121,7 +114,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     private IO<Ready> Readied(RhinoDoc doc, Worn worn)
         => from laid in LaidObject.Of(doc, worn.Finish, worn.Measured, Measurement.Measures.Reach)
-           from maps in laid.Maps()
+           from forming in IO.lift(static () => DesignMaterial.Forming)
+           from maps in forming.Maps(laid)
            let texel = Texel.IfNone(() => worn.Finish.Width / worn.Finish.Texels)
            from stages in IO.lift(Seq(texel * 4, texel).Traverse(width => laid.Extent(Side, Some(width))).As())
            let finest = stages[^1]
@@ -200,7 +194,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side, Seq<material_property> properties)
         => (from measured in Scopes.Acquired(Measuring(finish).Measure(doc, [surface]))
             from laid in LaidObject.Of(doc, finish, measured[0], Measurement.Measures.Reach)
-            from source in laid.Maps()
+            from forming in IO.lift(static () => DesignMaterial.Forming)
+            from source in forming.Maps(laid)
             from extent in IO.lift(laid.Extent(side))
             from maps in MaterialBake.InBackground(source.Read(extent, properties))
             from sized in IO.lift(maps.At(measured[0].Surface.Texel * measured[0].Surface.Coverage.Extent.Width))

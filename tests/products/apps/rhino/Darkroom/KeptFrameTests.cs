@@ -30,7 +30,7 @@ public sealed class KeptFrameTests(Studio studio) {
         (RhinoDoc doc, CameraView camera, Seq<KeptGeneration> kept) = await studio.PhotographAsync(keep, remove);
         StateSource<ViewList> queue = ViewList.Of(doc);
 
-        (Seq<Guid> remaining, Seq<Guid> restored, Seq<int> moments, Seq<CameraPose> survivors) = await RhinoHost.RunAsync((
+        (Seq<Guid> remaining, Seq<Guid> restored, Seq<int> moments, Seq<(Plane Frame, Point3d Target, CameraLens Lens)> survivors) = await RhinoHost.RunAsync((
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
             from scheduled in queue.Write(new Commit<ViewList>("Queue both", current => current.Added(keep, remove)))
             from print in Studio.Opened(doc, kept[1])
@@ -40,14 +40,14 @@ public sealed class KeptFrameTests(Studio studio) {
             from undone in IO.lift(doc.Undo)
             from afterUndo in ViewList.Read(doc)
             from index in KeptFrames.Index(remove.Id)
-            from poses in toSeq(KeptSize.Items).MapM(size => Studio.Opened(doc, kept[1], size).Map(static pinned => pinned.Camera.Pose))
+            from stands in toSeq(KeptSize.Items).MapM(size => Studio.Opened(doc, kept[1], size).Map(static pinned => (pinned.Camera.Frame, pinned.Camera.Target, pinned.Camera.Lens)))
             select (afterRemoval.Entries.Map(static entry => entry.Id), afterUndo.Entries.Map(static entry => entry.Id),
-                index.Map(static image => image.Moment.To()), poses)).OnMainThread);
+                index.Map(static image => image.Moment.To()), stands)).OnMainThread);
 
         Assert.Equal(Seq(keep.Id), remaining);
         Assert.Equal(Seq(keep.Id, remove.Id), restored);
         Assert.Equal(Seq(0, 1), moments);
-        Assert.Equal(Seq(camera.Pose, camera.Pose), survivors);
+        Assert.Equal(Seq((camera.Frame, camera.Target, camera.Lens), (camera.Frame, camera.Target, camera.Lens)), survivors);
     }
 
     [Fact]

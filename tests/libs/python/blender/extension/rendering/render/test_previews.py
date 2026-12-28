@@ -11,9 +11,10 @@ from rasm.addons.settings.preferences import PreferencesPage
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.windows import Window
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render.previews.feeds import PictureFeed, PREVIEW_QUEUE, PreviewFeed, PreviewJob, PreviewPriority
-from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
-from rasm.testing.outcomes import refused, settled
+from rasm.render.dependencies import content_fingerprint
+from rasm.render.previews.feeds import PictureFeed, PREVIEW_QUEUE, PreviewPriority
+from rasm.render.previews.revisions import REVISIONS
+from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -70,22 +71,17 @@ def test_hot_fingerprint_and_backlog_cancellation_during_playback(registered: Re
     """Invalidate one producer while another remains runnable during playback, and make the corrected picture alone, in the turn of the stale one."""
     wanted, made = {"tile": "draft"}, list[str]()
 
-    def job(place: str, key: str, rank: PreviewPriority = PreviewPriority.SHOWN, *, playback: bool = False) -> PreviewJob:
-        def run() -> Outcome[None]:
-            made.append(key)
-            return Ok(None)
+    def make(_addon: Addon, _place: str, request: str) -> Outcome[None]:
+        made.append(request)
+        return Ok(None)
 
-        return PreviewJob(place=place, key=key, rank=rank, run=run, playback=playback)
+    def ranked(place: str) -> PreviewPriority:
+        return PreviewPriority.SHOWN if place == "last" else PreviewPriority.ACTIVE
 
-    def feed(_addon: Addon, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
-        return Ok(tuple(job(place, key) for place, key in wanted.items() if key not in made))
-
-    def comparison(_addon: Addon, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
-        jobs = (job("left", "left", PreviewPriority.ACTIVE), job("right", "right", PreviewPriority.ACTIVE), job("tile", "reference", playback=True), job("last", "last"))
-        return Ok(tuple(held for held in jobs if held.key not in made))
-
-    edited = PreviewFeed(feed=feed)
-    addon = registered((PreferencesPage(), edited, PreviewFeed(feed=comparison)))
+    edited = PictureFeed(wanted=lambda _addon, _context: Ok(dict(wanted)), make=make)
+    comparison = PictureFeed(wanted=lambda _addon, _context: Ok({place: place for place in ("left", "right", "last")}), make=make, rank=ranked)
+    playing = PictureFeed(wanted=lambda _addon, _context: Ok({"tile": "reference"}), make=make, playback=True)
+    addon = registered((PreferencesPage(), edited, comparison, playing))
     revisions, queue = REVISIONS[addon], PREVIEW_QUEUE[addon]
     revision, fingerprint = revisions.revision(scene), revisions.fingerprint(scene)
     settled(revisions.advance(scene))
@@ -131,7 +127,6 @@ def test_a_feed_makes_each_request_once_and_shows_nothing_for_a_refused_one(regi
     assert made == [1, 2]
 
     asked.clear()
-    with feed.declarations(active) as (producer,):
-        assert isinstance(producer, PreviewFeed)
-        refused(producer.feed(active, bpy.context), Reason.UNMET)
+    feed.refresh(active)
+    settled(PREVIEW_QUEUE[active].step())
     assert feed.shown(active, "left") == NOTHING

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -17,6 +18,8 @@ public sealed record MassSubject(GeometryBase Source) {
     public Seq<Transform> Placements { get; init; }
 
     public Option<SubDToBrepOptions> Limit { get; init; }
+
+    public static implicit operator MassSubject(GeometryBase source) => new(source);
 }
 
 public sealed record MassReport<T>(Seq<Seq<T>> Parts, Option<T> Total) : IDisposable where T : class, IDisposable {
@@ -37,12 +40,6 @@ public sealed record MassProperties<T> where T : class, IDisposable {
     internal MassProperties(Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,
         Option<Func<T, Transform, bool>> moved) => (_compute, _weighted, _moved) = (compute, weighted, moved);
 
-    public IO<Seq<TResult>> Measure<TResult>(Conditions conditions, Seq<GeometryBase> sources, Func<T, TResult> read)
-        => Calls.OnGeometry(sources, Calls.Each(sources.Map((source, index) =>
-            (from geometry in Prepared(source, None)
-             from measured in Scopes.Acquired(_compute(this, conditions.Tolerances, geometry, index))
-             select read(measured)).Bracket())));
-
     public IO<MassReport<T>> Run(Conditions conditions, Seq<MassSubject> subjects)
         => (from accepted in IO.lift(Calls.Each(subjects, static (subject, index) =>
                 Fault.Unless(subject.Density is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, subject.Density, index)
@@ -55,8 +52,16 @@ public sealed record MassProperties<T> where T : class, IDisposable {
                 : IO.pure(Option<T>.None)
             select new MassReport<T>(parts, total)).BracketFail();
 
+    [Description("What is read of each source, with nothing left to dispose")]
+    public IO<Seq<TResult>> Measure<TResult>(Conditions conditions, Seq<GeometryBase> sources, Func<T, TResult> read)
+        => Scopes.Acquired(Run(conditions, sources.Map(static MassSubject (source) => source))).Map(report => report.Parts.Flatten().Map(read).Strict()).Bracket();
+
     private IO<Seq<T>> Placed(Tolerances tolerances, MassSubject subject, int index)
-        => (from source in Prepared(subject.Source, subject.Limit)
+        => (from source in subject.Source switch {
+            Surface => BrepConversion.Scoped(subject.Source).Map(static GeometryBase (brep) => brep),
+            SubD subd => subject.Limit.Match(Some: options => Scopes.Acquired(Calls.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
+            var geometry => IO.pure(geometry),
+        }
             let instances = subject.Placements.Map(xform => (Placement: xform, ReusesMass: _moved.IsSome && xform.IsAffine && xform.TryGetInverse(out _))).Strict()
             from original in _moved.Filter(_ => instances.Exists(static row => row.ReusesMass))
                 .Traverse(move => Scopes.Acquired(_compute(this, tolerances, source, index)).Map(part => (Part: part, Move: move))).As()
@@ -70,13 +75,6 @@ public sealed record MassProperties<T> where T : class, IDisposable {
                         : Scopes.Acquired(EditSequence<GeometryBase>.Apply(source, Step.Transformed<GeometryBase>(row.Placement)))
                             .Bind(placed => _compute(this, tolerances, placed, index)).Bracket())))
             select parts).Bracket();
-
-    private static IO<GeometryBase> Prepared(GeometryBase source, Option<SubDToBrepOptions> limit)
-        => source switch {
-            Surface => BrepConversion.Scoped(source).Map(static GeometryBase (brep) => brep),
-            SubD subd => limit.Match(Some: options => Scopes.Acquired(Calls.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
-            var geometry => IO.pure(geometry),
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

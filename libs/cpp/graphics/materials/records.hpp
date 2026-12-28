@@ -187,6 +187,8 @@ auto shown(const glz::generic& value) -> std::string;
 
 auto is_name(std::string_view text) -> bool;
 
+auto word_number(std::string_view word) -> std::uint32_t;
+
 auto write_text(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal>;
 
 auto read_object(const glz::generic::object_t& stated, const std::string& place, std::string_view whole, const std::vector<Object_member>& known) -> std::expected<void, Refusal>;

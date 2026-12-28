@@ -67,7 +67,7 @@ public sealed class ViewTests(Fixtures fixtures) {
         Instant at = Instant.FromUnixTimeSeconds(60);
         Workspace room = Studio.Room(doc) with { Queue = ViewList.Empty.Added(shot) };
         Workspace rendering = room with { Run = room.Run with { Work = Some(Studio.Run((shot, new JobState.Rendering(new WorkerId("studio", 1, at)), 0))) } };
-        Workspace sheet = rendering with { View = new WorkspaceView { Sheet = new SheetState.Compare(None, Some(shot.Id)) } };
+        Workspace sheet = rendering with { View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Sheet(Some(shot.Id))) } };
         Workspace results = room with { Run = room.Run with { Work = Some(Studio.Run((shot, new JobState.Finished(at), 1))) } };
 
         Assert.IsType<StripContent.Run>(Assert.Single(rendering.Strip(Views).ToSeq()));
@@ -121,12 +121,12 @@ public sealed class ViewTests(Fixtures fixtures) {
             from read in KeyPlanSnapshot.Read(room, KeyPlanSnapshot.RequestOf(room))
             select (bounds, read, KeyPlanSnapshot.Held(room))).OnMainThread);
 
-        PlanCamera chosen = Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(west.Id));
-        PlanCamera live = Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(east.Id));
-        Assert.True(chosen.Position.X < live.Position.X);
-        Assert.Contains(chosen.Position, chosen.Field);
-        Assert.Contains(live.Position, live.Field);
+        CameraView overhead = Assert.Single(plan.Overhead.ToSeq());
+        CameraView live = Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(east.Id)).Camera;
+        Assert.True(Across(Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(west.Id)).Camera) < Across(live));
         Assert.Equal(Some(plan), held);
-        Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), Assert.Single(live.Camera.HorizontalFieldOfView.ToSeq()), 1e-5);
+        Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), Assert.Single(new CameraMeasure.FieldOfView(CameraMeasureAxis.Horizontal).Of(live).ToSeq()), 1e-5);
+
+        double Across(CameraView camera) => overhead.Project(camera.Frame.Origin).ThrowIfFail().Normalized.X;
     }
 }

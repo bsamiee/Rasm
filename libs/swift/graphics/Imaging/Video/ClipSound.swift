@@ -12,7 +12,7 @@ public import Rendering
 private let surround = 6
 private let fastestAAC = 48_000.0
 private let pcm: [String: any Sendable] = [
-    AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: Float.bitWidth, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
+    AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 8 * MemoryLayout<Float>.size, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
 ]
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -219,12 +219,12 @@ extension [ClipSound] {
 }
 
 extension CMSampleBuffer {
-    fileprivate func reversed() throws(any Error) -> AVAudioPCMBuffer? {
-        switch (formatDescription.map { description in AVAudioFormat(cmAudioFormatDescription: description) }, AVAudioFrameCount(numSamples)) {
+    fileprivate func reversed() throws(any Swift.Error) -> AVAudioPCMBuffer? {
+        switch (formatDescription.flatMap { description in AVAudioFormat(formatDescription: description) }, AVAudioFrameCount(numSamples)) {
         case (let format?, let count) where count > 0:
             let chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)
             chunk?.frameLength = count
-            try chunk.map { chunk throws(any Error) in
+            try chunk.map { chunk throws(any Swift.Error) in
                 try unsafe copyPCMData(fromRange: 0..<Int(count), into: chunk.mutableAudioBufferList)
                 unsafe UnsafeMutableAudioBufferListPointer(chunk.mutableAudioBufferList).forEach { buffer in
                     let (samples, channels) = (unsafe UnsafeMutableBufferPointer<Float>(buffer), Int(buffer.mNumberChannels))

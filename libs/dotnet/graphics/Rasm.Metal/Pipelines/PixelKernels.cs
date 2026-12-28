@@ -3,7 +3,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
@@ -97,7 +96,4 @@ internal static class PixelKernels {
             }),
             PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.ImagingReciprocal),
         };
-
-    internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<Picture, metal_table_texture> bind)
-        => scatter.Parameters(bind);
 }

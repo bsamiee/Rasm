@@ -28,7 +28,7 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                         DedupeFor = dedupe.Bind(static stated => stated.For).ToNullable(),
                         HeldKey = dedupeKey,
                     })
-                .Map<WriteOutcome<Guid>>(held => held.Id == id ? new WriteOutcome<Guid>.Created(id) : new WriteOutcome<Guid>.Deduplicated(held.Id))
+                .Map(held => new WriteOutcome<Guid>(held.Id, Deduplicated: held.Id != id))
             select outcome;
 
     private IO<WorkRow> Queued(DataConnection db, Instant at, WorkRow row) {

@@ -22,7 +22,7 @@ internal static class CameraGuides {
     private static Option<(AnimationSeries Series, MotionPath Path, CameraPath.FromPoints Points)> Drawn(QueuedRender entry, bool target)
         => from series in entry.Series
            from path in series.Path(target)
-           from points in Optional(path.Drawn() as CameraPath.FromPoints)
+           from points in Optional(path.Drawn() as CameraPath.FromPoints).Filter(static drawn => !drawn.Timed)
            select (series, path, points);
 
     private static Property<Workspace, Seq<Point3d>> Vertices(Guid entry, bool target) {
@@ -67,7 +67,7 @@ internal static class CameraGuides {
         }
     }
 
-    internal static Widget Traces(Seq<PlanTrace> traces)
+    internal static Widget Traces(Seq<(Seq<Point3d> Points, bool Aim)> traces)
         => new(traces.Filter(static trace => trace.Points.Count > 1).Map(static trace => Stroke(new CameraPath.FromPoints(trace.Points), trace.Aim)));
 
     internal static Widget RailGuide(CameraPath.FromPoints path, int active, bool target)
@@ -89,8 +89,8 @@ internal static class CameraGuides {
     // --- [CAMERAS]
 
     internal static Widget Frustum(CameraView camera)
-        => camera.Frustum(new Interval(0d, camera.TargetDepth)).Map(static frustum =>
-            new Widget(new WidgetPart(frustum.Edges.Map<Primitive>(static line => new Primitive.Path((ScalarPoint)line.From, (ScalarPoint)line.To))) {
+        => camera.Edges(new Interval(0d, camera.TargetDepth)).Map(static edges =>
+            new Widget(new WidgetPart(edges.Map<Primitive>(static line => new Primitive.Path((ScalarPoint)line.From, (ScalarPoint)line.To))) {
                 Role = WidgetRole.Guide,
                 Style = new WidgetStyle { OccludedOpacity = 1d },
             })).IfFail(Widget.Empty);

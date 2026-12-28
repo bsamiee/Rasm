@@ -56,8 +56,8 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
     normal_base: Literal["ORIGINAL", "DISPLACED"] | None = None
 
     @classmethod
-    def from_paths(cls, paths: Iterable[Path], /, *, names: Mapping[str, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
-        """Sorts files by what their names tell, `names` adding words to a kind of file. Two tiles of one kind stand for its whole UDIM set.
+    def from_paths(cls, paths: Iterable[Path], /, *, names: Mapping[str, str | TextureFile] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
+        """Sorts files by what their names tell, `names` adding words of one's own as `texture_files` takes them. Two tiles of one kind stand for its whole UDIM set.
 
         Returns:
             The set, and files whose names tell nothing.

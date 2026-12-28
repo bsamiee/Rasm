@@ -3,6 +3,7 @@ using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
@@ -18,6 +19,21 @@ public sealed class MeshFieldTests {
             Assert.Equal(Some(RhinoReason.OutOfRange), fault.Reason);
             return fault.Index;
         }));
+    }
+
+    [Theory]
+    [InlineData(false, 1d / 8d, 1d / 4d, 1d / 8d, 1d / 8d, 1d / 8d, 1d / 4d)]
+    [InlineData(true, 1d / 4d, 1d / 4d, 1d / 4d, 1d / 4d)]
+    public async Task AreasOfAnUnweldedRectangleGiveEachRightAngleCornerAQuarterAndEachAcuteCornerAnEighth(bool topology, params double[] shares) {
+        const double Width = 1.5;
+        const double Height = 7d;
+        Point3d opposite = new(Width, Height, 0d);
+        using Mesh sheet = new();
+        sheet.Vertices.AddVertices([Point3d.Origin, new Point3d(Width, 0d, 0d), opposite, Point3d.Origin, opposite, new Point3d(0d, Height, 0d)]);
+        sheet.Faces.AddFaces([new MeshFace(0, 1, 2), new MeshFace(3, 4, 5)]);
+        MeshField areas = await RhinoHost.RunAsync(MeshField.Areas(sheet, topology ? MeshVertexSpace.TopologyVertex : MeshVertexSpace.Vertex));
+        Assert.Equal(shares.Length, areas.Values.Count);
+        Assert.All(shares.Zip(areas.Values), static pair => Assert.Equal(pair.First, pair.Second / (Width * Height), RhinoMath.ZeroTolerance));
     }
 
     [Fact]

@@ -23,9 +23,9 @@ namespace Arches;
 internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
     internal const double Drawn = 3e-5;
 
-    public bool IsCrown => Unit.Address is { Place: 0, Course: 0 };
+    public bool IsCrown => Unit.Address is { Place: 0, Course: 0, Layer: 0 };
 
-    public Interval Through => new(-Unit.Kind.Projection * Bay.Length, Bay.Depth);
+    public Interval Through => new(-Unit.Kind.Projection * Bay.Length, Unit.Depth.Map(depth => depth * Bay.Length).IfNone(Bay.Depth));
 
     public Seq<double> Measures
         => Seq(Through.T0, Through.T1).Bind(depth => Bay.Splayed(Unit.Face, depth).Shell.Bind(corner => {
@@ -34,7 +34,8 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
         })).Strict();
 
     public Key Identity(int row)
-        => new Key.Path([new Key.Ordinal((uint)row), new Key.Ordinal(unchecked((uint)Unit.Address.Course)), new Key.Ordinal(unchecked((uint)Unit.Address.Place))]);
+        => new Key.Path([new Key.Ordinal((uint)row), new Key.Ordinal(unchecked((uint)Unit.Address.Course)), new Key.Ordinal(unchecked((uint)Unit.Address.Place)),
+            .. Unit.Address.Layer is 0 ? Seq<Key>() : Seq<Key>(new Key.Ordinal(unchecked((uint)Unit.Address.Layer)))]);
 
     // --- [READING]
 
@@ -57,8 +58,9 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
 
     public Fin<Unit> Describe(ObjectAttributes attributes, int row, Option<double> volume = default) {
         ArchivableDictionary data = new();
-        string role = Unit.Kind == UnitKind.Key ? "Keystone" : !Unit.Beds.IsEmpty ? "Voussoir" : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
-        return Fault.Unless(data.Set("Bay", row + 1) && data.Set(nameof(UnitAddress.Course), Unit.Address.Course) && data.Set(nameof(UnitAddress.Place), Unit.Address.Place)
+        UnitKind kind = Unit.Kind with { Projection = 0d };
+        string role = kind == UnitKind.Key ? "Keystone" : kind == UnitKind.Voussoir ? "Voussoir" : kind != UnitKind.Jamb ? kind.Name : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
+        return Fault.Unless(data.Set("Bay", row + 1) && data.Set(nameof(UnitAddress.Layer), Unit.Address.Layer) && data.Set(nameof(UnitAddress.Course), Unit.Address.Course) && data.Set(nameof(UnitAddress.Place), Unit.Address.Place)
             && data.Set("Role", role) && volume.ForAll(held => data.Set(nameof(VolumeMassProperties.Volume), held)) && (Unit.Beds is not [var start, var end] || Measured(start, end))
             && attributes.UserDictionary.Set("Stone", data), RhinoReason.Unwritable, (row, Unit.Address));
 
@@ -188,7 +190,7 @@ internal static class ArchGeometry {
 
 internal static class ArchObjects {
     public static CustomObjectDefinition<Arch> Definition { get; } = new(
-        DictionaryCodec.Json<Arch>(nameof(Arch), version: 3),
+        DictionaryCodec.Json<Arch>(nameof(Arch), version: 4),
         ArchGeometry.Run,
         static (arch, motion) => arch.Moved(motion)) {
         Shell = static geometry => geometry switch {

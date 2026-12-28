@@ -24,7 +24,6 @@ from rasm.rasters.color.processors import GRAY
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.compositor_effects import Enabled
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -75,8 +74,6 @@ class ExposureContours(CompositorRecord, frozen=True, kw_only=True):
 
         return luminance(inputs.context.config, source).map(contoured)
 
-    requested = PassRequest(precise=True)
-
 
 # --- [MATTE]
 
@@ -105,8 +102,6 @@ class MatteView(CompositorRecord, frozen=True, kw_only=True):
             return set_alpha(mix(line, mix(outside, source, covered), self.outline_color), 1.0)
 
         return self.mask.coverage(source, inputs.frame.aspect, inputs.frame.scale, inputs.context.config).map(shown)
-
-    requested = PassRequest(precise=True)
 
 
 # --- [DIFFERENCE]
@@ -143,8 +138,6 @@ class Difference(CompositorRecord, frozen=True, kw_only=True):
         plate = clamp(vector_math("MULTIPLY_ADD", change, switch(self.auto_gain.use, self.gain, measured), midpoint))
         return Ok(set_alpha(plate, math("MAXIMUM", before["Alpha"], after["Alpha"]), mask=True))
 
-    requested = PassRequest(precise=True)
-
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
@@ -158,4 +151,4 @@ difference: Final = CompositorEffect(Difference, category="Utilities", mix=Mix.R
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AutoGain", "Difference", "ExposureContours", "MatteView", "difference", "exposure_contours", "matte_view"]
+__all__ = ["AutoGain", "Difference", "ExposureContours", "Hatch", "MatteView", "Zebra", "difference", "exposure_contours", "matte_view"]

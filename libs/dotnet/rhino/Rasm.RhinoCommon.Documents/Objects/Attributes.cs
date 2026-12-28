@@ -16,60 +16,138 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 public closed record DecalEdit {
     public sealed record Add(DecalCreateParams Value) : DecalEdit;
 
-    public sealed record Update(uint Crc, Decal Value) : DecalEdit;
+    public sealed record Update(int Crc, Decal Value) : DecalEdit;
 
-    public sealed record Move(uint Crc, Transform By) : DecalEdit;
+    public sealed record Move(int Crc, Transform By) : DecalEdit;
 
-    public sealed record Show(uint Crc, bool Visible) : DecalEdit;
+    public sealed record Show(int Crc, bool Visible) : DecalEdit;
 
-    public sealed record Order(uint Crc, int Position) : DecalEdit;
+    public sealed record Order(int Crc, int Position) : DecalEdit;
 
-    public sealed record Remove(uint Crc) : DecalEdit;
+    public sealed record Remove(int Crc) : DecalEdit;
 
     public sealed record Cull : DecalEdit;
 
     public sealed record Clear : DecalEdit;
 }
 
-public sealed record DecalState(uint Crc, Guid Texture, bool Visible, Interval Horizontal, Interval Vertical, (Interval U, Interval V) Bounds) {
-    public DecalMapping Mapping { get; init; }
+public readonly union Sourced<TSource, T>(TSource, T) where TSource : struct, Enum where T : notnull {
+    internal static Sourced<TSource, T> Of((TSource Source, T Value) held, TSource own)
+        => Conversions.Same(held.Source, own) ? held.Value : held.Source;
 
-    public DecalProjection Projection { get; init; }
-
-    public bool MapToInside { get; init; }
-
-    public double Transparency { get; init; }
-
-    public Point3d Origin { get; init; }
-
-    public Vector3d VectorUp { get; init; }
-
-    public Vector3d VectorAcross { get; init; }
-
-    public double Radius { get; init; }
-
-    public double Height { get; init; }
-
-    public static IO<Seq<DecalState>> Read(ObjectAttributes attributes)
-        => Scopes.Acquired(IO.lift(() => toSeq(attributes.Decals).Strict())).Map(static decals => decals.Map(Of).Strict()).Bracket().OnMainThread;
-
-    private static DecalState Of(Decal decal) {
-        decal.HorzSweep(out double horizontalStart, out double horizontalEnd);
-        decal.VertSweep(out double verticalStart, out double verticalEnd);
-        decal.GetUVBounds(out double minU, out double minV, out double maxU, out double maxV);
-        return new(unchecked((uint)decal.CRC), decal.TextureInstanceId, decal.IsVisible, new(horizontalStart, horizontalEnd), new(verticalStart, verticalEnd),
-            (new(minU, maxU), new(minV, maxV))) {
-            Mapping = decal.Mapping,
-            Projection = decal.Projection,
-            MapToInside = decal.MapToInside,
-            Transparency = decal.Transparency,
-            Origin = decal.Origin,
-            VectorUp = decal.VectorUp,
-            VectorAcross = decal.VectorAcross,
-            Radius = decal.Radius,
-            Height = decal.Height,
+    internal bool Matches((TSource Source, T Value) held, TSource own)
+        => this switch {
+            TSource source => Conversions.Same(held.Source, source),
+            T value => Conversions.Same(held.Source, own) && Conversions.Same(held.Value, value),
         };
+
+    internal Fin<(TSource Source, T Value)> Over((TSource Source, T Value) held, TSource own)
+        => this switch {
+            TSource source => Conversions.Known(source).Map(known => (known, held.Value)),
+            T value => Fin.Succ((own, value)),
+        };
+}
+
+public readonly union ObjectSectionStyle(ObjectSectionAttributesSource, ComponentRef<SectionStyle>, SectionStyle) {
+    public static IO<ObjectSectionStyle> Read(ObjectAttributes attributes)
+        => Scopes.Acquired(IO.lift(() => Optional(attributes.GetCustomSectionStyle()))).Map(custom =>
+            (custom.Map<ObjectSectionStyle>(static style => style)
+                || Conversions.Present(attributes.SectionStyleIndex)
+                    .Filter(_ => attributes.SectionAttributesSource is ObjectSectionAttributesSource.FromObject)
+                    .Map<ObjectSectionStyle>(static index => new ComponentRef<SectionStyle>(index)))
+            .IfNone(() => attributes.SectionAttributesSource));
+
+    internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged) {
+        return this switch {
+            ObjectSectionAttributesSource source => IO.lift(Conversions.Known(source)).Bind(known => Listed(known, RhinoMath.UnsetIntIndex)),
+            ComponentRef<SectionStyle> address => SectionStyles.Table.Find(doc, address).Bind(row => Listed(ObjectSectionAttributesSource.FromObject, row.Index)),
+            SectionStyle custom => Listed(ObjectSectionAttributesSource.FromObject, RhinoMath.UnsetIntIndex) >> IO.lift(() => staged.SetCustomSectionStyle(custom)),
+        };
+
+        IO<Unit> Listed(ObjectSectionAttributesSource source, int index)
+            => IO.lift(() => {
+                staged.RemoveCustomSectionStyle();
+                (staged.SectionAttributesSource, staged.SectionStyleIndex) = (source, index);
+            });
     }
+}
+
+public readonly union ObjectMaterial(ObjectMaterialSource, ComponentRef<Material>, Guid) {
+    public static IO<ObjectMaterial> Read(RhinoObject owner)
+        => IO.lift(ObjectMaterial () => owner.Attributes.MaterialSource switch {
+            ObjectMaterialSource.MaterialFromObject =>
+                (Optional(owner.RenderMaterial).Map<ObjectMaterial>(static material => material.Id)
+                    || Conversions.Present(owner.Attributes.MaterialIndex).Map<ObjectMaterial>(static index => new ComponentRef<Material>(index)))
+                .IfNone(static () => ObjectMaterialSource.MaterialFromObject),
+            ObjectMaterialSource.MaterialFromLayer or ObjectMaterialSource.MaterialFromParent => owner.Attributes.MaterialSource,
+        }).OnMainThread;
+
+    public static IO<HashMap<ComponentIndex, Guid>> Assignments(RhinoObject owner, ComponentIndex part)
+        => IO.lift(() => toHashMap((part.IsSet switch {
+            true => Seq(part),
+            false => part.Cons(Conversions.Rows(owner.SubobjectMaterialComponents)),
+        }).Choose(component => Optional(owner.GetRenderMaterial(component)).Map(material => (component, material.Id))))).OnMainThread;
+
+    internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged) {
+        return this switch {
+            ObjectMaterialSource source => IO.lift(Conversions.Known(source)).Bind(known => Listed(known, -1)),
+            ComponentRef<Material> address => address.Find(doc.Materials).Bind(row => Listed(ObjectMaterialSource.MaterialFromObject, row.Index)),
+            Guid content => IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(content), subject: content)).Bind(material =>
+                toSeq(doc.Materials).Find(row => !row.IsDeleted && row.RenderMaterialInstanceId == content).Match(
+                    Some: row => Listed(ObjectMaterialSource.MaterialFromObject, row.Index),
+                    None: () => IO.lift(() => {
+                        staged.MaterialIndex = -1;
+                        staged.RenderMaterial = material;
+                        return Fault.Unless(staged.MaterialIndex >= 0, RhinoReason.Declined, content);
+                    }))),
+        };
+
+        IO<Unit> Listed(ObjectMaterialSource source, int index) => IO.lift(() => { (staged.MaterialSource, staged.MaterialIndex) = (source, index); });
+    }
+}
+
+public sealed record HatchAppearance(
+    Option<Color> BackgroundDisplay = default,
+    Option<Color> BackgroundPrint = default,
+    bool BoundaryVisible = false,
+    Option<Sourced<ItemColorSource, Color>> BoundaryColor = default,
+    Option<Sourced<ItemColorSource, Color>> BoundaryPlotColor = default,
+    Option<PlotWeight> BoundaryWeight = default) {
+    public static HatchAppearance Of(ObjectAttributes attributes)
+        => new(
+            Conversions.Present(attributes.HatchBackgroundFillColor),
+            Conversions.Present(attributes.HatchBackgroundFillPrintColor),
+            attributes.HatchBoundaryVisible,
+            Sourced<ItemColorSource, Color>.Of(Display(attributes), ItemColorSource.ColorCustom),
+            Sourced<ItemColorSource, Color>.Of(Print(attributes), ItemColorSource.ColorCustom),
+            PlotWeight.FromSection(attributes.HatchBoundaryPlotWeightMillimeters));
+
+    public bool Matches(ObjectAttributes row)
+        => Filled(BackgroundDisplay, row.HatchBackgroundFillColor)
+            && Filled(BackgroundPrint, row.HatchBackgroundFillPrintColor)
+            && row.HatchBoundaryVisible == BoundaryVisible
+            && BoundaryColor.ForAll(color => color.Matches(Display(row), ItemColorSource.ColorCustom))
+            && BoundaryPlotColor.ForAll(color => color.Matches(Print(row), ItemColorSource.ColorCustom))
+            && PlotWeight.FromSection(row.HatchBoundaryPlotWeightMillimeters) == BoundaryWeight;
+
+    internal Fin<Unit> Apply(ObjectAttributes staged)
+        => (BoundaryColor.Traverse(color => color.Over(Display(staged), ItemColorSource.ColorCustom)).As(),
+            BoundaryPlotColor.Traverse(color => color.Over(Print(staged), ItemColorSource.ColorCustom)).As())
+            .Apply((display, print) => {
+                staged.HatchBackgroundFillColor = BackgroundDisplay.IfNone(Color.Transparent);
+                staged.HatchBackgroundFillPrintColor = BackgroundPrint.IfNone(Color.Transparent);
+                staged.HatchBoundaryVisible = BoundaryVisible;
+                display.Iter(next => (staged.HatchBoundaryColorSource, staged.HatchBoundaryColor) = next);
+                print.Iter(next => (staged.HatchBoundaryPlotColorSource, staged.HatchBoundaryPlotColor) = next);
+                staged.HatchBoundaryPlotWeightMillimeters = PlotWeight.ToSection(BoundaryWeight);
+                return unit;
+            }).As();
+
+    private static bool Filled(Option<Color> wanted, Color held) => wanted.Map(static color => color.ToArgb()) == Conversions.Present(held).Map(static color => color.ToArgb());
+
+    private static (ItemColorSource, Color) Display(ObjectAttributes row) => (row.HatchBoundaryColorSource, row.HatchBoundaryColor);
+
+    private static (ItemColorSource, Color) Print(ObjectAttributes row) => (row.HatchBoundaryPlotColorSource, row.HatchBoundaryPlotColor);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,32 +183,31 @@ public static unsafe class Attributes {
         => Native.Value<uint>(subject, crc => Native.Sent<rhino_attributes_edit, rhino_status>(edit,
             stated => DocumentNative.rhino_attributes_edit_apply((ON_3dmObjectAttributes*)Native.NonConstPointer(staged), stated, crc)), staged, subject);
 
-    public static IO<uint> EditDecal(ObjectAttributes staged, DecalEdit edit) {
-        IO<uint> Apply(Func<rhino_attributes_edit> change) => IO.lift(() => Edit(staged, edit, change()));
+    public static IO<int> EditDecal(ObjectAttributes staged, DecalEdit edit) {
+        IO<int> Apply(rhino_attributes_edit_kind kind, int crc, rhino_attributes_edit_data data)
+            => IO.lift(() => Edit(staged, edit, new() { kind = kind, decal_crc = unchecked((uint)crc), data = data }).Map(static made => unchecked((int)made)));
 
         return (edit switch {
             DecalEdit.Add add => use(Calls.Of(() => Decal.Create(add.Value)))
                 .Bind(created => IO.lift(() => {
-                    uint crc = staged.Decals.Add(created);
-                    return Fault.Unless(crc is not 0u, RhinoReason.Declined, add).Map(_ => crc);
+                    int crc = unchecked((int)staged.Decals.Add(created));
+                    return Fault.Unless(crc is not 0, RhinoReason.Declined, add).Map(_ => crc);
                 }))
                 .Bracket(),
             DecalEdit.Clear => IO.lift(() => {
                 staged.Decals.RemoveAllDecals();
-                return 0u;
+                return 0;
             }),
             DecalEdit.Remove remove => Scopes.Acquired(IO.lift(() => toSeq(staged.Decals).Strict()))
-                .Bind(decals => IO.lift(() => decals.Find(decal => unchecked((uint)decal.CRC) == remove.Crc).ToFin(Fault.Of(RhinoReason.Missing, remove.Crc))
+                .Bind(decals => IO.lift(() => decals.Find(decal => decal.CRC == remove.Crc).ToFin(Fault.Of(RhinoReason.Missing, remove.Crc))
                     .Bind(decal => Fault.Unless(staged.Decals.Remove(decal), RhinoReason.Declined, remove.Crc))))
                 .Bracket()
-                .Map(static _ => 0u),
-            DecalEdit.Update update => Apply(() => new() {
-                kind = rhino_attributes_edit_kind.decal_update, decal_crc = update.Crc, data = new() { decal = (ON_Decal*)update.Value.ConstPointer() },
-            }),
-            DecalEdit.Move move => Apply(() => new() { kind = rhino_attributes_edit_kind.decal_transform, decal_crc = move.Crc, data = new() { transform = move.By } }),
-            DecalEdit.Show show => Apply(() => new() { kind = rhino_attributes_edit_kind.decal_show, decal_crc = show.Crc, data = new() { visible = show.Visible } }),
-            DecalEdit.Order order => Apply(() => new() { kind = rhino_attributes_edit_kind.decal_order, decal_crc = order.Crc, data = new() { position = order.Position } }),
-            DecalEdit.Cull => Apply(static () => new() { kind = rhino_attributes_edit_kind.decal_cull }),
+                .Map(static _ => 0),
+            DecalEdit.Update update => Apply(rhino_attributes_edit_kind.decal_update, update.Crc, new() { decal = (ON_Decal*)update.Value.ConstPointer() }),
+            DecalEdit.Move move => Apply(rhino_attributes_edit_kind.decal_transform, move.Crc, new() { transform = move.By }),
+            DecalEdit.Show show => Apply(rhino_attributes_edit_kind.decal_show, show.Crc, new() { visible = show.Visible }),
+            DecalEdit.Order order => Apply(rhino_attributes_edit_kind.decal_order, order.Crc, new() { position = order.Position }),
+            DecalEdit.Cull => Apply(rhino_attributes_edit_kind.decal_cull, 0, default),
         }).OnMainThread;
     }
 }
@@ -155,9 +232,7 @@ public static unsafe class AttributeSteps {
     private static Step<ObjectAttributes> Choice<TSource, T>(
         Sourced<TSource, T> choice, TSource own, Func<ObjectAttributes, (TSource Source, T Value)> read, Action<ObjectAttributes, (TSource Source, T Value)> write)
         where TSource : struct, Enum where T : notnull
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => choice.Over(read(staged), own)).Bind(next => IO.lift(() => write(staged, next)))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => choice.Matches(read(row), own)),
-        };
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => choice.Over(read(staged), own)).Bind(next => IO.lift(() => write(staged, next)))) with { Holds = row => choice.Matches(read(row), own) };
 
     public static Step<ObjectAttributes> Linetype(RhinoDoc doc, LinetypeRef linetype)
         => Step.Write<ObjectAttributes>(staged => linetype.Apply(doc, staged));
@@ -166,18 +241,13 @@ public static unsafe class AttributeSteps {
         => Step.Write<ObjectAttributes>(staged => style.Apply(doc, staged));
 
     public static Step<ObjectAttributes> Hatch(HatchAppearance appearance)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => appearance.Apply(staged))) with {
-            Holds = Some(appearance.Matches),
-        };
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => appearance.Apply(staged))) with { Holds = appearance.Matches };
 
     public static Step<ObjectAttributes> Material(RhinoDoc doc, ObjectMaterial material)
         => Step.Write<ObjectAttributes>(staged => material.Apply(doc, staged));
 
     public static Step<ObjectAttributes> FromParent(RhinoDoc doc, ObjectAttributes parent, Option<Guid> viewport = default)
         => Step.Write<ObjectAttributes>(staged => ResolvedStyle.Inherit(doc, staged, parent, parent, viewport));
-
-    public static Step<ObjectAttributes> ClearRendering()
-        => Step.Write<ObjectAttributes>(static staged => IO.lift(staged.ClearRenderingAttributes));
 
     public static Step<ObjectAttributes> Material(MaterialRefCreateParams material)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => Fault.Unless(material.PlugInId != Guid.Empty, RhinoReason.Invalid, material.PlugInId))
@@ -186,9 +256,7 @@ public static unsafe class AttributeSteps {
             .Bracket());
 
     public static Step<ObjectAttributes> RemoveMaterial(Guid plugIn)
-        => Step.Of<ObjectAttributes>(staged => staged.MaterialRefs.Remove(plugIn)) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(staged => !staged.MaterialRefs.ContainsKey(plugIn)),
-        };
+        => Step.Of<ObjectAttributes>(staged => staged.MaterialRefs.Remove(plugIn)) with { Holds = staged => !staged.MaterialRefs.ContainsKey(plugIn) };
 
     public static Step<ObjectAttributes> Decals(DecalEdit edit)
         => Step.Write<ObjectAttributes>(staged => Attributes.EditDecal(staged, edit).Map(unit));
@@ -207,9 +275,7 @@ public static unsafe class AttributeSteps {
         Guid wanted = Conversions.Unset(id);
         return Step.Write<ObjectAttributes>(staged => Native.Available
             ? IO.lift(() => Attributes.Edit(staged, wanted, new() { kind = rhino_attributes_edit_kind.markup, data = new() { markup = wanted } })).Map(unit)
-            : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(MarkupId)))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.MarkupId == wanted),
-        };
+            : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(MarkupId)))) with { Holds = row => row.MarkupId == wanted };
     }
 
     public static Step<ObjectAttributes> Groups(Seq<int> groupIndices) {
@@ -218,9 +284,7 @@ public static unsafe class AttributeSteps {
             staged.RemoveFromAllGroups();
             wanted.Iter(staged.AddToGroup);
             return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => toSeq(row.GetGroupList() ?? []) == wanted),
-        };
+        }))) with { Holds = row => toSeq(row.GetGroupList() ?? []) == wanted };
     }
 
     public static Step<ObjectAttributes> Text(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
@@ -254,7 +318,7 @@ public static unsafe class AttributeSteps {
                     None: () => id == Guid.Empty
                         ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(DisplayMode)))
                         : IO.lift(() => staged.RemoveDisplayModeOverride(id))))
-            .Bracket().OnMainThread) with { Holds = Some(Holds) };
+            .Bracket().OnMainThread) with { Holds = Holds };
 
         static bool SameAfterRemove(ObjectAttributes original, ObjectAttributes copy, Guid viewportId) {
             using ObjectAttributes held = copy;
@@ -271,29 +335,6 @@ public static unsafe class AttributeSteps {
             _ = (Hidden(staged) - wanted).Iter(id => _ = staged.RemoveHideInDetailOverride(id));
             _ = (wanted - Hidden(staged)).Iter(id => _ = staged.AddHideInDetailOverride(id));
             return Fault.Unless(Holds(staged), RhinoReason.Declined, wanted);
-        })) with { Holds = Some(Holds) };
-    }
-
-    public static Step<ObjectAttributes> ActiveIn(Seq<Guid> viewports, bool active)
-        => Step.Of<ObjectAttributes>(staged => staged.SetActiveInViewportOverrides([.. viewports.Distinct()], active));
-
-    // --- [FACTS]
-
-    extension(ObjectAttributes attributes) {
-        public bool HasCustomLinetype => Held(attributes.GetCustomLinetype());
-
-        public bool HasCustomSectionStyle => Held(attributes.GetCustomSectionStyle());
-
-        public bool HasCustomMeshing => Held(attributes.CustomMeshingParameters);
-
-        public Option<(Seq<Guid> Viewports, bool Active)> ActiveInViewports
-            => attributes.GetActiveInViewportOverrides(out Guid[] ids, out bool active) ? Some((Viewports: Conversions.Rows(ids), Active: active)) : None;
-
-        public Option<bool> ActiveInViewport(Guid viewport) => Conversions.Present(attributes.HasActiveInViewportOverride(viewport, out bool active), active);
-    }
-
-    private static bool Held(IDisposable? owned) {
-        using IDisposable? value = owned;
-        return value is not null;
+        })) with { Holds = Holds };
     }
 }

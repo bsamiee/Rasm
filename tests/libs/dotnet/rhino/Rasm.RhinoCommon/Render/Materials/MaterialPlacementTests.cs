@@ -48,6 +48,29 @@ public sealed class MaterialPlacementTests {
     }
 
     [Fact]
+    public async Task ABondReadsTheSameWayInAMirroredBlockAndRunsOnOverTheLengthAWallGains() {
+        (Seq<(double U, double V)> mirrored, int renewed, Seq<(double U, double V)> gained) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from wall in use(static () => new BoundingBox(0, 0, 0, 10, 1, 4).ToBrep())
+            from longer in use(static () => new BoundingBox(0, 0, 0, 11, 1, 4).ToBrep())
+            let placement = new UnfoldedPlacement { Frame = new Plane(new Point3d(3, 0, 0), Vector3d.XAxis, Vector3d.ZAxis), Width = Some(Quantities.From(2, doc.ModelUnits)) }
+            from laid in placement.Laid(doc, None, 1, [(wall, Transform.Identity)])
+            from block in (placement with { Frame = placement.Frame with { Origin = new Point3d(13, 0, 0) } }).Laid(doc, None, 1, [(wall, Transform.Mirror(new Point3d(10, 0, 0), Vector3d.XAxis))])
+            from mirrored in Read(block[0], (new Point3d(7, 0, 2), Vector3d.Zero), (new Point3d(3, 0, 2), Vector3d.Zero))
+            let id = doc.Objects.AddBrep(wall)
+            from assigned in Calls.Of(() => doc.Objects.FindId(id)).Bind(laid[0].Assign)
+            from replaced in Calls.Accepted(() => doc.Objects.Replace(id, longer))
+            from renewed in UnfoldedPlacement.Renew(doc, "Lay the new length", [id])
+            from held in Calls.Of(() => doc.Objects.FindId(id)).Bind(TexturePlacement.Read)
+            from gained in Read(held[0], (new Point3d(3, 0, 2), Vector3d.Zero), (new Point3d(10.9, 0, 2), Vector3d.Zero))
+            select (mirrored, renewed, gained)));
+        Reads((0, 1), mirrored[0]);
+        Reads((2, 1), mirrored[1]);
+        Assert.Equal(1, renewed);
+        Reads((0, 1), gained[0]);
+        Reads((3.95, 1), gained[1]);
+    }
+
+    [Fact]
     public async Task ADesignOnAnObjectWithAFrameOfItsOwnIsReadInThatFrameAtItsTrueSize() {
         Seq<(double U, double V)> read = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
             Guid id = doc.Objects.AddBox(new Box(new BoundingBox(0, 0, 0, 10, 1, 4)));

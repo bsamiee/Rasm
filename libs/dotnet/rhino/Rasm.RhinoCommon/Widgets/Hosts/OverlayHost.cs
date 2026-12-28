@@ -65,7 +65,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         _control = new(() => new PartControl(this) { BoundToActiveView = ActiveView, DisplayOrder = 1 });
         Scope = edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
             Control = (pane, control, at) => source.Controls.Find((pane, control)).Map(box =>
-                new Point3d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y, 0d)).IfNone(Point3d.Unset),
+                new Point2d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y)).IfNone(Point2d.Unset),
         });
         _current = Atom(Frame(first, state, palette, new object()));
     }
@@ -169,7 +169,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                    .Bind(static open => open.Traverse(static menu => MainLoop.Post(menu.Close.Ran([], Point3d.Unset))).As())
                    .Map(static dismissed => dismissed.IsSome),
                IO.lift(_focus.Release).Map(static _ => true)).ExistsM(identity).Map(unit).OnMainThread)
-           from pointed in Register(_control.Value)
+           from pointed in Scopes.Acquired(Calls.Accepted(() => overlay.Document.IsNone ? _control.Value.RegisterForAllDocuments() : _document.ViewUserInterface.Add(_control.Value)),
+               _ => IO.lift(_control.Value.Unregister).OnMainThread).OnMainThread
            from drawn in overlay.Document.Match(Some: Drawn, None: () => DocumentEvents.Each(Drawn))
            select unit;
 
@@ -210,11 +211,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             .Iter(static view => view.Redraw())).OnMainThread;
 
     private bool ActiveView => _source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive;
-
-    private IO<Unit> Register(UserInterfaceObjectBase item)
-        => Scopes.Acquired(Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }
-            ? item.RegisterForAllDocuments()
-            : _document.ViewUserInterface.Add(item)), _ => IO.lift(item.Unregister).OnMainThread).OnMainThread;
 
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)
@@ -323,12 +319,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         WidgetPart part = contact.Part;
         string prompt = (part.Tooltip | part.Input.Held.Map(static bound => bound.Name)).IfNone(typeof(TState).Name);
         Point3d at = (contact.Image || contact.Surface).IfNone(contact.Anchor);
-        IO<Unit> Asked(Capture capture, Prompt<Unit> asking) => (asking with {
-            Accepts = asking.Accepts with {
-                Changed = Some(new ChangedEntry<Unit>(HostEvent.Of(_pressed).Choose(held => Conversions.Present(
-                    !held.Exists(active => ReferenceEquals(active, capture)), unit)), IO.fail<Unit>(Errors.Cancelled))),
-            },
-        }).Ask(doc);
+        IO<Unit> Asked(Capture capture, Prompt<Unit> asking) => asking.OnChange(HostEvent.Of(_pressed).Choose(held => Conversions.Present(
+            !held.Exists(active => ReferenceEquals(active, capture)), unit)), IO.fail<Unit>(Errors.Cancelled)).Ask(doc);
 
         IO<Unit> Perform(Capture capture) => (activation switch { Activation.Alternate => part.Secondary, Activation.Click => part.Click, Activation.Gesture => None }).Match(
             Some: edit => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
@@ -336,17 +328,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 PartInput.Press { Run: var edit } => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
                 PartInput.Choose { Of: var bound, Value: var value } => Commit(capture, () => _source.Together(IO.lift(BoundComponents.For(bound)
                     .Bind(codec => codec.Written([value], EditPhase.Commit))).Bind(static write => write))),
-                PartInput.Hold => capture.Hold.Requested(doc, PickMoment.Release).Bind(asked => Asked(capture, capture.Hold.Typed(
+                PartInput.Hold => capture.Hold.Requested(doc, onMouseUp: true).Bind(asked => Asked(capture, capture.Hold.Typed(
                     Prompt.Of(prompt, asked.Request, pick => Commit(capture, () => asked.Commit(pick))), edit => Commit(capture, () => edit)))).Bracket(),
-                PartInput.Enclose { Members: var members } => Asked(capture, Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
-                    Commit(capture, () => pick.At.Match(
-                        Left: static IO<Unit> (System.Drawing.Point _) => unitIO,
-                        Right: IO<Unit> (Rectangle area) => pick.View.Filter(view => view.ParentView == Some(contact.Site.View))
-                        .Map(_ => Viewports.With(doc, contact.Site.Id, held => _source.Together(members
-                            .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
-                            .Filter(row => area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
-                            .IterM(row => row.Member.Flag.Write(EditPhase.Commit, value: true))))).IfNone(unitIO))))),
-                PartInput.Carry { Drop: var drop, Onto: var onto } => Asked(capture, Prompt.Of(prompt, new ObjectRequest(onto) { End = new SelectionEnd.OnEnter() }, picked =>
+                PartInput.Enclose { Members: var members } => Asked(capture, Prompt.Of(prompt, StockRequest.Window(), window =>
+                    Commit(capture, () => when(window.View.ParentView == Some(contact.Site.View), Viewports.With(doc, contact.Site.Id, held => _source.Together(members
+                        .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
+                        .Filter(row => window.Area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
+                        .IterM(row => row.Member.Flag.Write(EditPhase.Commit, value: true))))).As()))),
+                PartInput.Carry { Drop: var drop, Onto: var onto } => Asked(capture, Prompt.Of(prompt, new ObjectRequest(onto) { Maximum = None }, picked =>
                     Commit(capture, () => picked.Head.Map(target => drop.Invoke(picked, target.SelectionPoint(), Some(contact.Site.Id))).IfNone(unitIO)))),
                 PartInput.Passive => unitIO,
             });
@@ -360,11 +349,11 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             && (_source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site));
 
     private IO<Unit> Drawn(RhinoDoc doc) {
-        Figure Layer(FigureStage stage, DrawFrameStages layer)
-            => new Figure.Custom(static () => BoundingBox.Empty, pipeline => Shows(pipeline, doc) ? _current.Value.Paint(pipeline, Some(layer)) : unit) { Stage = stage };
+        Graphic Layer(GraphicStage stage, DrawFrameStages layer)
+            => new Graphic.Custom(static () => BoundingBox.Empty, pipeline => Shows(pipeline, doc) ? _current.Value.Paint(pipeline, Some(layer)) : unit) { Stage = stage };
 
         return new ViewConduit(doc) {
-            Figures = Atom(Seq(Layer(FigureStage.AfterObjects, DrawFrameStages.PostDrawObjects), Layer(FigureStage.Overlay, DrawFrameStages.DrawOverlay))),
+            Graphics = Atom(Seq(Layer(GraphicStage.AfterObjects, DrawFrameStages.PostDrawObjects), Layer(GraphicStage.Overlay, DrawFrameStages.DrawOverlay))),
         }.Enable();
     }
 

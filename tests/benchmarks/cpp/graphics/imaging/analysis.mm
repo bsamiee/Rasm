@@ -52,14 +52,13 @@ struct Reading {
     imaging_tiles tiles;
     imaging_measurement asked;
 
-    static auto of(Extent extent) -> std::shared_ptr<Reading> {
+    static auto of() -> std::shared_ptr<Reading> {
         const auto made = std::make_shared<Reading>(Reading{
             .pixels = {
                 .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
                 .ranged = imaging_measure_light,
                 .alpha = metal_pixel_alpha_straight,
-                .light = even_light,
-                .region = {.left = 0, .top = 0, .right = static_cast<std::int32_t>(extent.width), .bottom = static_cast<std::int32_t>(extent.height)}
+                .light = even_light
             }
         });
         made->asked = {.rows = &made->pixels, .row_count = 1U};
@@ -79,7 +78,7 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
     const auto [width, height] = extent;
     const bool ramped = state.range(2) != 0;
     const auto columns = kind == imaging_scope_kind_histogram ? 1U : 512U;
-    const auto reading = Reading::of(extent);
+    const auto reading = Reading::of();
     reading->view.drawing.scope = {
         .kind = kind,
         .columns = kind == imaging_scope_kind_histogram ? levels : columns,
@@ -106,9 +105,9 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
     };
 }
 
-auto measured(const benchmark::State& state) -> Work {
+auto measured(const benchmark::State&) -> Work {
     return {
-        .plan = planned(Reading::of(extent_of(state))),
+        .plan = planned(Reading::of()),
         .given = {{.role = imaging_measurement_role_picture, .content = [](std::uint32_t x, std::uint32_t) static { return Texel::of(x % 2U == 0U ? 0.25F : 0.75F, 0.25F, 0.5F); }}},
         .wanted = imaging_measurement_role_readings,
         .expected =
@@ -124,8 +123,8 @@ auto measured(const benchmark::State& state) -> Work {
 auto clustered(const benchmark::State& state) -> Work {
     const auto extent = extent_of(state);
     const auto count = static_cast<std::uint32_t>(state.range(2));
-    const auto reading = Reading::of(extent);
-    reading->palette = {.count = count, .turns = 16U, .samples = 0U, .perceived = 0U, .gamut = rec709_gamut};
+    const auto reading = Reading::of();
+    reading->palette = {.count = count, .turns = 16U, .perceived = 0U, .gamut = rec709_gamut};
     reading->asked.palette = &reading->palette;
     return {
         .plan = planned(reading),
@@ -149,7 +148,7 @@ auto tiled(const benchmark::State& state) -> Work {
     constexpr auto level = 0.5F;
     constexpr Extent tiles{.width = 16U, .height = 16U};
     const auto margin = 0.01F * static_cast<float>(state.range(2));
-    const auto reading = Reading::of(extent_of(state));
+    const auto reading = Reading::of();
     reading->tiles = {.columns = tiles.width, .rows = tiles.height, .low = margin, .high = 1.0F - margin};
     reading->asked.tiles = &reading->tiles;
     return {

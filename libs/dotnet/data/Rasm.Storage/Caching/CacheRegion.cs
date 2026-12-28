@@ -81,11 +81,11 @@ internal sealed class CacheRegion<TKey, TValue> : CacheRegion where TKey : notnu
         events.ItemUpdated += (_, item) => Untrack(item.Key, item.OldValue);
     }
 
-    internal IO<CacheLookup<TValue>> Lookup(TKey key, IO<Instant> now)
-        => now.Map<CacheLookup<TValue>>(at => {
+    internal IO<Option<(TValue Value, bool Stale)>> Lookup(TKey key, IO<Instant> now)
+        => now.Map<Option<(TValue Value, bool Stale)>>(at => {
             lock (_gate) {
                 ObjectDisposedException.ThrowIf(_closing is not null, this);
-                return Found(key, at) is { } held ? new CacheLookup<TValue>.Fresh(held.Item) : new CacheLookup<TValue>.Miss();
+                return Found(key, at) is { } held ? Some((Value: held.Item, Stale: false)) : None;
             }
         });
 

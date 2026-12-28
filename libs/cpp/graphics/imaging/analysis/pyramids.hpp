@@ -52,7 +52,7 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
         {.kind = scheduling_argument_kind_texture, .slot = pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read, .reach = {1U, 1U}},
         scheduling::storage(2U, plan.scratch(scheduling::buffer(sizeof(std::uint32_t), true)), scheduling_access_updated),
         scheduling::storage(3U, plan.scratch(scheduling::buffer((cells(pyramid_tile_levels) + cells(2U * pyramid_tile_levels)) * sizeof(packed_float4))), scheduling_access_updated),
-        scheduling::memory(0U, (std::uint64_t{pyramid_tile_reach} * pyramid_tile_reach + pyramid_tile_threads * pyramid_tile_threads + 1U) * sizeof(packed_float4))
+        scheduling::memory(0U, (std::uint64_t{pyramid_tile_reach} * pyramid_tile_reach + std::uint64_t{pyramid_tile_threads} * pyramid_tile_threads + 1U) * sizeof(packed_float4))
     };
     std::ranges::transform(
         levels, std::back_inserter(arguments), [](const Pyramid_level& level) static { return scheduling::texture(level.halvings, level.target, scheduling_access_written, level.mip + 1U); });
@@ -67,7 +67,7 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
 
 inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, scheduling_resource content, std::uint32_t levels, const Imaging_pyramid& settings) -> scheduling::Resource {
     content.levels = std::clamp<std::uint32_t>(levels, 1U, static_cast<std::uint32_t>(std::bit_width(std::max(content.extent[0], content.extent[1]))));
-    const auto held = content.source == scheduling_source_caller ? plan.result(content.role, content) : plan.scratch(content);
+    const auto held = plan.result(content);
     const auto each_level = std::views::indices(content.levels) | std::views::transform([held](std::uint32_t level) { return Pyramid_level{.halvings = level, .target = held, .mip = level}; });
     fill_levels(plan, picture, content, each_level | std::ranges::to<std::vector>(), settings);
     return held;

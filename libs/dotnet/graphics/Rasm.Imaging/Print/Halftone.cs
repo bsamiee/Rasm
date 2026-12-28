@@ -51,13 +51,13 @@ public sealed record Halftone(
         float texel = s_inch / (ruling * (float)Size.Pixels(context.Canvas));
         Vector2 whole = context.Canvas.Point(Vector2.One) * texel;
         PrintProof marked = Mark.Fold(Print, static (held, mark) => held.EachPlate(plate => plate with { Screen = plate.Screen with { Mark = mark } })).Colored(Inks);
-        PrintProof inked = Paper.Fold(marked, static (held, paper) => held.On(paper)).Faultless;
+        PrintProof inked = Paper.Fold(marked, static (held, paper) => held.On(paper)).Faultless();
         PrintProof followed = Form.IsSome ? inked.AlongForm() : inked;
         return from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f, ImagingReason.Range, (Size, ruling))
                let print = followed with {
                    Head = new(),
                    Light = new() { TowardNear = 1f, Ambient = 1f },
-                   Sheet = WholeSheet.Flat with { Paper = WholeSheet.Flat.Paper with { SizeWidth = Length.FromMeters(whole.X), SizeHeight = Length.FromMeters(whole.Y) } },
+                   Sheet = WholeSheet.Flat.Sized(Length.FromMeters(whole.X), Length.FromMeters(whole.Y)),
                }
                from sheet in Form.IfNone(static () => new FormGuides()).Lead(PrintedSheet.Of(input, context, texel, print), context)
                select sheet;

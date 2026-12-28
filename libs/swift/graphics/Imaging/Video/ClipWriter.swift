@@ -165,7 +165,7 @@ private actor ClipWriter {
 }
 
 extension CMFormatDescription {
-    fileprivate func stating(_ facts: [Extensions.Key: Data]) throws(any Error) -> CMFormatDescription {
+    fileprivate func stating(_ facts: [Extensions.Key: Data]) throws(any Swift.Error) -> CMFormatDescription {
         var stated = extensions
         [.verbatimSampleDescription, .verbatimISOSampleEntry].forEach { (key: Extensions.Key) in stated[key] = nil }
         facts.forEach { key, value in stated[key] = .data(value as CFData) }
@@ -232,7 +232,7 @@ extension ImagingQueue {
             defer { lend.finish() }
             try await drawn.forEach { lane async throws(RenderingError) in
                 try await lane.submissions.async.forEach { submission async throws(RenderingError) in _ = try await submission.completion() }
-                let buffers = try await lane.textures.concurrentMap { [self] texture async throws(RenderingError) in try await pixels(of: texture, as: layout, from: writer.pool) }
+                let buffers = try await lane.textures.indices.concurrentMap { [self] index async throws(RenderingError) in try await pixels(of: lane.textures[index], as: layout, from: writer.pool) }
                 try await writer.append(buffers, at: timeline.shown(lane.index))
                 lend.yield(Lane(index: lane.index + textures.count, textures: lane.textures))
                 await progress?(Double(lane.index + 1) / Double(timeline.count))

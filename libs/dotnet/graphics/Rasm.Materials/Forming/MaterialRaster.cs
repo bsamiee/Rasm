@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -26,12 +28,12 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
         => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Map(lane => new TextureLane(property.Channel, lane)).Strict();
 
     [Description("Lamp its colors are seen under, with the share of the lamp's own color that eyes take for white. Daylight where none is stated. Light the surface gives off keeps its color")]
-    public Option<(LampSpectrum Spectrum, float Adaptation)> Lamp { get; init; }
+    public Option<(LampEmitter Emitter, float Adaptation)> Lamp { get; init; }
 
     internal unsafe material_plane Parameters(MaterialLibrary library, PinnedMemory pins) {
         material_plane plane = new() {
             texture = library.Address(Texture, pins), lane_count = (uint)Lanes.Count,
-            light = (Viewing_lamp*)Lamp.Map(lamp => (nint)pins.Of<Viewing_lamp>(new[] { new Viewing_lamp { emitter = lamp.Spectrum.Parameters, adaptation = lamp.Adaptation } })).IfNone(0),
+            light = (Viewing_lamp*)Lamp.Map(lamp => (nint)pins.Of<Viewing_lamp>(new[] { new Viewing_lamp { emitter = lamp.Emitter.Parameters, adaptation = lamp.Adaptation } })).IfNone(0),
         };
         Code(Lanes, plane.lanes);
         return plane;
@@ -374,5 +376,32 @@ public sealed unsafe class MaterialRaster : IDisposable {
                          from x in Enumerable.Sequence(area.Left, area.Right - 1, across)
                          select Rectangle.Intersect(area, new Rectangle(x, y, across, down))).Strict();
         });
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class LampEmitters {
+    extension(LampEmitter lamp) {
+        [Description("A lamp by its power at even steps from the shortest wavelength, in any unit and any number of steps")]
+        public static LampEmitter Measured(UnitsNet.Length shortest, UnitsNet.Length interval, Seq<float> power) {
+            int bins = int.Min(power.Count, Unsafe.SizeOf<metal_sampled_spectrum>() / sizeof(float) - 2);
+            float step = float.Max(power.Count - 1, 1) / float.Max(bins - 1, 1);
+            return new() {
+                Spectrum = LampSpectrum.Sampled, Sampled = new() { Shortest = shortest, Interval = interval * step, Values = toSeq(Range(0, bins)).Map(Between).Strict() },
+            };
+
+            float Between(int bin) {
+                (float sum, float weight) = power.Map((held, at) => (Power: held, Share: float.Max(0f, 1f - float.Abs(at - bin * step) / step)))
+                    .Fold((Sum: 0f, Weight: 0f), static (total, row) => (total.Sum + row.Share * row.Power, total.Weight + row.Share));
+                return sum / weight;
+            }
+        }
+
+        internal lamp_emitter Parameters => new() {
+            spectrum = (lamp_spectrum)lamp.Spectrum, temperature = (float)lamp.Temperature.Kelvins, sampled = new() {
+                shortest = (float)lamp.Sampled.Shortest.Micrometers, interval = (float)lamp.Sampled.Interval.Micrometers, values = lamp.Sampled.Values.ToArray(),
+            },
+        };
     }
 }

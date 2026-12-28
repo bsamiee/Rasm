@@ -106,6 +106,8 @@ class Offscreen {
 public:
     auto draw(CRhinoDoc& document, const CRhinoViewport& source, const Offscreen_shot& shot) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
 
+    auto close() noexcept -> void { pipeline_.reset(); }
+
     auto renderer() const -> std::shared_ptr<RhRdk::Realtime::DisplayMode> { return pipeline_ ? pipeline_->RealtimeDisplayMode() : nullptr; }
 
     auto follows(const CRhinoViewport& source) const -> bool {
@@ -232,13 +234,9 @@ inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::re
     return data::outcomes::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
 }
 
-auto resolve_viewport(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
+auto viewport_in(const CRhinoDoc& document [[clang::lifetimebound]], const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error>;
 
-auto viewport_in(const CRhinoDoc& document [[clang::lifetimebound]], const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
-
-auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
-
-auto writable_viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error>;
+auto viewport_in(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error>;
 
 auto set_camera(CRhinoViewport& viewport, ON_Viewport camera, const ON_UUID& id, const ON_3dPoint& target, bool record) -> std::expected<void, values::Rhino_error>;
 
@@ -259,6 +257,8 @@ inline auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool { return 
 inline auto drawn_viewport_of(const CRhinoDisplayPipeline& pipeline) -> ON_UUID { return active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId).value_or(pipeline.VP().ViewportId()); }
 
 auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
+
+auto read_frame(CRhinoDisplayPipeline& pipeline, double tolerance, bool draws, std::optional<rhino_frame_pass&> pass) -> std::expected<rhino_frame, values::Rhino_error>;
 
 auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double;
 
@@ -289,6 +289,9 @@ inline auto mapped_pixel(ON_2iPoint point, ON_2iSize logical, ON_2iSize frame) -
                ? std::optional{ON_2iPoint{center(point.x, logical.cx, frame.cx), center(point.y, logical.cy, frame.cy)}}
                : std::nullopt;
 }
+
+auto read_picture(const CRhinoDib& image, std::optional<ON_2iSize> size, const std::function<std::expected<void, values::Rhino_error>(const rhino_pixels&)>& read)
+    -> std::expected<void, values::Rhino_error>;
 
 auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size = std::nullopt) -> std::expected<void, values::Rhino_error>;
 

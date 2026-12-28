@@ -1,10 +1,11 @@
+using System.ComponentModel;
 using Eto.Forms;
-using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Skia.Motion;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -15,12 +16,7 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 public enum CameraLoop { Once, Repeat, PingPong }
 
-public sealed record CameraRejoin(NodaTime.Duration Length) {
-    public Easing Easing { get; init; } = Easing.EaseInOut;
-
-    public NodaTime.Duration Settling { get; init; } = NodaTime.Duration.FromMilliseconds(250);
-}
-
+[Description("Moves the cameras of views along a track, which each view makes from where it stands. A person can take a view at any moment")]
 public sealed record CameraMove(ViewportSet Viewports, Func<CameraView, Fin<CameraTrack>> Track) {
     public required TimeProvider Clock { get; init; }
 
@@ -32,14 +28,21 @@ public sealed record CameraMove(ViewportSet Viewports, Func<CameraView, Fin<Came
 
     public Option<double> FrameRate { get; init; }
 
-    public Option<CameraRejoin> Rejoin { get; init; }
+    [Description("Way back to the track once a person lets go of a view. The time of the move waits for them. Without one they keep the view, and the move ends in it")]
+    public Option<TimingCurve> Rejoin { get; init; }
 
+    [Description("Time a view has to rest before it counts as let go")]
+    public NodaTime.Duration Settling { get; init; } = NodaTime.Duration.FromMilliseconds(250);
+
+    [Description("Gives each view its first camera back at the end, unless a person has the view then")]
     public bool Returns { get; init; }
 
     public Option<Redraw> Drawing { get; init; }
 
+    [Description("Supplies the frames, in place of the display's or those of the rate. It is handed the tick to call with the time, which answers whether another is wanted")]
     public Option<Func<Func<NodaTime.Duration, bool>, IO<Unit>>> Frames { get; init; }
 
+    [Description("Runs after each change with the time reached on the first view's track")]
     public Func<NodaTime.Duration, IO<Unit>>? Shown { get; init; }
 
     public IO<MotionHandle> Drive(RhinoDoc document)
@@ -131,7 +134,7 @@ public sealed class MotionHandle {
 
     internal static IO<Leg> Opened(RhinoDoc document, CameraMove move, ViewportRef row)
         => from unlocked in IO.lift(Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Name))
-           from camera in CameraSource.Read(document, row)
+           from camera in CameraView.Read(document, row)
            from track in IO.lift(() => move.Track(camera))
            from steps in IO.lift(move.FrameRate.Traverse(track.Sequence).As())
            select new Leg(row, camera, track, steps);
@@ -251,13 +254,13 @@ public sealed class MotionHandle {
         return leg switch {
             { IsServed: false } => IO.pure(Option<Leg>.None),
             { IsUntouched: true } => IO.pure(Some(leg)),
-            _ => _move.Rejoin.Traverse(rejoin => Taken(rejoin, leg.Row.Viewport.ChangeCounter)).As(),
+            _ => _move.Rejoin.Traverse(_ => Taken(leg.Row.Viewport.ChangeCounter)).As(),
         };
 
-        IO<Leg> Taken(CameraRejoin rejoin, uint counter)
+        IO<Leg> Taken(uint counter)
             => leg.Taken.Filter(taken => taken.Counter == counter && !IsPressed).Match(
-                Some: taken => now - taken.Since < rejoin.Settling ? IO.pure(leg)
-                    : CameraSource.Read(_document, leg.Row).Map(camera => leg with { Shown = camera, Written = counter, Taken = None, Rejoining = Some((camera, now)) }),
+                Some: taken => now - taken.Since < _move.Settling ? IO.pure(leg)
+                    : CameraView.Read(_document, leg.Row).Map(camera => leg with { Shown = camera, Written = counter, Taken = None, Rejoining = Some((camera, now)) }),
                 None: () => IO.pure(leg with { Taken = Some((counter, now)) }));
     }
 
@@ -270,10 +273,9 @@ public sealed class MotionHandle {
         => from reached in IO.lift(() => leg.Reached(state.Position, state.Speed, _move.Loop))
            from goal in IO.lift(() => leg.Track.At(reached.Share).Bind(view => view.Fitted(_document, leg.Row)))
            let rejoining = from held in leg.Rejoining
-                           from rejoin in _move.Rejoin
-                           from share in rejoin.Length > NodaTime.Duration.Zero ? Some((now - held.Since) / rejoin.Length) : None
-                           where share < 1d
-                           select (held.From, Share: rejoin.Easing.At(share).Map(static at => double.Clamp(at.Progress, 0d, 1d)).IfNone(share))
+                           from curve in _move.Rejoin
+                           from reach in curve.At(now - held.Since)
+                           select (held.From, Share: double.Clamp(reach.Progress, 0d, 1d))
            from camera in IO.lift(() => rejoining.Match(Some: blend => blend.From.Toward(goal)(blend.Share), None: () => goal))
            from written in when(!leg.Shown.SameProjection(camera), Written(leg.Row, camera)).As()
            select leg with { Shown = camera, Share = reached.Share, Written = leg.Row.Viewport.ChangeCounter, Rejoining = leg.Rejoining.Filter(_ => rejoining.IsSome) };

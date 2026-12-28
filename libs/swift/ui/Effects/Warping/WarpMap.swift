@@ -52,6 +52,7 @@ public struct WarpMap: Sendable {
     }
 
     private let record: String
+    private let layout: RecordLayout
     private let authored: @Sendable (_ share: Varying, Warp.Border, _ controls: [FieldControl]) -> AuthoredRecord
     internal let rows: Int
     internal let image: Image?
@@ -65,7 +66,10 @@ extension Warp {
     public struct Driven<Base: WarpStep>: WarpStep {
         public let base: Base
         public let control: FieldControl
-        fileprivate let record: String
+        private let record: String
+        private let layout: RecordLayout
+
+        internal init(base: Base, control: FieldControl, of record: String, in layout: RecordLayout) { (self.base, self.control, self.record, self.layout) = (base, control, record, layout) }
 
         public var share: Varying { base.share }
         public var border: Border { base.border }
@@ -80,9 +84,11 @@ extension Warp {
 
 extension WarpStep {
     public func varying<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Warp.Driven<Self> {
-        Warp.Driven(base: self, control: FieldControl(member, following: following), record: String(describing: Record.self))
+        Warp.Driven(base: self, control: FieldControl(member, following: following), of: String(describing: Record.self), in: RecordLayout(of: Record.self))
     }
 }
+
+extension Warp.Driven: WrappedEffect { internal var layer: EffectLayer { .control(control, of: record, place: layout.place(of: control) ?? "") } }
 
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
@@ -90,7 +96,7 @@ extension WarpMap {
         leading payload: @escaping @Sendable (AuthoredRecord) -> AuthoredRecord = { head in head }
     ) {
         self.init(
-            record: String(describing: Record.self),
+            record: String(describing: Record.self), layout: RecordLayout(of: Record.self),
             authored: { share, border, driven in
                 let shares = share.control.map { following in [FieldControl(\Warp_map.share, following: following)] } ?? []
                 let controls = members + (driven + shares).map(FieldMember<Record>.control)
@@ -139,6 +145,8 @@ extension WarpMap {
             self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .level, Varying(1, follows: field))) }
         }
     }
+
+    internal func layout(of record: String) -> RecordLayout? { self.record == record ? layout : nil }
 
     internal func step(share: Varying, border: Warp.Border) -> AuthoredRecord { .step([authored(share, border, controls)]) }
 

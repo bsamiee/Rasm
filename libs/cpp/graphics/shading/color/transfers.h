@@ -48,17 +48,18 @@ typedef struct Dynamic_range_parameters {
 typedef struct shading_transfer {
     shading_transfer_law law;
     shading_transfer_below below MEANING("What becomes of light below 0");
-    float greatest MEANING("Light no code goes past, 0 for no bound");
-    packed_float3 exponent MEANING("Exponent of a power law");
-    packed_float3 offset MEANING("Offset of a power law, 0 for a power down to 0");
+    float greatest PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light no code goes past, 0 for no bound");
+    packed_float3 exponent PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent of a power law");
+    packed_float3 offset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Offset of a power law, 0 for a power down to 0");
     Log_curve_parameters logarithm MEANING("Curve of a logarithmic law");
     shading_transfer_segment segment MEANING("Law that takes the place of the logarithm below the joint");
-    float joint MEANING("Light where the lower segment ends");
+    float joint PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Light where the lower segment ends");
     Log_curve_parameters lower MEANING("Curve of a logarithmic lower segment");
-    packed_float3 power MEANING("Scale, shift and exponent of a power as the lower segment. Its code is scale (light + shift) to the exponent");
+    packed_float3 power PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Scale, shift and exponent of a power as the lower segment. Its code is scale (light + shift) to the exponent")
+        LANES("scale", "shift", "exponent");
     Dynamic_range_parameters range MEANING("Luminance of a level of 1 and of the display's peak, in cd/m2, for ST 2084 and HLG");
-    float black MEANING("Luminance of the display's black in cd/m2, for HLG");
-    packed_float3 luminance MEANING("Luminance of each primary, for HLG");
+    float black PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Luminance of the display's black, for HLG");
+    packed_float3 luminance PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Luminance of each primary, for HLG");
 } shading_transfer;
 
 static_assert(sizeof(Log_curve_parameters) == 76U && alignof(Log_curve_parameters) == 4U);

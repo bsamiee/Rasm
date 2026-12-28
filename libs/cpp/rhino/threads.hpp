@@ -76,6 +76,13 @@ inline auto on_main_thread() noexcept -> bool { return pthread_main_np() != 0 &&
 
 inline auto require_main_thread() noexcept -> std::expected<void, Rhino_error> { return data::outcomes::require(on_main_thread(), Rhino_error::declined); }
 
+template <std::move_constructible Work>
+constexpr auto main_thread_only(Work work) {
+    return [held = std::move(work)]<typename... Lent>(Lent&... lent)
+        requires std::invocable<const Work&, Lent&...>
+    { return require_main_thread().and_then([&] { return data::outcomes::build_from<Rhino_error>([&] { return std::invoke(held, lent...); }); }); };
+}
+
 template <typename Owned>
 struct Release_on_main_thread {
     static auto operator()(Owned* _Nullable owned) noexcept -> void {

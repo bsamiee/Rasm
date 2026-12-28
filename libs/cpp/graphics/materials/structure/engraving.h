@@ -121,9 +121,10 @@ public:
     return tools.count > 0U && (drawn || figured) ? cutting() : Engraved{};
 }
 
-[[gnu::always_inline]] inline auto material_engraving::lost(const Surface_state held) const -> Dual<2> {
-    const Dual<2> depth = max(cut(held).made.loss, 0.0F);
-    return held.surface.thickness > 0.0F ? min(depth, held.surface.thickness) : depth;
+[[gnu::always_inline]] inline auto material_engraving::lost(const Surface_state held) const -> Surface_loss {
+    const Abraded made = cut(held).made;
+    const Dual<2> depth = max(made.loss, 0.0F);
+    return {held.surface.thickness > 0.0F ? min(depth, held.surface.thickness) : depth, made.renewed};
 }
 
 [[gnu::always_inline]] inline auto material_engraving::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {

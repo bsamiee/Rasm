@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import ImagingLayout
 internal import MemberwiseInit
 public import Rendering
@@ -8,7 +9,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LightShafts: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct LightShafts: DrawnEffect {
     public var position: LayerPosition = .fixed(.center)
     public var intensity: Float = 0.55
     public var tint: EffectColor = .white

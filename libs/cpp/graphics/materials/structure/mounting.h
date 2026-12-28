@@ -74,7 +74,7 @@ inline auto material_sheet_contact::kind(const uint index, const uint seed) cons
     constexpr float surest = 4.0F;
     const bool spans = stuck && drawing * held.surroundings.finest > 0.0F;
     const Dual<2> bridge = spans ? max(-local_relief(held, drawing).without_unresolved_variance(), 0.0F) : Dual<2>();
-    const float tight = spans ? metal::saturate(held.shape(drawing).convexity.x * drawing) : 0.0F;
+    const float tight = stuck ? metal::saturate(held.shape(drawing).convexity.x * drawing) : 0.0F;
     const float loosened = surest * (metal::saturate((bridge.value + tented) / parting) - tight) - pressure;
     const Impression tents = grains.active() ? grains.landed(held.site) : Impression{};
     const Dual<2> pocket = air.count > 0U ? kind(0U, seed)(own, loosened) : Dual<2>();
@@ -90,7 +90,7 @@ inline auto material_sheet_contact::kind(const uint index, const uint seed) cons
     const Sheet_rest rest = contact.met(held, held.site, seed);
     const float laid = thickness > 0.0F ? thickness : second.surface.thickness;
     const auto cut = [&] {
-        const Dual<2> line = -outline(held.site);
+        const Dual<2> line = -outline.edge(held.site);
         return raggedness > 0.0F ? line + rough(held.site, 2.0F * raggedness, brownian, branch(seed, 1U)) * raggedness : line;
     };
     const bool shaped = outline.field != 0U;

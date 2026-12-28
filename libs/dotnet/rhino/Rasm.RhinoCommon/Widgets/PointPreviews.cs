@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Hosts;
@@ -8,18 +9,16 @@ namespace Rasm.RhinoCommon.Widgets;
 
 public static class PointPreviews {
     extension(PointRequest request) {
-        public PointRequest Previewed(Func<PointMove, Widget> preview, bool inModelPass = false)
-            => request with {
-                Handlers = request.Handlers.Add(PointHandler.Opened(doc =>
-                    from pointed in atomIO(Option<PointMove>.None)
-                    from shown in new WidgetDefinition<Atom<Option<PointMove>>>(state => state.Value.Value.Filter(static move => move.At.IsValid).Map(preview).IfNone(Widget.Empty))
-                        .Show(new WidgetSource<Atom<Option<PointMove>>>.State(StateSource.Held(pointed), new WidgetHost.Drawn(doc)))
-                    select Seq(
-                        PointHandler.MouseMove(move => pointed.ValueIO.Bind(previous => when(previous != Some(move),
-                            pointed.SwapIO(_ => Some(move)).Bind(_ => shown.Refreshed).Map(static _ => unit)).As())),
-                        inModelPass
-                            ? PointHandler.PostDraw((args, _) => shown.Draw(args.Display))
-                            : PointHandler.DynamicDraw((args, _) => shown.Draw(args.Display))))),
-            };
+        [Description("Draws a widget made from where the pointer is, over the model or among its objects")]
+        public PointRequest Previewed(Func<PointPick, Widget> preview, bool inModelPass = false)
+            => request.Opened((doc, held) =>
+                from pointed in atomIO(Option<PointPick>.None)
+                from shown in new WidgetDefinition<Atom<Option<PointPick>>>(state => state.Value.Value.Filter(static pick => pick.Point.IsValid).Map(preview).IfNone(Widget.Empty))
+                    .Show(new WidgetSource<Atom<Option<PointPick>>>.State(StateSource.Held(pointed), new WidgetHost.Drawn(doc)))
+                let followed = held.OnMouseMove((PointPick pick) => pointed.ValueIO.Bind(previous => when(previous != Some(pick),
+                    pointed.SwapIO(_ => Some(pick)).Bind(_ => shown.Refreshed).Map(static _ => unit)).As()))
+                select inModelPass
+                    ? followed.OnPostDrawObjects((args, _) => shown.Draw(args.Display))
+                    : followed.OnDynamicDraw((args, _) => shown.Draw(args.Display)));
     }
 }

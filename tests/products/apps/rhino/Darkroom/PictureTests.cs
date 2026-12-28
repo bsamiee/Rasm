@@ -21,6 +21,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Traversals;
@@ -82,7 +83,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         SessionView session = new(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false);
 
         Seq<Seq<SKColor>> samples = await RhinoHost.RunAsync((
-            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
+            from camera in CameraView.Read(doc, ViewportTarget.Active)
             from tolerances in Tolerances.Read(doc)
             from frames in Seq(new Vector4(0.25f, 0f, 0f, 1f), new Vector4(0f, 0.25f, 0f, 1f)).MapM(color => IO.lift(FrameSource.Of(Painted(color)))
                 .Bind(source => use(GradedFrame.Open(new StackRun(Some(doc), EffectChain.Empty), new RenderedView(source, doc, camera)))))
@@ -94,7 +95,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
                 let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
                 from drawn in use(RenderPicture.Shown(room, frames[0], room.Shown(session))(size))
                 from source in use(IO.lift(drawn.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held))))
-                from image in use(IO.lift(Assert.IsType<Rasm.Skia.Media.ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
+                from image in use(IO.lift(Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
                 from pixels in use(() => SKBitmap.FromImage(image))
                 select Seq(1, 4, 7).Map(i => pixels.GetPixel(i * size.Width / 8, size.Height / 2)).Strict())
             select shown).OnMainThread);

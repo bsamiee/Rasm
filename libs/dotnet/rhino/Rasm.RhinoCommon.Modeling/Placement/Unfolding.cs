@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using QuikGraph;
 using QuikGraph.Algorithms;
@@ -22,7 +23,14 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
 
     public override Seq<GeometryBase> Geometry => [Flat];
 
-    public Point2d At(int face, Point3d point) => On(Frames[face], point) / Unit;
+    [Description("Lays a piece that stands square to the surface at a place flat on the sheet there. It turns and moves whole, so its size is that of the sheet's unit")]
+    public Fin<Transform> Onto(Point3d at)
+        => Conversions.Required(Source.ClosestMeshPoint(at, 0d), subject: at).Map(found => {
+            Plane frame = Frames[found.FaceIndex];
+            Vector3d normal = Source.NormalAt(found);
+            return Transform.Scale(Point3d.Origin, 1d / Unit) * Transform.PlaneToPlane(frame, Plane.WorldXY)
+                * Transform.Rotation(normal * frame.ZAxis < 0d ? -normal : normal, frame.ZAxis, found.Point);
+        });
 
     internal static Point2d On(Plane frame, Point3d point) => frame.ClosestParameter(point, out double along, out double up) ? new Point2d(along, up) : Point2d.Unset;
 
@@ -37,7 +45,7 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
         => Operations.Detached(Seq(Source), held =>
             (from tolerances in IO.lift(conditions.Tolerances.Scaled(1d / Unit))
              from stack in Stacked(conditions, held[0])
-             from cut in Scopes.Acquired(new Projection(Seq(stack.Mesh)) { Along = Vector3d.ZAxis }.Run(tolerances, sheet))
+             from cut in Scopes.Acquired(new CurveProjection(stack.Mesh) { Along = Vector3d.ZAxis }.Run(tolerances, sheet))
              from lines in IO.lift(() => Calls.Each(cut.Values, (curve, index) =>
                  Fault.Unless(curve.TryGetPolyline(out Polyline line), RhinoReason.Mismatched, curve.ObjectType, index).Bind(_ => Calls.Each(toSeq(line), (point, _) =>
                      Lifted(held[0], stack.Mesh, point, stack.Gap).ToFin(Fault.Of(RhinoReason.Missing, point, index))))))

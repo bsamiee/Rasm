@@ -7,7 +7,6 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Patterns;
@@ -24,13 +23,9 @@ public closed record Distribution {
     public sealed record Poisson(float Mean) : Distribution;
     public sealed record MarshallPalmer(
         [property: Description("Rainfall in millimeters per hour")] float Rainfall,
-        [property: Description("Draws that make one meter of drop diameter")] float PerMeter) : Distribution {
-        internal double Scale => PerMeter * 1e-3d * double.Pow(Rainfall, 0.21d) / 4.1d;
-    }
+        [property: Description("Draws that make one meter of drop diameter")] float PerMeter) : Distribution;
 
     public sealed record Tabulated([property: Description("Values in ascending order, each with the share of draws below it")] Seq<Vector2> Shares) : Distribution;
-
-    private const double Rarest = 1d / (1 << 24);
 
     public static Distribution One { get; } = new Fixed();
 
@@ -41,7 +36,7 @@ public closed record Distribution {
     public Option<float> Most { get; init; }
 
     [Description("Where draws end: at the largest one stated, or before it at the last value of a table")]
-    internal double End
+    public double End
         => this switch {
             Tabulated { Shares: var rows } => double.Clamp(rows.Last.Map(static row => row.X).IfNone(0f), Least, Most.IfNone(float.PositiveInfinity)),
             _ => Most.IfNone(float.PositiveInfinity),
@@ -67,32 +62,6 @@ public closed record Distribution {
             Tabulated { Shares: var rows } => rows.Count > 1 && rows.Zip(rows.Tail).ForAll(static pair => pair.First.X < pair.Second.X && pair.First.Y <= pair.Second.Y)
                 && rows.Head.Exists(static row => row.Y is 0f) && rows.Last.Exists(static row => row.Y is 1f),
         };
-
-    public double Largest(double tail)
-        => this switch {
-            Fixed => 1d,
-            Uniform => double.Lerp(End, Least, tail),
-            Normal(var mean, var deviation) => Truncated(tail,
-                value => MathNet.Numerics.Distributions.Normal.CDF(mean, deviation, value), share => MathNet.Numerics.Distributions.Normal.InvCDF(mean, deviation, share)),
-            LogNormal(var median, var spread) => Truncated(tail,
-                value => MathNet.Numerics.Distributions.LogNormal.CDF(double.Log(median), spread, value),
-                share => MathNet.Numerics.Distributions.LogNormal.InvCDF(double.Log(median), spread, share)),
-            Power { Exponent: 0f } => Least * double.Pow(End / Least, 1d - tail),
-            Power { Exponent: var exponent } => double.Min(End, Least * double.Pow(double.Lerp(double.Pow(End / Least, -exponent), 1d, tail), -1d / exponent)),
-            Gamma(var shape, var scale) => Truncated(tail,
-                value => MathNet.Numerics.Distributions.Gamma.CDF(shape, 1d / scale, value), share => MathNet.Numerics.Distributions.Gamma.InvCDF(shape, 1d / scale, share)),
-            Poisson { Mean: var mean } => Truncated(tail, value => MathNet.Numerics.Distributions.Poisson.CDF(mean, value), share => {
-                double normal = MathNet.Numerics.Distributions.Normal.InvCDF(0d, 1d, share);
-                return mean + normal * double.Sqrt(mean) + (normal * normal + 2d) / 6d;
-            }, step: 1d),
-            MarshallPalmer { Scale: var scale } => new Gamma(1f, (float)scale) { Least = Least, Most = Most }.Largest(tail),
-            Tabulated => End,
-        };
-
-    private double Truncated(double tail, Func<double, double> below, Func<double, double> drawn, double step = 0d) {
-        double beyond = Most.Filter(float.IsFinite).Map(most => 1d - below(most)).IfNone(0d);
-        return double.Clamp(drawn(1d - double.Max(double.Lerp(beyond, 1d - below(Least - step), tail), Rarest)), Least, End);
-    }
 
     private static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
 }
@@ -149,34 +118,6 @@ public sealed record PointScatter(Scatter Places, VaryingNumber Density, Varying
     public bool Uniform
         => !Density.IsVarying && !Size.IsVarying && !Gain.IsVarying && !Attractor.IsVarying && Sites.IsNone && Stream.IsNone
             && Places is { Sizes: not Distribution.Tabulated, Lights: not Distribution.Tabulated };
-
-    [Description("Largest radius an element of a level takes")]
-    public double Largest(int level) {
-        double rarest = double.ScaleB(1d, -2 * Places.Levels);
-        return Size.Magnitude * double.Exp2(float.Abs(Places.SizeVariation)) * Places.Sizes.Largest(Places.SizeByRank switch {
-            >= 1f => Above(level + 1),
-            <= -1f => 1d - Above(level),
-            _ => 0d,
-        });
-
-        double Above(int depth) => (double.ScaleB(1d, -2 * depth) - rarest) / (1d - rarest);
-    }
-
-    [Description("Most places one pixel looks at, where elements of a level show as far from their place as its reach")]
-    public long Visits(Func<int, double> reach) {
-        double margin = (double)float.Abs(Places.Attraction) + Places.Launch + Places.Fall.Length() + Places.Wander;
-        int first = Zoom.IsSome ? -1 : 0;
-        return Places.Layers * toSeq(Range(first, Places.Levels - first)).Sum(level => Walked((margin + reach(int.Max(level, 0))) / double.ScaleB(Places.Spacing, level)));
-
-        static long Walked(double cells) {
-            long side = (long)double.Clamp(double.Floor(2d * cells) + 2d, 1d, ShadingTypes.metal_scatter_cells);
-            return side * side;
-        }
-    }
-
-    public long Cells => Visits(Largest);
-
-    public bool Fits(Func<double, double> reach) => Visits(level => reach(Largest(level))) <= ShadingTypes.metal_scatter_visits;
 }
 
 public sealed record ClusterShape {
@@ -381,7 +322,7 @@ public sealed record Scatter(
             Density.Value: >= 0f and <= 1f, Evenness: >= 0f and <= 1f, Levels: >= 1 and <= 16, Layers: >= 1 and <= 16, Recession: >= 1f and < float.PositiveInfinity,
             SizeByRank: >= -1f and <= 1f, LightByRank: >= -1f and <= 1f, TintByRank: >= -1f and <= 1f, PhaseByRank: >= -1f and <= 1f, Onset: >= 0f and <= 1f,
         }
-            && Spacing > 0f && Sizes.IsValid && Lights.IsValid && float.IsFinite(BrightnessVariation) && double.IsFinite(float.Exp2(Brightness.Value) * Lights.Largest(0d))
+            && Spacing > 0f && Sizes.IsValid && Lights.IsValid && float.IsFinite(BrightnessVariation) && float.IsFinite(float.Exp2(Brightness.Value))
             && Life.ForAll(static life => life >= NodaTime.Duration.Zero) && Fade.ForAll(static range => range is >= 0f and <= 1f);
 
     internal double Strata => (4d - double.ScaleB(4d, -2 * Levels)) / 3d;

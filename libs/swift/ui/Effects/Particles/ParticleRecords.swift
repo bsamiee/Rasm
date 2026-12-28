@@ -82,15 +82,15 @@ public struct ParticleSource: Equatable, Sendable {
         let center = (SIMD2(Float(region.midX), Float(region.midY)) - 0.5) * bounds
         let half = pointwiseMax(SIMD2(Float(region.width), Float(region.height)) * bounds / 2, SIMD2(repeating: thickness))
         let placed = record.setting(\simulation_shape.center, to: packed_float3(SIMD3(center, 0))).setting(\simulation_shape.extent, to: packed_float3(SIMD3(half, thickness)))
-        func cut(_ operation: metal_distance_field_code, _ last: Float) -> AuthoredRecord {
-            let figure = metal_field_instruction_parameters(operation: operation, frame: .identity, first: SIMD4(half, 2, last), second: .zero)
+        func cut(open: Float) -> AuthoredRecord {
+            let figure = metal_field_instruction_parameters(operation: .ellipse, frame: .identity, first: SIMD4(half, 2, open), second: .zero)
             let shape = Field.shape([field_figure(shape: figure, carried: 0)], at: field_placement(basis: .site, origin: packed_float3(SIMD3(center, 0)), turn: .init()))
             return placed.setting(\simulation_shape.measure, to: .distance).holding(shape, at: \simulation_shape.field)
         }
         return switch outline {
         case .box: placed
-        case .ellipse: cut(.ellipse, 0)
-        case .ring: cut(.ring, ring)
+        case .ellipse: cut(open: 0)
+        case .ring: cut(open: 1 - ring)
         }
     }
 }

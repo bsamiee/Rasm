@@ -157,7 +157,7 @@ auto stops_of(const Overlay& overlay, const CRhinoViewport& viewport) -> std::ve
 
 auto stops_of(const Overlay& overlay, const ON_UUID& id) -> std::vector<Part> {
     return ON_UuidIsNil(id) ? stops_in(overlay, {}, {}, overlay.last_at)
-                            : viewport::resolve_viewport(overlay.binding.document, std::bit_cast<rhino_uuid>(id))
+                            : viewport::viewport_in(overlay.binding.document, std::bit_cast<rhino_uuid>(id))
                                   .transform([&](const CRhinoViewport& port) { return stops_of(overlay, port); })
                                   .value_or(std::vector<Part>{});
 }
@@ -704,7 +704,7 @@ auto abandon(Overlay& overlay, Clock::time_point now, bool interrupted) -> void 
 }
 
 auto interrupt(const Overlays& overlays, const std::shared_ptr<List>& list, std::uint64_t hold, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    return present(authority_for(list, hold), values::Rhino_error::missing).transform([&](const std::shared_ptr<Authority>& authority) {
+    return present(authority_for(*list, hold), values::Rhino_error::missing).transform([&](const std::shared_ptr<Authority>& authority) {
         const auto snapshot = overlays.overlays | std::views::transform(&std::weak_ptr<Overlay>::lock) | std::views::filter([](const std::shared_ptr<Overlay>& current) static {
             return current != nullptr;
         }) | std::ranges::to<std::vector>();
@@ -907,11 +907,7 @@ auto handle_mouse_down(
     };
     const auto pressed = acceptable && vacate(overlay, now) && hit ? overlay.part_of(hit->target) : std::nullopt;
     std::ranges::for_each(pressed, [&](const Held_part& held) {
-        const auto live_document = [model] {
-            auto* const found = CRhinoDoc::FromRuntimeSerialNumber(model);
-            return borrowed(found != nullptr && !found->IsClosing() ? found : nullptr);
-        };
-        std::ranges::for_each(live_document(), [&](CRhinoDoc& live) {
+        return values::open_document(model).and_then([&](CRhinoDoc& live) {
             take_focus(overlay, live, held.part(), CRhinoUserInterfaceObject::FocusReason::Pointer, now, serial);
             return build_from(
                 [&](CRhinoDoc& document, const CRhinoViewport& viewport) {
@@ -921,7 +917,7 @@ auto handle_mouse_down(
                                        && !magic_enum::enum_flags_test(current->rows->presence, rhino_presence_flags_hidden) && (!hit->pictured || hit->target.defined == current->defined);
                     return require(keeps, values::Rhino_error::declined).and_then([&] { return act(*current, document, viewport); });
                 },
-                present(live_document(), values::Rhino_error::declined),
+                values::open_document(model),
                 present(viewport::viewport_of(serial), values::Rhino_error::declined));
         });
     });
@@ -1952,7 +1948,7 @@ auto binding_of(const rhino_user_interface_object& overlay) -> std::expected<Bin
             : values::document_of(overlay.document).and_then([](const CRhinoDoc& document) -> std::expected<unsigned int, values::Rhino_error> {
                   return require(!document.IsHeadless(), values::Rhino_error::unsupported).transform([&document] { return document.RuntimeSerialNumber(); });
               }),
-        ON_UuidIsNil(id) ? std::expected<unsigned int, values::Rhino_error>{0U} : viewport::resolve_viewport(overlay.document, overlay.viewport).transform(serial_of));
+        ON_UuidIsNil(id) ? std::expected<unsigned int, values::Rhino_error>{0U} : viewport::viewport_in(overlay.document, overlay.viewport).transform(serial_of));
 }
 
 auto attach_overlay(Scene& display, Overlays& shown, const Binding& binding, const std::shared_ptr<List>& list, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
@@ -1993,7 +1989,7 @@ auto Attachment::outputs(const CRhinoDisplayPipeline& pipeline) const -> bool {
     const auto state = lock_scene(overlay_->display);
     const auto port = viewport::active_viewport_of(pipeline).or_else([&] {
         const auto* const model = pipeline.GeometrySource();
-        const auto view = viewport::resolve_viewport(model != nullptr ? model->RuntimeSerialNumber() : overlay_->binding.document, std::bit_cast<rhino_uuid>(pipeline.VP().ViewportId()));
+        const auto view = viewport::viewport_in(model != nullptr ? model->RuntimeSerialNumber() : overlay_->binding.document, std::bit_cast<rhino_uuid>(pipeline.VP().ViewportId()));
         return view.transform([](const CRhinoViewport& resolved) { return borrowed(&resolved); }).value_or(std::nullopt);
     });
     return state && overlay_->binding.outputs(pipeline) && port.transform([&](const CRhinoViewport& view) { return unobstructed(*state, view); }).value_or(true);

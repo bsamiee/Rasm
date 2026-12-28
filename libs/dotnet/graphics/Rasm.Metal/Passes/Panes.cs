@@ -20,9 +20,8 @@ internal static class Panes {
         => target.Scope.Record(nameof(NativeMethods.effect_layer_plan), pins => Stated(pins, glazed, target.Extent),
             (effect_layer_role.picture, target.Destination), [(effect_layer_role.layer, target.Source)]);
 
-    internal static unsafe PlannedOperation Planned(ImageFilter.Glazed glazed)
-        => new(BundledNativeLibrary.Export(nameof(NativeMethods.effect_layer_plan)), pins => (nint)pins.Of<effect_layer_drawing>(new[] { Stated(pins, glazed, glazed.Canvas) }),
-            glazed.Canvas, [new PlannedResource((uint)effect_layer_role.layer, None, Filled: true)]) { Wanted = 1UL << (int)effect_layer_role.picture };
+    internal static PlannedOperation Planned(ImageFilter.Glazed glazed)
+        => PlannedOperation.Asked(nameof(NativeMethods.effect_layer_plan), pins => Stated(pins, glazed, glazed.Canvas), glazed.Canvas, effect_layer_role.picture, [effect_layer_role.layer]);
 
     private static unsafe effect_layer_drawing Stated(PinnedMemory pins, ImageFilter.Glazed glazed, PixelExtent extent) {
         (Glass pane, PixelExtent canvas) = (glazed.Pane, glazed.Canvas);
@@ -53,7 +52,7 @@ internal static class Panes {
                 },
                 regions = pins.Of<effect_layer_region>(shaped
                     ? new[] { new effect_layer_region { rectangle = Vector128.Create(0f, 0f, size.X, size.Y), radii = Vector128.Create(corner), smoothness = 1f } } : []),
-                lamps = pins.Of<metal_light>(pane.Lamps.Map(lamp => Placed(lamp, canvas.ShortSide)).ToArray()),
+                lamps = pins.Of<metal_light>(pane.Lamps.Map(lamp => Atmospheres.Upright(lamp.Placed(Matrix4x4.CreateScale(canvas.ShortSide)))).ToArray()),
             },
             margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - size.X, glazed.Origin.Y + extent.Height - size.Y),
             pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across.Code, down = pane.Down.Code,
@@ -75,10 +74,4 @@ internal static class Panes {
             }).IfNone(default(effect_layer_brushing)),
         };
     }
-
-    private static metal_light Placed(EffectLamp lamp, float meter)
-        => LampRecords.Parameters(lamp) switch {
-            { shape: metal_light_shape.distant } far => far,
-            var near => near with { center = meter * near.center, across = meter * near.across, up = meter * near.up },
-        };
 }

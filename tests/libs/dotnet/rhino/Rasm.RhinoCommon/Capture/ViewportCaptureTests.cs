@@ -24,31 +24,13 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
     private static IO<(RhinoView View, ViewportTarget Target, CameraView Camera)> Staged(RhinoDoc doc, Size size)
         => from view in SteppedScene.Shown(doc, size)
            let target = ViewportTarget.Of(view)
-           from camera in new CameraSource.Port(target).Read(doc)
+           from camera in CameraView.Read(doc, target)
            from sized in IO.lift(camera.Sized(size))
            select (view, target, sized);
 
     private static System.Drawing.Point Pixel(CameraView camera, Point3d point) {
         Point2d at = camera.Project(point).ThrowIfFail().Normalized;
         return new System.Drawing.Point((int)(at.X * camera.Pixels.Width), (int)(at.Y * camera.Pixels.Height));
-    }
-
-    [Fact]
-    public async Task DepthReadInTilesIsTheDistanceFromTheCameraToEachSurface() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
-            from staged in Staged(doc, new Size(460, 320))
-            let capture = new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.ShadedId) { Tiles = new PictureTiles(new Size(150, 110)) { Border = 8 } }
-            from tiles in capture.Read(doc, static tile => tile.Depth(depths => (tile.Area, Depths: depths.ToArray())))
-            from measured in IO.lift(() => {
-                Assert.All([SteppedScene.OnBlock, SteppedScene.OnSlab], point => {
-                    System.Drawing.Point pixel = Pixel(staged.Camera, point);
-                    (Rectangle area, float[,] depths) = Assert.Single(tiles, tile => tile.Area.Contains(pixel));
-                    Assert.Equal(staged.Camera.Pose.Frame.Origin.Z - point.Z, depths[pixel.Y - area.Y, pixel.X - area.X], doc.ModelAbsoluteTolerance);
-                });
-                Assert.Equal(float.PositiveInfinity, tiles[0].Depths[0, 0]);
-            })
-            select unit));
     }
 
     [Fact]

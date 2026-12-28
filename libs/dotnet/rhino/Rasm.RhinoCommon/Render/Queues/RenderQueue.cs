@@ -54,7 +54,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     internal IO<Seq<QueuedJob>> Submitted(RhinoDoc doc, Seq<QueuedJob> jobs, bool copied)
         => from author in WorkerId.Current
-           from source in IO.lift(() => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())).OnMainThread
+           from source in IO.lift(() => doc.SavedFile).OnMainThread
            let submission = Guid.CreateVersion7()
            let stated = jobs.Map(job => new QueuedJob(job.Program, job.Version, job.Title, job.Frames, job.Work) {
                Weight = job.Weight, Key = job.Key, Priority = job.Priority, Delay = job.Delay,
@@ -64,14 +64,14 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
            from folder in IO.lift(() => Directory.CreateDirectory(model.Folder.To()))
            from written in when(copied, doc.Write([new DocumentFile(model, ModelFormat.Default)], FileWriteMode.CreateNew).Map(unit)).As()
            from outcomes in Use(store => Enqueued(store, stated))
-               .Ensuring(result => unless(result.Exists(static rows => rows.Exists(static row => row is WriteOutcome<Guid>.Created)), IO.lift(() => File.Delete(model.To()))).As())
+               .Ensuring(result => unless(result.Exists(static rows => rows.Exists(static row => !row.Deduplicated)), IO.lift(() => File.Delete(model.To()))).As())
            select stated.Zip(outcomes).Map(static row => row.First with { Id = row.Second.Value }).Strict();
 
     private IO<Seq<WriteOutcome<Guid>>> Enqueued(Store store, Seq<QueuedJob> jobs)
         => jobs.FoldM(Seq<WriteOutcome<Guid>>(), (held, job) =>
             store.Run(Work.Enqueue(Name, RenderProgram.Partition(job.Program, job.Version), Encoded(job), Codec, int.MaxValue, job.Priority,
                     Some(job.Delay + NodaTime.Duration.FromTicks(10L * held.Count)), job.Key.Map(static key => new Dedupe(key)))).Map(held.Add)
-            | @catch(error => held.Filter(static done => done is WriteOutcome<Guid>.Created)
+            | @catch(error => held.Filter(static done => !done.Deduplicated)
                 .IterM(done => store.Run(Work.Release(Name, done.Value, new ReleaseAction.Cancel())).Map(unit)) >> IO.fail<Seq<WriteOutcome<Guid>>>(error))).Uninterrupted;
 
     // --- [READS]
@@ -100,8 +100,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public HostEvent<Unit> Changed(NodaTime.Duration interval)
         => new HostEvent<Unit>(Name, deliver => Scopes.Attached(
-            from watched in Scopes.Forked(Address.Use(store => store.Run(ChangeNotice.Watch(Name)).Bind(notices =>
-                notices.ReduceIO(unit, (_, _) => IO.lift(() => deliver(unit)).Map(static _ => Reduced.Continue(unit)))), Now))
+            from watched in Scopes.Forked(Address.Use(Now, store => store.Run(ChangeNotice.Watch(Name)).Bind(notices =>
+                notices.ReduceIO(unit, (_, _) => IO.lift(() => deliver(unit)).Map(static _ => Reduced.Continue(unit))))))
             from seen in IO.lift(static () => Atom((Files: Seq<(string Name, DateTime Written, long Length)>(), Open: true)))
             from polled in Scopes.Forked((IO.yieldFor(interval.ToTimeSpan()) >> Moved(seen).Bind(moving => when(moving, IO.lift(() => deliver(unit))).As())).Repeat())
             select unit)).PerTurn().Signal();
@@ -141,7 +141,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public IO<Unit> Clear(NodaTime.Duration keep = default)
         => from before in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
-           from cleared in Use(store => store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(FinishedWork: keep))))
+           from cleared in Use(store => store.Run(new Maintenance(FinishedWork: keep).Run()))
            from after in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
            let left = toHashSet(after.Map(static item => item.Id))
            let models = Submissions(after)
@@ -156,5 +156,5 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     // --- [STORE]
 
-    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(body, Now, s_policy).RunAsync(env).AsTask(), env.Token));
+    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(Now, body, s_policy).RunAsync(env).AsTask(), env.Token));
 }

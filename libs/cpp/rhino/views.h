@@ -20,7 +20,7 @@ extern "C" {
 typedef enum rhino_focal_blur : uint32_t { rhino_focal_blur_none, rhino_focal_blur_automatic, rhino_focal_blur_manual } rhino_focal_blur;
 
 typedef struct rhino_render_view {
-    ON_Viewport* viewport;
+    ON_Viewport* _Nullable viewport;
     double blur_distance;
     double blur_aperture;
     double blur_jitter;

@@ -50,17 +50,16 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     internal PostgresSources Sources { get; } = sources;
 
-    internal bool ServerClock { get; init; }
-
     protected override StoreCapabilities Capabilities
         => base.Capabilities | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Search
-            | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Follow | StoreCapabilities.Publish;
+            | StoreCapabilities.Watch | StoreCapabilities.Follow | StoreCapabilities.Publish;
 
     protected override MappingSchema Mapping => Sources.Mapping;
 
     // --- [SESSIONS]
 
-    protected override IO<Instant> At(DataConnection db) => ServerClock ? Scalar<Instant>(db, "SELECT clock_timestamp()") : Now;
+    protected override IO<Instant> At(DataConnection db)
+        => Sources.Address.ServerClock && AmbientScope.IsNone ? Scalar<Instant>(db, "SELECT clock_timestamp()") : Now;
 
     protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new PostgresInterpreter(now, Sources, Some((db, scope)));
 
@@ -263,10 +262,10 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             ? Session(SqlAccess.Direct, (db, at) => schema.Reconcile(Sources, db, at, mode))
             : Locked((db, at) => schema.Reconcile(Sources, db, at, mode)));
 
-    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
-        => from upkeep in PostgresMaintenance.Run(Sources, mode, retention, (access, read) => Opened(access, None, read))
+    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect)
+        => from upkeep in PostgresMaintenance.Run(Sources, policy, inspect, (access, read) => Opened(access, None, read))
            from plan in Locked((db, at) =>
-               from cleared in Cleared<NpgsqlTid>(db, at, mode, retention)
+               from cleared in Cleared<NpgsqlTid>(db, at, policy, inspect)
                from changes in upkeep(db, at)
                select cleared + changes)
            select Execution.Direct(plan.Run() | @catch(
@@ -380,33 +379,32 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     // --- [SEARCH]
 
-    protected override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
+    protected override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchRequest request, Option<Filter<TRow>> filter, int limit)
         => (Indexed<TRow>(), filter.Traverse(held => held.Predicate(Mapping)).As())
             .Apply(static (indexed, predicate) => (indexed.Entity, indexed.Lexical, indexed.Vectors, Predicate: predicate))
             .As()
             .Bind(search => {
-                Option<VectorMetric> vectorMetric = mode.Nearest.Bind(embedding => search.Vectors
-                    .Filter(static spec => spec.Quantization is not VectorQuantization.Int8)
+                Option<VectorMetric> vectorMetric = request.Nearest.Bind(embedding => search.Vectors
                     .Find(candidate => candidate.Dimensions == embedding.Length)
                     .Map(static spec => spec.Metric));
                 return Searched(
-                    mode,
+                    request,
                     limit,
                     Dialect.RowIdColumn,
                     search.Lexical.Map(static side => side.Column),
                     search.Predicate,
                     (rowId, lexemes, depth) => Worded(search.Lexical, rowId, lexemes, search.Predicate, depth),
-                    (rowId, embedding, depth) => Nearest(search.Entity, search.Vectors, rowId, embedding, search.Predicate, mode.VectorSearch, depth),
+                    (rowId, embedding, depth) => Nearest(search.Entity, search.Vectors, rowId, embedding, search.Predicate, request.Exact, depth),
                     vectorMetric,
                     s_tidOrder);
             });
 
     protected override Fin<Execution<Unit>> RebuildIndex<TRow>()
         => from indexed in Indexed<TRow>()
-           from supported in indexed.Vectors.Traverse(static spec => PostgresSchema.VectorMethod(spec.Kind)).As()
+           from supported in indexed.Vectors.Traverse(static spec => PostgresSchema.VectorMethod(PostgresSchema.Kind(spec))).As()
            let table = PostgresSources.Named(indexed.Entity).ToString()
            let indexes = indexed.Lexical.Map(static side => (Name: side.Index, Train: false))
-               + indexed.Vectors.Map(spec => (Name: PostgresSources.Qualified(indexed.Entity, spec.Name), Train: spec.Kind is VectorIndexKind.IvfFlat))
+               + indexed.Vectors.Map(spec => (Name: PostgresSources.Qualified(indexed.Entity, spec.Name), Train: PostgresSchema.Kind(spec) is VectorIndexKind.IvfFlat))
            from stated in Fault.Unless(!indexes.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Operation: nameof(RebuildIndex)))
            from plan in Locked((db, _) =>
                from lists in indexes.Exists(static index => index.Train)
@@ -436,23 +434,20 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     private static Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Worded<TRow>(Seq<(ColumnDescriptor Column, double Weight, string Index, string Config)> sides,
         Expression<Func<TRow, NpgsqlTid>> rowId, Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth)
-        where TRow : class
-        => Fault.Unless(!sides.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical)))
-            .Map(_ => string.Join(' ', lexemes.Filter(static lexeme => !lexeme.IsExcluded).Map(static lexeme => lexeme.Text)))
-            .Map(Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>> (text) => db =>
+        where TRow : class {
+        (string from, string to) = SearchIndex.Folding;
+        string text = string.Join(' ', lexemes.Filter(static lexeme => !lexeme.IsExcluded).Map(static lexeme => lexeme.Text));
+        return Fault.Unless(!sides.IsEmpty && text.Length > 0, StorageReason.Unsupported, (Row: typeof(TRow), Words: lexemes))
+            .Map(Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>> (_) => db =>
                 from tuned in Tuned(db, ("default_text_search_config", SqlCheck.Literal(sides[0].Config)))
-                let eligible = lexemes.Filter(static term => term.IsExcluded)
-                    .Fold(Kept(db, predicate), (rows, term) => sides.Fold(rows, (clean, other) =>
-                        clean.Where(row => !SearchSql.Holds(Sql.Property<string>(row, other.Column.MemberName), other.Config, term.Text))))
-                let phrases = lexemes.Filter(static term => term is { IsPhrase: true, IsExcluded: false }).Strict()
+                let eligible = lexemes.Map(Held).Fold(Kept(db, predicate), static (rows, held) => rows.Where(held))
                 let ranked = sides
-                    .Map(side => phrases
-                        .Fold(eligible, (rows, phrase) => rows.Where(row => SearchSql.Holds(Sql.Property<string>(row, side.Column.MemberName), side.Config, phrase.Text)))
-                        .OrderBy(row => SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index))
+                    .Map(side => eligible
+                        .OrderBy(row => SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index, from, to))
                         .Take(depth)
                         .Select(StoreMapping.Project(rowId, (row, id) => new {
                             Row = id,
-                            Score = -side.Weight * SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index),
+                            Score = -side.Weight * SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index, from, to),
                         })))
                     .Aggregate(static (left, right) => left.Concat(right))
                     .GroupBy(static hit => hit.Row, static hit => hit.Score)
@@ -461,31 +456,34 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 from found in IO.liftAsync(env => ranked.ToArrayAsync(env.Token))
                 select toSeq(found).Map(static hit => (hit.Row, hit.Score)));
 
+        Expression<Func<TRow, bool>> Held((string Text, bool IsPhrase, bool IsExcluded) term) {
+            Expression<Func<TRow, bool>> held = sides
+                .Map(Expression<Func<TRow, bool>> (side) => row => SearchSql.Holds(Sql.Property<string>(row, side.Column.MemberName), side.Config, term.Text, from, to))
+                .Aggregate(static (left, right) => StoreMapping.Project(left, right, static (one, other) => one || other));
+            return term.IsExcluded ? StoreMapping.Compose(held, static found => !found) : held;
+        }
+    }
+
     private Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Nearest<TRow>(EntityDescriptor entity, Seq<SchemaSpec<TRow>.Vector> specs,
-        Expression<Func<TRow, NpgsqlTid>> rowId, ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, VectorSearchMode searchMode, int depth)
+        Expression<Func<TRow, NpgsqlTid>> rowId, ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, bool exactly, int depth)
         where TRow : class {
-        Seq<SchemaSpec<TRow>.Vector> available = specs.Filter(static spec => spec.Quantization is not VectorQuantization.Int8).Strict();
-        return from supported in Fault.Unless(!available.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Vector)))
-               from spec in available.Find(candidate => candidate.Dimensions == embedding.Length)
-                   .ToFin(Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Dimensions: available.Map(static candidate => candidate.Dimensions), embedding.Length)))
+        return from supported in Fault.Unless(!specs.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Dimensions: embedding.Length))
+               from spec in specs.Find(candidate => candidate.Dimensions == embedding.Length)
+                   .ToFin(Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Dimensions: specs.Map(static candidate => candidate.Dimensions), embedding.Length)))
                from column in entity.Described(spec.Column.MemberName)
                from present in (!Filter.IsNull(spec.Column)).Predicate(Mapping)
                let vector = column.Value<TRow, Vector>()
                let query = new DataParameter { Value = new Vector(embedding), DataType = DataType.Udt, DbType = "vector" }
                let exactOp = PostgresSchema.Operators(spec.Metric).Exact
                let exact = $"({{0}} {exactOp} {{1}})"
-               let exactForced = $"(({{0}} {exactOp} {{1}}) + 0.0)"
-               let masked = $"{PostgresSchema.Masked(spec, "{0}")} {(spec.Quantization is VectorQuantization.Bit ? "<~>" : exactOp)} {PostgresSchema.Masked(spec, "{1}")}"
+               let order = exactly ? $"(({{0}} {exactOp} {{1}}) + 0.0)"
+                   : $"{PostgresSchema.Masked(spec, "{0}")} {(PostgresSchema.Quantization(spec) is VectorQuantization.Bit ? "<~>" : exactOp)} {PostgresSchema.Masked(spec, "{1}")}"
                from tuning in Tuning(spec)
-               let orderExpr = searchMode switch {
-                   VectorSearchMode.Exact => exactForced,
-                   VectorSearchMode.Approximate => masked,
-               }
                select new Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>(db =>
                    from tuned in Tuned(db, tuning)
                    from found in IO.liftAsync(env => Kept(db, predicate)
                        .Where(present)
-                       .OrderBy(StoreMapping.Compose(vector, cell => Sql.Expr<double>(orderExpr, cell, query)))
+                       .OrderBy(StoreMapping.Compose(vector, cell => Sql.Expr<double>(order, cell, query)))
                        .Take(depth)
                        .Select(StoreMapping.Project(rowId, vector, (id, cell) => new { Row = id, Distance = Sql.Expr<double>(exact, cell, query) }))
                        .OrderBy(static hit => hit.Distance)
@@ -493,17 +491,16 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                    select toSeq(found).Map(hit => (hit.Row, SearchIndex.Similarity(spec.Metric, hit.Distance))));
 
         Fin<Seq<(string Name, string Expression)>> Tuning(SchemaSpec<TRow>.Vector spec)
-            => (searchMode, spec.Kind) switch {
-                (VectorSearchMode.Exact, VectorIndexKind.Hnsw or VectorIndexKind.IvfFlat) => Seq<(string Name, string Expression)>(),
-                (VectorSearchMode.Approximate, VectorIndexKind.Hnsw) => Seq(
+            => PostgresSchema.Kind(spec) switch {
+                VectorIndexKind.Hnsw or VectorIndexKind.IvfFlat when exactly => Seq<(string Name, string Expression)>(),
+                VectorIndexKind.Hnsw => Seq(
                     ("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)),
                     ("hnsw.iterative_scan", "'relaxed_order'")),
-                (VectorSearchMode.Approximate, VectorIndexKind.IvfFlat) => Seq(
+                VectorIndexKind.IvfFlat => Seq(
                     ("ivfflat.iterative_scan", "'relaxed_order'"),
                     ("ivfflat.probes", PostgresSchema.Probes(
                         SqlCheck.Regclass(PostgresSources.Qualified(entity, spec.Name)), SqlCheck.Regclass(PostgresSources.Named(entity).ToString()), depth))),
-                (VectorSearchMode.Exact or VectorSearchMode.Approximate, VectorIndexKind.DiskAnn or VectorIndexKind.Flat)
-                    => Fault.Of(StorageReason.Unsupported, (Mode: searchMode, spec.Kind)),
+                VectorIndexKind.DiskAnn or VectorIndexKind.Flat => Fault.Of(StorageReason.Unsupported, (Index: spec.Name, spec.Kind)),
             };
     }
 
@@ -611,10 +608,10 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 file static class SearchSql {
-    [Sql.Expression("({0} <@> to_bm25query({1}, {2}))", ServerSideOnly = true)]
-    public static double Distance(string column, string text, string index) => throw new ServerSideOnlyException(nameof(Distance));
+    [Sql.Expression("(translate({0}, {3}, {4}) <@> to_bm25query({1}, {2}))", ServerSideOnly = true, InlineParameters = true)]
+    public static double Distance(string column, string text, string index, string from, string to) => throw new ServerSideOnlyException(nameof(Distance));
 
-    [Sql.Expression("(to_tsvector({1}::regconfig, {0}) @@ phraseto_tsquery({1}::regconfig, {2})) IS TRUE",
+    [Sql.Expression("(to_tsvector({1}::regconfig, translate({0}, {3}, {4})) @@ phraseto_tsquery({1}::regconfig, {2})) IS TRUE",
         ServerSideOnly = true, IsPredicate = true, InlineParameters = true)]
-    public static bool Holds(string column, string config, string phrase) => throw new ServerSideOnlyException(nameof(Holds));
+    public static bool Holds(string column, string config, string phrase, string from, string to) => throw new ServerSideOnlyException(nameof(Holds));
 }

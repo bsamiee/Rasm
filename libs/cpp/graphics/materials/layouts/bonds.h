@@ -602,20 +602,20 @@ public:
         const auto stood = [&]() -> Row_setting { return {stated, parting.width, endless ? 0.0F : share * pace, endless ? 0 : int(again.count)}; };
         const Row_setting set = endless ? stood() : both ? bounded() : closes ? comes_round() : stood();
 
-        const float half = 0.5F * set.gap;
+        const float half_gap = 0.5F * set.gap;
         const float opening = begun.laid(set.spread);
         const float closure = closing.laid(set.spread);
-        const bool early = ends.x && x - low + half < opening;
-        const bool late = !early && ends.y && high - x + half < closure;
+        const bool early = ends.x && x - low + half_gap < opening;
+        const bool late = !early && ends.y && high - x + half_gap < closure;
         const bool repeated = !early && !late;
         const float from = (ends.x ? low + opening : 0.0F) + set.lead * set.scale;
         const float till = high - closure - set.lead;
-        const float reached = (back ? till - x : x - from) + half;
+        const float reached = (back ? till - x : x - from) + half_gap;
         const bool past = set.length >= 0.0F && reached >= set.cut.start;
         const bool cuts = repeated && past && set.pieces > 0 && reached < set.cut.start + set.length;
         const bool mirrored = late ? far.folded : repeated && (back || (halves > 1.0F && past && !cuts));
         const float base = early ? low : late ? (far.folded ? high : high + set.gap - closure) : mirrored ? till : from;
-        const float offset = metal::max(((mirrored ? base - x : x - base) + half) / set.scale, repeated ? -INFINITY : 0.0F);
+        const float offset = metal::max(((mirrored ? base - x : x - base) + half_gap) / set.scale, repeated ? -INFINITY : 0.0F);
         const float cut_share = set.length / float(metal::max(set.pieces, 1));
         const auto cut = [&] {
             const int piece = metal::min(int((reached - set.cut.start) / cut_share), set.pieces - 1);

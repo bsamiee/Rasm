@@ -6,6 +6,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.SpecialObjects;
+using Grasshopper2.UI;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
@@ -83,6 +84,22 @@ public sealed class HistoryTests {
                 Assert.Equal(("source", "target"), (graph[0].UserName, graph[1].UserName));
                 graph.Document.Undo.Redo();
                 Assert.Equal("saved", graph[1].UserName);
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ASliderSetByAnEditMovesItsGripToItsOwnStepAndUndoPutsBothBack()
+        => RhinoHost.RunAsync((
+            from document in GrasshopperHost.Inert
+            let slider = new NumberSliderObject("height", new UiNumber(1, 2m, 0m, 10m))
+            let held = fun(() => (slider.InternalNumber.Value, Assert.Single(slider.PersistentData.NonNullItems)))
+            from placed in IO.lift(() => Assert.True(document.Objects.Add(slider)))
+            from moved in document.Edit(("Set", "Height"), DocumentEdit.SetData(slider, Garden.TreeFromList([7.26d])))
+            from observed in IO.lift(() => {
+                Assert.Equal((7.3m, 7.3d), held());
+                document.Undo.Undo();
+                Assert.Equal((2m, 2d), held());
             })
             select unit).Bracket().OnMainThread);
 

@@ -2,14 +2,17 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO.Hashing;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Shading;
 using Rasm.Storage.Digests;
+using Rasm.Traversals;
 
 namespace Rasm.Materials.Designs;
 
@@ -132,8 +135,38 @@ public sealed class MaterialEdit {
     public static MaterialEdit Add<TRecord>(string name, TRecord record, StageList? list = null, Option<string> on = default, Option<string> with = default) where TRecord : unmanaged
         => Added(name, StageStart.Of(record), list, on, with);
 
-    public static MaterialEdit Add(Option<string> name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
+    internal static MaterialEdit Add(Option<string> name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => Added(name, StageStart.Of(record, preset), list, on, with);
+
+    [Description("""
+        Adds a finished print as the thin sheet it is, at its own size and free of what it lay on: all of it, or the part its window shows. Folds, tears, stains, fading and mounting
+        added after it act on paper and ink, and wear goes through the ink to the bare sheet
+        """)]
+    public static IO<MaterialEdit> Add(string name, PrintedSheet print, IRenderer renderer, StageList? list = null, Option<string> on = default, Option<string> with = default) {
+        PrintProof proof = print.Print;
+        PaperGrade grade = proof.Process.Stock.Grade;
+        field_picture numbers = new() { sampling = field_sampling.linear };
+        field_picture colors = numbers with { lanes = 3u, weight = 4u };
+        MaterialEdit stage = Add(name, MaterialPresets.material_printed_sheet_poster, list, on, with)
+            + Set($"{name}.{nameof(material_printed_sheet.caliper)}", (grade.Weight / grade.Density).Meters.ToDouble())
+            + Set($"{name}.{nameof(material_printed_sheet.ink)}", proof.Plates.Map(static plate => plate.Press.Film.Meters.ToDouble()).Max(0d));
+        return from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
+               let free = print with { Window = view, Ground = None, Print = proof with { Sheet = proof.Sheet with { Paper = proof.Sheet.Paper with { Contact = 0f } } } }
+               let surface = free.Surface
+               from planes in Seq<(string Control, Option<Picture> Shown, field_picture Read)>(
+                   (nameof(material_printed_sheet.color), surface.Reflectance, colors), (nameof(material_printed_sheet.paper), free.Blank().Surface.Reflectance, colors),
+                   (nameof(material_printed_sheet.passed), surface.Transmission, numbers), (nameof(material_printed_sheet.mirrored), surface.Specular, numbers),
+                   (nameof(material_printed_sheet.emission), surface.Emission, numbers),
+                   (nameof(material_printed_sheet.height), surface.Relief, numbers with { sampling = field_sampling.smooth }))
+                   .Choose(static plane => plane.Shown.Map(shown => (plane.Control, Shown: shown, plane.Read)))
+                   .MapM(plane => renderer.Rendered(plane.Shown, view.Extent).Map(frame => Shown(plane.Control, frame, plane.Read with { extent = new Vector3(view.Size, 0f) })))
+               select planes.Fold(stage, static (held, plane) => held + plane);
+
+        MaterialEdit Shown(string control, PixelFrame frame, field_picture read) {
+            string field = $"{name}_{control}";
+            return Field(field, read) + Set($"{field}.{nameof(field_picture.picture)}", frame) + Set($"{name}.{control}", field);
+        }
+    }
 
     private static MaterialEdit Added(Option<string> name, StageStart start, StageList? list, Option<string> on, Option<string> with)
         => start.At($"{(list ?? StageList.Formed).Place}[]", name, on, with);
@@ -143,7 +176,7 @@ public sealed class MaterialEdit {
 
     public static MaterialEdit Field<TRecord>(string name, TRecord record) where TRecord : unmanaged => StageStart.Of(record).At($"fields.{name}", None, None, None);
 
-    public static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
+    internal static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
 
     [Description("Lays the stages of another design here, with the fields and chains they use")]
     public static MaterialEdit Lay(MaterialDesign part, StageList? list = null) => Of(new Change.Laid((list ?? StageList.Formed).Place, part));
@@ -190,17 +223,19 @@ public sealed class MaterialEdit {
         return Set(place, name) + Holding(HashMap((name, picture)));
     }
 
-    [Description("Lets the tool of a lay follow a drawing at the size it states: along its strokes, each as wide as it is drawn, or clearing what its fills cover")]
-    public static MaterialEdit Follow(string lay, VectorDrawing drawing, UnitsNet.Length tolerance, bool fills = false) {
-        string path = $"{lay}.{nameof(material_lay.path)}";
-        return drawing.Waypoints(tolerance, fills).Match(
+    [Description("""
+        Lays a path as a drawing has it, at the size it states: along its strokes, each as wide as it is drawn, or around what its fills cover, which is then cleared.
+        A tool, a cut or a coat follows the path of its lay, as engraving.lay.path. The path keeps the source, for an editor to name the file and read it again
+        """)]
+    public static MaterialEdit Follow(string path, VectorDrawing drawing, UnitsNet.Length tolerance, bool fills = false, Option<string> source = default)
+        => drawing.Waypoints(tolerance, fills).Match(
             Succ: places => Json($"{path}.{nameof(field_stroke.waypoints)}", () => new JsonArray([.. places.Map(static JsonNode (place) => new JsonObject {
                 [nameof(field_waypoint.position)] = new JsonArray(place.position.X, place.position.Y, place.position.Z), [nameof(field_waypoint.width)] = place.width,
                 [nameof(field_waypoint.facing)] = new JsonArray(place.facing.X, place.facing.Y, place.facing.Z), [nameof(field_waypoint.pressure)] = place.pressure,
                 [nameof(field_waypoint.from)] = place.from, [nameof(field_waypoint.smoothness)] = place.smoothness,
-            })])) + Set($"{path}.{nameof(field_stroke.width)}", 1d) + Set($"{path}.{nameof(field_stroke.period)}", 0d, 0d) + Set($"{path}.{nameof(field_stroke.enclosed)}", fills ? 1d : 0d),
+            })])) + Set($"{path}.{nameof(field_stroke.width)}", 1d) + Set($"{path}.{nameof(field_stroke.period)}", 0d, 0d) + Set($"{path}.{nameof(field_stroke.enclosed)}", fills ? 1d : 0d)
+                + Set($"{path}.source", source.IfNone("")),
             Fail: Failed);
-    }
 
     [Description("Weaves a cloth as the text of a Weaving Information File states it, and keeps the yarns it has")]
     public static MaterialEdit Weave(string place, string file) => Of(new Change.Text(place, file));

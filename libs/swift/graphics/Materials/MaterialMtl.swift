@@ -5,7 +5,7 @@ internal import OrderedCollections
 extension SurfaceGraph {
     package static func surfaces(ofMTL text: String) -> [Self] {
         let rows = text.replacing("\\\n", with: " ").split(whereSeparator: \.isNewline).map { line in line.prefix { letter in letter != "#" }.split(whereSeparator: \.isWhitespace).map { word in String(word) } }
-        let groups = rows.filter { words in words.count > 1 }.reduce(into: [[[String]]]()) { groups, words in
+        let groups = rows.filter { words in words.count > 1 || words.first == "newmtl" }.reduce(into: [[[String]]]()) { groups, words in
             switch words[0] {
             case "newmtl": groups.append([words])
             case _ where groups.isEmpty: ()
@@ -62,7 +62,7 @@ private struct MtlMaterial {
     }
 
     func surface(named name: String) -> SurfaceGraph {
-        var graph = SurfaceGraph(name)
+        var graph = SurfaceGraph(name.isEmpty ? "material" : name)
         func lane(_ key: String, by factor: Float) -> SurfaceGraph.Value { graph.scaled(key, picture(key, into: &graph)?.outlet("r"), by: .number(factor)) }
         let polish = number("ns").map { exponent in (2 / (max(exponent, 0) + 2)).squareRoot().squareRoot() } ?? 0.5
         let normal = (picture("norm", into: &graph) ?? picture("map_kn", into: &graph)).map { map in graph.add("normal", "normalmap", "vector3", ["in": map]) }

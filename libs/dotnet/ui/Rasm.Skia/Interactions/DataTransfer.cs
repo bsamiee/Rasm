@@ -41,12 +41,12 @@ public readonly union DataTransfer(Seq<Seq<Key>>, Seq<FileSystemInfo>, string, U
 }
 
 [SmartEnum]
-public sealed partial class Placement {
-    public static readonly Placement Before = new();
-    public static readonly Placement Inside = new();
-    public static readonly Placement After = new();
+public sealed partial class DropPosition {
+    public static readonly DropPosition Before = new();
+    public static readonly DropPosition Inside = new();
+    public static readonly DropPosition After = new();
 
-    internal static Placement At(Fraction along, bool nests)
+    internal static DropPosition At(Fraction along, bool nests)
         => !nests ? along < Fraction.Half ? Before : After
             : (int)((float)along * Items.Count) switch { 0 => Before, 1 => Inside, _ => After };
 }
@@ -67,13 +67,13 @@ public sealed record Lift(Func<Seq<Key>, IO<DataTransfer>> Payload) {
     public static Lift Text(Func<Key, Option<string>> text) => Of(keys => string.Join('\n', keys.Choose(text)));
 }
 
-public sealed record Drop(Func<DataTransfer, Option<Key>, Placement, Fin<IO<Unit>>> Accepted) {
+public sealed record Drop(Func<DataTransfer, Option<Key>, DropPosition, Fin<IO<Unit>>> Accepted) {
     public bool Nests { get; init; }
 
     [Description("Takes the keys a drag inside the panes took hold of, in whatever form their list hands them on, and says nothing to keys of another list")]
-    internal Option<Func<Seq<Key>, Placement, Option<Fin<IO<Unit>>>>> Own { get; init; }
+    internal Option<Func<Seq<Key>, DropPosition, Option<Fin<IO<Unit>>>>> Own { get; init; }
 
     [Description("Takes one kind of what a DataTransfer can hold and leaves the others to a drop around it")]
-    public static Drop Of<T>(Func<T, Option<Key>, Placement, Fin<IO<Unit>>> accepted) where T : notnull
-        => new((transfer, target, placement) => transfer.Value is T held ? accepted(held, target, placement) : Fault.Of(SkiaReason.Unfit, transfer));
+    public static Drop Of<T>(Func<T, Option<Key>, DropPosition, Fin<IO<Unit>>> accepted) where T : notnull
+        => new((transfer, target, position) => transfer.Value is T held ? accepted(held, target, position) : Fault.Of(SkiaReason.Unfit, transfer));
 }

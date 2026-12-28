@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Reflection;
 using Rasm.Editing.Values;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
@@ -88,7 +87,7 @@ public closed record CoverageSource {
     }
 
     public sealed record Peaks(
-        [property: Description("Radius of the largest peak")] ShortSideLength Size,
+        [property: Description("Radius of the largest peak")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength Size,
         [property: Description("Stops a peak stands above the ring around it at its own size")][property: Range(0d, 10d)] float Stops,
         [property: Description("Stops below the brightest light of the picture where peaks end")][property: Range(0d, 10d)] float Within) : CoverageSource {
         public static Peaks Default { get; } = new(ShortSideLength.Create(0.01f), 1f, 1.5f);
@@ -122,13 +121,11 @@ public closed record CoverageSource {
             ImageFilter.Defects search = Search(context);
             Picture still = new Picture.Filtered(light, search);
             Picture without = new Picture.Filtered(light, new ImageFilter.Repair(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
-            Picture marks = (Frames ? context.Beside(without) : []) switch {
+            Picture marks = (Frames ? context.Beside : []).Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
                 [] => still,
-                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((Moved(first), Moved(frames[^1]))) }),
+                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
             };
             return new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque;
-
-            static (Picture Picture, Option<Picture> Motion) Moved((Picture Frame, Picture Motion) held) => (held.Frame, Some(held.Motion));
         }
     }
 
@@ -208,21 +205,21 @@ public closed record CoverageSource {
     internal Fin<Option<Picture>> Plane(Picture input, EffectContext context)
         => this switch {
             Ramp { Along: var along } => Some(context.Drawn(FieldPlacement.Default
-                .Way(context.Canvas, DistanceField.Point(context.Canvas, along.From), DistanceField.Point(context.Canvas, along.To)).Through(FieldAnswer.Straight((0f, 0f), (1f, 1f)), field_lane.y))),
+                .Way(context.Canvas, DistanceField.Point(context.Canvas, along.From), DistanceField.Point(context.Canvas, along.To)).Y.Through((0f, 0f), (1f, 1f)))),
             Shape { Region: var region, Feather: var feather } =>
                 from field in region.Field(context.Canvas)
                 from inside in new DistanceField.Inverted(field).Drawn(FieldPlacement.Default, context.Canvas)
-                select Some(context.Drawn(inside.Through(FieldAnswer.Straight((0f, 0f), (float.Max(feather, 1f / context.Canvas.ShortSide), 1f))))),
+                select Some(context.Drawn(inside.Through((0f, 0f), (float.Max(feather, 1f / context.Canvas.ShortSide), 1f)))),
             Clouds clouds =>
                 PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(extent => Some(context.Drawn(
-                    clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default.Laid(context.Canvas)), clouds.Clock.At(context).Held.TotalSeconds, extent))),
+                    clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default, context.Canvas), clouds.Clock.At(context).Held.TotalSeconds, extent))),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from white in RampTable.From([Vector4.One])
                 select Some(context.Field(new ProceduralField.PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
             Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Drawn(new Patches(reach, share).Drawn(context.Seeded(seed)))),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
-                new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
+                new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Resampling.Linear)),
                 context.Working.Luminance, 0f, 1f))),
             Light { LuminanceRamp: true, Channel: var channel, Levels: var stops } =>
                 Fault.Unless(channel == EdgeChannel.Luma && stops.Low is > 0f && float.IsFinite(stops.High) && float.Log2(stops.High) > float.Log2(stops.Low),
@@ -238,7 +235,7 @@ public closed record CoverageSource {
             Color { Range: var range, FromSource: var fromSource } =>
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
-                Some<Picture>(Peaked(input, size.Pixels(context.Canvas) / (4d * double.Sqrt(2d)), stops, within, context)),
+                Some(context.Field(new ProceduralField.Peaks(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
             Dust dust => Some(dust.Marked(context.Decoded(input), context)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
@@ -297,18 +294,6 @@ public closed record CoverageSource {
         Picture linear = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         Picture profile = new Picture.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
         return context.Field(new ProceduralField.SkyKey(linear, profile));
-    }
-
-    private static Picture.Generated Peaked(Picture input, double sigma, float stops, float within, EffectContext context) {
-        int step = int.Clamp(int.CreateSaturating(double.Round(sigma, MidpointRounding.AwayFromZero)), 1, context.Extent.ShortSide);
-        PixelExtent extent = step is 1 ? context.Extent : PixelExtent.Validated(context.Extent.Width / step, context.Extent.Height / step).ThrowIfFail();
-        Picture scaled = step is 1 ? input : new Picture.Filtered(input, new ImageFilter.Scale(extent, Sampling.Linear));
-        Picture light = context.Decoded(scaled.Straight);
-        double scale = sigma * extent.ShortSide / context.Extent.ShortSide;
-        Picture Blurred(double width) => new Picture.Filtered(light, new ImageFilter.Gaussian(width, WrapMode.Clamp));
-        return new Picture.Generated(extent, new ProceduralField.Peaks(
-            light, Blurred(scale), Blurred(2d * scale), Blurred(4d * scale), Blurred(8d * scale),
-            new Picture.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum) { Working = context.Working }), stops, within, context.Working));
     }
 
     private static Fin<Option<Picture>> Owned(PlaneRole role, Seq<Guid> ids, EffectContext context)
@@ -388,7 +373,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
             [] => Option<Picture>.None,
             [{ Inverted: false, Matte: var matte } only] when only.Operation != MaskOperation.Subtract => matte,
             _ => Picture.Table([Vector4.One])
-                .Map(texel => new Picture.Filtered(texel, new ImageFilter.Scale(extent, Sampling.Nearest)))
+                .Map(texel => new Picture.Filtered(texel, new ImageFilter.Scale(extent, Resampling.Nearest)))
                 .Map(full => Some<Picture>(new Picture.Masked(full, masks))),
         };
 }

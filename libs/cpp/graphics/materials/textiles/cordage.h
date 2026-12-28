@@ -1014,7 +1014,7 @@ inline auto material_netting::operator()(const Surface_state held) const -> Surf
                 return work.averaged(1U, {.along = 0.0F, .heading = turn * way, .key = seed}, bar, float(field_rows_limit) * bar) * (share / (2.0F + upright));
             };
             const Cloth_sample whole_net = mean(half_way.xy / bar, 1.0F) + mean(float2(-half_way.x, half_way.y) / bar, 1.0F) + mean(float2(0.0F, 1.0F), upright);
-            const Dual<2> left = torn ? plane_field(held.stock, shape_coverage(-tears(held.stock))) : Dual<2>(1.0F);
+            const Dual<2> left = torn ? plane_field(held.stock, shape_coverage(-tears.edge(held.stock))) : Dual<2>(1.0F);
             return whole_net * (left * metal::saturate(whole_cover));
         };
         return work.laid<true>(held, cords.first[0].strand.diameter, near, far);

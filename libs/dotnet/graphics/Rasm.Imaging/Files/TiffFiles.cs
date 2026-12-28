@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.IO.Compression;
 using System.Numerics;
@@ -129,26 +130,39 @@ internal static class TiffFiles {
     }
 
     internal static IO<OpenedImage> Image(ImageBytes bytes, string path, int page)
-        => from tiff in Opened(ImageFile.Reader(bytes), path, "r", layered: false)
+        => from tiff in Opened(PictureFile.Reader(bytes), path, "r", layered: false)
            from placed in IO.lift(() => Fault.Unless(page is >= 0 and <= short.MaxValue && Placed(tiff, (short)page), ImagingReason.NoSamples, (path, page)))
-           from metadata in IO.lift(() => Described(tiff, (short)page))
-           let inks = Inks(tiff)
-           select new OpenedImage(metadata, page is 0 ? Documents.LayerNames(ImageFile.Reader(bytes), path).Map(layers => inks + layers) : IO.pure(inks), reading =>
-               reading.Layer.Match(
-                   Some: name => inks.Map(static (ink, index) => (Ink: ink, Index: index)).Find(row => row.Ink == name).Match(
-                       Some: row => IO.lift(Pixels(tiff, path, reading, Some(row.Index)).Bind(plate => plate.ToFin(Fault.Of(ImagingReason.Unsupported, name)))),
-                       None: () => Documents.Sources(ImageFile.Reader(bytes), path).Bind(sources => IO.lift(sources.Find(source => source.Path.Last == Some(name))
-                           .ToFin(Fault.Of(ImagingReason.NoSamples, name)))).Bind(static source => source.Pixels).Map(static PixelStream (frame) => frame)),
-                   None: () => IO.lift(Pixels(tiff, path, reading)).Bind(held => held.Match(Some: IO.pure, None: () => Converted(tiff, bytes, path, page, reading)))
-                       | @catch(static error => error.HasReason(ImagingReason.Unsupported) || error.HasReason(ImagingReason.Refused),
-                           error => (Photometric)tiff.Field(TiffTag.PHOTOMETRIC) is (Photometric)TiffPhotometricInterpretation.ColorFilterArray
-                               ? ImageFile.Camera(bytes, path, error).Bind(camera => camera.Pixels(reading)) : Converted(tiff, bytes, path, page, reading)))) {
-               Pages = IO.lift(() => (int)tiff.NumberOfDirectories()),
-           };
+           from recorded in IO.lift(() => page is 0 && Recorded(tiff))
+           let finished = IO.lift(() => Finished(tiff, bytes, path, (short)page))
+           from image in recorded ? PictureFile.Camera(bytes, path, finished) : finished
+           select image;
 
-    private static IO<PixelStream> Converted(Tiff tiff, ImageBytes bytes, string path, int page, ImageReading reading)
-        => RasterFiles.Image(bytes, path, Some(AlphaSample(tiff, tiff.Field(TiffTag.SAMPLESPERPIXEL)).IsSome ? AlphaConvention.Straight : AlphaConvention.Opaque), new Egami.Formats.Tiff.TiffReaderOptions { Page = page })
-            .Bind(image => image.Pixels(reading));
+    [Description("Whether a camera recorded this and it is still to be developed: a DNG but one of finished light in floats, the old JPEG a CR2 opens with, or a color filter array")]
+    private static bool Recorded(Tiff tiff)
+        => (tiff.GetField(TiffTag.DNGVERSION) is not null && ((SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT) is not SampleFormat.IEEEFP || EncodingOf(tiff).IsNone))
+            || (tiff.GetField(TiffTag.MAKE) is not null && (BitMiracle.LibTiff.Classic.Compression)tiff.Field(TiffTag.COMPRESSION) is OJPEG)
+            || (Photometric)tiff.Field(TiffTag.PHOTOMETRIC) is (Photometric)TiffPhotometricInterpretation.ColorFilterArray;
+
+    private static OpenedImage Finished(Tiff tiff, ImageBytes bytes, string path, short page) {
+        FileMetadata metadata = Described(tiff, page);
+        Seq<string> inks = Inks(tiff);
+        OpenedImage image = OpenedImage.Of(metadata, Streamed, Some(Documents.Layers(bytes, path)).Filter(_ => page is 0));
+        return image with {
+            Layers = image.Layers.Map(layers => inks + layers),
+            Pixels = reading => inks.Map(static (ink, index) => (Ink: ink, Index: index)).Find(row => Some(row.Ink) == reading.Layer).Match(
+                Some: row => IO.lift(Pixels(tiff, path, reading, Some(row.Index)).Bind(plate => plate.ToFin(Fault.Of(ImagingReason.Unsupported, row.Ink)))),
+                None: () => image.Pixels(reading)),
+            Pages = IO.lift(() => (int)tiff.NumberOfDirectories()),
+        };
+
+        IO<PixelStream> Streamed(ImageReading reading)
+            => IO.lift(Pixels(tiff, path, reading)).Bind(held => held.Match(Some: IO.pure, None: () => Converted(reading)))
+                | @catch(static error => error.HasReason(ImagingReason.Unsupported) || error.HasReason(ImagingReason.Refused), _ => Converted(reading));
+
+        IO<PixelStream> Converted(ImageReading reading)
+            => RasterFiles.Image(bytes, path, Some(AlphaSample(tiff, tiff.Field(TiffTag.SAMPLESPERPIXEL)).IsSome ? AlphaConvention.Straight : AlphaConvention.Opaque), new Egami.Formats.Tiff.TiffReaderOptions { Page = page })
+                .Bind(converted => converted.Pixels(reading));
+    }
 
     private static bool Placed(Tiff tiff, short page)
         => tiff.SetDirectory(page) && (Whole(tiff)
@@ -184,7 +198,7 @@ internal static class TiffFiles {
                 .Map(held => (samples - extras.Length + held.Index, held.Kind is ExtraSample.ASSOCALPHA ? AlphaConvention.Associated : AlphaConvention.Straight))
             : None;
 
-    internal static Fin<Option<PixelStream>> Pixels(Tiff tiff, string path, ImageReading reading, Option<int> plate = default)
+    private static Fin<Option<PixelStream>> Pixels(Tiff tiff, string path, ImageReading reading, Option<int> plate = default)
         => from layout in TiffLayout.Of(tiff, path, reading.Values || plate.IsSome, plate)
            let format = (SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT)
            let bits = tiff.Field(TiffTag.BITSPERSAMPLE)
@@ -227,12 +241,12 @@ internal static class TiffFiles {
 
     // --- [WRITING]
 
-    internal static IO<Unit> Written(ImageFile.Tiff file, FileMetadata metadata, Stream stream)
+    internal static IO<Unit> Written(PictureFile.Raster file, FileMetadata metadata, Stream stream)
         => file.Depth == OutputDepth.Bit
             ? Strips(stream, Seq(file.Pixels), file.Depth, 1, metadata, [(TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK])])
             : IO.lift(RgbFields(file.Pixels.Content.Encoding, metadata)).Bind(fields => Strips(stream, Seq(file.Pixels), file.Depth, file.Alpha ? 4 : 3, metadata, fields));
 
-    internal static IO<Unit> Written(ImageFile.Separations file, FileMetadata metadata, Stream stream) {
+    internal static IO<Unit> Written(PictureFile.Separations file, FileMetadata metadata, Stream stream) {
         string names = Latin1(string.Concat(file.Plates.Map(static plate => $"{plate.Ink}\0")));
         return from stated in IO.lift(file.Plates.Traverse(static plate => Fault.Unless(plate.Ink.Length > 0 && !plate.Ink.Contains('\0', StringComparison.Ordinal),
                    ImagingReason.Malformed, plate.Ink)).As())
@@ -247,7 +261,7 @@ internal static class TiffFiles {
                select written;
     }
 
-    internal static IO<Unit> Written(ImageFile.Dng file, FileMetadata metadata, Stream stream)
+    internal static IO<Unit> Written(PictureFile.Dng file, FileMetadata metadata, Stream stream)
         => IO.lift((
                 Fault.Unless(
                     file.Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue)

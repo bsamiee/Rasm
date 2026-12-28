@@ -1,7 +1,6 @@
 #include "history.h"
 
 #include <algorithm>
-#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -307,10 +306,7 @@ auto write_subd_edge_chains(CRhinoHistory& history, int slot, std::span<const rh
 }
 
 auto write_obj_refs(CRhinoHistory& history, int slot, std::span<const rhino_object_component> rows, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
-    const auto refer = [](const rhino_object_component& row) static {
-        return values::reference_of(row).and_then([](std::optional<CRhinoObjRef> found) static { return present(std::move(found), values::Rhino_error::invalid); });
-    };
-    return traverse(rows, refer, values::naming(refused)).and_then([&](const std::vector<CRhinoObjRef>& references) {
+    return traverse(rows, values::reference_of, values::naming(refused)).and_then([&](const std::vector<CRhinoObjRef>& references) {
         return write_values<CRhinoObjRef, &CRhinoHistory::SetObjRefValues>(history, slot, references, refused);
     });
 }
@@ -318,16 +314,16 @@ auto write_obj_refs(CRhinoHistory& history, int slot, std::span<const rhino_obje
 // --- [RECORDS]
 
 auto record_of(const ON_UUID& id, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
-    static constinit std::atomic<int> latest;
+    thread_local constinit int latest{};
     const auto& table = doc.m_history_record_table;
     const auto count = std::max(0, table.HistoryRecordCount());
-    const auto first = std::clamp(latest.load(std::memory_order::relaxed), 0, count);
+    const auto first = std::clamp(latest, 0, count);
     auto records = std::views::concat(std::views::iota(first, std::min(first + 1, count)), std::views::indices(count))
                    | std::views::transform([&table](int index) { return borrowed(table[index]); })
                    | std::views::join;
     const auto found = std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId);
     return present(found == records.end() ? nullptr : &*found, values::Rhino_error::missing).transform([](const CRhinoHistoryRecord& record) static {
-        latest.store(record.RecordIndex(), std::memory_order::relaxed);
+        latest = record.RecordIndex();
         return std::cref(record);
     });
 }
@@ -384,7 +380,7 @@ extern "C" rhino_status rhino_history_values_read(uint32_t document, rhino_uuid 
     return values::boundary(
         [=, id = std::bit_cast<ON_UUID>(record)](const rhino_rows& receiver) {
             return build_from([&](const CRhinoHistoryRecord& held, const Value_kind& found) { return found.read({.record = held, .id = value_id, .label = found.label}, receiver); },
-                document_at(document).and_then(std::bind_front(record_of, id)),
+                values::document_of(document).and_then(std::bind_front(record_of, id)),
                 value_kinds.decode(kind));
         },
         values::receiver_of(values));
@@ -404,12 +400,12 @@ extern "C" rhino_status rhino_history_values_write(CRhinoHistory* history, rhino
 }
 
 extern "C" rhino_status rhino_history_links_read(uint32_t document, rhino_rows links) noexcept {
-    return values::boundary(links, [document] { return document_at(document).transform(links_in); });
+    return values::boundary(links, [document] { return values::document_of(document).transform(links_in); });
 }
 
 extern "C" rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation) noexcept {
     return values::boundary(borrowed(relation), [object, id = std::bit_cast<ON_UUID>(other)] {
-        return object_at(object).and_then([&id](const CRhinoObject& found) {
+        return values::object_of(object).and_then([&id](const CRhinoObject& found) {
             return present(found.Document(), values::Rhino_error::missing).transform([&](const CRhinoDoc& doc) {
                 const auto history = borrowed(found.HistoryRecord());
                 return rhino_history_relation{
@@ -424,27 +420,21 @@ extern "C" rhino_status rhino_history_relation_read(rhino_object object, rhino_u
 }
 
 extern "C" rhino_status rhino_history_record_read(uint32_t document, rhino_uuid record, rhino_history_record* facts, rhino_rows antecedents, rhino_rows descendants) noexcept {
-    return values::boundary(
-        borrowed(facts),
-        [document, id = std::bit_cast<ON_UUID>(record)](const rhino_rows& antecedent_receiver, const rhino_rows& descendant_receiver) {
-            return document_at(document).and_then(std::bind_front(record_of, id)).and_then([&antecedent_receiver, &descendant_receiver](const CRhinoHistoryRecord& found) {
-                ON_SimpleArray<ON_UUID> antecedent_ids;
-                ON_SimpleArray<ON_UUID> descendant_ids;
-                return require(found.GetAntecedents(antecedent_ids) >= 0 && found.GetDescendants(descendant_ids) >= 0, values::Rhino_error::failed).transform([&] {
-                    const rhino_history_record read{.command = std::bit_cast<rhino_uuid>(found.m_hr.m_command_id), .version = found.HistoryVersion(), .reserved = 0U};
-                    values::deliver(antecedent_receiver, antecedent_ids);
-                    values::deliver(descendant_receiver, descendant_ids);
-                    return read;
-                });
-            });
-        },
-        values::receiver_of(antecedents),
-        values::receiver_of(descendants));
+    return values::boundary(borrowed(facts), [&, document, id = std::bit_cast<ON_UUID>(record)] {
+        return values::document_of(document).and_then(std::bind_front(record_of, id)).and_then([&](const CRhinoHistoryRecord& found) {
+            ON_SimpleArray<ON_UUID> antecedent_ids;
+            ON_SimpleArray<ON_UUID> descendant_ids;
+            return require(found.GetAntecedents(antecedent_ids) >= 0 && found.GetDescendants(descendant_ids) >= 0, values::Rhino_error::failed)
+                .and_then([&] { return values::answer(antecedents, antecedent_ids); })
+                .and_then([&] { return values::answer(descendants, descendant_ids); })
+                .transform([&found] { return rhino_history_record{.command = std::bit_cast<rhino_uuid>(found.m_hr.m_command_id), .version = found.HistoryVersion(), .reserved = 0U}; });
+        });
+    });
 }
 
 extern "C" rhino_status rhino_history_record_purge(uint32_t document, rhino_uuid record) noexcept {
     return values::boundary([document, id = std::bit_cast<ON_UUID>(record)] {
-        return document_at(document).and_then([&id](CRhinoDoc& found) { return require(found.m_history_record_table.PurgeHistoryRecord(id) > 0, values::Rhino_error::missing); });
+        return values::document_of(document).and_then([&id](CRhinoDoc& found) { return require(found.m_history_record_table.PurgeHistoryRecord(id) > 0, values::Rhino_error::missing); });
     });
 }
 
@@ -461,18 +451,18 @@ auto replace_result(CRhinoObjectPair& result, const ON_Geometry& geometry, std::
 }
 
 extern "C" rhino_status rhino_history_broken_count_read(bool reset, int32_t* count) noexcept {
-    return values::boundary(borrowed(count), [reset] {
-        return values::require_main_thread().and_then([] static { return present(RhinoHistoryManager(), values::Rhino_error::missing); }).transform([reset](CRhinoHistoryManager& manager) {
+    return values::boundary(borrowed(count), values::main_thread_only([reset] {
+        return present(RhinoHistoryManager(), values::Rhino_error::missing).transform([reset](CRhinoHistoryManager& manager) {
             const auto broken = manager.BrokenRecordCount();
             std::ranges::for_each(borrowed(reset ? &manager : nullptr), &CRhinoHistoryManager::ZeroBrokenRecordCounter);
             return broken;
         });
-    });
+    }));
 }
 
 extern "C" rhino_status rhino_history_broken_report(uint32_t document, rhino_uuid command, bool drag) noexcept {
     return values::boundary([document, drag, id = std::bit_cast<ON_UUID>(command)] {
-        return document_at(document).and_then([&](CRhinoDoc& found) {
+        return values::document_of(document).and_then([&](CRhinoDoc& found) {
             return build_from(
                 [&](CRhinoHistoryManager& history, const std::optional<std::reference_wrapper<CRhinoCommand>>& issued) {
                     history.CheckForBrokenRecords(static_cast<int>(drag), found.RuntimeSerialNumber(), issued ? &issued->get() : nullptr);
@@ -486,7 +476,7 @@ extern "C" rhino_status rhino_history_broken_report(uint32_t document, rhino_uui
 
 extern "C" rhino_status rhino_history_replay(uint32_t document) noexcept {
     return values::boundary([document] {
-        return document_at(document).and_then([](CRhinoDoc& found) static {
+        return values::document_of(document).and_then([](CRhinoDoc& found) static {
             return present(RhinoHistoryManager(&found), values::Rhino_error::missing).and_then([&](CRhinoHistoryManager& manager) {
                 const auto result = manager.UpdateDescendants(found);
                 return require(result == CRhinoCommand::success || result == CRhinoCommand::nothing, values::Rhino_error::declined);
@@ -496,12 +486,9 @@ extern "C" rhino_status rhino_history_replay(uint32_t document) noexcept {
 }
 
 extern "C" rhino_status rhino_history_result_update(void* results, int32_t index, const ON_Geometry* geometry, const ON_3dmObjectAttributes* _Nullable attributes) noexcept {
-    return values::boundary(
-        [index, stated = borrowed(attributes)](ON_SimpleArray<CRhinoObjectPair>& pairs, const ON_Geometry& held) {
-            return values::require_main_thread().and_then([&] { return require(index >= 0 && index < pairs.Count(), values::Rhino_error::out_of_range); }).and_then([&] {
-                return replace_result(pairs[index], held, stated);
-            });
-        },
+    return values::boundary(values::main_thread_only([index, stated = borrowed(attributes)](ON_SimpleArray<CRhinoObjectPair>& pairs, const ON_Geometry& held) {
+        return require(index >= 0 && index < pairs.Count(), values::Rhino_error::out_of_range).and_then([&] { return replace_result(pairs[index], held, stated); });
+    }),
         borrowed(static_cast<ON_SimpleArray<CRhinoObjectPair>*>(results)),
         borrowed(geometry));
 }

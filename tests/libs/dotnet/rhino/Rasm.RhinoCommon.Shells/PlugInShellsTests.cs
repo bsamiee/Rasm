@@ -17,6 +17,8 @@ file sealed class Options(IReadOnlyDictionary<string, string> settings) : Analyz
 }
 
 file sealed class ProjectOptions(string shells, string registrations, string kind) : AnalyzerConfigOptionsProvider {
+    private static readonly Options s_empty = new(FrozenDictionary<string, string>.Empty);
+
     public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         ["build_property.PlugInBody"] = shells.Length is 0 ? "" : "lib/Body.dll",
         ["build_property.PlugInShellTypes"] = shells,
@@ -24,9 +26,9 @@ file sealed class ProjectOptions(string shells, string registrations, string kin
         ["build_property.RhinoOutputKind"] = kind,
     });
 
-    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
+    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => s_empty;
 
-    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
+    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => s_empty;
 }
 
 public sealed class ShellFixture {
@@ -72,7 +74,7 @@ public sealed class ShellFixture {
 public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<ShellFixture> {
     [Fact]
     public void ASecondHostGetsItsOwnEntryAndOverridesOnlyTheMatchingRenderOverload() {
-        const string Shells = "T:Hosts.Renderer|T:Hosts.Other+Canvas|T:Hosts.Exported=AttachCanvas";
+        const string Shells = "T:Hosts.Callbacks|T:Hosts.Other+Canvas|T:Hosts.Exported=AttachCanvas";
         (Compilation body, ImmutableArray<Diagnostic> diagnostics) = fixture.Generate("""
             using System;
             namespace Hosts {
@@ -82,17 +84,12 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
                     public virtual int Render(int width, bool blowup) => -1;
                     public virtual bool Load(int mode, ref string message, out int status) => throw new NotSupportedException();
                     public virtual string? Label(string key) => key;
-                    protected int Read(int key) => key;
-                    protected string Read(string key) => key;
                 }
-                public sealed record Readers(Func<int, int> ReadById, Func<string, string> ReadByName);
-                public sealed class Callbacks(Readers readers) {
-                    public int Render(int width, bool blowup) => readers.ReadById(blowup ? width * 2 : width);
-                    public (bool Accepted, string Message, int Status) Load(int mode) => (mode > 0, readers.ReadByName("load"), mode);
+                public sealed class Callbacks {
+                    public static Callbacks Bind<T>(Engine host) where T : IRender => new();
+                    public int Render(int width, bool blowup) => blowup ? width * 2 : width;
+                    public (bool Accepted, string Message, int Status) Load(int mode) => (mode > 0, "load", mode);
                     public string? Label(string key) => null;
-                }
-                public static class Renderer {
-                    public static Callbacks Bind<T>(Engine host, Readers readers) where T : IRender => new(readers);
                 }
                 public abstract class Canvas {
                     public abstract int Width { get; }
@@ -108,9 +105,9 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             namespace Sample {
                 public sealed partial class Draft : Hosts.IRender {
                     public static void Main() {
-                        var callbacks = PlugInEntry.Draft(new Hosts.Engine(), id => id + 3, key => key.ToUpperInvariant());
-                        Xunit.Assert.Equal(17, callbacks.Render(7, true));
-                        Xunit.Assert.Equal((false, "LOAD", -5), callbacks.Load(-5));
+                        var callbacks = PlugInEntry.Draft(new Hosts.Engine());
+                        Xunit.Assert.Equal(14, callbacks.Render(7, true));
+                        Xunit.Assert.Equal((false, "load", -5), callbacks.Load(-5));
                         Xunit.Assert.Null(callbacks.Label("title"));
                     }
                 }
@@ -131,9 +128,14 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             }
             """, Shells, body: body);
         Assert.Empty(errors);
-        Assert.DoesNotContain(shell.GetDiagnostics(TestContext.Current.CancellationToken), static error => error.Severity is DiagnosticSeverity.Error);
-        IMethodSymbol render = Assert.Single(Assert.IsType<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"), exactMatch: false).GetMembers("Render").OfType<IMethodSymbol>());
-        Assert.Equal(2, render.Parameters.Length);
+        using MemoryStream image = new();
+        EmitResult emitted = shell.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        INamedTypeSymbol engine = Assert.IsType<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"), exactMatch: false);
+        INamedTypeSymbol host = Assert.IsType<INamedTypeSymbol>(engine.BaseType, exactMatch: false);
+        IMethodSymbol overload = Assert.Single(host.GetMembers("Render").OfType<IMethodSymbol>(), static method => method.Parameters.Length is 2);
+        IMethodSymbol render = Assert.Single(engine.GetMembers(overload.Name).OfType<IMethodSymbol>());
+        Assert.True(SymbolEqualityComparer.Default.Equals(overload, render.OverriddenMethod));
     }
 
     [Fact]
@@ -188,7 +190,7 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             public static class PlugInEntry { {{entry}} }
             """).Output;
         Diagnostic diagnostic = Assert.Single(fixture.Generate("", "T:Hosts.Binding", body: body).Diagnostics);
-        Assert.Equal((code, Location.None), (diagnostic.Id, diagnostic.Location));
+        Assert.Equal((code, DiagnosticSeverity.Error, Location.None), (diagnostic.Id, diagnostic.Severity, diagnostic.Location));
     }
 
     [Theory]
@@ -245,6 +247,8 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
         Diagnostic diagnostic = Assert.Single(diagnostics);
         Location expected = subject is null ? Location.None : output.SyntaxTrees.First().GetRoot(TestContext.Current.CancellationToken)
             .DescendantTokens().Single(token => string.Equals(token.ValueText, subject, StringComparison.Ordinal)).GetLocation();
-        Assert.Equal((code, expected.GetLineSpan(), expected.GetMappedLineSpan()), (diagnostic.Id, diagnostic.Location.GetLineSpan(), diagnostic.Location.GetMappedLineSpan()));
+        Assert.Equal((code, DiagnosticSeverity.Error), (diagnostic.Id, diagnostic.Severity));
+        Assert.Equal((expected.SourceSpan, expected.GetLineSpan(), expected.GetMappedLineSpan()),
+            (diagnostic.Location.SourceSpan, diagnostic.Location.GetLineSpan(), diagnostic.Location.GetMappedLineSpan()));
     }
 }

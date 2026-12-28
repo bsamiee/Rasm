@@ -103,7 +103,7 @@ struct Fitted_contour {
     std::vector<double> distances;
     bool closed;
 
-    auto draw(Path_record& made) const -> void {
+    auto draw(Path_record& made) && -> Fitted_contour {
         made.verbs.push_back(vector_verb_move);
         made.points.push_back(packed(places.front()));
         std::ranges::for_each(curves, [&](const Fitted_curve& drawn) {
@@ -111,6 +111,7 @@ struct Fitted_contour {
             made.points.append_range(drawn.curve.controls | std::views::drop(drawn.straight ? 3 : 1) | std::views::transform(packed));
         });
         made.verbs.append_range(std::views::repeat(vector_verb_close, closed ? 1 : 0));
+        return std::move(*this);
     }
 };
 
@@ -359,9 +360,8 @@ auto contour_of(std::span<const vector_pen_sample> hand, const vector_smoothing&
 }
 
 auto fitted(std::span<const vector_pen_sample> hand, const vector_smoothing& smoothing) -> Path_record {
-    const auto contour = contour_of(hand, smoothing);
     Path_record made{};
-    contour.draw(made);
+    const auto contour = contour_of(hand, smoothing).draw(made);
     made.samples.append_range(std::views::zip_transform(
         [](vector_pen_sample sample, simd_double2 place, double distance) static {
             sample.place = packed(place);
@@ -562,12 +562,7 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
                 auto distances = drawn.moments | std::views::transform([unit](const Moment& at) { return at.distance / unit; }) | std::ranges::to<std::vector>();
                 return Fitted_contour{.curves = {}, .places = places, .distances = std::move(distances), .closed = closed};
             };
-            const auto bent = [&] {
-                auto line = contour_through(places, drawn.bounds, {.corner = 0.5F, .tolerance = static_cast<float>(tolerance), .closed = contour.closed});
-                line.draw(made);
-                return line;
-            };
-            const auto line = strays ? bent() : kept();
+            const auto line = strays ? contour_through(places, drawn.bounds, {.corner = 0.5F, .tolerance = static_cast<float>(tolerance), .closed = contour.closed}).draw(made) : kept();
             const Held_pen pen{.hand = hand, .draws = strokes, .level = level, .started = started, .lasting = drawn.moments.back().time};
             made.samples.append_range(
                 std::views::zip_transform([&](const Moment& at, simd_double2 on, double along) { return pen.sample(at.time, on, distance + along); }, drawn.moments, line.places, line.distances));

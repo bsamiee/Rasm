@@ -85,7 +85,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_spr
     simulation_particle_sprites_role_store MEANING("Counts of a state, which the sprites take as their own count too"),
     simulation_particle_sprites_role_fluence MEANING("Light that arrives inside the volumes, effect_volume_role_froxel_fluence. It takes the place of the sun and the sky"),
     simulation_particle_sprites_role_sprites MEANING("An effect_sprite for each living particle, in their order"),
-    simulation_particle_sprites_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each")
+    simulation_particle_sprites_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each however many fields read it")
 } simulation_particle_sprites_role;
 
 static_assert(sizeof(simulation_particle_drawing) == 496U);

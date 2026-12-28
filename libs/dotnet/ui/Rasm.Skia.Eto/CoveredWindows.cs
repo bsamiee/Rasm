@@ -83,6 +83,8 @@ internal sealed partial class CoveredWindows : IDisposable {
 
     internal static float Scale(nint window) => GetDpiForWindow(window) / LogicalDpi;
 
+    internal static bool Holds(nint root, nint window) => GetAncestor(window, Root) == root;
+
     internal static bool IsForeground(nint window) => GetForegroundWindow() == window;
 
     internal static void Activate(nint window) => _ = SetActiveWindow(window);

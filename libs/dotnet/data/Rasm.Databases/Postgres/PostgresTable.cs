@@ -240,7 +240,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             extensions,
             checks,
             excluded,
-            specs.Exists(static spec => spec is SchemaSpec<T>.Vector { Kind: VectorIndexKind.IvfFlat }) ? Some($"ANALYZE {_name}") : None,
+            specs.Exists(static spec => spec is SchemaSpec<T>.Vector vector && PostgresSchema.Kind(vector) is VectorIndexKind.IvfFlat) ? Some($"ANALYZE {_name}") : None,
             at => window.Match(
                 Some: range => (toSeq(range.Policy.Window(at.ToDateTimeOffset())).Map(period => Windowed(written, storage, range.Key.ColumnName, period)),
                     Aged(range.Key.ColumnName, range.Policy.RetentionFloor(at.ToDateTimeOffset()).FormatSqlValue())),
@@ -306,11 +306,11 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                 })
                 .As(),
             SchemaSpec<T>.Bm25 { Name: var name, Columns: var columns, Config: var config } => Indexable(columns.Map(static column => column.Column))
-                .Map(held => held.Map(column => Indexed(PostgresSchema.IndexName(name, column), $"bm25 ({Quoted(column)}) WITH (text_config = {SqlCheck.Literal(config)})"))),
-            SchemaSpec<T>.Vector { Name: var name, Column: var column, Kind: var kind } vector
-                => (Indexable([column]), PostgresSchema.OperatorClass(vector), PostgresSchema.VectorMethod(kind))
+                .Map(held => held.Map(column => Indexed(PostgresSchema.IndexName(name, column), $"bm25 ({sources.Dialect.Folded(Quoted(column))}) WITH (text_config = {SqlCheck.Literal(config)})"))),
+            SchemaSpec<T>.Vector { Name: var name, Column: var column } vector
+                => (Indexable([column]), PostgresSchema.OperatorClass(vector), PostgresSchema.VectorMethod(PostgresSchema.Kind(vector)))
                     .Apply((held, operators, method) => Seq(Indexed(name, $"{method} ({PostgresSchema.Masked(vector, Quoted(held[0]))} {operators})",
-                        lists: kind is VectorIndexKind.IvfFlat ? Some(PostgresSchema.Lists(_oid)) : None)))
+                        lists: PostgresSchema.Kind(vector) is VectorIndexKind.IvfFlat ? Some(PostgresSchema.Lists(_oid)) : None)))
                     .As(),
             SchemaSpec<T>.Check { Name: var name, Condition: var condition } => sources.Dialect.ToSql(sources.Mapping, sources.Options, condition)
                 .Map(expression => Seq(Validated(CheckPhase.Define, name, $"CHECK ({expression})"))),

@@ -21,7 +21,7 @@ public sealed class RemoteStageTests(Fixtures fixtures) : StageTests {
         DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
         FolderAddress folder = new(FolderPath.From(root.FullName).ThrowIfFail());
         RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
-            _ = await folder.Use(target => RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, context.Response.BodyWriter), Now)
+            _ = await folder.Use(Now, target => RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, context.Response.BodyWriter))
                 .RunAsync(context.RequestAborted).ConfigureAwait(false);
         }, RemoteCatalog.Empty);
         return (endpoint, (key, bytes) => File.WriteAllBytesAsync(Path.Join(root.FullName, key), bytes, TestContext.Current.CancellationToken));
@@ -142,7 +142,7 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
         Assert.Equal(data, await File.ReadAllBytesAsync(Path.Join(folder.FullName, "render"), token));
         Revision revision = Assert.Single(written.Value.Revision.ToSeq());
         Option<byte[]> hash = await client.Run(Blob.Read("render", static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)),
-            new BlobRead.Verified(), revision)).RunAsync(token);
+            new BlobRead(Verified: true), revision)).RunAsync(token);
         Assert.Equal(SHA256.HashData(data), Assert.Single(hash.ToSeq()));
     }
 

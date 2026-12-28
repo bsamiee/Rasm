@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using LinqToDB;
 using NodaTime;
 using Rasm.Storage.Caching;
-using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -36,7 +35,6 @@ public enum StoreCapabilities {
     Stages = 1 << 14,
     Search = 1 << 15,
     Cache = 1 << 16,
-    LocalCache = 1 << 17,
     Watch = 1 << 18,
     Follow = 1 << 19,
     Publish = 1 << 20,
@@ -44,15 +42,13 @@ public enum StoreCapabilities {
     BatchStreams = 1 << 22,
     StreamRows = 1 << 23,
     StreamInserts = 1 << 24,
-    ReadyWatch = 1 << 25,
+    DocumentBatchMatching = 1 << 25,
 }
 
 public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected IO<Instant> Now { get; } = now;
 
     protected internal virtual StoreCapabilities Capabilities => StoreCapabilities.None;
-
-    protected internal virtual bool AcceptsDocumentBatchMatching => Capabilities.HasFlag(StoreCapabilities.BatchMatching);
 
     public virtual ValueTask DisposeAsync() {
         GC.SuppressFinalize(this);
@@ -135,7 +131,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode) => Refused();
 
-    protected internal virtual Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) => Refused();
+    protected internal virtual Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect) => Refused();
 
     // --- [EVENTS]
 
@@ -182,33 +178,21 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual StageBackend? Staging => null;
 
-    protected internal virtual Fin<Execution<StageManifest>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries,
-        Option<StagePointer> pointer = default) => Staging?.Prepare(stageId, prefix, entries, pointer) ?? Refused();
-
-    protected internal virtual Fin<Execution<Option<StageManifest>>> LookupStage(Guid stageId, string prefix) => Staging?.Lookup(stageId, prefix) ?? Refused();
-
-    protected internal virtual Fin<Execution<StageManifest>> SealStage(Guid stageId, string prefix, DigestKind digest) => Staging?.Seal(stageId, prefix, digest) ?? Refused();
-
-    protected internal virtual Fin<Execution<StageManifest>> CommitStage(Guid stageId, string prefix, Option<Precondition> when) => Staging?.Commit(stageId, prefix, when) ?? Refused();
-
-    protected internal virtual Fin<Execution<Unit>> DiscardStage(Guid stageId, string prefix) => Staging?.Discard(stageId, prefix) ?? Refused();
-
-    protected internal virtual Fin<Execution<Seq<StageManifest>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, Option<Guid> stage)
-        => Staging?.Recover(prefix, staleAfter, when, Now, stage) ?? Refused();
+    internal virtual Fin<Execution<Seq<StagedSet>>> Stage(StageRequest request) => Staging?.Answer(request, Now) ?? Refused();
 
     // --- [SEARCH]
 
-    protected internal virtual Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchRequest request, Option<Filter<TRow>> filter, int limit) where TRow : class => Refused();
 
     protected internal virtual Fin<Execution<Unit>> RebuildIndex<TRow>() where TRow : class => Refused();
 
     // --- [CACHE]
 
-    protected internal virtual Fin<Execution<CacheLookup<TValue>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
+    protected internal virtual Fin<Execution<Option<(TValue Value, bool Stale)>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
         where TKey : notnull => Refused();
 
     protected internal virtual Fin<Execution<TValue>> GetOrAddCache<TKey, TValue>(
-        CacheEntry<TKey, TValue> entry, Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy)
+        CacheEntry<TKey, TValue> entry, Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy)
         where TKey : notnull => Refused();
 
     protected internal virtual Fin<Execution<Unit>> SetCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, TValue value, Option<CacheEntryPolicy> policy)
@@ -221,11 +205,6 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<Execution<Unit>> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Refused();
 
     // --- [NOTICES]
-
-    protected internal virtual Fin<Execution<Source<ChangeNotice>>> Watch(string channel, Option<string> prefix)
-        => OpenWatch(channel, prefix).Map(static plan => Execution.Direct(IO.pure(new Source<ChangeNotice>(SourceT
-            .liftIO<IO, WatchSubscription>(useAsync(plan.Run()))
-            .Bind(static subscription => subscription.Notices.runSource)))));
 
     protected internal virtual Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix) => Refused();
 

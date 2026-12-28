@@ -157,11 +157,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     public Fin<EffectReach> Reach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
-    public Fin<EffectReach> Reach(PictureStep step)
-        => step switch {
-            ImageFilter filter => Filtering.Reach(filter),
-            QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
-        };
+    public Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) => Filtering.Reach(step, whole);
 
     private MetalRenderer(
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
@@ -341,11 +337,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             : from own in IO.lift(Fault.Unless(buffer.Purpose is not CommandPurpose.Lent, MetalReason.Unsupported, frame.GetType()))
               from streams in IO.lift(() => _shared.Opened(typeof(StreamCache), static _ => Fin.Succ(new StreamCache())))
               let counting = Streams.Counting(picture.Extent)
-              from drawn in IO.lift(() => streams.Taken(frame.Number,
-                      number => Numbered(number).Map(Drawn).Bind(earlier => Graph(earlier, [], supplied).Bind(graph => graph.Digest(earlier))).ToOption(),
-                      number => Numbered(number).Bind(counting).Map(static plan => (plan.Earlier, plan.Carried)).IfFail(static _ => (0u, 0UL))))
+              from drawn in IO.lift(() => streams.Taken(frame.Number, Named, number => Numbered(number).Bind(counting).Map(static plan => (plan.Earlier, plan.Carried)).IfFail(static _ => (0u, 0UL))))
                   .Transferring(resting => toSeq(Range(resting.Number + 1, frame.Number - resting.Number)).IterM(number => Shown(number, resting.Stream))
-                          .Map(_ => streams.Rested(digest, frame.Number, resting.Stream)),
+                          .Map(_ => streams.Rested(Named(frame.Number).IfNone(digest), frame.Number, resting.Stream)),
                       static resting => IO.lift(resting.Stream.Dispose))
               from kept in IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest)).ToFin(Fault.Of(MetalReason.OutOfMemory, frame.GetType())))
               select unit);
@@ -355,9 +349,14 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                from ended in Finished(buffer.Pace, commands => Encoded(commands, None, shown, None, supplied, [], frame.GetType().Name, static _ => unitIO, static _ => None, Some(stream)))
                select ended;
 
+        Option<UInt128> Named(int number)
+            => frame.Earlier(number).Map(Sized).Bind(held => Graph(held, [], supplied).Bind(graph => graph.Digest(held))).ToOption();
+
         Fin<StreamFrame> Numbered(int number) => number == frame.Number ? frame : frame.Earlier(number);
 
-        Picture.Generated Drawn(StreamFrame at) => ReferenceEquals(at, frame) ? picture : new Picture.Generated(picture.Extent, at);
+        Picture.Generated Drawn(StreamFrame at) => ReferenceEquals(at, frame) ? picture : Sized(at);
+
+        Picture.Generated Sized(StreamFrame at) => new(at.Passing.IfNone(picture.Extent), at);
     }
 
     private Fin<PictureGraph> Graph(GraphItem root, Seq<KernelResource> readings, Option<FramePixels> supplied)
@@ -385,11 +384,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [CONTENT]
 
-    internal static Fin<UInt128> Contents(ImageSource source)
+    internal static Fin<UInt128> Contents(PixelSource source)
         => source switch {
-            ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
-            ImageSource.Held held => held.Resource.Identity,
-            ImageSource.Deferred deferred => deferred.Key,
+            PixelSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
+            PixelSource.Held held => held.Resource.Identity,
+            PixelSource.Deferred deferred => deferred.Key,
         };
 
     [Description("A caller's texture as a lease that states what it holds now, so pictures made from it are kept for reuse. What writes it must have ended")]

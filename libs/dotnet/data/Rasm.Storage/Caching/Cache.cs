@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using NodaTime;
 using Rasm.Storage.Serialization;
 
@@ -11,34 +12,8 @@ public enum CacheRemoval {
     Remove,
 }
 
-public closed record CacheLookup<TValue> {
-    public sealed record Fresh(TValue Value) : CacheLookup<TValue>;
-
-    public sealed record Stale(TValue Value) : CacheLookup<TValue>;
-
-    public sealed record Miss : CacheLookup<TValue>;
-
-    public Option<TValue> Present
-        => this switch {
-            Fresh { Value: var value } => Some(value),
-            Stale { Value: var value } => Some(value),
-            Miss => None,
-        };
-}
-
-public sealed record CacheValidator(Option<string> ETag = default, Option<Instant> LastModified = default) {
-    public bool IsEmpty => ETag.IsNone && LastModified.IsNone;
-
-    public Fin<CacheValidator> Validated() => Fault.Unless(ETag.ForAll(static tag => !string.IsNullOrWhiteSpace(tag)), StorageReason.Invalid, this).Map(_ => this);
-}
-
-public sealed record CacheFillContext<TValue>(Option<TValue> StaleValue, CacheValidator Validator, Seq<string> StaleTags);
-
-public closed record CacheFillResult<TValue> {
-    public sealed record Modified(TValue Value, Option<CacheValidator> Validator = default, Option<CacheEntryPolicy> Policy = default) : CacheFillResult<TValue>;
-
-    public sealed record NotModified(Option<CacheEntryPolicy> Policy = default) : CacheFillResult<TValue>;
-}
+[Description("A value with what its source said of it. A fill gets the stale one, and answers with it where the source reports no change")]
+public sealed record Cached<TValue>(TValue Value, Option<string> ETag = default, Option<Instant> LastModified = default, Option<CacheEntryPolicy> Policy = default);
 
 public sealed record CacheEntryPolicy(
     Option<NodaTime.Duration> Expiry = default,
@@ -70,13 +45,13 @@ public sealed record CacheEntryPolicy(
 public sealed record CacheEntry<TKey, TValue>(
     string Region, TKey Key, Option<StoreCodec<TValue>> Codec = default, Option<string> WireIdentity = default)
     where TKey : notnull {
-    public Operation<CacheLookup<TValue>> Lookup(bool allowStale = false)
+    public Operation<Option<(TValue Value, bool Stale)>> Lookup(bool allowStale = false)
         => new(Replay.Idempotent, (target, scope, _) => OutsideBatch(target, scope).Bind(_ => target.LookupCache(this, allowStale)));
 
     public Operation<TValue> GetOrAdd(Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy = default)
-        => GetOrAdd(_ => factory().Map<CacheFillResult<TValue>>(static value => new CacheFillResult<TValue>.Modified(value)), policy);
+        => GetOrAdd(_ => factory().Map(static value => new Cached<TValue>(value)), policy);
 
-    public Operation<TValue> GetOrAdd(Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy = default)
+    public Operation<TValue> GetOrAdd(Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy = default)
         => Write(Replay.Once, policy, target => target.GetOrAddCache(this, factory, policy));
 
     public Operation<Unit> Set(TValue value, Option<CacheEntryPolicy> policy = default)
@@ -101,22 +76,14 @@ public static class Cache {
     public static CacheEntry<string, TValue> Entry<TValue>(string region, string key, StoreCodec<TValue> codec, Option<string> wireIdentity = default)
         => new(region, key, Some(codec), wireIdentity);
 
-    public static Operation<Unit> Evict<TKey>(string region, TKey key) where TKey : notnull => ChangeKey(region, key, CacheRemoval.Evict);
+    public static Operation<Unit> Remove<TKey>(string region, TKey key, CacheRemoval mode = CacheRemoval.Evict) where TKey : notnull
+        => Operation.Write(Replay.Idempotent, target => target.RemoveCache(region, key, mode));
 
-    public static Operation<Unit> Expire<TKey>(string region, TKey key) where TKey : notnull => ChangeKey(region, key, CacheRemoval.Expire);
-
-    public static Operation<Unit> Remove<TKey>(string region, TKey key) where TKey : notnull => ChangeKey(region, key, CacheRemoval.Remove);
-
-    public static Operation<Unit> EvictTag(string region, string tag) => EvictTags(region, Seq(tag));
-
-    public static Operation<Unit> EvictTags(string region, Seq<string> tags)
+    public static Operation<Unit> EvictTags(string region, params Seq<string> tags)
         => Fault.Unless(tags.ForAll(static tag => !string.IsNullOrEmpty(tag)), StorageReason.Invalid, (Region: region, Tags: tags))
             .Map(_ => toSeq(tags.Distinct(StringComparer.Ordinal)).Strict())
             .Writing(Replay.Idempotent, (target, unique) => target.EvictTags(region, unique));
 
     public static Operation<Unit> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull
         => Operation.Write(Replay.Idempotent, target => target.Retain(region, keep));
-
-    private static Operation<Unit> ChangeKey<TKey>(string region, TKey key, CacheRemoval mode) where TKey : notnull
-        => Operation.Write(Replay.Idempotent, target => target.RemoveCache(region, key, mode));
 }

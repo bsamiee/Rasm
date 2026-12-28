@@ -125,7 +125,7 @@ public closed record LightShape {
             Width = rotation * rectangle.Width,
         };
 
-    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Some(Matches) };
+    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Matches };
 
     internal bool Matches(Light light) => Of(light).Exists(found => found.Exists(shape => shape == this));
 
@@ -174,10 +174,7 @@ public readonly union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
             ColorFilter filter => filter.Light,
         };
 
-    public static LightColor Of(Unicolour light) {
-        Rgb255 bytes = light.Rgb.Byte255.Clipped;
-        return Color.FromArgb(bytes.R, bytes.G, bytes.B);
-    }
+    public static LightColor Of(Unicolour light) => Lights.Rounded(light);
 
     internal (Color Diffuse, double Gain) Emitted(float gamma) => this is Color diffuse ? (diffuse, 1d) : Lights.Emitted(Light, gamma);
 }
@@ -200,9 +197,7 @@ public readonly union LightPower(Power, LuminousFlux, LuminousIntensity) {
             _ => None,
         };
 
-    public static Step<Light> Written(Option<LightPower> power) => Step.Write<Light>(light => IO.lift(() => Write(light, power))) with {
-        Holds = Some<Func<Light, bool>>(light => Of(light) == power),
-    };
+    public static Step<Light> Written(Option<LightPower> power) => Step.Write<Light>(light => IO.lift(() => Write(light, power))) with { Holds = light => Of(light) == power };
 
     internal static Fin<Unit> Write(Light light, Option<LightPower> power) {
         Option<(string Key, Action<Light> Apply)> setting = power.Map(static held => held.Setting);
@@ -244,12 +239,12 @@ public sealed record LightSpec(
             SpotExponent.Iter(value => light.SpotExponent = value);
             return LightPower.Write(light, Power).Map(_ => light);
         })) with {
-            Holds = Some<Func<Light, bool>>(light =>
+            Holds = light =>
                 light.IsEnabled == Enabled && light.Intensity == intensity && light.ShadowIntensity == ShadowIntensity &&
                 light.AttenuationVector == AttenuationVector && Conversions.Present(light.Name) == Name &&
                 Conversions.Same(light.Diffuse, diffuse) && Ambient.ForAll(value => Conversions.Same(light.Ambient, value)) &&
                 Specular.ForAll(value => Conversions.Same(light.Specular, value)) && SpotExponent.ForAll(value => light.SpotExponent == value) &&
-                LightPower.Of(light) == Power && Shape.Matches(light)),
+                LightPower.Of(light) == Power && Shape.Matches(light),
         };
     }
 }
@@ -297,12 +292,18 @@ public static class Lights {
             var peak => new Unicolour(light.Configuration, ColourSpace.RgbLinear, light.RgbLinear.R / peak, light.RgbLinear.G / peak, light.RgbLinear.B / peak),
         };
 
-    internal static (Color Diffuse, double Gain) Emitted(Unicolour light, float gamma)
-        => (Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma).AsSystemColor(),
-            light.Xyz.Y switch {
-                > 0d and var luminance => 1d / luminance,
-                _ => 1d,
-            });
+    internal static Color Rounded(Unicolour light) {
+        Rgb255 bytes = light.Rgb.Byte255.Clipped;
+        return Color.FromArgb(bytes.R, bytes.G, bytes.B);
+    }
+
+    internal static (Color Diffuse, double Gain) Emitted(Unicolour light, float gamma) {
+        Color4f encoded = Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma);
+        return (Rounded(new Unicolour(ColourSpace.Rgb, encoded.R, encoded.G, encoded.B)), light.Xyz.Y switch {
+            > 0d and var luminance => 1d / luminance,
+            _ => 1d,
+        });
+    }
 
     public static IO<float> PreProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
@@ -341,7 +342,7 @@ public static class Lights {
             .OnMainThread;
 
     public static StateSource<Seq<LightState>> State(RhinoDoc doc)
-        => new(Read(doc).Map(static lights => Seq(lights)),
+        => StateSource.Of<Seq<LightState>>(Read(doc),
             (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
                 + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit))).PerTurn().Signal().Feed,
             commit => from before in Read(doc)
@@ -363,7 +364,7 @@ public static class Lights {
         => Step.Write<Light>(light => IO.lift(() => Fault.Unless(exponent is >= 0d and <= 128d, RhinoReason.OutOfRange, exponent).Map(_ => {
             light.SpotExponent = exponent;
             return unit;
-        }))) with { Holds = Some<Func<Light, bool>>(light => light.SpotExponent == exponent) };
+        }))) with { Holds = light => light.SpotExponent == exponent };
 
     public static IO<Unit> Solo(RhinoDoc doc, Guid id, bool enabled)
         => (from row in Editable(doc, id)

@@ -26,7 +26,7 @@ internal static class LightingSetups {
     private static PresetLibrary<LightingSetup> Saved { get; } =
         new("lighting-setups", LightingSetup.Json, PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now)) {
             Stock = LightingSetup.Presets.Map(static preset =>
-                new Preset<LightingSetup>(ContentKeys.Of("lighting-setup", hash => hash.Text(preset.Key)).Id, preset.Title, preset.Value)).Strict(),
+                new PresetEntry<LightingSetup>(ContentKeys.Of("lighting-setup", hash => hash.Text(preset.Key)).Id, preset.Title, preset.Value)).Strict(),
         };
 
     [Description("Every setup a model can be lit by, its own and the stock ones, each under the name a person picks it by")]
@@ -54,8 +54,8 @@ internal static class LightingSetups {
     // --- [SETUPS]
 
     private static IO<Unit> Photographed(CommandRun run)
-        => from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. ImageFile.Extensions])
-           from picture in ImageFile.Read(file.To())
+        => from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. PictureFile.Extensions])
+           from picture in PictureFile.Read(file.To())
            from lamps in Counted(run.Document, "Reference.Lamps", 8, 3)
            from lighting in IO.lift(() => ReferenceLighting.Of(picture, PictureRegion.Whole(picture.Extent), lamps))
            from kept in Added(run.Document, Path.GetFileNameWithoutExtension(file.To()), lighting)
@@ -73,22 +73,22 @@ internal static class LightingSetups {
            from kept in Kept(doc, name, said => Saved.Add(Some(doc), name, place, lighting, Some(said)))
            select kept;
 
-    private static IO<Unit> Kept(RhinoDoc doc, string name, Func<string, IO<Preset<LightingSetup>>> save) {
+    private static IO<Unit> Kept(RhinoDoc doc, string name, Func<string, IO<PresetEntry<LightingSetup>>> save) {
         string said = Said("Undo.Reference.Kept", name);
         return save(said).Bind(_ => Notice.Tell(said));
     }
 
     // --- [CHOICES]
 
-    private static IO<Unit> Choosing(CommandRun run, Func<Preset<LightingSetup>, bool> offered, Func<CommandRun, Preset<LightingSetup>, IO<Unit>> act)
+    private static IO<Unit> Choosing(CommandRun run, Func<PresetEntry<LightingSetup>, bool> offered, Func<CommandRun, PresetEntry<LightingSetup>, IO<Unit>> act)
         => from setups in Saved.Of(Some(run.Document)).Read
            from setup in GradeCommands.Chosen(run.Document, "Command.WhichReference", setups.Filter(offered), Named)
            from done in act(run, setup)
            select done;
 
-    private static string Named(Preset<LightingSetup> setup) => setup.Location.IsSome ? GradeCommands.Placed(setup.Name, setup.Location) : setup.Name;
+    private static string Named(PresetEntry<LightingSetup> setup) => setup.Location.IsSome ? GradeCommands.Placed(setup.Name, setup.Location) : setup.Name;
 
-    private static bool Writable(Preset<LightingSetup> setup) => setup.Location.IsSome;
+    private static bool Writable(PresetEntry<LightingSetup> setup) => setup.Location.IsSome;
 
     private static IO<PresetLocation> Placed(RhinoDoc doc)
         => from locations in PlugInSettings.Locations.Read
@@ -96,8 +96,7 @@ internal static class LightingSetups {
            select place;
 
     private static IO<int> Counted(RhinoDoc doc, string prompt, int most, int usual)
-        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(0d, most))) { Default = Some(usual) })
-            .Ask(doc).Map(static entered => entered.Value);
+        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(0d, most))) { Default = Some(usual) }).Ask(doc);
 
     private static IO<FilePath> Setup(RhinoDoc doc, FileChoice choice, string prompt) => GradeCommands.Filed(doc, choice, prompt, prompt, CodecKind.Json.Key);
 

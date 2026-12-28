@@ -8,7 +8,7 @@ import pytest
 
 from rasm.testing.outcomes import settled
 from rasm.textures.materials.listing import Channel, Listing, Plane
-from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.maps import MaterialFile, MaterialMaps
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ def test_extension_copies_the_nearest_covered_texel_over_the_requested_edges(lis
 def test_files_keep_every_property_and_leave_uniform_ones_to_the_header(listing: Listing, tmp_path: Path) -> None:
     """Every stored property returns exactly, whether a layer or the header holds it."""
     maps = registered(listing, 5, 7, seed=9)
-    kept = settled(maps.write(tmp_path / "surface.exr", metadata={"source": "quarry"}).bind(lambda path: MaterialMaps.read(path, listing)))
+    kept = settled(maps.write(tmp_path / "surface.exr", metadata={"source": "quarry"}).bind(lambda path: MaterialFile.read(path, listing)).bind(MaterialFile.maps))
     layers = {name for name in maps.varying if name in listing.stored or listing.channels[name].derived}
     assert kept.varying.keys() == layers
     for name in listing.stored.keys() | layers:
