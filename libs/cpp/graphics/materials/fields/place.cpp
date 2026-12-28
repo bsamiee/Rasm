@@ -55,6 +55,10 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     const auto& [place, year] = stood;
     const auto& climate = place.climate;
     const auto on = [&](const packed_float4& sum, std::uint32_t side) { return sum_of(sum, storm_on(stood, static_cast<float>(side) * 0.5F * std::numbers::pi_v<float>), 1.0F / around); };
+    const auto open = [&](packed_float4 storm) {
+        storm.w = climate.rain_days > 0.0F ? climate.rain * (1.0F - place.shelter) / climate.rain_days : 0.0F;
+        return storm;
+    };
     switch (quantity) {
     case material_setting_quantity_years:
         return {1.0F, 0.0F, climate.rain_days, 0.0F};
@@ -65,7 +69,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     case material_setting_quantity_rain:
         return material_standing_rain(stood, upright(place.bearing));
     case material_setting_quantity_storm:
-        return stands(place) ? std::ranges::fold_left(std::views::indices(around), packed_float4{}, on) : storm_on(stood, place.bearing);
+        return stands(place) ? open(std::ranges::fold_left(std::views::indices(around), packed_float4{}, on)) : storm_on(stood, place.bearing);
     case material_setting_quantity_frost:
         return {year.frosts_wet, year.frosts, 0.0F, 0.0F};
     case material_setting_quantity_air:

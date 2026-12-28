@@ -43,7 +43,7 @@ internal import ShadingLayout
         defer { withExtendedLifetime((program, domain, instance, environment, arena)) {} }
         let given = try unsafe arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
         let surroundings = try unsafe arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
-        let grid = try unsafe arena.copy(CollectionOfOne(domain.record(in: library)))
+        let grid = try unsafe arena.copy(CollectionOfOne(domain.record(in: library, arena: arena)))
         self.library = library
         unsafe handle = try library.runtime.made { sampler, error in unsafe library.runtime.sampler_create(program.handle, given, grid, surroundings, bytes, pace, sampler, error) }
     }

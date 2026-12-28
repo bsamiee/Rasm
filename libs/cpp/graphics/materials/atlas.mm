@@ -4,6 +4,7 @@
 #import <Metal/MTLTypes.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -36,6 +37,7 @@ using graphics::scheduling::Shape;
 struct material_atlas {
     id<MTLTexture> positions;
     id<MTLTexture> charts;
+    std::vector<imaging_continuation> continuations;
     material_domain domain;
 };
 
@@ -44,7 +46,6 @@ namespace {
 
 struct Laid_mesh {
     std::unique_ptr<mesh_shape, std::constant_wrapper<mesh_shape_destroy>> shape{};
-    std::unique_ptr<mesh_scene, std::constant_wrapper<mesh_scene_destroy>> scene{};
     std::unique_ptr<mesh_atlas, std::constant_wrapper<mesh_atlas_destroy>> atlas{};
     float pitch{};
 };
@@ -76,41 +77,42 @@ auto settled(mesh_status status) -> std::expected<void, Failure> {
 
 auto laid(const mesh_body& mesh, const mesh_raster& raster) -> std::expected<Laid_mesh, Failure> {
     Laid_mesh made{};
-    const auto placed = [&] {
-        const mesh_placement placement{
-            .shape = made.shape.get(),
-            .frame = {.x = {1.0F, 0.0F, 0.0F}, .y = {0.0F, 1.0F, 0.0F}, .z = {0.0F, 0.0F, 1.0F}, .origin = {}},
-            .identity = 0U,
-            .shelters = 0U,
-        };
-        return settled(mesh_scene_create(&placement, 1U, nullptr, nullptr, nullptr, std::out_ptr(made.scene)));
-    };
     return (mesh.coordinates != nullptr ? std::expected<void, Failure>{} : failure(Cause::invalid, "the mesh has no texture coordinates to lay it flat by"))
         .and_then([&] { return settled(mesh_shapes_create(&mesh, 1U, nullptr, nullptr, nullptr, std::out_ptr(made.shape))); })
-        .and_then(placed)
-        .and_then([&] { return settled(mesh_atlas_create(made.shape.get(), &raster, &made.pitch, std::out_ptr(made.atlas))); })
+        .and_then([&] { return settled(mesh_atlas_create(made.shape.get(), &raster, nullptr, nullptr, &made.pitch, std::out_ptr(made.atlas))); })
         .transform([&] { return std::move(made); });
 }
 
 auto filled(const Laid_mesh& mesh, const mesh_raster& raster, id<MTLTexture> positions, id<MTLTexture> charts) -> std::expected<void, Failure> {
     constexpr auto lines = 256U;
     const auto most = std::size_t{raster.width} * std::min(lines, raster.height);
-    std::vector<mesh_site> sites(most);
     std::vector<packed_float4> places(most);
     std::vector<std::uint32_t> names(most);
     const auto band = [&](std::uint32_t index) {
         const auto first = index * lines;
         const mesh_window window{.x = 0U, .y = first, .width = raster.width, .height = std::min(lines, raster.height - first)};
-        const auto count = std::size_t{window.width} * window.height;
+        const mesh_places texels{.scene = nullptr, .sites = nullptr, .count = 0U, .atlas = mesh.atlas.get(), .window = window, .body = 0U, .detail = 0.0F};
         const auto region = MTLRegionMake2D(0U, first, window.width, window.height);
-        return settled(mesh_atlas_sites_read(mesh.atlas.get(), &window, 0U, sites.data(), names.data()))
-            .and_then([&] { return settled(mesh_sites_read(mesh.scene.get(), sites.data(), count, mesh_space_body, places.data(), nullptr, nullptr, nullptr)); })
+        return settled(mesh_atlas_sites_read(mesh.atlas.get(), &window, 0U, nullptr, nullptr, nullptr, names.data()))
+            .and_then([&] { return settled(mesh_sites_read(&texels, mesh_space_body, {}, nullptr, nullptr, places.data(), nullptr, nullptr, nullptr, nullptr)); })
             .transform([&] {
                 [positions replaceRegion:region mipmapLevel:0U withBytes:places.data() bytesPerRow:raster.width * sizeof(packed_float4)];
                 [charts replaceRegion:region mipmapLevel:0U withBytes:names.data() bytesPerRow:raster.width * sizeof(std::uint32_t)];
             });
     };
     return each(std::views::indices((raster.height + lines - 1U) / lines), band);
+}
+
+auto continued(const mesh_atlas& atlas, const mesh_raster& raster) -> std::expected<std::vector<imaging_continuation>, Failure> {
+    const mesh_window whole{.x = 0U, .y = 0U, .width = raster.width, .height = raster.height};
+    std::vector<mesh_continuation> rows{};
+    std::size_t count{};
+    return settled(mesh_atlas_continue(&atlas, &whole, nullptr, nullptr, nullptr, nullptr, 0U, &count))
+        .and_then([&] {
+            rows.resize(count);
+            return settled(mesh_atlas_continue(&atlas, &whole, nullptr, nullptr, rows.data(), nullptr, rows.size(), &count));
+        })
+        .transform([&] { return rows | std::views::transform([](const mesh_continuation& row) static { return std::bit_cast<imaging_continuation>(row); }) | std::ranges::to<std::vector>(); });
 }
 
 auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& raster) -> std::expected<std::unique_ptr<material_atlas>, Failure> {
@@ -126,9 +128,10 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
         .and_then([&](const Laid_mesh& flat) {
             return sized(MTLPixelFormatRGBA32Float).and_then([&](id<MTLTexture> positions) {
                 return sized(MTLPixelFormatR32Uint).and_then([&](id<MTLTexture> charts) {
-                    return filled(flat, raster, positions, charts).transform([&] {
-                        return std::make_unique<material_atlas>(positions,
+                    return filled(flat, raster, positions, charts).and_then([&] { return continued(*flat.atlas, raster); }).transform([&](std::vector<imaging_continuation> rows) {
+                        auto made = std::make_unique<material_atlas>(positions,
                             charts,
+                            std::move(rows),
                             material_domain{
                                 .placement = {.texel = flat.pitch, .turn = {.w = 1.0F}},
                                 .positions = (__bridge void*)positions,
@@ -139,6 +142,9 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
                                 .down = metal_wrap_mode_code_clamp,
                                 .padding = raster.reach,
                             });
+                        made->domain.continuations = made->continuations.data();
+                        made->domain.continuation_count = made->continuations.size();
+                        return made;
                     });
                 });
             });

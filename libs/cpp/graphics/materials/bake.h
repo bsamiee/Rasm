@@ -5,6 +5,7 @@
 #include "design.h"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/heights.h"
+#include "graphics/imaging/relief/outlines.h"
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/imaging/relief/transport.h"
@@ -47,6 +48,10 @@ typedef struct material_domain {
                 "right-handed coordinates of positions, and tells the bake which side is out. mesh_atlas_sites_read sets it for the shape, so a host that states positions of a "
                 "placement whose frame mirrors turns it over");
     void* _Nullable slots MEANING("Integer texture naming the material of each texel, so several programs share one texture of positions. Null forms every covered texel");
+    const imaging_continuation* _Nullable continuations
+        MEANING("Where the surface goes on past the border of each chart, the rows of mesh_atlas_continue, copied when the bake is made. The water of a storm and all it carries then run on there. "
+                "Null ends them at the border");
+    size_t continuation_count;
     uint32_t width;
     uint32_t height;
     metal_wrap_mode_code across MEANING("What lies past the left and right edges, periodic for a tile");

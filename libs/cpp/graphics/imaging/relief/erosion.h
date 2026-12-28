@@ -3,6 +3,7 @@
 #include "domain.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "outlines.h"
 
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
@@ -15,17 +16,18 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(relief) imaging_erosion_storm {
-    packed_float2 drift PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");
+    packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that is up, to the right, down and out of a face drawn flat, (0, 0, 1) on a floor, 0 for the way each texel stands");
     packed_float2 slant PARAMETER(parameter_unit_one,
         -100.0F,
         100.0F,
-        "Distance rain and dust cross the surface for each meter they come down to it, right and down. Faces turned toward them receive more, and one turned away nothing") USUAL(-2.0F, 2.0F);
+        "Distance rain and dust cross the surface for each meter they come down to it, right and down. Faces turned toward them receive more, and one turned away nothing. "
+        "Where each texel stands its own way, it is that of an upright wall they blow toward") USUAL(-2.0F, 2.0F);
     packed_float2 push PARAMETER(
         parameter_unit_meter, -100.0F, 100.0F, "Loose matter the wind carries across a line on open ground in one storm, as its depth over the meter before that line, right and down")
         USUAL(-0.5F, 0.5F);
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the slant over its mean, as drops differ. A shelter ends in an edge this soft") USUAL(0.1F, 0.6F);
     float wake PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the line from the top of an obstacle to where the wind behind it starts to return, 0 for none behind any") USUAL(0.06F, 0.15F);
-    float rain PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of water one storm brings to the mean plane") USUAL(0.001F, 0.05F);
+    float rain PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of water one storm brings to the mean plane, or to open ground where a picture tells what reaches each face") USUAL(0.001F, 0.05F);
     float film PARAMETER(parameter_unit_per_meter, 0.001F, 1.0F, "Depth water runs at over what a storm sends past a meter of width. A deep film drowns the relief that steers a thin one")
         USUAL(0.003F, 0.1F);
     float fall PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of loose matter one storm lets fall on the mean plane") USUAL(0.0F, 0.001F);
@@ -41,7 +43,8 @@ typedef struct SUBJECT(relief) imaging_erosion_ground {
     float gathering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How far water keeps to the steepest way down and cuts deeper where it ran together, a sheet at 0 and single streams at 4");
     float soaking PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of the water that ground all of pores takes in per meter it runs") USUAL(0.0F, 20.0F);
     float drying PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of water the air takes in one storm, which ends a thin film before a deep one") USUAL(0.0F, 0.005F);
-    float shedding PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of the matter in the water thrown clear with splashing drops per meter it runs, 0 on a floor") USUAL(0.0F, 6.0F);
+    float shedding PARAMETER(
+        parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of the matter in the water thrown clear with splashing drops per meter it runs down an upright face. A floor keeps all of it") USUAL(0.0F, 6.0F);
     float repose PARAMETER(parameter_unit_one, 0.0F, 1.0e6F, "Slope at which loose matter comes to rest. Below 1 it slides off a wall, over 1 it clings") USUAL(0.4F, 1.4F);
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0e6F, "Slope past which bare bed crumbles") USUAL(0.8F, 3.0F);
     float selectivity PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Power of its hardness by which the bed resists all that takes it, 0 giving way alike and 4.5 from loose earth to marble")
@@ -72,6 +75,7 @@ typedef struct Relief_erosion {
 typedef struct imaging_erosion {
     Relief_domain domain;
     Relief_erosion process;
+    uint32_t continuations MEANING("Rows of continuations, 0 for none");
 } imaging_erosion;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : uint32_t {
@@ -85,22 +89,29 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : 
     imaging_erosion_role_grains MEANING("Color of that matter when dry"),
     imaging_erosion_role_bed MEANING("Color of the bed when dry, which what wears off keeps"),
     imaging_erosion_role_sources MEANING("How far the ground is a source of each of two substances, in red and green"),
+    imaging_erosion_role_facing MEANING("Unit gravity to the right and down in red and green, the outward normal against up in blue, and in alpha the share of the rain that splashes up from below. "
+                                        "An upright wall where absent"),
+    imaging_erosion_role_charts MEANING("Number of the chart each texel lies in or past, 0 where none lies. Water that runs off a chart where nothing goes on is gone"),
+    imaging_erosion_role_continuations
+    MEANING("Rows of imaging_continuation, one for each texel past a chart, reaching past it by a texel of the coarsest level or more. Water and all it carries go on there, turned with the surface"),
     imaging_erosion_role_ground MEANING("Height of the bed, depth of loose matter and depth of water left, in meters. What a request that names no role gets"),
     imaging_erosion_role_runoff MEANING("Water that passes in one storm to the right and down, in cubic meters for each meter of width"),
     imaging_erosion_role_soil MEANING("Color of the loose matter when dry, and the fill of the pores in alpha"),
     imaging_erosion_role_crust MEANING("Depth in meters of each of the two substances where water dried or soaked in, in red and green")
 } imaging_erosion_role;
 
-static_assert(sizeof(imaging_erosion_storm) == 60U && sizeof(imaging_erosion_ground) == 72U && sizeof(imaging_erosion) == 148U && alignof(imaging_erosion) == 4U);
-static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 24U && __builtin_offsetof(imaging_erosion_storm, dust) == 44U && __builtin_offsetof(imaging_erosion_ground, dissolving) == 56U);
+static_assert(sizeof(imaging_erosion_storm) == 64U && sizeof(imaging_erosion_ground) == 72U && sizeof(imaging_erosion) == 156U && alignof(imaging_erosion) == 4U);
+static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 28U && __builtin_offsetof(imaging_erosion_storm, dust) == 48U && __builtin_offsetof(imaging_erosion_ground, dissolving) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Passes that rain and blow on a height field, wear it, carry what they wore and lay it down. A meter of ground wears alike in every picture. "
-                         "Water leaves its load on the ground, past an open edge or thrown clear by shedding, and wind passes on over the edge what it brought. "
-                         "Wind lifts and lays at most a small share of the slope of rest at each step, so a dune that goes far takes a longer travel")
+[[gnu::nothrow]]
+MEANING("Passes that rain and blow on a height field, wear it, carry what they wore and lay it down. A meter of ground wears alike in every picture. "
+        "Water leaves its load on the ground, past an open edge, thrown clear by shedding, or with the drops that fall from an overhang under which nothing stands as far out. It is gone "
+        "from this picture then, and the supply holds what lands. Wind passes on over the edge what it brought. "
+        "Wind lifts and lays at most a small share of the slope of rest at each step, so a dune that goes far takes a longer travel")
 size_t imaging_erosion_plan(const imaging_erosion* _Nonnull erosion, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
