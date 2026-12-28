@@ -112,7 +112,7 @@ internal readonly record struct TransformValue(Decomposition Affine, Vector3 Per
             && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && matrix.IsInvertible;
 }
 
-internal sealed record Exit(LayoutNode Last, NodePlace Place, Animation<Fraction> Opacity) {
+internal sealed record Departure(LayoutNode Last, NodePlace Place, Animation<Fraction> Opacity) {
     internal SKPoint At => Last.Frame.Location + Place.Origin;
 }
 
@@ -127,7 +127,7 @@ internal sealed record Tweens {
     internal HashMap<Seq<Key>, Animation<PlotPlane>> Planes { get; init; }
     internal HashMap<Seq<Key>, Animation<Figure>> Figures { get; init; }
     internal HashMap<Key, Animation<Tween>> Panes { get; init; }
-    internal HashMap<Seq<Key>, Exit> Leaving { get; init; }
+    internal HashMap<Seq<Key>, Departure> Leaving { get; init; }
 
     private static readonly Func<LayoutNode, Option<Tween>> s_framed = static layout => Some(Tween.Of(layout));
     private static readonly Func<LayoutNode, Option<TransformValue>> s_turned = static layout =>
@@ -169,9 +169,7 @@ internal sealed record Tweens {
         return (full ? tween.Map(static value => value.Bounds()).IfNone(layout.Frame) : layout.Frame, style == view.Style ? view : view with { Style = style });
     }
 
-    internal Seq<Departure> Departures(Key pane, NodaTime.Duration now)
-        => toSeq(Leaving.AsIterable()).Filter(entry => entry.Key.Head == Some(pane))
-            .Map(entry => new Departure(entry.Value.Last, entry.Value.Place, entry.Value.At, (float)entry.Value.Opacity.At(now)));
+    internal Seq<Departure> Departures(Key pane) => toSeq(Leaving.AsIterable()).Filter(entry => entry.Key.Head == Some(pane)).Map(static entry => entry.Value);
 
     private Damage Reach(PaneTree target, PaneTree priorShown, PaneTree nextShown) {
         Seq<SKRect> fadeAreas = Fades.Keys.ToSeq().Filter(key => key.Path.Head == Some(target.Pane))
@@ -203,7 +201,7 @@ internal sealed record Tweens {
                     .AddOrUpdateRange(held.Transiting
                         .Filter(layout => layout.View.Key.IsSome && !next.Index.ContainsKey(layout.Path) && next.Index.Find(layout.Path.Init)
                             .Exists(static parent => parent.Style.Motion != MotionLevel.None))
-                        .Choose(layout => held.Places.Find(layout.Path).Map(place => (layout.Path, new Exit(layout, place,
+                        .Choose(layout => held.Places.Find(layout.Path).Map(place => (layout.Path, new Departure(layout, place,
                             new Animation<Fraction>(Transitions.Find(layout.Path).Map(transition => transition.At(now).Alpha).IfNone(layout.View.Style.Opacity), Fraction.MinValue, now,
                                 layout.Style.Transition.IfNone(Timed(layout).Fade)))))))
                     .Union(Departed(held, next, now), static (_, _, departed) => departed),
@@ -215,7 +213,7 @@ internal sealed record Tweens {
             true => this,
             false => this with {
                 Leaving = Leaving.AddOrUpdate(Seq(prior.Pane),
-                    new Exit(prior.Layout, NodePlace.Root(prior.Layout, prior.Window), new Animation<Fraction>(Fraction.MaxValue, Fraction.MinValue, now, Timed(next.Layout).Hue))),
+                    new Departure(prior.Layout, NodePlace.Root(prior.Layout, prior.Window), new Animation<Fraction>(Fraction.MaxValue, Fraction.MinValue, now, Timed(next.Layout).Hue))),
             },
         };
 
@@ -257,7 +255,7 @@ internal sealed record Tweens {
         Tween start = Pane(tree.Pane, new Tween(frame, Fraction.MaxValue), now);
         return Moved(tree.Pane, start, to, curve, now) with {
             Leaving = Leaving.AddOrUpdate(Seq(tree.Pane),
-                new Exit(tree.Layout, NodePlace.Root(tree.Layout, tree.Window), new Animation<Fraction>(start.Alpha, Fraction.MinValue, now, curve))),
+                new Departure(tree.Layout, NodePlace.Root(tree.Layout, tree.Window), new Animation<Fraction>(start.Alpha, Fraction.MinValue, now, curve))),
         };
     }
 
@@ -293,7 +291,7 @@ internal sealed record Tweens {
            from place in next.Places.Find(layout.Path)
            select new Tween(SKRect.Create(NodePlace.Absolute(was.Frame, left.Origin).Location - place.Origin, was.Frame.Size), was.View.Style.Opacity);
 
-    private HashMap<Seq<Key>, Exit> Departed(PaneTree prior, PaneTree next, NodaTime.Duration now) {
+    private HashMap<Seq<Key>, Departure> Departed(PaneTree prior, PaneTree next, NodaTime.Duration now) {
         Option<LayoutNode> Restyled(LayoutNode layout)
             => prior.Index.Find(layout.Path).Filter(was => layout.View.Key.IsSome && !ReferenceEquals(was, layout) && was.Style.States != layout.Style.States);
         return toHashMap(next.Transiting.Choose(layout =>
@@ -301,7 +299,7 @@ internal sealed record Tweens {
             from was in Restyled(entered)
             where !layout.Path.Inits.Init.Exists(above => next.Index.Find(above).Bind(Restyled).IsSome)
             from place in prior.Places.Find(layout.Path)
-            select (layout.Path, new Exit(was, place, new Animation<Fraction>(
+            select (layout.Path, new Departure(was, place, new Animation<Fraction>(
                 Leaving.Find(layout.Path).Map(held => held.Opacity.At(now)).IfNone(Fraction.MaxValue), Fraction.MinValue, now,
                 layout.Style.Transition.IfNone(Timed(layout).Fade))))));
     }
