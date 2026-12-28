@@ -32,7 +32,7 @@ public import ShadingLayout
         let texel: Float
         let size: SIMD2<Float>
         let draw: UInt32
-        let interval: Float
+        let interval: Float?
     }
 
     public var steps: [Step]
@@ -46,7 +46,7 @@ public import ShadingLayout
         let (picture, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
         let texel = Float(width / Double(picture.width))
         let run = Run(
-            texel: texel, size: texel * SIMD2(Float(picture.width), Float(picture.height)), draw: frame.context.period(rate), interval: Float(frame.context.frameTiming?.elapsed ?? 0))
+            texel: texel, size: texel * SIMD2(Float(picture.width), Float(picture.height)), draw: frame.context.period(rate), interval: frame.context.frameTiming.map { timing in Float(timing.elapsed) })
         let streams = try textures.session.resources(of: Self.self, for: steps.count, in: graph) { _ in steps.map { _ in Pass.Plan.Stream() } }
         let pages = try steps.indices.map { index throws(RenderingError) in
             let isMeasured = steps.dropFirst(index + 1).first?.readsRelief == true
@@ -84,7 +84,7 @@ public import ShadingLayout
 
     private func dealt(_ print: ImagePrint, in run: Run) -> ImagePrint {
         var print = print
-        (print.process.texel_size, print.process.size, print.interval) = (run.texel, print.process.size == .zero ? run.size : print.process.size, run.interval)
+        (print.process.texel_size, print.process.size, print.interval) = (run.texel, print.process.size == .zero ? run.size : print.process.size, run.interval ?? print.interval)
         print.impression &+= redrawn == nil ? Int(run.draw) : 0
         redrawn?.forEach { part in print[keyPath: part].draw &+= run.draw }
         return print
