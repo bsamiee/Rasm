@@ -16,7 +16,7 @@ from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.rna.contents import Address, anchor, Held, Items, replaced, surroundings, within
 from rasm.datablocks.rna.descriptors import CustomProperty, Descriptor, member_at
 from rasm.datablocks.rna.paths import joined, steps
-from rasm.datablocks.rna.structs import BpyStruct, is_collection, rna_definition, RnaOwner, target_type
+from rasm.datablocks.rna.structs import BpyStruct, recast, rna_definition, RnaOwner, target_type
 from rasm.datablocks.rna.values import Assignable, Value
 from rasm.records.faults import accumulated, converted_value, Fault, Faults, Outcome, Reason
 from rasm.records.iterables import grouped
@@ -139,7 +139,7 @@ def written(owner: RnaOwner, values: Mapping[str, Held], /) -> WriteReport:
     rows = dict(flattened(values))
 
     def read() -> dict[str, Reading]:
-        live = owner if is_collection(owner) else owner.type_recast()
+        live = recast(owner)
         return {path: found for path, value in rows.items() for found in reading(live, path, value).to_list()}
 
     def pending(state: Mapping[str, Reading], /) -> dict[str, Value | BpyStruct]:
@@ -187,7 +187,7 @@ def attempted(owner: RnaOwner, rows: Mapping[str, Assignable], order: Iterable[s
 
     with bpy.context.temp_override(scene=block) if isinstance(block, bpy.types.Scene) and block != bpy.context.scene else nullcontext():
         for path in order:
-            live = owner if is_collection(owner) else owner.type_recast()
+            live = recast(owner)
             for holder, member in member_at(live, path).to_list() if not within(path, refused) else ():
                 match member:
                     case Descriptor(prop=bpy.types.CollectionProperty() as prop):

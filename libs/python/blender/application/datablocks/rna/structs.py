@@ -117,6 +117,17 @@ def is_collection(owner: RnaOwner | None, /) -> "TypeIs[bpy.types.bpy_prop_colle
     return isinstance(owner, bpy.types.bpy_prop_collection)
 
 
+def recast[O: RnaOwner](owner: O, /) -> O | BpyStruct:
+    """Returns a struct under the class it has now, as a light or a socket gets another when its type is written.
+
+    A struct whose own class says more keeps it. Blender answers every property group with the bare base class, which has none of its members.
+    """
+    if is_collection(owner) or not isinstance(owner, bpy.types.bpy_struct):
+        return owner
+    found = owner.type_recast()
+    return owner if isinstance(owner, type(found)) else found
+
+
 # --- [HOLDERS]
 
 
@@ -269,6 +280,7 @@ __all__ = [
     "path_from_context",
     "path_from_id",
     "property_at",
+    "recast",
     "rna_definition",
     "struct_at",
 ]
