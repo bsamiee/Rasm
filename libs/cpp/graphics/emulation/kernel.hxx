@@ -25,7 +25,7 @@ namespace graphics::emulation {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Bindings {
-    static constexpr std::size_t texture_slots = 32U;
+    static constexpr std::size_t texture_slots = 128U;
     static constexpr std::size_t buffer_slots = 31U;
     static constexpr std::size_t memory_slots = 8U;
     static constexpr std::size_t constant_slots = 16U;
