@@ -1,3 +1,4 @@
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout

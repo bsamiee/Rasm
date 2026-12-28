@@ -2,6 +2,7 @@ internal import CasePathsCore
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering

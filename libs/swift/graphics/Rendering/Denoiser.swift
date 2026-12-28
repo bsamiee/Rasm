@@ -94,7 +94,7 @@ internal import Synchronization
         encoding: ColorEncoding = .hdrLinear, inputScale: Float? = nil, quality: metal_denoise_quality? = nil
     ) async throws(RenderingError) {
         let inputs = [image, albedo, normal].compactMap(\.self)
-        try ImageGPU.requireMatchingExtent(inputs, output)
+        try RenderingError.requireMatchingExtent(inputs, output)
         try RenderingError.require(output.device === device && renderer.device === device, .sameDevice)
         try RenderingError.require(([output] + inputs).allSatisfy { !$0.isFramebufferOnly && $0.storageMode != .memoryless }, .framebufferAccess)
         try RenderingError.require(output.pixelFormat == image.pixelFormat, .pixelFormat(output.pixelFormat))
@@ -205,7 +205,7 @@ internal import Synchronization
         commands: any MTLCommandBuffer
     ) throws(RenderingError) {
         let inputs = diffuse.textures + (specular?.textures ?? []) + [depth, normal] + [motion].compactMap(\.self)
-        try ImageGPU.requireMatchingExtent(inputs, output)
+        try RenderingError.requireMatchingExtent(inputs, output)
         try RenderingError.require(output.device === device && commands.device === device, .sameDevice)
         try RenderingError.require((Int(metal_illumination_fewest_rounds)...Int(metal_illumination_most_rounds)).contains(settings.rounds), .parameters)
         let request = unsafe metal_illumination_request(

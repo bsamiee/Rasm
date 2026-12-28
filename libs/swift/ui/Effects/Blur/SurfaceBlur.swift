@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+public import Imaging
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering

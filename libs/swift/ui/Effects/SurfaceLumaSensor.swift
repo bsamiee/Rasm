@@ -2,6 +2,7 @@ internal import Accelerate
 internal import Color
 public import CoreGraphics
 internal import EffectsLayout
+internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
