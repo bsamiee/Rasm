@@ -14,12 +14,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.editors.drawing.charts import Chart, GRID, Label, Layer, PresentedChart, ruled, TRACE
-from rasm.editors.drawing.fonts import Align, FontStyle
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.images.views import image_type, overlaid
-from rasm.editors.resources.theme import Metrics
 from rasm.image_data.color.views import working_space
 
 from rasm.addons.lifecycle.identity import Identity
@@ -27,14 +21,20 @@ from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.conditions import Equals
+from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.drawing.canvas import Canvas
+from rasm.editors.drawing.canvas import Canvas, RoundedRect
+from rasm.editors.drawing.geometry import Geometry
+from rasm.editors.drawing.overlays import Overlay, RedrawSignal
+from rasm.editors.drawing.plots import DrawnPlot, GridLines, Plot, PlotLabel
 from rasm.editors.elements.menus import Append
+from rasm.editors.image_editor.viewers import image_editors, image_shown
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout
+from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
+from rasm.editors.theme import Metrics
 from rasm.rasters.color.processors import GRAY, staged
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
@@ -52,7 +52,7 @@ from rasm.render_sessions.scopes.jobs import scheduled, visible_editors
 
 DEFAULT_TONE_WINDOW: Final[tuple[float, float]] = (-8.0, 6.0)
 
-VIEWER_IMAGE: Final[Equals] = image_type(("COMPOSITING",))
+VIEWER_IMAGE: Final[Condition] = image_shown("COMPOSITING")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -75,12 +75,14 @@ class ToneRequest(msgspec.Struct, frozen=True, kw_only=True):
     codes: tuple[float, ...]
 
     @property
-    def centers(self) -> NDArray[numpy.float32]:
-        """Plot fractions at the center of each column."""
-        return numpy.linspace(0.5 / self.columns, 1.0 - 0.5 / self.columns, self.columns, dtype=numpy.float32)
+    def stops(self) -> NDArray[numpy.float32]:
+        """Exposure stops from middle gray at the center of each column."""
+        low, high = self.window
+        half = 0.5 * (high - low) / self.columns
+        return numpy.linspace(low + half, high - half, self.columns, dtype=numpy.float32)
 
 
-TONE_LATEST: Final = Resource[PreviewCache[int, ToneRequest, Chart]](made=lambda _identity: nullcontext(PreviewCache()))
+TONE_LATEST: Final = Resource[PreviewCache[int, ToneRequest, Plot]](made=lambda _identity: nullcontext(PreviewCache()))
 
 
 class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
@@ -96,14 +98,14 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [READOUT]
 
-    def chart(self, identity: Identity, metrics: Metrics) -> Outcome[Option[Chart]]:
+    def chart(self, identity: Identity, metrics: Metrics) -> Outcome[Option[Plot]]:
         """Returns the cached chart for the active scene and plot width."""
         return self._charted(identity, metrics).map(lambda shown: shown.map(snd))
 
-    def _charted(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[ToneRequest, Chart]]]:
+    def _charted(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[ToneRequest, Plot]]]:
         columns = self.units * metrics.unit
 
-        def shown(held: ResponseChart) -> Option[tuple[ToneRequest, Chart]]:
+        def shown(held: ResponseChart) -> Option[tuple[ToneRequest, Plot]]:
             return (
                 context_member(bpy.context, bpy.types.Scene)
                 .to_option()
@@ -116,7 +118,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [DEMAND]
 
-    def fed(self, signal: Signal, editors: AreaQuery, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
+    def fed(self, signal: RedrawSignal, editors: AreaQuery, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Schedules off-draw sampling per visible scene whose screen enables the chart, using `compositing_log_window` with `[-8, +6]` fallback."""
         latest, config, columns = TONE_LATEST[identity], PyOpenColorIO.GetCurrentConfig(), self.units * Metrics.read().unit
 
@@ -145,18 +147,19 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def _rendered(signal: Signal, identity: Identity, request: ToneRequest, token: object) -> Outcome[None]:
+    def _rendered(signal: RedrawSignal, identity: Identity, request: ToneRequest, token: object) -> Outcome[None]:
         """Samples levels off-draw through compositor entries and publishes the compiled `Chart` while wanted."""
-        low, high = request.window
-        centers = request.centers
-        levels = (GRAY * numpy.exp2(low + (high - low) * centers)).astype(numpy.float32)
+        stops = request.stops
+        levels = (GRAY * numpy.exp2(stops)).astype(numpy.float32)
 
-        def plotted(values: NDArray[numpy.float32]) -> Chart:
-            return Chart(
+        def plotted(values: NDArray[numpy.float32]) -> Plot:
+            return Plot(
                 width=float(request.columns),
                 height=request.columns * 0.5,
-                layers=(Layer.of("LINES", ruled((), request.codes), GRID), Layer.of("LINE_STRIP", numpy.column_stack((centers, values[0, :, :3].mean(axis=1))), TRACE, blend="ADDITIVE", width=1.5)),
-                labels=tuple(Label(text=f"{level:.2%}", x=0.0, y=code) for level, code in zip(ToneResponse.levels, request.codes, strict=True)),
+                x=request.window,
+                grids=(GridLines(y=request.codes),),
+                geometry=(Geometry.of("LINE_STRIP", numpy.column_stack((stops, values[0, :, :3].mean(axis=1))), Plot.trace_color, blend="ADDITIVE", width=1.5),),
+                labels=tuple(PlotLabel(text=f"{level:.2%}", x=request.window[0], y=code) for level, code in zip(ToneResponse.levels, request.codes, strict=True)),
                 caption=(label(ToneResponse.key),),
             )
 
@@ -168,27 +171,24 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def _probe(request: ToneRequest, presented: PresentedChart, canvas: Canvas) -> None:
+    def _probe(presented: DrawnPlot, canvas: Canvas) -> None:
         """Highlights the closest presented sample and displays its source and encoded levels."""
-        _, curve = presented.chart.layers
-        plot = presented.bounds
+        (curve,), bounds = presented.plot.geometry, presented.bounds
         unit = canvas.metrics.unit
 
         match canvas.pointer.bind(lambda at: presented.nearest(curve, at, reach=0.5 * unit)):
-            case Some(sample):
-                x, y = sample.fraction
-                px, py = sample.pixel
+            case Some(point):
+                stop, level = point.value
+                across, up = point.pixel
                 size, ink = canvas.metrics.line(4.0), canvas.theme.text_hi
-                style = FontStyle(size=canvas.metrics.styles.widget, align=Align.START if x < 0.5 else Align.END)
-                low, high = request.window
-                source = GRAY * math.exp2(low + (high - low) * x)
+                before = 0.0 if across < bounds.center[0] else 1.0
+                left = across + (0.5 - before) * unit
 
                 def drawn() -> None:
-                    canvas.frame(Rect(x=px - 0.5 * size, y=py - 0.5 * size, width=size, height=size), ink, ink, 0.5 * size)
-                    baseline = min(py + 0.4 * unit, plot.top - unit)
-                    anchor = px + (0.5 - style.align.value) * unit
-                    available = plot.right - anchor if style.align is Align.START else anchor - plot.x
-                    canvas.label(f"{source:.2%} → {y:.2%}", (anchor, baseline), ink, style, width=available)
+                    canvas.boxes(RoundedRect(rect=Rect.centered(point.pixel, size, size), fill=ink, edge=ink, radius=0.5 * size))
+                    baseline = min(up + 0.4 * unit, bounds.top - unit)
+                    available = left - bounds.x if before else bounds.right - left
+                    canvas.text(f"{GRAY * math.exp2(stop):.2%} → {level:.2%}", (left, baseline), color=ink, anchor=(before, 0.0), width=available)
 
                 canvas.clipped(presented.clip, drawn)
             case _:
@@ -206,13 +206,13 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Holds request cache, screen switch, event-driven preview feed, and cached `POST_PIXEL` chart overlay."""
-        signal = Signal()
-        frames: dict[tuple[int, int], tuple[ToneRequest, PresentedChart]] = {}
+        signal = RedrawSignal()
+        frames: dict[tuple[int, int], tuple[ToneRequest, DrawnPlot]] = {}
 
-        def read(metrics: Metrics) -> Outcome[Option[Option[tuple[ToneRequest, Chart]]]]:
+        def read(metrics: Metrics) -> Outcome[Option[Option[tuple[ToneRequest, Plot]]]]:
             return self._charted(identity, metrics).map(Some)
 
-        def painted(shown: Option[tuple[ToneRequest, Chart]], canvas: Canvas) -> None:
+        def painted(shown: Option[tuple[ToneRequest, Plot]], canvas: Canvas) -> None:
             key = canvas.region.as_pointer(), canvas.space.as_pointer()
             match shown:
                 case Some((request, chart)):
@@ -221,15 +221,15 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     frames.pop(key, None)
 
-        def hover(shown: Option[tuple[ToneRequest, Chart]], canvas: Canvas) -> None:
+        def hover(shown: Option[tuple[ToneRequest, Plot]], canvas: Canvas) -> None:
             match shown, frames.get((canvas.region.as_pointer(), canvas.space.as_pointer())):
                 case Some((current, _)), (request, presented) if request.sampling.scene == current.sampling.scene and presented.extent == canvas.extent:
-                    self._probe(request, presented, canvas)
+                    self._probe(presented, canvas)
                 case _:
                     pass
 
-        overlay = overlaid(read, painted, VIEWER_IMAGE, (signal, (CHARTED, "shown")))
-        probe = msgspec.structs.replace(overlay, drawn=hover, refreshes=(), cursor=Some("IMAGE_EDITOR"))
+        overlay = Overlay(area=image_editors(VIEWER_IMAGE), read=read, draw=painted, triggers=(signal, (CHARTED, "shown")))
+        probe = msgspec.structs.replace(overlay, draw=hover, triggers=(), cursor="IMAGE_EDITOR")
         with PreviewCache.invalidating(identity, TONE_LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
             yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.area)), overlay, probe))
 

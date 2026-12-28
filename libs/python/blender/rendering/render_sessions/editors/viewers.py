@@ -6,11 +6,10 @@ from functools import cached_property, partial, update_wrapper
 from typing import Annotated, ClassVar, Final, Protocol, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import PyOpenColorIO
-from rasm.editors.images.render_viewer import render_viewer, render_viewer_image
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -29,9 +28,10 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition, JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import written
+from rasm.editors.image_editor.viewers import RENDER_VIEWER, shown_image
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.rows import RowDraw
-from rasm.editors.screens.areas import AreaQuery, areas
+from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.screens.arrangements import EditorState
 from rasm.nodes.graphs.topology import End, INPUTS, OUTPUTS
 from rasm.nodes.interfaces.sockets import socket_at
@@ -208,7 +208,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def view_output(self, call: Call[ViewTarget]) -> Outcome[Answer]:
         """Shows the selected effect output in place of the stack result."""
-        node_query = AreaQuery(space=bpy.types.SpaceNodeEditor, ui_type=Some(rna_definition(bpy.types.CompositorNodeTree).identifier))
+        node_query = AreaQuery(space=bpy.types.SpaceNodeEditor, ui_type=rna_definition(bpy.types.CompositorNodeTree).identifier)
         chosen = call.properties
 
         def viewed(entry: bpy.types.SceneCompositorEffect, keyed_nodes: OwnedNodes) -> Outcome[None]:
@@ -224,8 +224,8 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return entering.bind(partial(connected_viewer, call.identity, entry, keyed_nodes))
 
         def focus_editors(node_state: EditorState, viewer_state: EditorState, manager: bpy.types.WindowManager) -> Outcome[Answer]:
-            render_viewers = tuple(at for at in areas(manager.windows) if render_viewer(at.area.spaces.active).is_some())
-            node_editors_open = node_query.located(manager.windows)
+            render_viewers = AreaQuery(space=bpy.types.SpaceImageEditor, shows=RENDER_VIEWER).areas(manager.windows)
+            node_editors_open = node_query.areas(manager.windows)
             applied_viewers = accumulated(viewer_state.applied(at) for at in render_viewers)
             applied_nodes = Block.of_seq(node_editors_open).try_head().map(lambda at: node_state.applied(at).map(lambda _: True)).default_value(Ok(False))
             return combined(applied_viewers, applied_nodes).map(
@@ -287,7 +287,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = None) -> Option[bpy.types.Image]:
     """Resolve the active viewer image from the editor and scene."""
-    from_space = option.of_optional(context).bind(lambda ctx: option.of_optional(try_downcast(bpy.types.SpaceImageEditor, ctx.space_data))).bind(lambda space: render_viewer_image(scene, space))
+    from_space = option.of_optional(context).bind(lambda held: shown_image(held.space_data, scene))
     return from_space.or_else_with(lambda: option.of_optional(scene.viewer_image))
 
 

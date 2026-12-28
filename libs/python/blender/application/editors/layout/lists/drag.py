@@ -6,7 +6,6 @@ from functools import partial
 
 import bpy
 from expression import Error, Nothing, Ok, Option, option, Some, try_downcast
-from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.input.gestures import Travel
 from rasm.datablocks.errors import BlenderReason
@@ -14,6 +13,7 @@ from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.layout.lists.filtering import filter_flags, item_name, Predicate
 from rasm.editors.layout.lists.selection import Index, read_index, region_index, write_index
 from rasm.editors.layout.members import At, ResolvedMember
+from rasm.editors.theme import Metrics
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------

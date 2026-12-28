@@ -12,7 +12,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.editors.screens.nodes import NodeEditing
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Save
@@ -35,6 +34,7 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, RowContent
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
+from rasm.editors.screens.node_editor import NodeEditor
 from rasm.materials.surfaces.color import color_matrix
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
@@ -187,14 +187,14 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def insert_calibration(self, call: Call[Empty]) -> Outcome[Answer]:
         """Insert calibration matrix after active node, routing each consumer link of its first enabled output through it, every edit rolled back on a fault."""
 
-        def spliced(chosen: NodeEditing, found: Calibrated) -> Outcome[Answer]:
+        def spliced(chosen: NodeEditor, found: Calibrated) -> Outcome[Answer]:
             calibration = found.calibration
             rows = dict(zip(("red", "green", "blue"), map(tuple, calibration.matrix.tolist()), strict=True))
             return chosen.edit(lambda live: inserted(live.tree, live.active, live.cursor, color_matrix.group, call.identity, inputs={**rows, "gain": math.exp2(calibration.exposure)})).map(
                 lambda _: Done(notes=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix")))
             )
 
-        return self.fitting(call).bind(lambda found: NodeEditing.of(call.context).bind(lambda chosen: spliced(chosen, found)))
+        return self.fitting(call).bind(lambda found: NodeEditor.of(call.context).bind(lambda chosen: spliced(chosen, found)))
 
     def filed[T: Baking | Writing](self, written: LutOutput, call: Call[T]) -> Outcome[Answer]:
         """Writes the chosen direction's calibration to its direction's destination and its inverse to the other through an output, clamped to the unit range when chosen."""

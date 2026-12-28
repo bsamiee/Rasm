@@ -13,9 +13,6 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.images.render_viewer import editor_image
-from rasm.editors.resources.previews import PreviewKey, PREVIEWS
 from rasm.image_data.color.views import viewed
 from rasm.image_data.pixels.conversion import normalized
 
@@ -28,6 +25,9 @@ from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.editors.drawing.overlays import RedrawSignal
+from rasm.editors.image_editor.viewers import shown_image
+from rasm.editors.previews import PreviewKey, PREVIEWS
 from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile
@@ -81,7 +81,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
     key: ClassVar[Identifier] = "history"
     stored: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="stored_render", persistence=Persistence.USED)
-    signal: ClassVar[Resource[Signal]] = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
+    signal: ClassVar[Resource[RedrawSignal]] = Resource[RedrawSignal](made=lambda _identity: nullcontext(RedrawSignal()))
 
     # --- [STORAGE]
 
@@ -139,14 +139,14 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             held = slot.bind(lambda pair: option.of_optional(SLOTS[identity].get((image.session_uid, pair[1].as_pointer()))))
             return held.bind(lambda key: option.of_optional(key if isinstance(key, bytes) else None))
 
-        return editor_image(context).bind(lambda image: RenderHistory.stored.tag(identity.manifest.id, image).bind(lambda mark: mark.content).or_else_with(lambda: produced(image)))
+        return shown_image(context.space_data).bind(lambda image: RenderHistory.stored.tag(identity.manifest.id, image).bind(lambda mark: mark.content).or_else_with(lambda: produced(image)))
 
     @staticmethod
     def displayed(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
         """Returns the editor's image and its stored render for drawing over it. Commands writing or measuring the picture read `selected`."""
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
         frame = RenderHistory.shown(identity, context).to_result_with(missing).bind(lambda key: RenderHistory.completed(identity, key, PyOpenColorIO.GetCurrentConfig()))
-        return combined(editor_image(context).to_result_with(missing), frame).outcome
+        return combined(shown_image(context.space_data).to_result_with(missing), frame).outcome
 
     @staticmethod
     def selected(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:

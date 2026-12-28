@@ -13,8 +13,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.previews import PreviewKey
 from rasm.image_data.color.views import viewed
 
 from rasm.addons.lifecycle.identity import Identity
@@ -30,6 +28,8 @@ from rasm.compositing.stacks.service import LayerStackService, stacked_by
 from rasm.compositing.stacks.staging import preview_stack
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.editors.drawing.overlays import RedrawSignal
+from rasm.editors.previews import PreviewKey
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Raster, Rectangle
@@ -93,9 +93,9 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
     stacks: Option[Callable[[Identity], Outcome[LayerStackService]]] = NOTHING
 
     @cached_property
-    def changed(self) -> Signal:
+    def changed(self) -> RedrawSignal:
         """Picture previews are ready or the captured source has changed."""
-        return Signal()
+        return RedrawSignal()
 
     @cached_property
     def states(self) -> Resource[defaultdict[IdReference[bpy.types.Scene], TileState]]:

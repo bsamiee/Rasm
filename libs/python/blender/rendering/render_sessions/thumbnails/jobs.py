@@ -16,15 +16,14 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.resources.theme import Metrics
-from rasm.editors.screens.regions import from_view
+from rasm.image_data.color.views import viewed, working_space
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.screens.areas import Located, windows
-from rasm.image_data.color.views import viewed, working_space
+from rasm.editors.drawing.overlays import RedrawSignal
+from rasm.editors.rectangles import Rect
+from rasm.editors.screens.areas import EditorArea, view_rect
+from rasm.editors.theme import Metrics
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
@@ -84,7 +83,7 @@ class Thumbnail(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def schedule_thumbnails(identity: Identity, preview: PreviewScene, signal: Signal, /) -> Outcome[tuple[PreviewJob, ...]]:
+def schedule_thumbnails(identity: Identity, preview: PreviewScene, signal: RedrawSignal, /) -> Outcome[tuple[PreviewJob, ...]]:
     """Updates what each editor shows and returns a job for every picture the cache lacks."""
     held, metrics, config = THUMBNAILS[identity], Metrics.read(), PyOpenColorIO.GetCurrentConfig()
 
@@ -164,7 +163,7 @@ def schedule_thumbnails(identity: Identity, preview: PreviewScene, signal: Signa
 def node_views(identity: Identity, /) -> Mapping[Editor, NodeView]:
     """Finds the previewed node editors on screen, logging one whose modifier or group path is ambiguous."""
 
-    def read(at: Located) -> tuple[tuple[Editor, NodeView], ...]:
+    def read(at: EditorArea) -> tuple[tuple[Editor, NodeView], ...]:
         match at.area.spaces.active:
             case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space:
                 scene = at.window.scene
@@ -175,18 +174,18 @@ def node_views(identity: Identity, /) -> Mapping[Editor, NodeView]:
             case _:
                 return ()
 
-    shown = grouped(chain.from_iterable(map(read, NODE_EDITORS.located(windows()))))
+    shown = grouped(chain.from_iterable(map(read, NODE_EDITORS.areas())))
     return {editor: msgspec.structs.replace(views[0], regions=tuple(region for view in views for region in view.regions)) for editor, views in shown.items()}
 
 
 def wanted(identity: Identity, settings: NodePreviews, metrics: Metrics, editor: Editor, view: NodeView, /) -> Outcome[tuple[Wanted, ...]]:
     """Sizes the outputs one editor shows to their frames, ranking edited nodes before visible ones and those before the rest."""
     parents = tuple(parent.nodes[name] for item, name in zip(view.space.path, editor.groups) if (parent := item.node_tree) is not None)
-    visible = tuple(Rect(x=0.0, y=0.0, width=region.width, height=region.height) for region in view.regions)
+    visible = tuple(Rect(0.0, 0.0, region.width, region.height) for region in view.regions)
     longest = max((max(rect.width, rect.height) for rect in visible), default=0.0)
 
     def ranked(node: bpy.types.Node, frame: Rect) -> PreviewPriority:
-        overlaps = (placed.intersection(window) for region, window in zip(view.regions, visible, strict=True) for placed in from_view(region, frame).to_list())
+        overlaps = (placed.intersection(window) for region, window in zip(view.regions, visible, strict=True) for placed in view_rect(region, frame).to_list())
         return (
             PreviewPriority.ACTIVE if node.select or node == view.tree.nodes.active else PreviewPriority.SHOWN if any(min(part.width, part.height) > 0.0 for part in overlaps) else PreviewPriority.REST
         )
@@ -202,7 +201,7 @@ def wanted(identity: Identity, settings: NodePreviews, metrics: Metrics, editor:
     return targets(identity, editor, view.tree, settings).map(sized)
 
 
-def draw_thumbnail(identity: Identity, preview: PreviewScene, signal: Signal, config: PyOpenColorIO.Config, limit: int, pinned: frozenset[Hashable], picture: Thumbnail, /) -> Outcome[None]:
+def draw_thumbnail(identity: Identity, preview: PreviewScene, signal: RedrawSignal, config: PyOpenColorIO.Config, limit: int, pinned: frozenset[Hashable], picture: Thumbnail, /) -> Outcome[None]:
     """Shows a picture from its file, else renders it and stores the file."""
     held, name = THUMBNAILS[identity], identity.identifier(PreviewScene.value)
 

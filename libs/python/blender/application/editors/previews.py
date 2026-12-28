@@ -1,4 +1,4 @@
-"""Own Blender preview collection entries and their update callbacks."""
+"""Pictures an extension draws in panels and menus, as Blender preview icons."""
 
 from collections.abc import Callable, Generator, Hashable
 from contextlib import closing, contextmanager
@@ -10,18 +10,18 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.editors.resources.theme import Checker, Metrics
-from rasm.editors.screens.regions import redrawn
 
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.errors import BlenderReason
+from rasm.editors.screens.areas import AreaQuery
+from rasm.editors.theme import Checker, Metrics
 from rasm.records.faults import Fault, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
-    """Key, tile side in pixels, and checker of a drawn tile."""
+    """What a picture shows, its side in pixels, and the transparency checker it is drawn over."""
 
     key: Hashable
     side: int
@@ -29,11 +29,11 @@ class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def read(cls, key: Hashable, side: int | None = None) -> Self:
-        """Returns request at the current checker, Blender's preview render size by default."""
+        """Returns the key under the user's checker, at Blender's preview render size by default."""
         return cls(key=key, side=bpy.app.render_preview_size if side is None else side, checker=Metrics.read().checker())
 
     def checkered(self, plane: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-        """Composites top-first associated RGBA over the checker as opaque RGBA."""
+        """Returns premultiplied RGBA rows, top row first, laid over the checker and opaque."""
         height, width, _ = plane.shape
         rows, columns = numpy.indices((height, width), sparse=True)
         primary, secondary, cell = self.checker.primary, self.checker.secondary, self.checker.cell
@@ -50,12 +50,12 @@ class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Previews:
-    """Preview collection of one extension and the finished request per slot, pixelless requests included."""
+    """One extension's preview icons by slot, each with the key it was last written for, a slot written without pixels included."""
 
     __slots__ = ("_serials", "collection", "held")
 
     def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection) -> None:
-        """Holds the collection with no finished request."""
+        """Holds no icon yet."""
         self.collection = collection
         self.held: dict[Hashable, tuple[Hashable, str | None]] = {}
         self._serials = count()
@@ -63,11 +63,11 @@ class Previews:
     # --- [READS]
 
     def get(self, slot: Hashable) -> Option[bpy.types.ImagePreview]:
-        """Returns the slot's native preview, Nothing while it holds no pixels."""
+        """Returns the slot's icon whatever key it was written for, Nothing while it holds no pixels."""
         return option.of_optional(self.held.get(slot, (None, None))[1]).map(self.collection.__getitem__)
 
     def read(self, slot: Hashable, key: Hashable) -> Option[Option[bpy.types.ImagePreview]]:
-        """Returns the finished request's preview or pixelless result, Nothing for an absent or stale request."""
+        """Returns what the slot was written with for this key, an icon or no pixels, Nothing when it was written for another key or never."""
         match self.held.get(slot):
             case finished, name if finished == key:
                 return Some(option.of_optional(name).map(self.collection.__getitem__))
@@ -76,8 +76,8 @@ class Previews:
 
     # --- [WRITES]
 
-    def written(self, slot: Hashable, key: Hashable, plane: Option[NDArray[numpy.float32] | NDArray[numpy.uint8]], *, notify: Option[Callable[[], Outcome[None]]] = NOTHING) -> Outcome[Option[int]]:
-        """Writes top-first RGBA into the slot's 8-bit packed `ImagePreview` buffers, or drops the slot for no pixels, then records the finished request."""
+    def written(self, slot: Hashable, key: Hashable, plane: Option[NDArray[numpy.float32] | NDArray[numpy.uint8]], *, notify: Callable[[], Outcome[None]] | None = None) -> Outcome[Option[int]]:
+        """Writes premultiplied RGBA rows, top row first, or drops the icon for no pixels, then calls `notify`, which redraws every editor by default."""
         name = self.held.get(slot, (None, None))[1]
         if not isinstance(plane, Some):
             self.held[slot] = key, None
@@ -96,11 +96,11 @@ class Previews:
         self.held[slot] = key, native_key
         return _notify(notify).map(lambda _: Some(picture.icon_id))
 
-    def dropped(self, slot: Hashable, *, notify: Option[Callable[[], Outcome[None]]] = NOTHING) -> Outcome[None]:
-        """Clears slot and its finished request, calling `notify` (or redrawing) when a preview was removed."""
+    def dropped(self, slot: Hashable, *, notify: Callable[[], Outcome[None]] | None = None) -> Outcome[None]:
+        """Forgets a slot, and calls `notify` when it held an icon."""
         return self._released(self.held.pop(slot, (None, None))[1], notify)
 
-    def _released(self, name: str | None, notify: Option[Callable[[], Outcome[None]]], /) -> Outcome[None]:
+    def _released(self, name: str | None, notify: Callable[[], Outcome[None]] | None, /) -> Outcome[None]:
         match name:
             case str():
                 del self.collection[name]
@@ -121,8 +121,11 @@ def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /)
     preview.icon_pixels.foreach_set(memoryview(packed))
 
 
-def _notify(callback: Option[Callable[[], Outcome[None]]], /) -> Outcome[None]:
-    return callback.map(lambda tell: tell()).default_with(lambda: redrawn().map(lambda _: None))
+def _notify(callback: Callable[[], Outcome[None]] | None, /) -> Outcome[None]:
+    if callback is not None:
+        return callback()
+    AreaQuery().redraw()
+    return Ok(None)
 
 
 @contextmanager
@@ -137,4 +140,4 @@ PREVIEWS: Final = Resource(made=_previews)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PREVIEWS", "PreviewKey", "filled_u8"]
+__all__ = ["PREVIEWS", "PreviewKey", "Previews"]

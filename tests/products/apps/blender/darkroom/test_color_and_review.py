@@ -10,8 +10,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.theme import Metrics
 from rasm.image_data.color.views import viewed
 
 from rasm.addons.lifecycle.identity import Identity
@@ -26,7 +24,9 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
+from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.screens.areas import AreaQuery
+from rasm.editors.theme import Metrics
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
@@ -152,7 +152,7 @@ def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
     tone_mod = installed("effects.formation.tone")
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
 
-    signal = installed.symbol(Signal)()
+    signal = installed.symbol(RedrawSignal)()
     metrics = installed.symbol(Metrics).read()
     response_row = installed("color.looks").tone_response
     attachment = response_row.attachment

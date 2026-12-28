@@ -9,18 +9,11 @@ from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.editors.drawing.handlers import HandlerRefresh, Refresh
-from rasm.editors.images.compare import CompareView
-from rasm.editors.images.render_viewer import editor_image
-from rasm.editors.images.views import draw_masks, overlaid, revealed
-from rasm.editors.resources.icons import Icon
-from rasm.editors.resources.previews import PREVIEWS
-from rasm.editors.resources.textures import Texture, Textures
-from rasm.editors.resources.theme import Color, display_color, Metrics
 from rasm.image_data.color.views import viewed
 from rasm.image_data.pixels.conversion import editor_view
 from rasm.image_data.sources.files import acquired
@@ -43,6 +36,11 @@ from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.editors.drawing.overlays import HandlerTrigger, Overlay, RedrawTrigger
+from rasm.editors.drawing.textures import TextureCache
+from rasm.editors.icons import Icon
+from rasm.editors.image_editor.comparison import ImageComparison
+from rasm.editors.image_editor.viewers import draw_masks, image_editors, reveal_render, shown_image
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.containers import even, grouped
 from rasm.editors.layout.controls import Property
@@ -51,8 +49,10 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.text import Label
-from rasm.editors.screens.areas import Located
+from rasm.editors.previews import PREVIEWS
+from rasm.editors.screens.areas import EditorArea
 from rasm.editors.screens.arrangements import EditorState
+from rasm.editors.theme import Color, display_color, Metrics
 from rasm.rasters.analysis.comparison import Comparison, Metric, Severity, Threshold
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.images import ImageFile
@@ -64,7 +64,7 @@ from rasm.render_sessions.review.history import RenderHistory, Renders
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-BEFORE_TEXTURES: Final = Resource[Textures[None]](made=lambda _identity: nullcontext(Textures()), renewed=Some(lambda _held: Textures()))
+BEFORE_TEXTURES: Final = Resource[TextureCache[None]](made=lambda _identity: nullcontext(TextureCache()), renewed=Some(lambda _held: TextureCache()))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -174,7 +174,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def caption(self, identity: Identity, context: bpy.types.Context) -> Outcome[str]:
         """Returns the shown render's history name, or the image's own for one the history holds no entry of."""
-        image = context_member(context, bpy.types.SpaceImageEditor).bind(lambda space: editor_image(context).to_result_with(partial(Fault.of, Reason.ABSENT, space, member="image")))
+        image = context_member(context, bpy.types.SpaceImageEditor).bind(lambda space: shown_image(space).to_result_with(partial(Fault.of, Reason.ABSENT, space, member="image")))
         return combined(image, self.history.held(identity)).map(
             lambda shown, held: self.history.shown(identity, context).bind(lambda key: option.of_optional(held.names.get(key))).default_value(shown.name)
         )
@@ -223,14 +223,14 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.reference(identity, context, baseline, image, completed).bind(prepared)
 
-    def before(self, identity: Identity) -> Outcome[Option[Texture[tuple[str, str]]]]:
+    def before(self, identity: Identity) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[str, str]]]]:
         """Reuses the before texture until its source or effective viewing transform changes."""
         context, textures = bpy.context, BEFORE_TEXTURES[identity]
 
-        def picture(reference: ReferenceFrame) -> Outcome[Option[Texture[tuple[str, str]]]]:
+        def picture(reference: ReferenceFrame) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[str, str]]]]:
             revision = reference.revision
 
-            def prepare() -> Outcome[Texture[None]]:
+            def prepare() -> Outcome[tuple[gpu.types.GPUTexture, None]]:
                 return self.history.working(reference.shown).bind(partial(reference.formed, identity)).bind(lambda pixels: textures.stored(revision, pixels, 4, frozenset(), metadata=None))
 
             return textures.shown(revision).map(Ok).default_with(prepare).map(lambda held: Some((held[0], reference.captions)))
@@ -263,13 +263,13 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.side(identity, context, baseline, shown).bind(compared)
 
-    def difference(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[Texture[Color], ...]]]:
+    def difference(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
         """Returns the perceptual difference tint in the theme's error text color while difference shows, measured once per pair of renders and view."""
         tint = display_color(metrics.preferences.themes[0].info.info_error_text)
         context, textures = bpy.context, BEFORE_TEXTURES[identity]
 
-        def masked(baseline: Baseline, image: bpy.types.Image, frame: CompletedRender) -> Outcome[Texture[None]]:
-            def measured(key: Hashable) -> Outcome[Texture[None]]:
+        def masked(baseline: Baseline, image: bpy.types.Image, frame: CompletedRender) -> Outcome[tuple[gpu.types.GPUTexture, None]]:
+            def measured(key: Hashable) -> Outcome[tuple[gpu.types.GPUTexture, None]]:
                 return (
                     self.history
                     .working(frame)
@@ -285,7 +285,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .bind(lambda key: textures.shown(key).map(Ok).default_with(lambda: measured(key)))
             )
 
-        def shown(browser: Browsing) -> Outcome[Option[tuple[Texture[Color], ...]]]:
+        def shown(browser: Browsing) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
             return (
                 self.history.displayed(identity, context).bind(lambda pair: masked(Baseline[browser.baseline], *pair)).map(lambda held: Some(((held[0], tint),))) if browser.difference else Ok(NOTHING)
             )
@@ -293,17 +293,13 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.browsed(identity, context).bind(shown)
 
     @cached_property
-    def compare(self) -> CompareView:
+    def compare(self) -> ImageComparison:
         """Before frame over the shown image, redrawn on browser change and each stored render."""
-        return CompareView(key=f"{self.history.key}_compare", icon=self.icon, read=lambda identity, _metrics: self.before(identity), kinds=("IMAGE", "RENDER_RESULT"), refreshes=self.refreshes)
+        return ImageComparison(key=f"{self.history.key}_compare", icon=self.icon, read=lambda identity, _metrics: self.before(identity), kinds=("IMAGE", "RENDER_RESULT"), triggers=self.triggers)
 
-    def refreshes(self, identity: Identity) -> tuple[Refresh, ...]:
+    def triggers(self, identity: Identity) -> tuple[RedrawTrigger, ...]:
         """Returns a refresh per browser field and the stored render signal."""
-        return (
-            *((self.browsing, name) for name in annotated(Browsing)),
-            RenderHistory.signal[identity],
-            HandlerRefresh(handlers=bpy.app.handlers.depsgraph_update_post, ids=(bpy.types.Scene, bpy.types.Image)),
-        )
+        return (*((self.browsing, name) for name in annotated(Browsing)), RenderHistory.signal[identity], HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)))
 
     # --- [COMMANDS]
 
@@ -375,7 +371,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def shown(image: bpy.types.Image) -> Outcome[Answer]:
             context = call.context
-            editor = context_member(context, bpy.types.SpaceImageEditor).bind(lambda _: Located.current(context)).or_else_with(lambda _: revealed(context))
+            editor = context_member(context, bpy.types.SpaceImageEditor).bind(lambda _: EditorArea.current(context)).or_else_with(lambda _: reveal_render(context))
             return (
                 combined(EditorState.of(bpy.types.SpaceImageEditor, {("image",): IdName.of(image)}), editor).bind(EditorState.applied).map(lambda _: Done(notes=(("INFO", f"Showing {image.name}"),)))
             )
@@ -453,7 +449,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.browsing,
             *chain.from_iterable(self.commands),
             self.compare,
-            overlaid(partial(self.difference, identity), draw_masks, self.compare.shown, self.refreshes(identity), draw_type="POST_VIEW"),
+            Overlay(area=image_editors(self.compare.shown), read=partial(self.difference, identity), draw=draw_masks, draw_type="POST_VIEW", triggers=self.triggers(identity)),
         )
 
 

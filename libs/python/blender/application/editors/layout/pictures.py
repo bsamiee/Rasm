@@ -11,19 +11,18 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
-from rasm.editors.drawing.handlers import Refresh, refreshing
-from rasm.editors.drawing.programs import PROGRAMS
-from rasm.editors.resources.previews import PREVIEWS
-from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.editors.drawing.canvas import Canvas
+from rasm.editors.drawing.canvas import Canvas, GPU_OBJECTS
 from rasm.editors.drawing.offscreen import Offscreen
+from rasm.editors.drawing.overlays import RedrawTrigger, triggered
 from rasm.editors.layout.rows import ConditionalRow, RowDraw
-from rasm.editors.screens.areas import AreaRef, Located
+from rasm.editors.previews import PREVIEWS
+from rasm.editors.screens.areas import AreaRef, EditorArea
+from rasm.editors.theme import Metrics
 from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -36,7 +35,6 @@ class PictureRenderStep[S]:
     slot: Hashable
     key: Hashable
     ref: AreaRef
-    region_address: int
     picture: "Picture[S]" = field(compare=False)
     identity: Identity = field(compare=False)
 
@@ -46,18 +44,15 @@ class PictureRenderStep[S]:
         if previews.read(self.slot, self.key).is_some():
             return Ok(NOTHING)
 
-        def render_in(located: Located) -> Outcome[Option[Self]]:
+        def render_in(located: EditorArea) -> Outcome[Option[Self]]:
             with located.override:
                 return located.region.map(
                     lambda region: (
-                        self.picture
-                        .rendered(Canvas.of(located.area, region))
-                        .bind(lambda plane: previews.written(self.slot, self.key, plane, notify=Some(self.picture.tag_owners)))
-                        .map(lambda _: NOTHING)
+                        self.picture.rendered(Canvas.of(located.area, region)).bind(lambda plane: previews.written(self.slot, self.key, plane, notify=self.picture.tag_owners)).map(lambda _: NOTHING)
                     )
                 ).default_value(Ok(NOTHING))
 
-        return Located.resolve(self.ref, region_address=self.region_address).map(render_in).default_value(Ok(NOTHING))
+        return self.ref.resolve().map(render_in).default_value(Ok(NOTHING))
 
 
 class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
@@ -68,23 +63,22 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
     paint: Callable[[S, Canvas], None]
     size: Callable[[Metrics], tuple[int, int]]
     scale: float
-    refreshes: tuple[Refresh, ...] = ()
+    refreshes: tuple[RedrawTrigger, ...] = ()
 
     @cached_property
-    def _owners(self) -> set[tuple[AreaRef, int]]:
-        """Areas and region addresses displaying the picture."""
+    def _owners(self) -> set[AreaRef]:
+        """Regions displaying the picture."""
         return set()
 
     def tag_owners(self) -> Outcome[None]:
         """Tags only regions that previously displayed this picture via `Region.tag_redraw()`."""
 
-        def tag_one(entry: tuple[AreaRef, int]) -> None:
-            ref, address = entry
-            match Located.resolve(ref, region_address=address).bind(lambda live: live.region):
+        def tag_one(ref: AreaRef) -> None:
+            match ref.resolve().bind(lambda live: live.region):
                 case Some(region):
                     region.tag_redraw()
                 case _:
-                    self._owners.discard(entry)
+                    self._owners.discard(ref)
 
         seq.iter(tag_one)(tuple(self._owners))
         return Ok(None)
@@ -93,7 +87,7 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
         """Owns preview collection, draw programs, owner-tracking scope, and refresh sources."""
 
         def refreshed() -> Outcome[None]:
-            return PREVIEWS[identity].dropped(self.slot, notify=Some(self.tag_owners)).bind(lambda _: self.tag_owners())
+            return PREVIEWS[identity].dropped(self.slot, notify=self.tag_owners).bind(lambda _: self.tag_owners())
 
         @contextmanager
         def owners_scope() -> Generator[Outcome[None]]:
@@ -102,7 +96,7 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
             finally:
                 self._owners.clear()
 
-        return (PREVIEWS, PROGRAMS, (Tier.RESOURCES, owners_scope()), *refreshing(identity, self.refreshes, refreshed))
+        return (PREVIEWS, GPU_OBJECTS, (Tier.RESOURCES, owners_scope()), *triggered(identity, self.refreshes, refreshed))
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Returns the draw reading cached `icon_id` from `PREVIEWS` and scheduling missing previews off-draw."""
@@ -121,13 +115,12 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
         previews = PREVIEWS[identity]
         key = (metrics.scale, metrics.pixel_size)
         window, area, region = context.window, context.area, context.region
-        owner = AreaRef.of(window, area).map(lambda ref: (ref, region.as_pointer())) if window is not None and area is not None and region is not None else NOTHING
+        owner = AreaRef.of(window, area, region) if window is not None and area is not None and region is not None else NOTHING
         seq.iter(self._owners.add)(owner.to_list())
         cached = previews.read(self.slot, key)
         seq.iter(lambda preview: layout.template_icon(icon_value=preview.icon_id, scale=self.scale))(cached.default_with(lambda: previews.get(self.slot)).to_list())
         if cached.is_none() and not bpy.app.background and isinstance(owner, Some):
-            ref, address = owner.value
-            identity.telemetry.faulted(identity.scheduler.waiting(PictureRenderStep(slot=self.slot, key=key, ref=ref, region_address=address, picture=self, identity=identity)))
+            identity.telemetry.faulted(identity.scheduler.waiting(PictureRenderStep(slot=self.slot, key=key, ref=owner.value, picture=self, identity=identity)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

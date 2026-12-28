@@ -1,12 +1,13 @@
-"""Theme colors, region overlap, HDR display capabilities, and interface metrics."""
+"""Colors, sizes and fonts of the interface as the user's preferences set them."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from colorsys import hls_to_rgb, rgb_to_hls
 from enum import IntEnum
 import math
-from typing import Final, Self, SupportsFloat, TYPE_CHECKING
+from typing import Final, Literal, Self, SupportsFloat, TYPE_CHECKING
 
 import bpy
+from expression import Option, Some
 import gpu
 import mathutils
 import msgspec
@@ -22,6 +23,7 @@ type Color = tuple[float, float, float, float]
 CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
 
 type Shade = mathutils.Color | Iterable[float]
+type WidgetRole = Callable[[bpy.types.ThemeUserInterface], bpy.types.ThemeWidgetColors]
 
 
 class Spacing(IntEnum):
@@ -195,30 +197,7 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-def hdr_active(window: bpy.types.Window | None, scene: bpy.types.Scene | None, /) -> bool:
-    """Reads whether the backend, window and chosen scene can output HDR."""
-    try:
-        return bool(window is not None and window.support_hdr_color and scene is not None and scene.view_settings.is_hdr and gpu.capabilities.hdr_support_get())
-    except SystemError:
-        return False
-
-
-def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItems", region: "rna_enums.RegionTypeItems") -> bool:
-    """Returns whether a region of the editor draws over its window region under the region overlap preference and the 3D View header alpha."""
-    match space, region:
-        case _, "HUD":
-            return True
-        case _ if not preferences.system.use_region_overlap:
-            return False
-        case "VIEW_3D", "HEADER":
-            return display_color(preferences.themes[0].view_3d.space.header)[3] < 1.0
-        case "NODE_EDITOR" | "VIEW_3D" | "IMAGE_EDITOR", "TOOLS" | "UI" | "ASSET_SHELF" | "ASSET_SHELF_HEADER":
-            return True
-        case "VIEW_3D" | "IMAGE_EDITOR", "TOOL_PROPS" | "FOOTER" | "TOOL_HEADER":
-            return True
-        case _:
-            return False
+# --- [COLORS]
 
 
 def display_color(values: Shade) -> Color:
@@ -233,6 +212,25 @@ def display_color(values: Shade) -> Color:
             return red, green, blue, alpha[0] if alpha else 1.0
         case _:
             raise ValueError(values)
+
+
+def label_color(context: bpy.types.Context, emboss: Literal["NORMAL", "NONE", "NONE_OR_STATUS", "PULLDOWN_MENU", "PIE_MENU"], widget: Option[WidgetRole], /, *, selected: bool) -> Color:
+    """Returns the text color a layout gives a label, from its embossed role or the region it sits in."""
+    metrics = Metrics.read(context)
+    ui = metrics.theme.user_interface
+    match emboss, widget, context.area, context.region:
+        case "PULLDOWN_MENU", _, _, _:
+            colors = ui.wcol_menu_item
+        case "PIE_MENU", _, _, _:
+            colors = ui.wcol_pie_menu
+        case "NORMAL", Some(role), _, _:
+            colors = role(ui)
+        case _, _, bpy.types.Area(type=space), bpy.types.Region(type=kind):
+            theme = Theme(space=space, region=kind, preferences=metrics.preferences)
+            return theme.text_hi if selected else theme.text
+        case _:
+            colors = ui.wcol_regular
+    return display_color(colors.text_sel if selected else colors.text)
 
 
 def widget_colors(widget: bpy.types.ThemeWidgetColors, /, *, selected: bool = False, hovered: bool = False) -> tuple[Color, Color, Color]:
@@ -261,6 +259,34 @@ def shaded_color(color: Color, offset: int, /) -> Color:
     return red, green, blue, color[3]
 
 
+# --- [DISPLAY]
+
+
+def hdr_active(window: bpy.types.Window | None, scene: bpy.types.Scene | None, /) -> bool:
+    """Reads whether the backend, window and chosen scene can output HDR."""
+    try:
+        return bool(window is not None and window.support_hdr_color and scene is not None and scene.view_settings.is_hdr and gpu.capabilities.hdr_support_get())
+    except SystemError:
+        return False
+
+
+def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItems", region: "rna_enums.RegionTypeItems") -> bool:
+    """Returns whether a region of the editor draws over its window region under the region overlap preference and the 3D View header alpha."""
+    match space, region:
+        case _, "HUD":
+            return True
+        case _ if not preferences.system.use_region_overlap:
+            return False
+        case "VIEW_3D", "HEADER":
+            return display_color(preferences.themes[0].view_3d.space.header)[3] < 1.0
+        case "NODE_EDITOR" | "VIEW_3D" | "IMAGE_EDITOR", "TOOLS" | "UI" | "ASSET_SHELF" | "ASSET_SHELF_HEADER":
+            return True
+        case "VIEW_3D" | "IMAGE_EDITOR", "TOOL_PROPS" | "FOOTER" | "TOOL_HEADER":
+            return True
+        case _:
+            return False
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Shade", "Spacing", "Theme", "display_color"]
+__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Spacing", "Theme", "display_color"]

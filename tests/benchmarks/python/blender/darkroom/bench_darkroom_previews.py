@@ -3,13 +3,13 @@
 from functools import partial
 
 import bpy
-from rasm.editors.resources.previews import PreviewKey
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import preview_sampler
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.writes import assigned
+from rasm.editors.previews import PreviewKey
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 
