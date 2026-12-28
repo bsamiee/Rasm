@@ -1,4 +1,4 @@
-namespace Rasm.Drafting.Designations;
+namespace Rasm.Drafting.Naming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -7,7 +7,7 @@ public closed record NameLayout {
         internal override (int Kind, char Symbol, Option<char> Suffix) Order => (0, Separator, None);
         internal override bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix) => unambiguousPrefix && !value.Contains(Separator);
 
-        internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) => string.Join(Separator, fields.Map(entries.Find).Somes());
+        internal override string Compose(Seq<NameField> fields, HashMap<string, string> entries) => string.Join(Separator, fields.Map(field => entries.Find(field.Key)).Somes());
 
         internal override Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text) {
             Seq<NameField> fields = standard.Fields;
@@ -28,14 +28,30 @@ public closed record NameLayout {
                     });
                 }).Find(0);
         }
+
+        internal override Seq<NameRefusal> Refusals(Seq<NameField> fields, string text) {
+            string[] tokens = text.Split(Separator);
+            Seq<NameRefusal>[] surplus = [
+                .. Enumerable.Range(0, tokens.Length + 1).Select(at => toSeq(tokens[at..]).Map(static token => new NameRefusal(None, token, DraftingReason.Surplus)).Strict()),
+            ];
+            return fields.Rev().Fold(surplus, (rest, field) => [
+                .. rest.Select((after, at) => {
+                    Seq<NameRefusal> skipped = field.Required ? new NameRefusal(field, "", DraftingReason.Missing).Cons(after) : after;
+                    Seq<NameRefusal> taken = at == tokens.Length
+                        ? skipped
+                        : field.Refusal(tokens[at]).Map(reason => new NameRefusal(field, tokens[at], reason)).ToSeq() + rest[at + 1];
+                    return taken.Count <= skipped.Count ? taken : skipped;
+                }),
+            ])[0];
+        }
     }
 
     public sealed record Positional(char Pad, Option<char> SuffixSeparator = default) : NameLayout {
         internal override (int Kind, char Symbol, Option<char> Suffix) Order => (1, Pad, SuffixSeparator);
         internal override bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix) => value is [.., var last] && last != Pad;
 
-        internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) {
-            Seq<Option<string>> values = fields.Map(entries.Find).Strict();
+        internal override string Compose(Seq<NameField> fields, HashMap<string, string> entries) {
+            Seq<Option<string>> values = fields.Map(field => entries.Find(field.Key)).Strict();
             int last = values.AsSpan().LastIndexOfAnyExcept(Option<string>.None);
             return string.Concat(values.Take(last + 1).Choose((index, entry) => index == fields.Count - 1
                 ? entry.Map(text => SuffixSeparator.Map(separator => $"{separator}{text}").IfNone(text))
@@ -44,8 +60,7 @@ public closed record NameLayout {
 
         internal override Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text) {
             Seq<NameField> fields = standard.Fields;
-            return fields.Scan(0L, static (start, field) => start + field.MaxWidth.IfNone(0)).Take(fields.Count)
-                .Map((start, index) => Slice(index, (int)long.Min(start, text.Length))).Traverse(static part => part).As();
+            return Starts(fields, text.Length).Map((start, index) => Slice(index, start)).Traverse(static part => part).As();
 
             Option<(System.Range Slot, Option<int> Rank)> Slice(int index, int start) {
                 NameField field = fields[index];
@@ -66,10 +81,33 @@ public closed record NameLayout {
                     => standard.Rank(index, text.AsSpan(slot)).Map(rank => (slot, Some(rank)));
             }
         }
+
+        internal override Seq<NameRefusal> Refusals(Seq<NameField> fields, string text) {
+            return Starts(fields, text.Length).Choose((index, start) => Refusal(fields[index], index == fields.Count - 1, text[start..]));
+
+            Option<NameRefusal> Refusal(NameField field, bool last, string rest)
+                => (rest, last) switch {
+                    ("", _) => Refused(field, ""),
+                    (_, true) when SuffixSeparator.Exists(separator => rest[0] != separator || rest.Length == 1) => new NameRefusal(None, rest, DraftingReason.Surplus),
+                    (_, true) => Refused(field, rest[SuffixSeparator.Count()..]),
+                    (_, false) when field.MaxWidth.Exists(width => width > rest.Length) => new NameRefusal(field, rest, DraftingReason.Width),
+                    (_, false) => rest[..field.MaxWidth.IfNone(rest.Length)] switch {
+                        var slot when !field.Required && slot.Length == rest.Length && slot.All(symbol => symbol == Pad) => new NameRefusal(None, slot, DraftingReason.Surplus),
+                        var slot => Refused(field, slot.TrimEnd(Pad)),
+                    },
+                };
+
+            static Option<NameRefusal> Refused(NameField field, string found)
+                => (found is "" ? Some(DraftingReason.Missing).Filter(_ => field.Required) : field.Refusal(found)).Map(reason => new NameRefusal(field, found, reason));
+        }
+
+        private static Seq<int> Starts(Seq<NameField> fields, int length)
+            => fields.Scan(0L, static (start, field) => start + field.MaxWidth.IfNone(0)).Take(fields.Count).Map(start => (int)long.Min(start, length)).Strict();
     }
 
+    internal abstract Seq<NameRefusal> Refusals(Seq<NameField> fields, string text);
     internal abstract (int Kind, char Symbol, Option<char> Suffix) Order { get; }
     internal abstract bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix);
-    internal abstract string Compose(Seq<NameField> fields, HashMap<NameField, string> entries);
+    internal abstract string Compose(Seq<NameField> fields, HashMap<string, string> entries);
     internal abstract Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text);
 }

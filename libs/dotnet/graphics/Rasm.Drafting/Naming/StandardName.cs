@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
-namespace Rasm.Drafting.Designations;
+namespace Rasm.Drafting.Naming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +22,6 @@ public sealed record StandardName : IComparable<StandardName> {
 
     public Seq<(NameField Field, string Value)> Fields => _parts.Choose((index, part) => part.Rank.Map(_ => (Standard.Fields[index], Text[part.Slot]))).Strict();
 
-    public Option<string> Find(NameField field) => Standard.Field(field.Key).Filter(held => held == field).Bind(held => Find(held.Key));
     public Option<string> Find(string key) => Standard.FieldIndex(key).Filter(at => _parts[at].Rank.IsSome).Map(at => Text[_parts[at].Slot]);
 
     public Option<Discipline> Designator => Standard.DesignatorAt.Bind(at => _parts[at].Rank).Map(static rank => Discipline.Items[rank]);
@@ -32,17 +31,17 @@ public sealed record StandardName : IComparable<StandardName> {
         get {
             (Seq<(NameField Field, string Value)> required, Seq<(NameField Field, string Value)> optional) =
                 Fields.Partition(static entry => entry.Field.Required);
-            return optional.Scan(toHashMap(required), static (prefix, entry) => prefix.Add(entry.Field, entry.Value))
+            return optional.Scan(Keyed(required), static (prefix, entry) => prefix.Add(entry.Field.Key, entry.Value))
                 .Choose(fields => Validated(Standard, fields).ToOption()).Strict();
         }
     }
 
+    private static HashMap<string, string> Keyed(Seq<(NameField Field, string Value)> fields) => toHashMap(fields.Map(static entry => (entry.Field.Key, entry.Value)));
+
     // --- [FIELDS]
 
-    public Fin<StandardName> WithField(NameField field, Option<string> value)
-        => Validated(Standard, value.Match(
-            Some: text => toHashMap(Fields).AddOrUpdate(field, text),
-            None: () => toHashMap(Fields).Remove(field)));
+    public Fin<StandardName> WithField(string key, Option<string> value)
+        => Validated(Standard, value.Match(Some: text => Keyed(Fields).AddOrUpdate(key, text), None: () => Keyed(Fields).Remove(key)));
 
     public Fin<StandardName> WithSequence(int value)
         => Place.Match(
@@ -58,18 +57,20 @@ public sealed record StandardName : IComparable<StandardName> {
                             string.Concat(Text.AsSpan(..slot.Start), digits, Text.AsSpan(slot.End..)),
                             _parts.Map((part, at) => at == index ? (slot, Some(value)) : part).Strict(),
                             place.Series.Prefix)
-                        : Validated(Standard, toHashMap(Fields).SetItem(field, digits));
+                        : Validated(Standard, Keyed(Fields).SetItem(field.Key, digits));
             },
-            None: () => new DraftingReason.NameBroken(Standard, Text));
+            None: () => Fault.Of(DraftingReason.Missing, Text));
 
     [MethodShape]
-    public static Fin<StandardName> Validated(NamingStandard standard, HashMap<NameField, string> fields)
-        => From(standard, standard.Layout.Compose(standard.Fields, fields)).ToOption().Filter(name => toHashMap(name.Fields) == fields)
-            .Match<Fin<StandardName>>(Some: static name => name, None: () => new DraftingReason.Ambiguous(standard, fields));
+    public static Fin<StandardName> Validated(NamingStandard standard, HashMap<string, string> fields)
+        => toSeq(fields.Keys).Traverse(key => Fault.Unless(standard.FieldIndex(key).IsSome, DraftingReason.Undeclared, key)).As()
+            .Bind(_ => From(standard, standard.Layout.Compose(standard.Fields, fields)))
+            .Bind(name => Fault.Unless(Keyed(name.Fields) == fields, DraftingReason.Ambiguous, name.Text).Map(_ => name));
 
     public static Fin<StandardName> From(NamingStandard standard, string text)
-        => standard.Layout.Parse(standard, text)
-            .Match<Fin<StandardName>>(Some: parts => new StandardName(standard, text, parts), None: () => new DraftingReason.NameBroken(standard, text));
+        => standard.Layout.Parse(standard, text).Match<Fin<StandardName>>(
+            Some: parts => new StandardName(standard, text, parts),
+            None: () => Error.Many(standard.Layout.Refusals(standard.Fields, text).Map<Error>(refusal => refusal.In(text))));
 
     public static Option<StandardName> Detect(Seq<NamingStandard> standards, string text)
         => standards.Choose(standard => From(standard, text).ToOption()).Head;
@@ -93,7 +94,7 @@ public sealed record StandardName : IComparable<StandardName> {
             .IfNone(entry.Number).Map(number => (entry.Sheet, Number: number))).Partition();
         Dictionary<StandardName, int> taken = renumbered.Map(static entry => entry.Number).Concat(in others).CountBy(static number => number).ToDictionary();
         return faults.IsEmpty
-            ? renumbered.Choose((index, entry) => taken[entry.Number] is 1 ? None : Some<Error>(new DraftingReason.NumberTaken(entry.Number, index))) switch {
+            ? renumbered.Choose((index, entry) => taken[entry.Number] is 1 ? None : Some<Error>(Fault.Of(DraftingReason.Taken, entry.Number, index))) switch {
                 { IsEmpty: true } => renumbered,
                 var conflicts => Error.Many(conflicts),
             }

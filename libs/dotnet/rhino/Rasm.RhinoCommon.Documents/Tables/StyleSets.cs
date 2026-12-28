@@ -1,6 +1,7 @@
 using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.Storage.Files;
+using Rasm.Drafting;
 using Rasm.Drafting.Sheets;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
@@ -49,14 +50,16 @@ public sealed record StyleSpec {
 
     public Option<Prune> Prune { get; init; }
 
-    public static StyleSpec From(RhinoDoc doc, SheetSize size, DraftingConvention convention, LineGroup lines, Seq<DrawingScale> scales,
-        Seq<StrokeStyle> additionalStrokes = default)
-        => From(doc, lines, scales.Distinct().Map(scale => new StyleMetrics(size, convention, scale)), additionalStrokes);
+    public static StyleSpec From(RhinoDoc doc, SheetSize size, Seq<DrawingScale> scales, Option<DraftingConvention> convention = default, Seq<StrokeStyle> additionalStrokes = default) {
+        DraftingConvention held = convention.IfNone(size.Convention);
+        return From(doc, held.Lines.At(size), scales.Distinct().Map(scale => new StyleMetrics(size, scale, held)), additionalStrokes);
+    }
 
     public static StyleSpec From(RhinoDoc doc, LineGroup lines, Seq<StyleMetrics> lettering, Seq<StrokeStyle> additionalStrokes = default) {
         Seq<StyleMetrics> styles = lettering.Strict();
         return new() {
-            HatchPatterns = [Tables.HatchPatterns.Standard(lines)],
+            HatchPatterns = Tables.HatchPatterns.Standard(lines).Cons(styles.Bind(metrics => metrics.Convention.Materials
+                .Choose(material => Tables.HatchPatterns.Standard(material, metrics.Scale, lines.Stroke(LineRole.Hatching).Width)))).Strict(),
             Linetypes = (lines.StandardStrokes() + additionalStrokes).Distinct().Map(Tables.Linetypes.Standard).Strict(),
             SectionStyles = [Tables.SectionStyles.Standard(doc, lines)],
             DimensionStyles = styles.Map(metrics => Tables.DimensionStyles.Standard(doc, metrics)).Strict(),

@@ -21,7 +21,7 @@ internal static class FrameControls {
         RenderSize chosen = workspace.Now.Size;
         Option<PrintResolution> print = workspace.Now.Print;
         bool metric = FrameRatio.RegionOf(culture).IsMetric;
-        Seq<FrameRatio.Paper> papers = toSeq(SheetSize.Standard.Items.OrderBy(paper => paper.Convention == DraftingConvention.Iso != metric))
+        Seq<FrameRatio.Paper> papers = toSeq(SheetSize.Standard.Items.OrderBy(paper => paper.Convention.IsMetric != metric))
             .Bind(paper => toSeq(SheetOrientation.Items).Map(orientation => print.Match(
                 Some: held => new FrameRatio.Paper(paper, orientation, held.PerInch),
                 None: () => new FrameRatio.Paper(paper, orientation))));

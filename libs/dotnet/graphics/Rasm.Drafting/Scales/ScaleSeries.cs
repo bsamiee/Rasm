@@ -23,6 +23,7 @@ public sealed partial record ScaleSeries {
     }
 
     public Seq<DrawingScale> Members { get; }
+    public Option<Clause> Source { get; private init; }
     public Func<DrawingScale, Option<string>> Notation { get; }
     public DrawingScale Smallest => _ordered[0];
     public DrawingScale Largest => _ordered[^1];
@@ -31,8 +32,8 @@ public sealed partial record ScaleSeries {
     private readonly int _hashCode;
 
     [MethodShape]
-    public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation)
-        => members.IsEmpty ? new DraftingReason.NoEntries(nameof(ScaleSeries)) : new ScaleSeries(members, notation);
+    public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>>? notation = null)
+        => Fault.Unless(!members.IsEmpty, DraftingReason.Empty, nameof(Members)).Map(_ => new ScaleSeries(members, notation ?? (static scale => Some(scale.ToString()))));
 
     public ScaleSeries Combine(ScaleSeries other)
         => new(Members + other.Members,
@@ -56,7 +57,7 @@ public sealed partial record ScaleSeries {
 
     public Option<DrawingScale> Fit((UnitsNet.Length Width, UnitsNet.Length Height) paper, (UnitsNet.Length Width, UnitsNet.Length Height) model)
         => Seq((Paper: paper.Width, Model: model.Width), (Paper: paper.Height, Model: model.Height)) is var axes
-            && axes.ForAll(static axis => DraftingConvention.Measured(axis.Paper) && DraftingConvention.Measured(axis.Model))
+            && axes.ForAll(static axis => SheetBounds.Measured(axis.Paper) && SheetBounds.Measured(axis.Model))
                 ? axes.Filter(static axis => axis.Model != UnitsNet.Length.Zero)
                     .Traverse(static axis => DrawingScale.Between(axis.Paper, axis.Model).ToOption()).As()
                     .Bind(limits => Fit(limits.Fold(Largest, static (held, limit) => held <= limit ? held : limit)))
@@ -79,9 +80,6 @@ public sealed partial record ScaleSeries {
         var insertion => (~insertion - 1, ~insertion),
     };
 
-    public Option<DrawingScale> Nearest(double ratio, double tolerance)
-        => DrawingScale.Observed(ratio).ToOption().Bind(target => Nearest(target, tolerance));
-
     public bool Equals([NotNullWhen(true)] ScaleSeries? other)
         => other is not null && (ReferenceEquals(this, other)
             || (_ordered.AsSpan().SequenceEqual(other._ordered) && Members.ForAll(scale => Notation(scale) == other.Notation(scale))
@@ -92,7 +90,7 @@ public sealed partial record ScaleSeries {
     public static readonly ScaleSeries Iso5455 = new(
         from exponent in toSeq(Range(-4, 6))
         from mantissa in Seq<BigInteger>(1, 2, 5)
-        select DrawingScale.Create(QuantityValue.FromPowerOfTen(mantissa, exponent)), static scale => Some(scale.ToString()));
+        select DrawingScale.Create(QuantityValue.FromPowerOfTen(mantissa, exponent)), static scale => Some(scale.ToString())) { Source = Publication.Iso5455.At("5") };
 
     public static readonly ScaleSeries Architectural = Imperial(
         from octave in toSeq(Range(0, 8))
@@ -114,6 +112,6 @@ public sealed partial record ScaleSeries {
             var pair when QuantityValue.IsInteger(pair.Paper.Inches * denominator) && QuantityValue.IsInteger(pair.Model.Inches * denominator)
                 => $"{pair.Paper.FeetInches.ToArchitecturalString(denominator)} = {pair.Model.FeetInches.ToArchitecturalString(denominator)}",
             _ => None,
-        });
+        }) { Source = Publication.Ncs.At("UDS 4.2, Commonly Used Scales") };
     }
 }

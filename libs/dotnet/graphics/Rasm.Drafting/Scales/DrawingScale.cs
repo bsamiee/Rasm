@@ -1,6 +1,7 @@
 using Rasm.Drafting.Sheets;
 using System.Globalization;
 using System.Numerics;
+using System.Text.RegularExpressions;
 using UnitsNet;
 
 namespace Rasm.Drafting.Scales;
@@ -8,7 +9,7 @@ namespace Rasm.Drafting.Scales;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<QuantityValue>(SkipToString = true, SkipIFormattable = true, SkipIParsable = true)]
-[ValidationError<DraftingReason>]
+[ValidationError<Fault<DraftingReason>>]
 public sealed partial class DrawingScale {
     public static DrawingScale Full { get; } = new(QuantityValue.One);
 
@@ -26,8 +27,6 @@ public sealed partial class DrawingScale {
     public double PaperPerModel => _value.ToDouble();
     public double ModelPerPaper => QuantityValue.Inverse(_value).ToDouble();
     public bool IsFull => _value == QuantityValue.One;
-    public bool IsReduction => _value < QuantityValue.One;
-    public bool IsEnlargement => _value > QuantityValue.One;
 
     public DrawingScale Inverse() => new(QuantityValue.Inverse(_value));
     public DrawingScale Compose(DrawingScale other) => new(QuantityValue.Reduce(_value * other._value));
@@ -39,17 +38,14 @@ public sealed partial class DrawingScale {
         => _value * _value <= lower._value * upper._value ? lower : upper;
 
     [MethodShape]
-    public static Fin<DrawingScale> Validated(QuantityValue ratio) => TryCreate(ratio, out DrawingScale? scale, out DraftingReason? fault) ? scale : fault;
+    public static Fin<DrawingScale> Validated(QuantityValue ratio) => TryCreate(ratio, out DrawingScale? scale, out Fault<DraftingReason>? fault) ? scale : fault;
 
     public static Fin<DrawingScale> FromTerms(BigInteger paper, BigInteger model)
-        => paper > 0 && model > 0
-            ? new DrawingScale(QuantityValue.Reduce(QuantityValue.FromTerms(paper, model)))
-            : new DraftingReason.ScaleTerms(string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}"));
+        => Fault.Unless(paper > 0 && model > 0, DraftingReason.Range, (paper, model))
+            .Map(_ => new DrawingScale(QuantityValue.Reduce(QuantityValue.FromTerms(paper, model))));
 
     public static Fin<DrawingScale> Between(UnitsNet.Length paper, UnitsNet.Length model)
-        => DraftingConvention.Positive(paper) && DraftingConvention.Positive(model)
-            ? Validated(paper / model)
-            : new DraftingReason.ScaleLengths(paper, model);
+        => Fault.Unless(SheetBounds.Positive(paper) && SheetBounds.Positive(model), DraftingReason.Range, (paper, model)).Bind(_ => Validated(paper / model));
 
     public static Fin<DrawingScale> Observed(double paperPerModel)
         => paperPerModel is > 0d and < double.PositiveInfinity
@@ -58,26 +54,39 @@ public sealed partial class DrawingScale {
                 : QuantityValue.FromDoubleRounded(paperPerModel))
             : Validated(paperPerModel);
 
-    public static Fin<DrawingScale> Parse(ReadOnlySpan<char> text) {
-        Span<System.Range> terms = stackalloc System.Range[3];
-        return text.Split(terms, ':') is 2
-            ? (Term(text, terms, 0), Term(text, terms, 1))
-                .Apply(static (paper, model) => new DrawingScale(QuantityValue.Reduce(QuantityValue.FromTerms(paper, model)))).As()
-            : new DraftingReason.ScaleTerms(text.ToString());
-    }
+    public static Fin<DrawingScale> Parse(string text)
+        => (text.Split(':'), text.Split('=')) switch {
+            ([var paper, var model], _) => (Term(text, paper), Term(text, model)).Apply(static (drawn, actual) => FromTerms(drawn, actual)).As().Bind(static scale => scale),
+            (_, [var paper, var model]) => (FeetInches(text, paper), FeetInches(text, model)).Apply(static (drawn, actual) => Between(drawn, actual)).As().Bind(static scale => scale),
+            _ => Fault.Of(DraftingReason.Unreadable, text),
+        };
 
-    private static Fin<BigInteger> Term(ReadOnlySpan<char> text, ReadOnlySpan<System.Range> terms, int index)
-        => BigInteger.TryParse(text[terms[index]].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && value.Sign > 0
+    private static Fin<BigInteger> Term(string text, string term)
+        => BigInteger.TryParse(term.AsSpan().Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && value.Sign > 0
             ? value
-            : new DraftingReason.ScaleTerms(text.ToString(), index);
+            : Fault.Of(DraftingReason.Unreadable, text);
+
+    private static Fin<UnitsNet.Length> FeetInches(string text, string side)
+        => Imperial.Match(side) is { Success: true, Groups: var groups }
+            ? (Whole(groups["feet"]) * 12 + Whole(groups["inches"]) + QuantityValue.FromTerms(Whole(groups["numerator"]), Whole(groups["denominator"], absent: 1))) switch {
+                var inches when QuantityValue.IsFinite(inches) => UnitsNet.Length.FromInches(inches),
+                _ => Fault.Of(DraftingReason.Unreadable, text),
+            }
+            : Fault.Of(DraftingReason.Unreadable, text);
+
+    private static BigInteger Whole(Group digits, int absent = 0) => digits.Success ? BigInteger.Parse(digits.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture) : absent;
+
+    [GeneratedRegex("""^\s*(?=.*\d)(?:(?<feet>\d+)\s*'\s*-?\s*)?(?:(?:(?<inches>\d+)(?:\s+(?<numerator>\d+)/(?<denominator>\d+))?|(?<numerator>\d+)/(?<denominator>\d+))\s*")?\s*$""",
+        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
+    private static partial Regex Imperial { get; }
 
     public override string ToString() {
         (BigInteger paper, BigInteger model) = Terms;
         return string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}");
     }
 
-    static partial void ValidateFactoryArguments(ref DraftingReason? validationError, ref QuantityValue value)
+    static partial void ValidateFactoryArguments(ref Fault<DraftingReason>? validationError, ref QuantityValue value)
         => (validationError, value) = QuantityValue.IsFinite(value) && value > QuantityValue.Zero
             ? (null, QuantityValue.Reduce(value))
-            : (new DraftingReason.ScaleRatio(value), value);
+            : (Fault.Of(DraftingReason.Range, value), value);
 }

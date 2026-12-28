@@ -147,7 +147,7 @@ internal static class SampleSheet {
         => (from file in MaterialFiles.Ask(state.Document, FileChoice.Save, "Save Sample Sheet", ".pdf")
             from stem in IO.lift(NamePart.From(Path.GetFileNameWithoutExtension(file.To())))
             from design in DesignMaterial.Resolve(finish.Design, state.Document)
-            let sheet = state.Bench.Delivery.Paper.Sheet(state.Bench.Delivery.Orientation)
+            let sheet = new Sheet(state.Bench.Delivery.Paper, state.Bench.Delivery.Orientation)
             from marks in Marks(state, finish with { Design = design }, sheet)
             from saved in Captures.Save(state.Document,
                 new CaptureOutput.Pdf(IterableNE.singleton<PdfSource>(new PdfSource.Blank(sheet, state.Bench.Delivery.Density, marks)), new PageText()),
@@ -158,7 +158,7 @@ internal static class SampleSheet {
     private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet) {
         DeliverySettings asked = state.Bench.Delivery;
         AgedDesign aged = AgedDesign.Of(finish.Design);
-        SampleLayout layout = new(sheet.Field.Inset(UnitsNet.Length.FromMillimeters(5)), !aged.Controls.IsEmpty);
+        SampleLayout layout = new(sheet.DrawingSpace.Inset(UnitsNet.Length.FromMillimeters(5)), !aged.Controls.IsEmpty);
         Seq<double> years = Seq(0d, asked.Oldest / 3d, asked.Oldest);
         return from read in +(LaidUnits.Read(state.Document, finish, UnitsNet.Length.FromMillimeters(0.5)).Map(static read => Some(read))
                    | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<(LaidUnits Laid, MaterialMaps Maps)>.None)))

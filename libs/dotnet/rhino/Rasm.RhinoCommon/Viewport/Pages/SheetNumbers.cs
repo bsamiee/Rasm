@@ -1,7 +1,7 @@
 using System.Globalization;
 using LanguageExt.ClassInstances;
-using Rasm.Drafting.Designations;
-using Rasm.Drafting.Issues;
+using Rasm.Drafting;
+using Rasm.Drafting.Naming;
 using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;

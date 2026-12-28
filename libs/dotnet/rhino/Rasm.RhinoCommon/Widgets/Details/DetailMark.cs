@@ -196,8 +196,10 @@ public closed record DetailMark {
         Vector2d normal = Normal(tangent);
         return length is > 0d and < double.PositiveInfinity && width is > 0d and < double.PositiveInfinity
             ? form switch {
-                TerminatorShape.Blank => [],
-                TerminatorShape.Circle circle => [new Dot(tip, length * circle.Radius, ink)],
+                TerminatorShape.Path { Vertices.IsEmpty: true } => [],
+                TerminatorShape.Circle { Filled: true } circle => [new Dot(tip, length * circle.Radius, ink)],
+                TerminatorShape.Circle circle => [new Path(toSeq(MathNet.Numerics.Generate.LinearSpacedMap(33, 0d, double.Tau, angle =>
+                    tip + (tangent * double.Cos(angle) + normal * double.Sin(angle)) * (length * circle.Radius))), ink, width)],
                 TerminatorShape.Path path => [new Path(path.Vertices.Map(at => tip + (tangent * at.Along + normal * at.Across) * length), ink, width) {
                     Fill = path.Filled ? Some(ink) : None,
                 }],
@@ -217,7 +219,7 @@ public closed record DetailMark {
 
 public sealed record DetailDimensionStyle(
     double ArrowLength, double TextGap, double ExtensionOffset, double ExtensionOverrun, Option<TerminatorShape> Start, Option<TerminatorShape> End) {
-    private static readonly TerminatorShape.Blank s_blank = new();
+    private static readonly TerminatorShape.Path s_blank = new([], Filled: false);
     private static readonly Lazy<HashMap<DimensionStyle.ArrowType, TerminatorShape>> s_arrows = new(static () => toHashMap(toSeq(Enum.GetValues<DimensionStyle.ArrowType>())
         .Choose(static type => Arrowhead.GetPoints(type) is { Length: > 0 } points
             ? Some((type, (TerminatorShape)new TerminatorShape.Path(toSeq(points).Map(static point => (Along: -point.X, Across: point.Y)).Strict(), Filled: type is not DimensionStyle.ArrowType.OpenArrow)))

@@ -1,0 +1,123 @@
+using Rasm.Drafting.Linework;
+using System.ComponentModel;
+using UnitsNet;
+
+namespace Rasm.Drafting.Sheets;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum ZoneDivision {
+    Centered,
+    Even,
+    Modular,
+}
+
+public sealed record ZoneGrid {
+    private ZoneGrid(ZoneDivision division, UnitsNet.Length size, string letters, ListSortDirection rows, ListSortDirection columns, UnitsNet.Length textHeight, SizeTable<bool> allEdges)
+        => (Division, Size, Letters, Rows, Columns, TextHeight, AllEdges) = (division, size, letters, rows, columns, textHeight, allEdges);
+
+    public ZoneDivision Division { get; }
+    public UnitsNet.Length Size { get; }
+    public string Letters { get; }
+    public ListSortDirection Rows { get; }
+    public ListSortDirection Columns { get; }
+    public UnitsNet.Length TextHeight { get; }
+    public SizeTable<bool> AllEdges { get; }
+    public Option<Clause> Source { get; private init; }
+
+    // --- [PUBLISHED]
+
+    public static readonly ZoneGrid Iso5457 = new(
+        ZoneDivision.Centered, UnitsNet.Length.FromMillimeters(50), RevisionScheme.Iso7200.Symbols, ListSortDirection.Descending, ListSortDirection.Ascending,
+        UnitsNet.Length.FromMillimeters(3.5m), new(Value: false, (UnitsNet.Length.FromMillimeters(210), true))) { Source = Publication.Iso5457.At("4.4") };
+    public static readonly ZoneGrid JisZ8311 = new(
+        ZoneDivision.Even, UnitsNet.Length.FromMillimeters(75), RevisionScheme.Iso7200.Symbols, ListSortDirection.Descending, ListSortDirection.Ascending,
+        UnitsNet.Length.FromMillimeters(3.5m), true) { Source = Publication.JisZ8311.At("10") };
+    public static readonly ZoneGrid AsmeY14 = new(
+        ZoneDivision.Even, UnitsNet.Length.FromInches(5.5m), RevisionScheme.Iso7200.Symbols, ListSortDirection.Ascending, ListSortDirection.Descending,
+        UnitsNet.Length.FromInches(0.24m), true) { Source = Publication.AsmeY14Part1.At("5.5 and Table 4-1") };
+    public static readonly ZoneGrid Ncs = new(
+        ZoneDivision.Modular, UnitsNet.Length.FromInches(1.5m), RevisionScheme.Iso7200.Symbols, ListSortDirection.Ascending, ListSortDirection.Ascending,
+        UnitsNet.Length.FromInches(QuantityValue.FromTerms(7, 32)), true) { Source = Publication.Ncs.At("UDS 2.3, Drawing Area Coordinate System") };
+
+    [MethodShape]
+    public static Fin<ZoneGrid> Validated(
+        ZoneDivision division, UnitsNet.Length size, string letters, ListSortDirection rows, ListSortDirection columns, UnitsNet.Length textHeight, SizeTable<bool> allEdges) {
+        Seq<char> repeated = toSeq(letters.CountBy(char.ToUpperInvariant).Where(static held => held.Value > 1).Select(static held => held.Key)).Strict();
+        return (Fault.Unless(Enum.IsDefined(division) && Enum.IsDefined(rows) && Enum.IsDefined(columns), DraftingReason.Range, (division, rows, columns)),
+                Fault.Unless(SheetBounds.Positive(size) && SheetBounds.Positive(textHeight), DraftingReason.Range, (size, textHeight)),
+                Fault.Unless(letters.Length > 0, DraftingReason.Empty, nameof(Letters)),
+                Fault.Unless(letters.All(char.IsLetter), DraftingReason.Characters, letters),
+                Fault.Unless(repeated.IsEmpty, DraftingReason.Repeated, string.Concat(repeated)))
+            .Apply((_, _, _, _, _) => new ZoneGrid(division, size, letters, rows, columns, textHeight, allEdges)).As();
+    }
+
+    // --- [LABELS]
+
+    internal Seq<UnitsNet.Length> Divisions(UnitsNet.Length side, UnitsNet.Length near, UnitsNet.Length far)
+        => (Division switch {
+            ZoneDivision.Centered => (int)QuantityValue.Round(side / (Size * 2), MidpointRounding.ToEven) is > 0 and var half
+                ? toSeq(Enumerable.Range(1 - half, 2 * half - 1)).Map(step => side / 2 + Size * step) : [],
+            ZoneDivision.Even => 2 * (int)QuantityValue.Round(side / (Size * 2), MidpointRounding.ToPositiveInfinity) is > 0 and var count
+                ? toSeq(Enumerable.Range(1, count - 1)).Map(step => side / count * step) : [],
+            ZoneDivision.Modular => toSeq(Enumerable.Range(1, int.Max(0, (int)QuantityValue.Round((far - near) / Size, MidpointRounding.ToPositiveInfinity) - 1)))
+                .Map(step => near + Size * step),
+        }).Filter(at => at > near && at < far).Strict();
+
+    internal string Row(int index, int count) {
+        (int cycle, int letter) = int.DivRem(Ordered(Rows, count, index), Letters.Length);
+        return new(Letters[letter], cycle + 1);
+    }
+
+    internal static int Ordered(ListSortDirection order, int count, int index)
+        => order switch {
+            ListSortDirection.Ascending => index,
+            ListSortDirection.Descending => count - 1 - index,
+        };
+}
+
+public sealed record SheetFrame {
+    private SheetFrame(UnitsNet.Length binding, SizeTable<UnitsNet.Length> border, LineWidth frameLine, LineWidth gridLine, Option<ZoneGrid> zones = default,
+        Option<(UnitsNet.Length Reach, LineWidth Line)> centring = default, Option<(UnitsNet.Length Long, UnitsNet.Length Short)> trimming = default)
+        => (Binding, Border, FrameLine, GridLine, Zones, Centring, Trimming) = (binding, border, frameLine, gridLine, zones, centring, trimming);
+
+    public UnitsNet.Length Binding { get; }
+    public SizeTable<UnitsNet.Length> Border { get; }
+    public LineWidth FrameLine { get; }
+    public LineWidth GridLine { get; }
+    public Option<ZoneGrid> Zones { get; }
+    public Option<(UnitsNet.Length Reach, LineWidth Line)> Centring { get; }
+    public Option<(UnitsNet.Length Long, UnitsNet.Length Short)> Trimming { get; }
+    public Option<Clause> Source { get; private init; }
+
+    // --- [PUBLISHED]
+
+    public static readonly SheetFrame Iso5457 = new(
+        UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), LineWidth.Width070, LineWidth.Width035, ZoneGrid.Iso5457,
+        (UnitsNet.Length.FromMillimeters(10), LineWidth.Width070), (UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(5))) {
+        Source = Publication.Iso5457.At("4.2 to 4.5"),
+    };
+    public static readonly SheetFrame JisZ8311 = new(
+        UnitsNet.Length.FromMillimeters(20), new(UnitsNet.Length.FromMillimeters(10), (UnitsNet.Length.FromMillimeters(420), UnitsNet.Length.FromMillimeters(20))),
+        LineWidth.Width050, LineWidth.Width050, ZoneGrid.JisZ8311, (UnitsNet.Length.FromMillimeters(5), LineWidth.Width050)) {
+        Source = Publication.JisZ8311.At("6, 7 and 10"),
+    };
+    public static readonly SheetFrame AsmeY14 = new(
+        UnitsNet.Length.FromInches(0.5m), UnitsNet.Length.FromInches(0.5m), LineGroup.Asme.Wide, LineGroup.Asme.Narrow, ZoneGrid.AsmeY14) {
+        Source = Publication.AsmeY14Part1.At("Table 4-1 and 5.6"),
+    };
+    public static readonly SheetFrame Ncs = new(
+        UnitsNet.Length.FromInches(1.5m), UnitsNet.Length.FromInches(0.75m), LineGroup.Ncs.ExtraWide, LineGroup.Ncs.Narrow, ZoneGrid.Ncs) {
+        Source = Publication.Ncs.At("UDS 2.3, Sheet Layout"),
+    };
+
+    [MethodShape]
+    public static Fin<SheetFrame> Validated(
+        UnitsNet.Length binding, SizeTable<UnitsNet.Length> border, LineWidth frameLine, LineWidth gridLine, Option<ZoneGrid> zones = default,
+        Option<(UnitsNet.Length Reach, LineWidth Line)> centring = default, Option<(UnitsNet.Length Long, UnitsNet.Length Short)> trimming = default)
+        => (binding.Cons(border.Value.Cons(border.Larger.Map(static row => row.Value)))
+                + centring.Map(static mark => mark.Reach).ToSeq()
+                + trimming.Map(static mark => Seq(mark.Long, mark.Short)).ToSeq().Flatten())
+            .Map(static (length, index) => Fault.Unless(SheetBounds.Measured(length), DraftingReason.Range, length, index)).Traverse(static held => held).As()
+            .Map(_ => new SheetFrame(binding, border, frameLine, gridLine, zones, centring, trimming));
+}

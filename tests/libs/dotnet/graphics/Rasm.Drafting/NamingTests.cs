@@ -1,4 +1,4 @@
-using Rasm.Drafting.Designations;
+using Rasm.Drafting.Naming;
 using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
@@ -25,16 +25,37 @@ public sealed class NamingTests {
     [InlineData("A-1O1")]
     [InlineData("1-101")]
     public void AStraySeparatorOrMisplacedCharacterCannotBecomeASheetNumber(string text)
-        => Assert.Equal(text, StandardName.From(NamingStandard.Uds, text).RequireFailure().Single<DraftingReason.NameBroken>().Text);
+        => Assert.True(StandardName.From(NamingStandard.Uds, text).IsFail);
+
+    [Fact]
+    public void ARefusedNameTellsWhichFieldIsWrongAndWhy() {
+        Assert.Equal([(Some("major-group"), "WAL", DraftingReason.Width)], Refusals(NamingStandard.Ncs, "A-WAL-FULL"));
+        Assert.Equal([(Some("discipline"), "K", DraftingReason.Unlisted)], Refusals(NamingStandard.Uds, "K-101"));
+        Assert.Equal([(Some("sequence"), "1O", DraftingReason.Characters)], Refusals(NamingStandard.Uds, "A-11O"));
+        Assert.Equal([(Some("number"), "", DraftingReason.Missing)], Refusals(NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A"));
+        Assert.Equal([(Option<string>.None, "X", DraftingReason.Surplus)], Refusals(NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A-1-X"));
+        Assert.Equal([(Option<string>.None, "-", DraftingReason.Surplus)], Refusals(NamingStandard.Uds, "A-101-"));
+        Assert.Equal([(Some("sector"), "ST", DraftingReason.Width)], Refusals(NamingStandard.Iso13567, "A-WALL--M-NST"));
+        Assert.True(NamingStandard.Ncs.Check("A-WALL-FULL").IsEmpty);
+    }
+
+    private static Seq<(Option<string> Field, string Found, DraftingReason Reason)> Refusals(NamingStandard standard, string text)
+        => standard.Check(text).Map(static row => (row.Field.Map(static field => field.Key), row.Found, row.Reason)).Strict();
+
+    [Fact]
+    public void ANameIsBuiltFromTheKeysOfItsStandard() {
+        HashMap<string, string> fields = HashMap(("project", "PRJ"), ("originator", "ORG"), ("functional", "ZZ"), ("spatial", "01"), ("form", "DR"), ("discipline", "A"), ("number", "0103"));
+
+        Assert.Equal("PRJ-ORG-ZZ-01-DR-A-0103", StandardName.Validated(NamingStandard.Iso19650, fields).ThrowIfFail().Text);
+        _ = Expect.FailedReason(StandardName.Validated(NamingStandard.Iso19650, fields.Add("status", "S2")), DraftingReason.Undeclared);
+    }
 
     [Fact]
     public void ASecondSequenceWouldLeaveSheetRenumberingAmbiguous() {
         NameField floor = new("floor", "0123456789", MinWidth: 1, MaxWidth: 2, Role: FieldRole.Sequence);
 
-        DraftingReason.Repeated rejected = NamingStandard.Validated("Tower", new NameLayout.Delimited('-'), [floor, floor with { Key = "sheet" }])
-            .RequireFailure().Single<DraftingReason.Repeated>();
-
-        Assert.Equal(["floor", "sheet"], rejected.Names);
+        Assert.Equal(Some("floor, sheet"), Expect.FailedReason(NamingStandard.Validated("Tower", new NameLayout.Delimited('-'), [floor, floor with { Key = "sheet" }]),
+            DraftingReason.Repeated).SubjectAs<string>());
     }
 
     [Fact]
@@ -49,9 +70,9 @@ public sealed class NamingTests {
         Assert.Equal(Some("AB"), parsed.Find("prefix"));
         Assert.True(parsed.Find("zone").IsNone);
         Assert.Equal(Some("CD"), parsed.Find("phase"));
-        Assert.Equal(0, NamingStandard.Validated("EmptyAlphabet", new NameLayout.Delimited('-'), [
+        Assert.Equal(Some(0), Expect.FailedReason(NamingStandard.Validated("EmptyAlphabet", new NameLayout.Delimited('-'), [
             new("code", "", MinWidth: 1, MaxWidth: 2),
-        ]).RequireFailure().Single<DraftingReason.InvalidField>().Index);
+        ]), DraftingReason.Range).Index);
     }
 
     [Fact]
@@ -100,8 +121,7 @@ public sealed class NamingTests {
             .Map(static (text, index) => (index, StandardName.From(NamingStandard.Uds, text).ThrowIfFail()));
         Seq<StandardName> reserved = Seq("A-104", "A-103").Map(static text => StandardName.From(NamingStandard.Uds, text).ThrowIfFail());
 
-        Seq<DraftingReason.NumberTaken> conflicts = StandardName.Renumber(pages, reserved).RequireFailure().Failures<DraftingReason.NumberTaken>();
-
-        Assert.Equal([(1, "A-103"), (2, "A-104")], conflicts.Map(static fault => (fault.Index, fault.Number.Text)));
+        Assert.Equal([(Some(1), Some("A-103")), (Some(2), Some("A-104"))], StandardName.Renumber(pages, reserved).RequireFailure().Faults<DraftingReason>()
+            .Map(static fault => (fault.Index, fault.SubjectAs<StandardName>().Map(static number => number.Text))));
     }
 }

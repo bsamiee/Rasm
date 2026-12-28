@@ -143,8 +143,9 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
              select written).Bracket());
 
     private static DimensionStyle.ArrowType Arrow(Terminator terminator)
-        => terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow,
-            oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot);
+        => terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, hollowArrow: DimensionStyle.ArrowType.OpenArrow,
+            openArrow: DimensionStyle.ArrowType.OpenArrow, rightAngleArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick,
+            dot: DimensionStyle.ArrowType.Dot, origin: DimensionStyle.ArrowType.Dot, slenderArrow: DimensionStyle.ArrowType.LongTriangle);
 
     private static IO<double> Advance(DimensionStyle staged)
         => Annotations.Metrics(staged.Font).Bind(static metrics => {

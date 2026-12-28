@@ -2,7 +2,6 @@ using System.IO.Hashing;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Drafting.Sheets;
-using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -32,7 +31,7 @@ public sealed partial class LayoutName {
         => validationError = string.IsNullOrWhiteSpace(value) ? Fault.Of(RhinoReason.Invalid, value) : null;
 }
 
-public sealed record FrameStyle(LineGroup Lines, ComponentRef<Layer> Layer, ComponentRef<DimensionStyle> Lettering) {
+public sealed record FrameStyle(ComponentRef<Layer> Layer, ComponentRef<DimensionStyle> Lettering) {
     public string Key { get; init; } = "sheet-frame";
 }
 
@@ -170,10 +169,9 @@ public static class Layouts {
         => from layer in style.Layer.Find(doc.Layers)
            from lettering in style.Lettering.Find(doc.DimStyles)
            let units = doc.PageUnits
-           let marks = sheet.Frame.Map(mark => mark switch {
-               FrameMark.Stroke stroke => Stroked(PlotWeight.Of(style.Lines.Width(stroke.Weight)).ToHost(), stroke.Points.Map(point => Placed(units, point)).Strict()),
-               FrameMark.Label label => Lettered(lettering, label.Text, Placed(units, label.Center), Quantities.As(label.Height, units)),
-           }).Strict()
+           let frame = sheet.Frame
+           let marks = (frame.Strokes.Map(stroke => Stroked(PlotWeight.Of(stroke.Width).ToHost(), stroke.Points.Map(point => Placed(units, point)).Strict()))
+               + frame.Labels.Map(label => Lettered(lettering, label.Text, Placed(units, label.At), Quantities.As(label.Height, units), label.Anchor))).Strict()
            let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => marks.Fold(stream.Integer(layer.Index), static (held, mark) => mark.Fields(held))).Id:N}"
            from definition in Defined(doc, name, style.Key, layer.Index, marks.Map(static mark => mark.Shape))
            from present in new ObjectTarget.Lookup(objects => objects.FindByUserString(style.Key, "*", caseSensitive: true, searchGeometry: false, searchAttributes: true,
@@ -214,15 +212,18 @@ public static class Layouts {
                 Step.Set(static (ObjectAttributes value) => value.PlotWeight, stroke)))));
 
     private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Stroked(double plotted, Seq<Point3d> points)
-        => (stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)),
+        => (stream => stream.Text(nameof(SheetMarks.Strokes)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)),
             use(() => new PolylineCurve(points)).Map<(GeometryBase, Option<double>)>(curve => (curve, plotted)));
 
     private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Lettered(
-        DimensionStyle lettering, string text, Point3d center, double height)
-        => (stream => stream.Text(nameof(FrameMark.Label)).Id(lettering.Id).Number(height).Text(text).Number(center.X).Number(center.Y),
-            use(Calls.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = center }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0)))
+        DimensionStyle lettering, string text, Point3d at, double height, LabelAnchor anchor)
+        => (stream => stream.Text(nameof(SheetMarks.Labels)).Id(lettering.Id).Number(height).Text(text).Number(at.X).Number(at.Y).Integer((int)anchor),
+            use(Calls.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = at }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0)))
                 .Bind(entity => EditStage.InPlace<TextEntity>().Apply(entity, [
-                    Step.Set(static (TextEntity held) => held.Justification, TextJustification.MiddleCenter),
+                    Step.Set(static (TextEntity held) => held.Justification, anchor switch {
+                        LabelAnchor.Center => TextJustification.MiddleCenter,
+                        LabelAnchor.Left => TextJustification.MiddleLeft,
+                    }),
                     Step.Set(static (TextEntity held) => held.TextHeight, height)]))
                 .Map<(GeometryBase, Option<double>)>(static entity => (entity, None)));
 

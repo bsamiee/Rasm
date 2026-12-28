@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Globalization;
 
-namespace Rasm.Drafting.Designations;
+namespace Rasm.Drafting.Naming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,6 +9,10 @@ public enum FieldRole {
     Code,
     Designator,
     Sequence,
+}
+
+public sealed record NameRefusal(Option<NameField> Field, string Found, DraftingReason Reason) {
+    internal Fault<DraftingReason> In(string text) => Fault.Of(Reason, Field.Map(field => $"{field.Key} '{Found}' in {text}").IfNone($"'{Found}' in {text}"));
 }
 
 public sealed record NameField(string Key, string Characters, int MinWidth = 1, Option<int> MaxWidth = default, bool Required = true, FieldRole Role = FieldRole.Code) {
@@ -25,6 +29,15 @@ public sealed record NameField(string Key, string Characters, int MinWidth = 1, 
             FieldRole.Code => Some(0),
             FieldRole.Designator => value is [var letter, ..] && s_disciplines.TryGetValue(letter, out int rank) ? Some(rank) : None,
             FieldRole.Sequence => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number >= FirstNumber ? Some(number) : None,
+        };
+
+    internal Option<DraftingReason> Refusal(ReadOnlySpan<char> value)
+        => (Fits(value.Length), value.ContainsAnyExcept(Characters), Role, Rank(value).IsSome) switch {
+            (false, _, _, _) => DraftingReason.Width,
+            (true, true, _, _) => DraftingReason.Characters,
+            (true, false, FieldRole.Designator, false) => DraftingReason.Unlisted,
+            (true, false, FieldRole.Sequence, false) => DraftingReason.Range,
+            _ => None,
         };
 
     internal int CompareTo(NameField other)

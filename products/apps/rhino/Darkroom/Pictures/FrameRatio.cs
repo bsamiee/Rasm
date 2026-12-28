@@ -16,7 +16,7 @@ internal closed record FrameRatio {
     internal sealed record Proportion(int Wide, int Tall) : FrameRatio;
 
     internal sealed record Paper(SheetSize Size, SheetOrientation Orientation, double Dpi = 300d) : FrameRatio {
-        public bool Metric => Size.Convention == DraftingConvention.Iso;
+        public bool Metric => Size.Convention.IsMetric;
 
         public UnitSystem PrintUnit => Metric ? UnitSystem.Centimeters : UnitSystem.Inches;
 

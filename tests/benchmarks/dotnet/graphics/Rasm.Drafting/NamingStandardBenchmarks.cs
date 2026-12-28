@@ -1,4 +1,4 @@
-using Rasm.Drafting.Designations;
+using Rasm.Drafting.Naming;
 using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
@@ -58,6 +58,6 @@ public class NamingStandardBenchmarks {
             string.Equals(parsed.Text, name, StringComparison.Ordinal)
             && parsed.Fields.Count >= mandatory
             && parsed.Fields.ForAll(static entry => entry.Value.Length > 0)
-            && StandardName.Validated(_standard, toHashMap(parsed.Fields)).Exists(rebuilt => string.Equals(rebuilt.Text, name, StringComparison.Ordinal)))));
+            && StandardName.Validated(_standard, toHashMap(parsed.Fields.Map(static entry => (entry.Field.Key, entry.Value)))).Exists(rebuilt => string.Equals(rebuilt.Text, name, StringComparison.Ordinal)))));
     }
 }
