@@ -548,9 +548,11 @@ auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::e
                 auto* const begun = translucent ? (awaited ? &*awaited : nullptr) : &awaited.emplace();
                 return present(begun, values::Rhino_error::missing).and_then([&](Viewport& into) { return draw(into, rhino_shading_event_kind_show_before_return); });
             };
-            const bool draws = live || magic_enum::enum_flags_test(flags, wanted);
-            awaited = draws ? std::move(awaited) : std::nullopt;
-            return require(draws, values::Rhino_error::declined).and_then([&] { return live ? in_view() : in_output(); });
+            const auto left_out = [&] {
+                awaited.reset();
+                return std::expected<void, values::Rhino_error>{std::unexpect, values::Rhino_error::declined};
+            };
+            return live ? in_view() : magic_enum::enum_flags_test(flags, wanted) ? in_output() : left_out();
         });
     });
 }
@@ -740,8 +742,7 @@ auto Shadings::release(rhino_handle handle) noexcept -> std::expected<void, valu
 
 auto rhino_shading_snapshot::visibility() -> std::expected<std::shared_ptr<const rhino::shading::Visibility>, rhino::values::Rhino_error> {
     const std::unique_lock held{gate};
-    drawn = drawn.or_else([this] { return std::optional{rhino::shading::Visibility::of(*engine, view)}; });
-    return *drawn;
+    return drawn ? *drawn : drawn.emplace(rhino::shading::Visibility::of(*engine, view));
 }
 
 namespace rhino::shading {

@@ -221,7 +221,7 @@ auto shown_instances(const CRhinoDisplayPipeline& pipeline, const Scene& scene, 
         };
         const auto mask = std::ranges::fold_left(std::views::enumerate(cutters), 0U, [&](std::uint32_t held, const auto& entry) {
             const auto& [index, cutter] = entry;
-            return held | (cuts(cutter) ? 1U << index : 0U);
+            return held | (cuts(cutter) ? 1U << static_cast<unsigned int>(index) : 0U);
         });
         return rhino_shading_visible{.instance = instance, .planes = mask, .shown = 0U};
     };
