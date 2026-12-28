@@ -83,22 +83,24 @@
             "source": "mvm-ag.ch, Sgraffito: the upper coat is scratched away while both are soft. The medallion of a star, eight petals and two rings is drawn here, one to a square meter, and a design hands the figure a drawing of its own",
             "tools": [{ "name": "scraper", "cut": { "feed": 0.006, "flat": 0.005, "flank": 1.6, "nose": 0.0002, "runout": 0.0001, "burr": 0.0002, "burr_width": 0.0009 }, "share": 1.0, "removal": 0.0024 }],
             "figure": {
-                "field": {
-                    "stage": "field_shape",
-                    "figures": [
-                        { "base": "ring", "shape": { "first": [0.37, 0.37, 2.0, 0.05] } },
-                        { "base": "ring", "shape": { "first": [0.42, 0.42, 2.0, 0.02] } },
-                        { "base": "star", "shape": { "first": [0.17, 0.17, 8.0, 0.235] } },
-                        { "base": "petal", "shape": { "first": [0.2033, 0.0842, 0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.0842, 0.2033, 0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [-0.0842, 0.2033, -0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [-0.2033, 0.0842, -0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [-0.2033, -0.0842, -0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [-0.0842, -0.2033, -0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.0842, -0.2033, 0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
-                        { "base": "petal", "shape": { "first": [0.2033, -0.0842, 0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } }
-                    ],
-                    "place": { "origin": [0.5, 0.5, 0.0] }
+                "outline": {
+                    "field": {
+                        "stage": "field_shape",
+                        "figures": [
+                            { "base": "ring", "shape": { "first": [0.37, 0.37, 2.0, 0.05] } },
+                            { "base": "ring", "shape": { "first": [0.42, 0.42, 2.0, 0.02] } },
+                            { "base": "star", "shape": { "first": [0.17, 0.17, 8.0, 0.235] } },
+                            { "base": "petal", "shape": { "first": [0.2033, 0.0842, 0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.0842, 0.2033, 0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [-0.0842, 0.2033, -0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [-0.2033, 0.0842, -0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [-0.2033, -0.0842, -0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [-0.0842, -0.2033, -0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.0842, -0.2033, 0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.2033, -0.0842, 0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } }
+                        ],
+                        "place": { "origin": [0.5, 0.5, 0.0] }
+                    }
                 }
             },
             "roughness": 0.7,
