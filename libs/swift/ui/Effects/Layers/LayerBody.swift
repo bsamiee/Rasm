@@ -37,7 +37,7 @@ internal import ShadingLayout
 
     internal var beside: (picture: FieldPicture?, refusal: RenderingError?) {
         let shown = [outline.drawing, heights].shared
-        return (shown.picture, shown.refusal ?? surface?.material.refusal)
+        return (shown.picture?.holding(.data), shown.refusal ?? surface?.material.refusal)
     }
 
     @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {

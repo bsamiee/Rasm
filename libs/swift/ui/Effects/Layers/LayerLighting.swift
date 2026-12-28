@@ -269,7 +269,10 @@ private struct LampHandles: ViewModifier {
             DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { value in
                 let held = grab.flatMap { grab in grab.start == value.startLocation ? grab : nil } ?? (value.startLocation, lighting.lamp(nearest: value.startLocation, within: reach, in: size))
                 grab = held
-                held.lamp.map { index in lighting.lamps[index].position = .fixed(UnitPoint(x: value.location.x / max(size.width, 1), y: value.location.y / max(size.height, 1))) }
+                switch held.lamp {
+                case let index?: lighting.lamps[index].position = .fixed(UnitPoint(x: value.location.x / max(size.width, 1), y: value.location.y / max(size.height, 1)))
+                case nil: ()
+                }
             })
     }
 }
