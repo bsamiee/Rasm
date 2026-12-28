@@ -29,10 +29,11 @@ public sealed class HostEventTests {
     }
 
     [Theory]
+    [InlineData(HeadlessSources.None, false, false)]
     [InlineData(HeadlessSources.Documents, true, false)]
     [InlineData(HeadlessSources.Application, false, false)]
     [InlineData(HeadlessSources.All, true, true)]
-    public async Task AnOpenHeadlessDocumentIsFollowedWhereItAndItsRhinoAreBothAskedFor(HeadlessSources sources, bool inWindow, bool windowless) {
+    public async Task FollowingAnAlreadyOpenHeadlessDocumentHonorsBothFiltersAndRestoresItsSetting(HeadlessSources sources, bool inWindow, bool windowless) {
         (bool headless, double before, double during, double after) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from prior in IO.lift(() => doc.ModelAbsoluteTolerance)
             from held in Scopes.Owned(DocumentEvents.Each(open => open.RuntimeSerialNumber == doc.RuntimeSerialNumber
@@ -69,6 +70,9 @@ public sealed class HostEventTests {
 
     // --- [NAMED_CALLBACKS]
 
+    private static IO<bool> Answered(NamedCallback name, string entry)
+        => name.Call(static _ => { }, args => Conversions.Present(args.TryGetBool(entry, out bool held), held));
+
     [Fact]
     public async Task ACallbackThatFailsToFinishCannotReportItselfHandled() {
         NamedCallback name = new(Guid.NewGuid().ToString());
@@ -78,21 +82,31 @@ public sealed class HostEventTests {
     }
 
     [Fact]
-    public async Task ACallbackHoldsItsNameAgainstALaterOneAndItsReleaseSparesASuccessor() {
+    public async Task ReleasingASupersededCallbackLeavesItsSuccessorCallable() {
         NamedCallback name = new(Guid.NewGuid().ToString());
-        (Fin<Unit> later, bool succeeded) = await RhinoHost.RunAsync(RhinoHost.Bound(
+        Assert.True(await RhinoHost.RunAsync(RhinoHost.Bound(
             from cleanup in Scopes.Released(() => HostUtils.RemoveNamedCallback(name.Name))
             from first in Scopes.Owned(name.Register(static _ => unitIO))
-            from second in name.Register(static _ => IO.fail<Unit>(Errors.Closed)).Bracket().Try().Run().As()
             from handled in name.Call(static _ => { }, NamedCallback.Handled)
             from replaced in IO.lift(() => {
                 HostUtils.RemoveNamedCallback(name.Name);
                 HostUtils.RegisterNamedCallback(name.Name, static (_, args) => args.Set("successor", value: true));
             })
             from released in first.Release
-            from answered in name.Call(static _ => { }, static args => Conversions.Present(args.TryGetBool("successor", out bool successor), successor))
-            select (second, answered)));
-        Expect.FailedReason(later, RhinoReason.Taken);
-        Assert.True(succeeded);
+            from answered in Answered(name, "successor")
+            select answered)));
+    }
+
+    [Fact]
+    public async Task ANameAlreadyRegisteredWithRhinoBelongsToTheOriginalCallback() {
+        NamedCallback name = new(Guid.NewGuid().ToString());
+        (Fin<Unit> attempt, bool original) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from cleanup in Scopes.Released(() => HostUtils.RemoveNamedCallback(name.Name))
+            from claimed in IO.lift(() => HostUtils.RegisterNamedCallback(name.Name, static (_, args) => args.Set("owner", value: true)))
+            from result in name.Register(static _ => unitIO).Bracket().Try().Run().As()
+            from answered in Answered(name, "owner")
+            select (result, answered)));
+        Expect.FailedReason(attempt, RhinoReason.Taken);
+        Assert.True(original);
     }
 }

@@ -52,7 +52,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ATypeMismatchRollsBackTheEarlierObjectAndCountsTheOffenderAmongSkippedOnes() {
+    public async Task ATypeMismatchAfterAnEditRollsBackTheEarlierObjectAndIdentifiesTheOffender() {
         (Guid line, Fin<Seq<Guid>> outcome, Point3d restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from protects in use(static () => new ObjectAttributes { Mode = ObjectMode.Locked })
             let locked = doc.Objects.AddPoint(new Point3d(1, 0, 0), protects)
@@ -113,7 +113,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ADeleteReportsEveryProtectedObjectAndTakesThemInOneUndoOnceProtectionIsIgnored() {
-        (Guid[] placed, Fin<Seq<Guid>> refused, bool standing, int records, Seq<Guid> removed, bool gone, ObjectMode[] restored) =
+        (Guid[] placed, Fin<Seq<Guid>> refused, bool standing, string[] undo, int redo, Seq<Guid> removed, bool gone, ObjectMode[] restored) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
                 from layer in use(static () => new Layer { Name = "Survey", IsLocked = true })
                 from locked in use(static () => new ObjectAttributes { Mode = ObjectMode.Locked })
@@ -128,16 +128,18 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
                 }), new Redraw.Silent())
                 from refused in ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(placed)), Prune.Delete).Try().Run().As()
                 let standing = placed.All(id => doc.Objects.FindId(id) is not null)
-                let records = doc.GetUndoRecords().Length + doc.GetRedoRecords().Length
+                let undo = doc.GetUndoRecords().Select(static record => record.Description).ToArray()
+                let redo = doc.GetRedoRecords().Length
                 let ids = new[] { placed[3], placed[1] }
                 from removed in ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(ids)), Prune.Delete, ObjectModes.Ignored)
                 let gone = ids.All(id => doc.Objects.FindId(id) is null)
                 from undone in Calls.Accepted(doc.Undo)
-                select (placed, refused, standing, records, removed, gone, ids.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Mode).ToArray())));
+                select (placed, refused, standing, undo, redo, removed, gone, ids.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Mode).ToArray())));
 
         Assert.Equal(Seq(1, 3, 4).Map(index => (Some(RhinoReason.Declined), Some(index), placed[index])),
             refused.RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index, Assert.IsType<Guid>(fault.Subject))));
-        Assert.Equal((true, 1), (standing, records));
+        Assert.Equal((true, 0), (standing, redo));
+        Assert.Equal(["Survey points"], undo);
         Assert.Equal([placed[3], placed[1]], removed);
         Assert.True(gone);
         Assert.Equal([ObjectMode.Hidden, ObjectMode.Locked], restored);
@@ -169,14 +171,15 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
     // --- [SECTIONS]
 
     [Fact]
-    public async Task ASectionAcrossTwoSolidsReturnsTheirPerimetersInTargetOrderAndLeavesTheActiveDocumentInPlace() {
+    public async Task ASectionAcrossTwoSolidsReturnsTheirDistinctPerimetersInTargetOrderAndLeavesTheActiveDocumentInPlace() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (uint? before, double[] lengths, uint? after) = await RhinoHost.RunAsync((
             from first in use(static () => Brep.CreateFromBox(new BoundingBox(0, 0, -1, 2, 3, 1)))
             from second in use(static () => Brep.CreateFromBox(new BoundingBox(5, 0, -1, 10, 7, 1)))
-            let ids = Seq(doc.Objects.AddBrep(second), doc.Objects.AddBrep(first))
+            let one = doc.Objects.AddBrep(first)
+            let two = doc.Objects.AddBrep(second)
             let prior = RhinoDoc.ActiveDoc?.RuntimeSerialNumber
-            from cuts in ObjectEdits.Sections(doc, new ObjectTarget.Ids(ids), Plane.WorldXY, nameof(Plane.WorldXY))
+            from cuts in ObjectEdits.Sections(doc, new ObjectTarget.Ids([two, one]), Plane.WorldXY, nameof(Plane.WorldXY))
             select (prior, cuts.Map(static cut => double.Round(Assert.IsType<Curve>(cut.Geometry, exactMatch: false).GetLength(), 3)).ToArray(),
                 RhinoDoc.ActiveDoc?.RuntimeSerialNumber)).Bracket().OnMainThread);
 

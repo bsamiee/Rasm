@@ -42,6 +42,22 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task AMissingBackupDirectoryCannotLeaveTheExportSelectionActive() {
+        FilePath path = FilePath.From(await fixtures.PathAsync("copy.3dm")).ThrowIfFail();
+        FolderPath missing = FolderPath.From(Path.Join(path.Folder.To(), "missing-backups")).ThrowIfFail();
+        ModelFormat format = ModelFormat.Default with { Backups = Some(new Backups(Some(missing))) };
+        (Guid before, Guid after, Fin<Seq<DocumentSave>> result) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from before in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from other in IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 2, 3)))
+            from selected in Calls.Accepted(() => doc.Objects.Select(before))
+            from attempt in doc.Write([new DocumentFile(path, format, new ObjectTarget.Ids([other]))]).Try().Run().As()
+            select (before, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id, attempt)));
+
+        Assert.Equal(missing, Assert.IsType<FolderPath>(Expect.FailedReason(result, RhinoReason.Missing).Subject));
+        Assert.Equal((before, false), (after, File.Exists(path)));
+    }
+
+    [Fact]
     public async Task HiddenAndLockedObjectsArriveShownInEveryFormatAndARefusedFormatLeavesEveryFile() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         FilePath At(string name) => FilePath.From(Path.Join(folder.FullName, name)).ThrowIfFail();
@@ -81,39 +97,44 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
 
     // --- [CONVERSIONS]
 
-    [Fact]
-    public async Task AFailedConversionPublishesNoOutputAndEndsOnlyABatchThatStopsAtFailures() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedConversionPublishesNoOutputAndOnlyContinueStartsTheNextItem(bool continueOnFailure) {
         FilePath rejected = FilePath.From(await fixtures.PathAsync("rejected.3dm")).ThrowIfFail();
         FilePath next = FilePath.From(await fixtures.PathAsync("next.3dm")).ThrowIfFail();
-        Error failure = Error.New(nameof(AFailedConversionPublishesNoOutputAndEndsOnlyABatchThatStopsAtFailures));
+        Error failure = Error.New(nameof(AFailedConversionPublishesNoOutputAndOnlyContinueStartsTheNextItem));
         Atom<Seq<ConversionProgress>> events = Atom(Seq<ConversionProgress>());
         FileConversion bad = new(new DocumentSource.Headless(), [rejected]) { Prepare = _ => IO.fail<Unit>(failure) };
         FileConversion good = new(new DocumentSource.Headless(), [next]) { Prepare = static doc => IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)).Map(unit) };
+        FileConversion[] attempted = continueOnFailure ? [bad, good] : [bad];
 
-        Seq<Fin<Seq<DocumentSave>>> stopped = await RhinoHost.RunAsync(DocumentFiles.Convert([bad, good], static _ => unitIO, continueOnFailure: false));
-        Assert.Same(failure, Assert.Single(stopped).RequireFailure());
-        Assert.False(File.Exists(next));
+        Seq<Fin<Seq<DocumentSave>>> results = await RhinoHost.RunAsync(
+            DocumentFiles.Convert([bad, good], step => events.SwapIO(rows => rows.Add(step)).Map(unit), continueOnFailure));
 
-        Seq<Fin<Seq<DocumentSave>>> continued = await RhinoHost.RunAsync(DocumentFiles.Convert([bad, good], step => events.SwapIO(rows => rows.Add(step)).Map(unit)));
-        Assert.Equal([true, false], continued.Map(static result => result.IsFail));
-        Assert.Equal((false, true), (File.Exists(rejected), File.Exists(next)));
-        Assert.Equal([(0, 2, bad, false), (0, 2, bad, true), (1, 2, good, false), (1, 2, good, true)],
+        Assert.Same(failure, results[0].RequireFailure());
+        Assert.Equal((attempted.Length, false, continueOnFailure), (results.Count, File.Exists(rejected), File.Exists(next)));
+        Assert.Equal(attempted.SelectMany(static (item, index) => new[] { (index, 2, item, false), (index, 2, item, true) }),
             events.Value.Map(static step => (step.Index, step.Count, step.Item, step.Result.IsSome)));
+        Assert.Same(failure, Assert.Single(events.Value[1].Result.ToSeq()).RequireFailure());
     }
 
     [Fact]
-    public async Task ACancelledConversionEndsABatchThatContinuesPastFailures() {
-        Atom<bool> prepared = Atom(value: false);
+    public async Task CancellationEscapesAContinuingBatchBeforeAnyLaterPreparation() {
+        Atom<Seq<ConversionProgress>> progress = Atom(Seq<ConversionProgress>());
         FileConversion cancelled = new(new DocumentSource.Headless()) { Prepare = static _ => IO.fail<Unit>(Errors.Cancelled) };
-        FileConversion next = new(new DocumentSource.Headless()) { Prepare = _ => prepared.SwapIO(static _ => true).Map(unit) };
+        FileConversion next = new(new DocumentSource.Headless());
+        Error failure = await DocumentFiles.Convert([cancelled, next], step => progress.SwapIO(rows => rows.Add(step)).Map(unit)).RequireFailureAsync();
 
-        Assert.True((await DocumentFiles.Convert([cancelled, next], static _ => unitIO).RequireFailureAsync()).Is(Errors.Cancelled));
-        Assert.False(prepared.Value);
+        Assert.True(failure.Is(Errors.Cancelled));
+        Assert.DoesNotContain(progress.Value, step => step.Item == next);
+        Assert.Same(cancelled, Assert.Single(progress.Value.Filter(static step => step.Result.IsNone)).Item);
     }
 
     // --- [IMPORTS]
 
     [Theory]
+    [InlineData(ReadMode.Reference, HostSetting.Enabled)]
     [InlineData(ReadMode.Insert, HostSetting.Enabled)]
     [InlineData(ReadMode.Import, HostSetting.Disabled)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
@@ -125,7 +146,8 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
         RhinoDoc active = await fixtures.TakeAsync(RhinoHost.Document);
         (Fin<Seq<Guid>> result, int activeCount, int headlessCount) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from result in doc.Read(new FileImport(path) { Mode = mode, ScaleGeometry = scaleGeometry }).Try().Run().As()
-            select (result, active.Objects.Count, doc.Objects.Count)));
+            let live = new ObjectEnumeratorSettings()
+            select (result, active.Objects.ObjectCount(live), doc.Objects.ObjectCount(live))));
 
         Expect.FailedReason(result, RhinoReason.Unsupported);
         Assert.Equal((0, 0), (activeCount, headlessCount));

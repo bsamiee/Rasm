@@ -40,6 +40,7 @@ public sealed class DocumentEventsTests {
             (from subscribed in pairs.Subscribe(document => finished.Swap(held => held.Add(document)))
              let kept = first.RuntimeSerialNumber
              from raised in IO.liftAsync(() => Task.Run(() => opened.Swap(_ => (1, kept))))
+             from edited in Commits.Commit(first, "Point", IO.lift(() => first.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
              from gone in RhinoHost.Headless(second => opened.SwapIO(_ => (2, second.RuntimeSerialNumber)))
              from settled in Seq(1, 2, 1).MapM(key => closed.SwapIO(_ => key))
              select kept).Bracket()));
