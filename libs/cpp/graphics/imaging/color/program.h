@@ -192,8 +192,8 @@ template <typename Answers = Step_numbers>
     const auto stepped_by = [&](const imaging_color_step_code code, const float4 light, const device uchar* const step, const uint place) __attribute__((always_inline)) -> float4 {
         switch (code) {
 #define IMAGING_COLOR_STEP_RUN(code, alpha, applied) \
-        case imaging_color_step_code_##code: \
-            return straight_worked<applied, metal_pixel_alpha_##alpha>(light, site, step, answers, place);
+    case imaging_color_step_code_##code: \
+        return straight_worked<applied, metal_pixel_alpha_##alpha>(light, site, step, answers, place);
             IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN)
 #undef IMAGING_COLOR_STEP_RUN
         }
