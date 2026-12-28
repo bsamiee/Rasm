@@ -13,6 +13,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
 from rasm.records.mappings import grouped
+from rasm.records.names import words
 from rasm.textures.materials.channels import map_kind, MapKind
 from rasm.textures.materials.texture_sets import TextureSet
 
@@ -66,9 +67,20 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def recognized(files: Iterable[Path], /) -> bool:
-        """Whether the names of some pictures tell the maps of one surface: its relief, or a color beside another map."""
-        roles = {kind for file in files for kind in map_kind(file).to_list()}
-        return not roles.isdisjoint({MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP}) or (MapKind.BASE_COLOR in roles and len(roles) > 1)
+        """Whether the names of some pictures tell the maps of one surface: its relief, or a color beside another map.
+
+        Returns:
+            True for a map set. A last letter counts only beside both a color and a normal, as `wall-n.jpg` can be its north side and `wall-d.jpg` the fourth picture of it.
+        """
+
+        def spelled(file: Path, /) -> bool:
+            *rest, last = words(file.stem) or ("",)
+            return len(last) != 1 or map_kind(Path("_".join(rest))).is_some()
+
+        told = {file: kind for file in files for kind in map_kind(file).to_list()}
+        roles = set(told.values())
+        held = roles if {MapKind.BASE_COLOR, MapKind.NORMAL} <= roles else {kind for file, kind in told.items() if spelled(file)}
+        return not held.isdisjoint({MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP}) or (MapKind.BASE_COLOR in held and len(held) > 1)
 
     @property
     def files(self) -> tuple[Path, ...]:
