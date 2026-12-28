@@ -49,7 +49,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Tables">
-        <EmbeddedResource Include="$(NativeSources)materials/deliveries.json" LogicalName="deliveries.json" WithCulture="false" />
         <FetchedResource Include="$(MaterialX)/bxdf/gltf_pbr.mtlx" Sha256="d1dffba044057c0e74186be56e9d4a415fa79636a51b4a15d34b021af28c976c" />
         <FetchedResource Include="$(MaterialX)/bxdf/open_pbr_surface.mtlx" Sha256="c4f44f9ec1445857a54850f2d70cba2becc9a3a0c15ede608c6c84640fe17cfb" />
         <FetchedResource Include="$(MaterialX)/bxdf/standard_surface.mtlx" Sha256="f026f71721ac3ab200b477653bd84a1c7c39d5adae7f197cb55ace289c3439b9" />
