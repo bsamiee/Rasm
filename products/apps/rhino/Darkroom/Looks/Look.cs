@@ -97,6 +97,8 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
         };
 }
 
+internal sealed record LookBasis(Guid Look, EffectChain Effects);
+
 internal closed record LookEdit(Guid Id) {
     internal sealed record Saved(Look Look) : LookEdit(Look.Id);
     internal sealed record Updated(Guid Look, EffectChain Effects) : LookEdit(Look);
