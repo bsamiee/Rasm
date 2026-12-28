@@ -19,9 +19,11 @@ dependencies = [
     "numpy",                      # Planes, crops and pairs
     "openimageio",                # Native codes of each picture read and written without resampling
     "rasm-blender-datablocks",
+    "rasm-blender-lights",        # Lamps, sky and flag of each light, inside Blender alone
     "rasm-blender-materials",     # Shaders of baked and downloaded maps, inside Blender alone
     "rasm-blender-nodes",         # Node trees those shaders lie in
     "rasm-cli",                   # Settings, folders, results as lines and exit statuses
+    "rasm-lighting-design",       # Rigs those are placed by
     "rasm-rasters[photos,video]", # Texture statistics, color transfer, display codes of stills, clips, camera raw and HEIC
     "rasm-records",               # Fault results
     "rasm-render-jobs",           # Files sent to a worker and its results read back

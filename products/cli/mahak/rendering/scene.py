@@ -20,6 +20,9 @@ import OpenImageIO
 
 from rasm.datablocks.rna.structs import resolve_path
 from rasm.datablocks.rna.writes import assigned
+from rasm.lighting_design.rigs import placement
+from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Card, Light, Sun
+from rasm.lights.placement import place_rig, remove_rig
 from rasm.mahak.rendering.drawings import Job, Report
 from rasm.mahak.views import shots, windows
 from rasm.mahak.views.frames import Frame
@@ -27,13 +30,11 @@ from rasm.mahak.views.lights import Rig
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.expressions import terms
-from rasm.nodes.expressions.lowering import lower_expressions
 from rasm.nodes.expressions.terms import Expr, Term
-from rasm.nodes.trees.editing import emptied, tree_of
-from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.nodes.trees.editing import emptied
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.rasters.files.buffers import by_rows
-from rasm.records.faults import combined, Outcome
+from rasm.records.faults import Outcome
 from rasm.records.mappings import grouped
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
@@ -619,35 +620,27 @@ def square(name: str, side: float, surface: Term, /) -> bpy.types.Mesh:
     return mesh
 
 
+def bearing(azimuth: float, /) -> float:
+    """Radians from the camera's side toward its right, of degrees counted from its right away from it."""
+    return math.remainder(math.radians(azimuth + 90.0), math.tau)
+
+
 def lit(scene: bpy.types.Scene, rig: Rig, span: float, gain: tuple[float, float, float], /) -> None:
-    """Replaces the lamps of a scene by a rig that puts the same light on a card facing its lamps whichever they are, times a gain for each primary.
+    """Lights a scene by a rig in place of the last one, so that a card in the plane reads the same whichever its lamps are, times a gain for each primary.
 
     Lamps are suns of the angle each spans, which light the whole window alike. A flag shows in what the thing
     reflects and never to the camera.
-
-    Raises:
-        TypeError: Blender made another kind of lamp.
     """
-    previous = tuple(held for held in scene.objects if held.name.startswith("lit"))
-    bpy.data.batch_remove(ids=(*previous, *(held.data for held in previous if held.data is not None)))
-    world = scene.world or required(emptied(bpy.data.worlds.new("sky")))
-    color, level = terms.vector("MULTIPLY", Expr.of(bpy.types.ShaderNodeBlackbody, rig.kelvin), gain), max(gain) or 1.0
-    sky = lower_expressions(bpy.types.ShaderNodeTree, Expr.of(bpy.types.ShaderNodeOutputWorld, Expr.of(bpy.types.ShaderNodeBackground, color, rig.sky)))
-    required(combined(sky, tree_of(world)).bind(lambda nodes, tree: reconcile_tree(nodes, tree, NAMESPACE)))
-    scene.world = world
-    for lamp in rig.lamps:
-        toward = Vector(lamp.direction)
-        match bpy.data.lights.new("lit", "SUN"):
-            case bpy.types.SunLight() as sun:
-                sun.energy, sun.angle, sun.use_temperature, sun.temperature = level * lamp.share * math.pi / max(abs(toward.z), 0.05), math.radians(lamp.width), True, lamp.kelvin
-                sun.color = tuple(share / level for share in gain)
-                placed(scene, "lit", sun).rotation_euler = toward.to_track_quat("Z", "Y").to_euler()
-            case refused:
-                raise TypeError(refused)
-    if rig.flag is not None:
-        facing = Vector(rig.flag.direction)
-        card = placed(scene, "lit", square("lit", 2.0 * span * math.tan(math.radians(rig.flag.width) / 2.0), None))
-        card.location, card.rotation_euler, card.visible_camera = 2.0 * span * facing, facing.to_track_quat("Z", "Y").to_euler(), False
+    lamps = tuple(
+        Light(emitter=Sun(), azimuth=bearing(lamp.azimuth), elevation=math.radians(lamp.elevation), size=math.radians(lamp.width), stops=math.log2(lamp.share), temperature=lamp.kelvin)
+        for lamp in rig.lamps
+        if lamp.share > 0.0
+    )
+    sky = AmbientLight(temperature=rig.kelvin, stops=math.log2(rig.sky)) if rig.sky > 0.0 else None
+    flags = tuple(Card(azimuth=bearing(flag.azimuth), elevation=math.radians(flag.elevation), size=math.radians(flag.width)) for flag in (rig.flag,) if flag is not None)
+    metered = placement.Rig(illuminance=rig.illuminance, meter=Angle(elevation=math.pi / 2.0), color_strength=1.0, lights=lamps, ambient=sky, cards=flags)
+    red, green, blue = (2.0**metered.exposure * share for share in gain)
+    required(place_rig(scene, metered, namespace=NAMESPACE, reach=span, gel=(red, green, blue)))
 
 
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
@@ -708,6 +701,7 @@ def carded(rig: Rig, scratch: Path, /) -> tuple[float, float, float]:
     behind = bool(rig.lamps) and all(lamp.elevation < 0.0 for lamp in rig.lamps)
     Camera(width=1.0, away=3.0, elevation=math.radians(-90.0 if behind else 90.0), parallel=True, target=(0.0, 0.0), size=(16, 16)).placed(scene)
     red, green, blue = (traced(scene, (0, 0, 16, 16), scratch).mean((0, 1)) / GRAY).tolist()
+    required(remove_rig(scene, namespace=NAMESPACE))
     bpy.data.batch_remove(ids=(scene,))
     return red, green, blue
 
