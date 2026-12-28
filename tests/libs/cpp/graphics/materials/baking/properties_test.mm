@@ -215,14 +215,14 @@ auto specimens() {
                     @"nodes" : @{@"base" : @"branching", @"spacing" : @0.05}},
                 0x1p-8F,
                 {},
-                "material_poles/fence"),
+                "material_units/culm_fence+material_sawing/fence_culm"),
             observe(
                 @{@"stage" : @"material_lashing",
                     @"base" : @"crossed_twine",
                     @"spacing" : @0.04},
                 0x1p-10F,
                 {},
-                "material_poles/fence"),
+                "material_units/culm_fence+material_sawing/fence_culm"),
             observe(@{@"stage" : @"material_pointing", @"base" : @"floor_dirt", @"joint" : @"concave"}, 0x1p-13F, {}, "material_units/plank_floor+material_sawing/plain+material_log/oak")
     };
 }

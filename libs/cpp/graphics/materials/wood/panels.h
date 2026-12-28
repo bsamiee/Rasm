@@ -59,7 +59,8 @@ typedef struct material_pressed_fibers {
     float skin PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth over which the one falls toward the other, to 1/e") USUAL(0.0005F, 0.004F);
     float bundle PARAMETER(parameter_unit_meter, 0.0001F, 0.05F, "Width of the widest bundle of fibers") USUAL(0.0003F, 0.003F);
     float flatness PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Width of a bundle over its height, as the press laid them flat") USUAL(1.0F, 8.0F);
-    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the contrast between bundles, 1 where it drifts smoothly, 0.4 for a ragged one and 4 for bundles of one size alone") USUAL(0.3F, 1.0F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the contrast between bundles, 1 where it drifts smoothly, 0.4 for a ragged one and 4 for bundles of one size alone")
+        USUAL(0.3F, 1.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of density between bundles") USUAL(0.02F, 0.3F);
     float fuzz PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height cut fibers stand up where the body is loosest") USUAL(0.0F, 0.0002F);
 } material_pressed_fibers;
@@ -150,9 +151,8 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         const Lumen_sample crack = checks.opened(start.stock, ply.ply.thickness, start.element);
         const float mouth = lumen_mouth(1.0F - metal::abs(start.stock.normal().z), 1.0F);
         const auto face = sheet.state.surface;
-        const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
-            face, float4(lumen_light(face.base.rgb, mouth), face.base.a), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
-        return Wood_sample::celled(sheet.state.with<&Surface_state::surface>(phase_mixed(face, lumen, crack.share.value)), sheet.solid, sheet.pore.crossed(crack)).raised(-crack.depth);
+        return Wood_sample::celled(sheet.state.with<&Surface_state::surface>(with_lumens(face, lumen_light(face.base.rgb, mouth), mouth, crack.share.value)), sheet.solid, sheet.pore.crossed(crack))
+            .raised(-crack.depth);
     };
     return checks.spacing * checks.width * checks.depth * (ply.ply.thickness - checks.thinnest) > 0.0F ? checked() : sheet.state;
 }

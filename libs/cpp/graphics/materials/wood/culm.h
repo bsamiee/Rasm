@@ -25,23 +25,6 @@
 
 typedef enum __attribute__((enum_extensibility(closed))) material_stalk : uint32_t { material_stalk_internode, material_stalk_node, material_stalk_hollow } material_stalk;
 
-typedef struct ROLE(finish, 0.3F) material_poles {
-    float radius PARAMETER(parameter_unit_meter, 0.001F, 5.0F, "Radius of a pole, that of the stalk or log cut into it") USUAL(0.005F, 0.15F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Farthest a pole is thinner than that, over the radius") USUAL(0.0F, 0.3F);
-    float gap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between the thickest poles, touching at 0") USUAL(0.0F, 0.005F);
-    float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the poles run in, toward their tips");
-    float bow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a pole strays sideways, over its radius") USUAL(0.0F, 0.2F);
-    float bow_length PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Length over which it strays") USUAL(0.3F, 3.0F);
-    float reversed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the poles laid with their tips the other way");
-    float split PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the poles split in half and laid with the hollow in view");
-    float wall PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Thickness of the wall a split shows, the radius for a solid pole") USUAL(0.003F, 0.02F);
-    uint32_t seed SEED("Draw of the poles");
-#ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1>;
-#endif
-    STAGE
-} material_poles;
-
 typedef struct material_culm_nodes {
     packed_float3 color COLOR("Color of the tissue across a node, linear Rec.709");
     packed_float3 scar COLOR("Color of the rim the fallen sheath left and of a bud");
@@ -73,7 +56,7 @@ typedef struct ROLE(substance, 0.3F) material_culm {
     material_fibers fibers;
     material_culm_nodes nodes;
     material_spots stains MEANING("Mold and lichen that spot the skin of an old stalk");
-    float radius PARAMETER(parameter_unit_meter, 0.001F, 0.5F, "Radius of the skin, that of the pole it fills") USUAL(0.01F, 0.08F);
+    float radius PARAMETER(parameter_unit_meter, 0.001F, 0.5F, "Radius of the skin, that of the round piece it fills") USUAL(0.01F, 0.08F);
     float wall PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Thickness of the wall under it, the radius for a solid stalk") USUAL(0.005F, 0.02F);
     float size PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Median diameter of a strand") USUAL(0.0003F, 0.0015F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Halvings and doublings their diameters reach either side of the median") USUAL(0.0F, 0.6F);
@@ -113,40 +96,11 @@ struct Culm_node {
     Dual<2> dust = 0.0F;
     Dual<2> bud = 0.0F;
     Dual<2> channel = 0.0F;
+    Dual<2> crossing MEANING("Share of the tissue that belongs to the wall across it") = 0.0F;
+    float veering MEANING("Change of that share per meter along the stalk") = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [POLES]
-
-inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(bow_length, 0.0F), float2(0.0F, 2.0F * radius + gap), heading}}}; }
-
-[[gnu::always_inline]] inline auto material_poles::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float lowest = 0.05F;
-    const Pattern_steps row = spacings()[0];
-    const Laid_rows course = Laid_rows::fitted(row.angle, row.along.x, row.up.y, held.period);
-    const float2 point = held.stock.point.xy;
-    const Laid_row pole = course.row(point, course.below(point, 0.0F), 0.0F, seed);
-    const metal::float2x2 steps(held.stock.dx.xy, held.stock.dy.xy);
-    const Dual<2> run = pole.along.pulled_back(steps);
-    const Dual<2> across = pole.across.pulled_back(steps) - 0.5F * course.pitch;
-    const float4 draw = unit_draws(pole.draw);
-    const float4 laid = unit_draws(pcg(pole.draw));
-    const float thick = radius * (1.0F - spread * draw.x);
-    const float tip = laid.x < reversed ? -1.0F : 1.0F;
-    const Dual<2> beside = across - (0.5F * bow * thick) * cospi(2.0F * (run / course.step + draw.y) - 0.5F);
-    const float bore = metal::max(thick - wall, 0.0F);
-    const auto arched = [&](const float reach) { return sqrt(max(reach * reach - beside * beside, lowest * lowest * reach * reach)); };
-    const auto opened = [&] { return metal::abs(beside.value) < bore ? -arched(bore) : Dual<2>(); };
-    const Dual<2> front = laid.y < split ? opened() : arched(thick);
-    const float scale = radius / thick;
-    const Surface_location stock = Surface_location::of({{{(run + draw.z * course.step) * (tip * scale), beside * scale, front * scale}}});
-    const float seen = frequency_clamp(held.stock.footprint() / course.pitch);
-    return held
-        .with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::contact>(
-            stock, pole.draw.x, abs(beside) - thick, metal::max(course.pitch - 2.0F * metal::abs(beside.value), 0.0F))
-        .raised((front - radius) * seen + hidden(across, 1.0F, seen));
-}
 
 // --- [NODES]
 
@@ -161,16 +115,17 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
         const float4 draw = unit_draws(int4(place, 1, 0, 0), stalk);
         const Dual<2> above = along - (number + stray * (2.0F * draw.x - 1.0F)) * pitch;
         const auto dusted = [&] { return shape_coverage(above) * exp(min(above, 0.0F) / dust_reach) * dusting; };
+        const Dual<2> beyond = above * (1.0F / width) - 0.5F;
+        const Dual<2> crossing = exp(-squared(beyond));
         const bool branched = draw.y < buds && bud > 0.0F;
         const Dual<2> swell = mound(above - width, 0.5F * width, pixel);
-        const Culm_node ringed{
-            .swell = max(held.swell, swell),
-            .ridge = max(held.ridge, swell * (branched ? branched_rise : rise)),
-            .rim = max(held.rim, mound(above, 0.15F * width, pixel)),
-            .dust = dusting * dust_reach > 0.0F ? max(held.dust, dusted()) : held.dust,
-            .bud = held.bud,
-            .channel = held.channel
-        };
+        const Culm_node ringed = with<&Culm_node::swell, &Culm_node::ridge, &Culm_node::rim, &Culm_node::dust, &Culm_node::crossing, &Culm_node::veering>(held,
+            max(held.swell, swell),
+            max(held.ridge, swell * (branched ? branched_rise : rise)),
+            max(held.rim, mound(above, 0.15F * width, pixel)),
+            dusting * dust_reach > 0.0F ? max(held.dust, dusted()) : held.dust,
+            max(held.crossing, crossing),
+            crossing.value > held.crossing.value ? -2.0F / width * beyond.value * crossing.value : held.veering);
         const auto budded = [&] {
             const Dual<2> turned = angle - (side + 0.5F * float(place & 1));
             const Dual<2> beside = (turned - metal::rint(turned.value)) * (math_tau * radius);
@@ -194,24 +149,20 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
     // --- [NODES]
 
     const bool downward = metal::abs(at.dy.x) > metal::abs(at.dx.x);
-    const float drawn_out = downward ? safe_div(metal::abs(at.dy.x), metal::length(held.site.dy)) : safe_div(metal::abs(at.dx.x), metal::length(held.site.dx));
+    const Surface_unit piece = held.unit;
+    const bool pieced = present(float3(piece.half_extent).xy);
+    const float walked = pieced ? metal::abs(downward ? piece.within.dy.x : piece.within.dx.x) : metal::length(downward ? held.site.dy : held.site.dx);
+    const float laid = pieced ? 2.0F * piece.half_extent.x : downward ? held.period.length.y : held.period.length.x;
     const Lattice_repeat beat =
-        Lattice_repeat::fitted(Pattern_period(float2((downward ? held.period.length.y : held.period.length.x) * drawn_out, 0.0F), held.period.stretch), float2(nodes.spacing, 1.0F));
+        Lattice_repeat::fitted(Pattern_period(float2(laid * safe_div(metal::abs(downward ? at.dy.x : at.dx.x), walked), 0.0F), held.period.stretch), float2(nodes.spacing, 1.0F));
     const bool jointed = nodes.spacing * nodes.width > 0.0F;
     const Culm_node node = jointed ? nodes.around(stem[0], angle, radius, beat, at.footprint(), stalk) : Culm_node{};
-    const auto crossed = [&]() -> Dual<3> {
-        const float number = metal::rint(at.point.x / beat.pitch.x);
-        const float stray = nodes.stray * (2.0F * unit_draws(int4(int(beat.wrapped(float2(number, 0.0F)).x), 1, 0, 0), stalk).x - 1.0F);
-        const Dual<3> beyond = (Dual<3>::variable(at.point.x, 0) - ((number + stray) * beat.pitch.x + 0.5F * nodes.width)) * (1.0F / nodes.width);
-        return exp(-(beyond * beyond));
-    };
-    const Dual<3> node_profile = jointed ? crossed() : Dual<3>();
-    const Dual<2> crossing = along(node_profile, at);
+    const Dual<2> crossing = node.crossing;
     const float2 sway = crossing.value * nodes.sway > 0.0F ? nodes.sway * (2.0F * unit_draws(int4(int2(metal::floor(at.point.yz / nodes.width)), 2, 0), stalk).xy - 1.0F) : float2(0.0F);
 
     // --- [STRANDS]
 
-    const float3 heading = safe_normalize(float3(1.0F, -sway * node_profile.slope.x));
+    const float3 heading = safe_normalize(float3(1.0F, -sway * node.veering));
     const Grain_point grain{length(stem[1], stem[2]), stem[0], stem[1] + crossing * sway.x, stem[2] + crossing * sway.y};
     const Dual<2> bundle = self_affine(grain.position().at, float3(fibers.length, fibers.bundle, fibers.bundle), fibers.hurst, branch(stalk, 3U)).height;
     const Dual<2> reach = length(grain.across, grain.through);
@@ -268,9 +219,7 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
         cellulose_index,
         mixed_roughness(mixed_roughness(fibers.roughness, skin_roughness, covered.value), 1.0F, waxed),
         metal::mix(fibers.diffuse_roughness, 1.0F, waxed));
-    const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
-        face, float4(lumen_light(vascular, mouth), 1.0F), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
-    const auto finished = phase_mixed(face, lumen, pore.share.value);
+    const auto finished = with_lumens(face, lumen_light(vascular, mouth), mouth, pore.share.value);
     const Dual<2> ridges = node.ridge + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
     const Dual<2> relief = ridges * outer + sealed * max(-stem[2], 0.0F) + bundle * (fibers.swelling * (1.0F - share)) - pore.depth;
     const Dual<2> walls = mix(fibers.spread(at, heading, (1.0F - share.value) * (1.0F - covered.value)), Dual<2>(), pore.share);
@@ -303,8 +252,9 @@ inline auto material_lashing::spacings() const -> metal::array<Pattern_steps, 1>
         const Laid_rows rows = Laid_rows::fitted(ties.angle, ties.along.x, ties.up.y, held.period);
         const metal::float2x2 steps(held.site.dx.xy, held.site.dy.xy);
         const float2 run = rows.axes[0] * steps;
-        const float rate = safe_div(metal::dot(float2(held.stock.dx.y, held.stock.dy.y), run), metal::length_squared(run));
-        const float middle = metal::dot(held.site.point.xy, rows.axes[0]) - safe_div(held.stock.point.y, rate);
+        const Surface_location pole = held.unit.within;
+        const float rate = safe_div(metal::dot(float2(pole.dx.y, pole.dy.y), run), metal::length_squared(run));
+        const float middle = metal::dot(held.site.point.xy, rows.axes[0]) - safe_div(pole.point.y, rate);
         const float2 climb = bearing(lean);
         const float tangent = climb.y / climb.x;
         const float half_turns = 0.5F * float(turns);

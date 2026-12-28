@@ -439,6 +439,12 @@ static inline auto between_lumens(const float3 mean, const float mouth, const fl
     return safe_div(2.0F * mean, linear + metal::sqrt(metal::max(linear * linear - 4.0F * (1.0F - open) * (1.0F - mouth) * mean, 0.0F)));
 }
 
+static inline auto with_lumens(const metal_surface_properties face, const float3 floor, const float mouth, const float share) -> metal_surface_properties {
+    const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
+        face, float4(floor, face.base.a), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
+    return phase_mixed(face, lumen, share);
+}
+
 // --- [GROWTH]
 
 static inline auto sample_buds(const material_buds buds, const Stem_point stem, const float radius, const metal::float2x3 pixel, const uint field) -> Stem_point {
@@ -1053,9 +1059,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     const float3 tunnel_floor = metal::mix(lumen_light(tint, M_2_PI_F), float3(defects.borers.dust), defects.borers.packed);
     const float3 split_floor = lumen_light(tint, lumen_mouth(0.0F, defects.shakes.depth));
     const float3 floors = porous.value * cell_floor + eaten.value * tunnel_floor + parted.value * split_floor;
-    const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
-        face, float4(safe_div(floors, float3(porous.value + eaten.value + parted.value), cell_floor), 1.0F), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
-    const auto finished = phase_mixed(face, lumen, pore.share.value);
+    const auto finished = with_lumens(face, safe_div(floors, float3(porous.value + eaten.value + parted.value), cell_floor), mouth, pore.share.value);
     const auto barked = [&](const Surface_state board_face) {
         const Dual<2> beyond = point.limb == 0U ? straight.growth - stem.radius : Dual<2>(-stem.radius);
         const Dual<2> outside = beyond - bark_thickness;
