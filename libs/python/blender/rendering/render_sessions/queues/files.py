@@ -23,10 +23,10 @@ from rasm.datablocks.rna.writes import assigned
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
+from rasm.records.locks import with_lock
 from rasm.render_jobs.outputs import NumberKey, Output
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import FixedCamera, Job, RenderQueue
-from rasm.render_jobs.queues.leases import leased
 from rasm.render_jobs.workers.commands import RunCommand
 from rasm.render_outputs.paths.templates import OutputPath
 from rasm.render_outputs.view_layers.passes import PassFlags
@@ -70,7 +70,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
             catch(staging.rename, exception=OSError)(folder)
             .map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
             .bind(lambda _: arguments.target.sent(queue, host))
-            .bind(lambda issued: receipt.written(Sent(queue=queue, target=arguments.target, issued=(issued,))))
+            .bind(lambda issued: receipt.write(Sent(queue=queue, target=arguments.target, issued=(issued,))))
         )
 
     def refused(faults: Faults) -> Outcome[Path]:
@@ -89,7 +89,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
                 .map(lambda _: 0)
             )
 
-    return leased(host.files.lease(arguments.plan), held)
+    return with_lock(host.files.lease(arguments.plan), held, timeout=datetime.timedelta())
 
 
 def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: Path, day: datetime.date, part: int, scope: JobScope, /) -> Outcome[Job]:

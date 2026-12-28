@@ -250,7 +250,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             return combined(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda *_: None)
 
         with ExitStack() as rollback:
-            written = commit(staged(rollback).bind(lambda _: self.record(identity).written(current)), rollback)
+            written = commit(staged(rollback).bind(lambda _: self.record(identity).write(current)), rollback)
         return written.bind(published)
 
     # --- [RECORDING]
@@ -302,7 +302,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 remove = identity.telemetry.reported(remove_file)
                 return (
                     remove_on_exit(rollback, remove, placed_file(canonical_path, frame).map(lambda _: frame))
-                    .bind(lambda _: remove_on_exit(rollback, remove, settings.written(snapshot)))
+                    .bind(lambda _: remove_on_exit(rollback, remove, settings.write(snapshot)))
                     .map(lambda _: None)
                 )
 

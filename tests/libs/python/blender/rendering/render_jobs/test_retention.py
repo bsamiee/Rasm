@@ -1,5 +1,6 @@
 """Receipt ownership and removal across shared and nested inventories."""
 
+from datetime import timedelta
 import os
 from pathlib import Path
 
@@ -7,9 +8,9 @@ from expression import Ok
 from expression.collections import seq
 import msgspec
 
+from rasm.records.locks import with_lock
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RenderQueue
-from rasm.render_jobs.queues.leases import leased
 from rasm.render_jobs.queues.progress import Ending, Progress
 from rasm.render_jobs.workers.commands import HostCommands
 from rasm.testing.outcomes import settled
@@ -64,7 +65,7 @@ def test_completed_queue_does_not_retain_another_completed_queues_receipts(local
     snapshot.with_suffix(".raw").mkdir()
     other = msgspec.structs.replace(local_queue, extension="other")
     settled(host.files.recorded(other))
-    settled(host.files.progress(other.stem).written(Progress(queue=other.key, ending=Ending.SUCCEEDED)))
+    settled(host.files.progress(other.stem).write(Progress(queue=other.key, ending=Ending.SUCCEEDED)))
 
     assert host.files.completed(local_queue) == Ok(None)
     assert not producer.raw_path.exists()
@@ -100,7 +101,7 @@ def test_pruning_offers_the_last_written_run_first_and_leaves_a_held_one(local_q
         offered.append(keys)
         return ()
 
-    assert leased(host.files.lease(held), lambda: host.files.pruned(none)) == Ok(None)
+    assert with_lock(host.files.lease(held), lambda: host.files.pruned(none), timeout=timedelta()) == Ok(None)
     assert offered == [(held, stale)]
     assert host.files.inventory(held).path.is_file()
     assert not host.files.path(stale, RunFile.LOG).parent.exists()

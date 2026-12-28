@@ -275,7 +275,7 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
             rollback.callback(identity.telemetry.reported(assigned), queued, {("plan",): queued.plan})
             child = (
                 saved(capture, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True)
-                .bind(lambda _: RecordFile(path=host.files.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).written(plan))
+                .bind(lambda _: RecordFile(path=host.files.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).write(plan))
                 .bind(lambda _: host.files.pruned(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])))
                 .bind(lambda _: assigned(queued, {("plan",): stem}))
                 .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, file=str(capture)), detached=True))

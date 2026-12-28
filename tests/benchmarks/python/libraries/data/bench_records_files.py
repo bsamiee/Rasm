@@ -71,16 +71,16 @@ def record_file(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[RecordF
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def test_record_file_written(benchmark: BenchmarkFixture, record_file: tuple[RecordFile[Batch], Batch]) -> None:
+def test_record_file_write(benchmark: BenchmarkFixture, record_file: tuple[RecordFile[Batch], Batch]) -> None:
     """Atomic write of a batch over its held file: deterministic encode, a staged file synced past the drive cache, `os.replace`, and the folder synced."""
     store, batch = record_file
     previous = msgspec.structs.replace(batch, revision=batch.revision + 1)
-    settled(store.written(previous))
+    settled(store.write(previous))
     revisions = cycle((batch, previous))
 
     def write() -> tuple[Batch, Outcome[Path]]:
         revision = next(revisions)
-        return revision, store.written(revision)
+        return revision, store.write(revision)
 
     saved, outcome = benchmark.pedantic(write, rounds=30, warmup_rounds=3)
     assert settled(outcome) == store.path

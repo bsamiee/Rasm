@@ -116,7 +116,7 @@ def local_run(local_queue: RenderQueue, host: HostCommands) -> Run:
 def completed_run(local_queue: RenderQueue, local_run: Run, host: HostCommands) -> Run:
     """Records each frame before exercising the supervisor's completion callbacks."""
     marks = tuple(FrameTime(job=part, frame=frame, elapsed=timedelta(seconds=1)) for part, frame in local_queue.steps)
-    settled(local_run.progress(local_queue, host).written(Progress(queue=local_queue.key, marks=marks)))
+    settled(local_run.progress(local_queue, host).write(Progress(queue=local_queue.key, marks=marks)))
     return local_run
 
 

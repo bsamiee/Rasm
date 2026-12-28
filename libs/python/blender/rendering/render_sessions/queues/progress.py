@@ -102,7 +102,7 @@ class QueueState:
 
     def refused(self, plan: str, refusal: Refused, /) -> Outcome[Refused]:
         """Record why the plan could not be prepared."""
-        return RecordFile(path=self.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).written(refusal).map(lambda _: refusal)
+        return RecordFile(path=self.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).write(refusal).map(lambda _: refusal)
 
     def exited(self) -> Option[tuple[str, int]]:
         """Release an exited process and return the plan and exit status."""

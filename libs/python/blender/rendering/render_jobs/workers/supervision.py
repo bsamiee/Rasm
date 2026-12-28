@@ -21,12 +21,12 @@ from tenacity import retry_if_result, Retrying, stop_after_attempt
 
 from rasm.records.faults import completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
+from rasm.records.locks import with_lock
 from rasm.records.structs import Case
 from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.control import listening, QueueControl, Request
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RENDER_QUEUE_DECODER, RenderQueue
-from rasm.render_jobs.queues.leases import leased
 from rasm.render_jobs.queues.progress import Ending, Progress
 from rasm.render_jobs.workers.batches import Batch, Delivery
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
@@ -106,12 +106,14 @@ class Run(Case, frozen=True, kw_only=True):
 
         def reopened(held: Option[Progress]) -> Outcome[object]:
             """Clears an earlier run's ending, so an observer waits for the supervisor in place of reading the run as over."""
-            return progress.written(Progress.resumed(held, queue.key)) if held.is_some() else Ok(None)
+            return progress.write(Progress.resumed(held, queue.key)) if held.is_some() else Ok(None)
 
         def recorded() -> Outcome[Path]:
             return host.files.recorded(queue).bind(lambda path: progress.found().bind(reopened).map(lambda _: path))
 
-        return leased(host.files.lease(stem), recorded).bind(lambda path: host.supervised(msgspec.structs.replace(self, queue=str(path)), str(host.files.path(stem, RunFile.LOG))))
+        return with_lock(host.files.lease(stem), recorded, timeout=timedelta()).bind(
+            lambda path: host.supervised(msgspec.structs.replace(self, queue=str(path)), str(host.files.path(stem, RunFile.LOG)))
+        )
 
     def progress(self, queue: RenderQueue, host: HostCommands, /) -> RecordFile[Progress]:
         """Returns the progress file this run's supervisor writes."""
@@ -163,7 +165,7 @@ def supervise(
                 changed(Some(prior), progress)
                 return progress
 
-            return records.written(progress).map(told)
+            return records.write(progress).map(told)
 
         return records.read().bind(written)
 
@@ -237,7 +239,7 @@ def supervise(
             answer = rendered(progress)
         except BaseException as error:
             ending = Ending.FAILED if control.finish(None) else Ending.CANCELLED
-            if isinstance(saved := records.revised(lambda held: msgspec.structs.replace(held, ending=ending)), Error):
+            if isinstance(saved := records.update(lambda held: Ok(msgspec.structs.replace(held, ending=ending))), Error):
                 error.add_note("\n".join(fault.message for fault in saved.error))
             raise
         if not control.finish(Request.CANCEL_SHUTDOWN if power_off is not None and answer.is_ok() else None):
@@ -251,10 +253,10 @@ def supervise(
                 .recorded(queue)
                 .bind(lambda _: records.found())
                 .map(lambda held: Progress.resumed(held, queue.key, address))
-                .bind(lambda progress: records.written(progress).bind(lambda _: settled(progress)))
+                .bind(lambda progress: records.write(progress).bind(lambda _: settled(progress)))
             )
 
-    return leased(host.files.lease(stem), supervised)
+    return with_lock(host.files.lease(stem), supervised, timeout=timedelta())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

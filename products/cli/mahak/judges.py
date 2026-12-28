@@ -300,7 +300,7 @@ async def asked[T: msgspec.Struct](judge: Judge, model: str, kit: Comparison, pa
 
     def kept(value: T, /) -> Outcome[T]:
         assignment = atomic_write(stored.path.with_suffix(".task.json"), msgspec.json.encode({"model": model, **packet.assignment})) if packet.regions or packet.form is Diagnosis else Ok(stored.path)
-        return assignment.bind(lambda _: stored.written(value)).map(lambda _: value)
+        return assignment.bind(lambda _: stored.write(value)).map(lambda _: value)
 
     async def ran(room: Path, /) -> Outcome[T]:
         answer = room / "answer.json"

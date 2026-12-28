@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, UTC
 from functools import partial
+import hashlib
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -92,4 +93,5 @@ def test_file_hash(benchmark: BenchmarkFixture, tmp_path: Path) -> None:
     path.write_bytes(numpy.random.default_rng(seed=42).bytes(64 * 1024 * 1024))
     run = partial(file_hash, path)
     hashed = settled(benchmark(run))
+    assert hashed == hashlib.blake2b(path.read_bytes(), digest_size=16).digest()
     benchmark.extra_info |= {"digest": hashed.hex(), **counted(run, calls=4), **traced(run)}
