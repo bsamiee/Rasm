@@ -452,8 +452,8 @@ internal static class TextInk {
             });
 
             void Line(float startX, float startY, float endX, float endY) {
-                (SKPoint from, SKPoint to) = pen.Snapped(new(Inside(startX), text.Origin.Y + startY), new(Inside(endX), text.Origin.Y + endY));
-                canvas.DrawLine(from, to, paint);
+                SKPoint[] ends = pen.Snapped(new(Inside(startX), text.Origin.Y + startY), new(Inside(endX), text.Origin.Y + endY));
+                canvas.DrawLine(ends[0], ends[1], paint);
             }
 
             float Inside(float x) => float.Clamp(text.Origin.X + x, pen.Stroke / 2f, float.Max(pen.Stroke, text.Frame.Width) - pen.Stroke / 2f);
