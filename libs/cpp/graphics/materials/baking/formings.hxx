@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -47,7 +48,7 @@ struct Forming_step {
     std::size_t count{};
     std::size_t mark{};
 
-    auto operator==(const Forming_step&) const -> bool = default;
+    auto operator<=>(const Forming_step&) const -> std::partial_ordering = default;
 
     auto met() const -> std::size_t { return found != 0U ? found : before; }
 

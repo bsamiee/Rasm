@@ -276,24 +276,24 @@ Bake::Bake(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated
 
 auto Bake::create(const material_program& program,
     std::optional<const material_instance&> instance,
-    const material_domain& domain,
-    std::optional<const material_environment&> environment,
+    const material_domain& over,
+    std::optional<const material_environment&> outside,
     float memory,
     scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
-    const auto around = environment ? *environment : material_environment{};
+    const auto around = outside ? *outside : material_environment{};
     const auto made = [&](std::shared_ptr<const Program> stated) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
         const auto share = static_cast<double>(memory > 0.0F ? std::min(memory, 1.0F) : usual_memory);
         const auto bytes = share * static_cast<double>(stated->library->room());
         const auto through = std::make_shared<Recorder>(stated->library->queue, pace);
         std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> bake{
-            new material_bake{through, std::move(stated), Domain{.bounds = domain, .owner = owner_of(instance)}, Environment{around}, bytes}
+            new material_bake{through, std::move(stated), Domain{.bounds = over, .owner = owner_of(instance)}, Environment{around}, bytes}
         };
         bake->fit(1U, 0.0);
         const auto outcome = through->storing.outcome;
         return outcome.transform([&] { return std::move(bake); });
     };
-    return validate_program(*program.state, domain)
-        .and_then([&] { return validate_domain(*program.state->library, domain, around); })
+    return validate_program(*program.state, over)
+        .and_then([&] { return validate_domain(*program.state->library, over, around); })
         .and_then([&] { return instanced(program.state, instance); })
         .and_then(made);
 }

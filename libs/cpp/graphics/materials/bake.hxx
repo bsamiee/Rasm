@@ -80,8 +80,8 @@ public:
 
     static auto create(const material_program& program,
         std::optional<const material_instance&> instance,
-        const material_domain& domain,
-        std::optional<const material_environment&> environment,
+        const material_domain& over,
+        std::optional<const material_environment&> outside,
         float memory,
         scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, scheduling::Failure>;
 

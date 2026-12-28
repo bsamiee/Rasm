@@ -539,9 +539,9 @@ auto digest_of(const Fact&... fact) -> Digest {
 }
 
 auto placed_at(std::string place) {
-    return [place = std::move(place)](Failure cause) {
-        cause.message = std::format("{}: {}", place, cause.message);
-        cause.place = place;
+    return [at = std::move(place)](Failure cause) {
+        cause.message = std::format("{}: {}", at, cause.message);
+        cause.place = at;
         return cause;
     };
 }
@@ -678,8 +678,8 @@ auto opened(const material_surface& surface, const material_domain& domain, cons
     };
     const auto created = [&] {
         return material_bake::create(*surface.program, instance, domain, data::outcomes::borrowed(surface.environment), place ? held_share : whole_share, scheduling_pace_shared)
-            .transform([&](auto made) {
-                const std::shared_ptr<material_bake> bake{std::move(made)};
+            .transform([&](std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> made) {
+                std::shared_ptr<material_bake> bake{std::move(made)};
                 std::ranges::for_each(place, [&](const Bake_place& at) { bakes.insert(bakes.begin(), Held_bake{.place = at, .around = around, .bake = bake}); });
                 return bake;
             });
@@ -707,7 +707,7 @@ auto keep_within(std::vector<Held_bake>& bakes, std::span<const material_shape> 
     const auto room = static_cast<double>(held_share) * static_cast<double>(library.room());
     const auto size = [](const Held_bake& held) static { return static_cast<double>(held.bake->cost().bytes); };
     const auto fits = [&](std::size_t index) { return index == 0U || std::ranges::fold_left(bakes | std::views::take(index + 1U) | std::views::transform(size), 0.0, std::plus{}) <= room; };
-    const auto kept = std::ranges::count_if(std::views::indices(bakes.size()), fits);
+    const auto kept = static_cast<std::ptrdiff_t>(std::ranges::count_if(std::views::indices(bakes.size()), fits));
     bakes.erase(bakes.begin() + kept, bakes.end());
 }
 
@@ -1569,7 +1569,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
         };
         return found != known.end() ? std::expected<std::shared_ptr<const Surface_rows>, Failure>{*found} : formed();
     };
-    const auto placed = [&](const auto& entry) {
+    const auto placed = [&](std::tuple<std::ptrdiff_t, const material_shape&> entry) {
         const auto& [position, shape] = entry;
         const auto index = static_cast<std::size_t>(position);
         const auto surfaces = data::outcomes::borrowed(shape.surfaces, shape.surface_count);

@@ -396,7 +396,7 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
         earlier.before = node.before;
         return alike(earlier, node);
     };
-    const auto input = [&](const auto& numbered) {
+    const auto input = [&](std::tuple<std::ptrdiff_t, const Node&> numbered) {
         const auto& [index, node] = numbered;
         const auto loss = library.loss_of(node.stage);
         const bool meets = loss == material_loss_none || (node.stage != weathering_stage && !repeats(node));
@@ -523,7 +523,8 @@ auto Stages::holds(const Kept_tile& kept, std::size_t begun) const -> bool {
 auto Stages::shorten(std::size_t unchanged) -> void {
     const auto& plan = plans.back();
     const auto at = plan.before(unchanged);
-    const auto shared = [&](const Surface_cut& cut) { return std::min(at, static_cast<std::size_t>(std::ranges::mismatch(cut.begun, plan.steps).in1 - cut.begun.begin())); };
+    const auto alike = [](const Forming_step& one, const Forming_step& other) static { return std::is_eq(one <=> other); };
+    const auto shared = [&](const Surface_cut& cut) { return std::min(at, static_cast<std::size_t>(std::ranges::mismatch(cut.begun, plan.steps, alike).in1 - cut.begun.begin())); };
     std::erase_if(cuts, [&](const Surface_cut& cut) {
         const auto left = shared(cut);
         return left == 0U || (left < cut.begun.size() && std::ranges::none_of(cut.tiles | std::views::values, [&](const Kept_tile& kept) { return holds(kept, left); }));

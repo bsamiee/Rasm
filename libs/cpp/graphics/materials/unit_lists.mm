@@ -485,7 +485,7 @@ auto called(const Layout_record& record, std::uint32_t number) -> const char* _N
 // --- [CUTS]
 
 auto lines_of(std::span<const material_set_corner> corners) -> std::vector<cavc::Polyline<double>> {
-    const auto line = [](auto&& ring) static {
+    const auto line = [](std::span<const material_set_corner> ring) static {
         cavc::Polyline<double> made{};
         made.isClosed() = true;
         std::ranges::for_each(ring, [&](const material_set_corner& corner) { made.addVertex(double{corner.place.x}, double{corner.place.y}, double{corner.bulge}); });
@@ -637,11 +637,14 @@ auto corners_of(const Shape& shape, std::span<const material_set_corner> before)
         made.append_range(std::views::indices(line.size()) | std::views::transform([&](std::size_t index) {
             const auto& from = line[index];
             const auto& to = line[(index + 1U) % line.size()];
-            auto corner = stated(cavc::segMidpoint(from, to));
-            corner.place = {static_cast<float>(from.x()), static_cast<float>(from.y())};
-            corner.bulge = static_cast<float>(from.bulge());
-            corner.ring = static_cast<std::uint16_t>(ring);
-            return corner;
+            const auto side = stated(cavc::segMidpoint(from, to));
+            return material_set_corner{
+                .place = {static_cast<float>(from.x()), static_cast<float>(from.y())},
+                .bulge = static_cast<float>(from.bulge()),
+                .ring = static_cast<std::uint16_t>(ring),
+                .sawn = side.sawn,
+                .joint = side.joint
+            };
         }));
         return made;
     };
@@ -1059,7 +1062,7 @@ auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double
             const auto next = crossing_of(side, at, normal);
             return std::abs(next) < std::abs(held.distance) ? Hit{next, side.unit} : held;
         };
-        return std::ranges::fold_left(met, Hit{none, index}, nearest);
+        return std::ranges::fold_left(met, Hit{double{none}, index}, nearest);
     };
     const auto own = joint_sides(found);
     auto sides = repeated(own, repeat);
@@ -1096,7 +1099,7 @@ auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double
             return std::tuple{place(low), place(high), static_cast<float>(way * std::tan(0.25 * (high - low) / radius))};
         };
         const auto met = [&](double stated, std::initializer_list<std::pair<bool, std::size_t>> beside) {
-            const auto crossing = [&](const std::pair<bool, std::size_t>& candidate) -> std::optional<double> {
+            const auto met_by = [&](const std::pair<bool, std::size_t>& candidate) -> std::optional<double> {
                 const auto& next = sides[candidate.second];
                 const auto area = side.along.x * next.along.y - side.along.y * next.along.x;
                 const auto toward = next.from + next.outward() * (0.5 * next.gap) - start;
@@ -1104,7 +1107,7 @@ auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double
                 const bool near = std::abs(found_at - stated) <= 4.0 * std::max({pair.gap, next.gap, touching});
                 return candidate.first && std::isfinite(next.gap) && std::abs(area) > 1e-3 && near ? std::optional{found_at} : std::nullopt;
             };
-            const auto crossings = beside | std::views::transform(crossing);
+            const auto crossings = beside | std::views::transform(met_by);
             const auto first = std::ranges::find_if(crossings, [](const std::optional<double>& held) static { return held.has_value(); });
             return first != std::ranges::end(crossings) ? **first : stated;
         };
@@ -1218,7 +1221,7 @@ auto start_of(const Set_units& found, const Unit_count& count, material_landing 
             const auto shortest = std::ranges::fold_left(lengths, none, [](float a, float b) static { return std::min(a, b); });
             return std::isfinite(shortest) ? shortest : 0.0F;
         };
-        return std::pair{least([low = low](const Reach& extent) { return extent.least <= low + near; }), least([high = high](const Reach& extent) { return extent.most >= high - near; })};
+        return std::pair{least([low](const Reach& extent) { return extent.least <= low + near; }), least([high](const Reach& extent) { return extent.most >= high - near; })};
     };
     const auto [left, right] = edges(0U);
     const auto [foot, head] = edges(1U);

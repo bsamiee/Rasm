@@ -98,7 +98,9 @@ auto turned(const shading_pattern_steps& steps) -> shading_pattern_turned { retu
 
 auto fitted(const shading_pattern_steps& steps, const material_tile& tile, float stretch) -> shading_pattern_fit { return shading_pattern_fitted(turned(steps), tile.width, tile.height, stretch); }
 
-auto offset(const packed_float2& step, Side side) -> Offset { return side == Side::across ? Offset{.ahead = step.x, .aside = step.y} : Offset{.ahead = step.y, .aside = step.x}; }
+auto offset(const packed_float2& step, Side side) -> Offset {
+    return side == Side::across ? Offset{.ahead = double{step.x}, .aside = double{step.y}} : Offset{.ahead = double{step.y}, .aside = double{step.x}};
+}
 
 auto straight_distance(const shading_pattern_turned& lines, Side side) -> std::optional<double> {
     constexpr auto rows = 64UZ;
@@ -169,7 +171,7 @@ auto sizes_near(std::span<const shading_pattern_steps> stated, Side side, float 
                 return held.and_then([&](double at) { return at <= farthest * double{from} ? closed_from(pattern, side, at, stretch, longer) : std::nullopt; });
             });
         };
-        return from > 0.0F ? static_cast<float>(settled(from, turns, stepped).value_or(0.0)) : 0.0F;
+        return from > 0.0F ? static_cast<float>(settled(double{from}, turns, stepped).value_or(0.0)) : 0.0F;
     };
     return {.shorter = nearest(false), .longer = nearest(true)};
 }
@@ -187,16 +189,16 @@ auto missed(const shading_pattern_steps& steps, const shading_pattern_fit& fit, 
     const auto down = shading_pattern_reached(lines, 0.0F, tile.height, fit.down.along, fit.down.up);
     const auto left = [&](shading_pattern_side_flags side, double length, double reached) { return (fit.closes & side) != 0U ? length * reached : 0.0; };
     return {
-        left(shading_pattern_side_flags_across, tile.width, across.x - 1.0),
-        left(shading_pattern_side_flags_across, tile.width, across.y),
-        left(shading_pattern_side_flags_down, tile.height, down.x),
-        left(shading_pattern_side_flags_down, tile.height, down.y - 1.0)
+        left(shading_pattern_side_flags_across, double{tile.width}, double{across.x} - 1.0),
+        left(shading_pattern_side_flags_across, double{tile.width}, double{across.y}),
+        left(shading_pattern_side_flags_down, double{tile.height}, double{down.x}),
+        left(shading_pattern_side_flags_down, double{tile.height}, double{down.y} - 1.0)
     };
 }
 
 auto solved(const shading_pattern_steps& steps, const material_spacing_number& number, const material_tile& tile) -> Solved {
     constexpr auto rounds = 8UZ;
-    const double stated = number.value;
+    const auto stated = double{number.value};
     const auto change_at = [&](double value) { return fitted(moved(steps, number.rate, value - stated), tile, 1.0F).change; };
     const auto step = [&](const Solved& held) {
         const auto by = held.value - stated;
@@ -227,7 +229,9 @@ auto solved(const shading_pattern_steps& steps, const material_spacing_number& n
         const auto value = std::rint(exact.value * scale) / scale;
         return Solved{.value = value, .change = change_at(value)};
     };
-    const auto serves = [&](const Solved& held) { return held.value >= number.least && held.value <= number.most && held.change <= std::max(exact.change, shading_pattern_most_change(0.0F)); };
+    const auto serves = [&](const Solved& held) {
+        return held.value >= double{number.least} && held.value <= double{number.most} && held.change <= std::max(exact.change, shading_pattern_most_change(0.0F));
+    };
     const auto plain = std::views::iota(2, std::numeric_limits<float>::max_digits10 + 1) | std::views::transform(rounded);
     const auto found = std::ranges::find_if(plain, serves);
     return found != plain.end() ? *found : exact;
