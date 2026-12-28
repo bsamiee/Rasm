@@ -121,7 +121,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         try {
             return bytes is not 0 && plan(record, &request, storage, bytes, &refusal) is not 0
                 ? Stated((scheduling_plan*)storage)
-                : Refused(refusal);
+                : refusal.Refused(Name);
         } finally {
             NativeMemory.AlignedFree(storage);
         }
@@ -133,13 +133,6 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         return new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried,
             written.Bind(static resource => PixelExtent.Validated((int)resource.extent[0], (int)resource.extent[1]).ToOption()), written.Map(static resource => resource.bytes).IfNone(0UL));
     }
-
-    internal static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
-        => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(
-            Some: control => Fault.Of(MetalReason.Invalid, new RefusedPlace(control) {
-                Row = SchedulingOutcome.Counted(refusal.row), Limits = Some((refusal.value, refusal.least, refusal.most)),
-            }),
-            None: static () => Fault.Of(MetalReason.OutOfMemory, nameof(scheduling_plan)));
 }
 
 internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent size, Seq<PlannedResource> resources) : IDisposable {
@@ -220,6 +213,13 @@ internal static unsafe class PinnedOptions {
 }
 
 public static unsafe class SchedulingOutcome {
+    public static Fault<MetalReason> Refused(this scheduling_refusal refusal, object subject)
+        => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(
+            Some: control => Fault.Of(MetalReason.Invalid, new RefusedPlace(control) {
+                Row = Counted(refusal.row), Limits = Some((refusal.value, refusal.least, refusal.most)),
+            }),
+            None: () => Fault.Of(MetalReason.OutOfMemory, subject));
+
     extension(scheduling_status status) {
         [Description("Result of a native call. Its error is released here, and the control it refused stands in for the subject")]
         public Fin<Unit> Answered(void* error, object subject) {

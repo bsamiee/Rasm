@@ -79,6 +79,39 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
                    .Bind(rim => Calls.Many(() => Brep.CreatePlanarBreps(rim, tolerances.Absolute))).Bracket()))
            select new Shapes<Brep>(cards.Flatten().Strict()) { Sources = cards.Zip(lines, static (faces, line) => faces.Map(_ => Seq(line.Index))).Flatten().Strict() };
 
+    [Description("One mesh of tapered branches per specimen. Growth takes height, crown and stem diameters, clear stem and specimen number. Stations are in meters, Z up, parents counted from one")]
+    public IO<Shapes<Mesh>> Trees(int sides, Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, int, Fin<Seq<(System.Numerics.Vector3 Position, float Radius, uint Parent)>>> grow)
+        => from divided in IO.lift(Fault.Unless(sides >= 3, RhinoReason.OutOfRange, sides))
+           let scale = Quantities.As(UnitsNet.Length.FromMeters(1), Units)
+           let ring = toSeq(Enumerable.Range(0, sides)).Map(side => double.SinCosPi(2d * side / sides)).Strict()
+           from trees in Scopes.Transfer(Specimens.Map((row, index) =>
+               from stations in IO.lift(() => grow(row.Plant.Height, row.Plant.Crown, row.Plant.Stem, row.Plant.ClearStem, index))
+               let places = stations.Map(station => (At: row.At + scale * (station.Position.X * Ground.XAxis + station.Position.Y * Ground.YAxis + station.Position.Z * Ground.ZAxis),
+                   Radius: scale * station.Radius, station.Parent)).Strict()
+               from tree in Scopes.Transfer(static () => new Mesh(), mesh => Calls.Of(() => {
+                   mesh.Vertices.UseDoublePrecisionVertices = true;
+                   _ = places.Filter(static end => end.Parent > 0u).Iter(end => {
+                       (Point3d at, double radius, _) = places[(int)end.Parent - 1];
+                       Plane plane = new(at, end.At - at);
+                       int first = mesh.Vertices.Count;
+                       _ = ring.Iter(turn => {
+                           (double sine, double cosine) = turn;
+                           Vector3d radial = cosine * plane.XAxis + sine * plane.YAxis;
+                           _ = mesh.Vertices.Add(at + radius * radial);
+                           _ = mesh.Vertices.Add(end.At + end.Radius * radial);
+                       });
+                       _ = mesh.Faces.AddFaces(Enumerable.Range(0, sides).Select(side => {
+                           int here = first + 2 * side;
+                           int next = first + 2 * ((side + 1) % sides);
+                           return new MeshFace(here, next, next + 1, here + 1);
+                       }));
+                   });
+                   _ = mesh.Normals.ComputeNormals();
+                   return mesh;
+               }))
+               select tree))
+           select Shapes<Mesh>.Corresponding(trees);
+
     // --- [SCATTER]
 
     [Description("Density gives the share to keep at a model point. Each site fits a crown of twice its radius. Neighbours in the Delaunay triangulation take different kinds")]

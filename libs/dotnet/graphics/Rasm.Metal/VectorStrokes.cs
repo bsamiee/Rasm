@@ -201,7 +201,7 @@ public static class VectorStrokes {
         nuint size = write(null, 0, &refusal);
         void* storage = NativeMemory.AlignedAlloc(size, alignment: 16);
         try {
-            return size is not 0 && write(storage, size, &refusal) is not 0 ? Read(*(vector_paths*)storage) : PlannedOperation.Refused(refusal);
+            return size is not 0 && write(storage, size, &refusal) is not 0 ? Read(*(vector_paths*)storage) : refusal.Refused(nameof(vector_paths));
         } finally {
             NativeMemory.AlignedFree(storage);
         }
