@@ -43,6 +43,7 @@ public abstract record Port {
     public MetaData HardMeta { get; init; } = MetaData.Empty;
     public MetaData SoftMeta { get; init; } = MetaData.Empty;
     public Seq<Name> Formerly { get; init; }
+    public Seq<Action<IDocumentObject>> Settings { get; init; }
 
     internal Seq<Seq<(Type Owner, string Member)>> MemberPaths { get; init; }
     internal Seq<Seq<(Name Chooser, int Index)>> Cases { get; init; }
@@ -54,6 +55,9 @@ public abstract record Port {
     public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, Wire<T>? wire = null) where T : notnull
         => new Slot(key, StateShape.Worded(key.Label)).Leaf<T>(access, (side, access) is (Side.Input, Access.Item) ? Requirement.MustExist : Requirement.MayBeMissing,
             wire ?? Wire.For<T>(side).IfNone(static () => new Wire<T>()));
+
+    public static Port<T> Panel<T>(Name key, T initial, string category = "") where T : notnull
+        => Of<T>(Side.Input, key) with { Default = Some(initial), Placement = new Placement.Panel(category) };
 
     internal Seq<Guid> Pins
         => Placement switch {

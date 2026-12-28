@@ -57,6 +57,7 @@ internal sealed class ParameterLayout {
                parameter.SoftMetaData = port.SoftMeta;
                port.Colour.Iter(colour => parameter.ColourOverride = colour);
                port.Expression.Iter(text => (parameter.ExpressionText, parameter.ExpressionEnabled) = (text, true));
+               port.Settings.Iter(write => write(parameter));
                initial.Iter(tree => parameter.PersistentDataWeak = tree);
            }).Run()
            select parameter;
@@ -85,9 +86,10 @@ internal sealed class ParameterLayout {
         Action<IParameter, ActionList> add, Action<IParameter, ActionList> remove, Action<int[]> sort, bool resize) {
         Seq<IParameter> held = [.. parameters];
         return Planned(ports, held, resize).Map(plan => {
-            Seq<System.Action> edits = plan.Rows.Map<System.Action>(row => plan.Used.Contains(row.Parameter.InstanceId)
-                ? () => Describe(row.Port, row.Parameter)
-                : () => add(row.Parameter, ActionList.Empty));
+            Seq<System.Action> edits = plan.Rows.Map<System.Action>(row => () => {
+                _ = plan.Used.Contains(row.Parameter.InstanceId) ? unit : fun(() => add(row.Parameter, ActionList.Empty))();
+                Describe(row.Port, row.Parameter);
+            });
             return resize ? [
                 .. held.Filter(parameter => !plan.Used.Contains(parameter.InstanceId)).Map<System.Action>(parameter => () => remove(parameter, ActionList.Empty)),
                 .. edits,
@@ -110,27 +112,40 @@ internal sealed class ParameterLayout {
 
         Seq<(Port Port, Option<IParameter> Match)> Candidates(Port port, LanguageExt.HashSet<Guid> used) {
             bool Free((IParameter Parameter, Name Key) row) => !used.Contains(row.Parameter.InstanceId)
-                && (row.Key == port.Key || !current.Contains(row.Key)) && port.Wire.Fits(row.Parameter);
+                && (row.Key == port.Key || !current.Contains(row.Key));
 
             Seq<Name> aliases = port.Key.Cons(port.Formerly);
             return port.Placement is Placement.Repeated repeat
                 ? Repeated(port, repeat, toSeq(aliases.SelectMany(name => indexed[name.Label]).Where(Free).DistinctBy(static row => row.Key.Index)).Strict())
-                : [(port, Optional(aliases.SelectMany(name => keys[name])
-                    .Concat(names[port.Nomen.Name].Where(static row => row.Key == Name.Empty)).FirstOrDefault(Free).Parameter))];
+                : [(port, Optional(aliases.SelectMany(name => keys[name]).Concat(names[port.Nomen.Name].Where(static row => row.Key == Name.Empty))
+                    .Where(Free).OrderByDescending(row => port.Wire.Fits(row.Parameter)).FirstOrDefault().Parameter))];
         }
 
-        (LanguageExt.HashSet<Guid> used, Seq<(Port Port, Option<IParameter> Match)> matched) = ports.Fold(
+        (_, Seq<(Port Port, Option<IParameter> Match)> matched) = ports.Fold(
             (Used: HashSet<Guid>(), Rows: Seq<(Port Port, Option<IParameter> Match)>()), (state, port) => {
                 Seq<(Port Port, Option<IParameter> Match)> rows = Candidates(port, state.Used);
                 return (rows.Choose(static row => row.Match).Fold(state.Used, static (ids, parameter) => ids.Add(parameter.InstanceId)), state.Rows + rows);
             });
-        return matched.Filter(row => resize || row.Match.IsSome)
-            .Traverse(row => row.Match.Match(Some: static parameter => Fin.Succ(parameter), None: () => Created(row.Port).Map<IParameter>(static created => created))
-                .Map(parameter => (row.Port, parameter))).As().Map(rows => (used, rows));
+        Seq<(Port Port, Option<IParameter> Former, Option<IParameter> Kept)> resolved = matched
+            .Map(static row => (row.Port, Former: row.Match, Kept: row.Match.Filter(row.Port.Wire.Fits))).Filter(row => resize || row.Kept.IsSome).Strict();
+        return resolved.Traverse(row => row.Kept.Match(
+                    Some: static parameter => Fin.Succ(parameter),
+                    None: () => Created(row.Port).Map(created => row.Former.Map(former => Replacing(former, created)).IfNone(created)))
+                .Map(parameter => (row.Port, parameter))).As()
+            .Map(rows => (toHashSet(resolved.Choose(static row => row.Kept).Map(static parameter => parameter.InstanceId)), rows));
+    }
+
+    private static IParameter Replacing(IParameter former, AbstractParameter created) {
+        AbstractParameter.SiphonProperties(former, created, StateAspects.Name | StateAspects.Display | StateAspects.Modifiers | StateAspects.Expression
+            | (former.PersistentDataWeak.PathCount > 0 ? StateAspects.Data : StateAspects.None));
+        created.InstanceId = former.InstanceId;
+        _ = created.Inputs.Mimic(former.Inputs);
+        _ = created.Outputs.Mimic(former.Outputs);
+        return created;
     }
 
     internal static void Describe(Port port, IParameter parameter, bool created = false) {
-        parameter.ModifyNameAndInfo(port.Nomen.Name, port.Nomen.Info);
+        parameter.ModifyNameAndInfo(port.Nomen.Name, parameter.Kind is Kind.Output ? port.Nomen.Info : port.Wire.Explained(port.Nomen.Info));
         parameter.FallbackName = port.Code;
         parameter.Requirement = port.Requirement;
         Access access = parameter.Access;

@@ -114,10 +114,7 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
 }
 
 internal sealed class Alternatives(StateShape.Cases cases) {
-    private readonly Seq<string> _names = cases.Source is IUnionTypeShape union
-        ? toSeq(union.UnionCases).Map(static held => held.Name).Strict()
-        : cases.Variants.Map(static variant => variant.Shape.Type.Name).Strict() is var names && names.ToImmutableHashSet(StringComparer.Ordinal).Count == names.Count
-            ? names : cases.Variants.Map(static variant => variant.Shape.Type.FullName ?? variant.Shape.Type.Name).Strict();
+    private readonly Seq<string> _names = ShapeArchive.Identifiers(cases);
     private readonly HashMap<int, object> _instances = toHashMap(cases.Instances.Choose(instance => cases.Unmarshal(instance).Map(row => (row.Index, instance))));
 
     internal Wire<int> Chooser => Wire.Choices(cases.Variants.Map((variant, index) => (_names[index], variant.Name)));

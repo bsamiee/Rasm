@@ -1,8 +1,10 @@
 using System.Collections;
 using System.Runtime.CompilerServices;
+using Grasshopper2.Data;
 using Grasshopper2.Types.Assistant;
 using GrasshopperIO;
 using GrasshopperIO.DataBase;
+using PolyType.Abstractions;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,13 +13,11 @@ namespace Rasm.Grasshopper.Parameters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record StoredForm<T>(Func<IWriter, Name, T, Fin<Unit>> Write, Func<IReader, Name, Fin<T>> Read);
-
 internal sealed record KeyForm(Type KeyType, Func<object, Fin<object>> Key, Func<object, Fin<object>> FromKey);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class ShapeArchive {
+internal static class ShapeArchive {
     private static readonly Name s_case = new("Case");
     private static readonly Name s_count = new("Count");
     private static readonly Name s_item = new("Item");
@@ -27,48 +27,42 @@ public static class ShapeArchive {
 
     // --- [FORMS]
 
-    public static StoredForm<T> Stored<T>() where T : notnull => Forms<T>.Stored;
-
     internal static Option<KeyForm> Keyed(Type type) => FormatOf(StateShape.Of(type)).Key;
 
     private static Format FormatOf(StateShape shape) => s_formats.GetValue(shape, static held => held.Read(new Formatting(held)));
 
-    private static Option<ITypeAssistant> Assistant(StateShape shape) => shape is StateShape.Value ? Optional(TypeAssistantServer.FindByType(shape.Type)) : None;
+    internal static Seq<string> Identifiers(StateShape.Cases cases) => FormatOf(cases).Cases.Value;
+
+    private static Option<ITypeAssistant> Assistant(StateShape shape) => shape is StateShape.Value ? Assistant(shape.Type) : None;
+
+    private static Option<ITypeAssistant> Assistant(Type type) => Optional(TypeAssistantServer.FindByType(type)).Filter(static assistant => assistant.ZupportsReadWrite);
+
+    private static Option<ITypeAssistant> Assistant(StateShape.Cases cases, StateShape payload) => payload.Type.IsAssignableTo(cases.Type) ? None : Assistant(payload);
 
     internal static Option<object> Held(StateMember member, object owner)
         => member.Held(owner).Bind(value => member.Shape is StateShape.Maybe maybe ? FormatOf(maybe.Inner).Present(value) : Some(value));
 
     // --- [WRITING]
 
-    private static Fin<Unit> Staged(IWriter writer, Name name, StateShape shape, object value, Option<ITypeAssistant> assistant) {
-        Node staged = Node.Create(writer.Name);
-        return Written(staged, name, shape, value, assistant).Map(_ => {
-            toSeq(staged.Items).Iter(writer.AddItem);
-            toSeq(staged.Nodes).Iter(writer.AddNode);
-            return unit;
-        });
-    }
-
     private static Fin<Unit> Written(IWriter writer, Name name, StateShape shape, object value, Option<ITypeAssistant> assistant)
         => shape switch {
             StateShape.Value when value is IStorable storable => fun(() => writer.Storable(name, storable))(),
             StateShape.Value => assistant.Map(held => Fault.Unless(held.Write(writer, name, value), RhinoReason.Unwritable, (name, shape.Type)))
                 .IfNone(() => FormatOf(shape).Key.Match(
-                    Some: form => form.Key(value).Bind(key => Written(writer, name, StateShape.Of(form.KeyType), key, Optional(TypeAssistantServer.FindByType(form.KeyType)))),
+                    Some: form => form.Key(value).Bind(key => Written(writer, name, StateShape.Of(form.KeyType), key, Assistant(form.KeyType))),
                     None: Fin<Unit> () => FormatOf(shape).Members is { IsEmpty: false } members
                         ? Members(writer.CreateWriter(name), members, value)
-                        : Fault.Of(RhinoReason.Unsupported, shape.Type))),
+                        : Fault.Unless(Garden.WritePear(writer.CreateWriter(name), Garden.IPear(value)), RhinoReason.Unsupported, shape.Type))),
             StateShape.Record => Members(writer.CreateWriter(name), FormatOf(shape).Members, value),
             StateShape.Choice { Items: var items } => items.Find(item => Equals(item.Item, value)).ToFin(Fault.Of(RhinoReason.Mismatched, value))
                 .Map(item => fun(() => writer.String(name, item.Identifier))()),
             StateShape.Cases cases =>
                 from row in cases.Unmarshal(value).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
                 from variant in cases.Variants.At(row.Index).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
+                from identifier in Identifiers(cases).At(row.Index).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
                 let node = writer.CreateWriter(name)
-                let tagged = cases.Source is PolyType.Abstractions.IUnionTypeShape union
-                    ? fun(() => node.String(s_case, union.UnionCases[row.Index].Name))()
-                    : fun(() => node.Type(s_case, variant.Shape.Type))()
-                from written in Written(node, s_item, variant.Shape, row.Payload, Assistant(variant.Shape))
+                let tagged = fun(() => node.String(s_case, identifier))()
+                from written in Written(node, s_item, variant.Shape, row.Payload, Assistant(cases, variant.Shape))
                 select written,
             StateShape.Sequence { Element: var element } when value is IEnumerable items =>
                 Listed(writer.CreateWriter(name), toSeq(items.Cast<object>()).Strict(), element, static item => item),
@@ -111,10 +105,10 @@ public static class ShapeArchive {
             StateShape.Value => assistant.Map(held => Fault.Unless(reader.HasItemOrNode(name), RhinoReason.Missing, name)
                     .Bind(_ => Optional(held.Read(reader, name, out object made) ? made : null).ToFin(Fault.Of(RhinoReason.Unreadable, (name, shape.Type)))))
                 .IfNone(() => FormatOf(shape).Key.Match(
-                    Some: form => Restored(reader, name, StateShape.Of(form.KeyType), Optional(TypeAssistantServer.FindByType(form.KeyType))).Bind(form.FromKey),
-                    None: Fin<object> () => FormatOf(shape).Members.IsEmpty
-                        ? Fault.Of(RhinoReason.Unsupported, shape.Type)
-                        : Child(reader, name).Bind(node => shape.Read(new Building(node))))),
+                    Some: form => Restored(reader, name, StateShape.Of(form.KeyType), Assistant(form.KeyType)).Bind(form.FromKey),
+                    None: () => Child(reader, name).Bind(node => FormatOf(shape).Members.IsEmpty
+                        ? Optional(Garden.ReadPear(node)).Map(static pear => pear.Item).ToFin(Fault.Of(RhinoReason.Unreadable, (name, shape.Type)))
+                        : shape.Read(new Building(node))))),
             StateShape.Record => Child(reader, name).Bind(node => shape.Read(new Building(node))),
             StateShape.Choice { Items: var items } =>
                 from text in Field(reader, name, DataType.String, reader.String)
@@ -122,15 +116,10 @@ public static class ShapeArchive {
                 select item.Item,
             StateShape.Cases cases =>
                 from node in Child(reader, name)
-                from matched in cases.Source is PolyType.Abstractions.IUnionTypeShape union
-                    ? Field(node, s_case, DataType.String, node.String).Bind(identifier => toSeq(union.UnionCases)
-                        .Find(held => string.Equals(held.Name, identifier, StringComparison.Ordinal))
-                        .Bind(held => cases.Variants.At(held.Index).Map(variant => (held.Index, Variant: variant)))
-                        .ToFin(Fault.Of(RhinoReason.Unreadable, identifier)))
-                    : Field(node, s_case, DataType.String, node.Type).Bind(type => cases.Variants.Map(static (variant, index) => (Index: index, Variant: variant))
-                        .Find(held => held.Variant.Shape.Type == type)
-                        .ToFin(Fault.Of(RhinoReason.Unreadable, type ?? (object)s_case)))
-                from payload in Restored(node, s_item, matched.Variant.Shape, Assistant(matched.Variant.Shape))
+                from identifier in Field(node, s_case, DataType.String, node.String)
+                from matched in Identifiers(cases).Zip(cases.Variants, static (held, variant) => (Identifier: held, variant.Shape)).Map(static (row, index) => (row.Identifier, row.Shape, Index: index))
+                    .Find(row => string.Equals(row.Identifier, identifier, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unreadable, identifier))
+                from payload in Restored(node, s_item, matched.Shape, Assistant(cases, matched.Shape))
                 from made in cases.Marshal(matched.Index, payload).ToFin(Fault.Of(RhinoReason.Unreadable, matched.Index))
                 select made,
             StateShape.Sequence { Element: var element } =>
@@ -159,9 +148,9 @@ public static class ShapeArchive {
                 select value,
         };
 
-    private static Fin<IReader> Child(IReader reader, Name name) => Optional(reader.FindReader(name)).ToFin(Fault.Of(reader.HasItem(name) ? RhinoReason.Unreadable : RhinoReason.Missing, name));
+    internal static Fin<IReader> Child(IReader reader, Name name) => Optional(reader.FindReader(name)).ToFin(Fault.Of(reader.HasItem(name) ? RhinoReason.Unreadable : RhinoReason.Missing, name));
 
-    private static Fin<T> Field<T>(IReader reader, Name name, DataType type, Func<Name, T> read)
+    internal static Fin<T> Field<T>(IReader reader, Name name, DataType type, Func<Name, T> read)
         => reader.HasItem(name, type) ? read(name) : Fault.Of(reader.HasItemOrNode(name) ? RhinoReason.Unreadable : RhinoReason.Missing, (name, type));
 
     private static Fin<Seq<int>> Indices(IReader node)
@@ -183,13 +172,12 @@ public static class ShapeArchive {
         }
     }
 
-    private static class Forms<T> where T : notnull {
+    internal static class Forms<T> where T : notnull {
         private static readonly StateShape s_shape = StateShape.Of<T>();
 
         internal static StoredForm<T> Stored { get; } = new(
-            static (writer, name, value) => Try.lift(() => Staged(writer, name, s_shape, value, Assistant())).Run(),
-            static (reader, name) => Try.lift(() => Restored(reader, name, s_shape, Assistant())).Run()
-                .Bind(static made => Conversions.Cast<T>(made, typeof(T))));
+            static (writer, name, value) => Written(writer, name, s_shape, value, Assistant()),
+            static (reader, name) => Restored(reader, name, s_shape, Assistant()).Bind(static made => Conversions.Cast<T>(made, typeof(T))));
 
         private static Option<ITypeAssistant> Assistant()
             => ShapeArchive.Assistant(s_shape).Filter(static assistant => assistant is not DeclaredAssistant<T>);
@@ -197,15 +185,24 @@ public static class ShapeArchive {
 
     // --- [KEYING]
 
-    private sealed record Format(Seq<StateMember> Members, Option<KeyForm> Key, Func<object, Option<object>> Present, Func<object, object> Wrapped, object Absent);
+    private sealed record Format(Seq<StateMember> Members, Lazy<Seq<string>> Cases, Option<KeyForm> Key,
+        Func<object, Option<object>> Present, Func<object, object> Wrapped, object Absent);
 
     private sealed record Formatting(StateShape Shape) : IShapeReader<Format> {
         public Format Read<T>() where T : notnull
             => new(toSeq((Shape.Parameters + Shape.Stored).DistinctBy(static member => member.Key)).Strict(),
+                new(() => Shape is StateShape.Cases cases ? Named(cases) : []),
                 Shape.Key.Bind(static key => key.Read(new Keying<T>())),
                 static held => held is Option<T> optional ? optional.Map(static object (value) => value) : Some(held),
                 static held => held is T value ? Some(value) : Option<T>.None,
                 Option<T>.None);
+
+        private static Seq<string> Named(StateShape.Cases cases) {
+            Seq<string> names = cases.Source is IUnionTypeShape union
+                ? toSeq(union.UnionCases).Map(static held => held.Name).Strict()
+                : cases.Variants.Map(static variant => variant.Shape.Type.Name).Strict();
+            return names.Distinct().Count == names.Count ? names : cases.Variants.Map(static variant => variant.Shape.Type.FullName ?? variant.Shape.Type.Name).Strict();
+        }
     }
 
     private sealed record Keying<T> : IShapeReader<Option<KeyForm>> where T : notnull {

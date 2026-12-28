@@ -73,6 +73,9 @@ public abstract record TypeDefinition(Guid Id) {
 
     internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull => Assistant<T>().Map(static assistant => assistant.Definition);
 
+    internal static string Explained<T>(string? info) where T : notnull
+        => string.Join(System.Environment.NewLine, Conversions.Present(info).ToSeq() + Assistant<T>().Map(static assistant => assistant.Accepts).IfNone([]));
+
     public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);
 }
 
@@ -85,7 +88,7 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
     public Option<Func<Pear<T>, IValueDisplay>> Display { get; init; }
     public Func<T, Option<string>> Invalid { get; init; } = static _ => None;
     public Option<TextForm<T>> Text { get => SuppliedText ?? DerivedDefaults<T>.Text(Presets); init => SuppliedText = value; }
-    public StoredForm<T> Storage { get; init; } = ShapeArchive.Stored<T>();
+    public StoredForm<T> Storage { get; init; } = StoredForm.Of<T>();
     public Option<Func<T, T>> Copy { get; init; }
     public Option<Func<T, T, int>> Sort { get; init; } = DerivedDefaults<T>.Sort;
     public Option<GeometryRole<T>> Geometry { get; init; }
@@ -119,14 +122,14 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
                    && (Surface.IsNone || TypeAssistantServer.FindSurfaceAssistantByType(typeof(T)) is null or { IsReimplementation: true }),
                    RhinoReason.Taken, typeof(T))
                from keyed in Fault.Unless(DerivedDefaults<T>.Keyed.IsNone || DerivedDefaults<T>.KeyAssistant.IsSome, RhinoReason.Missing, typeof(TMarker))
-               from routes in DerivedConversions.Of(this)
+               from conversions in DerivedConversions.Of(this)
                from factory in ObjectDeclaration<TypeParameter<TMarker, T>>.Factory()
                from identified in Fault.Unless(Id != Guid.Empty && factory.Definition.Id == Id, RhinoReason.Mismatched, (factory.Host, Id))
                from free in Fault.Unless(GrasshopperIO.IO.ResolveType(Id) is not { } claimed || claimed == factory.Host, RhinoReason.Taken, (factory.Host, Id))
                select new Installation(factory.Host, [
                    .. Algebra.ToSeq().Map(static (object, Func<Fin<Unit>>) (repository) =>
                        (repository, () => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, repository))),
-                   .. routes.Map(static (object, Func<Fin<Unit>>) (conversion) => (conversion.Route, conversion.Register)),
+                   .. conversions.Routes.Map(static (object, Func<Fin<Unit>>) (conversion) => (conversion.Route, conversion.Register)),
                    .. Curve.ToSeq().Map(static (object, Func<Fin<Unit>>) (curve) =>
                        (typeof(ICurveAssistant), () => Fault.Unless(TypeAssistantServer.Register(new DeclaredCurveAssistant<T>(curve)), RhinoReason.Declined, typeof(TMarker)))),
                    .. Surface.ToSeq().Map(static (object, Func<Fin<Unit>>) (surface) =>
@@ -135,6 +138,7 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
                        Some: static name => Naming.AddName(typeof(T), name.Singular, name.Plural, name.Article),
                        None: static () => Naming.AddName(typeof(T)))),
                    (typeof(ITypeAssistant), () => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this, text, constructors,
+                       conversions.Listed.Filter(static conversion => conversion.Target == typeof(T)).Strict(),
                        static (nomen, access) => new ParameterHost<TypeParameter<TMarker, T>, T>(nomen, access))), RhinoReason.Declined, typeof(TMarker))),
                ]);
     }

@@ -54,6 +54,9 @@ internal static class HostValues {
         new Wire<Grasshopper2.Types.Shapes.Region> { Pins = [AbsoluteTolerancePin.Id] }.Map(
             static (_, region) => ReadSubject(region),
             static (at, planar) => at.Tolerance.Bind(tolerance => WriteRegion(planar, tolerance.Absolute))),
+        Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetFiniteCylinder(out Cylinder cylinder, tolerance), cylinder), static cylinder => cylinder.ToRevSurface()),
+        Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetCone(out Cone cone, tolerance), cone), static cone => cone.ToRevSurface()),
+        Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetTorus(out Torus torus, tolerance), torus), static torus => torus.ToRevSurface()),
         Quantity(1, UnitsNet.Length.FromMeters, static length => length.Meters),
         Quantity(2, UnitsNet.Area.FromSquareMeters, static area => area.SquareMeters),
         Quantity(3, UnitsNet.Volume.FromCubicMeters, static volume => volume.CubicMeters),
@@ -78,6 +81,11 @@ internal static class HostValues {
     internal static Colour ToColour(Unicolour colour) => Colour.FromOklab(colour.Oklab.L, colour.Oklab.A, colour.Oklab.B, (float)colour.Alpha.A);
 
     private static Unicolour Oklab(Colour oklab) => new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
+
+    private static Wire<TPrimitive> Recognized<TPrimitive>(Func<Surface, double, Option<TPrimitive>> read, Func<TPrimitive, Surface?> write) where TPrimitive : notnull
+        => new Wire<Surface> { Pins = [AbsoluteTolerancePin.Id] }.Map<TPrimitive>(
+            (at, surface) => at.Tolerance.Bind(tolerance => read(surface, tolerance.Absolute).ToFin(Fault.Of(RhinoReason.Mismatched, (surface.GetType(), typeof(TPrimitive))))),
+            (_, primitive) => Optional(write(primitive)).ToFin(Fault.Of(RhinoReason.Invalid, primitive)));
 
     private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
         => new Wire<double> { Pins = [UnitSystemPin.Id] }.Map(
