@@ -166,6 +166,7 @@ struct Runtime_appearance {
     explicit Runtime_appearance(const CDisplayPipelineAttributes& attributes)
         : iso_{attributes.IsoDrawEffectSettings()},
           ssao_radius_{attributes.GetSSAORadiusMultiplier()},
+          background_style_{attributes.BackgroundStyleOverride()},
           dither_{attributes.GetDitherTransparencyEffectAmount()},
           custom_meshes_{attributes.SupportsCustomRenderMeshes()},
           post_gamma_{attributes.m_customLinearWorkflowSettings.PostProcessGammaOn()} {
@@ -174,15 +175,17 @@ struct Runtime_appearance {
     }
 
     auto operator==(const Runtime_appearance& other) const -> bool {
-        return custom_meshes_ == other.custom_meshes_ && post_gamma_ == other.post_gamma_ && fade_color_ == other.fade_color_ && std::strong_order(ssao_radius_, other.ssao_radius_) == 0
-               && std::strong_order(fade_amount_, other.fade_amount_) == 0 && std::strong_order(dither_, other.dither_) == 0 && std::strong_order(hatch_strength_, other.hatch_strength_) == 0
-               && std::strong_order(hatch_width_, other.hatch_width_) == 0 && (iso_ == other.iso_ || (iso_ && other.iso_ && *iso_ == *other.iso_));
+        return background_style_ == other.background_style_ && custom_meshes_ == other.custom_meshes_ && post_gamma_ == other.post_gamma_ && fade_color_ == other.fade_color_
+               && std::strong_order(ssao_radius_, other.ssao_radius_) == 0 && std::strong_order(fade_amount_, other.fade_amount_) == 0 && std::strong_order(dither_, other.dither_) == 0
+               && std::strong_order(hatch_strength_, other.hatch_strength_) == 0 && std::strong_order(hatch_width_, other.hatch_width_) == 0
+               && (iso_ == other.iso_ || (iso_ && other.iso_ && *iso_ == *other.iso_));
     }
 
     auto apply(CDisplayPipelineAttributes& attributes) const -> void {
         auto settings = iso_;
         attributes.SetIsoDrawEffectSettings(settings);
         attributes.SetSSAORadiusMultiplier(ssao_radius_);
+        attributes.SetBackgroundStyleOverride(background_style_);
         attributes.SetSupportsCustomRenderMeshes(custom_meshes_);
         attributes.m_customLinearWorkflowSettings.SetPostProcessGammaOn(post_gamma_);
         attributes.SetColorFadeEffect(fade_color_, fade_amount_);
@@ -193,6 +196,7 @@ struct Runtime_appearance {
 private:
     std::shared_ptr<const CRhinoIsoDrawEffect> iso_;
     double ssao_radius_;
+    int background_style_;
     ON_Color fade_color_;
     float fade_amount_{};
     float dither_;
@@ -518,6 +522,7 @@ auto settings_of(const CDisplayPipelineAttributes& attributes) -> rhino_mode_set
     return {
         .ssao_radius_multiplier = attributes.GetSSAORadiusMultiplier(),
         .iso = borrowed(effect.get()).transform(iso_of).value_or(rhino_mode_iso{}),
+        .background_style = attributes.BackgroundStyleOverride(),
         .has_iso = effect != nullptr,
         .custom_render_meshes = attributes.SupportsCustomRenderMeshes(),
         .post_gamma = attributes.m_customLinearWorkflowSettings.PostProcessGammaOn(),
@@ -553,15 +558,18 @@ auto effect_of(const rhino_mode_iso& iso, const std::shared_ptr<const CRhinoIsoD
 
 auto apply_settings(CDisplayPipelineAttributes& attributes, const rhino_mode_settings& settings) -> std::expected<void, values::Rhino_error> {
     const auto effect = settings.has_iso ? effect_of(settings.iso, attributes.IsoDrawEffectSettings()) : std::expected<std::shared_ptr<const CRhinoIsoDrawEffect>, values::Rhino_error>{};
+    const auto background = require(settings.background_style >= -1 && settings.background_style <= 3, values::Rhino_error::out_of_range).transform([&settings] { return settings.background_style; });
     return build_from(
-        [&](std::shared_ptr<const CRhinoIsoDrawEffect> iso, double ambient) {
+        [&](std::shared_ptr<const CRhinoIsoDrawEffect> iso, double ambient, std::int32_t style) {
+            attributes.SetBackgroundStyleOverride(style);
             attributes.SetIsoDrawEffectSettings(iso);
             attributes.SetSSAORadiusMultiplier(ambient);
             attributes.SetSupportsCustomRenderMeshes(settings.custom_render_meshes);
             attributes.m_customLinearWorkflowSettings.SetPostProcessGammaOn(settings.post_gamma);
         },
         effect,
-        values::valid(settings.ssao_radius_multiplier));
+        values::valid(settings.ssao_radius_multiplier),
+        background);
 }
 
 // --- [DESCRIPTIONS]

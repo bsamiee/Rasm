@@ -94,7 +94,7 @@ public sealed partial class LightingAspect {
     // --- [SURROUNDINGS]
 
     public static readonly LightingAspect Background = new(
-        static _ => new ViewportStyle { Background = new ViewportBackground { Source = DisplayPipelineAttributes.FrameBufferFillMode.Renderer } },
+        static _ => new ViewportStyle { Background = new ViewportBackground { Source = DisplayPipelineAttributes.FrameBufferFillMode.Renderer, Renderer = RendererBackground.ByDocument } },
         static (from, to) => Environment(RenderSettings.EnvironmentUsage.Background)(from, to) >> IO.lift(() => ignore(
             (to.BackgroundColorTop, to.BackgroundColorBottom, to.TransparentBackground, to.ScaleBackgroundToFit) =
                 (from.BackgroundColorTop, from.BackgroundColorBottom, from.TransparentBackground, from.ScaleBackgroundToFit))),
@@ -202,6 +202,7 @@ public sealed record PictureLighting {
     public Option<UInt128> Skylight { get; init; }
     public UInt128 Reflection { get; init; }
     public Option<UInt128> Background { get; init; }
+    private BackgroundStyle Behind { get; init; }
     public Option<(bool ShadowOnly, Option<double> Altitude, Option<UInt128> Surface)> Ground { get; init; }
     public Seq<(Guid Id, bool Visible, double ShadowIntensity, UInt128 Appearance)> Lights { get; init; }
     public bool HiddenLights { get; init; }
@@ -258,6 +259,7 @@ public sealed record PictureLighting {
                     Sun = Conversions.Present(sun.Enabled, sun).Map(static held => (-held.Vector, held.Intensity, Conversions.Present(!held.ManualControlOn, held).Map(SunSite.Moment))),
                     Skylight = Conversions.Present(skylight.Enabled, RenderSettings.EnvironmentUsage.Skylighting).Map(Environment),
                     Reflection = Environment(RenderSettings.EnvironmentUsage.Reflection),
+                    Behind = settings.BackgroundStyle,
                     Background = ContentKeys.Of(nameof(Background), key => key.Integer((int)settings.BackgroundStyle).Integer(Environment(RenderSettings.EnvironmentUsage.Background))
                         .Flag(settings.TransparentBackground).Flag(settings.ScaleBackgroundToFit)),
                     Ground = Conversions.Present(ground.Enabled, ground).Map(plane => (plane.ShadowOnly, Conversions.Present(!plane.AutoAltitude, plane.Altitude),
@@ -318,7 +320,9 @@ public sealed record PictureLighting {
             HiddenLights = style.Lighting.HiddenLights.IfNone(noneValue: false) || (HiddenLights && materials),
             LightColors = realtime.IsSome || style.Lighting.LightColors.IfNone(noneValue: true),
             Ambient = realtime.IsSome ? Ambient : style.Lighting.Ambient.IfNone(Ambient),
-            Background = Background.Filter(_ => style.Background.Source == Some(DisplayPipelineAttributes.FrameBufferFillMode.Renderer)),
+            Background = Background.Filter(_ => style.Background.Source == Some(DisplayPipelineAttributes.FrameBufferFillMode.Renderer))
+                .Map(key => style.Background.Renderer.Filter(stated => stated is not RendererBackground.ByDocument && (BackgroundStyle)stated != Behind)
+                    .Map(stated => ContentKeys.Of(nameof(RendererBackground), hash => hash.Integer(key).Integer((int)stated))).IfNone(key)),
             Ground = style.GroundPlane.Source == Some(DisplayPipelineAttributes.GroundPlaneUsages.Custom)
                 ? style.GroundPlane.Visible.Filter(identity).Map(_ => (style.GroundPlane.ShadowOnly.IfNone(noneValue: false),
                     style.GroundPlane.Altitude.Filter(_ => !style.GroundPlane.AutomaticAltitude.IfNone(noneValue: false)), Option<UInt128>.None))

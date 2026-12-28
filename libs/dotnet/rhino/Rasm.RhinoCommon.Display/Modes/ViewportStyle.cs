@@ -149,6 +149,15 @@ public sealed record ViewportStyle : IDomains<ViewportStyle> {
 
 // --- [VIEWPORT]
 
+[Description("What stands behind the model where a mode shows the background of the renderer")]
+public enum RendererBackground {
+    ByDocument = -1,
+    SolidColor = (int)BackgroundStyle.SolidColor,
+    Wallpaper = (int)BackgroundStyle.WallpaperImage,
+    Gradient = (int)BackgroundStyle.Gradient,
+    Environment = (int)BackgroundStyle.Environment,
+}
+
 public sealed record ViewportBackground {
     public Option<Color> TopLeft { get; init => field = value.Unnamed(); }
     public Option<Color> TopRight { get; init => field = value.Unnamed(); }
@@ -156,6 +165,8 @@ public sealed record ViewportBackground {
     public Option<Color> BottomRight { get; init => field = value.Unnamed(); }
     public Option<string> Picture { get; init; }
     public Option<DisplayPipelineAttributes.FrameBufferFillMode> Source { get; init; }
+    [Description("Takes the place of the background the document renders, where the source is the renderer")]
+    public Option<RendererBackground> Renderer { get; init; }
 
     private Option<(Color TopLeft, Color BottomLeft, Color TopRight, Color BottomRight)> Corners
         => from topLeft in TopLeft

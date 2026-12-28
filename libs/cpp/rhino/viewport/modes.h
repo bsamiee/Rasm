@@ -46,10 +46,11 @@ typedef struct rhino_mode_iso {
 typedef struct rhino_mode_settings {
     double ssao_radius_multiplier;
     rhino_mode_iso iso;
+    int32_t background_style;
     bool has_iso;
     bool custom_render_meshes;
     bool post_gamma;
-    uint8_t reserved[5];
+    uint8_t reserved[1];
 } rhino_mode_settings;
 
 typedef struct rhino_mode_edit {

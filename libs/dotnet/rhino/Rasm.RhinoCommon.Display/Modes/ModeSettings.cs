@@ -44,7 +44,7 @@ internal static class ModeSettings {
         // --- [VIEWPORT]
 
         new(new Key.Named(nameof(ViewportStyle.Background)),
-            static (style, attributes, _) => style with { Background = ViewportBackground.Read(attributes) },
+            static (style, attributes, _) => style with { Background = ViewportBackground.Read(attributes) with { Renderer = style.Background.Renderer } },
             static (change, attributes) => {
                 change.Background.Apply(attributes);
                 return s_unrowed;
@@ -341,7 +341,8 @@ internal static class ModeSettings {
     // --- [FIELDS]
 
     private static readonly Seq<Key> s_unstored = [
-        Property.Keyed(static (ViewportStyle style) => style.Lighting.Lights), Property.Keyed(static (ViewportStyle style) => style.Rendering.SsaoRadiusMultiplier),
+        Property.Keyed(static (ViewportStyle style) => style.Lighting.Lights), Property.Keyed(static (ViewportStyle style) => style.Background.Renderer),
+        Property.Keyed(static (ViewportStyle style) => style.Rendering.SsaoRadiusMultiplier),
         Property.Keyed(static (ViewportStyle style) => style.Rendering.CustomRenderMeshes), Property.Keyed(static (ViewportStyle style) => style.Rendering.PostGamma),
         Property.Keyed(static (ViewportStyle style) => style.Contours),
     ];
@@ -367,6 +368,7 @@ internal static class ModeSettings {
 
     internal static ViewportStyle Unstored(ViewportStyle style)
         => new() {
+            Background = new() { Renderer = style.Background.Renderer },
             Lighting = new() { Lights = style.Lighting.Lights },
             Shading = new() {
                 FadeColor = style.Shading.FadeColor, Fade = style.Shading.Fade, Dither = style.Shading.Dither, HatchStrength = style.Shading.HatchStrength, HatchPixels = style.Shading.HatchPixels,

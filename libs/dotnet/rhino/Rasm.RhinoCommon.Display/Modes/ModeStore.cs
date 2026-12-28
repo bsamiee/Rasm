@@ -44,6 +44,7 @@ internal static class ModeStore {
     private static IO<(ViewportStyle Style, rhino_mode_settings Settings)> Shown(DisplayModeDescription draft)
         => (Native.Available
             ? Read(draft, read => IO.lift(() => (ModeSettings.Read(draft.DisplayAttributes, read.Rows, new ViewportStyle {
+                Background = new() { Renderer = Some((RendererBackground)read.Settings.background_style) },
                 Lighting = new() { Lights = ViewportLight.Read(read.Lights) },
                 Contours = read.Settings.has_iso ? ViewportContours.Read(read.Settings.iso) : new ViewportContours { Enabled = false },
                 Rendering = new() {
@@ -82,12 +83,13 @@ internal static class ModeStore {
              select rows).Bracket();
 
     private static Option<rhino_mode_settings> Settled(rhino_mode_settings settings, ViewportContours held, ViewportStyle change)
-        => Conversions.Present(change.Contours != new ViewportContours()
+        => Conversions.Present(change.Contours != new ViewportContours() || change.Background.Renderer.IsSome
                 || change.Rendering is { SsaoRadiusMultiplier.IsSome: true } or { CustomRenderMeshes.IsSome: true } or { PostGamma.IsSome: true }, change.Contours)
             .Map(contours => Contoured(held, contours)).Map(contours => settings with {
                 ssao_radius_multiplier = change.Rendering.SsaoRadiusMultiplier.IfNone(settings.ssao_radius_multiplier),
                 custom_render_meshes = change.Rendering.CustomRenderMeshes.IfNone(settings.custom_render_meshes),
                 post_gamma = change.Rendering.PostGamma.IfNone(settings.post_gamma),
+                background_style = change.Background.Renderer.Map(static style => (int)style).IfNone(settings.background_style),
                 has_iso = contours.IsSome,
                 iso = contours.Map(static whole => whole.Lowered()).IfNone(settings.iso),
             });
