@@ -89,7 +89,7 @@ auto copied(Plan& plan, Imaging_scan scan, const Photocopier& copier, std::span<
 
 auto planned(const Scanned_picture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr double most_copies = 64.0;
-    const auto& [given, keys, machine, copies, columns, rows] = stated;
+    const auto& [given, copies, keys, machine, columns, rows] = stated;
     const auto moved = borrowed(keys.first, keys.count);
     const auto copiers = borrowed(machine, 1UZ);
     const packed_float2 page{static_cast<float>(request.width) * given.texel_size, static_cast<float>(request.height) * given.texel_size};

@@ -63,8 +63,8 @@ struct Supplied_marks {
 };
 
 struct Exposed_strip {
-    const Film_strip& strip;
-    const Film_stage& stage;
+    Film_strip strip;
+    Film_stage stage;
     Film_frame frame;
     scheduling_resource image;
     metal_grid_origin whole;
@@ -74,8 +74,8 @@ struct Exposed_strip {
 };
 
 struct Fitted_gate {
-    Film_gate gate{};
     Film_wear wear{};
+    Film_gate gate{};
     bool fitted{};
 };
 
@@ -249,7 +249,7 @@ auto opened(Film_gate gate) -> Film_gate {
 }
 
 auto fitted(const Film_passage& passage, const Film_frame& frame) -> Fitted_gate {
-    auto held = passage.gate != nullptr ? Fitted_gate{.gate = *passage.gate, .wear = passage.wear, .fitted = true} : Fitted_gate{.gate = opened({})};
+    auto held = passage.gate != nullptr ? Fitted_gate{.wear = passage.wear, .gate = *passage.gate, .fitted = true} : Fitted_gate{.gate = opened({})};
     held.gate.marking.frame = frame;
     return held;
 }
