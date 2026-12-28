@@ -72,7 +72,7 @@ internal static class SettingOut {
     public static Seq<Mark> Offset(CircularArc arc, string caption) {
         double foot = -ArchProfile.Foot.Real;
         double center = arc.Center.Real;
-        bool near = Reaches(arc.Radius);
+        bool near = arc.Radius <= CompassStroke.Reach;
         double reach = near ? double.Max(foot, center) : foot;
         return [
             new Mark.Trace(-reach, reach) { Line = MarkLine.Guide, Whole = true },

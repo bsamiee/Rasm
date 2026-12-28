@@ -129,23 +129,23 @@ VECTOR_CONVERSIONS(float, 4)
 
 // --- [LANES]
 
-#define VECTOR_LANES(element, type) \
-    VECTOR_FUNCTION type simd_min(type a, type b) { return __builtin_elementwise_min(a, b); } \
-    VECTOR_FUNCTION type simd_max(type a, type b) { return __builtin_elementwise_max(a, b); } \
+#define VECTOR_LANES(element, type, lesser, greater) \
+    VECTOR_FUNCTION type simd_min(type a, type b) { return lesser(a, b); } \
+    VECTOR_FUNCTION type simd_max(type a, type b) { return greater(a, b); } \
     VECTOR_FUNCTION type simd_clamp(type held, type least, type most) { return simd_min(simd_max(held, least), most); } \
     VECTOR_FUNCTION element simd_reduce_min(type held) { return __builtin_reduce_min(held); } \
     VECTOR_FUNCTION element simd_reduce_max(type held) { return __builtin_reduce_max(held); }
 
-VECTOR_LANES(int, simd_int2)
-VECTOR_LANES(int, simd_int3)
-VECTOR_LANES(int, simd_int4)
-VECTOR_LANES(unsigned int, simd_uint2)
-VECTOR_LANES(unsigned int, simd_uint3)
-VECTOR_LANES(unsigned int, simd_uint4)
-VECTOR_LANES(float, simd_float2)
-VECTOR_LANES(float, simd_float3)
-VECTOR_LANES(float, simd_float4)
-VECTOR_LANES(float, simd_float8)
+VECTOR_LANES(int, simd_int2, __builtin_elementwise_min, __builtin_elementwise_max)
+VECTOR_LANES(int, simd_int3, __builtin_elementwise_min, __builtin_elementwise_max)
+VECTOR_LANES(int, simd_int4, __builtin_elementwise_min, __builtin_elementwise_max)
+VECTOR_LANES(unsigned int, simd_uint2, __builtin_elementwise_min, __builtin_elementwise_max)
+VECTOR_LANES(unsigned int, simd_uint3, __builtin_elementwise_min, __builtin_elementwise_max)
+VECTOR_LANES(unsigned int, simd_uint4, __builtin_elementwise_min, __builtin_elementwise_max)
+VECTOR_LANES(float, simd_float2, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
+VECTOR_LANES(float, simd_float3, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
+VECTOR_LANES(float, simd_float4, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
+VECTOR_LANES(float, simd_float8, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
 
 #undef VECTOR_LANES
 
