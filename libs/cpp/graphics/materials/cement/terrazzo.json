@@ -66,20 +66,7 @@
         "hosed": { "source": "Wash of 2 to 4 mm for stone of 8 to 12 mm in the HEBAU table", "recess": 0.003, "fillet": 0.0008, "hold": 0.3, "hold_spread": 0.1 }
     },
     "material_terrazzo_mix": {
-        "breccia_mosaic": {
-            "base": "cement_mix",
-            "matrix": { "body": { "color": [0.136, 0.094, 0.056] }, "relief": 0.0002, "pitch": 0.05, "mottle": 0.18 },
-            "chips": {
-                "packing": { "volume": 0.48, "film": 0.0003, "grading": { "sieves": [{ "opening": 0.121, "passing": 1 }, { "opening": 0.043, "passing": 0.33 }, { "opening": 0.007, "passing": 0.18 }, { "opening": 0.0015 }] }, "shape": { "base": "crushed", "elongation": 0.68, "flatness": 0.62 } },
-                "parts": [
-                    { "kind": "basalt", "share": 0.55, "name": "basalt" },
-                    { "kind": "granite", "share": 0.26, "name": "granite" },
-                    { "kind": "marquina", "share": 0.19, "name": "marquina" }
-                ]
-            },
-            "exposure": { "cut": 0.015 },
-            "source": "Mixed dark offcuts and fines in ochre cement. Sizes, proportions and depth of cut estimated."
-        },
+        "breccia_mosaic": {"base": "cement_mix", "matrix": {"body": {"color": [0.136, 0.094, 0.056]}, "relief": 0.0002, "pitch": 0.05, "mottle": 0.18}, "chips": {"packing": {"volume": 0.54, "film": 0.0003, "grading": {"sieves": [{"opening": 0.121, "passing": 1}, {"opening": 0.043, "passing": 0.33}, {"opening": 0.007, "passing": 0.18}, {"opening": 0.0015}]}, "shape": {"base": "crushed", "elongation": 0.51, "flatness": 0.62}}, "parts": [{"kind": "basalt", "share": 0.78, "name": "basalt"}, {"kind": "sandstone", "share": 0.22, "name": "sandstone"}]}, "exposure": {"cut": 0.015}, "source": "Mixed dark offcuts and fines in ochre cement. Sizes, proportions and depth of cut estimated."},
         "red_graniglia": {
             "base": "cement_mix",
             "exposure": { "cut": 0.015 },
