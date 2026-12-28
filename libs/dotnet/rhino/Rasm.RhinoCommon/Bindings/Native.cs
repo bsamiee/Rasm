@@ -104,24 +104,15 @@ public sealed unsafe class RowReceiver<T> : IDisposable {
 public static unsafe class Native {
     // --- [HOST_ACCESSORS]
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    public static extern nint ConstPointer(CommonObject value);
+    public static nint ConstPointer(CommonObject value) => value.ConstPointer();
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    public static extern nint ConstPointer(MeshingParameters value);
+    public static nint ConstPointer(MeshingParameters value) => value.ConstPointer();
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    public static extern nint NonConstPointer(CommonObject value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ON_Object_Delete")]
-    private static extern void DeleteGeometry([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, nint geometry);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern DisplayPipeline ConstructPipeline(nint pointer);
+    public static nint NonConstPointer(CommonObject value) => value.NonConstPointer();
 
     public static DisplayPipeline Pipeline(nint pointer) {
         ArgumentOutOfRangeException.ThrowIfZero(pointer);
-        return ConstructPipeline(pointer);
+        return new DisplayPipeline(pointer);
     }
 
     // --- [AVAILABILITY]
@@ -224,7 +215,7 @@ public static unsafe class Native {
 
     public static GeometryBase? AdoptedGeometry(nint address) {
         GeometryBase? geometry = address is 0 ? null : Interop.CreateFromNativePointer(address);
-        Conversions.Present(address is not 0 && geometry is null, address).Iter(static rejected => DeleteGeometry(owner: null, rejected));
+        Conversions.Present(address is not 0 && geometry is null, address).Iter(UnsafeNativeMethods.ON_Object_Delete);
         return geometry;
     }
 
