@@ -2,8 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

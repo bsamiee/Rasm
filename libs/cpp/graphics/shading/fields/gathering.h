@@ -2,7 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include "gradient_noise.h"
-#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "repeats.h"
