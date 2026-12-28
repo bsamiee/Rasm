@@ -1,6 +1,5 @@
 #include "composition.h"
 #include "forming.h"
-#include "texture_maps.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
