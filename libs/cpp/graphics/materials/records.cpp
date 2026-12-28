@@ -649,7 +649,9 @@ struct Record_decoder {
             return ended ? accepted() : source(next.source, value, at);
         };
         const auto hold = [&](const glz::generic& value, const std::string& at) {
-            return lanes_of(parameter, value, lanes, at).transform([&](const std::array<double, 4U>& kept) { std::ranges::copy(kept | std::views::take(lanes), numbers.begin() + first); });
+            return lanes_of(parameter, value, lanes, at).transform([&](const std::array<double, 4U>& kept) {
+                std::ranges::copy(kept | std::views::take(lanes), (numbers | std::views::drop(first)).begin());
+            });
         };
         const auto turn = [&](const glz::generic& value, const std::string& at) -> std::expected<void, Refusal> {
             const auto* const on = value.get_if<bool>();
@@ -1670,7 +1672,7 @@ auto json_of(const Step& step) -> glz::generic {
         const bool once = step.repeat.times == 1U && step.repeat.field.empty();
         auto handed = step.handed | std::views::transform([](const auto& row) static { return std::pair{row.first, source_json(row.second)}; }) | std::ranges::to<glz::generic::object_t>();
         return json_object({{"fields", handed.empty() ? std::nullopt : std::optional{glz::generic(std::move(handed))}},
-                               {"repeat", once ? std::nullopt : std::optional{json_object({{"times", double{step.repeat.times}}, {"field", text_json(step.repeat.field)}})}}},
+                               {"repeat", once ? std::nullopt : std::optional{json_object({{"times", static_cast<double>(step.repeat.times)}, {"field", text_json(step.repeat.field)}})}}},
             std::move(made));
     };
     auto made = json_object(

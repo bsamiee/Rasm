@@ -398,7 +398,7 @@ struct Builder {
         const auto spot = std::format("{}fields.{}", laying.place, name);
         const auto counted = [&] {
             auto step = own->second;
-            const double pass{laying.pass};
+            const auto pass = static_cast<double>(laying.pass);
             const auto value = laying.counting == name ? step.record.definition->index("value") : std::nullopt;
             std::ranges::for_each(value, [&](std::size_t index) { step.record.values[index].controls.front() = Control{.lanes = {pass, pass, pass, pass}}; });
             return placed(step, laying, spot);
