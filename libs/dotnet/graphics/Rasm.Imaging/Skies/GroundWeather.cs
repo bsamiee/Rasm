@@ -54,18 +54,18 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
            from place in Cover.Traverse(held => held.Reach(context)).As()
-           from ground in Settled(new Picture.Frame(), context, Some((Input: (Picture)new Picture.Frame(), Context: context))).ToOption()
+           from ground in Settled(new Picture.Frame(), context, (Some<Picture>(new Picture.Frame()), context.Guide(PlaneRole.Depth))).ToOption()
            from reach in reads(ground).ToOption()
            select reach | place.IfNone(new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Surveyed().Bind(whole => Settled(input, context, whole)).Map(ground => Some<EffectResult>(context.Field(ground).Converted(s_light, context.Encoding)));
+        => context.Mirrored(s_light).Bind(whole => Settled(input, context, whole)).Map(ground => Some<EffectResult>(context.Field(ground).Converted(s_light, context.Encoding)));
 
-    private Fin<ProceduralField.GroundWeather> Settled(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
+    private Fin<ProceduralField.GroundWeather> Settled(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
         => from camera in context.View
            from cover in Cover.Traverse(held => held.Plane(input, context)).As()
            select new ProceduralField.GroundWeather(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
                Depth = context.Guide(PlaneRole.Depth), Cover = cover.Flatten(), Surroundings = context.Surroundings, Window = context.Window,
-               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), WholeDepth = whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)),
+               Whole = whole.Light, WholeDepth = whole.Depth,
            };
 }

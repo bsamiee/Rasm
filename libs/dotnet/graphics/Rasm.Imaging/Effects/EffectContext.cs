@@ -234,6 +234,20 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Pictures of numbers a step makes of all of the picture at its full size. They are drawn part by part once, at the first window that reads them, and stand whole beside each. None where the picture is not drawn in windows")]
     internal Option<Seq<Picture>> Gathered(EffectSweep sweep) => Swept(Key(Number), sweep);
 
+    [Description("Light of all of the picture beside a window and the depth of its scene, for what mirrors them. They are made of its own pixels at half its size, or at the first smaller one a window can hold, so a mirrored front stays sharp. Where nothing is drawn ahead they come from the overview. None where the picture is not drawn in windows")]
+    internal Fin<(Option<Picture> Light, Option<Picture> Depth)> Mirrored(ColorEncoding light) {
+        int times = 1 << Enumerable.Range(1, 31).First(halvings => (long)(Canvas.Width >> halvings) * (Canvas.Height >> halvings) <= WindowedPicture.DrawnPixels
+            && int.Max(Canvas.Width, Canvas.Height) >> halvings <= (int)ShadingTypes.grid_longest_side);
+        return Window.Bind(_ => Gathered(new EffectSweep(times, Guide(PlaneRole.Depth).IsSome ? 2 : 1, new EffectReach(2 * times, times), Reduced))).Match(
+            Some: static drawn => Fin.Succ((drawn.Head, drawn.At(1))),
+            None: () => Surveyed().Map(whole => (whole.Map(held => held.Input.Converted(held.Context.Encoding, light)), whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)))));
+
+        Fin<Seq<Picture>> Reduced(Picture picture, EffectContext found)
+            => PixelExtent.Validated((found.Extent.Width + times - 1) / times, (found.Extent.Height + times - 1) / times).Map(size =>
+                Seq<Picture>(new Picture.Filtered(picture.Converted(found.Encoding, light), new ImageFilter.Scale(size, Resampling.Linear)))
+                    + found.Guide(PlaneRole.Depth).Map(Picture (depth) => new Picture.Filtered(depth, new ImageFilter.Scale(size, Resampling.Nearest))).ToSeq());
+    }
+
     // --- [VARIATION]
 
     public HashSeed Seeded(int seed, uint draw = 0u) => new(seed, draw, Stream);
