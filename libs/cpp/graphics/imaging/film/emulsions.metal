@@ -36,7 +36,7 @@ struct Film_quadrature {
     }
 
     static auto value(const constant Film_spectrum& held, const float wavelength) -> float {
-        return held.count > 1U ? spectral_values(&held.values[0], int(held.count), {held.shortest, held.interval}, Wavelengths{wavelength, 0.0F}).x : 0.0F;
+        return held.count > 1U ? metal::max(spectral_curve(&held.values[0], int(held.count), {held.shortest, held.interval}, Wavelengths{wavelength, 0.0F}).x, 0.0F) : 0.0F;
     }
 
     static auto covered(const constant Film_spectrum& held, const float wavelength) -> float {
@@ -46,7 +46,7 @@ struct Film_quadrature {
 
     static auto density(const float3 color, const float wavelength) -> float {
         constexpr float darkest = 1.0e-4F;
-        const float3 share = spectral_rows(primary_spectra, primary_grid, Wavelengths{wavelength, 0.0F})[0];
+        const float3 share = primary_spectra(Wavelengths{wavelength, 0.0F})[0];
         return -metal::log10(metal::max(metal::dot(share, color), darkest));
     }
 
@@ -309,7 +309,7 @@ struct Film_pipeline {
     [[gnu::always_inline]] auto exposing() const -> metal::float3x4 {
         const metal::float3x3 entering = gamut_conversion(working(), rec709_gamut);
         return Film_quadrature::integrate(metal::float3x4(0.0F), [&](const uint sample) {
-            const float3 share = spectral_rows(primary_spectra, primary_grid, Wavelengths{Film_quadrature::wavelength(sample), 0.0F})[0] * entering;
+            const float3 share = primary_spectra(Wavelengths{Film_quadrature::wavelength(sample), 0.0F})[0] * entering;
             const float4 layers = basis->reflectance[sample];
             return metal::float3x4(layers * share.x, layers * share.y, layers * share.z);
         });
@@ -340,7 +340,7 @@ struct Film_pipeline {
         const metal::float3x4 lit = Film_quadrature::integrate(metal::float3x4(0.0F), [&](const uint sample) {
             const float at = Film_quadrature::wavelength(sample);
             const float4 layers = positive.sensitivity(at) * bulb()(at);
-            const float3 share = spectral_rows(primary_spectra, primary_grid, Wavelengths{at, 0.0F})[0];
+            const float3 share = primary_spectra(Wavelengths{at, 0.0F})[0];
             return metal::float3x4(layers * share.x, layers * share.y, layers * share.z);
         });
         const float4 whole = lit[0] + lit[1] + lit[2];

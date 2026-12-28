@@ -56,7 +56,7 @@ static inline auto glowing(const metal_surface_properties printed, const Ink_flu
         });
         const float center = safe_div(moments.y, moments.x);
         const float width = half_height * metal::sqrt(metal::max(safe_div(moments.z, moments.x) - center * center, 0.0F));
-        const float3 seen = metal::max(Band_spectrum::sampled(glow.emission).color(), 0.0F);
+        const float3 seen = metal::max(observed(visible_light, lamp_emitter{.spectrum = lamp_spectrum_sampled, .sampled = glow.emission}).color(), 0.0F);
         const float4 given(safe_div(seen, float3(metal::max3(seen.x, seen.y, seen.z))), glow.efficiency * float(moments.x > 0.0F));
         return phase_mixed(printed, with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(printed, given, float2(center, width)), share);
     };
