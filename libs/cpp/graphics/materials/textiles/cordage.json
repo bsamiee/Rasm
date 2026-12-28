@@ -97,17 +97,17 @@
             "compression": 0.75
         },
         "rush_cord": {
-            "source": "Three loose leaves of rush twisted by hand into one cord as it goes over the rail. Sizes, lay and color are estimates",
+            "source": "Loose leaves of rush twisted by hand into one cord as it goes over the rail. 3.9 mm wide with a ridge every 4.3 mm on the chair Rijksmuseum BK-1982-39-A, public domain. Three leaves and their color are estimates",
             "strand": {
                 "fiber": { "diameter": 0.0002, "roughness": 0.4, "ior": 1.53, "disorder": 0.03, "mottle": 0.16, "relief": 0.08, "clumping": 0.7, "tuft": 3.0, "run": 260.0, "roundness": 0.35 },
                 "color": [0.38, 0.29, 0.13],
                 "melange": [{ "name": "green", "color": [0.27, 0.27, 0.11], "share": 0.22 }],
                 "streaks": 0.6,
                 "streak_length": 0.09,
-                "diameter": 0.0054,
+                "diameter": 0.0039,
                 "plies": 3,
                 "ply_press": 0.8,
-                "ply_twist": 32.0,
+                "ply_twist": 78.0,
                 "twist": 10.0,
                 "unevenness": 0.09,
                 "reach": 0.035,
@@ -151,7 +151,7 @@
             "compression": 0.633
         },
         "bamboo_strip": {
-            "source": "Split bamboo, flat on both faces. The section is an estimate",
+            "source": "Split bamboo, flat on both faces. 4.5 to 5.9 mm wide and 0.7 to 0.9 mm thick on the basket metmuseum.org/art/collection/search/62182, public domain",
             "strand": {
                 "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
                 "color": [0.6, 0.42, 0.21],
@@ -167,7 +167,7 @@
             "compression": 0.85
         },
         "ash_splint": {
-            "source": "Splint pounded from a log of ash, 16 mm wide and 0.8 mm thick. Sizes and color are estimates",
+            "source": "Splint pounded from a log of ash, sold 15.9 mm wide and 0.8 mm thick. The color is an estimate",
             "strand": {
                 "fiber": { "diameter": 0.0003, "roughness": 0.42, "ior": 1.53, "disorder": 0.015, "mottle": 0.1, "relief": 0.06, "clumping": 0.6, "tuft": 2.0, "run": 400.0, "roundness": 0.35 },
                 "color": [0.58, 0.42, 0.24],
@@ -235,6 +235,7 @@
             "compression": 0.1
         },
         "minnow_twine": {
+            "source": "210 tex by weight in two strands. Their twist is an estimate",
             "strand": { "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.28 }, "color": [0.04, 0.05, 0.045], "diameter": 0.00035, "twist": 420.0, "unevenness": 0.03, "reach": 0.03, "drift": 5.3, "looseness": 0.05, "shade": 0.03, "wander": 0.02 },
             "strands": 2,
             "turn": 0.0024,
@@ -322,12 +323,12 @@
             }
         },
         "hexagonal_bamboo": {
-            "source": "Kagome: every way over one of the others and under the third. Strip and opening are estimates",
+            "source": "Kagome: every way over one of the others and under the third. Strips 18.2 to 19.4 mm apart on the basket metmuseum.org/art/collection/search/62182, public domain",
             "cords": [{ "name": "strip", "base": "bamboo_strip" }],
             "ways": [
-                { "name": "level", "cord": "strip", "pitch": 0.022, "crimp": 0.5 },
-                { "name": "rising", "cord": "strip", "direction": 1.0472, "pitch": 0.022, "crimp": 0.5 },
-                { "name": "falling", "cord": "strip", "direction": 2.0944, "pitch": 0.022, "shift": 0.5, "crimp": 0.5 }
+                { "name": "level", "cord": "strip", "pitch": 0.0188, "crimp": 0.5 },
+                { "name": "rising", "cord": "strip", "direction": 1.0472, "pitch": 0.0188, "crimp": 0.5 },
+                { "name": "falling", "cord": "strip", "direction": 2.0944, "pitch": 0.0188, "shift": 0.5, "crimp": 0.5 }
             ],
             "crossings": [
                 { "name": "level_over", "first": "level", "second": "rising", "over": 1 },
@@ -397,11 +398,21 @@
             "parting": 1.5,
             "seed": 3
         },
-        "minnow": { "source": "Knotless mesh of six sides. Every size is an estimate", "base": "safety", "cords": [{ "name": "twine", "base": "minnow_twine" }], "bar": 0.0055, "hanging": 0.8, "upright": 0.5, "heading": 0.0, "slack": 0.0, "seed": 4 },
+        "minnow": {
+            "source": "Knotless mesh of six sides with as much twine round it as a square one of 4.8 mm, deltanetandtwine.com. The shape is an estimate",
+            "base": "safety",
+            "cords": [{ "name": "twine", "base": "minnow_twine" }],
+            "bar": 0.00384,
+            "hanging": 0.8,
+            "upright": 0.5,
+            "heading": 0.0,
+            "slack": 0.0,
+            "seed": 4
+        },
         "torn_trawl": {
-            "source": "A trawl net after a snag, one bar mended. The tear is an estimate",
+            "source": "A trawl net after a snag, one bar mended. Ends fray as long as cut threads of tarred canvas as thick, 3 to 8 mm on a roll at the Rijksmuseum. The tear is an estimate",
             "base": "trawl",
-            "cords": { "twine": { "strand": { "breaking": { "base": "frayed", "strength": 0.7, "fray": 0.012, "recoil": 0.002, "spring": 0.0008 } } }, "[1]": { "name": "mend", "base": "trawl_twine", "strand": { "color": [0.42, 0.2, 0.03] } } },
+            "cords": { "twine": { "strand": { "breaking": { "base": "frayed", "strength": 0.7, "fray": 0.008, "recoil": 0.002, "spring": 0.0008 } } }, "[1]": { "name": "mend", "base": "trawl_twine", "strand": { "color": [0.42, 0.2, 0.03] } } },
             "stretches": [{ "at": [0.012, 0.048], "length": 0.03, "cord": "mend" }],
             "tears": { "field": { "stage": "field_shape", "figures": ["torn_tile", "torn_hole"], "depth": 1 } },
             "seed": 5

@@ -116,7 +116,7 @@ static inline auto returned_light(const effect_sky_source body, const metal::tex
     const bool stands = metal::isfinite(distance);
     const bool marched = stands && !(metal::is_null_texture(light) && metal::is_null_texture(transmission) && metal::is_null_texture(distances));
     const Atmosphere atmosphere{&medium, depths, scattered};
-    const Cloud_shades shades{rows, march.count, march.bodies, medium.radius, march.reach, [&](const uint deck) { return stored[deck]; }};
+    const Cloud_shades shades{rows, march.count, march.bodies, medium.radius, march.reach, stored};
     const auto open = [&](const float3 point, const uint body) { return shades.passed(point, float3(sight.bodies[body].direction), body); };
     const auto lit = [&] {
         const effect_sky_source body = sight.bodies[0];
