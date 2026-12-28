@@ -8,11 +8,11 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Booleans;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Booleans")]
-public class SolidBooleanBenchmarks {
+public class GeometryBooleanBenchmarks {
     private RhinoBenchHost.Scope? _scope;
     private Seq<BoundingBox> _voids;
-    private IO<Shapes<Brep>>? _difference;
-    private Shapes<Brep>? _cut;
+    private IO<BooleanShapes<Brep>>? _difference;
+    private BooleanShapes<Brep>? _cut;
     private BoundingBox _wallBounds;
     private double _volume;
 
@@ -39,15 +39,15 @@ public class SolidBooleanBenchmarks {
         (_difference, _scope) = RhinoBenchHost.OpenSession(
             from wall in use(() => Brep.CreateFromBox(_wallBounds))
             from cutters in _voids.MapM(static bounds => use(() => Brep.CreateFromBox(bounds)))
-            select new SolidBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Brep>([wall], cutters)), cancellationToken: Cancellation);
+            select new GeometryBoolean(SetOperation.Difference).Run<Brep>(ModelGrid.Model, new Operands([wall], [.. cutters])), cancellationToken: Cancellation);
     }
 
     [Benchmark]
-    public Shapes<Brep> Difference() => _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_difference));
+    public BooleanShapes<Brep> Difference() => _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_difference));
 
     [IterationCleanup]
     public void Verify() {
-        using Shapes<Brep> cut = DigestValidator.Required(Interlocked.Exchange(ref _cut, value: null));
+        using BooleanShapes<Brep> cut = DigestValidator.Required(Interlocked.Exchange(ref _cut, value: null));
         double tolerance = ModelGrid.Model.Absolute;
         DigestValidator.Require(nameof(Difference), cut.Values is [var wall] && wall.IsSolid && cut.Sources is [[0]]
             && double.Abs(wall.GetVolume() - _volume) <= _volume * 1e-6d
@@ -59,7 +59,7 @@ public class SolidBooleanBenchmarks {
 
     [GlobalCleanup]
     public void Release() {
-        using Shapes<Brep>? remaining = Interlocked.Exchange(ref _cut, value: null);
+        using BooleanShapes<Brep>? remaining = Interlocked.Exchange(ref _cut, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
     }
 }

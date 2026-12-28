@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Bindings;
@@ -46,89 +45,6 @@ public closed record SurfaceEdit : GeometryEdit {
                     .Bind(nurbs => Calls.Of<Surface>(() => nurbs.MatchToCurve(side, target, end.IfNone(0d), interior.IfNone(0d), conditions.Tolerances.Absolute, levels)))
                     .Bracket())),
         };
-}
-
-public sealed record DividedSurface(params Seq<Surface> Values) : Shapes<Surface>(Values) {
-    public int Sections { get; init; }
-
-    public Seq<Surface> Upper { get; init; }
-    public Seq<Curve> Edges { get; init; }
-    public Option<Curve> OnSurface { get; init; }
-    public Option<Curve> Cut { get; init; }
-
-    public override Seq<GeometryBase> Geometry => [.. Values, .. Upper, .. Edges, .. OnSurface.ToSeq(), .. Cut.ToSeq()];
-}
-
-public closed record SurfaceDivision : IOperation<Surface, DividedSurface> {
-    public sealed record At(SurfaceDirection Direction, double Parameter) : SurfaceDivision;
-
-    public sealed record Refit(Curve Cutter) : SurfaceDivision {
-        public Vector3d Projection { get; init; }
-
-        public Seq<double> Knots { get; init; }
-
-        [Range(0, int.MaxValue)] public int AddedKnots { get; init; }
-
-        public bool PerSpan { get; init; }
-
-        public RefitTrimSectionMode Sections { get; init; } = RefitTrimSectionMode.NoSections;
-
-        public int CrossSpans { get; init; }
-
-        public bool MeetCurve { get; init; }
-
-        public Option<Point3d> Kept { get; init; }
-
-        public bool OutputSurface { get; init; } = true;
-
-        public bool OutputCurve { get; init; } = true;
-    }
-
-    public IO<DividedSurface> Run(Conditions conditions, Surface surface)
-        => this switch {
-            At { Direction.Index: var direction, Parameter: var parameter } => Calls.OnGeometry([surface],
-                from at in IO.lift(() => Conversions.Within(surface.Domain(direction), parameter))
-                from pieces in Calls.Many(() => surface.Split(direction, at))
-                select new DividedSurface(pieces.Take(1)) { Upper = pieces.Skip(1) }),
-            Refit { OutputSurface: false, OutputCurve: false } refit => IO.fail<DividedSurface>(Fault.Of(RhinoReason.OutOfRange, refit)),
-            Refit { Knots.IsEmpty: false, AddedKnots: > 0 } refit => IO.fail<DividedSurface>(Fault.Of(RhinoReason.Unsupported, (refit.Knots, refit.AddedKnots))),
-            Refit refit => Calls.OnGeometry([surface, refit.Cutter], Divided(conditions.Tolerances.Absolute, surface, refit)),
-        };
-
-    private static IO<DividedSurface> Divided(double tolerance, Surface surface, Refit refit)
-        => (from lists in Scopes.Captured(static () => (Lower: new List<Surface>(), Upper: new List<Surface>(), Edges: new List<Curve>()),
-                static rows => [.. rows.Lower, .. rows.Upper, .. rows.Edges])
-            from result in Scopes.Captured(() => {
-                int sections = 0;
-                double deviation = 0d;
-                Curve? onSurface = null;
-                Curve? cut = null;
-                RefitTrimKnotMode mode = (refit.Knots.IsEmpty, refit.AddedKnots, refit.PerSpan) switch {
-                    (false, _, _) => RefitTrimKnotMode.Custom,
-                    (_, <= 0, _) => RefitTrimKnotMode.None,
-                    (_, _, true) => RefitTrimKnotMode.UniformPerSpan,
-                    _ => RefitTrimKnotMode.UniformEntireSurface,
-                };
-                bool accepted = surface.RefitSimplySplitSurface(
-                    refit.Cutter, refit.Projection, tolerance, mode, refit.AddedKnots, refit.Knots, refit.Sections, refit.CrossSpans, refit.MeetCurve,
-                    refit.Kept.IsSome, Conversions.Unset(refit.Kept), refit.OutputSurface, refit.OutputCurve,
-                    ref sections, lists.Lower, lists.Upper, lists.Edges, ref deviation, ref onSurface, ref cut);
-                return (Accepted: accepted, Sections: sections, Deviation: Conversions.Present(deviation), OnSurface: onSurface, Cut: cut);
-            }, static answer => [answer.OnSurface, answer.Cut])
-            from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, refit))
-            from lower in Calls.Many(() => lists.Lower, minimum: 0)
-            from upper in Calls.Many(() => lists.Upper, minimum: 0)
-            from edges in Calls.Many(() => lists.Edges, minimum: 0)
-            from onSurface in Calls.Maybe(() => result.OnSurface)
-            from cut in Calls.Maybe(() => result.Cut)
-            select new DividedSurface(lower) {
-                Sections = result.Sections,
-                Upper = upper,
-                Edges = edges,
-                OnSurface = onSurface,
-                Cut = cut,
-                Findings = result.Deviation.Map(static Finding (deviation) => new Finding.Deviation(deviation)).ToSeq(),
-            }).BracketFail();
 }
 
 public readonly union FaceBendConstraint(

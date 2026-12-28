@@ -90,7 +90,7 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
             [var face] =>
                 from held in IO.lift(() => brep.Within(Seq(face)))
                 from parts in Scopes.Acquired(Calls.Of(() => Brep.CreateFromOffsetFace(
-                    brep.Faces[face.Index], offset.Distance, offset.Loose ? 0d : tolerances.Absolute, offset.BothSides, offset.Solid))).Bind(BrepCut.Shells).Bracket()
+                    brep.Faces[face.Index], offset.Distance, offset.Loose ? 0d : tolerances.Absolute, offset.BothSides, offset.Solid))).Bind(GeometrySplit.Shells).Bracket()
                 select new EditShapes([.. parts.Values]) { Findings = Opened(tolerances, parts.Values, offset.Solid) },
             _ when offset.BothSides || offset.Loose => IO.fail<EditShapes>(Fault.Of(RhinoReason.Unsupported, offset)),
             _ => (from answered in Scopes.Captured(() => (

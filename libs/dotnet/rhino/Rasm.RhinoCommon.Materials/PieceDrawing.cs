@@ -93,14 +93,13 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
     private static IO<Placed<PieceDrawing>> Parted(Tolerances tolerances, Plane plane, Seq<Shape> shapes)
         => from lines in shapes.Map((shape, index) => (shape.Rings, Above: shapes.Skip(index + 1).Filter(static above => above.Hides).Strict()))
                .Bind(static row => row.Rings.Map(ring => (Ring: ring, row.Above))).Strict().MapM(row => Showing(tolerances, plane, row.Ring, row.Above))
-           from parted in Scopes.Acquired(new RegionBoolean.Bounded(plane).Run(tolerances, new Operands<Curve>(lines.Flatten().Strict())))
-           from regions in IO.lift(Conversions.Required(parted.Planar))
-           from pieces in regions.Regions.MapM(region => Piece(tolerances, plane, region, shapes))
+           from parted in Scopes.Acquired(new BoundedRegions(plane).Run(tolerances, lines.Flatten().Strict()))
+           from pieces in parted.Planar.Regions.MapM(region => Piece(tolerances, plane, region, shapes))
            select new Placed<PieceDrawing>(plane.Origin, plane.XAxis, plane.YAxis, plane.ZAxis, new PieceDrawing(pieces.Somes().Strict()));
 
     [Description("The parts of a line that no shape drawn over it hides")]
     private static IO<Seq<Curve>> Showing(Tolerances tolerances, Plane plane, Curve line, Seq<Shape> above)
-        => above.IsEmpty ? IO.pure(Seq(line)) : Scopes.Acquired(new CurveDivision.By(above.Bind(static shape => shape.Rings).Strict()).Run(tolerances, line)).Map(parts => parts.Values
+        => above.IsEmpty ? IO.pure(Seq(line)) : Scopes.Acquired(new GeometrySplit.By(above.Bind(static shape => shape.Rings).Strict()).Run<Curve>(tolerances, line)).Map(parts => parts.Values
             .Filter(part => !above.Exists(shape => shape.Around(part.PointAtNormalizedLength(0.5d), plane, tolerances.Absolute).IsSome)).Strict());
 
     private static Seq<string> Worded(string name) => toSeq(name.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));

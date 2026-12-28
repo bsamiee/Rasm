@@ -144,8 +144,8 @@ public closed record BrepEdit : GeometryEdit {
             return (from moving in IO.lift(Fault.Unless((Placement.IsIdentity || Placement.IsTranslation) && double.Abs(along * normal) > tolerance,
                         RhinoReason.Unsupported, (nameof(ExtendNeighbors), Distance, Placement)))
                     from body in Scopes.Acquired(!Placement.IsIdentity || face.IsPlanar(tolerance) ? Swept() : Offset(1d) | @catch(static error => !error.WasCancelled, _ => Offset(-1d)))
-                    from pushed in new SolidBoolean(along * normal > 0d ? SetOperation.Union : SetOperation.Difference).With(conditions,
-                        along * normal > 0d ? new Operands<Brep>([brep, body]) : new Operands<Brep>([brep], Seq(body)), static made => made.Only)
+                    from pushed in Scopes.Acquired(new GeometryBoolean(along * normal > 0d ? SetOperation.Union : SetOperation.Difference)
+                        .Run<Brep>(conditions, new Operands([brep], [body]))).Bind(static made => made.Only)
                     select pushed).Bracket();
 
             IO<Brep> Swept() => use(() => new LineCurve(inside, inside + along)).Bind(path => new Extrude(path) { Parts = [new ComponentIndex(ComponentIndexType.BrepFace, Face)] }.Bodied(brep)).Bracket();

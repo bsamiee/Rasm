@@ -6,14 +6,14 @@ namespace Rasm.RhinoCommon.Modeling.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class CloudCutTests {
+public sealed class GeometrySplitTests {
     [Fact]
     public void ReplacingAHalfTransfersOnlyTheCurrentReturnsToTheOwner() {
         using PointCloud original = new();
         using PointCloud replacement = new();
         using PointCloud below = new();
-        using CloudHalves halves = new(original, below);
-        (halves with { Above = replacement }).Dispose();
+        using SplitShapes<PointCloud> halves = new(below) { CutAway = [original] };
+        (halves with { CutAway = [replacement] }).Dispose();
         Assert.Equal((false, true, true), (original.Disposed, replacement.Disposed, below.Disposed));
     }
 
@@ -27,8 +27,8 @@ public sealed class CloudCutTests {
                 return (height > 0d, plane.PointAt(index, 0d, height), int.IsEvenInteger(index) ? plane.ZAxis : -plane.ZAxis, Color.FromArgb(index, 87, 55), value);
             }).Strict();
             samples.Iter(row => scan.Add(row.Point, row.Normal, row.Color, row.Value));
-            using CloudHalves halves = await RhinoHost.RunAsync(new CloudCut(plane).Run(ModelGrid.Model, scan));
-            Assert.All(Seq((Cloud: halves.Above, Positive: true), (Cloud: halves.Below, Positive: false)), half => {
+            using SplitShapes<PointCloud> halves = await RhinoHost.RunAsync(new GeometrySplit.Trim(plane).Run<PointCloud>(ModelGrid.Model, scan));
+            Assert.All(Seq((Cloud: Optional(halves.CutAway.SingleOrDefault()), Positive: true), (Cloud: Optional(halves.Values.SingleOrDefault()), Positive: false)), half => {
                 Assert.Equal(samples.Exists(row => row.Above == half.Positive), half.Cloud.IsSome);
                 half.Cloud.Iter(cloud => {
                     Assert.NotSame(scan, cloud);

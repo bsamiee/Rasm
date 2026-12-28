@@ -4,7 +4,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Bindings;
-using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rasm.RhinoCommon.Units;
@@ -297,36 +296,4 @@ public closed record KnotChange {
             Bezier or Like => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (this, nameof(NurbsSurface)))),
         };
     }
-}
-
-public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
-    public static CurveDivision Segments { get; } = new Plain();
-
-    private sealed record Plain : CurveDivision { public override string ToString() => nameof(Segments); }
-
-    public sealed record AtStations(Spacing Spacing) : CurveDivision;
-
-    [Description("Parts a curve wherever one of these meets it. A curve that none of them meets stays whole")]
-    public sealed record By(params Seq<Operand> Cutters) : CurveDivision;
-
-    public sealed record Beziers : CurveDivision {
-        public Option<double> CubicAccuracy { get; init; }
-    }
-
-    public IO<Shapes<Curve>> Run(Conditions conditions, Curve curve)
-        => Calls.OnGeometry([curve, .. this is By division ? division.Cutters.Bind(static cutter => cutter.Geometry) : []], (this switch {
-            AtStations { Spacing: var spacing } => IO.lift(() => spacing.On(conditions.Tolerances, curve)).Bind(stations => Calls.Many(() => curve.Split(stations))),
-            By { Cutters: var cutters } =>
-                (from crossed in Scopes.Acquired(Scopes.Transfer(cutters.Map(cutter => new Crossing(cutter).Run(conditions, curve))))
-                 let stations = crossed.Bind(static found => found.Contacts).Bind(static found => found.Span.ToSeq()).Bind(static span => Seq(span.T0, span.T1)).Distinct().Strict()
-                 from pieces in stations.IsEmpty ? Calls.Copied(curve).Map(static whole => Seq(whole)) : Calls.Many(() => curve.Split(stations))
-                 select pieces).Bracket(),
-            Plain => Calls.Many(curve.DuplicateSegments),
-            Beziers { CubicAccuracy: var accuracy } =>
-                Scopes.Acquired(Calls.Many(() => accuracy.Match(
-                        Some: tolerance => BezierCurve.CreateCubicBeziers(curve, tolerance, conditions.Tolerances.Angle),
-                        None: () => BezierCurve.CreateBeziers(curve))))
-                    .Bind(beziers => Calls.Many<Curve>(() => beziers.Map(static bezier => bezier.ToNurbsCurve())))
-                    .Bracket(),
-        }).Map(static pieces => new Shapes<Curve>(pieces)));
 }

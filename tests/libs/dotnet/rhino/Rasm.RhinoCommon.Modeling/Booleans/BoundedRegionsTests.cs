@@ -5,13 +5,13 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class RegionBooleanTests {
+public sealed class BoundedRegionsTests {
     [Fact]
     public async Task ARegionSelectedInsideAnAnnulusNamesItsOuterBoundaryAndItsHole() {
         using ArcCurve hole = new(new Circle(2d));
         using ArcCurve outer = new(new Circle(5d));
-        RegionBoolean.Bounded bounded = new(Plane.WorldXY) { Around = [new(3, 0, 0)] };
-        using RegionShapes selected = await RhinoHost.RunAsync(bounded.Run(ModelGrid.Model, new Operands<Curve>([hole, outer])));
+        BoundedRegions bounded = new(Plane.WorldXY) { Around = [new(3, 0, 0)] };
+        using RegionShapes selected = await RhinoHost.RunAsync(bounded.Run(ModelGrid.Model, [hole, outer]));
         (Seq<int> boundaries, Seq<int> points) = Assert.Single(selected.Regions);
         Assert.Equal(Seq(0), points);
         Assert.Equal([0, 1], boundaries.Order());

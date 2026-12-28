@@ -8,15 +8,15 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Booleans;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Booleans")]
-public class SolidBooleanBatchBenchmarks {
+public class GeometryBooleanBatchBenchmarks {
     private const double Radius = 500d;
     private const double Width = 102.5d;
 
     private RhinoBenchHost.Scope? _scope;
     private Seq<(Interval X, Interval Z)> _bricks;
     private Seq<int> _broken;
-    private IO<SolidBooleanShapes>? _difference;
-    private SolidBooleanShapes? _cut;
+    private IO<BooleanShapes<Brep>>? _difference;
+    private BooleanShapes<Brep>? _cut;
     private double _volume;
 
     [Params(150, 600)]
@@ -44,15 +44,15 @@ public class SolidBooleanBatchBenchmarks {
             from broken in IO.lift(() => _broken.Iter(index => ignore(bricks[index].Faces.Add(0))))
             from back in use(static () => Brep.CreateFromCylinder(
                 new Cylinder(new Circle(new Plane(new Point3d(0d, 2d * Width, 0d), -Vector3d.YAxis), Radius), 3d * Width), capBottom: true, capTop: true))
-            select new SolidBoolean(SetOperation.Difference).Attempt(ModelGrid.Model, new Operands<Brep>(bricks, Seq(back))), cancellationToken: Cancellation);
+            select new GeometryBoolean(SetOperation.Difference).Attempt<Brep>(ModelGrid.Model, new Operands([.. bricks], [back])), cancellationToken: Cancellation);
     }
 
     [Benchmark]
-    public SolidBooleanShapes Difference() => _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_difference));
+    public BooleanShapes<Brep> Difference() => _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_difference));
 
     [IterationCleanup]
     public void Verify() {
-        using SolidBooleanShapes cut = DigestValidator.Required(Interlocked.Exchange(ref _cut, value: null));
+        using BooleanShapes<Brep> cut = DigestValidator.Required(Interlocked.Exchange(ref _cut, value: null));
         Seq<int> whole = toSeq(Range(0, Bricks)).Filter(index => !_broken.Exists(index.Equals) && Reach(_bricks[index]) > Radius).Strict();
         DigestValidator.Require(nameof(Difference), cut.Refused.Bind(static row => row.At) == _broken
             && toSeq(cut.Pieces.Filter(static piece => piece.Cutters.IsEmpty).Bind(static piece => piece.Sources).Order()) == whole
@@ -62,7 +62,7 @@ public class SolidBooleanBatchBenchmarks {
 
     [GlobalCleanup]
     public void Release() {
-        using SolidBooleanShapes? remaining = Interlocked.Exchange(ref _cut, value: null);
+        using BooleanShapes<Brep>? remaining = Interlocked.Exchange(ref _cut, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
     }
 

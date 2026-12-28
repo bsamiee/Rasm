@@ -91,7 +91,7 @@ public sealed class CurveDivisionTests {
         using LineCurve line = new(Point3d.Origin, new Point3d(13, 0, 0)) { Domain = new Interval(7, 33) };
         using LineCurve overlap = new(new Point3d(8, 0, 0), new Point3d(3, 0, 0));
         using LineCurve crossing = new(new Point3d(11, -1, 0), new Point3d(11, 1, 0));
-        using Shapes<Curve> split = await RhinoHost.RunAsync(new CurveDivision.By(crossing, overlap, crossing).Run(ModelGrid.Model, line));
+        using Shapes<Curve> split = await RhinoHost.RunAsync(new GeometrySplit.By(crossing, overlap, crossing).Run<Curve>(ModelGrid.Model, line));
         double[] cuts = [0, 3, 8, 11, 13];
         Assert.Equal(cuts.Length - 1, split.Values.Count);
         Assert.All(split.Values, (piece, at) => {

@@ -8,14 +8,47 @@ namespace Rasm.RhinoCommon.Modeling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Operands<T>(Seq<T> First, Option<Seq<T>> Second = default) where T : GeometryBase {
-    internal Seq<T> Others => Second.IfNone([]);
-    internal Seq<T> All => First + Others;
-    internal Seq<GeometryBase> Held => [.. All];
+[Description("Anything with a place in the model. A line and a plane have no ends, so a piece of one is a LineCurve or a PlaneSurface")]
+public readonly union Operand(GeometryBase, Seq<GeometryBase>, Plane, Line, Circle, Arc, Sphere, Cylinder, Box, BoundingBox) {
+    public static implicit operator Operand(Seq<Curve> curves) => curves.Map(static GeometryBase (curve) => curve).Strict();
 
-    internal IO<TOut> Detached<TOut>(Func<Operands<T>, IO<TOut>> work)
-        => Operations.Detached(All, held => work(new(held.Take(First.Count).Strict(), Second.Map(_ => held.Skip(First.Count).Strict()))));
+    public static implicit operator Operand(Seq<Brep> breps) => breps.Map(static GeometryBase (brep) => brep).Strict();
+
+    public static implicit operator Operand(Seq<Mesh> meshes) => meshes.Map(static GeometryBase (mesh) => mesh).Strict();
+
+    internal Seq<GeometryBase> Geometry
+        => Value switch {
+            GeometryBase one => [one],
+            Seq<GeometryBase> several => several,
+            _ => [],
+        };
+
+    internal Seq<object> Items(Seq<GeometryBase> held) => Value is GeometryBase or Seq<GeometryBase> ? held.Map(static object (shape) => shape).Strict() : Optional(Value).ToSeq();
+
+    internal static IO<Seq<GeometryBase>> Resolved(Seq<Operand> operands)
+        => operands.ForAll(static operand => operand.Value is GeometryBase or Seq<GeometryBase>)
+            ? IO.pure(operands.Bind(static operand => operand.Geometry).Strict())
+            : operands.Bind(static operand => operand.Value is Seq<GeometryBase> many
+                    ? many.Map(static object (shape) => shape)
+                    : Seq(operand.Value ?? operand))
+                .Map((item, index) => item is GeometryBase shape ? IO.pure(shape) : Created(item).Match(
+                    Some: made => made | @catch(error => IO.fail<GeometryBase>(error.Indexed(index))),
+                    None: () => IO.fail<GeometryBase>(Fault.Of(RhinoReason.Unsupported, item, index)))).MapM(identity);
+
+    internal static Option<IO<GeometryBase>> Created(object item)
+        => item switch {
+            Circle circle => Scopes.Acquired(Calls.Of<GeometryBase>(() => new ArcCurve(circle))),
+            Arc arc => Scopes.Acquired(Calls.Of<GeometryBase>(() => new ArcCurve(arc))),
+            Sphere sphere => Scopes.Acquired(Calls.Of<GeometryBase>(sphere.ToBrep)),
+            Cylinder { IsFinite: true } cylinder => Scopes.Acquired(Calls.Of<GeometryBase>(() => cylinder.ToBrep(capBottom: false, capTop: false))),
+            Box box => Scopes.Acquired(Calls.Of<GeometryBase>(box.ToBrep)),
+            BoundingBox box => Scopes.Acquired(Calls.Of<GeometryBase>(box.ToBrep)),
+            _ => None,
+        };
 }
+
+[Description("Ordered workpieces and cutters. Each occurrence in a group has its own position")]
+public sealed record Operands(Seq<Operand> First, Seq<Operand> Second = default);
 
 [Description("""
     A place on a curve or a surface: a parameter of the curve or both of the surface, a length or share of the curve, a parameter of one of its segments,

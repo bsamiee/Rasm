@@ -1,13 +1,14 @@
 using CsCheck;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Booleans;
+using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class SolidBooleanTests {
+public sealed class GeometryBooleanTests {
 
     // --- [UNIONS]
 
@@ -26,8 +27,8 @@ public sealed class SolidBooleanTests {
                 return planar ? patch.ToBrep() : new Box(placement, span, depth, new Interval(0d, 2d)).ToBrep();
             }).Strict());
             using Shapes<Brep> regions = await RhinoHost.RunAsync(
-                new SolidBoolean(SetOperation.Union) { Planar = planar ? Some(placement) : None }
-                    .Run(ModelGrid.Model, new Operands<Brep>(operands.Values.Take(count), operands.Values.Skip(count))));
+                new GeometryBoolean(SetOperation.Union) { Planar = planar ? Some(placement) : None }
+                    .Run<Brep>(ModelGrid.Model, new Operands([.. operands.Values.Take(count)], [.. operands.Values.Skip(count)])));
             Assert.Equal(2, regions.Values.Count);
             Assert.All(regions.Values.Map(static (brep, index) => (Brep: brep, Index: index, brep.GetBoundingBox(accurate: true).Center))
                 .OrderBy(row => (row.Center - placement.Origin) * placement.XAxis), (row, side) => {
@@ -46,8 +47,8 @@ public sealed class SolidBooleanTests {
         using PlaneSurface upper = new(plane, new Interval(-10, 10), new Interval(2, 4));
         using Brep narrow = Assert.IsType<Brep>(lower.ToBrep());
         using Brep wide = Assert.IsType<Brep>(upper.ToBrep());
-        using Shapes<Brep> regions = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Union) { Planar = plane }
-            .Run(ModelGrid.Model, new Operands<Brep>([narrow, wide])));
+        using Shapes<Brep> regions = await RhinoHost.RunAsync(new GeometryBoolean(SetOperation.Union) { Planar = plane }
+            .Run<Brep>(ModelGrid.Model, new Operands([narrow, wide])));
         Assert.Equal([Seq(0), Seq(1)], regions.Values.Index().OrderBy(static pair => pair.Item.GetArea()).Select(pair => regions.Sources[pair.Index]));
     }
 
@@ -60,7 +61,7 @@ public sealed class SolidBooleanTests {
             Vector3d rise = size / 2d * Vector3d.ZAxis;
             using Brep sheet = Brep.CreateFromCornerPoints(first - rise, last - rise, last + rise, first + rise, ModelGrid.Model.Absolute);
             Fault<RhinoReason> refusal = await Expect.FailReasonAsync(
-                new SolidBoolean(SetOperation.Union).Run(ModelGrid.Model, new Operands<Brep>([block, sheet])), RhinoReason.Declined);
+                new GeometryBoolean(SetOperation.Union).Run<Brep>(ModelGrid.Model, new Operands([block, sheet])), RhinoReason.Declined);
             Finding.Located location = Assert.IsType<Finding.Located>(Assert.Single(refusal.Findings));
             Assert.Equal(DefectKind.NakedEdges, location.Kind);
             Assert.Collection(location.At.OrderBy(static point => point.Y),
@@ -72,8 +73,8 @@ public sealed class SolidBooleanTests {
     public async Task PlanarBooleansCannotSilentlyIgnoreNonManifoldMode() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 2));
         using Brep sheet = Assert.IsType<Brep>(surface.ToBrep());
-        SolidBoolean union = new(SetOperation.Union) { Planar = Some(Plane.WorldXY), ManifoldOnly = false };
-        _ = await Expect.FailReasonAsync(union.Run(ModelGrid.Model, new Operands<Brep>([sheet])), RhinoReason.Unsupported);
+        GeometryBoolean union = new(SetOperation.Union) { Planar = Some(Plane.WorldXY), ManifoldOnly = false };
+        _ = await Expect.FailReasonAsync(union.Run<Brep>(ModelGrid.Model, new Operands([sheet])), RhinoReason.Unsupported);
     }
 
     // --- [PARTITIONS]
@@ -83,8 +84,8 @@ public sealed class SolidBooleanTests {
         using Brep erased = Assert.IsType<Brep>(new BoundingBox(1, 6, 1, 2, 7, 2).ToBrep());
         using Brep wall = Assert.IsType<Brep>(new BoundingBox(-5, -1, 0, 8, 4, 3).ToBrep());
         using Brep cutter = Assert.IsType<Brep>(new BoundingBox(0, -2, -1, 3, 8, 4).ToBrep());
-        using SolidBooleanShapes result = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Difference)
-            .Run(ModelGrid.Model, new Operands<Brep>([erased, wall], Seq(cutter))));
+        using BooleanShapes<Brep> result = await RhinoHost.RunAsync(new GeometryBoolean(SetOperation.Difference)
+            .Run<Brep>(ModelGrid.Model, new Operands([erased, wall], [cutter])));
         Assert.Equal(Seq(Seq(1), Seq(1)), result.Sources);
         Assert.Equal(Seq(Seq(0), Seq(0)), result.Pieces.Map(static piece => piece.Cutters));
         Assert.Equal(Seq(0), Assert.Single(result.Findings.OfType<Finding.Unused>()).Inputs);
@@ -102,8 +103,8 @@ public sealed class SolidBooleanTests {
         using Brep block = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep());
         using Brep sheet = Brep.CreateFromCornerPoints(
             new Point3d(3, looser / 2d, -1), new Point3d(3, 7, -1), new Point3d(3, 7, 5), new Point3d(3, looser / 2d, 5), ModelGrid.Model.Absolute);
-        SolidBoolean difference = new(SetOperation.Difference) { LooserTolerance = Conversions.Present(allowed, looser) };
-        using SolidBooleanShapes cut = await RhinoHost.RunAsync(difference.Attempt(ModelGrid.Model, new Operands<Brep>([block], Seq(sheet))));
+        GeometryBoolean difference = new(SetOperation.Difference) { LooserTolerance = Conversions.Present(allowed, looser) };
+        using BooleanShapes<Brep> cut = await RhinoHost.RunAsync(difference.Attempt<Brep>(ModelGrid.Model, new Operands([block], [sheet])));
         Assert.Equal(allowed ? Seq<int>() : Seq(0), cut.Refused.Bind(static row => row.At));
         Assert.Equal(allowed ? Seq((looser, Seq(0))) : Seq<(double, Seq<int>)>(), toSeq(cut.Findings.OfType<Finding.ToleranceRaised>()).Map(static raised => (raised.Tolerance, raised.Inputs)));
     }
@@ -115,14 +116,14 @@ public sealed class SolidBooleanTests {
         using Brep broken = right.DuplicateBrep();
         _ = broken.Faces.Add(0);
         using Brep joint = Assert.IsType<Brep>(new BoundingBox(-1, -1, 1, 25, 3, 3).ToBrep());
-        SolidBoolean difference = new(SetOperation.Difference);
-        using SolidBooleanShapes cut = await RhinoHost.RunAsync(difference.Run(ModelGrid.Model, new Operands<Brep>([left, right], Seq(joint))));
+        GeometryBoolean difference = new(SetOperation.Difference);
+        using BooleanShapes<Brep> cut = await RhinoHost.RunAsync(difference.Run<Brep>(ModelGrid.Model, new Operands([left, right], [joint])));
         Brep standing = Assert.Single(cut.From(0));
-        Operands<Brep> changed = new([left, broken], Seq(joint));
-        await Assert.AllAsync<IO<SolidBooleanShapes>>([difference.Run(ModelGrid.Model, changed), cut.Updated(ModelGrid.Model, changed)],
+        Operands changed = new([left, broken], [joint]);
+        await Assert.AllAsync<IO<BooleanShapes<Brep>>>([difference.Run<Brep>(ModelGrid.Model, changed), cut.Updated(ModelGrid.Model, changed)],
             static async lost => Assert.Equal(Some(1), (await Expect.FailReasonAsync(lost, RhinoReason.Invalid)).Index));
         Assert.All(cut.Values, static piece => Assert.False(piece.Disposed));
-        using SolidBooleanShapes rest = await RhinoHost.RunAsync(cut.AttemptUpdated(ModelGrid.Model, changed));
+        using BooleanShapes<Brep> rest = await RhinoHost.RunAsync(cut.AttemptUpdated(ModelGrid.Model, changed));
         Assert.Same(standing, Assert.Single(rest.Values));
         Assert.Equal(Seq(1), Assert.Single(rest.Refused).At);
     }
@@ -137,8 +138,8 @@ public sealed class SolidBooleanTests {
             using Brep source = Assert.IsType<Brep>(face.ToBrep());
             using Brep one = Assert.IsType<Brep>(left.ToBrep());
             using Brep two = Assert.IsType<Brep>(right.ToBrep());
-            using Shapes<Brep> split = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Split) { Planar = Plane.WorldYZ }
-                .Run(ModelGrid.Model, new Operands<Brep>([source], Seq(one, two))));
+            using Shapes<Brep> split = await RhinoHost.RunAsync(new GeometryBoolean(SetOperation.Split) { Planar = Plane.WorldYZ }
+                .Run<Brep>(ModelGrid.Model, new Operands([source], [one, two])));
             Assert.Equal(Seq(Seq(0), Seq(0), Seq(0)), split.Sources);
             Assert.All(split.Values.Take(2).OrderBy(static part => part.GetBoundingBox(accurate: true).Min.Y), (part, index) => {
                 Assert.Equal((double)side * height, part.GetArea(), ModelGrid.Model.Absolute);
@@ -146,4 +147,31 @@ public sealed class SolidBooleanTests {
             });
             Assert.Equal((width - 2d * side) * height, split.Values[2].GetArea(), ModelGrid.Model.Absolute);
         }, iter: 12);
+
+    // --- [MESHES]
+
+    [Theory]
+    [InlineData(HostSetting.Enabled, HostSetting.Kept, false)]
+    [InlineData(HostSetting.Kept, HostSetting.Disabled, false)]
+    [InlineData(HostSetting.Disabled, HostSetting.Kept, true)]
+    [InlineData(HostSetting.Kept, HostSetting.Enabled, true)]
+    public async Task BooleansRefuseOverridesThatRequireTheSplitKernel(HostSetting coplanar, HostSetting ngons, bool split) {
+        using Mesh solid = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
+        using Mesh cutter = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(1, -1, -1, 3, 4, 3), 1, 1, 1));
+        GeometryBoolean operation = new(split ? SetOperation.Split : SetOperation.Union) {
+            Cutting = new MeshCutting { SplitAtCoplanar = coplanar, CreateNgons = ngons },
+            ResolveSelfIntersections = split,
+        };
+        _ = await Expect.FailReasonAsync(operation.Run<Mesh>(ModelGrid.Model, new Operands([solid], [cutter])), RhinoReason.Unsupported);
+    }
+
+    [Fact]
+    public async Task AWallWithNothingToCutComesBackAsACopy() {
+        using Mesh wall = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
+        using Shapes<Mesh> made = await RhinoHost.RunAsync(new GeometryBoolean(SetOperation.Difference).Run<Mesh>(ModelGrid.Model, new Operands([wall], [])));
+        Mesh copy = Assert.Single(made.Values);
+        Assert.NotSame(wall, copy);
+        Assert.Equal(24d, Math.Abs(copy.Volume()), ModelGrid.Model.Absolute);
+        Assert.Equal(Seq(0), Assert.Single(made.Sources));
+    }
 }

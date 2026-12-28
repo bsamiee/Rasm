@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -110,7 +109,7 @@ public closed record MeshEdit : GeometryEdit {
                 return held.Map(static part => part.ComponentIndexType).Distinct().Strict() switch {
                     [ComponentIndexType.MeshTopologyEdge] => Fault.Unless(mesh.UnweldEdge(at, ModifyNormals), RhinoReason.Declined, this),
                     [ComponentIndexType.MeshTopologyVertex] =>
-                        Fault.Unless(UnweldTopologyVertices(owner: null, Interop.NativeGeometryNonConstPointer(mesh), at.Length, at, ModifyNormals), RhinoReason.Declined, this),
+                        Fault.Unless(UnsafeNativeMethods.RHC_RhinoUnWeldMeshVertexes(Interop.NativeGeometryNonConstPointer(mesh), at.Length, at, ModifyNormals), RhinoReason.Declined, this),
                     _ => Fault.Of(RhinoReason.Mismatched, Parts),
                 };
             });
@@ -342,9 +341,6 @@ public closed record MeshEdit : GeometryEdit {
     }
 
     internal static bool[] Mask(int count, Seq<int> held) => [.. Enumerable.Range(0, count).Select(toHashSet(held).Contains)];
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RHC_RhinoUnWeldMeshVertexes")]
-    private static extern bool UnweldTopologyVertices([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, nint mesh, int count, int[] vertices, bool modifyNormals);
 
     internal static Seq<int> VerticesAt(Mesh mesh, ComponentIndex vertex)
         => vertex.ComponentIndexType is ComponentIndexType.MeshVertex ? [vertex.Index] : toSeq(mesh.TopologyVertices.MeshVertexIndices(vertex.Index));

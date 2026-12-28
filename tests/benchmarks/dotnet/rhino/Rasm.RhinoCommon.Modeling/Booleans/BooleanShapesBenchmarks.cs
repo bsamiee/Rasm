@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Booleans;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Booleans")]
-public class SolidBooleanShapesBenchmarks {
+public class BooleanShapesBenchmarks {
     private const double Length = 600d;
     private const double Width = 300d;
     private const double Height = 250d;
@@ -16,8 +16,8 @@ public class SolidBooleanShapesBenchmarks {
     private const double Shift = 2d;
 
     private RhinoBenchHost.Scope? _scope;
-    private Seq<Operands<Brep>> _joints;
-    private SolidBooleanShapes? _cut;
+    private Seq<Operands> _joints;
+    private BooleanShapes<Brep>? _cut;
     private int _place;
 
     [Params(45, 180)]
@@ -33,21 +33,21 @@ public class SolidBooleanShapesBenchmarks {
             from stones in toSeq(Range(0, Stones)).MapM(static at => use(() => Brep.CreateFromBox(new BoundingBox(at * Length, 0d, 0d, (at + 1) * Length, Width, Height))))
             from joints in toSeq(Range(1, Stones - 1)).MapM(static at => use(() => Slab(at * Length)))
             from shifted in use(() => Slab(moved * Length + Shift))
-            select Seq(new Operands<Brep>(stones, Some(joints)), new Operands<Brep>(stones, Some(joints.Map((joint, at) => at == moved - 1 ? shifted : joint).Strict()))),
+            select Seq(new Operands([.. stones], [.. joints]), new Operands([.. stones], [.. joints.Map((joint, at) => at == moved - 1 ? shifted : joint)])),
             cancellationToken: Cancellation);
-        _cut = DigestValidator.Required(_scope).Run(new SolidBoolean(SetOperation.Difference).Attempt(ModelGrid.Model, _joints[0]));
+        _cut = DigestValidator.Required(_scope).Run(new GeometryBoolean(SetOperation.Difference).Attempt<Brep>(ModelGrid.Model, _joints[0]));
         Verify();
     }
 
     [Benchmark]
-    public SolidBooleanShapes Updated() {
+    public BooleanShapes<Brep> Updated() {
         _place = 1 - _place;
         return _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_cut).Updated(ModelGrid.Model, _joints[_place]));
     }
 
     [IterationCleanup]
     public void Verify() {
-        SolidBooleanShapes cut = DigestValidator.Required(_cut);
+        BooleanShapes<Brep> cut = DigestValidator.Required(_cut);
         double section = Width * Height;
         DigestValidator.Require(nameof(Updated), cut.Refused.IsEmpty && cut.Pieces.Count == Stones
             && toSeq(Range(0, Stones)).ForAll(at => {
@@ -59,7 +59,7 @@ public class SolidBooleanShapesBenchmarks {
 
     [GlobalCleanup]
     public void Release() {
-        using SolidBooleanShapes? remaining = Interlocked.Exchange(ref _cut, value: null);
+        using BooleanShapes<Brep>? remaining = Interlocked.Exchange(ref _cut, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
     }
 

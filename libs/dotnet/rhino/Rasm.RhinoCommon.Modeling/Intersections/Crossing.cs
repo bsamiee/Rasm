@@ -15,24 +15,6 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Anything with a place in the model. A line and a plane have no ends, so a piece of one is a LineCurve or a PlaneSurface")]
-public readonly union Operand(GeometryBase, Seq<GeometryBase>, Plane, Line, Circle, Arc, Sphere, Cylinder, Box, BoundingBox) {
-    public static implicit operator Operand(Seq<Curve> curves) => curves.Map(static GeometryBase (curve) => curve).Strict();
-
-    public static implicit operator Operand(Seq<Brep> breps) => breps.Map(static GeometryBase (brep) => brep).Strict();
-
-    public static implicit operator Operand(Seq<Mesh> meshes) => meshes.Map(static GeometryBase (mesh) => mesh).Strict();
-
-    internal Seq<GeometryBase> Geometry
-        => Value switch {
-            GeometryBase one => [one],
-            Seq<GeometryBase> several => several,
-            _ => [],
-        };
-
-    internal Seq<object> Items(Seq<GeometryBase> held) => Value is GeometryBase or Seq<GeometryBase> ? held.Map(static object (shape) => shape).Strict() : Optional(Value).ToSeq();
-}
-
 public enum ContactKind { Transverse, Tangent, Overlap }
 
 [Description("Place of a contact on one side: an interval of a curve's parameters, intervals of a surface, a curve in the parameters of a surface, or a face of a mesh")]
@@ -195,22 +177,13 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
                     select met,
             });
 
-    private static Option<IO<object>> Lowered(Conditions conditions, object item, object against) {
-        return (item, against) switch {
-            (Circle circle, _) => Held(Calls.Of<GeometryBase>(() => new ArcCurve(circle))),
-            (Arc arc, _) => Held(Calls.Of<GeometryBase>(() => new ArcCurve(arc))),
-            (Sphere sphere, _) => Held(Calls.Of<GeometryBase>(sphere.ToBrep)),
-            (Cylinder { IsFinite: true } cylinder, _) => Held(Calls.Of<GeometryBase>(() => cylinder.ToBrep(capBottom: false, capTop: false))),
-            (Box box, _) => Held(Calls.Of<GeometryBase>(box.ToBrep)),
-            (BoundingBox box, _) => Held(Calls.Of<GeometryBase>(box.ToBrep)),
-            (Line line, GeometryBase shape) => Held(Calls.Of<GeometryBase>(() => Through(line, shape.GetBoundingBox(accurate: false)))),
+    private static Option<IO<object>> Lowered(Conditions conditions, object item, object against)
+        => (item, against) switch {
+            (Line line, GeometryBase shape) => Some(Scopes.Acquired(Calls.Of(() => Through(line, shape.GetBoundingBox(accurate: false)))).Map(static object (curve) => curve)),
             (GeometryBase shape and (Extrusion or SubD or BrepFace), _) => Some(BrepConversion.Scoped(shape).Map(static object (brep) => brep)),
             (GeometryBase shape and (Brep or Surface), Mesh) => Some(Meshed(conditions, shape).Map(static object (mesh) => mesh)),
-            _ => None,
+            _ => Operand.Created(item).Map(static made => made.Map(static object (shape) => shape)),
         };
-
-        static Option<IO<object>> Held(IO<GeometryBase> made) => Some(Scopes.Acquired(made).Map(static object (shape) => shape));
-    }
 
     private static LineCurve Through(Line line, BoundingBox box) {
         Line reach = line;
