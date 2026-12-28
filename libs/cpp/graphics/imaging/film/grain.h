@@ -21,12 +21,14 @@ typedef struct Film_grain {
 typedef struct Picture_grain {
     metal_table_texture scan MEANING("Normal scores of a scanned grain as large as the picture, none to draw crystals");
     Film_grain grain;
-    film_stock_code stock MEANING("Stock whose crystals the picture is made of");
+    Film_granularity crystals MEANING("Crystals of the stock the picture is made of");
+    packed_float4 ceiling PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Most image each layer of that stock forms, which film_ceilings gives");
+    film_image_code image MEANING("Crystals of that stock that take the dye, the exposed ones in a negative");
     float chroma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 gives the three layers one grain, 1 each its own");
 } Picture_grain;
 
 static_assert(sizeof(Film_grain) == 56U && alignof(Film_grain) == 4U);
-static_assert(sizeof(Picture_grain) == 72U && alignof(Picture_grain) == 8U);
+static_assert(sizeof(Picture_grain) == 208U && alignof(Picture_grain) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -175,9 +177,9 @@ struct Crystal_lattice {
     return {grain.amount[0] * (fluctuation(0) + veil), grain.amount[1] * fluctuation(1), grain.amount[2] * fluctuation(2)};
 }
 
-static inline auto apply_picture_grain(const float4 color, const float2 corner, const Picture_grain picture) -> float4 {
-    const Film_crystals film = Film_crystals::of({film_stock(picture.stock, nullptr), film_process_published});
-    const Film_frame frame = picture.grain.frame;
+[[gnu::always_inline]] static inline auto apply_picture_grain(
+    const float4 color, const float2 corner, const Film_crystals film, const Film_grain grain, const float chroma, const metal_table_texture scan = {}) -> float4 {
+    const Film_frame frame = grain.frame;
     const float pixel = frame.pixel;
     const float3 held = frame.density(unpremultiply(color).rgb);
     const float4 image = metal::min(float4(held, 0.0F), film.ceiling);
@@ -186,22 +188,22 @@ static inline auto apply_picture_grain(const float4 color, const float2 corner, 
         return metal::rsqrt(1.0F + 4.0F * M_PI_F * cloud * cloud);
     };
     const auto simulated_grain = [&] {
-        const metal::float3x4 grain = sample_grain_density(film, image, corner, picture.grain);
-        return (grain[0] * optical_attenuation(0) + grain[1] * optical_attenuation(1) + grain[2] * optical_attenuation(2)).xyz;
+        const metal::float3x4 drawn = sample_grain_density(film, image, corner, grain);
+        return (drawn[0] * optical_attenuation(0) + drawn[1] * optical_attenuation(1) + drawn[2] * optical_attenuation(2)).xyz;
     };
     const auto scanned_grain = [&] {
         const metal::float3x4 shares = film.formed(image);
         const auto variance = [&](const int speed) {
-            const float4 passed = picture.grain.amount[speed] * optical_attenuation(speed);
+            const float4 passed = grain.amount[speed] * optical_attenuation(speed);
             return passed * passed * film.mass[speed] * film.share[speed] * film.ceiling * shares[speed] * (1.0F - shares[speed] + film.size_variance());
         };
-        const float4 clear = picture.grain.amount[0] * optical_attenuation(0);
-        return metal::sqrt((variance(0) + variance(1) + variance(2) + clear * clear * film.clear(image)) / (pixel * pixel)).xyz * picture.scan.read(uint2(metal::max(corner, 0.0F))).rgb;
+        const float4 clear = grain.amount[0] * optical_attenuation(0);
+        return metal::sqrt((variance(0) + variance(1) + variance(2) + clear * clear * film.clear(image)) / (pixel * pixel)).xyz * scan.read(uint2(metal::max(corner, 0.0F))).rgb;
     };
-    const float3 change = metal::is_null_texture(picture.scan) ? simulated_grain() : scanned_grain();
+    const float3 change = metal::is_null_texture(scan) ? simulated_grain() : scanned_grain();
     const bool3 used = film.ceiling.xyz > 0.0F;
     const float3 shared = metal::dot(change, float3(used)) * metal::rsqrt(metal::dot(float3(used), float3(1.0F)));
     const float3 own = metal::select(float3(change.x), change, used);
-    return frame.shown(color, held, held + metal::mix(shared, own, picture.chroma));
+    return frame.shown(color, held, held + metal::mix(shared, own, chroma));
 }
 #endif

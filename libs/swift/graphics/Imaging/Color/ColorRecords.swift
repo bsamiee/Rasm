@@ -1,30 +1,21 @@
-public import Color
+internal import Color
 internal import Darwin
 public import ImagingLayout
 internal import Rendering
 public import ShadingLayout
-public import simd
+internal import simd
 
 // --- [GRADING] -------------------------------------------------------------------------
 
-extension Affine_parameters {
-    public static let neutral = Self(matrix: .identity)
-
-    public init(_ matrix: simd_float3x3, offset: SIMD3<Float> = .zero) {
-        let (x, y, z) = matrix.columns
-        self.init(matrix: .init(rows: (SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(offset, 1))))
-    }
-
-    public init(from source: Gamut, to target: Gamut) {
-        self.init(simd_float3x3([SIMD3<Double>(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)].map { axis in SIMD3<Float>(source.convert(axis, to: target)) }))
-    }
-}
+extension Affine_parameters { public static let neutral = Self(matrix: .identity) }
 
 extension Range_parameters { public static let neutral = Self(gain: 1, offset: 0, low: -.infinity, high: .infinity) }
 
 extension Cdl_parameters {
     public static let neutral = Self(forward: 1, clamps: 0, slope: .init(.one), offset: .init(.zero), power: .init(.one), saturation: 1, luma: .init(Gamut.sRGB.luminanceWeights))
 }
+
+extension Exponent_parameters { public static let neutral = Self(mon_curve: 0, mirror: 1, passthrough: 0, forward: 1, power: .init(.one), offset: .init(.zero)) }
 
 extension Primary_parameters {
     public static let neutral = Self(
@@ -49,6 +40,12 @@ extension Grading_style_parameters {
     }()
 }
 
+extension Hue_weight_parameters {
+    public static let neutral = Self(center: .init(.zero), width: .init(SIMD3(repeating: .infinity)), softness: .init(.zero), style: .video, luminance: .init(Gamut.sRGB.luminanceWeights))
+}
+
+extension Hue_range_parameters { public static let neutral = Self(within: .neutral, shift: 0, saturation: 1, gain: 1, tint: .zero, isolated: 0) }
+
 extension Tone_parameters { public static let neutral = Self(zones: .init(), style: .video, zone_count: 0) }
 
 extension Rgb_curve_parameters { public static let standard = Self(curves: .init(), style: .video, preserve_hue: 1) }
@@ -63,21 +60,10 @@ extension Channels_parameters {
 }
 
 extension Channel_curve_parameters {
-    public init(length: Int, domain: ClosedRange<Float> = 0...1) {
+    public init(_ table: ImageColorTable, domain: ClosedRange<Float> = 0...1) {
         self.init(
             table: .init(), domain_minimum: .init(SIMD3(repeating: domain.lowerBound)), domain_maximum: .init(SIMD3(repeating: domain.upperBound)), red: .init(), green: .init(), blue: .init(),
-            length: UInt32(length), flags: [], hue_adjust: 0)
-    }
-}
-
-extension Cube_parameters {
-    public init(
-        size: Int, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral, keptTone: Float = 0, keptColor: Float = 0,
-        isExtended: Bool = false
-    ) {
-        self.init(
-            interpolation: interpolation, size: UInt32(size), domain_minimum: .init(minimum), domain_maximum: .init(maximum), lattice: .init(), volume: .init(), kept_tone: min(max(keptTone, 0), 1),
-            kept_color: min(max(keptColor, 0), 1), extended: isExtended ? 1 : 0, reserved: 0)
+            length: UInt32(table.count), flags: [], hue_adjust: 0)
     }
 }
 
@@ -113,33 +99,17 @@ extension Log_curve_parameters {
 
 extension Dynamic_range_parameters { public static let standard = Self(white: 203, peak: 1000) }
 
-extension shading_transfer {
-    public static let sRGB = power(2.4, offset: 0.055)
-    public static let acescct = logarithmic(.acescct)
+extension Log_parameters { public static let standard = Self(curve: .acescct, inverted: 0) }
 
-    public static func power(_ exponent: Float, offset: Float = 0, below: shading_transfer_below = .mirrored) -> Self {
-        var curve = Self()
-        (curve.law, curve.below, curve.exponent, curve.offset) = (.power, below, .init(SIMD3(repeating: exponent)), .init(SIMD3(repeating: offset)))
-        return curve
-    }
+extension Transfer_gamma_parameters { public static let standard = Self(transfer: .init(inverted: 0), exponent: 2.4, offset: 0.055) }
 
-    public static func logarithmic(_ logarithm: Log_curve_parameters, below: shading_transfer_below = .continued) -> Self {
-        var curve = Self()
-        (curve.law, curve.below, curve.logarithm) = (.logarithmic, below, logarithm)
-        return curve
-    }
+extension Transfer_pq_parameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard) }
 
-    public static func pq(_ range: Dynamic_range_parameters = .standard) -> Self {
-        var curve = Self()
-        (curve.law, curve.range) = (.pq, range)
-        return curve
-    }
+extension Transfer_hlg_parameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard, luminance: .init(Gamut.rec2020.luminanceWeights), black: 0) }
 
-    public static func hlg(_ range: Dynamic_range_parameters = .standard, black: Float = 0) -> Self {
-        var curve = Self()
-        (curve.law, curve.range, curve.black, curve.luminance) = (.hlg, range, black, .init(Gamut.rec2020.luminanceWeights))
-        return curve
-    }
+extension Transfer_log_parameters {
+    public static let standard = Self(
+        transfer: .init(inverted: 0), curve: .acescct, has_lower_segment: 0, lower: .lower_segment_code_logarithmic, joint: 0, below: .acescct, scale: 1, shift: 0, exponent: 1)
 }
 
 // --- [TONE_CURVES] ---------------------------------------------------------------------
@@ -268,3 +238,5 @@ extension imaging_overlay {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Light_weights { public init(_ weights: SIMD3<Float>) { self.init(rgb: .init(weights)) } }
+
+extension SIMD4<Float> { fileprivate static func channels(_ share: Float) -> Self { Self(share.squareRoot(), share.squareRoot(), share.squareRoot(), (1 - share).squareRoot()) } }

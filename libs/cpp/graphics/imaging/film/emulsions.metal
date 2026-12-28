@@ -83,8 +83,8 @@ struct Film_pipeline {
     const threadgroup Film_basis* basis;
 
     [[gnu::always_inline]] static auto of(constant Film_tables& settings, const threadgroup Film_basis* basis) -> Film_pipeline {
-        const Film_curve published{&settings.print.stock, settings.print.process};
-        return {&settings, {&settings.camera.stock, settings.camera.process}, {published.stock, published.process, settings.printing.grade, published.inverse(middle_image(published))}, basis};
+        const Film_curve published{&settings.print.stock, settings.print.development};
+        return {&settings, {&settings.camera.stock, settings.camera.development}, {published.stock, published.development, settings.printing.grade, published.inverse(middle_image(published))}, basis};
     }
 
     // --- [SETTINGS]
