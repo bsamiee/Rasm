@@ -170,9 +170,9 @@ internal static class SampleSheet {
     private static UnitsNet.Length Thick { get; } = LineGroup.Group035.Width(LineWeight.Wide).Width;
 
     internal static Group<StudioState> Rows { get; } = new(
-        Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Paper) with { Domain = static _ => new Domain<SheetSize.Standard>.Offered(toSeq(SheetSize.Standard.Items)) }) with {
+        Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Paper) with { Domain = static _ => new Domain<SheetSize>.Offered(SheetSize.Published) }) with {
             Name = "Paper",
-            Face = static (_, paper) => new Item<SheetSize.Standard>(paper.Name),
+            Face = static (_, paper) => new Item<SheetSize>(paper.Name),
         },
         Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Orientation) with { Domain = static _ => new Domain<SheetOrientation>.Offered(toSeq(SheetOrientation.Items)) }) with {
             Name = "Orientation",

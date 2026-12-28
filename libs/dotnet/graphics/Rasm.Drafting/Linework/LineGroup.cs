@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
@@ -139,12 +140,18 @@ public sealed record LineGroup {
 
     public LineWidth Width(LineWeight weight) => weight.Map(fine: Fine, narrow: Narrow, medium: Medium, wide: Wide, extraWide: ExtraWide);
 
-    public StrokeStyle Stroke(LineRole role, Option<LineCap> cap = default)
-        => new(role.Type, Width(Weights.Find(role).IfNone(role.Weight)), cap.IfNone(LineCap.Butt));
+    public StrokeStyle Stroke(LineRole role) => new(role.Type, Width(Weights.Find(role).IfNone(role.Weight)));
 
     public Seq<StrokeStyle> StandardStrokes()
-        => (toSeq(LineType.Items).Map(type => new StrokeStyle(type, Narrow, LineCap.Butt))
-            + toSeq(LineRole.Items).Map(role => Stroke(role)).Filter(static style => !style.IsContinuous)).Distinct();
+        => (toSeq(LineType.Items).Map(type => new StrokeStyle(type, Narrow)) + toSeq(LineRole.Items).Map(Stroke).Filter(static style => !style.IsContinuous)).Distinct();
+
+    [Description("Weights that thin with the distance behind the cut: medium from the first distance, narrow from twice it, fine and screened from four times it")]
+    public static Seq<(UnitsNet.Length Beyond, LineWeight Weight, Ratio Screening)> Receding(UnitsNet.Length first, Option<Ratio> farthest = default) => [
+        (UnitsNet.Length.Zero, LineWeight.Wide, Ratio.FromPercent(100)),
+        (first, LineWeight.Medium, Ratio.FromPercent(100)),
+        (first * 2, LineWeight.Narrow, Ratio.FromPercent(100)),
+        (first * 4, LineWeight.Fine, farthest.IfNone(Ratio.FromPercent(50))),
+    ];
 
     // --- [HATCHING]
 
@@ -154,7 +161,7 @@ public sealed record LineGroup {
         return HatchFill.Lined.Ruled(
             angle.Filter(static value => QuantityValue.IsFinite(value.Value)).IfNone(Angle.FromDegrees(45)),
             SheetBounds.Positive(span) ? UnitMath.Clamp(span / 20, pen.MinimumGap, spacing * 4) : spacing,
-            [(UnitsNet.Length.Zero, [])]);
+            [(UnitsNet.Length.Zero, [])], pen);
     }
 
     public static Option<LineGroup> Nearest(UnitsNet.Length wide)

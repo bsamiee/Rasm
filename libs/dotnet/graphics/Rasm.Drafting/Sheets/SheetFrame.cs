@@ -147,21 +147,34 @@ public sealed record SheetFrame {
 public enum LabelAnchor {
     Center,
     Left,
+    Right,
 }
 
-[Description("Strokes, labels and filled outlines for a host to draw, on paper for a sheet and at its size in the model for a plant")]
+[Description("Strokes, labels and filled outlines for a host to draw, in lengths on paper. A fill is a tint or lines. A key names what the marks show, with a sample of each drawn from the origin up to the size of a legend's swatch")]
 public sealed record DrawingMarks(
     Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Strokes = default,
     Seq<(string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor)> Labels = default,
-    Seq<(HatchFill Fill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Outline)> Fills = default) {
-    public DrawingMarks Moved(UnitsNet.Length x, UnitsNet.Length y) {
-        return new(
-            Strokes.Map(stroke => (stroke.Style, Shifted(stroke.Points))).Strict(),
-            Labels.Map(label => (label.Text, (label.At.X + x, label.At.Y + y), label.Height, label.Anchor)).Strict(),
-            Fills.Map(fill => (fill.Fill, Shifted(fill.Outline))).Strict());
+    Seq<(HatchFill Fill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Outline)> Fills = default,
+    Seq<(string Name, DrawingMarks Sample)> Key = default) {
+    [Description("The same marks with each hatch as strokes, for a canvas that draws lines, text and tints alone")]
+    public DrawingMarks Ruled => this with {
+        Strokes = Strokes + Fills.Bind(static area => area.Fill is HatchFill.Lined { Pen: var pen } lined
+            ? lined.Lines(area.Outline).Map(line => (
+                Style: new StrokeStyle(LineType.Continuous, pen.IfNone(LineWidth.Width025)) { Rounded = line[0] == line[^1] }, Points: line)) : []),
+        Fills = Fills.Filter(static area => area.Fill is not HatchFill.Lined),
+    };
 
-        Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Shifted(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points) => points.Map(point => (point.X + x, point.Y + y)).Strict();
-    }
+    public DrawingMarks Moved(UnitsNet.Length x, UnitsNet.Length y) => Placed(at => (at.X + x, at.Y + y), identity);
 
-    public static DrawingMarks operator +(DrawingMarks left, DrawingMarks right) => new(left.Strokes + right.Strokes, left.Labels + right.Labels, left.Fills + right.Fills);
+    [Description("The same marks enlarged, as by the inverse of a drawing scale for their size in the model. Pens and hatches keep their size on paper")]
+    public DrawingMarks Scaled(DrawingScale scale) => Placed(at => (scale.ToPaper(at.X), scale.ToPaper(at.Y)), scale.ToPaper);
+
+    private DrawingMarks Placed(Func<(UnitsNet.Length X, UnitsNet.Length Y), (UnitsNet.Length X, UnitsNet.Length Y)> place, Func<UnitsNet.Length, UnitsNet.Length> size) => this with {
+        Strokes = Strokes.Map(stroke => (stroke.Style, stroke.Points.Map(place).Strict())).Strict(),
+        Labels = Labels.Map(label => (label.Text, place(label.At), size(label.Height), label.Anchor)).Strict(),
+        Fills = Fills.Map(area => (area.Fill, area.Outline.Map(place).Strict())).Strict(),
+    };
+
+    public static DrawingMarks operator +(DrawingMarks left, DrawingMarks right)
+        => new(left.Strokes + right.Strokes, left.Labels + right.Labels, left.Fills + right.Fills, left.Key + right.Key);
 }

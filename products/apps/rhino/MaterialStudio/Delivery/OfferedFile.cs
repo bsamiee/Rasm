@@ -26,7 +26,7 @@ internal sealed record DeliverySettings {
     public BakeSide Side { get; init; } = BakeSide.Front;
     public DrawingScale Drawn { get; init; } = DrawingScale.FromTerms(1, 20).ThrowIfFail();
     public JointLines Joints { get; init; }
-    public SheetSize.Standard Paper { get; init; } = SheetSize.Standard.A3;
+    public SheetSize Paper { get; init; } = SheetSize.A3;
     public SheetOrientation Orientation { get; init; } = SheetOrientation.Portrait;
     public DrawingScale Printed { get; init; } = DrawingScale.Full;
     public int Density { get; init; } = 300;

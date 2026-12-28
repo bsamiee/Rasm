@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Drafting;
+using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -74,16 +76,20 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     public static string Name(SectionMaterial material, DrawingScale scale) => $"{material.Name} {scale}";
 
-    public static RowSpec<HatchPattern> Standard(LineGroup lines) => Filled(Name(lines), lines.Hatching().Families, HatchPatternFillType.Lines);
+    public static RowSpec<HatchPattern> Standard(LineGroup lines) => Filled(Name(lines), lines.Hatching().Families, trueSize: false);
 
-    public static Option<RowSpec<HatchPattern>> Standard(SectionMaterial material, DrawingScale scale, LineWidth pen)
-        => material.At(scale, pen).Bind(fill => fill switch {
-            HatchFill.Tinted => Some(Filled(Name(material, scale), [], HatchPatternFillType.Solid)),
-            HatchFill.Lined lined => Some(Filled(Name(material, scale), lined.Families, HatchPatternFillType.Lines)),
+    public static Option<RowSpec<HatchPattern>> Standard(SectionMaterial material, StyleMetrics style)
+        => material.Poche(style).Fill.Bind(fill => Standard(Name(material, style.Scale), fill));
+
+    [Description("A tint as a solid pattern and lines as a hatch. A figure that spans a layer is no pattern")]
+    public static Option<RowSpec<HatchPattern>> Standard(string name, HatchFill fill)
+        => fill switch {
+            HatchFill.Tinted => Some(Filled(name, [], trueSize: false)),
+            HatchFill.Lined lined => Some(Filled(name, lined.Families, lined.TrueSize)),
             HatchFill.Spanning => None,
-        });
+        };
 
-    private static RowSpec<HatchPattern> Filled(string name, Seq<LineFamily> families, HatchPatternFillType fill)
+    private static RowSpec<HatchPattern> Filled(string name, Seq<LineFamily> families, bool trueSize)
         => new(name, [Step.Write<HatchPattern>(pattern =>
             (from lines in families.MapM(family => use(() => {
                  HatchLine line = new() {
@@ -95,7 +101,8 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
                  return line;
              }))
              from stated in IO.lift(() => {
-                 (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description) = (fill, UnitSystem.Millimeters, false, "");
+                 (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description) =
+                     (families.IsEmpty ? HatchPatternFillType.Solid : HatchPatternFillType.Lines, UnitSystem.Millimeters, trueSize, "");
                  pattern.DeleteAllUserStrings();
              })
              from lined in IO.lift(() => Fault.Unless(pattern.SetHatchLines(lines) == lines.Count, RhinoReason.Declined, nameof(HatchPattern.SetHatchLines)))

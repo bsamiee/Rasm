@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
@@ -12,7 +13,7 @@ public sealed record Sheet {
     private readonly Seq<UnitsNet.Length> _rows;
 
     public Sheet(SheetSize size, SheetOrientation orientation, Option<DraftingConvention> convention = default) {
-        (Size, Orientation, Convention) = (size, orientation, convention.IfNone(size.Convention));
+        (Size, Orientation, Convention) = (size, orientation, convention.IfNone(() => DraftingConvention.Of(size)));
         Extent = orientation.Extent(size);
         SheetFrame frame = Convention.Frame;
         UnitsNet.Length border = frame.Border.At(size);
@@ -29,31 +30,15 @@ public sealed record Sheet {
     public SheetBounds DrawingSpace { get; }
     public LineGroup Lines => Convention.Lines.At(Size);
 
+    [Description("Lettering, dimensions and lines of a drawing at a scale on this sheet, and what is drawn with them")]
+    public StyleMetrics At(DrawingScale scale) => new(Size, scale, Convention);
+
     // --- [FITTING]
 
-    public static Option<Sheet> Match(Seq<SheetSize> sizes, UnitsNet.Length width, UnitsNet.Length height, UnitsNet.Length tolerance)
-        => SheetBounds.Positive(width) && SheetBounds.Positive(height) && SheetBounds.Measured(tolerance)
-            ? (from size in sizes
-               from orientation in toSeq(SheetOrientation.Items)
-               let extent = orientation.Extent(size)
-               where extent.Width.Equals(width, tolerance) && extent.Height.Equals(height, tolerance)
-               select new Sheet(size, orientation)).Head
-            : None;
-
-    public Option<DrawingScale> FitScale(
-        ScaleSeries series, UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default)
+    public Option<DrawingScale> FitScale(UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default)
         => margin.IfNone(UnitsNet.Length.Zero) is var inset && SheetBounds.Measured(inset) && DrawingSpace.Inset(inset) is var area
-            ? series.Fit((area.Width, area.Height), (modelWidth, modelHeight))
+            ? Convention.Scales.Fit((area.Width, area.Height), (modelWidth, modelHeight))
             : None;
-
-    public static Option<(Sheet Sheet, DrawingScale Scale)> Fit(
-        Seq<SheetSize> sizes, ScaleSeries series, UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default)
-        => toSeq(sizes.Bind(size => toSeq(SheetOrientation.Items).Map(orientation => new Sheet(size, orientation)))
-            .Choose(sheet => sheet.FitScale(series, modelWidth, modelHeight, margin).Map(scale => (Sheet: sheet, Scale: scale)))
-            .OrderByDescending(static fitted => fitted.Scale)
-            .ThenBy(static fitted => fitted.Sheet.Size.Area)
-            .ThenBy(fitted => (fitted.Sheet.Extent.Width >= fitted.Sheet.Extent.Height) != (modelWidth >= modelHeight)))
-            .Head;
 
     public Fin<(int Width, int Height)> Pixels(double dpi, MidpointRounding rounding = MidpointRounding.AwayFromZero)
         => dpi is > 0d and < double.PositiveInfinity && Enum.IsDefined(rounding)
@@ -108,11 +93,13 @@ public sealed record Sheet {
         }
     }
 
-    public DrawingMarks TitleBlock(TitleBlock block, TitleBlockForm form, StyleMetrics style)
-        => form.Marks(block, style).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Bottom);
+    [Description("The title block of the practice in the lower right corner, or of a form of your own")]
+    public DrawingMarks TitleBlock(TitleBlock block, Option<TitleBlockForm> form = default)
+        => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full)).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
+            .IfNone(static () => new DrawingMarks());
 
-    public DrawingMarks RevisionTable(Seq<Revision> revisions, RevisionTableForm form, StyleMetrics style)
-        => form.Marks(revisions, style).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Top);
+    public DrawingMarks RevisionTable(Seq<Revision> revisions, RevisionTableForm form)
+        => form.Marks(revisions, At(DrawingScale.Full)).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Top);
 
     private DrawingMarks Edges(
         Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span, UnitsNet.Length middle,
