@@ -23,6 +23,7 @@ public sealed record AirLevel(
 
 [Flags]
 public enum CloudDerived {
+    None = 0,
     [Description("Where rising air turns to cloud, or where a layer is nearest to saturation")] Base = (int)effect_cloud_derived_flags.@base,
     [Description("Up to where a rising parcel is no warmer than the air around it, or where the moist layer ends")] Depth = (int)effect_cloud_derived_flags.depth,
     [Description("Lean of updrafts, bend of streaks and slant of rain, from the change of wind with height")] Lean = (int)effect_cloud_derived_flags.lean,
