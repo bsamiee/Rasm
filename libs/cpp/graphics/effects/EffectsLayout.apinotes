@@ -9,7 +9,7 @@ Tags:
     - { Name: shader_coverage_kind, EnumKind: CFClosedEnum }
     - { Name: shader_stroke_position, EnumKind: CFClosedEnum }
     - { Name: shader_tile_map, EnumKind: CFClosedEnum }
-    - { Name: effect_foil_relief, SwiftConformsTo: Swift.Equatable }
+    - { Name: shader_foil_relief, SwiftConformsTo: Swift.Equatable }
     - { Name: effect_layer_line, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_glass_ink, EnumKind: CFClosedEnum }
     - { Name: effect_plane_source, EnumKind: CFClosedEnum }
@@ -19,15 +19,6 @@ Tags:
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }
     - { Name: shader_comparison_mode, EnumKind: CFClosedEnum }
     - { Name: shader_glyph_look, EnumKind: CFClosedEnum }
-Globals:
-    - { Name: effect_foil_relief_flat, SwiftName: effect_foil_relief.flat }
-    - { Name: effect_foil_relief_etched, SwiftName: effect_foil_relief.etched }
-    - { Name: effect_foil_relief_liquid, SwiftName: effect_foil_relief.liquid }
-    - { Name: effect_foil_relief_cracked_ice, SwiftName: effect_foil_relief.crackedIce }
-    - { Name: effect_foil_relief_spiral, SwiftName: effect_foil_relief.spiral }
-    - { Name: effect_foil_relief_rings, SwiftName: effect_foil_relief.rings }
-    - { Name: effect_foil_relief_lattice, SwiftName: effect_foil_relief.lattice }
-    - { Name: effect_foil_relief_sunburst, SwiftName: effect_foil_relief.sunburst }
 Enumerators:
     - { Name: shader_weather_maximum_layers, SwiftName: shader_weather.maximumLayers }
     - { Name: shader_weather_maximum_planes, SwiftName: shader_weather.maximumPlanes }
