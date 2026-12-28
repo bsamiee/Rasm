@@ -1,0 +1,19 @@
+{
+    "effect_layer_line": {
+        "solid": { "wave": { "pulse": { "hold": 1.0 } }, "width": [1.0, 1.0], "opacity": [1.0, 1.0], "light": [1.0, 1.0] },
+        "glow": { "base": "solid", "glow": [3.0, 3.0, 1.0] },
+        "rotating": { "base": "solid", "wave": { "turns": [1.0, 0.0, 0.0, 0.0], "drift": -1.0, "offset": 0.5, "pulse": { "rise": 0.5, "fall": 0.5, "hold": 0.0 } } },
+        "aurora": { "base": "solid", "wave": { "turns": [1.0, 0.0, 0.0, 0.0], "drift": 1.0, "pulse": { "rise": 1.0, "hold": 0.0 }, "bend": 0.1, "grain": 2.0, "split": 0.33333334 } },
+        "sheen": { "base": "solid", "wave": { "turns": [0.0, 0.0, 0.5, 0.0], "heading": [0.70710678, 0.70710678], "drift": -1.0, "offset": 0.5, "pulse": { "rise": 0.1, "fall": 0.1, "hold": 0.0 } } },
+        "ring": { "base": "solid", "wave": { "turns": [0.0, 0.0, 0.0, 1.0], "pulse": { "rise": 0.25, "fall": 0.25, "hold": 0.0 } } },
+        "chromatic": { "base": "solid", "wave": { "turns": [0.0, 0.0, 0.0, 0.5], "offset": 0.375, "pulse": { "rise": 0.5, "hold": 0.25 }, "split": 0.175 } },
+        "dashed": { "base": "solid", "wave": { "period": 6.0, "drift": 1.0, "pulse": { "hold": 0.6 } }, "opacity": [0.0, 1.0] },
+        "ants": { "base": "solid", "synonyms": ["marching ants", "selection"], "wave": { "turns": [0.0, 0.0, 0.1, 0.0], "heading": [0.70710678, 0.70710678], "drift": -1.0, "pulse": { "hold": 0.5 } }, "across": [0.0, 0.0, 1.0, 1.0], "opacity": [0.0, 1.0] },
+        "breathing": { "base": "solid", "wave": { "drift": 1.0, "pulse": { "rise": 0.5, "fall": 0.5, "hold": 0.0 } }, "opacity": [0.55, 1.0], "glow": [3.0, 3.0, 1.0] },
+        "brackets": { "base": "solid", "synonyms": ["viewfinder"], "opacity": [0.0, 1.0], "corner": [0.2, 4.0] },
+        "snap": { "base": "solid", "wave": { "drift": 1.0, "pulse": { "rise": 0.5, "fall": 0.5, "hold": 0.0 }, "trough": 0.65 }, "opacity": [0.65, 1.0], "corner": [0.16, 4.0] },
+        "neon": { "base": "solid", "wave": { "turns": [1.0, 0.0, 0.0, 0.0], "drift": -1.0, "offset": 0.5, "pulse": { "rise": 0.17, "hold": 0.1, "fall": 0.17 } }, "opacity": [0.85, 1.0], "light": [1.0, 2.0], "glow": [3.0, 3.0, 1.0], "tube": 1.0 },
+        "beam": { "base": "solid", "wave": { "turns": [0.0, 1.0, 0.0, 0.0], "drift": -1.0, "pulse": { "rise": 0.3, "fall": 0.1, "hold": 0.0 } }, "opacity": [0.0, 1.0], "glow": [4.0, 3.0, 1.0], "standing": 1.0 },
+        "shimmer": { "base": "solid", "wave": { "turns": [3.0, 0.0, 0.0, 0.0], "drift": 1.0, "pulse": { "rise": 0.5, "fall": 0.5, "hold": 0.0 }, "bend": 0.45, "grain": 3.0 } }
+    }
+}

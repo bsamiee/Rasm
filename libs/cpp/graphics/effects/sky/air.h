@@ -149,37 +149,7 @@ PRESET effect_sky_air effect_sky_air_earth SOURCE("Haze as AERONET measured it o
     .top = 1.0e5F
 };
 
-PRESET effect_sky_matter effect_sky_matter_fog = {
-    .extinction = 0.0196F, .color = {1.0F, 1.0F, 1.0F}, .height = 40.0F, .thickness = 20.0F, .datum = effect_sky_datum_ground, .phase = {.first = {.asymmetry = 0.85F}}
-};
-
-PRESET effect_sky_matter effect_sky_matter_dust SOURCE("Desert dust as AERONET measured it, 140 skies, level 2 at 555 nm") = {
-    .extinction = 2.0e-4F,
-    .power = 0.25F,
-    .color = {0.97F, 0.935F, 0.905F},
-    .height = 3000.0F,
-    .thickness = 2500.0F,
-    .profile = effect_sky_profile_layer,
-    .phase = {.first = {.asymmetry = 0.47F, .alpha = 0.7F}, .second = {.asymmetry = 0.94F}, .share = 0.48F}
-};
-
-PRESET effect_sky_matter effect_sky_matter_smoke SOURCE("Savanna smoke as AERONET measured it, 21 skies, level 2 at 555 nm") = {
-    .extinction = 4.0e-4F,
-    .power = 1.8F,
-    .color = {0.83F, 0.845F, 0.86F},
-    .height = 4000.0F,
-    .thickness = 1500.0F,
-    .profile = effect_sky_profile_layer,
-    .phase = {.first = {.asymmetry = 0.57F, .alpha = 0.2F}, .second = {.asymmetry = 0.971F}, .share = 0.03F}
-};
-
-PRESET effect_sky_matter effect_sky_matter_ash = {
-    .extinction = 2.0e-5F, .power = 1.0F, .color = {1.0F, 1.0F, 1.0F}, .height = 20000.0F, .thickness = 5000.0F, .profile = effect_sky_profile_layer, .phase = {.first = {.asymmetry = 0.75F}}
-};
-
 PRESET effect_sky_body effect_sky_body_sun = {.direction = {0.0F, 1.0F, 0.0F}, .angular_radius = 0.00465F, .light = {1.0F, 1.0F, 1.0F}, .limb = 0.6F};
-
-PRESET effect_sky_town effect_sky_town_city = {.radius = 12000.0F, .light = {0.42F, 0.28F, 0.14F}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

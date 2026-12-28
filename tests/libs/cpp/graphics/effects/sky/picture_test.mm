@@ -16,6 +16,7 @@
 #include "graphics/effects/sky/clouds.h"
 #include "graphics/effects/sky/fog.h"
 #include "graphics/effects/sky/picture.h"
+#include "graphics/effects/sky/presets.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"

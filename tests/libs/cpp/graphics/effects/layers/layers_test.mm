@@ -16,6 +16,7 @@
 #include "graphics/effects/layers/drawing.h"
 #include "graphics/effects/layers/finishes.h"
 #include "graphics/effects/layers/forms.h"
+#include "graphics/effects/layers/presets.h"
 #include "graphics/effects/layers/regions.h"
 #include "graphics/effects/layers/styles.h"
 #include "graphics/shading/color/spaces.h"
