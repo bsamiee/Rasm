@@ -3,603 +3,584 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>.NET</title>
-        <style type="text/css">:root {
-color-scheme: light dark;
---ink: #19232e;
---sub: #556375;
---line: #dfe4e8;
---paper: #fff;
---side: #f7f8f9;
---code: #f4f6f8;
---accent: #005f68;
---on: #e0efef;
---kw: #7b338b;
---func: #1e5686;
---lit: #864311;
---bar: 3.9rem;
---mono: ui-monospace, 'SFMono-Regular', consolas, 'Liberation Mono', monospace;
---nav: 18rem;
+        <title>C# and DotNet</title>
+        <style type="text/css">@layer tokens, page, contents, article, search, print;
+@layer tokens {
+:root {
+--ink: light-dark(oklch(25.2% 0.025 251deg), oklch(92.9% 0.01 253deg));
+--sub: light-dark(oklch(49.5% 0.034 255deg), oklch(74.3% 0.026 254deg));
+--line: light-dark(oklch(91.6% 0.008 242deg), oklch(34.5% 0.021 254deg));
+--paper: light-dark(oklch(100% 0 0deg), oklch(21.1% 0.014 253deg));
+--side: light-dark(oklch(97.9% 0.002 248deg), oklch(23.5% 0.018 245deg));
+--code: light-dark(oklch(97.2% 0.003 248deg), oklch(25.3% 0.022 254deg));
+--accent: light-dark(oklch(44.3% 0.076 206deg), oklch(81.3% 0.096 190deg));
+--on: light-dark(oklch(94.1% 0.016 197deg), oklch(33.5% 0.042 205deg));
+--keyword: light-dark(oklch(45.8% 0.153 320deg), oklch(79% 0.125 312deg));
+--function: light-dark(oklch(44.1% 0.098 248deg), oklch(81.2% 0.098 250deg));
+--literal: light-dark(oklch(46% 0.109 52deg), oklch(83.2% 0.092 68deg));
+--shadow: oklch(0% 0 0deg / 0.2);
+--scrim: oklch(25.8% 0.03 234deg / 0.4);
 }
-@media (prefers-color-scheme: dark) { :root { --ink: #e3e8ee; --sub: #a1adbc; --line: #323a44; --paper: #14191f; --side: #171f26; --code: #1b232d; --accent: #70d6cf; --on: #193d41; --kw: #d5a3f5; --func: #90c7ff; --lit: #f0bd86; } }
+}
+@layer page {
+:root {
+color-scheme: light dark;
+--bar: 3.9rem;
+--contents: 18rem;
+--mono: ui-monospace, 'SFMono-Regular', consolas, 'Liberation Mono', monospace;
+}
 * { box-sizing: border-box; }
-html { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; color: var(--ink); scroll-padding-block-start: calc(var(--bar) + 1.6rem); background: var(--paper); -webkit-text-size-adjust: 100%; }
+html { font-family: system-ui, sans-serif; color: var(--ink); scroll-padding-block-start: calc(var(--bar) + 1.6rem); background: var(--paper); }
 body { margin: 0; }
 button, input { font: inherit; color: inherit; }
 button, a { cursor: pointer; }
-a { color: var(--accent); text-decoration-thickness: 0.06em; text-decoration-color: color-mix(in srgb, currentcolor 50%, transparent); text-underline-offset: 0.17em; }
-a:hover { text-decoration-color: currentcolor; }
-a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+a {
+color: var(--accent);
+text-decoration-thickness: 0.06em;
+text-decoration-color: color-mix(in oklch, currentcolor 50%, transparent);
+text-underline-offset: 0.17em;
+@media (hover: hover) { &:hover { text-decoration-color: currentcolor; } }
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 header { position: sticky; inset-block-start: 0; z-index: 3; background: var(--paper); border-block-end: 1px solid var(--line); }
 .bar, .frame { max-inline-size: 84rem; margin: auto; }
-.bar { display: flex; gap: 1rem; align-items: center; block-size: var(--bar); padding-block: 0; padding-inline: 1.6rem; }
-h1 { margin: 0; font-size: 1.3rem; font-weight: 680; line-height: 1.15; letter-spacing: -0.035em; }
+.bar { display: flex; gap: 1rem; align-items: center; block-size: var(--bar); padding-inline: 1.6rem; }
+.bar button, .close {
+padding-block: 0.48rem;
+padding-inline: 0.7rem;
+font-size: 0.82rem;
+color: var(--sub);
+white-space: nowrap;
+background: var(--side);
+border: 1px solid var(--line);
+border-radius: 6px;
+@media (hover: hover) { &:hover { color: var(--accent); background: var(--on); } }
+}
+h1 { min-inline-size: 0; margin: 0; font-size: 1.3rem; font-weight: 680; line-height: 1.15; letter-spacing: -0.035em; }
 h1 a { color: inherit; text-decoration: none; }
-.bar button, .close { padding-block: 0.48rem; padding-inline: 0.7rem; font-size: 0.82rem; color: var(--sub); white-space: nowrap; background: var(--side); border: 1px solid var(--line); border-radius: 6px; }
 #find { display: flex; gap: 1.7rem; align-items: center; margin-inline-start: auto; }
 kbd { font: 0.8rem var(--mono); color: var(--accent); }
-.bar button:hover, .close:hover { color: var(--accent); background: var(--on); }
-.menu { display: none; flex: none; }
-.frame { display: grid; grid-template-columns: var(--nav) minmax(0, 1fr); align-items: start; }
-nav { position: sticky; inset-block-start: var(--bar); max-block-size: calc(100dvb - var(--bar)); padding-block: 1.4rem 2rem; padding-inline: 1.1rem 1rem; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-nav ul { padding: 0; margin: 0; list-style: none; }
-nav li + li { margin: 0; }
-nav a { display: grid; grid-template-columns: 1.55rem auto; gap: 0.18rem; align-items: baseline; padding-block: 0.46rem; padding-inline: 0.56rem; font-size: 0.83rem; line-height: 1.38; color: var(--sub); text-decoration: none; border-radius: 5px; }
-nav a:hover { color: var(--ink); background: var(--side); }
-nav a[aria-current] { font-weight: 570; color: var(--accent); background: var(--on); }
-nav ul ul { display: none; }
-nav li:has([aria-current]) > ul { display: block; }
-nav ul ul a { display: block; padding-inline-start: 2.3rem; font-size: 0.79rem; }
+.bar .menu { display: none; flex: none; }
+.frame { display: grid; grid-template-columns: var(--contents) minmax(0, 1fr); align-items: start; }
+@media (width <= 900px) { :root { --contents: 14.5rem; } .bar { gap: 0.7rem; padding-inline: 1rem; } }
+@media (width <= 750px) { :root { --bar: 3.45rem; } .bar { gap: 0.48rem; padding-inline: 0.85rem; } .bar button { padding-block: 0.45rem; padding-inline: 0.55rem; font-size: 0.76rem; } h1 { font-size: 1.09rem; } kbd { display: none; } .bar .menu, .frame { display: block; } }
+@media (width <= 420px) { .bar { gap: 0.36rem; padding-inline: 0.56rem; } .bar button { padding-block: 0.37rem; padding-inline: 0.4rem; } }
+}
+@layer contents {
+nav {
+position: sticky;
+inset-block-start: var(--bar);
+max-block-size: calc(100dvb - var(--bar));
+padding-block: 1.4rem 2rem;
+padding-inline: 1.1rem 1rem;
+overflow: auto;
+overscroll-behavior: contain;
+scrollbar-width: thin;
+ul { padding: 0; margin: 0; list-style: none; }
+ul ul { display: none; }
+li:has([aria-current]) > ul { display: block; }
+a {
+display: grid;
+grid-template-columns: 1.55rem auto;
+gap: 0.18rem;
+align-items: baseline;
+padding-block: 0.46rem;
+padding-inline: 0.56rem;
+font-size: 0.83rem;
+line-height: 1.38;
+color: var(--sub);
+text-decoration: none;
+border-radius: 5px;
+@media (hover: hover) { &:hover { color: var(--ink); background: var(--side); } }
+&[aria-current] { font-weight: 570; color: var(--accent); background: var(--on); }
+}
+ul ul a { display: block; padding-inline-start: 2.3rem; font-size: 0.79rem; }
+}
 .num { font: 500 0.76rem var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+@media (width <= 900px) { nav { padding-inline: 0.5rem; } }
+@media (width <= 750px) { nav { position: fixed; inset-inline: 0; z-index: 2; display: none; padding: 1rem; background: var(--paper); border-block-end: 1px solid var(--line); box-shadow: 0 10px 20px var(--shadow); &.open { display: block; } } }
+}
+@layer article {
 main { min-inline-size: 0; padding-block: 2.1rem 7rem; padding-inline: clamp(1.6rem, 4vi, 4.1rem); font-size: 1rem; line-height: 1.63; overflow-wrap: anywhere; border-inline-start: 1px solid var(--line); }
-main p, main li { max-inline-size: 82ch; }
-main p { margin-block: 0.85rem 1.1rem; margin-inline: 0; }
-main section.level2 + section.level2 { padding-block-start: 2.4rem; margin-block-start: 3.2rem; border-block-start: 1px solid var(--line); }
+p, li { max-inline-size: 82ch; }
+main p { margin-block: 0.85rem 1.1rem; }
 .level2 { min-inline-size: 0; }
-h2, h3, h4 { line-height: 1.22; text-wrap: balance; }
-h2 { margin-block: 0 1.15rem; margin-inline: 0; font-size: clamp(1.68rem, 2.8vi, 2.32rem); font-weight: 650; letter-spacing: -0.042em; }
-h2 a, h3 a { color: inherit; text-decoration: none; }
-h2 a:hover, h3 a:hover { color: var(--accent); }
+.level2 + .level2 { padding-block-start: 2.4rem; margin-block-start: 3.2rem; border-block-start: 1px solid var(--line); }
+h2, h3, h4 {
+line-height: 1.22;
+text-wrap: balance;
+a {
+color: inherit;
+text-decoration: none;
+@media (hover: hover) { &:hover { color: var(--accent); } }
+}
+}
+h2 { margin-block: 0 1.15rem; font-size: clamp(1.68rem, 2.8vi, 2.32rem); font-weight: 650; letter-spacing: -0.042em; }
 h2 .num { margin-inline-end: 0.8rem; font-size: 0.85rem; vertical-align: 0.26em; }
-h3 { margin-block: 2.2rem 0.65rem; margin-inline: 0; font-size: 1.23rem; font-weight: 630; letter-spacing: -0.022em; }
+h3 { margin-block: 2.2rem 0.65rem; font-size: 1.23rem; font-weight: 630; letter-spacing: -0.022em; }
 h2 + .level3 h3 { margin-block-start: 1.4rem; }
-h4 { margin-block: 1.6rem 0.5rem; margin-inline: 0; font-size: 1.04rem; }
-ul, ol { padding-inline-start: 1.35rem; }
-li + li { margin-block-start: 0.6rem; }
+h4 { margin-block: 1.6rem 0.5rem; font-size: 1.04rem; }
+main :is(ul, ol) { padding-inline-start: 1.35rem; }
+main li + li { margin-block-start: 0.6rem; }
 strong { font-weight: 645; }
 code { font-family: var(--mono); font-size: 0.88em; font-variant-ligatures: none; line-height: 1.36; }
-p code, td code, li code, h3 code { padding-block: 0.07em; padding-inline: 0.22em; color: var(--accent); background: var(--code); border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-pre { padding-block: 1.1rem; padding-inline: 1.26rem; margin-block: 1rem 1.4rem; margin-inline: 0; overflow: auto; font: 0.865rem/1.58 var(--mono); tab-size: 4; scrollbar-width: thin; background: var(--code); border: 1px solid var(--line); border-radius: 7px; }
-pre code { font-size: inherit; line-height: inherit; white-space: pre; }
-.kw, .cf, .im, .bu, .at { color: var(--kw); }
-.fu, .pp, .dt, .ex, .ot { color: var(--func); }
+:is(p, td, li, h3) code { padding-block: 0.07em; padding-inline: 0.22em; color: var(--accent); background: var(--code); border-radius: 3px; box-decoration-break: clone; }
+pre {
+padding-block: 1.1rem;
+padding-inline: 1.26rem;
+margin-block: 1rem 1.4rem;
+overflow: auto;
+overscroll-behavior-block: auto;
+overscroll-behavior-inline: contain;
+font: 0.865rem/1.58 var(--mono);
+tab-size: 4;
+scrollbar-width: thin;
+background: var(--code);
+border: 1px solid var(--line);
+border-radius: 7px;
+code { font-size: inherit; line-height: inherit; white-space: pre; }
+}
+.kw, .cf, .im, .bu, .at { color: var(--keyword); }
+.fu, .pp, .dt, .ex, .ot { color: var(--function); }
 .st, .ch, .ss, .vs, .sc { color: var(--accent); }
-.dv, .fl, .cn, .bn { color: var(--lit); }
+.dv, .fl, .cn, .bn { color: var(--literal); }
 .co, .do, .op { color: var(--sub); }
 .kw, .cf { font-weight: 590; }
-.grid { margin-block: 1.3rem 1.65rem; margin-inline: 0; overflow: auto; }
+.grid { margin-block: 1.3rem 1.65rem; overflow: auto; overscroll-behavior-block: auto; overscroll-behavior-inline: contain; }
 table { inline-size: 100%; font-size: 0.91rem; line-height: 1.51; border-collapse: collapse; }
 thead { font-size: 0.78rem; color: var(--sub); background: var(--side); }
 th, td { padding-block: 0.62rem; padding-inline: 0.72rem; vertical-align: top; text-align: start; border-block-end: 1px solid var(--line); }
 th { font-weight: 625; }
 td:first-child { inline-size: 26%; font-weight: 550; color: var(--ink); }
 td:first-child code { font-size: 0.92em; }
-td p { margin: 0; }
-tbody tr:hover { background: var(--side); }
+@media (hover: hover) { tbody tr:hover { background: var(--side); } }
 .sources { font-size: 0.86rem; line-height: 1.8; }
-dialog { inline-size: 100%; max-inline-size: min(43rem, 94vi); max-block-size: 80dvb; padding: 0; margin-block: 9dvb auto; margin-inline: auto; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 60px #0003; }
-dialog::backdrop { background: #14263065; }
-.query { display: flex; gap: 0.6rem; align-items: center; padding-block: 0.92rem; padding-inline: 1.05rem; border-block-end: 1px solid var(--line); }
-#query { flex: 1; min-inline-size: 0; font-size: 1.02rem; line-height: 1.7; background: none; border: none; }
-#query:focus-visible { outline: none; }
-.query:focus-within { box-shadow: inset 0 -2px var(--accent); }
-#hits { max-block-size: 62dvb; padding: 0.5rem; overflow: auto; overscroll-behavior: contain; }
-#hits a { display: block; padding-block: 0.72rem; padding-inline: 0.83rem; font-size: 0.91rem; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; text-decoration: none; border-radius: 5px; }
-#hits a:hover, #hits a:focus-visible { background: var(--on); }
-#hits small { display: block; margin-block-end: 0.17rem; font-weight: 560; color: var(--accent); }
-#hits p { padding-block: 0; padding-inline: 0.8rem; }
-@media (width <= 900px) { :root { --nav: 14.5rem; } .bar { gap: 0.7rem; padding-block: 0; padding-inline: 1rem; } nav { padding-inline: 0.5rem; } main { padding-inline: 1.5rem; } }
+@media (width <= 900px) { main { padding-inline: 1.5rem; } }
 @media (width <= 750px) {
-:root { --bar: 3.45rem; }
-.bar { gap: 0.48rem; padding-block: 0; padding-inline: 0.85rem; }
-h1 { font-size: 1.09rem; }
-kbd { display: none; }
-.bar button { padding-block: 0.45rem; padding-inline: 0.55rem; font-size: 0.76rem; }
-.menu, .frame { display: block; }
-nav { position: fixed; inset-block-start: var(--bar); display: none; inset-inline: 0; z-index: 2; padding: 1rem; background: var(--paper); border-block-end: 1px solid var(--line); box-shadow: 0 10px 20px #0001; }
-nav.open { display: block; }
 main { padding-block: 1.55rem 5rem; padding-inline: 1.08rem; font-size: 0.97rem; border: 0; }
 h2 { font-size: 1.72rem; }
+h2 .num { margin-inline-end: 0.5rem; }
 h3 { font-size: 1.15rem; }
 pre { padding: 0.95rem; font-size: 0.79rem; }
 td, th { padding: 0.48rem; font-size: 0.855rem; }
 td:first-child { inline-size: 32%; }
 table:has(th:nth-child(3)) { min-inline-size: 34rem; }
-h2 .num { margin-inline-end: 0.5rem; }
 }
-@media (width <= 420px) { .bar { gap: 0.36rem; padding-block: 0; padding-inline: 0.56rem; } .bar button { padding-block: 0.37rem; padding-inline: 0.4rem; font-size: 0.75rem; } h1 { font-size: 1.01rem; } .bar h1 { min-inline-size: 0; } }
+}
+@layer search {
+dialog {
+inline-size: 100%;
+max-inline-size: min(43rem, 94vi);
+max-block-size: 80dvb;
+padding: 0;
+margin-block: 9dvb auto;
+margin-inline: auto;
+color: inherit;
+background: var(--paper);
+border: 1px solid var(--line);
+border-radius: 10px;
+box-shadow: 0 12px 60px var(--shadow);
+&::backdrop { background: var(--scrim); }
+}
+.query { display: flex; gap: 0.6rem; align-items: center; padding-block: 0.92rem; padding-inline: 1.05rem; border-block-end: 1px solid var(--line); &:focus-within { box-shadow: inset 0 -2px var(--accent); } }
+#mode { font-size: 0.75rem; font-weight: 600; color: var(--accent); }
+#query { flex: 1; min-inline-size: 0; font-size: 1.02rem; line-height: 1.7; outline-color: transparent; background: none; border: none; }
+#hits {
+max-block-size: 62dvb;
+padding: 0.5rem;
+overflow: auto;
+overscroll-behavior: contain;
+a {
+display: block;
+padding-block: 0.72rem;
+padding-inline: 0.83rem;
+font-size: 0.91rem;
+line-height: 1.45;
+color: var(--ink);
+overflow-wrap: anywhere;
+text-decoration: none;
+border-radius: 5px;
+@media (hover: hover) { &:hover { background: var(--on); } }
+&:focus-visible { outline-offset: -2px; background: var(--on); }
+}
+small { display: block; margin-block-end: 0.17rem; font-weight: 560; color: var(--accent); }
+p { padding-inline: 0.8rem; }
+&.index {
+display: grid;
+grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+align-content: start;
+a { padding: 0.72rem; border-block-end: 1px solid var(--line); border-radius: 0; }
+b { display: block; font-size: 0.86rem; font-weight: 580; line-height: 1.4; color: var(--accent); }
+small { font-size: 0.68rem; line-height: 1.3; color: var(--sub); }
+}
+}
+}
+@layer print {
 @media print {
-html { color-scheme: light; }
-nav, .bar button, dialog { display: none !important; }
+:root { color-scheme: light; }
+nav, .bar button, dialog { display: none; }
 header { position: static; }
 .frame { display: block; }
-main { padding-block: 1rem; padding-inline: 0; font-size: 10pt; border: 0; }
-pre, pre code { font-size: 8pt; overflow-wrap: anywhere; white-space: pre-wrap; }
+main { padding-block: 1rem; padding-inline: 0; border: 0; }
+pre code { overflow-wrap: anywhere; white-space: pre-wrap; }
 h2, h3, tr { break-inside: avoid; }
 h2, h3 { break-after: avoid; }
 .grid, pre { overflow: visible; }
-table { font-size: 9pt; }
 }
-#mode { font-size: 0.75rem; font-weight: 600; color: var(--accent); }
-#hits.index { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); align-content: start; }
-#hits.index a { padding: 0.72rem; border-block-end: 1px solid var(--line); border-radius: 0; }
-#hits.index small { font-size: 0.68rem; line-height: 1.3; color: var(--sub); }
-#hits.index b { display: block; font-size: 0.86rem; font-weight: 580; line-height: 1.4; color: var(--accent); }
-#hits.index a:hover b { color: var(--ink); }
-#hits a:focus-visible { outline-offset: -2px; }
+}
 </style>
     </head>
     <body id="top">
         <header>
             <div class="bar">
                 <button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
-                <h1><a href="#top">.NET</a></h1>
+                <h1><a href="#top">C# and DotNet</a></h1>
                 <button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
                 <button type="button" id="terms" aria-haspopup="dialog">Index</button>
             </div>
         </header>
         <div class="frame">
             <nav id="contents" aria-label="Contents"><ul>
-<li><a href="#01-releases" id="toc-01-releases"><span class="num">01</span> Releases</a></li>
+<li><a href="#01-versions" id="toc-01-versions"><span class="num">01</span> Versions</a></li>
 <li><a href="#02-closed_values" id="toc-02-closed_values"><span class="num">02</span> Closed values</a></li>
-<li><a href="#03-construction" id="toc-03-construction"><span class="num">03</span> Construction</a></li>
-<li><a href="#04-inference_and_queries" id="toc-04-inference_and_queries"><span class="num">04</span> Inference and queries</a>
-<ul>
-<li><a href="#041-constraint_inference" id="toc-041-constraint_inference">Constraint inference</a></li>
-<li><a href="#042-grouped_reduction" id="toc-042-grouped_reduction">Grouped reduction</a></li>
-<li><a href="#043-query_lowering" id="toc-043-query_lowering">Query lowering</a></li>
-</ul></li>
-<li><a href="#05-attributes_and_generators" id="toc-05-attributes_and_generators"><span class="num">05</span> Attributes and generators</a></li>
-<li><a href="#06-borrowing" id="toc-06-borrowing"><span class="num">06</span> Borrowing</a></li>
-<li><a href="#07-async_completion" id="toc-07-async_completion"><span class="num">07</span> Async completion</a></li>
-<li><a href="#08-wire_contracts" id="toc-08-wire_contracts"><span class="num">08</span> Wire contracts</a></li>
-<li><a href="#09-runtime_specialization" id="toc-09-runtime_specialization"><span class="num">09</span> Runtime specialization</a></li>
-<li><a href="#10-native_aot" id="toc-10-native_aot"><span class="num">10</span> Native AOT</a></li>
-<li><a href="#11-webassembly" id="toc-11-webassembly"><span class="num">11</span> WebAssembly</a></li>
+<li><a href="#03-construction_and_binding" id="toc-03-construction_and_binding"><span class="num">03</span> Construction and binding</a></li>
+<li><a href="#04-expression_trees" id="toc-04-expression_trees"><span class="num">04</span> Expression trees</a></li>
+<li><a href="#05-source_generators" id="toc-05-source_generators"><span class="num">05</span> Source generators</a></li>
+<li><a href="#06-streams" id="toc-06-streams"><span class="num">06</span> Streams</a></li>
+<li><a href="#07-async" id="toc-07-async"><span class="num">07</span> Async</a></li>
+<li><a href="#08-serialization" id="toc-08-serialization"><span class="num">08</span> Serialization</a></li>
+<li><a href="#09-numbers" id="toc-09-numbers"><span class="num">09</span> Numbers</a></li>
+<li><a href="#10-runtime" id="toc-10-runtime"><span class="num">10</span> Runtime</a></li>
+<li><a href="#11-native_calls" id="toc-11-native_calls"><span class="num">11</span> Native calls</a></li>
 </ul></nav>
-            <main><section id="01-releases" class="level2">
-<h2><span class="num">01</span> <a href="#01-releases">Releases</a></h2>
-<p>Microsoft&#39;s December 18, 2026 macOS Arm64 daily pairs SDK 12.0.100-alpha.1.26618.118, runtime 12.0.0-alpha.1.26618.118 and Roslyn 5.15.0-1.26618.118, at integrated revision <code>3a82b491c58a94aa5d40387b47f3256d24f0f79d</code>. Its compiler reports C# 15 as the default and highest numbered language mode. <code>LangVersion=preview</code> selects enabled preview features in that compiler. Some require a second feature switch. C# 16 design focus identifies ongoing work, including unsafe evolution and closed enums. Feature branches and language proposals carry separate evidence about syntax and behavior. <a href="https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26618.118/dotnet-sdk-12.0.100-alpha.1.26618.118-osx-arm64.tar.gz">SDK artifact</a>, <a href="https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26618.118/productCommit-osx-arm64.txt">distribution manifest</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/roslyn/src/Compilers/Core/MSBuildTask/Microsoft.CSharp.Core.targets">compiler language cap</a>, <a href="https://github.com/dotnet/csharplang/discussions/10276">C# 16 design focus</a>.</p>
+            <main><p>Language, library, and runtime behavior behind the C# this workspace compiles, for the frameworks its projects target.</p>
+<p>Use <a href="../functional/CSharp.md">functional C#</a> for the form code takes, <a href="Rhino.md">Rhino</a> for plug-in code, <a href="MSBuild.html">MSBuild</a> for builds, and <a href="../DotNet.md">DotNet</a> for project files, targets, and settings. Skills hold package members: <code>dotnet:languageext</code>, <code>dotnet:thinktecture</code>, <code>dotnet:mapperly</code>, <code>dotnet:memory</code>, and <code>dotnet:ui</code>.</p>
+<section id="01-versions" class="level2">
+<h2><span class="num">01</span> <a href="#01-versions">Versions</a></h2>
+<p>Compiler, framework, and runtime move apart, and each decides a different thing:</p>
 <div class="grid">
 <table>
 <thead>
 <tr>
 <th>Choice</th>
 <th>Decides</th>
+<th>Here</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>SDK selection</td>
-<td>Compiler and build logic, with versioning independent of runtime servicing</td>
+<td>SDK on the path</td>
+<td>Compiler, analyzers, and build logic</td>
+<td>Daily build of the next major, <code>dotnet --version</code></td>
 </tr>
 <tr>
-<td><code>TargetFramework=net12.0</code></td>
-<td>Reference assemblies, including types recognized by compiler lowering</td>
+<td><code>LangVersion</code></td>
+<td>Grammar, inference, and binding</td>
+<td><code>preview</code> in every project</td>
 </tr>
 <tr>
-<td><code>LangVersion=15.0</code></td>
-<td>Stable binding, inference, diagnostics and grammar</td>
+<td><code>TargetFramework</code></td>
+<td>Library members and compiler types a project sees</td>
+<td><code>net10.0</code> where Rhino loads it, else <code>net11.0</code></td>
 </tr>
 <tr>
-<td>Runtime identifier and workload</td>
-<td>Platform assets, execution engine and native toolchain</td>
-</tr>
-<tr>
-<td>Framework-dependent or self-contained</td>
-<td>Host framework selection and roll-forward policy, or publication with its own runtime</td>
+<td>Runtime the host starts</td>
+<td>JIT, garbage collector, and library behavior</td>
+<td>Rhino&#39;s bundled runtime for a plug-in</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>A C# 15 nonvirtual static interface helper can compile for a runtime without default interface method support. A constrained <code>TPolicy.Apply(...)</code> with a static abstract member depends on runtime support for dispatch. Union synthesis needs the recognized reference types for its emitted metadata. Recompilation can change calls when inference, overloads or coverage change. Existing binaries retain their emitted member references and lowered switches. Host selection governs execution of those binaries. <a href="https://learn.microsoft.com/en-us/dotnet/core/versions/selection">Version selection</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/configure-language-version">language mode</a>, <a href="https://github.com/dotnet/roslyn/pull/83097">nonvirtual static members</a>.</p>
+<ul>
+<li>Members of a newer framework need a project targeting it, or <code>NET11_0_OR_GREATER</code> in one that targets both</li>
+<li>Shared build files generate the compiler types an older framework lacks, so <code>closed</code> and <code>union</code> compile in every project</li>
+<li>Compiled code keeps the overloads, conversions, and <code>switch</code> cases it was built with. Rebuild consumers when a library adds a case or overload</li>
+</ul>
+<p>Syntax past C# 14, and what each form needs:</p>
+<div class="grid">
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Needs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>closed</code> hierarchies, <code>union</code> declarations</td>
+<td><code>IsClosedTypeAttribute</code>, <code>UnionAttribute</code>, <code>IUnion</code></td>
+</tr>
+<tr>
+<td>Collection expression arguments (<code>[with(comparer), ..]</code>)</td>
+<td>Constructor or builder taking the argument</td>
+</tr>
+<tr>
+<td>Extension indexers</td>
+<td>Named receiver</td>
+</tr>
+<tr>
+<td>Labeled <code>break</code> and <code>continue</code></td>
+<td>Label on an enclosing loop or <code>switch</code></td>
+</tr>
+<tr>
+<td>Static interface members without <code>abstract</code></td>
+<td>Nothing further</td>
+</tr>
+<tr>
+<td>Attributes on union cases (<code>[param: Tag(1)] Ack</code>)</td>
+<td>Attribute accepting parameters</td>
+</tr>
+<tr>
+<td>Type arguments inferred from constraints</td>
+<td><code>Features</code> <code>type-parameter-inference-from-constraints</code>, unset</td>
+</tr>
+<tr>
+<td>Memory safety rules, <code>safe</code> and <code>unsafe</code> contracts</td>
+<td><code>MemorySafetyRulesVersion</code> <code>2</code>, unset</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>These proposals have no form in the compiler: dictionary expressions (<code>[&quot;a&quot;: 1]</code>), <code>closed enum</code>, <code>case</code> declarations inside a <code>union</code>, members on a typeless collection expression, target-typed statics (<code>.Ordinal</code>), <code>await?</code>, chained comparisons (<code>a &lt;= b &lt;= c</code>), and extension constants. <a href="https://github.com/dotnet/roslyn/blob/main/docs/Language%20Feature%20Status.md">Feature status</a></p>
 </section>
 <section id="02-closed_values" class="level2">
 <h2><span class="num">02</span> <a href="#02-closed_values">Closed values</a></h2>
-<p>A union makes a sum out of existing types. A closed hierarchy limits direct inheritance to the declaring assembly and remains open below a direct subtype declared open. In this transition, <code>Open</code> alone owns sequence progress and <code>Fault</code> alone owns a device code. A reply describes what to send after storing the successor. The same transition can replay from a recorded sequence without sending anything.</p>
+<p>Closed records hold states that share a base, and unions join types that exist already:</p>
 <div class="sourceCode" id="cb1"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Ack</span><span class="op">(</span><span class="dt">uint</span> Sequence<span class="op">);</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Resend</span><span class="op">(</span><span class="dt">uint</span> Expected<span class="op">);</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Reject</span><span class="op">(</span><span class="dt">int</span> Code<span class="op">);</span></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> union <span class="fu">Reply</span><span class="op">(</span>Ack<span class="op">,</span> Resend<span class="op">,</span> Reject<span class="op">);</span></span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> closed record Link</span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Open</span><span class="op">(</span><span class="dt">uint</span> Next<span class="op">)</span> <span class="op">:</span> Link<span class="op">;</span></span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Fault</span><span class="op">(</span><span class="dt">int</span> Code<span class="op">)</span> <span class="op">:</span> Link<span class="op">;</span></span>
-<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="op">(</span>Link Next<span class="op">,</span> Reply Reply<span class="op">)</span> <span class="fu">Receive</span><span class="op">(</span><span class="dt">uint</span> sequence<span class="op">)</span> <span class="op">=&gt;</span> <span class="kw">this</span> <span class="kw">switch</span></span>
-<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span></span>
-<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>        <span class="fu">Open</span><span class="op">(</span><span class="dt">var</span> next<span class="op">)</span> when sequence <span class="op">==</span> next <span class="op">=&gt;</span> <span class="op">(</span><span class="kw">new</span> <span class="fu">Open</span><span class="op">(</span><span class="kw">unchecked</span><span class="op">(</span>next <span class="op">+</span> <span class="dv">1</span><span class="op">)),</span> <span class="kw">new</span> <span class="fu">Ack</span><span class="op">(</span>next<span class="op">)),</span></span>
-<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>        <span class="fu">Open</span><span class="op">(</span><span class="dt">var</span> next<span class="op">)</span> <span class="op">=&gt;</span> <span class="op">(</span><span class="kw">this</span><span class="op">,</span> <span class="kw">new</span> <span class="fu">Resend</span><span class="op">(</span>next<span class="op">)),</span></span>
-<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>        <span class="fu">Fault</span><span class="op">(</span><span class="dt">var</span> code<span class="op">)</span> <span class="op">=&gt;</span> <span class="op">(</span><span class="kw">this</span><span class="op">,</span> <span class="kw">new</span> <span class="fu">Reject</span><span class="op">(</span>code<span class="op">)),</span></span>
-<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
-<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p>An unguarded type arm covers its descendants. The first <code>Open</code> arm covers only equal sequences, and the second covers every other open state. Advancing a <code>uint</code> wraps explicitly. This is a Mealy machine. Folding inputs through <code>Receive</code> and appending the replies in order gives a replay interpreter. From <code>Open(8)</code>, inputs <code>8, 8, 9</code> produce <code>Ack(8), Resend(9), Ack(9)</code> and finish at <code>Open(10)</code>. Persisting state and publishing the reply independently introduces a crash window. A new direct subtype belongs in every exhaustive consumer on recompilation. Earlier binaries continue to execute the switch they already contain, potentially throwing <code>SwitchExpressionException</code> on a new value. Roslyn emits closed-type metadata and can exclude impossible generic subtypes using the selected type arguments and constraints. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/closed-hierarchies.md">Closed hierarchy semantics and metadata</a>.</p>
-<p><code>Reply reply = new Ack(0)</code> holds a present zero. <code>default(Reply)</code> has null contents and <code>new Reject(0)</code> carries an explicit failure with code zero. Roslyn synthesizes one <code>object?</code> storage slot, case constructors and <code>IUnion</code> for the ordinary declaration. Value cases box on construction, and matching projects or unboxes the content. The type of the active value decides matching even when constructors overlap. A derived value supplied through a base case still matches its derived type. Use distinct case types when the role of an identical scalar matters. Nullable unions introduce an outer absence. A union null pattern matches either outer absence or null contents, while the outer <code>Nullable&lt;T&gt;.HasValue</code> distinguishes them. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/unions.md">Unions and matching</a>.</p>
-<p>A custom <code>[Union]</code> can keep the numeric reply inline. Public single-argument constructors establish cases and <code>public object? Value</code> supplies the general projection. A nested public <code>IUnionMembers</code> implemented by the union can own the protocol instead, including static <code>Create</code> members. For representation-sensitive consumers, <code>public bool TryGetValue(out Ack value)</code> with an exact typed result avoids boxing on an <code>Ack(var sequence)</code> match. Add the corresponding overload for every case and <code>public bool HasValue</code> for null matching. <code>HasValue</code> must agree with <code>Value is not null</code> and each typed extraction with matching against <code>Value</code>. An object projection can still box on demand. A tag plus one 32-bit payload preserves every sequence and reject code. Reinterpreting a signed reject code with <code>unchecked((uint)code)</code> preserves all bits. Reserving zero for the empty tag accounts for default initialization independently of user-defined constructors. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/unions.md#union-matching">Custom representation and nonboxing access</a>.</p>
-<p>The pinned compiler accepts <code>union Reply([param: WireCode(1)] Ack, Resend, Reject);</code> under <code>preview</code>. <code>WireCodeAttribute</code> names an application-defined parameter attribute. Roslyn writes it on the synthesized constructor parameter, where a generator or metadata reader can consume it. The attribute belongs to the constructor, so C# matching still uses <code>Ack</code> and JSON discrimination still requires a serializer contract. Optional or default parameter attributes and <code>NotNull</code> are prohibited in this position. A consumer inspecting constructor parameters observes the added metadata without needing syntax support. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/union-case-attributes.md">Union case attributes design</a>, <a href="https://github.com/dotnet/roslyn/pull/86742">merged implementation</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/roslyn/src/Compilers/CSharp/Portable/Errors/MessageID.cs#L499-L503">pinned compiler feature mapping</a>.</p>
-<p>For an integral wire code, C# 15 enum coverage includes unnamed underlying values. A switch decoding external bytes needs an unknown-code case. The C# 16 closed-enum proposal narrows the source-level domain to declared constants, requires a zero member and restricts casts and enum-valued operators to declared constant results. Its proposed coverage removes the residual arm after matching every declared value. Raw bytes and arbitrary integer conversions remain at the protocol boundary, and flags composition needs a declared result under the draft rules. <code>closed enum</code> remains proposed for the pinned distribution. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/closed-enums.md">Closed enum proposal</a>, <a href="https://github.com/dotnet/csharplang/discussions/10276">C# 16 focus</a>.</p>
-<p>The separate discriminated-unions proposal can declare <code>union Reply { case Ack(uint Sequence); case Resend(uint Expected); case Reject(int Code); }</code>, generating public nested records and using the existing type-union conversions. Distinct case types preserve provenance even when the fields have identical types. In the draft, <code>case None = default;</code> can make zero initialization produce a named case, changing eliminators from null-content handling to a domain choice. Plain <code>case</code> uses a record class and <code>case struct</code> still boxes when entering the ordinary union representation. A November design review explored default values, equality, and contextual construction independently of the declaration shorthand. Those choices affect existing consumers when replacing top-level case types or changing what zero initialization means. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/discriminated-unions/discriminated-unions.md">Discriminated-unions proposal</a>, <a href="https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-11-30.md#discriminated-unions">November design review</a>.</p>
-<p>Roslyn&#39;s decision DAG factors null, type and value tests and intermediate evaluations. Arm priority follows source order. Getters, indexers and <code>Deconstruct</code> can be shared or reordered within the pattern rules. Keep observations in locals where their exact number matters. An extended property pattern tests each path segment for null. Positional matching can use extension <code>Deconstruct</code>, and a list pattern can bind a span slice without an array slice allocation. Relational patterns bind constants and use built-in pattern semantics. The chained comparison branch instead targets operators and operand evaluation, as in <code>lower &lt;= Read() &lt;= upper</code>. It would evaluate the middle operand once and short-circuit the final operand. C# 15 expresses the same evaluation sequence with <code>var reading = Read();</code> and <code>lower &lt;= reading &amp;&amp; reading &lt;= upper</code> when the lower bound is an already evaluated value. Labeled <code>break</code> and <code>continue</code> in C# 15 target enclosing breakable statements and loops, respectively, and exiting a region still runs its cleanup. <a href="https://github.com/dotnet/roslyn/blob/main/src/Compilers/CSharp/Portable/Binder/DecisionDagBuilder.cs">Decision DAG source</a>, <a href="https://github.com/dotnet/csharplang/blob/main/proposals/chained-relational-comparison.md">comparison design</a>, <a href="https://github.com/dotnet/roslyn/tree/features/chained-relational-comparison">comparison branch</a>, <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/labeled-break-continue.md">labeled control flow</a>.</p>
-<p>Records delegate equality to member equality. Record copying with <code>with</code> shares reference members and can independently update public <code>init</code> properties. Two members related by an invariant need a representation that preserves their relationship under copying. Arrays retain reference equality even inside records. Value types additionally admit zero initialization through <code>default</code> and array storage. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/record">Records</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/struct#struct-initialization-and-default-values">struct initialization</a>.</p>
-</section>
-<section id="03-construction" class="level2">
-<h2><span class="num">03</span> <a href="#03-construction">Construction</a></h2>
-<p>C# 15 uses <code>HashSet&lt;string&gt; labels = [with(StringComparer.OrdinalIgnoreCase), .. configured, &quot;TEMP&quot;];</code> to apply construction policy before inserting elements. A <code>[CollectionBuilder]</code> target receives the leading arguments before its element span. Supported interfaces allow a restricted comparer form. The target determines storage and collection semantics. A set collapses equivalent values. A spread is eager, so an unbounded source prevents construction from completing. Parenthesize a call to an ordinary method named <code>with</code> at an expression&#39;s first element to distinguish it from the argument grammar. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/collection-expression-arguments.md">Collection expression arguments</a>.</p>
-<p>For a map overlay in C# 15, <code>new Dictionary&lt;string, int&gt;(entries, StringComparer.OrdinalIgnoreCase) { [&quot;TEMP&quot;] = 5 }</code> throws on comparer-equivalent duplicates in <code>entries</code> and then replaces any earlier <code>&quot;TEMP&quot;</code>. Entries <code>(&quot;temp&quot;, 1), (&quot;TEMP&quot;, 2)</code> therefore fail before replacement. The dictionary-expression branch proposes <code>Dictionary&lt;string, int&gt; limits = [with(StringComparer.OrdinalIgnoreCase), .. entries, &quot;TEMP&quot;: 5];</code>. Under the design, dictionary targets use indexer assignment for keyed and expanded pair elements, so later entries replace earlier equivalent keys, including duplicates inside a spread. Collection targets that accept pairs can retain them as ordinary list elements. Builder authors receive a span of pairs and own the overwrite contract. Changing an initializer to a dictionary expression can therefore change behavior even before changing the comparer. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/dictionary-expressions.md">Dictionary-expression design</a>, <a href="https://github.com/dotnet/roslyn/tree/features/dictionary-expressions">Roslyn dictionary-expression branch</a>.</p>
-<p>An extension indexer can turn row-major storage into coordinates without allocating a view object. Slice the row before applying the column index. Otherwise an out-of-range column can land silently in the following row.</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">static</span> <span class="kw">class</span> GridIndexing</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    extension<span class="op">&lt;</span>T<span class="op">&gt;(</span>Span<span class="op">&lt;</span>T<span class="op">&gt;</span> cells<span class="op">)</span></span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">public</span> <span class="kw">ref</span> T <span class="kw">this</span><span class="op">[</span><span class="dt">int</span> row<span class="op">,</span> <span class="dt">int</span> width<span class="op">,</span> Index column<span class="op">]</span> <span class="op">=&gt;</span></span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>            <span class="kw">ref</span> cells<span class="op">.</span><span class="fu">Slice</span><span class="op">(</span><span class="kw">checked</span><span class="op">(</span>row <span class="op">*</span> width<span class="op">),</span> width<span class="op">)[</span>column<span class="op">];</span></span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p><code>ref float last = ref cells[row, width, ^1];</code> aliases the actual cell. <code>Index</code> resolves from the sliced row&#39;s width. Returning that ref from a method propagates the caller&#39;s borrow, and a ref into a locally stack-allocated grid cannot escape that method. A column range describes a contiguous segment only within a row. A column down rows needs a strided view, iteration or copying. C# 15 tries declared instance indexers, implicit instance indexing, declared extension indexing and implicit extension indexing in order. The last form uses <code>Length</code> or <code>Count</code> with a matching indexer or <code>Slice</code>. A newly applicable instance member can win at recompilation. Extension indexers permit ref returns and setters, require a named receiver and disallow <code>init</code>, virtual dispatch and expression-tree capture. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/extension-indexers.md">Extension indexers</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct">ref safety</a>.</p>
-<p>With C# 15, <code>ImmutableArray.CreateRange&lt;int&gt;([1, 2, 3])</code> provides the collection target. A typed receiver such as <code>new[] { 1, 2, 3 }.ToImmutableArray()</code> permits ordinary extension lookup. The typeless-receiver branch instead admits an eligible extension in <code>[1, 2, 3].ToImmutableArray()</code>. Its receiver is an argument to applicability and inference, which can infer <code>int</code> for <code>IEnumerable&lt;T&gt;</code>. A second visible overload with a compatible receiver can enter that candidate set. Neither a collection expression standing alone nor the result type supplies the extension receiver in C# 15. The proposal opens direct extension-indexer lookup for a typeless operand as well, skipping instance candidates that require a receiver type. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/extension-members-on-typeless-receivers.md">Typeless receiver specification</a>, <a href="https://github.com/dotnet/roslyn/tree/features/extension-members-on-typeless-receivers">Roslyn branch</a>.</p>
-<p>The separate target-typed static member branch can bind <code>StringComparer comparer = .OrdinalIgnoreCase;</code> through the target. Given overloads <code>Compare(StringComparer)</code> and <code>Compare(CultureInfo)</code>, <code>Compare(StringComparer.Ordinal)</code> selects the first. Under the design, <code>Compare(.Ordinal)</code> is ambiguous because candidate applicability does not depend on whether <code>.Ordinal</code> exists on either type. <code>StringComparer ordinal = .Ordinal;</code> supplies the target before <code>Compare(ordinal)</code>. That rule prevents a member added to one type from re-ranking two candidates. Draft factory-container lookup can make <code>ImmutableArray&lt;int&gt; values = .Create(1, 2, 3);</code> resolve a factory on the nongeneric sibling in the same module that returns the exact target. Pattern, operator and factory variants have their own design decisions. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/target-typed-static-member-access.md">Target-typed static access design</a>, <a href="https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-03-11.md">design meeting</a>, <a href="https://github.com/dotnet/roslyn/tree/features/target-typed-static-member-access">Roslyn branch</a>.</p>
-<p>Guarded initialization explores skipping an assignment while retaining the owner&#39;s default or copy value. A configuration generator with a missing port can preserve <code>Port</code> with a constructor or factory under C# 15. The draft <code>settings with { when (port is int value) Port = value }</code> scopes a pattern variable to an optional update and avoids invoking the setter on absence. A guarded assignment cannot establish definite assignment of a required member on every path under the draft. Syntax and grouping remain open after December review. Final initializers are a separate design for applying an invariant or updating derived state after the constructor and object initializer or a record copy. A constructor taking both interval endpoints enforces their relationship at once in C# 15. A record exposing both endpoints as independent <code>init</code> properties may transiently fail the same invariant during a valid simultaneous update. <a href="https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-12-07.md#guarded-initialization">Guarded initialization review</a>, <a href="https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-10-12.md#final-initializers">Final initializers review</a>.</p>
-<p>Proposed extension constants participate in extension lookup and allow qualification through the enclosing static class. Use sites embed the constant, so changing its value affects recompiled consumers. Roslyn tracks compound assignments inside initializers and relaxed modifier ordering separately. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/extension-constants.md">Extension constants design</a>, <a href="https://github.com/dotnet/roslyn/blob/main/docs/Language%20Feature%20Status.md#working-set-c">Roslyn working set</a>.</p>
-<p>.NET 12&#39;s <code>Array.GetValue(params ReadOnlySpan&lt;int&gt;)</code> and <code>SetValue(object?, params ReadOnlySpan&lt;int&gt;)</code> can consume stack-backed dynamic-rank coordinates. An explicit <code>ReadOnlySpan&lt;int&gt;</code> selects that overload. For nonzero lower bounds, coordinate <code>k</code> on dimension <code>d</code> is <code>array.GetLowerBound(d) + k</code> in zero-based traversal order. The object-valued element projection still boxes value types. <code>Array.CreateFilled&lt;T&gt;(int length, T value)</code> fills a typed array with one supplied value, sharing mutable reference identity across slots. A factory per slot creates independent identities. First-class span conversions can change calls on recompilation when several overloads are applicable. <code>[OverloadResolutionPriority]</code> lets an API owner prefer an applicable overload within its permitted candidate group. <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Runtime/ref/System.Runtime.cs#L566-L599">Pinned Array signatures</a>, <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-14.0/first-class-span-types.md">span binding</a>, <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-13.0/overload-resolution-priority.md">overload priority</a>.</p>
-</section>
-<section id="04-inference_and_queries" class="level2">
-<h2><span class="num">04</span> <a href="#04-inference_and_queries">Inference and queries</a></h2>
-<section id="041-constraint_inference" class="level3">
-<h3><a href="#041-constraint_inference">Constraint inference</a></h3>
-<p>A calibration policy fixes its output type. The constrained call carries a value-type policy into a deferred projection. <code>Frame</code> is the two-field record in the generator example below.</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">interface</span> ICalibration<span class="op">&lt;</span>TSample<span class="op">&gt;</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    TSample <span class="fu">Apply</span><span class="op">(</span><span class="dt">int</span> reading<span class="op">);</span></span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Affine</span><span class="op">(</span><span class="dt">double</span> Gain<span class="op">,</span> <span class="dt">double</span> Offset<span class="op">)</span> <span class="op">:</span> ICalibration<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span></span>
-<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="dt">double</span> <span class="fu">Apply</span><span class="op">(</span><span class="dt">int</span> reading<span class="op">)</span> <span class="op">=&gt;</span> Math<span class="op">.</span><span class="fu">FusedMultiplyAdd</span><span class="op">(</span>reading<span class="op">,</span> Gain<span class="op">,</span> Offset<span class="op">);</span></span>
-<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a><span class="kw">static</span> IEnumerable<span class="op">&lt;</span>TSample<span class="op">&gt;</span> Calibrate<span class="op">&lt;</span>TPolicy<span class="op">,</span> TSample<span class="op">&gt;(</span>IEnumerable<span class="op">&lt;</span>Frame<span class="op">&gt;</span> frames<span class="op">,</span> TPolicy policy<span class="op">)</span></span>
-<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    where TPolicy <span class="op">:</span> <span class="kw">struct</span><span class="op">,</span> ICalibration<span class="op">&lt;</span>TSample<span class="op">&gt;</span> <span class="op">=&gt;</span></span>
-<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    frames<span class="op">.</span><span class="fu">Select</span><span class="op">(</span>frame <span class="op">=&gt;</span> policy<span class="op">.</span><span class="fu">Apply</span><span class="op">(</span>frame<span class="op">.</span><span class="fu">Reading</span><span class="op">));</span></span></code></pre></div>
-<p>C# 15 calls <code>Calibrate&lt;Affine, double&gt;(frames, gain)</code> for an <code>Affine</code> policy. Even a target assignment to <code>IEnumerable&lt;double&gt;</code> leaves the missing method type argument unresolved. The pinned Roslyn includes constraint inference gated by both <code>LangVersion=preview</code> and <code>Features=type-parameter-inference-from-constraints</code> (<code>-features:type-parameter-inference-from-constraints</code> in csc). With both settings, <code>Calibrate(frames, gain)</code> fixes <code>TPolicy</code> from the argument, then derives a lower bound for <code>TSample</code> from <code>ICalibration&lt;double&gt;</code>. A policy implementing both <code>ICalibration&lt;int&gt;</code> and <code>ICalibration&lt;double&gt;</code> lacks a unique constructed interface for inference. Explicit arguments still choose either admissible result type. The feature gained its flag after new applicability made common dependency-injection calls ambiguous. A previously applicable overload taking an <code>object</code> policy competes on recompilation with the newly applicable generic overload, which has an identity conversion for <code>Affine</code>. The static type at the call matters, since passing a policy as <code>object</code> discards the interface information. The selector allocates a closure for the coefficients, while the constrained body can call the struct implementation without boxing the policy. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/type-parameter-inference-from-constraints.md">Inference design</a>, <a href="https://github.com/dotnet/roslyn/pull/86497">merged implementation</a>, <a href="https://github.com/dotnet/roslyn/pull/86624">feature gate</a>, <a href="https://github.com/dotnet/roslyn/issues/86599">overload regression</a>.</p>
-<p>Constraint inference starts from arguments that fix a constrained parameter. Target-typed generic inference is a separate proposal. <code>IEnumerable&lt;int&gt; empty = Enumerable.Empty&lt;int&gt;();</code> requires the type argument in C# 15 and could use <code>Enumerable.Empty()</code> under the target-typing design. The target participates only after ordinary binding fails. An extension that already binds normally keeps its call even when target-aware binding would make an instance generic method applicable. An inner invocation lacking a normal type can receive its expected type from a successfully bound outer invocation. Two mutually unresolved invocations have no such source of bounds. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/target-typed-generic-type-inference.md">Target-typed generic inference</a>, <a href="https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-10-05.md#target-typed-generic-type-inference">October design review</a>.</p>
-<p>A union conversion also needs its own inference rules. For <code>union Option&lt;T&gt;(None, Some&lt;T&gt;);</code>, C# 15 can convert <code>new Some&lt;int&gt;(42)</code> after the caller fixes <code>T</code> in <code>Required&lt;int&gt;(new Some&lt;int&gt;(42))</code>. The draft infers through the unique matching case type and therefore can make <code>Required(new Some&lt;int&gt;(42))</code> applicable. An input implementing both <code>IEnumerable&lt;int&gt;</code> and <code>IReadOnlyCollection&lt;int&gt;</code> can match multiple case definitions and supply no unique inference path. An existing user-defined conversion retains precedence when the call reaches argument conversion. Proposed type inference for patterns goes in the other direction, using the subject&#39;s type as a target for unbound generic pattern names. A viable normally bound type takes precedence over inferred candidates and nested subpatterns supply no additional type bounds. These proposals are separate from the pinned constraint flag. <a href="https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-10-12.md">Union and pattern inference review</a>.</p>
-<p>A static constraint is valuable when an operation genuinely varies by type. <code>IAdditionOperators&lt;T,T,T&gt;</code> with <code>IAdditiveIdentity&lt;T,T&gt;</code> suffices for an additive reduction. A multiply-accumulate can constrain <code>IMultiplyOperators&lt;TSample,TGain,TProduct&gt;</code> separately from addition on the product, preserving dimensions without requiring <code>INumber&lt;T&gt;</code>. Numeric conversions select <code>CreateChecked</code>, <code>CreateSaturating</code> or <code>CreateTruncating</code> according to overflow policy. <code>constrained.</code> IL serves generic value receiver and static interface dispatch. The JIT can remove boxing or an indirect call for a concrete instantiation, with separate code-size costs at each specialization. <code>allows ref struct</code> admits byref-like instantiations at the price of lifetime restrictions in the generic body. <code>unmanaged</code> excludes managed references recursively, leaving packing and ABI classification to interop. <code>notnull</code> informs analysis and <code>where T : default</code> disambiguates unconstrained nullable syntax on overrides or explicit interface implementations. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/interface-implementation/static-virtual-interface-members">Static interface dispatch</a>, <a href="https://learn.microsoft.com/en-us/dotnet/standard/generics/math">generic mathematics</a>, <a href="https://ecma-international.org/publications-and-standards/standards/ecma-335/">CLI specification</a>.</p>
-</section>
-<section id="042-grouped_reduction" class="level3">
-<h3><a href="#042-grouped_reduction">Grouped reduction</a></h3>
-<p>For integer readings, a per-channel population variance needs three additive moments. Grouping every observation only to revisit the group wastes storage. Averaging partial variances loses the displacement of each partial mean.</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">static</span> IEnumerable<span class="op">&lt;(</span><span class="dt">short</span> Channel<span class="op">,</span> BigInteger Numerator<span class="op">,</span> BigInteger Denominator<span class="op">)&gt;</span></span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Variances</span><span class="op">(</span>IEnumerable<span class="op">&lt;</span>Frame<span class="op">&gt;</span> frames<span class="op">)</span> <span class="op">=&gt;</span></span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    from entry <span class="kw">in</span> frames<span class="op">.</span><span class="fu">AggregateBy</span><span class="op">(</span></span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>        <span class="kw">static</span> f <span class="op">=&gt;</span> f<span class="op">.</span><span class="fu">Channel</span><span class="op">,</span> <span class="op">(</span>N<span class="op">:</span> <span class="dv">0L</span><span class="op">,</span> S<span class="op">:</span> Int128<span class="op">.</span><span class="fu">Zero</span><span class="op">,</span> Q<span class="op">:</span> Int128<span class="op">.</span><span class="fu">Zero</span><span class="op">),</span></span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">static</span> <span class="op">(</span>m<span class="op">,</span> f<span class="op">)</span> <span class="op">=&gt;</span> <span class="op">(</span><span class="kw">checked</span><span class="op">(</span>m<span class="op">.</span><span class="fu">N</span> <span class="op">+</span> <span class="dv">1</span><span class="op">),</span> m<span class="op">.</span><span class="fu">S</span> <span class="op">+</span> f<span class="op">.</span><span class="fu">Reading</span><span class="op">,</span></span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>                          m<span class="op">.</span><span class="fu">Q</span> <span class="op">+</span> <span class="op">(</span><span class="dt">long</span><span class="op">)</span>f<span class="op">.</span><span class="fu">Reading</span> <span class="op">*</span> f<span class="op">.</span><span class="fu">Reading</span><span class="op">))</span></span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    let n <span class="op">=</span> <span class="op">(</span>BigInteger<span class="op">)</span>entry<span class="op">.</span><span class="fu">Value</span><span class="op">.</span><span class="fu">N</span></span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    let s <span class="op">=</span> <span class="op">(</span>BigInteger<span class="op">)</span>entry<span class="op">.</span><span class="fu">Value</span><span class="op">.</span><span class="fu">S</span></span>
-<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span> <span class="op">(</span>entry<span class="op">.</span><span class="fu">Key</span><span class="op">,</span> n <span class="op">*</span> entry<span class="op">.</span><span class="fu">Value</span><span class="op">.</span><span class="fu">Q</span> <span class="op">-</span> s <span class="op">*</span> s<span class="op">,</span> n <span class="op">*</span> n<span class="op">);</span></span></code></pre></div>
-<p>Each observed key has positive count <code>N</code>. <code>AggregateBy</code> stores one triple per channel until exhaustion. <code>S</code> is the sum and <code>Q</code> the sum of squares. Widen before multiplication. Even the square of <code>int.MinValue</code> fits in <code>long</code>. With at most <code>long.MaxValue</code> observations, <code>Q &lt; 2¹²⁵</code>. The final products can exceed <code>Int128</code>, so only the per-channel projection uses <code>BigInteger</code>. The returned fraction is exact and unreduced.</p>
-<p>Adjacent readings <code>2_147_483_646</code> and <code>2_147_483_647</code> give <code>1/4</code>. Subtracting the two rounded binary64 moments can give zero. Componentwise addition merges partial triples in any order within the stated bound. Apply the quotient once after merging. <code>Aggregate</code> with a result selector expresses the same completion rule for a single population, where the empty case needs a policy. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.numerics.biginteger.op_implicit">Integer widening</a> · <a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.enumerable.aggregate">Enumerable.Aggregate</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.enumerable.aggregateby">Enumerable.AggregateBy</a>.</p>
-</section>
-<section id="043-query_lowering" class="level3">
-<h3><a href="#043-query_lowering">Query lowering</a></h3>
-<p>The two <code>let</code> clauses run per observed channel. In a query expression, <code>let residual = row.Signal - row.Baseline</code> lowers to a projection that introduces a member on a transparent identifier. LINQ to Objects evaluates the projection once per source item as it reaches it. <code>IQueryable&lt;T&gt;</code> passes the expression to a provider, which can duplicate the calculation in translation. A local <code>Expression&lt;TDelegate&gt;</code> rewrite gives a stronger evaluation contract by assigning once to a block variable and reading it in both comparisons.</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">static</span> Expression<span class="op">&lt;</span>Func<span class="op">&lt;</span>T<span class="op">,</span> <span class="dt">bool</span><span class="op">&gt;&gt;</span> Between<span class="op">&lt;</span>T<span class="op">&gt;(</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    Expression<span class="op">&lt;</span>Func<span class="op">&lt;</span>T<span class="op">,</span> <span class="dt">double</span><span class="op">&gt;&gt;</span> measure<span class="op">,</span> <span class="dt">double</span> minimum<span class="op">,</span> <span class="dt">double</span> maximum<span class="op">)</span></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">var</span> value <span class="op">=</span> Expression<span class="op">.</span><span class="fu">Variable</span><span class="op">(</span><span class="kw">typeof</span><span class="op">(</span><span class="dt">double</span><span class="op">));</span></span>
-<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">return</span> Expression<span class="op">.</span><span class="fu">Lambda</span><span class="op">&lt;</span>Func<span class="op">&lt;</span>T<span class="op">,</span> <span class="dt">bool</span><span class="op">&gt;&gt;(</span></span>
-<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>        Expression<span class="op">.</span><span class="fu">Block</span><span class="op">([</span>value<span class="op">],</span> Expression<span class="op">.</span><span class="fu">Assign</span><span class="op">(</span>value<span class="op">,</span> measure<span class="op">.</span><span class="fu">Body</span><span class="op">),</span></span>
-<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>            Expression<span class="op">.</span><span class="fu">AndAlso</span><span class="op">(</span>Expression<span class="op">.</span><span class="fu">LessThanOrEqual</span><span class="op">(</span>Expression<span class="op">.</span><span class="fu">Constant</span><span class="op">(</span>minimum<span class="op">),</span> value<span class="op">),</span></span>
-<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>                Expression<span class="op">.</span><span class="fu">LessThanOrEqual</span><span class="op">(</span>value<span class="op">,</span> Expression<span class="op">.</span><span class="fu">Constant</span><span class="op">(</span>maximum<span class="op">)))),</span></span>
-<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>        measure<span class="op">.</span><span class="fu">Parameters</span><span class="op">);</span></span>
-<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p>Reusing <code>measure.Parameters</code> binds the exact <code>ParameterExpression</code> objects already referenced by <code>measure.Body</code>. Same-named replacements produce free variables without scope-aware substitution. Reusing <code>measure.Body</code> in both comparisons would share a node in the object graph and leave evaluation repeatable, including for a stateful measurement. <code>Block</code> and <code>Assign</code> force one local evaluation under <code>Compile()</code> or <code>Compile(preferInterpretation: true)</code>. A provider may reject them or <code>Expression.Invoke</code> even though the tree API constructs valid local code. A provider-portable projection needs agreement on the supported node set, rounding and null rules, including NaN behavior where applicable. Captured variables surface as member reads on closure objects, so the provider decides whether to bind a parameter or reject the read. <code>AsEnumerable()</code> makes subsequent operators local. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression">Expression factory API</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-messages/expression-tree-restrictions">tree grammar restrictions</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions#1223-query-expressions">query translation</a>.</p>
-<p><code>Func</code> and <code>Action</code> express ordinary value signatures. A delegate such as <code>public delegate int Decode&lt;TView&gt;(scoped ref TView input) where TView : allows ref struct;</code> expresses borrowing and mutation of a cursor. A matching lambda can infer its parameter type from the target, with the reference modifier preserved. Directly invoked local functions can use stack-based capture, while a delegate conversion can extend the lifetime of captured variables. A static lambda rules out enclosing captures. Keep allocation, indirection and inlining separate from capture. <code>delegate* managed</code> and <code>delegate* unmanaged</code> select call conventions for <code>calli</code>. Neither retains a target object. A constrained <code>callvirt</code> can instead reach a value receiver by reference. CLI <code>modreq</code> and <code>modopt</code> carry required and optional signature modifiers across language boundaries. The target delegate also controls optional and <code>params</code> call syntax. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/lambda-expressions">Lambdas and callable signatures</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/classes-and-structs/local-functions">local function capture</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#function-pointers">function pointers</a>.</p>
-<p>LanguageExt 5.0.0-beta-78 expresses type-constructor application through <code>K&lt;F, A&gt;</code>. Use applicative <code>Apply</code> or <code>Traverse</code> with <code>Validation&lt;E,A&gt;</code> to retain both a malformed rate and a missing channel. A dependent <code>Bind</code> or <code>TraverseM</code> cannot select the channel&#39;s calibration until its identity exists. With <code>FinT&lt;IO,A&gt;</code> the order is <code>IO&lt;Fin&lt;A&gt;&gt;</code>. Executing the outer effect can still fail before any inner failure value exists. <code>ReaderT&lt;Env,M,A&gt;</code> instead delays the choice of environment, a useful distinction when several channels share one calibration table. The compiler lowers query clauses to the available <code>Select</code> and <code>SelectMany</code> members. Their implementation determines sequencing and failure behavior. Neither applicative independence nor deferred <code>IO&lt;A&gt;</code> implies concurrency or idempotency. <code>Bracket</code> scopes acquisition, use and release. It cannot decide whether a remote commit succeeded after a lost response. <a href="https://www.nuget.org/packages/LanguageExt.Core/5.0.0-beta-78">LanguageExt prerelease</a>, <a href="https://github.com/louthy/language-ext">LanguageExt traits and effects</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions#1223-query-expressions">query lowering</a>.</p>
-</section>
-</section>
-<section id="05-attributes_and_generators" class="level2">
-<h2><span class="num">05</span> <a href="#05-attributes_and_generators">Attributes and generators</a></h2>
-<p>An attribute supplies metadata to a specific reader. <code>CustomAttributeData</code> reads encoded arguments without constructing the attribute. <code>GetCustomAttributes</code> can run attribute constructors. A generic attribute names a closed representable metadata type. <code>[return: ...]</code> and <code>[field: ...]</code> name distinct targets, including the backing field used by a <code>field</code> accessor. <code>MemberNotNullWhen</code>, <code>DoesNotReturnIf</code> and <code>NotNullIfNotNull</code> supply flow implications to Roslyn. <code>Nullable&lt;T&gt;</code> instead changes value representation, boxing to null or to a boxed underlying value. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/attributes">Attribute specification</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/attributes/nullable-analysis">nullable flow attributes</a>.</p>
-<p>An incremental generator can read a fixed-width frame marker from a partial record. The generated partial width and constant discriminator come from a per-frame model of field widths, order and packet kind. A dispatcher needs just the type and discriminator. The pipeline below belongs in <code>IIncrementalGenerator.Initialize</code>, with <code>ReadFrame</code> projecting the annotated symbol and <code>EmitCodec</code> and <code>EmitDispatch</code> emitting source from those models.</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="op">[</span><span class="fu">WireFrame</span><span class="op">(</span><span class="dv">1</span><span class="op">)]</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> partial record <span class="kw">struct</span> <span class="fu">Frame</span><span class="op">(</span><span class="dt">short</span> Channel<span class="op">,</span> <span class="dt">int</span> Reading<span class="op">)</span></span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">static</span> partial <span class="dt">int</span> Width <span class="op">{</span> <span class="kw">get</span><span class="op">;</span> <span class="op">}</span></span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<div class="sourceCode" id="cb7"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="dt">var</span> frames <span class="op">=</span> context<span class="op">.</span><span class="fu">SyntaxProvider</span><span class="op">.</span><span class="fu">ForAttributeWithMetadataName</span><span class="op">(</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">typeof</span><span class="op">(</span>WireFrameAttribute<span class="op">).</span><span class="fu">FullName</span><span class="op">!,</span> <span class="kw">static</span> <span class="op">(</span>_<span class="op">,</span> _<span class="op">)</span> <span class="op">=&gt;</span> <span class="kw">true</span><span class="op">,</span></span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">static</span> <span class="op">(</span>candidate<span class="op">,</span> cancel<span class="op">)</span> <span class="op">=&gt;</span> <span class="fu">ReadFrame</span><span class="op">((</span>INamedTypeSymbol<span class="op">)</span>candidate<span class="op">.</span><span class="fu">TargetSymbol</span><span class="op">,</span> cancel<span class="op">))</span></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">.</span><span class="fu">WithComparer</span><span class="op">(</span>FrameModelComparer<span class="op">.</span><span class="fu">Instance</span><span class="op">);</span></span>
-<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>context<span class="op">.</span><span class="fu">RegisterSourceOutput</span><span class="op">(</span>frames<span class="op">,</span> <span class="kw">static</span> <span class="op">(</span>output<span class="op">,</span> model<span class="op">)</span> <span class="op">=&gt;</span> <span class="fu">EmitCodec</span><span class="op">(</span>output<span class="op">,</span> model<span class="op">));</span></span>
-<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>context<span class="op">.</span><span class="fu">RegisterSourceOutput</span><span class="op">(</span></span>
-<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    frames<span class="op">.</span><span class="fu">Select</span><span class="op">(</span><span class="kw">static</span> <span class="op">(</span>model<span class="op">,</span> _<span class="op">)</span> <span class="op">=&gt;</span> <span class="op">(</span>model<span class="op">.</span><span class="fu">Identity</span><span class="op">,</span> model<span class="op">.</span><span class="fu">Discriminator</span><span class="op">)).</span><span class="fu">Collect</span><span class="op">(),</span></span>
-<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">static</span> <span class="op">(</span>output<span class="op">,</span> entries<span class="op">)</span> <span class="op">=&gt;</span> <span class="fu">EmitDispatch</span><span class="op">(</span>output<span class="op">,</span> entries<span class="op">));</span></span></code></pre></div>
-<p>Changing <code>Reading</code> to <code>long</code> changes generated width and codec. Feeding <code>CompilationProvider</code> into every model would also couple each output to unrelated source edits. Type identity and discriminator remain equal, so that change need not reach the dispatcher. Adding a discriminator entry does affect the aggregate and can require a global diagnostic for conflicts. Store structural equality over emission inputs in <code>FrameModelComparer</code>. An <code>ImmutableArray&lt;T&gt;</code> member otherwise compares backing storage identity. Hold symbols only while deriving resolved facts, using <code>SymbolEqualityComparer</code> where necessary. <code>ITypeSymbol.UnionCaseTypes</code> supplies compiler-resolved cases without syntax inference. Hint names need enough identity for nested and generic declarations. Use <code>AdditionalTextsProvider</code> and <code>AnalyzerConfigOptionsProvider</code> for explicit extra inputs, <code>RegisterPostInitializationOutput</code> for invariant declarations and <code>IOperation</code> or <code>ControlFlowGraph</code> in an analyzer that needs semantic operations. <a href="https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.md">Incremental generator design</a>, <a href="https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.cookbook.md">cookbook</a>, <a href="https://github.com/dotnet/roslyn/pull/84707">union symbol API</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/keywords/partial-member">partial members</a>.</p>
-<p><code>InterceptsLocation</code> uses a Roslyn-issued source-location identity to replace a compatible invocation at compile time when its namespace is enabled by <code>InterceptorsNamespaces</code>. Updating source can require regenerating the location. Partial members instead let generated code complete a declaration with matching accessibility, ref modes and constraints. <code>UnsafeAccessor</code> binds at runtime to an inaccessible member based on name and signature. <code>RequireNamedArguments</code> in .NET 12 supplies a metadata marker for tooling. <code>Experimental</code> attaches a diagnostic ID to uses. <code>ModuleInitializer</code> contributes an initialization call, while <code>GeneratedRegex</code> and <code>LoggerMessage</code> drive generators for matching and typed event emission. <a href="https://github.com/dotnet/roslyn/blob/main/docs/features/interceptors.md">Interception</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/attributes/general">compiler-interpreted attributes</a>, <a href="https://github.com/dotnet/runtime/pull/138159">named-argument marker</a>.</p>
-<p>On a handler parameter, <code>[InterpolatedStringHandlerArgument(&quot;&quot;)]</code> passes the enclosing call&#39;s receiver into the handler constructor. A constructor taking literal length, hole count, receiver and <code>out bool</code> can suppress every <code>AppendLiteral</code>, <code>AppendFormatted</code> and hole evaluation. A Boolean append result can skip just the suffix. A handler consuming <code>logger.Diagnostic($&quot;next {cursor.Advance()}&quot;)</code> can therefore suppress the advance. Move mandatory cursor changes into the program&#39;s state transition and interpolate its resulting data. <code>Conditional</code> can omit an entire call, including evaluation of its arguments. <code>CallerArgumentExpression</code> instead embeds argument source text at an omitted parameter. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/performance/interpolated-string-handler">Handler lowering</a>, <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/attributes/general">compiler-interpreted attributes</a>.</p>
-<p>Compiler and SDK diagnostics establish binding, nullable flow, exhaustiveness and general .NET API contracts. Meziantou, Roslynator and ErrorProne.NET add API, simplification and performance diagnostics. Visual Studio Threading covers asynchronous calls and blocking waits. Mapperly and Thinktecture own diagnostics for their generated contracts. The banned API analyzer owns exact symbols declared in <code>BannedSymbols.txt</code>. A library-specific analyzer adds evidence about the bound call or value flow when the other providers lack that contract. For example, a CA1034 suppression can recognize a nested type by its membership in Roslyn&#39;s declared union cases. A CA1508 suppression for a documented null return needs the exact null decision and API origin. <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/overview">SDK code analysis</a>, <a href="https://github.com/meziantou/Meziantou.Analyzer">Meziantou.Analyzer</a>, <a href="https://github.com/dotnet/roslynator">Roslynator</a>, <a href="https://github.com/SergeyTeplyakov/ErrorProne.NET">ErrorProne.NET</a>, <a href="https://microsoft.github.io/vs-threading/analyzers/">threading analyzers</a>, <a href="https://mapperly.riok.app/docs/configuration/analyzer-diagnostics/">Mapperly diagnostics</a>, <a href="https://www.nuget.org/packages/Thinktecture.Runtime.Extensions.Analyzers">Thinktecture analyzers</a>, <a href="https://github.com/dotnet/roslyn/blob/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers.md">banned APIs</a>.</p>
-<p>NuGet loads C# analyzers from <code>analyzers/dotnet/cs/</code>. Use <code>analyzers/dotnet/roslyn&lt;version&gt;/cs/</code> to target a compiler version. Package targets add rule tables to <code>AdditionalFiles</code> in each consumer. An assembly carrying a code-fix provider also requires an editor host with Workspaces support. A secondary compiler task needs the same applicable tables, analyzer configuration and analyzer assemblies in its inputs. Keep authoring packages private and preserve dependency asset flow when one analyzer package requires another. <a href="https://learn.microsoft.com/en-us/nuget/guides/analyzers-conventions">Analyzer package layout</a>, <a href="https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files">package asset flow</a>, <a href="MSBuild.html">MSBuild compiler inputs</a>.</p>
-</section>
-<section id="06-borrowing" class="level2">
-<h2><span class="num">06</span> <a href="#06-borrowing">Borrowing</a></h2>
-<p><code>scoped</code> can restrict the safe-context of a value containing managed references or the ref-safe-context of a reference. <code>[UnscopedRef]</code> can expose a permitted escape dependency to callers. A <code>readonly ref T</code> field fixes the binding, a <code>ref readonly T</code> field restricts writes through the reference, and <code>readonly ref readonly T</code> does both. Calling a non-readonly member through a readonly receiver can induce a defensive copy. <code>ReadOnlyMemory&lt;T&gt;</code> can cross an await while a live <code>Span&lt;T&gt;</code> cannot. Neither form owns pooled storage. Restrict reads to the logical length of an <code>IMemoryOwner&lt;T&gt;</code> or an oversized <code>ArrayPool&lt;T&gt;.Rent</code> result, and relinquish every alias at release. <code>IBufferWriter&lt;T&gt;.GetSpan</code> loans writable storage until <code>Advance</code> commits its initialized prefix. Obtain a new window for the next write. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct">Ref safety</a>, <a href="https://learn.microsoft.com/en-us/dotnet/standard/memory-and-spans/memory-t-usage-guidelines">memory ownership</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.ibufferwriter-1">buffer-writer contract</a>.</p>
-<p>The fixed frame has one kind byte, a signed little-endian channel and a signed little-endian reading. <code>Frame.Width</code> includes all three and the generator emits <code>Frame.Kind</code> as a constant from <code>WireFrameAttribute</code>. A failed <code>SequenceReader.TryReadExact</code> leaves the reader at its starting position. Successful extraction supplies the extent and next position together. <code>Need</code> requests more input, <code>BadKind</code> commits a known-width discard, and <code>Frame</code> carries decoded scalars. The second method shows the generated reader for this layout.</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Need</span><span class="op">(</span><span class="dt">long</span> Bytes<span class="op">);</span></span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">BadKind</span><span class="op">(</span><span class="dt">byte</span> Kind<span class="op">);</span></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> union <span class="fu">FrameRead</span><span class="op">(</span>Frame<span class="op">,</span> Need<span class="op">,</span> BadKind<span class="op">);</span></span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="kw">static</span> <span class="op">(</span>FrameRead Result<span class="op">,</span> SequencePosition Consumed<span class="op">,</span> SequencePosition Examined<span class="op">)</span></span>
-<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Decode</span><span class="op">(</span>ReadOnlySequence<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> input<span class="op">)</span></span>
-<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">var</span> cursor <span class="op">=</span> <span class="kw">new</span> SequenceReader<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;(</span>input<span class="op">);</span></span>
-<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">return</span> <span class="op">(</span>cursor<span class="op">.</span><span class="fu">TryReadExact</span><span class="op">(</span>Frame<span class="op">.</span><span class="fu">Width</span><span class="op">,</span> <span class="kw">out</span> <span class="dt">var</span> frame<span class="op">),</span> cursor<span class="op">.</span><span class="fu">Position</span><span class="op">)</span> <span class="kw">switch</span></span>
-<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span></span>
-<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="kw">true</span><span class="op">,</span> <span class="dt">var</span> end<span class="op">)</span> <span class="op">=&gt;</span> <span class="op">(</span><span class="fu">DecodeFrame</span><span class="op">(</span>frame<span class="op">),</span> end<span class="op">,</span> end<span class="op">),</span></span>
-<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="kw">false</span><span class="op">,</span> <span class="dt">var</span> start<span class="op">)</span> <span class="op">=&gt;</span> <span class="op">(</span><span class="kw">new</span> <span class="fu">Need</span><span class="op">(</span>Frame<span class="op">.</span><span class="fu">Width</span> <span class="op">-</span> cursor<span class="op">.</span><span class="fu">Remaining</span><span class="op">),</span> start<span class="op">,</span> input<span class="op">.</span><span class="fu">End</span><span class="op">),</span></span>
-<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
-<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a><span class="kw">static</span> FrameRead <span class="fu">DecodeFrame</span><span class="op">(</span>ReadOnlySequence<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> frame<span class="op">)</span></span>
-<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>    Span<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> bytes <span class="op">=</span> <span class="kw">stackalloc</span> <span class="dt">byte</span><span class="op">[</span>Frame<span class="op">.</span><span class="fu">Width</span><span class="op">];</span></span>
-<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>    frame<span class="op">.</span><span class="fu">CopyTo</span><span class="op">(</span>bytes<span class="op">);</span></span>
-<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>    <span class="kw">return</span> bytes<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="kw">switch</span></span>
-<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span></span>
-<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>        Frame<span class="op">.</span><span class="fu">Kind</span> <span class="op">=&gt;</span> <span class="kw">new</span> <span class="fu">Frame</span><span class="op">(</span>BinaryPrimitives<span class="op">.</span><span class="fu">ReadInt16LittleEndian</span><span class="op">(</span>bytes<span class="op">[</span><span class="fl">1.</span><span class="op">.]),</span></span>
-<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>            BinaryPrimitives<span class="op">.</span><span class="fu">ReadInt32LittleEndian</span><span class="op">(</span>bytes<span class="op">[(</span><span class="dv">1</span> <span class="op">+</span> <span class="kw">sizeof</span><span class="op">(</span><span class="dt">short</span><span class="op">))..])),</span></span>
-<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>        <span class="dt">var</span> kind <span class="op">=&gt;</span> <span class="kw">new</span> <span class="fu">BadKind</span><span class="op">(</span>kind<span class="op">),</span></span>
-<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
-<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p>Segments <code>01 02</code> and <code>00 78 00</code> yield <code>Need(2)</code>, keeping the whole prefix while marking the end examined. A third segment <code>00 00</code> completes channel 2, reading 120, and derives both positions seven bytes from the original start. Replacing <code>01</code> with an unknown kind discards the same seven bytes under this fixed-width recovery rule. A protocol with an untrusted width field needs a separate synchronization rule. Reading <code>FirstSpan</code> alone would misclassify the completed frame as truncated. <code>SequenceReader&lt;T&gt;.TryReadExact</code> slices across <code>ReadOnlySequence&lt;T&gt;</code> segments without coalescing the source. The stack copy makes endian reads contiguous, with cost bounded by a known frame width. <code>MemoryMarshal.Cast</code> instead uses native representation and alignment rules. <code>[InlineArray]</code> supplies managed inline storage and compiler-recognized indexing, with native layout governed separately. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.sequencereader-1.tryreadexact">SequenceReader.TryReadExact</a>, <a href="https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines">pipelines</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.binary.binaryprimitives">binary primitives</a>, <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-12.0/inline-arrays.md">inline arrays</a>.</p>
-</section>
-<section id="07-async_completion" class="level2">
-<h2><span class="num">07</span> <a href="#07-async_completion">Async completion</a></h2>
-<p>The decoder can release borrowed pipe storage before awaiting downstream work because the union cases contain only owned values. The following operation assumes its owner uses token cancellation and reserves <code>CancelPendingRead</code> for consumers that handle <code>ReadResult.IsCanceled</code>. It performs one pipe read and returns one result, leaving retry and dispatch to the owner of the read loop.</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">static</span> async ValueTask<span class="op">&lt;(</span>FrameRead Result<span class="op">,</span> <span class="dt">bool</span> EndOfInput<span class="op">)&gt;</span> <span class="fu">ReadOne</span><span class="op">(</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    PipeReader pipe<span class="op">,</span> CancellationToken cancellationToken<span class="op">)</span></span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">var</span> read <span class="op">=</span> await pipe<span class="op">.</span><span class="fu">ReadAsync</span><span class="op">(</span>cancellationToken<span class="op">).</span><span class="fu">ConfigureAwait</span><span class="op">(</span><span class="kw">false</span><span class="op">);</span></span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">var</span> <span class="op">(</span>result<span class="op">,</span> consumed<span class="op">,</span> examined<span class="op">)</span> <span class="op">=</span> <span class="fu">Decode</span><span class="op">(</span>read<span class="op">.</span><span class="fu">Buffer</span><span class="op">);</span></span>
-<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    pipe<span class="op">.</span><span class="fu">AdvanceTo</span><span class="op">(</span>consumed<span class="op">,</span> examined<span class="op">);</span></span>
-<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">return</span> <span class="op">(</span>result<span class="op">,</span> read<span class="op">.</span><span class="fu">IsCompleted</span><span class="op">);</span></span>
-<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p>A <code>Need(Frame.Width)</code> at EOF represents a clean end. A smaller deficit at EOF represents truncation. A complete frame at EOF can have more buffered successors, so the owner drains until it reaches the shortage outcome. Reporting an entire buffer as examined after observing one frame can stall the next read while complete data remains buffered. Passing only the positions that the decode derived allows pending bytes to arrive at the next step. An operation that returns borrowed frame data would have to transfer a lease and delay <code>AdvanceTo</code> until the last reader finishes. <a href="https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines">PipeReader consumption rules</a>.</p>
-<p>The ref-parameter proposal could combine synchronous decode and asynchronous publication behind an <code>async ValueTask Publish(ref ReadOnlySpan&lt;byte&gt; input)</code> signature. The prefix would consume input and store owned scalars before awaiting. The draft makes the incoming reference definitely unassigned across an await and requires any <code>out</code> result to be assigned before the first await. Under C# 15 a synchronous entry point can read and advance the span and return a call to a separate asynchronous producer. An exception from the synchronous prefix then reaches the caller before it obtains the task, which differs from an async method&#39;s usual faulted result. Speculative async builders need a guarantee that they execute the prefix before returning. Iterator bodies are deferred and outside this proposal. <a href="https://github.com/dotnet/csharplang/blob/main/proposals/async-method-ref-parameters.md">Async ref-parameter design</a>.</p>
-<p>Conventional lowering generates an <code>IAsyncStateMachine</code> and builder. A completed awaiter continues through <code>GetResult</code> on the synchronous path. An incomplete awaiter registers the continuation through <code>OnCompleted</code> or <code>ICriticalNotifyCompletion.UnsafeOnCompleted</code>. The builder owns state-machine and execution-context policy. An awaiter reached through <code>GetAwaiter</code> and a producer&#39;s <code>AsyncMethodBuilderAttribute</code> select separate protocols. <code>Task&lt;T&gt;</code> supports repeated awaits. <code>ValueTask&lt;T&gt;</code> can wrap a result, a task or a reusable <code>IValueTaskSource&lt;T&gt;</code> plus a version. For the reusable form, the source completes the current version, the consumer calls <code>GetResult(token)</code> once, and the owner resets before issuing the next token. Completion alone cannot make the source available for reuse while the old consumer can still observe it. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/async-return-types">Task-like types and builders</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.sources.ivaluetasksource-1">ValueTask source contract</a>.</p>
-<p><code>ConfigureAwait(false)</code> on the read skips resumption through a captured scheduler or synchronization context. Logical <code>ExecutionContext</code> and <code>AsyncLocal&lt;T&gt;</code> flow under separate rules. An already-completed task can keep executing inline, and a task source without <code>RunContinuationsAsynchronously</code> can invoke a consumer on the completing thread&#39;s stack. With <code>TaskCompletionSource&lt;T&gt;</code>, <code>TrySetResult</code>, <code>TrySetCanceled</code> and <code>TrySetException</code> arbitrate one completion. Asynchronous continuations can prevent reentry inside the producer lock. Cancellation registration on an already canceled token can execute synchronously. <code>Task.WaitAsync</code> bounds the wait and leaves underlying cancellation to the original operation. <a href="https://devblogs.microsoft.com/dotnet/configureawait-faq/">ConfigureAwait FAQ</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.taskcreationoptions">task completion options</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.threading.cancellationtoken.register">cancellation registration</a>.</p>
-<p>Runtime Async V2 in the alpha is a distinct opt-in lowering via <code>Features=runtime-async=on</code> on a capable target. Eligible library builds can use it and project settings can opt out with <code>UseRuntimeAsync=false</code> where enabled. The runtime recognizes IL transition points and <code>MethodImplOptions.Async</code> with <code>AsyncHelpers</code> supplied by CoreLib. The older environment switches are gone and <code>RuntimeFeature.Async</code> was removed from the CLI draft. Transparent task awaits expose completion to the runtime. Tail awaits can remove a continuation, and eligible variants can tier or be compiled by Crossgen2. A covariant <code>Task&lt;T&gt;</code> override observed through a <code>Task</code> return contract can require a convention-adapting thunk. Custom builders and unsupported forms retain conventional lowering. <a href="https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#runtime-async">Runtime Async configuration</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/docs/design/specs/runtime-async.md">pinned CLI draft</a>, <a href="https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/runtime-async-codegen.md">CoreCLR code generation</a>.</p>
-<p>Under .NET 12 transparent task awaits, the asynchronous-registration or multiple-awaiters path can attach a captured scheduler or synchronization context directly to the continuation and avoid a redundant thread-pool dispatch. Inline execution and low-stack fallback remain independent. Some browser and WASI CoreCLR source configurations also gained eligible runtime-async builds. On Unix, <code>FileStream</code> and <code>RandomAccess</code> can drive pollable pipes, sockets and character devices with nonblocking syscalls via <code>UnixHandleAsyncContext</code>, epoll or kqueue. Regular files and block devices use thread-pool work. Identical managed signatures therefore have distinct queuing and cancellation paths according to the underlying handle. <a href="https://github.com/dotnet/runtime/pull/137450">Continuation dispatch</a>, <a href="https://github.com/dotnet/runtime/pull/138349">CoreCLR configuration</a>, <a href="https://github.com/dotnet/runtime/pull/134787">Unix handle implementation</a>.</p>
-<p>An <code>IAsyncEnumerable&lt;Frame&gt;</code> enumerator implements pull through <code>MoveNextAsync()</code> returning <code>ValueTask&lt;bool&gt;</code>. Await each move before issuing the next, and let <code>DisposeAsync</code> release the stream on early termination. <code>[EnumeratorCancellation]</code> exposes a consumer token passed through <code>WithCancellation</code> under the generated enumeration protocol. Async LINQ can carry selection and folding through that protocol. The runtime-async-streams branch develops runtime-assisted iterator lowering under the same public protocol. The pinned method opt-in leaves existing iterator lowering in place. For optional downstream I/O, stable C# can write <code>await (audit?.FlushAsync(cancellationToken) ?? Task.CompletedTask)</code> for a nullable <code>Stream</code>. The null-conditional await branch proposes <code>await? audit?.FlushAsync(cancellationToken)</code>, skipping awaiter resolution at runtime for an absent operand and lifting a value result where required. It uses the underlying awaitable of a nullable value type. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/generate-consume-asynchronous-stream">Async iterators</a>, <a href="https://github.com/dotnet/roslyn/tree/features/runtime-async-streams">async-stream branch</a>, <a href="https://github.com/dotnet/csharplang/blob/main/proposals/null-conditional-await.md">null-conditional await design</a>, <a href="https://github.com/dotnet/roslyn/tree/features/null-conditional-await">Roslyn branch</a>.</p>
-<p>An ordered publisher can acquire one credit via <code>SemaphoreSlim.WaitAsync</code> before accepting a frame. Return it after publishing that sequence or recording its terminal failure in order. Holding the credit through decoding, queueing, work and ordering bounds total unpublished frames. A bounded channel using <code>BoundedChannelFullMode.Wait</code> bounds queued items only, and awaiting <code>WriteAsync</code> enforces its capacity at admission. A stalled earliest frame can otherwise allow unbounded accumulation in a separate reorder buffer. <code>DropOldest</code> trades completeness for recency. <code>SingleReader</code> and <code>SingleWriter</code> are caller promises about concurrency, and <code>AllowSynchronousContinuations</code> permits work to run on a completing participant&#39;s stack. <code>TryComplete</code> closes writes and <code>ReadAllAsync</code> can drain buffered items before reporting completion. Include terminal outcomes in ordered input to let failures close sequence gaps. <a href="https://learn.microsoft.com/en-us/dotnet/core/extensions/channels">Channels</a>.</p>
-</section>
-<section id="08-wire_contracts" class="level2">
-<h2><span class="num">08</span> <a href="#08-wire_contracts">Wire contracts</a></h2>
-<p>Under <code>JsonTypeInfoKind.Union</code>, a writer projects the active case. The reader first resolves a type and then applies its JSON contract. <code>JsonUnionTypeStructuralClassifier</code> cannot uniquely choose between <code>record Instant(double Value)</code> and <code>record Averaged(double Value)</code> for <code>{&quot;Value&quot;:2}</code>. Giving each case a unique required JSON property works when the format is free to change those properties. An explicit discriminator works when their field shapes must remain identical. A closed class with stable discriminator registrations makes the wire mapping independent of the class names and of future subclasses inferred from source.</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="op">[</span><span class="fu">JsonPolymorphic</span><span class="op">(</span>TypeDiscriminatorPropertyName <span class="op">=</span> <span class="st">&quot;kind&quot;</span><span class="op">)]</span></span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="op">[</span><span class="fu">JsonDerivedType</span><span class="op">(</span><span class="kw">typeof</span><span class="op">(</span>Reading<span class="op">.</span><span class="fu">Instant</span><span class="op">),</span> <span class="st">&quot;instant&quot;</span><span class="op">)]</span></span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="op">[</span><span class="fu">JsonDerivedType</span><span class="op">(</span><span class="kw">typeof</span><span class="op">(</span>Reading<span class="op">.</span><span class="fu">Averaged</span><span class="op">),</span> <span class="st">&quot;average&quot;</span><span class="op">)]</span></span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> closed record Reading</span>
-<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Instant</span><span class="op">(</span><span class="dt">double</span> Value<span class="op">)</span> <span class="op">:</span> Reading<span class="op">;</span></span>
-<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Averaged</span><span class="op">(</span><span class="dt">double</span> Value<span class="op">)</span> <span class="op">:</span> Reading<span class="op">;</span></span>
-<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="op">[</span><span class="fu">JsonSerializable</span><span class="op">(</span><span class="kw">typeof</span><span class="op">(</span>Reading<span class="op">))]</span></span>
-<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">partial</span> <span class="kw">class</span> ReadingJson <span class="op">:</span> JsonSerializerContext<span class="op">;</span></span></code></pre></div>
-<p><code>JsonSerializer.Deserialize(json, ReadingJson.Default.Reading)</code> can decode <code>{&quot;kind&quot;:&quot;average&quot;,&quot;Value&quot;:2}</code> using generated metadata. A new case needs an explicit wire mapping, while the language can diagnose new closed-hierarchy cases in exhaustive code. <code>InferClosedTypePolymorphism</code> derives compatible closed descendants when a serializer contract wants type-driven registration. A union can retain its existing representation by using <code>JsonUnionAttribute.TypeClassifier</code> or shared <code>TypeClassifiers</code>. A <code>JsonTypeClassifierFactory</code> sees the declaring type and allowed <code>JsonUnionCaseInfo</code> values through <code>JsonTypeClassifierContext</code>. Its classifier receives a <code>ref Utf8JsonReader</code> and can inspect an explicit tag or unique schema fields. Both cases must be capable of producing the discriminator that the reader expects, since union serialization projects the case and does not synthesize a general envelope. The metadata allows separate <code>UnionConstructor</code> and <code>UnionDeconstructor</code> projections. Open <code>JsonDerivedType(typeof(Derived&lt;&gt;), ...)</code> registrations have source-generation limits reported by <code>SYSLIB1229</code>. <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Text.Json/ref/System.Text.Json.cs#L1246-L1284">Pinned JSON contracts</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/libraries#systemtextjson-improvements">union and closed hierarchy serialization</a>.</p>
-<p><code>SerializeAsyncEnumerable</code> writes to a <code>Stream</code> or <code>PipeWriter</code> and accepts <code>JsonTypeInfo&lt;T&gt;</code>. <code>topLevelValues: true</code> writes LF-delimited values. When the pipe reader completes, .NET 12 unwinds active serialization enumerators from inner to outer, preserving pending-operation and disposal failures. Resources the producer retains remain under its ownership. A setter-only collection property can receive a newly deserialized collection with generated metadata. Populate-in-place requires a readable existing instance. <a href="https://github.com/dotnet/runtime/pull/138970">Pipe completion and disposal</a>, <a href="https://github.com/dotnet/runtime/pull/137587">setter-only collection support</a>.</p>
-<div class="grid">
-<table>
-<thead>
-<tr>
-<th>Alpha API</th>
-<th>Policy</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>HttpClient.QueryAsync</code></td>
-<td>HTTP QUERY with <code>HttpContent?</code>, nullable URI or string target, cancellation overloads and ordinary buffering</td>
-</tr>
-<tr>
-<td><code>SseParser.Create&lt;T&gt;(Stream, SseParserOptions&lt;T&gt;)</code></td>
-<td>Parser delegate and a byte bound through <code>MaxBufferSize</code></td>
-</tr>
-<tr>
-<td><code>UriCreationOptions.AllowImplicitFilePaths</code></td>
-<td>Path-to-file-URI policy. <code>IParsable&lt;Uri&gt;</code> selects relative-or-absolute and disables implicit file paths</td>
-</tr>
-<tr>
-<td><code>BrotliDecompressionOptions.MaxWindowLog2</code></td>
-<td>Window bound for <code>BrotliStream</code> and <code>BrotliDecoder</code>, default 24. Total output length requires its own bound</td>
-</tr>
-<tr>
-<td><code>ZstandardCompressionOptions.HashLog2</code> / <code>ChainLog2</code></td>
-<td>Compression table sizes and static minima and maxima, with effects dependent on strategy</td>
-</tr>
-</tbody>
-</table>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> union <span class="fu">Reply</span><span class="op">(</span>Ack<span class="op">,</span> Resend<span class="op">,</span> Reject<span class="op">);</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> closed record Link <span class="op">{</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Open</span><span class="op">(</span><span class="dt">uint</span> Next<span class="op">)</span> <span class="op">:</span> Link<span class="op">;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Faulted</span><span class="op">(</span><span class="dt">int</span> Code<span class="op">)</span> <span class="op">:</span> Link<span class="op">;</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="op">(</span>Link Next<span class="op">,</span> Reply Reply<span class="op">)</span> <span class="fu">Receive</span><span class="op">(</span><span class="dt">uint</span> sequence<span class="op">)</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">=&gt;</span> <span class="kw">this</span> <span class="kw">switch</span> <span class="op">{</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>            Open <span class="op">{</span> Next<span class="op">:</span> <span class="dt">var</span> next <span class="op">}</span> when sequence <span class="op">==</span> next <span class="op">=&gt;</span> <span class="op">(</span><span class="kw">new</span> <span class="fu">Open</span><span class="op">(</span><span class="kw">unchecked</span><span class="op">(</span>next <span class="op">+</span> <span class="dv">1u</span><span class="op">)),</span> <span class="kw">new</span> <span class="fu">Ack</span><span class="op">(</span>next<span class="op">)),</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>            Open <span class="op">{</span> Next<span class="op">:</span> <span class="dt">var</span> next <span class="op">}</span> <span class="op">=&gt;</span> <span class="op">(</span><span class="kw">this</span><span class="op">,</span> <span class="kw">new</span> <span class="fu">Resend</span><span class="op">(</span>next<span class="op">)),</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>            Faulted <span class="op">{</span> Code<span class="op">:</span> <span class="dt">var</span> code <span class="op">}</span> <span class="op">=&gt;</span> <span class="op">(</span><span class="kw">this</span><span class="op">,</span> <span class="kw">new</span> <span class="fu">Reject</span><span class="op">(</span>code<span class="op">)),</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">};</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>Link</code> is a state machine: folding inputs through <code>Receive</code> replays a session with nothing sent, and the replies come back as values in order.</p>
+<p>Closed hierarchies:</p>
+<ul>
+<li>Direct subtypes sit in the declaring assembly. Seal each, as an open one lets any assembly derive below it</li>
+<li>Guarded arms cover nothing, so a guarded case needs an unguarded arm after it (CS8846)</li>
+<li>Generic cases must name their type parameters in the base (CS9383), so a hierarchy with a case over any <code>T</code> stays <code>abstract</code></li>
+<li>Cases added later throw <code>SwitchExpressionException</code> in assemblies built before them</li>
+</ul>
+<p>Unions:</p>
+<ul>
+<li>Generated unions hold one <code>object?</code>, so a value type boxes when it enters and a pattern unboxes it</li>
+<li><code>default(Reply)</code> holds no case and throws in a <code>switch</code> with no <code>null</code> arm, which the compiler does not report</li>
+<li>Cases match by the type of the value held, so give 2 roles of one scalar 2 types</li>
+<li><code>Reply?</code> adds an outer absence, and a <code>null</code> arm matches both that and an empty union</li>
+<li>Hand-written <code>[Union]</code> structs store values inline and expose <code>TryGetValue(out Ack)</code> per case and <code>HasValue</code>, which patterns call without boxing</li>
+</ul>
+<p>Patterns and copies:</p>
+<ul>
+<li>Patterns can read a property once, twice, or in another order, so bind a value whose reads have an effect before the <code>switch</code></li>
+<li><code>with</code> shares reference members between copies, and arrays inside a record compare by reference</li>
+<li><code>default</code> and array cells of a struct skip its constructor, so a struct with an invariant treats zero as a state</li>
+</ul>
+<div class="sources">
+<p><a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/closed-hierarchies.md">Closed hierarchies</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/unions.md">Unions</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/union-case-attributes.md">Case attributes</a></p>
 </div>
-<p>HTTP QUERY is safe and idempotent under its HTTP contract. Replay also depends on reproducible content and intermediary support. A streaming client uses a request message with <code>ResponseHeadersRead</code>, owns response disposal, and can compose an SSE parser with bounded ordered publication. The parser limits bytes currently buffered, while credits account for accepted work. <a href="https://www.rfc-editor.org/rfc/rfc10008.html">HTTP QUERY RFC</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Net.Http/src/System/Net/Http/HttpClient.cs#L443-L507">pinned HTTP implementation</a>, <a href="https://github.com/dotnet/runtime/pull/132275">SSE options</a>, <a href="https://github.com/dotnet/runtime/pull/134112">URI parsing</a>, <a href="https://github.com/dotnet/runtime/pull/133058">implicit file paths</a>, <a href="https://github.com/dotnet/runtime/pull/135846">Brotli options</a>, <a href="https://github.com/dotnet/runtime/pull/135120">Zstandard options</a>.</p>
 </section>
-<section id="09-runtime_specialization" class="level2">
-<h2><span class="num">09</span> <a href="#09-runtime_specialization">Runtime specialization</a></h2>
-<p>Tier 0 favors quick code generation. Tier 1 can use dynamic profiles, and on-stack replacement can optimize a loop already executing. Shared reference-type generic bodies use dictionaries for exact-type information. Value-type instantiations can get separate bodies, allowing inlining and promotion while increasing image or JIT code size. The alpha profiles generic virtual receiver classes and method instantiations separately. For a shared call site with <code>A.Process&lt;int&gt;</code> at 30%, <code>A.Process&lt;long&gt;</code> at 25%, <code>B.Process&lt;string&gt;</code> at 35% and <code>C.Process&lt;string&gt;</code> at 10%, the modal receiver is <code>A</code> at 55% and the modal instantiation is <code>string</code> at 45%. The pair <code>A.Process&lt;string&gt;</code> never occurs. This describes the marginals. Profitability thresholds and guard selection separately decide whether JIT emits a speculative path at all. The fallback resolves the generic virtual target. <a href="https://github.com/dotnet/runtime/pull/132361">Generic-virtual PGO implementation</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/coreclr/jit/importercalls.cpp#L8638-L8653">alpha JIT guard selection</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/runtime-config/compilation">tiering configuration</a>.</p>
-<p>A product accumulator can cross a method boundary as one struct and still be consumed as independent promoted fields. <code>GT_STORE_LCL_VARS</code> can assign several promoted locals from one struct-producing call or intrinsic. Lowering can consume return registers directly or extract byte ranges, with a temporary where the ABI and lowering require it. Promotion depends on layout, escape and optimization context. CoreLib&#39;s internal <code>Vector128.EnumerateMatches</code> and <code>EnumerateMatchesReverse</code> process matching lanes, including Arm64 narrowing-shift paths. Public <code>SearchValues&lt;T&gt;</code> caches needle sets for repeated <code>IndexOfAny</code> searches. Measure its construction as part of a one-off search and keep string comparison semantics in the factory choice. <a href="https://github.com/dotnet/runtime/pull/137358">Multi-field promotion</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/coreclr/jit/gentree.h#L4027-L4060">alpha JIT IR</a>, <a href="https://github.com/dotnet/runtime/pull/138805">CoreLib lane masks</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.searchvalues-1">SearchValues contract</a>.</p>
-<div class="grid">
-<table>
-<thead>
-<tr>
-<th>Mechanism</th>
-<th>Contract</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>Vector&lt;T&gt;</code> / <code>Vector128&lt;T&gt;</code> through <code>Vector512&lt;T&gt;</code></td>
-<td>Process-dependent width or explicit vector and tail widths</td>
-</tr>
-<tr>
-<td><code>ZipLower</code>, <code>ZipUpper</code>, <code>UnzipEven</code>, <code>UnzipOdd</code></td>
-<td>Interleave or recover lanes. Four-lane <code>ZipLower</code> and <code>ZipUpper</code> produce <code>[a,e,b,f]</code> and <code>[c,g,d,h]</code> from <code>[a,b,c,d]</code> and <code>[e,f,g,h]</code></td>
-</tr>
-<tr>
-<td><code>ConcatLowerUpper</code> and sequence constructors</td>
-<td>Select halves. <code>CreateGeometricSequence</code>, <code>CreateAlternatingSequence</code> and <code>CreateHarmonicSequence</code> build lane values</td>
-</tr>
-<tr>
-<td><code>TensorPrimitives</code></td>
-<td>Span kernels with operation-specific length, overlap and numerical rules</td>
-</tr>
-<tr>
-<td><code>IBinaryInteger&lt;T&gt;</code> / <code>IFloatingPointIeee754&lt;T&gt;</code></td>
-<td>Generic endian and bit operations or IEEE operations including fused multiply-add</td>
-</tr>
-<tr>
-<td><code>Decimal32</code>, <code>Decimal64</code>, <code>Decimal128</code></td>
-<td>IEEE decimal floating-point and coefficient operations through <code>IDecimalFloatingPointIeee754&lt;T&gt;</code></td>
-</tr>
-<tr>
-<td><code>TryParsePartial</code></td>
-<td>Numeric parse with a consumed length. A consumer owns delimiter and residual input handling</td>
-</tr>
-<tr>
-<td><code>Wasm.RelaxedSimd</code></td>
-<td><code>SwizzleNative</code>, <code>LaneSelectNative</code>, <code>DotProductAddNative</code>, <code>MultiplyAddEstimate</code> admit engine-specific results</td>
-</tr>
-</tbody>
-</table>
+<section id="03-construction_and_binding" class="level2">
+<h2><span class="num">03</span> <a href="#03-construction_and_binding">Construction and binding</a></h2>
+<ul>
+<li>Collection expressions take storage and duplicate handling from their target, and a set keeps one of equal values</li>
+<li>Spreads run at once, so a source without an end never returns</li>
+<li><code>new Dictionary&lt;K, V&gt;(entries, comparer)</code> throws where <code>entries</code> repeats a key, and <code>{ [key] = value }</code> after it replaces</li>
+<li>Collection expressions have no type of their own. Give one a target (<code>ImmutableArray.CreateRange&lt;int&gt;([1, 2, 3])</code>) before calling an extension</li>
+<li>Members of a type win over extensions, so an extension stops being called once a rebuilt type gains that member</li>
+<li>Arrays convert to spans during binding, so an added span overload takes calls an <code>IEnumerable&lt;T&gt;</code> overload served before</li>
+<li><code>[OverloadResolutionPriority]</code> picks between applicable overloads of one type</li>
+<li>Type parameters that appear in a constraint alone need explicit arguments at the call</li>
+<li><code>scoped</code> keeps a reference inside a call, and <code>[UnscopedRef]</code> lets a struct member return a reference to its own storage</li>
+<li>Readonly receivers copy a struct before a member not marked <code>readonly</code></li>
+<li>Interpolated string handlers can skip holes, and <code>[Conditional]</code> skips arguments, so neither holds a call the program needs</li>
+</ul>
+<div class="sources">
+<p><a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/collection-expression-arguments.md">Collection arguments</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/extension-indexers.md">Extension indexers</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-14.0/first-class-span-types.md">Span conversions</a> · <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct">Ref safety</a></p>
 </div>
-<p>For calibrated data stored by column, gain and offset kernels can operate on contiguous input and interleave lanes only for row-oriented publication. A fused operation rounds once. Separate multiply and add can round twice, even when both use the same vector width. A scalar remainder using <code>MathF.FusedMultiplyAdd</code> preserves the one-rounding policy of a strict fused kernel. A relaxed WebAssembly kernel must account for engine-permitted exceptional values, masks and rounding even when <code>RelaxedSimd.IsSupported</code> is true. Bounds, tail extent and arithmetic policy remain independent. A single <code>TryParsePartial</code> can carry a textual parser&#39;s position through a numeric decode without slicing by a guessed token length. <code>IUtf8SpanParsable&lt;T&gt;</code> and <code>IUtf8SpanFormattable</code> keep data in its existing encoding when the consumer owns the buffer. <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Runtime.Intrinsics/ref/System.Runtime.Intrinsics.cs#L12020-L12047">Alpha intrinsics</a>, <a href="https://github.com/dotnet/runtime/pull/130050">relaxed SIMD</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#simd-lane-construction-and-composition">lane operation provenance</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.numerics.tensors.tensorprimitives">TensorPrimitives</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Runtime/ref/System.Runtime.cs">alpha numeric APIs</a>.</p>
-<p>Escape analysis can remove selected allocations and bounds-check elimination can prove guards redundant. Managed reference writes can require card-table barriers even inside value types. Pinning an existing object constrains compaction for the pin&#39;s lifetime, while explicitly pinned allocation can use the pinned object heap. Large allocations follow their own collection and compaction policy. <code>AggressiveInlining</code> affects the inliner and <code>AggressiveOptimization</code> can bypass ordinary tiering and dynamic PGO. The inherited x64 startup baseline is x86-64-v2 on documented platforms. <code>Avx2.IsSupported</code> and <code>AdvSimd.IsSupported</code> guard their respective ISA-specific calls. <a href="https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/garbage-collection.md">GC implementation</a>, <a href="https://learn.microsoft.com/en-us/dotnet/api/system.runtime.compilerservices.methodimploptions">method implementation options</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#updated-minimum-hardware-requirements">runtime hardware baseline</a>.</p>
 </section>
-<section id="10-native_aot" class="level2">
-<h2><span class="num">10</span> <a href="#10-native_aot">Native AOT</a></h2>
-<p>The call <code>JsonSerializer.Deserialize(json, ReadingJson.Default.Reading)</code> names a generated <code>JsonTypeInfo&lt;Reading&gt;</code> and the closed registrations give the generator concrete types to encode. That makes codec and constructor reachability explicit for trimming and Native AOT. <code>DynamicallyAccessedMembers</code> adds requirements to flowing type values. <code>DynamicDependency</code> describes a retention dependency invisible to call analysis. Native AOT must also compile each reachable native body and cannot generate an unbounded set of constructed generic methods at runtime. An unconstrained <code>MakeGenericType</code> can encounter both problems. <code>RequiresUnreferencedCode</code> and <code>RequiresDynamicCode</code> describe the separate constraints. <code>RuntimeFeature.IsDynamicCodeSupported</code> and <code>IsDynamicCodeCompiled</code> distinguish execution from native compilation of generated code. <a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT deployment</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/trimming/fixing-warnings">trimming patterns</a>.</p>
-<p><code>Type.GetInterfacesWithSameMetadataDefinitionAs(typeof(ICalibration&lt;&gt;))</code> recovers both closed interfaces from a policy implementing <code>ICalibration&lt;int&gt;</code> and <code>ICalibration&lt;double&gt;</code>. Passing either closed instantiation still matches the metadata definition. Inherited interfaces are included, the receiver itself is omitted and result order is unspecified. A registry must choose exact type arguments to get a single policy. <code>TypeName.CreateSimpleTypeName(metadataName, declaringType, assemblyInfo)</code> can construct escaped assembly and nesting identity before loading. A collectible <code>AssemblyLoadContext</code> can resolve identical names to distinct runtime types and unloads only after retaining roots disappear. The alpha native hosting option <code>coreclr_load_context</code> groups components by explicit context identifier, making identity and dependency resolution available to the host. <a href="https://github.com/dotnet/runtime/pull/137016">Reflection interface-family API</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Reflection.Metadata/ref/System.Reflection.Metadata.cs#L2445">pinned metadata API</a>, <a href="https://github.com/dotnet/runtime/pull/135460">native hosting configuration</a>, <a href="https://learn.microsoft.com/en-us/dotnet/standard/assembly/unloadability">cooperative unloading</a>.</p>
-<p><code>PublishAot</code>, <code>PublishTrimmed</code> and <code>IsAotCompatible</code> are distinct publication and library declarations. ReadyToRun can use runtime fixups and JIT fallback, and composite ReadyToRun widens the version bubble. Precompiled helpers can specialize <code>Comparer&lt;T&gt;.Default</code> and <code>EqualityComparer&lt;T&gt;.Default</code> under the same managed comparison contract. Native AOT generates a native executable or supported native library for a particular target. <a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/ready-to-run">ReadyToRun</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime">runtime specialization provenance</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT</a>.</p>
-<p>C# 15 <code>unsafe</code> on a member provides an unsafe lexical context. Unsafe evolution is an implemented preview in the pinned compiler and a C# 16 focus area. Enable it with <code>LangVersion=preview</code>, <code>AllowUnsafeBlocks=true</code> and <code>MemorySafetyRulesVersion=2</code> on this target, or use <code>/memorysafetyrulesversion:2</code> with csc. The older <code>updated-memory-safety-rules</code> feature flag produces <code>CS9402</code> in this build. The updated model allows carrying pointer values outside unsafe contexts and requires a lexical <code>unsafe { ... }</code> or <code>unsafe(expression)</code> for operations requiring proof. The member modifier describes a caller obligation in the updated model. The compiler marks the defining module with <code>MemorySafetyRulesAttribute</code> and annotates members that require caller acknowledgment with <code>RequiresUnsafeAttribute</code>. A consuming compiler reads the metadata when compiling a call, including across assembly boundaries. Updated builds can classify relevant native imports and layout fields explicitly with <code>safe</code> or <code>unsafe</code>. Framework library enrollment and an application&#39;s feature switch are independent. <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#the-updated-memory-safety-model-preview">Updated memory-safety preview</a>, <a href="https://github.com/dotnet/csharplang/blob/main/proposals/unsafe-evolution.md">Unsafe Evolution</a>, <a href="https://github.com/dotnet/runtime/pull/139376">framework enrollment</a>, <a href="https://github.com/dotnet/roslyn/pull/86224">compiler option and flag deprecation</a>.</p>
-<div class="sourceCode" id="cb11"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="kw">internal</span> <span class="kw">static</span> <span class="kw">partial</span> <span class="kw">class</span> Posix</span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">[</span><span class="fu">LibraryImport</span><span class="op">(</span><span class="st">&quot;libc&quot;</span><span class="op">,</span> EntryPoint <span class="op">=</span> <span class="st">&quot;read&quot;</span><span class="op">,</span> SetLastError <span class="op">=</span> <span class="kw">true</span><span class="op">)]</span></span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">static</span> <span class="kw">unsafe</span> partial nint <span class="fu">Read</span><span class="op">(</span><span class="dt">int</span> descriptor<span class="op">,</span> <span class="dt">byte</span><span class="op">*</span> buffer<span class="op">,</span> nuint count<span class="op">);</span></span>
-<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">internal</span> <span class="kw">static</span> nint <span class="fu">ReadInto</span><span class="op">(</span><span class="dt">int</span> descriptor<span class="op">,</span> Span<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> destination<span class="op">)</span></span>
-<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span></span>
-<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>        <span class="kw">unsafe</span></span>
-<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">{</span></span>
-<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>            <span class="kw">fixed</span> <span class="op">(</span><span class="dt">byte</span><span class="op">*</span> buffer <span class="op">=</span> destination<span class="op">)</span></span>
-<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>                <span class="kw">return</span> <span class="fu">Read</span><span class="op">(</span>descriptor<span class="op">,</span> buffer<span class="op">,</span> <span class="op">(</span>nuint<span class="op">)</span>destination<span class="op">.</span><span class="fu">Length</span><span class="op">);</span></span>
-<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
-<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p>POSIX <code>ssize_t read(int fd, void *buf, size_t count)</code> publishes a byte count, zero on EOF or <code>-1</code> with error state. The descriptor owner must keep it open through the synchronous call. A caller starting from <code>SafeFileHandle</code> can acquire a raw-handle lease with <code>DangerousAddRef</code>, convert the held handle to the native <code>int</code> descriptor, and release the lease in <code>finally</code>. The C ABI fixes the descriptor width. <code>fixed</code> keeps the span address valid through the call and the count derives from its length. An asynchronous native function that retains the buffer requires independently leased native or pinned storage through confirmed completion. A returned pointer needs a separate lifetime proof before <code>unsafe(*pointer)</code>. <code>SetLastError</code> copies the platform error into storage read by <code>Marshal.GetLastPInvokeError</code>. The update can make an unsafe parameterless constructor change whether a type satisfies <code>new()</code> or <code>struct</code> outside an unsafe context. Recompilation can surface those requirements at existing call sites. <a href="https://pubs.opengroup.org/onlinepubs/9799919799/functions/read.html">POSIX read</a>, <a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices">interop best practices</a>, <a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation">generated P/Invoke</a>, <a href="https://github.com/dotnet/csharplang/blob/main/proposals/unsafe-evolution.md">Unsafe Evolution</a>.</p>
-<div class="grid">
-<table>
-<thead>
-<tr>
-<th>API</th>
-<th>Representation or ownership</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>CustomMarshaller</code> / <code>MarshalUsing</code></td>
-<td>Generated conversion and selected native representation</td>
-</tr>
-<tr>
-<td><code>DisableRuntimeMarshalling</code></td>
-<td>Assembly marshalling rules, separate from native packing and ABI width</td>
-</tr>
-<tr>
-<td><code>DangerousAddRef</code> / <code>DangerousRelease</code></td>
-<td>Raw-handle lease defers <code>SafeHandle.ReleaseHandle</code> through the needed lifetime</td>
-</tr>
-<tr>
-<td><code>GCHandle</code> / <code>GC.KeepAlive</code></td>
-<td>Configured root or pin, or reachability to a program point</td>
-</tr>
-<tr>
-<td><code>UnmanagedCallersOnly</code> / <code>UnmanagedCallConv</code></td>
-<td>Callback entry and calling convention</td>
-</tr>
-<tr>
-<td><code>SuppressGCTransition</code></td>
-<td>Eligibility for short nonblocking native work without callback or transition</td>
-</tr>
-<tr>
-<td><code>ExtendedLayoutAttribute</code></td>
-<td>Extended runtime layout, exclusive with <code>StructLayout</code> and <code>InlineArray</code></td>
-</tr>
-<tr>
-<td><code>Pointer.PointerType</code> / <code>Pointer.Value</code></td>
-<td>Declared reflection pointer type and address, including a null address</td>
-</tr>
-<tr>
-<td><code>ComWrappers.GetOrCreateComInterfaceForObject</code></td>
-<td>Caller-owned reference for a supplied <code>in Guid interfaceId</code>. Generic overload on <code>StrategyBasedComWrappers</code></td>
-</tr>
-<tr>
-<td><code>OperatingSystem.IsApplePlatform</code>, <code>IsOpenBSD</code>, <code>IsSolaris</code>, <code>IsIllumos</code></td>
-<td>Platform identity, with support and workload availability determined independently</td>
-</tr>
-<tr>
-<td><code>ExceptionHandling.GetCurrentException()</code></td>
-<td>Current thread&#39;s in-flight exception during a filter or handler, subject to nested handling</td>
-</tr>
-</tbody>
-</table>
+<section id="04-expression_trees" class="level2">
+<h2><span class="num">04</span> <a href="#04-expression_trees">Expression trees</a></h2>
+<p>Libraries that read a member selector (<code>static state =&gt; state.Name</code>) receive a tree, never a compiled function:</p>
+<ul>
+<li>Reuse the <code>ParameterExpression</code> objects a body already names. New parameters of the same name are unbound</li>
+<li>One node placed twice runs twice. <code>Expression.Block</code> with an assigned variable evaluates it once under <code>Compile</code></li>
+<li>Providers translating a tree (SQL) reject nodes they do not know, <code>Block</code> and <code>Invoke</code> among them, and set their own rules for null and NaN</li>
+<li>Captured variables are member reads on a closure object, which a provider binds as a parameter or refuses</li>
+<li><code>AsEnumerable()</code> moves the operators after it from the provider into the process</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression">Expression factories</a> · <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-messages/expression-tree-restrictions">Tree restrictions</a></p>
 </div>
-<p>A native <code>long</code> varies by ABI and C# <code>long</code> remains 64 bits. Boolean sizes depend on the foreign declaration, and packed aggregates follow the native header. Callback lifetime extends through deregistration, including its managed context and thread requirements. A COM query&#39;s reference is owned independently of wrapper caching. <a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/type-marshalling">Native type marshalling</a>, <a href="https://github.com/dotnet/runtime/issues/100896">explicit layout support</a>, <a href="https://github.com/dotnet/runtime/pull/134354">COM reference selection</a>, <a href="https://github.com/dotnet/runtime/pull/137769">reflection pointer APIs</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Runtime/ref/System.Runtime.cs#L4973-L4993">alpha platform predicates</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Private.CoreLib/src/System/Runtime/ExceptionServices/ExceptionHandling.cs#L46-L63">current exception contract</a>.</p>
 </section>
-<section id="11-webassembly" class="level2">
-<h2><span class="num">11</span> <a href="#11-webassembly">WebAssembly</a></h2>
-<p>.NET 12 CoreCLR WebAssembly builds combine interpreted IL with RyuJIT and Crossgen2 ReadyToRun generation. Browser execution consumes precompiled WebAssembly and interpreted IL through the browser engine. Desktop JIT executable memory and target code generation are a different host contract. Composite R2R precompiles multiple assemblies within a wider version bubble, changing package structure, fixups and startup. Browser and WASI select different hosts, interop and native toolchains. An SDK archive for macOS establishes its own artifact identity, while browser and WASI capabilities depend on selected workload manifests, runtime packs and target tooling. <a href="https://github.com/dotnet/runtime/issues/134337">CoreCLR WebAssembly plan</a>, <a href="https://github.com/dotnet/runtime/pull/134618">browser composite R2R</a>, <a href="https://github.com/dotnet/runtime/pull/133265">WASI composite R2R</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/tools/dotnetup/concepts/channels">daily channel selection</a>.</p>
-<div class="grid">
-<table>
-<thead>
-<tr>
-<th>Evidence</th>
-<th>Execution or publication choice</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Integrated alpha</td>
-<td>CoreCLR browser and WASI ReadyToRun with target-specific cross-compilation and interpreter support</td>
-</tr>
-<tr>
-<td>Integrated alpha</td>
-<td>Browser-wasm64 interpreter with memory64, JS interop, generated call helpers and WebCIL. <code>PublishReadyToRun=false</code> required</td>
-</tr>
-<tr>
-<td>Integrated alpha</td>
-<td><code>WasmNativeFlavor</code> selects Development or Production independently of Debug and Release</td>
-</tr>
-<tr>
-<td>Merged beyond the pinned alpha</td>
-<td>Native AOT WASI shared libraries and <code>WasmComponentTypeWit</code>. Pinned targets reject <code>NativeLib=Shared</code></td>
-</tr>
-<tr>
-<td>Tracked workload changes</td>
-<td>Default CoreCLR selection, pack distribution, staged R2R loading and retirement of selected Mono packs</td>
-</tr>
-</tbody>
-</table>
+<section id="05-source_generators" class="level2">
+<h2><span class="num">05</span> <a href="#05-source_generators">Source generators</a></h2>
+<p>Generators run on every edit, so each pipeline step hands on the least data its output reads:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="op">[</span>Generator<span class="op">]</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">sealed</span> <span class="kw">class</span> FrameGenerator <span class="op">:</span> IIncrementalGenerator <span class="op">{</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="dt">void</span> <span class="fu">Initialize</span><span class="op">(</span>IncrementalGeneratorInitializationContext context<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>        IncrementalValuesProvider<span class="op">&lt;</span>FrameModel<span class="op">&gt;</span> frames <span class="op">=</span> context<span class="op">.</span><span class="fu">SyntaxProvider</span><span class="op">.</span><span class="fu">ForAttributeWithMetadataName</span><span class="op">(</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>            <span class="st">&quot;WireFrameAttribute&quot;</span><span class="op">,</span> <span class="kw">static</span> <span class="op">(</span>_<span class="op">,</span> _<span class="op">)</span> <span class="op">=&gt;</span> <span class="kw">true</span><span class="op">,</span> <span class="kw">static</span> <span class="op">(</span>found<span class="op">,</span> token<span class="op">)</span> <span class="op">=&gt;</span> FrameModel<span class="op">.</span><span class="fu">Read</span><span class="op">((</span>INamedTypeSymbol<span class="op">)</span>found<span class="op">.</span><span class="fu">TargetSymbol</span><span class="op">,</span> token<span class="op">));</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>        context<span class="op">.</span><span class="fu">RegisterSourceOutput</span><span class="op">(</span>frames<span class="op">,</span> <span class="kw">static</span> <span class="op">(</span>output<span class="op">,</span> frame<span class="op">)</span> <span class="op">=&gt;</span> output<span class="op">.</span><span class="fu">AddSource</span><span class="op">(</span>frame<span class="op">.</span><span class="fu">Hint</span><span class="op">,</span> frame<span class="op">.</span><span class="fu">Codec</span><span class="op">));</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>        context<span class="op">.</span><span class="fu">RegisterSourceOutput</span><span class="op">(</span>frames<span class="op">.</span><span class="fu">Select</span><span class="op">(</span><span class="kw">static</span> <span class="op">(</span>frame<span class="op">,</span> _<span class="op">)</span> <span class="op">=&gt;</span> <span class="op">(</span>frame<span class="op">.</span><span class="fu">Name</span><span class="op">,</span> frame<span class="op">.</span><span class="fu">Tag</span><span class="op">)).</span><span class="fu">Collect</span><span class="op">(),</span> <span class="kw">static</span> <span class="op">(</span>output<span class="op">,</span> rows<span class="op">)</span> <span class="op">=&gt;</span> Dispatch<span class="op">.</span><span class="fu">Write</span><span class="op">(</span>output<span class="op">,</span> rows<span class="op">));</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<ul>
+<li>Models are records of strings and numbers with structural equality. <code>ImmutableArray&lt;T&gt;</code> members compare by reference and need a comparer</li>
+<li>Equal models stop the pipeline, so an edit of a field type rewrites its codec and leaves the dispatcher alone</li>
+<li>Combining <code>CompilationProvider</code> reruns a step on every edit in the project</li>
+<li><code>Collect()</code> goes after each item is reduced, for output that needs all of them</li>
+<li>Combine a step with <code>AnalyzerConfigOptionsProvider</code> through one selected value, as the provider changes whole</li>
+<li>Hint names state enough to separate nested and generic types</li>
+<li><code>ITypeSymbol.UnionCaseTypes</code> lists the cases of a union</li>
+<li>Use <a href="../architecture/CSharp.md">architecture</a> for how a generator is packed</li>
+</ul>
+<div class="sources">
+<p><a href="https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.md">Incremental generators</a> · <a href="https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.cookbook.md">Cookbook</a></p>
 </div>
-<p>Browser native flavor defaults to Development for build and Production for publish. Explicit <code>EnableDiagnostics</code> overrides it, and publish applies its own effective setting to child builds or native relinks. A production flavor can provide managed event delivery without native EventPipe. WASI componentization requires a compatible host and boundary types. A newer Apple Native AOT component change derives framework linkage from <code>LC_LINKER_OPTION</code> directives in extracted Mach-O archive members. The pinned source still adds framework dependencies through explicit linker arguments. <a href="https://github.com/dotnet/runtime/pull/138166">Browser memory64</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/wasm/packaging/Microsoft.NET.Sdk.WebAssembly.Pack/build/Microsoft.NET.Sdk.WebAssembly.Browser.CoreCLR.targets">pinned browser targets</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/coreclr/nativeaot/BuildIntegration/Microsoft.NETCore.Native.Wasm.targets#L24">pinned WebAssembly Native AOT targets</a>, <a href="https://github.com/dotnet/runtime/pull/139481">WASI component support</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/coreclr/nativeaot/BuildIntegration/Microsoft.NETCore.Native.Unix.targets">pinned Apple link configuration</a>, <a href="https://github.com/dotnet/runtime/pull/139316">Apple Native AOT update</a>, <a href="https://github.com/dotnet/runtime/issues/134397">Mono pack tracking</a>.</p>
+</section>
+<section id="06-streams" class="level2">
+<h2><span class="num">06</span> <a href="#06-streams">Streams</a></h2>
+<p>Bytes arrive in segments of any size, so a decoder returns what it read and how far it looked:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Frame</span><span class="op">(</span><span class="dt">short</span> Channel<span class="op">,</span> <span class="dt">int</span> Reading<span class="op">);</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Need</span><span class="op">(</span><span class="dt">long</span> Bytes<span class="op">);</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Unknown</span><span class="op">(</span><span class="dt">byte</span> Kind<span class="op">);</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> union <span class="fu">FrameRead</span><span class="op">(</span>Frame<span class="op">,</span> Need<span class="op">,</span> Unknown<span class="op">);</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="kw">internal</span> <span class="kw">static</span> <span class="kw">class</span> Frames <span class="op">{</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="dt">const</span> <span class="dt">byte</span> Kind <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="dt">const</span> <span class="dt">int</span> Width <span class="op">=</span> <span class="kw">sizeof</span><span class="op">(</span><span class="dt">byte</span><span class="op">)</span> <span class="op">+</span> <span class="kw">sizeof</span><span class="op">(</span><span class="dt">short</span><span class="op">)</span> <span class="op">+</span> <span class="kw">sizeof</span><span class="op">(</span><span class="dt">int</span><span class="op">);</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">internal</span> <span class="kw">static</span> async ValueTask<span class="op">&lt;(</span>FrameRead Read<span class="op">,</span> <span class="dt">bool</span> Ended<span class="op">)&gt;</span> <span class="fu">ReadAsync</span><span class="op">(</span>PipeReader pipe<span class="op">,</span> CancellationToken token<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>        ReadResult held <span class="op">=</span> await pipe<span class="op">.</span><span class="fu">ReadAsync</span><span class="op">(</span>token<span class="op">).</span><span class="fu">ConfigureAwait</span><span class="op">(</span><span class="kw">false</span><span class="op">);</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span>FrameRead read<span class="op">,</span> SequencePosition consumed<span class="op">,</span> SequencePosition examined<span class="op">)</span> <span class="op">=</span> <span class="fu">Decoded</span><span class="op">(</span>held<span class="op">.</span><span class="fu">Buffer</span><span class="op">);</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>        pipe<span class="op">.</span><span class="fu">AdvanceTo</span><span class="op">(</span>consumed<span class="op">,</span> examined<span class="op">);</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>        <span class="kw">return</span> <span class="op">(</span>read<span class="op">,</span> held<span class="op">.</span><span class="fu">IsCompleted</span><span class="op">);</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">static</span> <span class="op">(</span>FrameRead Read<span class="op">,</span> SequencePosition Consumed<span class="op">,</span> SequencePosition Examined<span class="op">)</span> <span class="fu">Decoded</span><span class="op">(</span>ReadOnlySequence<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> input<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>        SequenceReader<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> cursor <span class="op">=</span> <span class="kw">new</span><span class="op">(</span>input<span class="op">);</span></span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a>        <span class="kw">return</span> cursor<span class="op">.</span><span class="fu">TryReadExact</span><span class="op">(</span>Width<span class="op">,</span> <span class="kw">out</span> ReadOnlySequence<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> frame<span class="op">)</span></span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a>            <span class="op">?</span> <span class="op">(</span><span class="fu">Decoded</span><span class="op">(</span>frame<span class="op">,</span> <span class="kw">stackalloc</span> <span class="dt">byte</span><span class="op">[</span>Width<span class="op">]),</span> cursor<span class="op">.</span><span class="fu">Position</span><span class="op">,</span> cursor<span class="op">.</span><span class="fu">Position</span><span class="op">)</span></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>            <span class="op">:</span> <span class="op">(</span><span class="kw">new</span> <span class="fu">Need</span><span class="op">(</span>Width <span class="op">-</span> cursor<span class="op">.</span><span class="fu">Remaining</span><span class="op">),</span> input<span class="op">.</span><span class="fu">Start</span><span class="op">,</span> input<span class="op">.</span><span class="fu">End</span><span class="op">);</span></span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">static</span> FrameRead <span class="fu">Decoded</span><span class="op">(</span>ReadOnlySequence<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> frame<span class="op">,</span> Span<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> bytes<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a>        frame<span class="op">.</span><span class="fu">CopyTo</span><span class="op">(</span>bytes<span class="op">);</span></span>
+<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>        <span class="kw">return</span> bytes<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="kw">switch</span> <span class="op">{</span></span>
+<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>            Kind <span class="op">=&gt;</span> <span class="kw">new</span> <span class="fu">Frame</span><span class="op">(</span>BinaryPrimitives<span class="op">.</span><span class="fu">ReadInt16LittleEndian</span><span class="op">(</span>bytes<span class="op">[</span><span class="fl">1.</span><span class="op">.]),</span> BinaryPrimitives<span class="op">.</span><span class="fu">ReadInt32LittleEndian</span><span class="op">(</span>bytes<span class="op">[(</span><span class="dv">1</span> <span class="op">+</span> <span class="kw">sizeof</span><span class="op">(</span><span class="dt">short</span><span class="op">))..])),</span></span>
+<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a>            <span class="dt">byte</span> kind <span class="op">=&gt;</span> <span class="kw">new</span> <span class="fu">Unknown</span><span class="op">(</span>kind<span class="op">),</span></span>
+<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>        <span class="op">};</span></span>
+<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-27"><a href="#cb3-27" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<ul>
+<li>Results hold copied values, so the pipe takes its buffer back before anyone awaits further work</li>
+<li><code>examined</code> reaches the end only when the frame is short. Reporting complete bytes as examined leaves them unread until more arrive</li>
+<li><code>Need</code> at the end of input tells a clean end from a truncated frame by its size</li>
+<li><code>FirstSpan</code> alone misreads a frame crossing 2 segments</li>
+<li><code>BinaryPrimitives</code> states byte order, and <code>MemoryMarshal.Cast</code> takes the machine&#39;s order and alignment</li>
+<li>Pooled buffers can be longer than asked, so read the logical length, and drop each view before the release</li>
+<li><code>IBufferWriter&lt;T&gt;.GetSpan</code> ends its loan at <code>Advance</code>. Ask again for the next write</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines">Pipelines</a> · <a href="https://learn.microsoft.com/en-us/dotnet/standard/memory-and-spans/memory-t-usage-guidelines">Memory ownership</a></p>
+</div>
+</section>
+<section id="07-async" class="level2">
+<h2><span class="num">07</span> <a href="#07-async">Async</a></h2>
+<ul>
+<li><code>ValueTask</code> results are awaited once, as their source can be reused after <code>GetResult</code>. <code>Task</code> can be awaited again</li>
+<li>Library awaits take <code>ConfigureAwait(false)</code>, which skips the captured context and leaves <code>AsyncLocal&lt;T&gt;</code> flowing</li>
+<li>Completed awaits continue on the same stack, so code after an <code>await</code> can still run on the caller&#39;s thread</li>
+<li><code>TaskCompletionSource&lt;T&gt;</code> takes <code>RunContinuationsAsynchronously</code>, or a consumer runs inside the thread and lock completing it</li>
+<li><code>Task.WaitAsync(token)</code> ends the wait and leaves the operation running. Pass the token to the operation to end it</li>
+<li>Callbacks registered on a canceled token run at once, inside <code>Register</code></li>
+<li>Async iterators run nothing until the first move, and take their token through <code>[EnumeratorCancellation]</code></li>
+<li>Bounded channels limit what waits in the queue. Limit work past it with a semaphore entered before accepting and released after publishing</li>
+<li><code>BoundedChannelFullMode.DropOldest</code> suits values a newer one replaces, never a sequence a consumer must see whole</li>
+<li><code>SingleReader</code> and <code>SingleWriter</code> are promises the channel trusts without a check</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/async-return-types">Task-like types</a> · <a href="https://learn.microsoft.com/en-us/dotnet/core/extensions/channels">Channels</a> · <a href="https://devblogs.microsoft.com/dotnet/configureawait-faq/"><code>ConfigureAwait</code></a></p>
+</div>
+</section>
+<section id="08-serialization" class="level2">
+<h2><span class="num">08</span> <a href="#08-serialization">Serialization</a></h2>
+<p>Wire names are stated at the type, so a renamed case still reads stored files:</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="op">[</span><span class="fu">JsonPolymorphic</span><span class="op">(</span>TypeDiscriminatorPropertyName <span class="op">=</span> <span class="st">&quot;kind&quot;</span><span class="op">)]</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="op">[</span><span class="fu">JsonDerivedType</span><span class="op">(</span><span class="kw">typeof</span><span class="op">(</span>Instant<span class="op">),</span> <span class="st">&quot;instant&quot;</span><span class="op">)]</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="op">[</span><span class="fu">JsonDerivedType</span><span class="op">(</span><span class="kw">typeof</span><span class="op">(</span>Averaged<span class="op">),</span> <span class="st">&quot;average&quot;</span><span class="op">)]</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> closed record Reading <span class="op">{</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Instant</span><span class="op">(</span><span class="dt">double</span> Value<span class="op">)</span> <span class="op">:</span> Reading<span class="op">;</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Averaged</span><span class="op">(</span><span class="dt">double</span> Value<span class="op">,</span> <span class="dt">int</span> Count<span class="op">)</span> <span class="op">:</span> Reading<span class="op">;</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<ul>
+<li>Each case needs its <code>JsonDerivedType</code> row, as an unlisted one fails when written</li>
+<li><code>[GenerateShape(InferClosedTypePolymorphism = true)]</code> derives the cases of a closed record for PolyType readers, MessagePack included</li>
+<li>Smart enums and value objects write their key through generated converters, and reading runs their validation</li>
+<li>Unions carry no discriminator, so a reader tells their cases apart by token kind or by property names no other case has</li>
+<li><code>System.Text.Json</code> reads and writes unions from <code>net11.0</code></li>
+<li><code>JsonSerializerContext</code> lists types at build, and an options instance starts empty and caches what it reads, so hold one</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/dotnet/standard/serialization/system-text-json/polymorphism">Polymorphism</a> · <a href="https://eiriktsarpalis.github.io/PolyType/">PolyType</a></p>
+</div>
+</section>
+<section id="09-numbers" class="level2">
+<h2><span class="num">09</span> <a href="#09-numbers">Numbers</a></h2>
+<ul>
+<li>Projects check integer overflow, so arithmetic meant to wrap (hashes, sequence numbers) sits inside <code>unchecked(…)</code></li>
+<li><code>CreateChecked</code> throws past the range, <code>CreateSaturating</code> stops at its bound, and <code>CreateTruncating</code> keeps the low bits</li>
+<li><code>FusedMultiplyAdd</code> rounds once where <code>a * b + c</code> rounds twice. Use one form for a vector pass and its scalar tail, or their results differ</li>
+<li>Sums of integers widen before they multiply, and <code>Int128</code> holds sums of squares of any <code>int</code> sequence</li>
+<li><code>TensorPrimitives</code> covers named operations over spans. Write a kernel with <code>Vector128&lt;T&gt;</code> or wider where none fits</li>
+<li><code>Vector&lt;T&gt;</code> takes the machine&#39;s width, so a layout or test that assumes a count uses a fixed-width type</li>
+<li><code>Avx2.IsSupported</code> and <code>AdvSimd.IsSupported</code> guard their own calls, and the portable vector types need no guard</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/dotnet/standard/generics/math">Generic math</a> · <a href="https://learn.microsoft.com/en-us/dotnet/api/system.numerics.tensors.tensorprimitives"><code>TensorPrimitives</code></a></p>
+</div>
+</section>
+<section id="10-runtime" class="level2">
+<h2><span class="num">10</span> <a href="#10-runtime">Runtime</a></h2>
+<ul>
+<li>Methods start unoptimized and recompile once called often, so measurements warm up first</li>
+<li>Generic code over a struct compiles per type and can inline its calls. Over classes it shares one body and looks types up</li>
+<li><code>AggressiveOptimization</code> turns off recompilation and profiles. <code>AggressiveInlining</code> asks the inliner alone</li>
+<li>Interface calls through a <code>where T : struct, IRule</code> parameter box nothing, and the same call through <code>IRule</code> does</li>
+<li>Reference fields cost a write barrier on assignment, inside structs too</li>
+<li>Pinned objects stop the collector from compacting around them. Take a buffer native code keeps from <code>GC.AllocateArray(pinned: true)</code></li>
+<li><code>SearchValues&lt;T&gt;</code> earns its construction over repeated searches, so hold it in a static field</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/dotnet/core/runtime-config/compilation">Tiered compilation</a> · <a href="https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/garbage-collection.md">Garbage collection</a></p>
+</div>
+</section>
+<section id="11-native_calls" class="level2">
+<h2><span class="num">11</span> <a href="#11-native_calls">Native calls</a></h2>
+<p>C headers bind through ClangSharp at build, as <a href="../DotNet.md">DotNet</a> lists, and <code>[LibraryImport]</code> declares a call no header here owns:</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">internal</span> <span class="kw">static</span> <span class="kw">partial</span> <span class="kw">class</span> Posix <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">[</span><span class="fu">LibraryImport</span><span class="op">(</span><span class="st">&quot;libc&quot;</span><span class="op">,</span> EntryPoint <span class="op">=</span> <span class="st">&quot;read&quot;</span><span class="op">,</span> SetLastError <span class="op">=</span> <span class="kw">true</span><span class="op">)]</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">static</span> <span class="kw">unsafe</span> partial nint <span class="fu">Read</span><span class="op">(</span><span class="dt">int</span> descriptor<span class="op">,</span> <span class="dt">byte</span><span class="op">*</span> buffer<span class="op">,</span> nuint count<span class="op">);</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">internal</span> <span class="kw">static</span> <span class="kw">unsafe</span> nint <span class="fu">ReadInto</span><span class="op">(</span><span class="dt">int</span> descriptor<span class="op">,</span> Span<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> destination<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">fixed</span> <span class="op">(</span><span class="dt">byte</span><span class="op">*</span> start <span class="op">=</span> destination<span class="op">)</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>            <span class="kw">return</span> <span class="fu">Read</span><span class="op">(</span>descriptor<span class="op">,</span> start<span class="op">,</span> <span class="op">(</span>nuint<span class="op">)</span>destination<span class="op">.</span><span class="fu">Length</span><span class="op">);</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<ul>
+<li><code>fixed</code> holds an address for the call alone. Memory native code keeps is native or pinned until it reports completion</li>
+<li><code>long</code> in C is 32 bits on Windows and 64 on macOS and Linux, and a C <code>bool</code> is one byte. Take widths from the header</li>
+<li><code>SafeHandle</code> counts references around each call, so a close on another thread waits for calls in progress</li>
+<li><code>[UnmanagedCallersOnly]</code> methods end the process when an exception leaves them</li>
+<li>Callbacks, their context, and the thread they need stay alive until the library confirms removal</li>
+<li><code>SuppressGCTransition</code> suits calls under a microsecond that never block or call back</li>
+<li>Use the interop reference of <code>dotnet:coding</code> for bindings, statuses, handles, and callbacks</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices">Interop practices</a> · <a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation">Generated P/Invoke</a></p>
+</div>
 </section></main>
         </div>
         <dialog aria-labelledby="mode">
@@ -611,114 +592,128 @@ table { font-size: 9pt; }
             <div id="hits"></div>
         </dialog>
         <script>const all = (selector, root = document) => [...root.querySelectorAll(selector)];
-const [menu, contents, dialog, mode, query, hits] = ['.menu', '#contents', 'dialog', '#mode', '#query', '#hits'].map((selector) => document.querySelector(selector));
+const [header, menu, contents, dialog, mode, query, hits] = ['header', '.menu', '#contents', 'dialog', '#mode', '#query', '#hits'].map((selector) => document.querySelector(selector));
 
-const compact = (node) => node.textContent.replaceAll(/\s+/gv, ' ').trim();
-const fold = (value) => value.normalize('NFKC').toLowerCase();
+// --- [INDEX] ---------------------------------------------------------------------------
 
-const entries = all('main :is(h2, h3, h4, p, tbody tr, pre, li)')
+const HEADINGS = 'h2, h3, h4';
+const compact = (value) => value.replaceAll(/\s+/gv, ' ').trim();
+const fold = (value) => compact(value).normalize('NFKC').toLowerCase();
+
+const entries = all(`main :is(${HEADINGS}, p, tbody tr, pre, li)`)
     .filter((node) => !(node.matches('p') && node.closest('li, td')))
     .map((node, index) => {
-        node.id ||= `entry-${index}`;
-        const label = node.matches('tr') ? [...node.cells].map(compact).join('  ·  ') : compact(node);
-        return { label, lead: fold(compact(node.querySelector('td') ?? node)), node, text: fold(label), title: compact((node.closest('section') ?? document).querySelector(':is(h1, h2, h3) a')) };
+        const cells = node.matches('tr') ? [...node.cells] : [node];
+        const label = cells.map((cell) => compact(cell.textContent)).join('  ·  ');
+        const heading = (node.closest('section') ?? document).querySelector(':is(h1, h2, h3) a');
+        return { label, lead: fold(cells[0].textContent), node: Object.assign(node, { id: node.id || `entry-${index}` }), text: fold(label), title: compact(heading.textContent) };
     });
 
+const { compare } = new Intl.Collator('en');
 const owners = new Map(entries.map((entry) => [entry.node, entry]));
-const order = (word) => fold(word).replace(/^[^\p{L}\p{N}]+/v, '') || word;
-const terms = [
-    ...new Map(
-        [...all('main :is(td:first-child, :is(h2, h3, h4) a)'), ...all('main :is(p, li, td) :is(code, a)').filter((node) => /^[^\p{L}\p{N}]*\p{L}{2}/v.test(node.textContent))]
-            .map((node) => ({ ...owners.get(node.closest('tr, li, p, h2, h3, h4')), word: compact(node) }))
-            .toReversed()
-            .map((term) => [fold(term.word), term]),
-    ).values(),
-].toSorted((left, right) => order(left.word).localeCompare(order(right.word), 'en'));
+const named = [...all(`main :is(td:first-child, :is(${HEADINGS}) a)`), ...all('main :is(p, li, td) :is(code, a)').filter((node) => /^[^\p{L}\p{N}]*\p{L}{2}/v.test(node.textContent))].map((node) => ({ ...owners.get(node.closest(`tr, li, p, ${HEADINGS}`)), word: compact(node.textContent) }));
+const terms = [...Map.groupBy(named, ({ word }) => fold(word)).values()].map(([term]) => ({ ...term, order: fold(term.word).replace(/^[^\p{L}\p{N}]+/v, '') || term.word })).toSorted((left, right) => compare(left.order, right.order));
 
-const rank = (entry, text) => [entry.lead === text, entry.lead.startsWith(text), entry.text.includes(text), true].indexOf(true);
-const found = (text) => {
-    const words = text.split(' ');
+// --- [SEARCH] --------------------------------------------------------------------------
+
+const indexed = () => hits.classList.contains('index');
+const rank = ({ lead, text }, sought) => [lead === sought, lead.startsWith(sought), text.includes(sought), true].indexOf(true);
+const find = (sought) => {
+    const words = sought.split(' ');
     const holds = (value) => words.every((word) => value.includes(word));
-    const named = hits.classList.contains('index') ? terms.filter(({ word }) => holds(fold(word))) : [];
-    const matches = text === '' ? entries.filter(({ node }) => node.matches('h2')) : entries.filter((entry) => holds(entry.text)).toSorted((left, right) => rank(left, text) - rank(right, text));
-    return named.length > 0 ? named : matches;
+    const listed = indexed() ? terms.filter(({ word }) => holds(fold(word))) : [];
+    const matches = sought === '' ? entries.filter(({ node }) => node.matches('h2')) : entries.filter(({ text }) => holds(text)).toSorted((left, right) => rank(left, sought) - rank(right, sought));
+    return listed.length > 0 ? listed : matches;
 };
 
 const element = (tag, textContent) => Object.assign(document.createElement(tag), { textContent });
-const excerpt = (label, text, word) => {
+const excerpt = ({ label, text }, [word]) => {
     const start = Math.max(0, text.indexOf(word) - 39);
     const end = start + 170;
     return `${start > 0 ? '…' : ''}${label.slice(start, end)}${label.length > end ? '…' : ''}`;
 };
-const hit =
-    (text) =>
-    ({ label, node, text: body, title, word }) => {
-        const link = Object.assign(document.createElement('a'), { href: `#${node.id}` });
-        link.append(...(word === undefined ? (node.matches('h2, h3, h4') ? [label] : [element('small', title), excerpt(label, body, text.split(' ')[0])]) : [element('b', word), element('small', title)]));
-        link.addEventListener('click', () => {
-            dialog.close();
-            node.animate({ outline: ['2px solid var(--accent)', '2px solid var(--accent)'], outlineOffset: ['0.28rem', '0.28rem'] }, 2000);
-        });
-        return link;
-    };
+const link = (sought) => (found) => {
+    const { label, node, title, word } = found;
+    const passage = node.matches(HEADINGS) ? [label] : [element('small', title), excerpt(found, sought.split(' '))];
+    const row = Object.assign(document.createElement('a'), { href: `#${node.id}` });
+    row.append(...(word === undefined ? passage : [element('b', word), element('small', title)]));
+    row.addEventListener('click', () => {
+        const outline = '2px solid var(--accent)';
+        dialog.close();
+        node.animate({ outline: [outline, outline], outlineOffset: ['0.28rem', '0.28rem'] }, 2000);
+    });
+    return row;
+};
 const show = () => {
-    const text = fold(compact({ textContent: query.value }));
-    const links = found(text).map(hit(text));
+    const sought = fold(query.value);
+    const links = find(sought).map(link(sought));
     hits.replaceChildren(...(links.length > 0 ? links : [element('p', 'No matches')]));
     hits.scrollTop = 0;
 };
 
+// --- [CONTENTS] ------------------------------------------------------------------------
+
+const sections = all('main section');
+const topics = new Map(all('a', contents).map((topic) => [decodeURIComponent(topic.hash.slice(1)), topic]));
+const locate = () => {
+    const reached = sections.findLast((section) => section.getBoundingClientRect().top <= header.offsetHeight + 60) ?? sections[0];
+    const topic = topics.get(reached.id);
+    const current = contents.querySelector('[aria-current]');
+    if (topic !== current) {
+        current?.removeAttribute('aria-current');
+        topic.setAttribute('aria-current', 'location');
+        const top = topic.getBoundingClientRect().top - contents.getBoundingClientRect().top;
+        contents.scrollTop += top < 0 || top + topic.offsetHeight > contents.clientHeight ? top - contents.clientHeight / 2 : 0;
+    }
+};
 const expand = (open) => {
     menu.setAttribute('aria-expanded', String(open));
     contents.classList.toggle('open', open);
 };
-const search = (index) => () => {
+
+// --- [CONTROLS] ------------------------------------------------------------------------
+
+const open = (index) => () => {
     expand(false);
-    query.value = hits.classList.contains('index') === index ? query.value : '';
+    query.value = indexed() === index ? query.value : '';
     query.placeholder = index ? 'Filter terms and syntax' : 'Find terms, syntax and code';
     hits.classList.toggle('index', index);
     mode.textContent = index ? 'Index' : 'Search';
     show();
-    dialog.open || dialog.showModal();
+    dialog.showModal();
     query.select();
 };
-
-const sections = all('main section');
-const links = new Map(all('a', contents).map((link) => [decodeURIComponent(link.hash.slice(1)), link]));
-const locate = () => {
-    const threshold = document.querySelector('header').offsetHeight + 60;
-    const link = links.get((sections.findLast((section) => section.getBoundingClientRect().top <= threshold) ?? sections[0]).id);
-    if (!link.hasAttribute('aria-current')) {
-        contents.querySelector('[aria-current]')?.removeAttribute('aria-current');
-        link.setAttribute('aria-current', 'location');
-        const top = link.getBoundingClientRect().top - contents.getBoundingClientRect().top;
-        contents.scrollTop += top < 0 || top + link.offsetHeight > contents.clientHeight ? top - contents.clientHeight / 2 : 0;
-    }
+const claim = (run) => (event) => {
+    event.preventDefault();
+    run();
+};
+const step = ({ key, target }) => {
+    const rows = [query, ...all('a', hits)];
+    const row = rows[rows.indexOf(target) + { ArrowDown: 1, ArrowUp: -1 }[key]];
+    const first = key === 'Enter' && target === query ? rows[1] : undefined;
+    return (row && claim(() => row.focus())) ?? (first && claim(() => first.click()));
+};
+const shortcut = ({ ctrlKey, key, metaKey }) => (((metaKey || ctrlKey) && key.toLowerCase() === 'k') || (key === '/' && !dialog.open) ? claim(open(false)) : undefined);
+const press = (action) => (event) => {
+    action(event)?.(event);
 };
 
-document.querySelector('#find').addEventListener('click', search(false));
-document.querySelector('#terms').addEventListener('click', search(true));
-document.querySelector('.close').addEventListener('click', () => dialog.close());
-menu.addEventListener('click', () => expand(!contents.classList.contains('open')));
-contents.addEventListener('click', ({ target }) => target.closest('a') && expand(false));
-dialog.addEventListener('click', ({ target }) => target === dialog && dialog.close());
+document.querySelector('#find').addEventListener('click', open(false));
+document.querySelector('#terms').addEventListener('click', open(true));
+menu.addEventListener('click', () => {
+    expand(!contents.classList.contains('open'));
+});
+contents.addEventListener('click', ({ target }) => {
+    expand(contents.classList.contains('open') && target.closest('a') === null);
+});
+dialog.addEventListener('click', ({ target }) => {
+    if (target === dialog || target.matches('.close')) {
+        dialog.close();
+    }
+});
+dialog.addEventListener('keydown', press(step));
 query.addEventListener('input', show);
-dialog.addEventListener('keydown', (event) => {
-    const rows = [query, ...all('a', hits)];
-    const steps = { ArrowDown: 1, ArrowUp: -1 };
-    const row = rows[rows.indexOf(event.target) + steps[event.key]];
-    if (row !== undefined || (event.key === 'Enter' && event.target === query)) {
-        event.preventDefault();
-        row === undefined ? rows[1]?.click() : row.focus();
-    }
-});
-document.addEventListener('keydown', (event) => {
-    if (((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') || (event.key === '/' && !dialog.open)) {
-        event.preventDefault();
-        search(false)();
-    }
-    event.key === 'Escape' && expand(false);
-});
+document.addEventListener('keydown', press(shortcut));
 document.addEventListener('scroll', locate, { passive: true });
 locate();
 </script>
