@@ -24,4 +24,4 @@ MATERIAL_STAGE(material_leaks);
 MATERIAL_STAGE(material_liquid);
 MATERIAL_STAGE(material_condensation);
 MATERIAL_STAGE(material_stain);
-MATERIAL_STAGE(material_vines);
+MATERIAL_LOSS(material_vines);

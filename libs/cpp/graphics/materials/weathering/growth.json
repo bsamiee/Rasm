@@ -322,21 +322,53 @@
         }
     },
     "material_vine_reading": { "window_ivy": { "paths": "window_ivy" }, "ivy": { "paths": "ivy" }, "corner_ivy": { "paths": "corner_ivy" }, "column_ivy": { "paths": "column_ivy" }, "old_ivy": { "paths": "old_ivy" }, "boston_ivy": { "paths": "boston_ivy" } },
+    "material_holdfasts": {
+        "ivy": {
+            "source": "Melzer et al. 2010 and 2012. Two rows of roots 1 to 15 mm long, about 38 per cluster. Mortar failed in 70 of 74 pulls. Width, depth, spacing, colors and drying are estimates",
+            "spacing": 0.023,
+            "spread": 0.012,
+            "length": [0.001, 0.015],
+            "width": 0.00032,
+            "least": 38,
+            "most": 38,
+            "tearing": 0.945946,
+            "depth": 0.0016,
+            "height": 0.00029,
+            "matter": { "fresh": { "color": [0.2, 0.17, 0.13], "roughness": 0.95 }, "aged": { "color": [0.13, 0.11, 0.09], "roughness": 0.95 }, "turning": 0.3, "scattering": 35000.0, "ior": 1.48, "porosity": 0.5, "fuzz": 0.25 }
+        },
+        "boston_ivy": {
+            "source": "PMC11626520. Five to eight pads 1 to 2 mm across, red brown in half an hour. Boston wall photograph, about 20 pale gray tufts of 6 to 9 mm to a brick. Spacing along a shoot, thickness, fading and colors are estimates",
+            "spacing": 0.022,
+            "spread": 0.009,
+            "length": [0.003, 0.0045],
+            "width": 0.00031,
+            "pad": [0.001, 0.002],
+            "least": 5,
+            "most": 8,
+            "height": 0.00042,
+            "matter": { "fresh": { "color": [0.11, 0.19, 0.035], "roughness": 0.57 }, "aged": { "color": [0.22, 0.066, 0.034], "roughness": 0.71 }, "dried": { "color": [0.48, 0.46, 0.41], "roughness": 0.93 }, "turning": 0.000019, "drying": 0.4, "scattering": 23000.0, "ior": 1.48, "porosity": 0.25 }
+        }
+    },
     "material_vines": {
         "window_ivy": { "base": "ivy", "synonyms": ["ivy trained over a window", "ivy on a wire"], "paths": "window_ivy" },
-        "ivy": { "paths": "ivy", "body": { "stiffness": 1.0 }, "shoot": { "color": [0.13, 0.12, 0.05], "roughness": 0.6 }, "wood": { "color": [0.15, 0.11, 0.075], "roughness": 0.85 }, "ripening": 2.0, "rise": 0.7, "variety": 0.25 },
+        "ivy": { "paths": "ivy", "holdfasts": "ivy", "body": { "stiffness": 1.0 }, "shoot": { "color": [0.13, 0.12, 0.05], "roughness": 0.6 }, "wood": { "color": [0.15, 0.11, 0.075], "roughness": 0.85 }, "ripening": 2.0, "rise": 0.7, "variety": 0.25 },
         "corner_ivy": { "base": "ivy", "synonyms": ["ivy cut back", "ivy at the corner of a house"], "paths": "corner_ivy" },
         "column_ivy": { "base": "ivy", "synonyms": ["ivy round a pillar", "ivy on a tree trunk"], "source": "A column 0.3 m thick on the axis of the object. State column.axis and column.girth for another", "paths": "column_ivy" },
         "old_ivy": { "base": "ivy", "synonyms": ["overgrown ivy", "ivy never cut"], "paths": "old_ivy" },
         "ivy_scars": {
             "base": "corner_ivy",
             "synonyms": ["marks of torn-off ivy", "dead roots of ivy on a wall"],
-            "paths": { "cut": 0.0, "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [1966.0, 1996.0] } } }, "tip": 0.004, "thickening": 0.0006 },
-            "shoot": { "color": [0.2, 0.17, 0.13], "roughness": 0.95 },
-            "wood": { "color": [0.13, 0.11, 0.09], "roughness": 0.95 },
-            "rise": 0.12
+            "paths": {
+                "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [1966.0, 0.0] } } },
+                "cut": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [1996.0, 0.0] } },
+                "stump": 0.0,
+                "dormancy": 1000.0,
+                "tip": 0.004,
+                "thickening": 0.0006
+            }
         },
-        "boston_ivy": { "base": "ivy", "paths": "boston_ivy", "shoot": { "color": [0.2, 0.075, 0.05], "roughness": 0.55 }, "ripening": 1.0 }
+        "boston_ivy_scars": { "base": "boston_ivy", "synonyms": ["old adhesive pads", "torn Boston ivy"], "paths": { "cut": 2.0, "dormancy": 1000.0 } },
+        "boston_ivy": { "base": "ivy", "paths": "boston_ivy", "holdfasts": "boston_ivy", "shoot": { "color": [0.2, 0.075, 0.05], "roughness": 0.55 }, "ripening": 1.0 }
     },
     "material_leaf": {
         "grown_ivy": {

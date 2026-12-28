@@ -197,11 +197,11 @@ typedef struct SUBJECT(pattern) material_vine_paths {
     float tip PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of a tip") USUAL(0.001F, 0.004F);
     float thickening PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width a stem gains in a year") USUAL(0.0005F, 0.003F);
     uint32_t seed SEED("Draw of the stems");
-    uint32_t reserved;
+    float dormancy PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Years before shoots start again after the cut, longer than cut where the roots were taken up");
 #ifdef __METAL_VERSION__
     struct Stem;
 
-    MEANING("The two stems nearest a place, which leave one middle at a fork") auto nearest(const Surface_state held, const Path_tree tree) const -> metal::array<Stem, 2>;
+    MEANING("The two stems nearest a place, which leave one middle at a fork") auto nearest(const Surface_state held, const Path_tree tree, const bool former = false) const -> metal::array<Stem, 2>;
 #endif
 } material_vine_paths;
 
@@ -213,6 +213,20 @@ typedef struct ROLE(field, 1.0F) material_vine_reading {
 #endif
 } material_vine_reading;
 
+typedef struct SUBJECT(age) material_holdfasts {
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between clusters along the stem, 0 where the stem came away clean");
+    float spread PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length occupied by two rows of roots, or width of a tuft of tendrils");
+    packed_float2 length PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Shortest and longest reach of a root or tendril");
+    float width PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of a root or tendril");
+    packed_float2 pad PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Smallest and largest diameter of the pad at the tip, both 0 for roots in two rows");
+    uint32_t least PARAMETER(parameter_unit_one, 1, 256, "Fewest roots or pads in a cluster");
+    uint32_t most PARAMETER(parameter_unit_one, 1, 256, "Most roots or pads in a cluster");
+    float tearing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of pulls that take mortar with the roots");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth torn out of a mortar joint");
+    float height PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of the remains above the wall");
+    material_deposit matter MEANING("Color and texture of the roots or pads as they dry on the wall");
+} material_holdfasts;
+
 typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     material_vine_paths paths;
     material_strands body MEANING("Section, shoulders and curl of a stem, and how stiffly old wood bridges a joint. Its width, height and length come from its path and its age");
@@ -221,7 +235,16 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     float ripening PARAMETER(parameter_unit_year, 0.0F, 100.0F, "Time in which a shoot turns to wood") USUAL(1.0F, 5.0F);
     float rise PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Height of a stem off the wall over its width") USUAL(0.5F, 1.0F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of absorption between stems") USUAL(0.0F, 0.5F);
-    STAGE
+    material_holdfasts holdfasts MEANING("What stays behind where the stems above a cut were torn from the wall");
+#ifdef __METAL_VERSION__
+    struct Remains {
+        Dual<2> attached;
+        Dual<2> torn;
+    };
+
+    auto pulled(const Surface_state& held) const -> Remains;
+#endif
+    MARKS
 } material_vines;
 
 static_assert(sizeof(material_vine_paths) == 200U && sizeof(material_vine_reading) == 200U && __builtin_offsetof(material_vine_reading, paths.path) == 0U);
@@ -252,6 +275,7 @@ struct material_vine_paths::Stem {
     float direction MEANING("Angle of growth in the plane of the wall");
     float outside MEANING("Meters to its bark") = INFINITY;
     uint name;
+    uint twig;
 
     auto present() const -> bool { return metal::isfinite(outside); }
 };
@@ -573,7 +597,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
 
 // --- [PATHS]
 
-[[gnu::always_inline]] inline auto material_vine_paths::nearest(const Surface_state held, const Path_tree tree) const -> metal::array<Stem, 2> {
+[[gnu::always_inline]] inline auto material_vine_paths::nearest(const Surface_state held, const Path_tree tree, const bool former) const -> metal::array<Stem, 2> {
     return by_reference([&]() __attribute__((always_inline)) -> metal::array<Stem, 2> {
         struct Climb {
             float years;
@@ -585,7 +609,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
         const float span = path.reach > 0.0F ? path.reach : spacing * float(metal::max(plants, 1U));
         const Drawn_stroke wire = trained ? path.drawn(tree, held.site, span) : Drawn_stroke{};
         const Dual<2> climbed = trained ? wire.along : height_over(held, foot);
-        const float planted = metal::min(years.age, held.age);
+        const float planted = metal::min(years.age, held.age) - (former ? cut : 0.0F);
         const float climbing = speed * years.vigor(needs).value;
         const auto grown = [&]() __attribute__((always_inline)) {
             const Ground_frame frame = Ground_frame::of(held);
@@ -627,14 +651,20 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
                     const float fresh = reached - stump;
                     const float left = before.years - length * slowness;
                     const bool second = after > 0 && bool(passed & 1) != (unit_draws(words(passed >> 1, metal::max(after, 1) - 1)).z < 0.5F);
-                    return Climb{cut > 0.0F && fresh > 0.0F && fresh <= length ? metal::min(left, cut - fresh * slowness) : left, slowness, before.alive && (!second || draws.w < branching)};
+                    return Climb{
+                        !former && cut > 0.0F && fresh > 0.0F && fresh <= length ? metal::min(left, cut - dormancy - fresh * slowness) : left,
+                        slowness,
+                        before.alive && (!second || draws.w < branching)
+                    };
                 });
                 const float width = tip + thickening * climb.years;
                 const Dual<2> across = (place * scale - climbed.mapped(metal::mix(from, own, smootherstep(along)) * scale, lean)) * metal::rsqrt(1.0F + lean * lean);
                 const float outside = metal::abs(across.value) - 0.5F * width;
                 const auto ranked = [&]() __attribute__((always_inline)) -> metal::array<Stem, 2> {
                     const float2 axis = heading + lean * float2(-heading.y, heading.x);
-                    const Stem stem{climbed, across, climbed.mapped(climb.years, -climb.slowness), width, metal::precise::atan2(axis.y, axis.x), outside, words(strip >> fork, 0).x};
+                    const Stem stem{
+                        climbed, across, climbed.mapped(climb.years, -climb.slowness), width, metal::precise::atan2(axis.y, axis.x), outside, words(strip >> fork, 0).x, words(strip, fork).x
+                    };
                     return outside < best[0].outside ? metal::array<Stem, 2>{{stem, best[0]}} : metal::array<Stem, 2>{{best[0], stem}};
                 };
                 return climb.alive && climb.years > 0.0F && outside < best[1].outside ? ranked() : best;
@@ -652,9 +682,81 @@ template <typename Read>
     return {stem.years, beside, Dual<2>(stem.direction), stem.climbed};
 }
 
+// --- [HOLDFASTS]
+
+[[gnu::always_inline]] inline auto material_vines::pulled(const Surface_state& held) const -> Remains {
+    const auto& roots = holdfasts;
+    const auto left = [&]() __attribute__((always_inline)) -> Remains {
+        const auto stems = paths.nearest(held, paths.path.tree(), true);
+        const float pixel = held.site.footprint();
+        const bool padded = roots.pad.y > 0.0F;
+        const auto cluster = [&](const material_vine_paths::Stem& stem) __attribute__((always_inline)) -> Remains {
+            const float station = metal::floor(stem.climbed.value / roots.spacing);
+            const uint key = branch(stem.twig, as_type<uint>(int(station)));
+            const float4 draw = unit_draws(key);
+            const float span = metal::min(roots.spread, roots.spacing);
+            const Dual<2> along = stem.climbed - (station * roots.spacing + 0.5F * span + draw.x * (roots.spacing - span));
+            const float count = metal::max(1.0F, metal::floor(metal::mix(float(roots.least), float(roots.most + 1U), draw.y)));
+            const float side = metal::copysign(1.0F, padded ? draw.z - 0.5F : stem.across.value);
+            const Dual<2> across = side * stem.across - 0.5F * stem.width;
+            const float base_radius = 0.5F * roots.width;
+            const float row = metal::ceil(0.5F * count);
+            const float step = span / row;
+            const float place = padded ? metal::precise::atan2(along.value, across.value) * count / math_tau : metal::clamp(metal::floor(along.value / step + 0.5F * row), 0.0F, row - 1.0F);
+            const int index = wrapped_index(int(metal::rint(place)), int(count));
+            const float4 part = unit_draws(key, uint(side > 0.0F), as_type<uint>(index));
+            const float radius = 0.5F * metal::mix(roots.pad.x, roots.pad.y, part.y);
+            const float reach = metal::mix(roots.length.x, roots.length.y, part.x);
+            const float2 axis = padded ? bearing(math_tau * (float(index) + 0.5F * (part.z - 0.5F)) / count) : float2(1.0F, 0.0F);
+            const float2 end = axis * (padded ? metal::min(reach, metal::max(0.5F * span - radius, 0.0F)) : reach);
+            const Dual<2> local = padded ? along : along - step * (place + 0.5F - 0.5F * row);
+            const Dual<2> run = across * axis.x + local * axis.y;
+            const Dual<2> turn = saturate(run / metal::max(metal::length(end), FLT_EPSILON));
+            const Dual<2> curl = turn * (1.0F - turn) * ((part.w - 0.5F) * (padded ? reach : step));
+            const Dual<2> fiber = capsule(float2(0.0F), end, base_radius, 0.5F * base_radius)(across - axis.y * curl, local + axis.x * curl).distance;
+            const Dual<2> edge = padded ? min(fiber, length(across - end.x, local - end.y) - radius) : fiber;
+            const float breadth = padded ? span : roots.length.y;
+            const Dual<2> offset = padded ? across : across - 0.5F * breadth;
+            const Dual<2> band = shape_coverage(offset - 0.5F * breadth) - shape_coverage(offset + 0.5F * breadth);
+            const float area = 0.75F * roots.width * reach + M_PI_F * radius * radius;
+            const float filled = metal::saturate(safe_div(area * (padded ? count : row), roots.spacing * breadth));
+            const float seen = frequency_clamp(pixel / (padded ? metal::max(roots.width, 2.0F * radius) : step));
+            const Dual<2> attached = mix(band * filled, shape_coverage(edge), seen);
+            const Dual<2> tear = draw.w < roots.tearing ? shape_coverage(edge - base_radius) : Dual<2>();
+            const Dual<2> torn = mix(band * (filled * roots.tearing), tear, seen);
+            return {attached, torn};
+        };
+        return fold(Steps<2U>(), Remains{}, [&](const uint index, const Remains before) __attribute__((always_inline)) {
+            const auto& stem = stems[index];
+            const auto gathered = [&]() __attribute__((always_inline)) -> Remains {
+                const Remains marks = cluster(stem);
+                return {max(before.attached, marks.attached), max(before.torn, marks.torn)};
+            };
+            return stem.present() && stem.climbed.value > paths.stump && stem.outside < roots.length.y + roots.spread + pixel ? gathered() : before;
+        });
+    };
+    return paths.cut > 0.0F && metal::min3(roots.spacing, roots.width, roots.spread) > 0.0F ? left() : Remains{};
+}
+
+[[gnu::always_inline]] inline auto material_vines::lost(const Surface_state held) const -> Surface_loss {
+    const auto broken = [&]() __attribute__((always_inline)) -> Surface_loss {
+        const Dual<2> torn = pulled(held).torn * shape_coverage(-held.edge);
+        return torn.value > 0.0F ? Surface_loss(torn * holdfasts.depth, torn.value) : Surface_loss(0.0F);
+    };
+    return held.unit.own.element != 0U && metal::abs(held.gap_depth) <= 0.0F && metal::min(holdfasts.tearing, holdfasts.depth) > 0.0F ? broken() : Surface_loss(0.0F);
+}
+
 // --- [STEMS]
 
-[[gnu::always_inline]] inline auto material_vines::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_vines::operator()(const Surface_state ground, const Shown_loss taken) const -> Surface_state {
+    const auto scarred = [&]() __attribute__((always_inline)) {
+        const Remains marks = pulled(ground.raised(taken.depth.without_unresolved_variance()));
+        const Dual<2> mean = max(marks.attached - taken.depth * safe_div(1.0F, holdfasts.depth), 0.0F);
+        const Dual<2> share = taken.depth.value > 0.0F ? saturate(mean * taken.off()) : mean;
+        const Deposit remains = Deposit{holdfasts.height, paths.cut}.worn(ground.surroundings.worn);
+        return mean.value > 0.0F ? remains.laid(ground, holdfasts.matter, share, mean, ground.constituent + 1U) : ground;
+    };
+    const Surface_state held = paths.cut > 0.0F && holdfasts.spacing > 0.0F ? scarred() : ground;
     const auto stems = paths.nearest(held, paths.path.tree());
     const auto drawn = [&](const material_vine_paths::Stem stem) __attribute__((always_inline)) -> Strand_sample {
         const float length = 4.0F * (stem.climbed.value + 1.0F);
@@ -678,7 +780,7 @@ template <typename Read>
         const float shade = metal::exp(variety * triangular_quantile(unit_draws(uint2(vine.element)).x));
         const auto rind = dielectric_surface(reflectance_scaled(float3(bark.color), float3(shade)), bark.roughness);
         const uint element = held.dominated_by(rind, share.value) ? vine.element : held.element;
-        const auto rested = [&](const Dual<2> ground) { return rested_on(vine.height, ground, vine.clear, body.stiffness * ripe); };
+        const auto rested = [&](const Dual<2> bed) { return rested_on(vine.height, bed, vine.clear, body.stiffness * ripe); };
         return held.replaced(rind, share, held.constituent + 1U).with<&Surface_state::element, &Surface_state::height, &Surface_state::coat>(element, rested(held.height), rested(held.coat));
     };
     return stems[0].outside < 0.5F * stems[0].width + held.site.footprint() ? climbed() : held;
