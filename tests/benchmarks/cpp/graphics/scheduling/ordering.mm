@@ -134,6 +134,8 @@ auto indexed(std::uint32_t count, std::uint32_t buckets) -> Work {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
+auto message_of(const Failure& failure) -> std::string { return failure.message; }
+
 auto opened(id<MTLDevice> _Nonnull device) -> std::expected<std::shared_ptr<Queue>, Failure> {
     const auto path = test::metal::companion_library().string();
     const scheduling_shaders shaders{.path = path.c_str(), .bytes = nullptr, .size = 0U};
@@ -144,7 +146,7 @@ auto ordered(benchmark::State& state, const std::function<Work(const benchmark::
     @autoreleasepool {
         const auto work = std::invoke(stated, std::as_const(state));
         const auto measured = test::metal::default_device().transform_error(described).and_then([&](id<MTLDevice> device) {
-            return opened(device).transform_error(&Failure::message).and_then([&](const std::shared_ptr<Queue>& queue) {
+            return opened(device).transform_error(message_of).and_then([&](const std::shared_ptr<Queue>& queue) {
                 const Executor executor{queue};
                 const auto capacity = std::max(work.input.size(), work.expected.size()) * sizeof(std::uint32_t);
                 const id<MTLBuffer> result = [device newBufferWithLength:capacity options:MTLResourceStorageModeShared];
@@ -159,7 +161,7 @@ auto ordered(benchmark::State& state, const std::function<Work(const benchmark::
                 };
                 auto submit = [&] {
                     const double before = queue->usage().seconds;
-                    return executor.run(std::span{&operation, 1U}).transform_error(&Failure::message).transform([&, before] { return queue->usage().seconds - before; });
+                    return executor.run(std::span{&operation, 1U}).transform_error(message_of).transform([&, before] { return queue->usage().seconds - before; });
                 };
                 return settle(submit).and_then([&](double) { return measure_gpu(state, 1, submit); }).transform([&] {
                     state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(queue->usage().peak)};
