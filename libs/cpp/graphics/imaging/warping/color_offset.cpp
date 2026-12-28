@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstddef>
 #include <expected>
-#include <vector>
 
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/camera/motion_blur.h"
@@ -24,12 +23,12 @@ using scheduling::as_role;
 using scheduling::every;
 using scheduling::everywhere;
 using scheduling::greatest_finite;
+using scheduling::includes;
 using scheduling::inside_whole;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Reach;
 using scheduling::Record;
-using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::texels;
@@ -40,7 +39,7 @@ using scheduling::within_limits;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const imaging_color_offset& offset, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    const bool moves = Plan{request, imaging_color_offset_role_shown}.holds(imaging_color_offset_role_motion);
+    const bool moves = includes(request.held, imaging_color_offset_role_motion);
     return every(sized(request),
         supplies(request, imaging_color_offset_role_picture, "picture"),
         within_limits(offset),

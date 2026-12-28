@@ -21,7 +21,7 @@
     const float2 at = shading::sample_position(position);
     const float2 extent = float2(texture_extent(output));
     const shading::Motion moved = shading::Motion_reader::over(motion, offset.motion, extent)(at, offset.trail);
-    const float2 parted = offset.focus * read_or(radius, position, float4(0.0F)).r * float2(metal::cos(offset.direction), metal::sin(offset.direction));
+    const float2 parted = offset.focus * read_or(radius, position, float4(0.0F)).r * bearing(offset.direction);
     output.write(float4(sampled_or(share, at / extent, float4(1.0F)).r * (parted + moved.confidence * moved.offset), 0.0F, 0.0F), position);
 }
 
