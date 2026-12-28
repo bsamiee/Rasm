@@ -15,7 +15,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct simulation_particles simulation_particles;
+typedef struct REFERENCE simulation_particles simulation_particles;
 
 typedef struct simulation_particle_buffers {
     METAL_OBJECT(MTLBuffer) particles RECORD(simulation_particle) MEANING("One at each place the order lists");

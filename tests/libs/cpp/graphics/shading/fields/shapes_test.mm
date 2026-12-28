@@ -140,7 +140,7 @@ TEST_CASE_METHOD(shading::Probes, "A morph from an empty field reaches a finite 
 }
 
 TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc contributes to the signed distance of the union", "[gpu][shading][fields]") {
-    constexpr auto depth = static_cast<int>(field_limit_stack);
+    constexpr auto depth = static_cast<int>(field_limit_stack_depth);
     constexpr int spacing = 3;
     constexpr int stretch = 2;
     constexpr int subdivisions = 4;

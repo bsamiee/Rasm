@@ -439,7 +439,7 @@ private:
         const float span = range.y - range.x;
         const auto position = [&](const uint index) { return stops[index].position; };
         const auto color = [&](const uint index) { return float4(stops[index].color); };
-        const auto outside = [&](const uint index) { return count == 0U || across == shading_texture_wrap_black ? float4(0.0F) : color(index); };
+        const auto outside = [&](const uint index) { return count == 0U || across == shading_texture_wrap_transparent_black ? float4(0.0F) : color(index); };
         const uint lowest = partition_point(0U, count, [&](const uint index) { return position(index) <= range.x; });
         const uint highest = partition_point(lowest, count, [&](const uint index) { return position(index) < range.y; });
         const auto part = [&](const uint piece) {
@@ -516,7 +516,7 @@ struct Paint_rows {
         };
         const auto meshed = [&] {
             const Gradient_mesh mesh{points + paint.first, paint.columns, vector_mesh_patches(paint.count, paint.columns), paint.smoothness};
-            return mesh.color(boxes + size_t(vector_boxes_a_point) * paint.first, paint.across != shading_texture_wrap_black, Pixel_span::around(pixel, place));
+            return mesh.color(boxes + size_t(vector_boxes_a_point) * paint.first, paint.across != shading_texture_wrap_transparent_black, Pixel_span::around(pixel, place));
         };
         switch (paint.kind) {
         case vector_paint_kind_solid:

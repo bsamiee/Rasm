@@ -65,9 +65,9 @@ template <typename Power>
         }) / float(rounds.count);
     };
     const auto sunlit = [&] {
-        const shading_spectrum_samples range = with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_visible_light), wavelengths);
+        const shading_spectrum_samples range = with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_spectrum_samples_visible), wavelengths);
         const auto light = [&](const Wavelengths at) { return landed(uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F)), at.length); };
-        return observed(range, illuminant_d65, light).reflectance(star.gamut);
+        return observed(range, shading_spectrum_daylight_d65, light).reflectance(star.gamut);
     };
     const float3 bands(star.bands);
     return bands.x > 0.0F ? float3(banded(bands.x), banded(bands.y), banded(bands.z)) : star.dispersion == 0.0F ? float3(banded(imaging_airy_wavelength)) : sunlit();

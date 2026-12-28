@@ -31,7 +31,7 @@ struct QueueClock: Sendable {
         var held = turn
         switch unsafe scheduling_clock_commit(scheduling_clock_of(queue), held.pace, now, &held.claim) {
         case 0:
-            var unclaimed = Turn(scheduling_pace_frame)
+            var unclaimed = Turn(scheduling_pace.frame)
             _ = unsafe scheduling_clock_commit(scheduling_clock_of(queue), unclaimed.pace, now, &unclaimed.claim)
             return unclaimed
         default: return held

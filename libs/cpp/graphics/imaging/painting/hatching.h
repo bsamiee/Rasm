@@ -80,9 +80,9 @@ static_assert(imaging_hatching_role_grounds + 2U * imaging_hatch_most_layers <= 
 
 // --- [LAYERS]
 
-PRESET imaging_hatch_layer imaging_hatch_layer_engraved = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F};
-PRESET imaging_hatch_layer imaging_hatch_layer_engraved_crossing = {.marks = {.width = 0.75F, .onset = 0.4F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.4363323F};
-PRESET imaging_hatch_layer imaging_hatch_layer_pen SOURCE(
+PRESET(imaging_hatch_layer, engraved) = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F};
+PRESET(imaging_hatch_layer, engraved_crossing) = {.marks = {.width = 0.75F, .onset = 0.4F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.4363323F};
+PRESET(imaging_hatch_layer, pen) SOURCE(
     "Tremor, gaps and widths of rows by Franklin Booth, Sixty Reproductions, 1925, leaf 48 (archive.org franklinboothsix00boot), and Viollet-le-Duc, Dictionnaire raisonné 3, "
     "view n204 (dictionnairerais03viol_0), both public domain. Length, jitter, shortening and taper estimated") = {
     .marks = {.length = 8.0F, .width = 0.5F, .full = 0.8F, .jitter = 0.5F, .shortening = 0.5F, .thinning = 0.36F, .unevenness = 0.4F, .taper = {0.2F, 0.2F}},
@@ -91,7 +91,7 @@ PRESET imaging_hatch_layer imaging_hatch_layer_pen SOURCE(
     .tremor = 0.15F,
     .tremor_length = 1.75F
 };
-PRESET imaging_hatch_layer imaging_hatch_layer_patched SOURCE(
+PRESET(imaging_hatch_layer, patched) SOURCE(
     "Patches of 6 to 12 parallel strokes, turned from the form by up to about 45 degrees, read by eye on Franklin Booth, Sixty Reproductions, 1925 (archive.org franklinboothsix00boot), and "
     "Auguste Lepère, both public domain. Strays by Booth, whose rows leave their middle by 4 to 5 % of the gap over about one spacing. The rest as imaging_hatch_layer_pen") = {
     .marks = {.length = 9.0F, .width = 0.5F, .full = 0.8F, .shortening = 0.25F, .thinning = 0.36F, .unevenness = 0.4F, .taper = {0.1F, 0.2F}},
@@ -104,7 +104,7 @@ PRESET imaging_hatch_layer imaging_hatch_layer_patched SOURCE(
     .wander = 0.12F,
     .wander_length = 2.0F
 };
-PRESET imaging_hatch_layer imaging_hatch_layer_sketched = {
+PRESET(imaging_hatch_layer, sketched) = {
     .marks =
         {.length = 8.0F,
             .width = 0.4F,
@@ -119,11 +119,11 @@ PRESET imaging_hatch_layer imaging_hatch_layer_sketched = {
     .spacing = 6.0F,
     .pitch = 6.8F
 };
-PRESET imaging_hatch_layer imaging_hatch_layer_dotted = {.marks = {.width = 0.8F, .full = 1.0F, .breaking = 0.6F, .taper = {0.15F, 0.15F}}, .spacing = 6.0F, .pitch = 1.0F};
+PRESET(imaging_hatch_layer, dotted) = {.marks = {.width = 0.8F, .full = 1.0F, .breaking = 0.6F, .taper = {0.15F, 0.15F}}, .spacing = 6.0F, .pitch = 1.0F};
 
-PRESET imaging_hatch_layer imaging_hatch_layer_cut = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.6108652F, .tool = imaging_hatch_tool_knife};
-PRESET imaging_hatch_layer imaging_hatch_layer_engraved_between = {.marks = {.width = 0.35F, .onset = 0.25F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F, .phase = 0.5F};
-PRESET imaging_hatch_layer imaging_hatch_layer_engraved_dots SOURCE(
+PRESET(imaging_hatch_layer, cut) = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.6108652F, .tool = imaging_hatch_tool_knife};
+PRESET(imaging_hatch_layer, engraved_between) = {.marks = {.width = 0.35F, .onset = 0.25F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F, .phase = 0.5F};
+PRESET(imaging_hatch_layer, engraved_dots) SOURCE(
     "Loose ticks in the gaps of two crossing families, a habit of Hendrick Goltzius. Size from 313 of them in his Farnese Hercules (Cleveland Museum of Art, CC0), which "
     "end near 0.65 of ink. He fills a fifth to a quarter of the gaps, and this look every one") = {
     .marks = {.length = 0.45F, .width = 0.2F, .onset = 0.65F, .full = 0.5F, .pressure = {0.0F, 1.0F}, .taper = {1.0F, 0.0F}},

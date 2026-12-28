@@ -52,7 +52,7 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     const float certain = metal::is_null_texture(sums) || !present(pixel) ? 1.0F : certainty.sample(smooth, uv).g;
     const auto fitted = [&] {
         const guided::Moments sum = guided::Moments::scalar([&](const uint slice) { return sums.sample(smooth, uv, slice); });
-        const imaging_guide_measure measure = imaging_light_and_color;
+        const imaging_guide_measure measure = imaging_guide_measure_light_and_color;
         const float3 step = fit.tolerance * sum.level.xyz / metal::max(sum.level.w, FLT_MIN);
         const float shown = facing((sum.line(metal::length_squared(step) + FLT_MIN) * float4(measure(pixel), 1.0F)).x);
         return 1.0F - linearstep(fit.subject, metal::max(fit.backdrop, fit.subject + FLT_EPSILON), 1.0F - shown);

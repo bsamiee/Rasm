@@ -98,7 +98,7 @@ static_assert(sizeof(reconstruction_frame) == 304U && alignof(reconstruction_fra
 
 // --- [STREAMS]
 
-typedef struct reconstruction_scaler reconstruction_scaler;
+typedef struct REFERENCE SENDABLE reconstruction_scaler reconstruction_scaler;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

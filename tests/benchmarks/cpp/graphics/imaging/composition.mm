@@ -127,7 +127,7 @@ auto titled(const benchmark::State& state) -> Work {
             .mask = {.handle = 2U},
             .blending = {.mode = shading_blend_mode_normal, .space = shading_blend_space_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
             .opacity = 0.78F,
-            .alpha = shading_blend_operator_src_over,
+            .alpha = shading_blend_operator_source_over,
             .placed = 1U,
             .corner = 24.0F,
             .frame = {.rows = {{reduction, 0.0F}, {0.0F, reduction}, {-reduction * across * static_cast<float>(width), -reduction * down * static_cast<float>(height)}}},
@@ -167,7 +167,7 @@ auto stacked(const benchmark::State& state, shading_blend_mode mode) -> Work {
                 .picture = {.handle = 1U},
                 .blending = {.mode = mode, .space = shading_blend_space_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
                 .opacity = opacity,
-                .alpha = shading_blend_operator_src_over,
+                .alpha = shading_blend_operator_source_over,
                 .crop_middle = {0.5F, 0.5F},
                 .crop_size = {1.0F, 1.0F}
             })

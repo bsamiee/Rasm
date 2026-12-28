@@ -148,7 +148,7 @@ internal import simd
 
 extension HatchedLines {
     public static func engraving(spacing: Float, ink: EffectColor = .black, paper: EffectColor = .white) -> Self {
-        Self(layers: [imaging_hatch_layer.engraved, .engravedCrossing].map { layer in layer.spaced(spacing) }, ink: ink, paper: paper, course: .form(following: 0))
+        Self(layers: [imaging_hatch_layer.engraved, .engraved_crossing].map { layer in layer.spaced(spacing) }, ink: ink, paper: paper, course: .form(following: 0))
     }
 }
 

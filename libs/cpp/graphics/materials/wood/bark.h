@@ -13,7 +13,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_bark_part : uint32_t { material_bark_part_scale, material_bark_part_break, material_bark_part_wood } material_bark_part;
+typedef enum __attribute__((enum_extensibility(closed))) material_bark_part : uint32_t { material_bark_part_scale, material_bark_part_break, material_bark_part_wood } material_bark_part;
 
 // --- [STEM]
 

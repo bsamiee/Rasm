@@ -210,7 +210,7 @@ struct Material_area {
     material_property_##name CHANNEL(source, lanes) \
     SOURCES sources __VA_ARGS__ = number,
 
-typedef enum material_property : uint32_t { MATERIAL_SURFACE(SURFACE_ROW) MATERIAL_PROPERTIES(HELD_ROW, SEEN_ROW, SEEN_ROW) MATERIAL_DERIVED(DERIVED_ROW) } material_property;
+typedef enum __attribute__((enum_extensibility(closed))) material_property : uint32_t { MATERIAL_SURFACE(SURFACE_ROW) MATERIAL_PROPERTIES(HELD_ROW, SEEN_ROW, SEEN_ROW) MATERIAL_DERIVED(DERIVED_ROW) } material_property;
 
 enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
 

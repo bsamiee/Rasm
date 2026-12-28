@@ -84,7 +84,7 @@ auto field_of(const simulation_domain& domain, const std::array<std::uint32_t, 3
     std::ranges::transform(std::views::zip(domain.lower, domain.upper, cells), std::begin(volume.sides), [](const auto& axis) static {
         const auto& [lower, upper, count] = axis;
         const bool held = count == 1U || (lower == simulation_side_closed && upper == simulation_side_closed);
-        return lower == simulation_side_periodic ? shading_texture_wrap_periodic : held ? shading_texture_wrap_clamp : shading_texture_wrap_black;
+        return lower == simulation_side_periodic ? shading_texture_wrap_periodic : held ? shading_texture_wrap_clamp : shading_texture_wrap_transparent_black;
     });
     return volume;
 }

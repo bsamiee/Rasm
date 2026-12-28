@@ -124,7 +124,7 @@ MEANING("Depth that lands on it over that on open ground, from the storms that c
 }
 
 auto continued() -> imaging_relief_domain {
-    const auto kept = [](const shading_texture_wrap wrap) { return wrap == shading_texture_wrap_black ? shading_texture_wrap_clamp : wrap; };
+    const auto kept = [](const shading_texture_wrap wrap) { return wrap == shading_texture_wrap_transparent_black ? shading_texture_wrap_clamp : wrap; };
     return {domain->texel_size, kept(domain->across), kept(domain->down)};
 }
 
@@ -147,7 +147,7 @@ struct Level {
         const float3 center = layer_heights(held[plane_state].read(pixel));
         const float4 stance = held[plane_stance].read(pixel);
         const float2 size(domain->texel_size);
-        const bool2 closed = !wraps(*domain, shading_texture_wrap_periodic) && !wraps(*domain, shading_texture_wrap_black);
+        const bool2 closed = !wraps(*domain, shading_texture_wrap_periodic) && !wraps(*domain, shading_texture_wrap_transparent_black);
         const uint own = borders.chart(pixel);
         return fold(Steps<9U>(own != 0U ? 9U : 0U), start, [&](const uint index, const State before) {
             const int2 offset = int2(uint2(index % 3U, index / 3U)) - 1;

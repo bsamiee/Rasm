@@ -35,9 +35,9 @@
     const bool whole = at.y > process.count;
     const device imaging_ink* const ink = at.y > 0U ? &print_plates(process)[(at.y - 1U) % process.count].ink : nullptr;
     const auto integrated = [&] {
-        constexpr uint rows = sizeof(shading_cie_1931_observer.matching) / sizeof(packed_float3);
-        const float start = shading_cie_1931_observer.shortest;
-        const float end = start + float(rows - 1U) * shading_cie_1931_observer.interval;
+        constexpr uint rows = sizeof(shading_spectrum_observer_cie_1931.matching) / sizeof(packed_float3);
+        const float start = shading_spectrum_observer_cie_1931.shortest;
+        const float end = start + float(rows - 1U) * shading_spectrum_observer_cie_1931.interval;
         const bool sampled = lamp.emitter.spectrum == shading_lamp_spectrum_sampled;
         const shading_spectrum_samples range{sampled ? metal::min(start, lamp.emitter.sampled.shortest) : start, end, shading_spectral_most_wavelengths, 0.5F, 1.0F};
         const shading_spectrum_daylight measuring{ink != nullptr && ink->light > 0.0F ? ink->light : judging, 1.0F};
@@ -51,7 +51,7 @@
             const float4 measured = sample.width * visible * measuring(sample.at);
             const float4 emission = ink != nullptr ? sample.width * power(ink->fluorescence.emission) : hung;
             const float4 excited = ink != nullptr ? band * metal::saturate(power(ink->fluorescence.excitation)) : float4(0.0F);
-            const auto matching = shading_cie_1931_observer(sample.at);
+            const auto matching = shading_spectrum_observer_cie_1931(sample.at);
             const float3 white = matching * (visible * hung);
             return Light{
                 held.seen + matching * (visible * emission * band),
@@ -61,7 +61,7 @@
                 held.absorbed + float3(metal::dot(excited, hung), metal::dot(excited, measured), metal::dot(excited, hung * wave))
             };
         });
-        const metal::float3x3 seen_rgb = transform(shading_rec709_gamut.from_xyz);
+        const metal::float3x3 seen_rgb = transform(shading_color_gamut_rec709.from_xyz);
         const metal::float3x3 adapting = white_conversion(seen_rgb * safe_div(total.white, float3(total.luminance.x)), float3(1.0F), lamp.adaptation);
         const float3 color = seen_rgb * safe_div(total.seen, float3(ink != nullptr ? total.emitted : total.luminance.x));
         const float3 given = ink != nullptr ? ink->fluorescence.efficiency * safe_div(total.absorbed, total.luminance.xyx) : float3(0.0F);

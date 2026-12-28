@@ -71,18 +71,18 @@ extension SurfaceEffect where Self == LayerBody {
     }
 
     public static var orbitingDrops: Self {
-        let surface = LayerSurface(profile: LayerProfile(rise: 18, width: 18), material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 18))
+        let surface = LayerSurface(profile: LayerProfile(rise: 18, width: 18), material: .glass(shading_dielectric.water, dispersion: 0), backing: LayerBacking(thickness: 18))
         return Self(outline: .figures([.drops(LayerDrops())], flow: 14), surface: surface, styles: [.stroke(RegionLine())])
     }
 
     public static var droplets: Self {
         let front = LayerFace(beading: .droplets, livesPerSecond: 1.0 / 6)
-        return Self(surface: LayerSurface(front: front, material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 0, distance: 6)))
+        return Self(surface: LayerSurface(front: front, material: .glass(shading_dielectric.water, dispersion: 0), backing: LayerBacking(thickness: 0, distance: 6)))
     }
 
     public static var volumetricJelly: Self {
         let profile = LayerProfile(rise: 16, width: .share(0.36), section: .round, stretch: CGSize(width: 1.08, height: 0.96))
-        let material = LayerMaterial.glass(dielectric_soda_lime_clear, over: 16, dispersion: 0).colored(.theme(\.accent), share: 0.25)
+        let material = LayerMaterial.glass(shading_dielectric.soda_lime_clear, over: 16, dispersion: 0).colored(.theme(\.accent), share: 0.25)
         let front = LayerFace(swell: .jelly, foldsPerSecond: SIMD2(0.477, -0.382))
         return Self(
             outline: .rounded(.even(.share(0.36)), inset: .share(0.14)), surface: LayerSurface(profile: profile, front: front, material: material, backing: LayerBacking(thickness: 16)),

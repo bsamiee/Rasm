@@ -343,7 +343,7 @@ static_assert(sizeof(shading_lamp_colors) == 84U && sizeof(shading_lamp_source) 
 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 
-PRESET shading_spectrum_observer shading_cie_1931_observer = {
+PRESET(shading_spectrum_observer, cie_1931) = {
     .shortest = 0.38F,
     .interval = 0.005F,
     .matching = {
@@ -431,8 +431,8 @@ PRESET shading_spectrum_observer shading_cie_1931_observer = {
     }
 };
 
-PRESET float shading_luminous_efficacy = 683.002F;
-PRESET packed_float3 shading_daylight_components[] = {
+CONSTANT float shading_luminous_efficacy = 683.002F;
+CONSTANT packed_float3 shading_daylight_components[] = {
     {0.04F, 0.02F, 0.0F},
     {6.0F, 4.5F, 2.0F},
     {29.6F, 22.4F, 4.0F},
@@ -483,8 +483,8 @@ PRESET packed_float3 shading_daylight_components[] = {
     {68.6F, -11.2F, 7.4F},
     {65.0F, -10.4F, 6.8F}
 };
-PRESET packed_float2 shading_band_places = {0.43F, 0.03F};
-PRESET packed_float3 shading_band_colors[shading_spectral_bands] = {
+CONSTANT packed_float2 shading_band_places = {0.43F, 0.03F};
+CONSTANT packed_float3 shading_band_colors[shading_spectral_bands] = {
     {0.053281F, 0.010633F, 0.936087F},
     {0.0F, 0.00912F, 0.99088F},
     {0.0F, 0.504579F, 0.495421F},
@@ -494,7 +494,7 @@ PRESET packed_float3 shading_band_colors[shading_spectral_bands] = {
     {0.939055F, 0.060945F, 0.0F},
     {1.0F, 0.0F, 0.0F}
 };
-PRESET packed_float4 shading_band_blacks[shading_spectral_bands] = {
+CONSTANT packed_float4 shading_band_blacks[shading_spectral_bands] = {
     {0.149986F, -0.04569F, 0.437146F, -0.664891F},
     {-0.004348F, 0.017415F, -0.138103F, 0.455397F},
     {-0.247887F, 0.030678F, -0.475739F, 0.030607F},
@@ -504,39 +504,39 @@ PRESET packed_float4 shading_band_blacks[shading_spectral_bands] = {
     {-0.386912F, 0.588031F, 0.116862F, 0.03049F},
     {-0.480445F, -0.784142F, 0.051106F, 0.018849F}
 };
-PRESET shading_air_light shading_daylit_air = {
+PRESET(shading_air_light, daylit) = {
     .wavelengths = {0.45F, 0.51F, 0.57F, 0.63F},
     .irradiance = {2034.7F, 1829.8F, 1834.5F, 1646.5F},
     .illuminance = {144002.0F, 130105.0F, 127601.0F},
     .colors = {{6.45872F, -7.51652F, 68.7095F}, {-36.8681F, 42.0228F, -5.09041F}, {42.7799F, 42.0859F, 0.447858F}, {72.7841F, -5.28439F, -2.25486F}},
     .shares = {{0.00805814F, -0.204971F, 0.305504F, 0.885273F}, {0.0628991F, 0.981047F, 0.728258F, 0.068445F}, {0.929043F, 0.223924F, -0.033762F, 0.0462823F}}
 };
-PRESET shading_spectrum_samples shading_visible_light = {.shortest = 0.4F, .longest = 0.7F, .count = shading_spectral_visible_wavelengths, .offset = 0.5F, .averaging = 1.0F};
-PRESET shading_spectrum_samples shading_glowing_light = {.shortest = 0.4F, .longest = 0.76F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
-PRESET shading_spectrum_daylight illuminant_d65 = {.temperature = 6504.0F, .luminance = 1.0F};
-PRESET shading_lamp shading_lamp_incandescent SOURCE("Blackbody at the color temperature lamps of 60 W are sold by") = {.spectrum = shading_lamp_spectrum_thermal, .temperature = 2700.0F};
-PRESET shading_lamp shading_lamp_daylight SOURCE("CIE D65") = {.spectrum = shading_lamp_spectrum_daylight, .temperature = 6504.0F};
-PRESET shading_lamp shading_lamp_led_warm SOURCE("CIE 15:2018 LED-B1, blue diode under phosphor, 2733 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
+PRESET(shading_spectrum_samples, visible) = {.shortest = 0.4F, .longest = 0.7F, .count = shading_spectral_visible_wavelengths, .offset = 0.5F, .averaging = 1.0F};
+PRESET(shading_spectrum_samples, glowing) = {.shortest = 0.4F, .longest = 0.76F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
+PRESET(shading_spectrum_daylight, d65) = {.temperature = 6504.0F, .luminance = 1.0F};
+PRESET(shading_lamp, incandescent) SOURCE("Blackbody at the color temperature lamps of 60 W are sold by") = {.spectrum = shading_lamp_spectrum_thermal, .temperature = 2700.0F};
+PRESET(shading_lamp, daylight) SOURCE("CIE D65") = {.spectrum = shading_lamp_spectrum_daylight, .temperature = 6504.0F};
+PRESET(shading_lamp, led_warm) SOURCE("CIE 15:2018 LED-B1, blue diode under phosphor, 2733 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
     .spectrum = shading_lamp_spectrum_sampled,
     .sampled = {.shortest = 0.38F, .interval = 0.025F, .values = {0.00111F, 0.0F, 0.0717F, 0.357F, 0.157F, 0.292F, 0.44F, 0.629F, 0.859F, 1.0F, 0.889F, 0.636F, 0.386F, 0.209F, 0.106F, 0.0543F}}
 };
-PRESET shading_lamp shading_lamp_led_neutral SOURCE("CIE 15:2018 LED-B3, blue diode under phosphor, 4103 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
+PRESET(shading_lamp, led_neutral) SOURCE("CIE 15:2018 LED-B3, blue diode under phosphor, 4103 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
     .spectrum = shading_lamp_spectrum_sampled,
     .sampled = {.shortest = 0.38F, .interval = 0.025F, .values = {0.00315F, 0.0F, 0.259F, 0.998F, 0.227F, 0.619F, 0.735F, 0.911F, 0.98F, 1.0F, 0.82F, 0.551F, 0.314F, 0.162F, 0.0783F, 0.0372F}}
 };
-PRESET shading_lamp shading_lamp_fluorescent_warm SOURCE("CIE 15:2018 FL12, tube of three phosphors, 3000 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
+PRESET(shading_lamp, fluorescent_warm) SOURCE("CIE 15:2018 FL12, tube of three phosphors, 3000 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
     .spectrum = shading_lamp_spectrum_sampled,
     .sampled = {.shortest = 0.435F, .interval = 0.018F, .values = {0.598F, 0.0F, 0.0F, 0.295F, 0.0477F, 0.0362F, 0.91F, 0.0893F, 0.241F, 0.48F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F}}
 };
-PRESET shading_lamp shading_lamp_fluorescent_neutral SOURCE("CIE 15:2018 FL11, tube of three phosphors, 4000 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
+PRESET(shading_lamp, fluorescent_neutral) SOURCE("CIE 15:2018 FL11, tube of three phosphors, 4000 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
     .spectrum = shading_lamp_spectrum_sampled,
     .sampled = {.shortest = 0.42F, .interval = 0.018F, .values = {0.411F, 0.304F, 0.15F, 0.139F, 0.303F, 0.0F, 0.134F, 1.0F, 0.00834F, 0.298F, 0.519F, 0.627F, 0.0F, 0.0F, 0.0F, 0.0F}}
 };
-PRESET shading_lamp shading_lamp_sodium_high_pressure SOURCE("CIE 15:2018 HP1, standard high pressure sodium, 1959 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
+PRESET(shading_lamp, sodium_high_pressure) SOURCE("CIE 15:2018 HP1, standard high pressure sodium, 1959 K, 16 values fitted to its color and to the 24 colors of a chart under it") = {
     .spectrum = shading_lamp_spectrum_sampled,
     .sampled = {.shortest = 0.42F, .interval = 0.018F, .values = {0.0748F, 0.0F, 0.0745F, 0.0203F, 0.0625F, 0.0754F, 0.0F, 0.027F, 0.282F, 1.0F, 0.895F, 0.301F, 0.103F, 0.118F, 0.0453F, 0.00955F}}
 };
-PRESET shading_lamp shading_lamp_sodium_low_pressure SOURCE("NIST, the pair of sodium lines at 0.5890 and 0.5896 um") = {
+PRESET(shading_lamp, sodium_low_pressure) SOURCE("NIST, the pair of sodium lines at 0.5890 and 0.5896 um") = {
     .spectrum = shading_lamp_spectrum_sampled, .sampled = {.shortest = 0.582F, .interval = 0.001F, .values = {0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F}}
 };
 
@@ -603,7 +603,7 @@ MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own uni
     const shading_lamp lamp, const float wavelength) {
     switch (lamp.spectrum) {
     case shading_lamp_spectrum_color:
-        return shading_daylight_power(illuminant_d65.temperature, wavelength);
+        return shading_daylight_power(shading_spectrum_daylight_d65.temperature, wavelength);
     case shading_lamp_spectrum_thermal:
         return shading_thermal_power(lamp.temperature, wavelength);
     case shading_lamp_spectrum_daylight:
@@ -637,9 +637,9 @@ MEANING("What a lamp makes of colors. The columns of color together are its own,
 // --- [AIR]
 
 static inline packed_float4 shading_air_shares(const packed_float3 color) {
-    const packed_float4 red = shading_daylit_air.shares[0];
-    const packed_float4 green = shading_daylit_air.shares[1];
-    const packed_float4 blue = shading_daylit_air.shares[2];
+    const packed_float4 red = shading_air_light_daylit.shares[0];
+    const packed_float4 green = shading_air_light_daylit.shares[1];
+    const packed_float4 blue = shading_air_light_daylit.shares[2];
     const packed_float4 shares = {
         SCALAR(fmax)(color.x * red.x + color.y * green.x + color.z * blue.x, 0.0F),
         SCALAR(fmax)(color.x * red.y + color.y * green.y + color.z * blue.y, 0.0F),
@@ -650,18 +650,18 @@ static inline packed_float4 shading_air_shares(const packed_float3 color) {
 }
 
 static inline packed_float4 shading_air_emitted(const packed_float3 light) {
-    const packed_float3 color = {light.x / shading_daylit_air.illuminance.x, light.y / shading_daylit_air.illuminance.y, light.z / shading_daylit_air.illuminance.z};
+    const packed_float3 color = {light.x / shading_air_light_daylit.illuminance.x, light.y / shading_air_light_daylit.illuminance.y, light.z / shading_air_light_daylit.illuminance.z};
     const packed_float4 shares = shading_air_shares(color);
-    const packed_float4 sun = shading_daylit_air.irradiance;
+    const packed_float4 sun = shading_air_light_daylit.irradiance;
     const packed_float4 emitted = {sun.x * shares.x, sun.y * shares.y, sun.z * shares.z, sun.w * shares.w};
     return emitted;
 }
 
 static inline packed_float3 shading_air_seen(const packed_float4 light) {
     const packed_float3 seen = {
-        light.x * shading_daylit_air.colors[0].x + light.y * shading_daylit_air.colors[1].x + light.z * shading_daylit_air.colors[2].x + light.w * shading_daylit_air.colors[3].x,
-        light.x * shading_daylit_air.colors[0].y + light.y * shading_daylit_air.colors[1].y + light.z * shading_daylit_air.colors[2].y + light.w * shading_daylit_air.colors[3].y,
-        light.x * shading_daylit_air.colors[0].z + light.y * shading_daylit_air.colors[1].z + light.z * shading_daylit_air.colors[2].z + light.w * shading_daylit_air.colors[3].z
+        light.x * shading_air_light_daylit.colors[0].x + light.y * shading_air_light_daylit.colors[1].x + light.z * shading_air_light_daylit.colors[2].x + light.w * shading_air_light_daylit.colors[3].x,
+        light.x * shading_air_light_daylit.colors[0].y + light.y * shading_air_light_daylit.colors[1].y + light.z * shading_air_light_daylit.colors[2].y + light.w * shading_air_light_daylit.colors[3].y,
+        light.x * shading_air_light_daylit.colors[0].z + light.y * shading_air_light_daylit.colors[1].z + light.z * shading_air_light_daylit.colors[2].z + light.w * shading_air_light_daylit.colors[3].z
     };
     return seen;
 }
@@ -719,15 +719,15 @@ struct Tristimulus {
     float3 received;
     float3 emitted;
 
-    auto light(const shading_color_gamut gamut = shading_rec709_gamut) const -> float3 { return transform(gamut.from_xyz) * (shading_luminous_efficacy * received); }
+    auto light(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * (shading_luminous_efficacy * received); }
 
-    auto color(const shading_color_gamut gamut = shading_rec709_gamut) const -> float3 { return transform(gamut.from_xyz) * safe_div(received, float3(received.y)); }
+    auto color(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * safe_div(received, float3(received.y)); }
 
-    auto reflectance(const shading_color_gamut gamut = shading_rec709_gamut) const -> float3 { return transform(gamut.from_xyz) * (transform(gamut.to_xyz) * float3(1.0F) * safe_div(received, emitted)); }
+    auto reflectance(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * (transform(gamut.to_xyz) * float3(1.0F) * safe_div(received, emitted)); }
 };
 
 template <typename Samples, typename Emitter, typename Response>
-static inline auto observed(const Samples samples, const Emitter emitter, const Response response, constant shading_spectrum_observer& observer = shading_cie_1931_observer) -> Tristimulus {
+static inline auto observed(const Samples samples, const Emitter emitter, const Response response, constant shading_spectrum_observer& observer = shading_spectrum_observer_cie_1931) -> Tristimulus {
     return fold(Steps<shading_spectral_most_wavelengths>(samples.bundles()), Tristimulus{}, [&](const uint bundle, const Tristimulus sum) {
         const Spectral_sample sample = samples(bundle);
         const metal::float4x3 matching = observer(sample.at);
@@ -748,9 +748,9 @@ struct Seen_bundle {
     auto operator()(const float4 reflectance) const -> float3 { return colors * reflectance; }
 };
 
-static inline auto seen_bundle(const Spectral_sample sample, const shading_color_gamut gamut = shading_rec709_gamut) -> Seen_bundle {
-    const metal::float4x3 matching = shading_cie_1931_observer(sample.at);
-    const float4 power = sample.width * illuminant_d65(sample.at);
+static inline auto seen_bundle(const Spectral_sample sample, const shading_color_gamut gamut = shading_color_gamut_rec709) -> Seen_bundle {
+    const metal::float4x3 matching = shading_spectrum_observer_cie_1931(sample.at);
+    const float4 power = sample.width * shading_spectrum_daylight_d65(sample.at);
     const float3 balance = transform(gamut.to_xyz) * float3(1.0F) / (matching * power);
     const metal::float3x3 shown = transform(gamut.from_xyz);
     const auto color = [&](const int lane) { return shown * (balance * matching[lane] * power[lane]); };
@@ -761,7 +761,7 @@ static inline auto seen_bundle(const Spectral_sample sample, const shading_color
 
 static inline auto air_seen(const float4 light) -> float3 { return float3(shading_air_seen(packed_float4(light))); }
 
-static inline auto air_passed(const float4 share) -> float3 { return metal::saturate(air_seen(float4(shading_daylit_air.irradiance) * share) / float3(shading_daylit_air.illuminance)); }
+static inline auto air_passed(const float4 share) -> float3 { return metal::saturate(air_seen(float4(shading_air_light_daylit.irradiance) * share) / float3(shading_air_light_daylit.illuminance)); }
 
 // --- [EMITTERS]
 
@@ -783,9 +783,9 @@ inline auto shading_lamp::operator()(const Wavelengths at) const -> float4 {
 }
 
 inline auto shading_lamp::visible() const -> shading_spectrum_samples {
-    const float2 steps = spectrum == shading_lamp_spectrum_sampled ? sampled.shortest + sampled.interval * float2(0.0F, 15.0F) : float2(shading_visible_light.shortest, shading_visible_light.longest);
+    const float2 steps = spectrum == shading_lamp_spectrum_sampled ? sampled.shortest + sampled.interval * float2(0.0F, 15.0F) : float2(shading_spectrum_samples_visible.shortest, shading_spectrum_samples_visible.longest);
     return with<&shading_spectrum_samples::shortest, &shading_spectrum_samples::longest>(
-        shading_spectrum_samples(shading_visible_light), metal::max(steps.x, shading_visible_light.shortest), metal::min(steps.y, shading_visible_light.longest));
+        shading_spectrum_samples(shading_spectrum_samples_visible), metal::max(steps.x, shading_spectrum_samples_visible.shortest), metal::min(steps.y, shading_spectrum_samples_visible.longest));
 }
 
 inline auto shading_lamp::fluoresced(const shading_fluorescence body, const float3 radiance) const -> float3 {
@@ -794,7 +794,7 @@ inline auto shading_lamp::fluoresced(const shading_fluorescence body, const floa
     constexpr float3 photons(0.924862F, 0.524086F, 0.435111F);
     const shading_lamp lamp = *this;
     const Wavelengths at{body.center + body.width * nodes, 0.0F};
-    const auto filtered = [&] { return shading_luminous_efficacy * illuminant_d65(at) * (radiance * primary_spectra(at)); };
+    const auto filtered = [&] { return shading_luminous_efficacy * shading_spectrum_daylight_d65(at) * (radiance * primary_spectra(at)); };
     const auto stated = [&] { return safe_div(luminance(radiance), observed(visible(), lamp).emitted.y) * lamp(at); };
     const float4 power = spectrum == shading_lamp_spectrum_color ? filtered() : stated();
     const float absorbed = metal::sqrt(2.0F * M_PI_F) * body.width * metal::dot(shares * power, at.length);
@@ -847,7 +847,7 @@ static inline auto weighed(const float4 light) -> metal::float2x4 { return {ligh
 static inline auto weighed(const metal::float2x4 light) -> metal::float2x4 { return light; }
 
 template <uint Most = shading_spectral_most_wavelengths, typename Tap>
-static inline auto dispersed(const uint count, const Tap tap, const shading_color_gamut gamut = shading_rec709_gamut, const shading_spectrum_samples range = shading_visible_light) -> float4 {
+static inline auto dispersed(const uint count, const Tap tap, const shading_color_gamut gamut = shading_color_gamut_rec709, const shading_spectrum_samples range = shading_spectrum_samples_visible) -> float4 {
     struct Spread {
         float4 seen;
         float3 color;
@@ -856,12 +856,12 @@ static inline auto dispersed(const uint count, const Tap tap, const shading_colo
     };
 
     const shading_spectrum_samples samples{range.shortest, range.longest, count, range.offset, range.averaging};
-    const metal::float3x3 entering = gamut_conversion(gamut, shading_rec709_gamut);
+    const metal::float3x3 entering = gamut_conversion(gamut, shading_color_gamut_rec709);
     const auto [seen, color, whole, weight] = fold(Steps<(Most + 3U) / 4U>(samples.bundles()), Spread{}, [&](const uint bundle, const Spread held) {
         const Spectral_sample sample = samples(bundle);
-        const metal::float4x3 matching = shading_cie_1931_observer(sample.at);
+        const metal::float4x3 matching = shading_spectrum_observer_cie_1931(sample.at);
         const metal::float4x3 primaries = primary_spectra(sample.at);
-        const float4 power = sample.width * illuminant_d65(sample.at);
+        const float4 power = sample.width * shading_spectrum_daylight_d65(sample.at);
         return fold(Steps<4U>(), held, [&](const uint lane, const Spread sum) {
             const metal::float2x4 light = weighed(tap(sample.at.length[lane]));
             const float3 shown = matching[int(lane)] * power[lane];

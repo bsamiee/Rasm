@@ -25,12 +25,12 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float effect_layer_farthest_exit = 4.0F;
-PRESET float effect_layer_face_spread = 0.85440037F;
+CONSTANT float effect_layer_farthest_exit = 4.0F;
+CONSTANT float effect_layer_face_spread = 0.85440037F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum effect_layer_content : uint32_t { effect_layer_content_beneath, effect_layer_content_color, effect_layer_content_emission } effect_layer_content;
+typedef enum __attribute__((enum_extensibility(closed))) effect_layer_content : uint32_t { effect_layer_content_beneath, effect_layer_content_color, effect_layer_content_emission } effect_layer_content;
 
 typedef struct SUBJECT(light) effect_layer_light {
     shading_light_studio room MEANING("Room the body mirrors, its sky toward the top of the layer");
@@ -194,9 +194,9 @@ template <typename Content>
     const auto indices = refractive_index(path.index, material.dispersion);
     const auto bent = [&](const float length) { return path(indices({float4(length), 0.0F}).x).offset; };
     const float smallest = metal::sqrt(metal::max(metal::determinant(spread), pixel * pixel));
-    const float lanes = material.dispersion > 0.0F ? metal::ceil(metal::length(bent(shading_visible_light.shortest) - bent(shading_visible_light.longest)) / smallest) : 0.0F;
+    const float lanes = material.dispersion > 0.0F ? metal::ceil(metal::length(bent(shading_spectrum_samples_visible.shortest) - bent(shading_spectrum_samples_visible.longest)) / smallest) : 0.0F;
     const auto split = [&]() __attribute__((always_inline)) {
-        const float count = metal::min(lanes, float(shading_visible_light.count));
+        const float count = metal::min(lanes, float(shading_spectrum_samples_visible.count));
         return dispersed(uint(count), [&](const float length) __attribute__((always_inline)) { return content(point + bent(length), spread, count); });
     };
     const auto graded = [&](const float4 seen) { return float4(backing.brightness * metal::max(metal::mix(float3(luminance(seen.rgb)), seen.rgb, backing.saturation), 0.0F), seen.a); };

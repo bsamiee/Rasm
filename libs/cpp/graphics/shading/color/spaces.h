@@ -30,7 +30,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_color_primaries
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_color_transfer : uint16_t { shading_color_transfer_linear, shading_color_transfer_srgb } shading_color_transfer;
 
-typedef struct shading_color_encoding {
+typedef struct EQUATABLE shading_color_encoding {
     shading_color_primaries primaries;
     shading_color_transfer transfer;
 } shading_color_encoding;
@@ -55,19 +55,19 @@ static_assert(sizeof(shading_color_pixel) == 8U && alignof(shading_color_pixel) 
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET shading_color_gamut shading_rec709_gamut = {
+PRESET(shading_color_gamut, rec709) = {
     .to_xyz = {.c0 = {0.412390799F, 0.212639006F, 0.0193308187F}, .c1 = {0.357584339F, 0.715168679F, 0.11919478F}, .c2 = {0.180480788F, 0.0721923154F, 0.950532152F}},
     .from_xyz = {.c0 = {3.24096994F, -0.969243636F, 0.0556300797F}, .c1 = {-1.53738318F, 1.8759675F, -0.203976959F}, .c2 = {-0.49861076F, 0.0415550574F, 1.05697151F}}
 };
-PRESET shading_color_gamut shading_display_p3_gamut = {
+PRESET(shading_color_gamut, display_p3) = {
     .to_xyz = {.c0 = {0.486570949F, 0.228974564F, -3.97207552e-17F}, .c1 = {0.265667693F, 0.691738522F, 0.0451133819F}, .c2 = {0.198217285F, 0.0792869141F, 1.04394437F}},
     .from_xyz = {.c0 = {2.49349691F, -0.82948897F, 0.0358458302F}, .c1 = {-0.931383618F, 1.76266406F, -0.0761723893F}, .c2 = {-0.402710784F, 0.0236246858F, 0.956884524F}}
 };
-PRESET shading_color_gamut shading_rec2020_gamut = {
+PRESET(shading_color_gamut, rec2020) = {
     .to_xyz = {.c0 = {0.636958048F, 0.262700212F, 4.99410657e-17F}, .c1 = {0.144616904F, 0.677998072F, 0.028072693F}, .c2 = {0.168880975F, 0.0593017165F, 1.06098506F}},
     .from_xyz = {.c0 = {1.71665119F, -0.666684352F, 0.0176398574F}, .c1 = {-0.355670784F, 1.61648124F, -0.0427706133F}, .c2 = {-0.253366281F, 0.0157685458F, 0.942103121F}}
 };
-PRESET shading_color_gamut shading_acescg_gamut = {
+PRESET(shading_color_gamut, acescg) = {
     .to_xyz = {.c0 = {0.652237542F, 0.26767218F, -0.00538181577F}, .c1 = {0.128236136F, 0.674339989F, 0.00136906021F}, .c2 = {0.169982249F, 0.0579878311F, 1.09307051F}},
     .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
 };
@@ -154,18 +154,18 @@ MEANING("Gamut of a camera, a grading suite or a display by its published primar
     return gamut;
 }
 
-MEANING("Gamut of the primaries a picture is stored in") static inline shading_color_gamut shading_encoding_gamut(const shading_color_encoding encoding) {
+MEANING("Gamut of the primaries a picture is stored in") PROPERTY(shading_color_encoding, gamut) static inline shading_color_gamut shading_encoding_gamut(const shading_color_encoding encoding) {
     switch (encoding.primaries) {
     case shading_color_primaries_display_p3:
-        return shading_display_p3_gamut;
+        return shading_color_gamut_display_p3;
     case shading_color_primaries_rec2020:
-        return shading_rec2020_gamut;
+        return shading_color_gamut_rec2020;
     case shading_color_primaries_acescg:
-        return shading_acescg_gamut;
+        return shading_color_gamut_acescg;
     case shading_color_primaries_rec709:
         break;
     }
-    return shading_rec709_gamut;
+    return shading_color_gamut_rec709;
 }
 
 // --- [OKLAB]
@@ -231,7 +231,7 @@ MEANING("Length of the step from one Oklab color to another, with a and b double
 
 // --- [CODES]
 
-static inline float shading_luminance(const packed_float3 rgb) { return shading_rec709_gamut.to_xyz.c0.y * rgb.x + shading_rec709_gamut.to_xyz.c1.y * rgb.y + shading_rec709_gamut.to_xyz.c2.y * rgb.z; }
+static inline float shading_luminance(const packed_float3 rgb) { return shading_color_gamut_rec709.to_xyz.c0.y * rgb.x + shading_color_gamut_rec709.to_xyz.c1.y * rgb.y + shading_color_gamut_rec709.to_xyz.c2.y * rgb.z; }
 
 MEANING("Code of sRGB for the light of one channel, straight on below 0") static inline float shading_srgb_encoded(const float light) {
     return light > 0.0031308F ? 1.055F * __builtin_powf(light, 1.0F / 2.4F) - 0.055F : 12.92F * light;
@@ -285,7 +285,7 @@ static inline auto straight_color(const float4 texel, const shading_color_alpha 
 
 constexpr constant float3 rec601_luma_weights(0.299F, 0.587F, 0.114F);
 
-static inline auto luminance_weights(const shading_color_gamut gamut = shading_rec709_gamut) -> float3 { return float3(gamut.to_xyz.c0.y, gamut.to_xyz.c1.y, gamut.to_xyz.c2.y); }
+static inline auto luminance_weights(const shading_color_gamut gamut = shading_color_gamut_rec709) -> float3 { return float3(gamut.to_xyz.c0.y, gamut.to_xyz.c1.y, gamut.to_xyz.c2.y); }
 
 template <typename T>
 static inline auto luminance(const metal::vec<T, 3> light, const float3 weights = luminance_weights()) -> T {
@@ -341,7 +341,7 @@ static inline auto gamut_converted(const float3 rgb, const shading_color_encodin
     return from.primaries == to.primaries ? rgb : transform(shading_encoding_gamut(to).from_xyz) * (transform(shading_encoding_gamut(from).to_xyz) * rgb);
 }
 
-static inline auto white_conversion(const float3 from, const float3 to = float3(1.0F), const float adaptation = 1.0F, const shading_color_gamut gamut = shading_rec709_gamut) -> metal::float3x3 {
+static inline auto white_conversion(const float3 from, const float3 to = float3(1.0F), const float adaptation = 1.0F, const shading_color_gamut gamut = shading_color_gamut_rec709) -> metal::float3x3 {
     const packed_float3 before(transform(gamut.to_xyz) * from);
     const packed_float3 after(transform(gamut.to_xyz) * to);
     const auto converted = [&](const packed_float3 primary) { return transform(gamut.from_xyz) * float3(shading_white_converted(primary, before, after, adaptation)); };
@@ -426,12 +426,12 @@ static inline auto rgb_to_oklab(const float3 rgb) -> float3 { return float3(shad
 
 static inline auto oklab_to_rgb(const float3 lab) -> float3 { return float3(shading_oklab_to_rgb(packed_float3(lab))); }
 
-static inline auto rgb_to_oklab(const float3 rgb, const shading_color_gamut gamut) -> float3 { return rgb_to_oklab(gamut_conversion(gamut, shading_rec709_gamut) * rgb); }
+static inline auto rgb_to_oklab(const float3 rgb, const shading_color_gamut gamut) -> float3 { return rgb_to_oklab(gamut_conversion(gamut, shading_color_gamut_rec709) * rgb); }
 
-static inline auto oklab_to_rgb(const float3 lab, const shading_color_gamut gamut) -> float3 { return gamut_conversion(shading_rec709_gamut, gamut) * oklab_to_rgb(lab); }
+static inline auto oklab_to_rgb(const float3 lab, const shading_color_gamut gamut) -> float3 { return gamut_conversion(shading_color_gamut_rec709, gamut) * oklab_to_rgb(lab); }
 
 static inline auto gamut_share(const float3 lab, const shading_color_gamut gamut, const float peak) -> float {
-    const metal::float3x3 shown = gamut_conversion(shading_rec709_gamut, gamut);
+    const metal::float3x3 shown = gamut_conversion(shading_color_gamut_rec709, gamut);
     return fold(Steps<12U>(), 0.0F, [&](const uint step, const float share) {
         const float further = share + metal::ldexp(1.0F, -int(step) - 1);
         const float3 light = shown * oklab_to_rgb(float3(lab.x, further * lab.yz));
@@ -439,7 +439,7 @@ static inline auto gamut_share(const float3 lab, const shading_color_gamut gamut
     });
 }
 
-static inline auto gamut_mapped(const float3 rgb, const shading_color_gamut source = shading_rec709_gamut, const shading_color_gamut target = shading_rec709_gamut, const float peak = INFINITY) -> float3 {
+static inline auto gamut_mapped(const float3 rgb, const shading_color_gamut source = shading_color_gamut_rec709, const shading_color_gamut target = shading_color_gamut_rec709, const float peak = INFINITY) -> float3 {
     const float3 held = gamut_conversion(source, target) * rgb;
     const float3 magnitude = metal::abs(held);
     const float rounding = float(CHAR_BIT) * FLT_EPSILON * metal::max3(magnitude.r, magnitude.g, magnitude.b);

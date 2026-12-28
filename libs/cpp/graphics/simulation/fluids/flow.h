@@ -101,7 +101,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : u
 
 enum { simulation_quantity_count = simulation_quantity_motion + 1 };
 
-typedef struct simulation_fluid simulation_fluid;
+typedef struct REFERENCE simulation_fluid simulation_fluid;
 
 typedef struct SUBJECT(motion) simulation_resolution {
     float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a velocity cell. An axis shorter than one cell is flat");

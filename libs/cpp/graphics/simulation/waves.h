@@ -58,7 +58,7 @@ typedef struct SUBJECT(motion) simulation_wave_scene {
     METAL_OBJECT(MTLTexture) _Nullable raised MEANING("Volume texture of the heights the surface takes, at rest, as this scene begins. Null to go on from where it is");
 } simulation_wave_scene;
 
-typedef struct simulation_waves simulation_waves;
+typedef struct REFERENCE simulation_waves simulation_waves;
 
 #pragma clang assume_nonnull end
 

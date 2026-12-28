@@ -267,8 +267,8 @@ extension PassGraph {
             let (size, whole) = (SIMD2(Float(held.width), Float(held.height)), SIMD2<Float>(frame.pixels))
             let scale = shading_picture_fitted_scale(field.fit, whole, size) * size / whole
             let content = Field.picture(
-                .texture(held), at: field_placement(basis: .site, origin: .init(), turn: .init()), extent: SIMD3(frame.bounds.size.extent, 0), fit: field.fit, across: .transparentBlack,
-                down: .transparentBlack)
+                .texture(held), at: field_placement(basis: .site, origin: .init(), turn: .init()), extent: SIMD3(frame.bounds.size.extent, 0), fit: field.fit, across: .transparent_black,
+                down: .transparent_black)
             var placed = field
             (placed.across, placed.down, placed.fit) = (field.across / scale, field.down / scale, .stretched)
             return (try self.picture(of: content, over: textures, format: held.pixelFormat.working, in: frame), placed)

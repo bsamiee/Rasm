@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_lens_face_limit = 24, imaging_lens_vane_limit = 12, imaging_lens_opening_side = 64, imaging_lens_opening_group = 32 };
+enum { imaging_lens_face_limit MEMBER(imaging_lens_prescription, maximum_faces) = 24, imaging_lens_vane_limit = 12, imaging_lens_opening_side = 64, imaging_lens_opening_group = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

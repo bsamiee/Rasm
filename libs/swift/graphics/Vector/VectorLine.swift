@@ -115,7 +115,7 @@ extension VectorLine {
             var ribbon = vector_ribbon()
             (ribbon.path, ribbon.stroke, ribbon.paint, ribbon.lean) = (UInt32(pen.path), UInt32(index), UInt32(index), pen.lean)
             ribbon.end = vector_ribbon_end(piece: max(paths[pen.path].joint_count, 2) - 2, share: 1, values: .zero)
-            (ribbon.beneath, ribbon.beneath_paint) = (UInt32(vector_shape.absentIndex), UInt32(vector_shape.absentIndex))
+            (ribbon.beneath, ribbon.beneath_paint) = (UInt32(vector_shape.absent_index), UInt32(vector_shape.absent_index))
             return ribbon
         }
         let extent = SIMD2(Float(target.width), Float(target.height))

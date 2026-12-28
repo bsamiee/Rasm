@@ -428,9 +428,9 @@ struct Limb_picture {
         case shading_spectral_case_indices:
             return curve({fraunhofer_wavelengths.zyxx, 0.0F});
         case shading_spectral_case_colored:
-            return dispersed(shading_visible_light.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
+            return dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
         case shading_spectral_case_neutral:
-            return dispersed(shading_visible_light.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
+            return dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
         }
     }());
 }
@@ -441,7 +441,7 @@ struct Limb_picture {
 }
 
 [[kernel]] void color_spectrum_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    output[index] = packed_float4(observed(shading_visible_light, illuminant_d65, Band_spectrum::reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
+    output[index] = packed_float4(observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65, Band_spectrum::reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
 }
 
 [[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {

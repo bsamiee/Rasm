@@ -30,7 +30,7 @@ using test::metal::Operation_stage;
 
 auto slide_on(const imaging_film_gauge& gauge) -> imaging_film_photograph {
     imaging_film_photograph photograph{
-        .process = {.camera = film_stage_metered, .print = film_stage_metered, .printing = film_printing_timed, .projection = film_projection_xenon, .working = shading_rec709_gamut}, .gauge = gauge
+        .process = {.camera = film_stage_metered, .print = film_stage_metered, .printing = film_printing_timed, .projection = film_projection_xenon, .working = shading_color_gamut_rec709}, .gauge = gauge
     };
     photograph.process.camera.stock = film_stock_ektachrome_100d;
     return photograph;

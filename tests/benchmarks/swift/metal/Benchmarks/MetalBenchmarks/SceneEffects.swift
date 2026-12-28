@@ -15,7 +15,7 @@ internal import simd
 private let rained = 1_000.0
 
 private func sky(_ clouds: Clouds? = nil) -> Sky {
-    var sun = effect_sky_body_sun
+    var sun = effect_sky_body.sun
     sun.direction = packed_float3(x: 0.4057, y: 0.5071, z: 0.7606)
     return Sky(bodies: [Sky.Body(sun)], clouds: clouds)
 }

@@ -115,7 +115,7 @@ public final class Renderer: Sendable {
 
     public func submit(
         _ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
-        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false, pace stated: scheduling_pace = scheduling_pace_frame,
+        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false, pace stated: scheduling_pace = scheduling_pace.frame,
         validate: @Sendable () throws(RenderingError) -> Void = {}
     ) async throws(RenderingError) -> GPUSubmission {
         let ring = ring ?? offscreen
@@ -166,7 +166,7 @@ public final class Renderer: Sendable {
         let ready = try prepare(transients.place(passes, in: ring.history), bundle: bundle)
         let passes = ready.compactMap(\.self)
         let request = measured(SubmissionRequest(presentation: presentation, label: label), works: passes.map(\.work))
-        return switch passes.count == ready.count && pacer.next(of: passes, within: TimeInterval(scheduling_pace_frame.command)).rest.isEmpty {
+        return switch passes.count == ready.count && pacer.next(of: passes, within: TimeInterval(scheduling_pace.frame.command)).rest.isEmpty {
         case false: .mustWait
         case true:
             try ring.trySubmit(request, drawable: drawable.map { drawable in { drawable } }) { graph throws(RenderingError) in

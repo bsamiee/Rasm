@@ -187,7 +187,7 @@
             "heap": { "share": 0.06, "least": 0.15, "depth": 0.01, "draping": 0.05, "blades": 1, "disorder": 3.1416, "seed": 13 },
             "grain": 4.0,
             "variety": 0.25,
-            "source": "color_quercus_rubra_bark, ECOSTRESS quru-1-79 and quru-2-80"
+            "source": "shading_measured_color_quercus_rubra_bark, ECOSTRESS quru-1-79 and quru-2-80"
         },
         "oat_straw": {
             "piece": "straw",
@@ -214,7 +214,7 @@
             ],
             "grain": 8.0,
             "variety": 0.14,
-            "source": "color_pine_wood, ECOSTRESS 0404uuuwod and 0410uuuwod. The gray of later years is fitted by eye"
+            "source": "shading_measured_color_pine_wood, ECOSTRESS 0404uuuwod and 0410uuuwod. The gray of later years is fitted by eye"
         },
         "pine_bark": {
             "piece": "bark_scrap",
@@ -227,7 +227,7 @@
             ],
             "grain": 2.5,
             "variety": 0.32,
-            "source": "color_pinus_ponderosa_bark and color_pinus_strobus_bark, ECOSTRESS. The red of a fresh scale is fitted by eye"
+            "source": "shading_measured_color_pinus_ponderosa_bark and shading_measured_color_pinus_strobus_bark, ECOSTRESS. The red of a fresh scale is fitted by eye"
         },
         "rock_salt": {
             "piece": "salt_grain",

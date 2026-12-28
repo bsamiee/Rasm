@@ -139,7 +139,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
         const float3 change = float3(capture.flicker.depth) * (sensor_flicker_share(capture.flicker, opened, seconds) - 1.0F);
         const float3 steady = metal::is_null_texture(lamp) ? stored.rgb * (1.0F + change) : stored.rgb + change * place.average(lamp).rgb;
         const float3 smeared = metal::is_null_texture(columns) ? steady : steady + sensor.smear * columns.read(uint2(sensel.x * columns.get_width() / capture.whole.x, 0U)).rgb;
-        const float3 rgb = gamut_conversion(capture.working, shading_rec709_gamut) * smeared;
+        const float3 rgb = gamut_conversion(capture.working, shading_color_gamut_rec709) * smeared;
         const float4 light(rgb, metal::is_null_texture(infrared) ? metal::max(metal::dot(float3(sensor.assumed_infrared), rgb), 0.0F) : place.average(infrared).r);
         const auto seen = [&](const int color) { return metal::dot(float4(sensor.response[color]), light); };
         return sensor.quantity == imaging_sensor_quantity_heat ? float3(heat_glow(stored.r)) : float3(seen(0), seen(1), seen(2));
@@ -236,7 +236,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
     const float3 rgb = seen();
     const bool covered = metal::is_null_texture(scene) || sensor.quantity == imaging_sensor_quantity_heat;
     const float alpha = covered ? 1.0F : Raw_place::of(position, capture, pixels).average(scene).a;
-    output.write(float4(alpha > 0.0F ? gamut_conversion(shading_rec709_gamut, capture.working) * rgb : float3(0.0F), alpha), position);
+    output.write(float4(alpha > 0.0F ? gamut_conversion(shading_color_gamut_rec709, capture.working) * rgb : float3(0.0F), alpha), position);
 }
 
 [[kernel]] void imaging_sensor_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],

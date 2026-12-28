@@ -154,7 +154,7 @@ typedef struct imaging_warp {
 
 // --- [PRESETS]
 
-PRESET packed_float4x4 imaging_warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, -1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 1.0F}}};
+CONSTANT packed_float4x4 imaging_warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, -1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 1.0F}}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -267,8 +267,8 @@ struct Warp_path {
             return Warp_exposure{sum.light / float(count), sum.covered / float(count)};
         };
         const auto spread = [&]() __attribute__((always_inline)) {
-            const float shortest = 0.5F * (shading_visible_light.shortest + shading_visible_light.longest);
-            const float half_range = shading_visible_light.longest - shortest;
+            const float shortest = 0.5F * (shading_spectrum_samples_visible.shortest + shading_spectrum_samples_visible.longest);
+            const float half_range = shading_spectrum_samples_visible.longest - shortest;
             const uint waves = metal::min(count, most_wavelengths);
             const float4 light = dispersed<most_wavelengths>(waves, [&](const float length) __attribute__((always_inline)) {
                 const float along = (length - shortest) / half_range;

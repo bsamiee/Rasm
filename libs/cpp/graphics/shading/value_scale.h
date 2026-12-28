@@ -53,7 +53,7 @@ static_assert(sizeof(shading_value_band) == 12U && sizeof(shading_value_ticks) =
 
 static inline float shading_value_scale_side(const shading_value_scale scale) { return scale.lowest + scale.highest < 0.0F ? -1.0F : 1.0F; }
 
-MEANING("Place of a value where the scale is straight") static inline float shading_value_scale_coordinate(const shading_value_scale scale, const float value) {
+MEANING("Place of a value where the scale is straight") MEMBER(shading_value_scale, coordinate(self:of:)) static inline float shading_value_scale_coordinate(const shading_value_scale scale, const float value) {
     const float side = shading_value_scale_side(scale);
     switch (scale.transfer) {
     case shading_value_transfer_linear:
@@ -100,7 +100,7 @@ static inline float shading_value_scale_fraction(const shading_value_scale scale
 
 // --- [SHARES]
 
-MEANING("An even scale from one value to another") static inline shading_value_scale shading_value_scale_between(const float lowest, const float highest) {
+MEANING("An even scale from one value to another") MEMBER(shading_value_scale, init(from:to:)) static inline shading_value_scale shading_value_scale_between(const float lowest, const float highest) {
     const shading_value_scale scale = {lowest, highest, lowest, 0.0F, 1.0F, lowest, 0.0F, 0.0F, shading_value_transfer_linear};
     return scale;
 }
@@ -120,13 +120,13 @@ static inline float shading_value_scale_coordinate_at(const shading_value_scale 
     return low + place * (shading_value_scale_coordinate(scale, scale.highest) - low);
 }
 
-MEANING("Share of a value, below 0 and above 1 beyond the ends") static inline float shading_value_scale_share(const shading_value_scale scale, const float value) {
+MEANING("Share of a value, below 0 and above 1 beyond the ends") MEMBER(shading_value_scale, share(self:of:)) static inline float shading_value_scale_share(const shading_value_scale scale, const float value) {
     const float first = scale.lowest < scale.highest ? scale.lowest : scale.highest;
     const float held = scale.period > 0.0F ? value - scale.period * SCALAR(floor)((value - first) / scale.period) : value;
     return shading_value_scale_share_at(scale, shading_value_scale_coordinate(scale, held));
 }
 
-static inline float shading_value_scale_value(const shading_value_scale scale, const float share) { return shading_value_scale_at_coordinate(scale, shading_value_scale_coordinate_at(scale, share)); }
+MEMBER(shading_value_scale, value(self:at:)) static inline float shading_value_scale_value(const shading_value_scale scale, const float share) { return shading_value_scale_at_coordinate(scale, shading_value_scale_coordinate_at(scale, share)); }
 
 MEANING("Share on one scale of the value at a share of another, without passing through the value where both bend alike") static inline float shading_value_scale_share_from(
     const shading_value_scale scale, const shading_value_scale other, const float share) {
@@ -139,7 +139,7 @@ MEANING("Share on one scale of the value at a share of another, without passing 
 
 // --- [BANDS]
 
-MEANING("The scale with its range cut into a number of equal bands") static inline shading_value_scale shading_value_scale_banded(const shading_value_scale scale, const float bands) {
+MEANING("The scale with its range cut into a number of equal bands") MEMBER(shading_value_scale, banded(self:into:)) static inline shading_value_scale shading_value_scale_banded(const shading_value_scale scale, const float bands) {
     const float span = shading_value_scale_coordinate(scale, scale.highest) - shading_value_scale_coordinate(scale, scale.lowest);
     const shading_value_scale banded = {scale.lowest, scale.highest, scale.middle, scale.period, scale.strength, scale.lowest, SCALAR(fabs)(span) / bands, 1.0F, scale.transfer};
     return banded;
@@ -201,7 +201,7 @@ static inline float shading_value_tick_number(const shading_value_ticks ticks, c
     return value / ticks.step;
 }
 
-MEANING("Value of a tick by its number, counted from the first") static inline float shading_value_tick(const shading_value_ticks ticks, const float number) {
+MEANING("Value of a tick by its number, counted from the first") MEMBER(shading_value_ticks, value(self:at:)) static inline float shading_value_tick(const shading_value_ticks ticks, const float number) {
     const float at = ticks.first + number;
     const float decade = SCALAR(floor)(at / ticks.divisions);
     const float among = at - decade * ticks.divisions;
@@ -220,7 +220,7 @@ MEANING("Value of a tick by its number, counted from the first") static inline f
     return at * ticks.step;
 }
 
-MEANING("Round values that mark a scale, at most about as many as asked for") static inline shading_value_ticks shading_value_scale_ticks(const shading_value_scale scale, const float most) {
+MEANING("Round values that mark a scale, at most about as many as asked for") MEMBER(shading_value_scale, ticks(self:atMost:)) static inline shading_value_ticks shading_value_scale_ticks(const shading_value_scale scale, const float most) {
     const float low = SCALAR(fmin)(scale.lowest, scale.highest);
     const float high = SCALAR(fmax)(scale.lowest, scale.highest);
     const float even = (high - low) / most;

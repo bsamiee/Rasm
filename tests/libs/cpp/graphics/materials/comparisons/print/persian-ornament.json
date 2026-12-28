@@ -12,7 +12,7 @@
             {
                 "stage": "print",
                 "base": "screen_print",
-                "process": { "stock": { "base": "laid", "reflectance": "reflectance_natural_paper" } },
+                "process": { "stock": { "base": "laid", "reflectance": "shading_spectrum_table_natural_paper" } },
                 "sheet": { "base": "aged", "paper": { "size": [0.172, 0.25] } },
                 "plates": [
                     { "name": "gold", "ink": "metallic_gold", "tones": "artwork", "channel": 0, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 6e-6, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.18, "width": 0.0006, "length": 0.0006 } } },
@@ -35,7 +35,7 @@
             {
                 "stage": "print",
                 "base": "screen_print",
-                "process": { "stock": { "base": "laid", "reflectance": "reflectance_natural_paper" } },
+                "process": { "stock": { "base": "laid", "reflectance": "shading_spectrum_table_natural_paper" } },
                 "sheet": { "base": "aged", "paper": { "size": [0.172, 0.25] } },
                 "plates": [
                     { "name": "gold", "ink": "metallic_gold", "tones": "artwork", "channel": 0, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 6e-6, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.18, "width": 0.0006, "length": 0.0006 } } },

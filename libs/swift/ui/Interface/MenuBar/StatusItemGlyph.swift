@@ -72,9 +72,9 @@ public struct StatusItemGlyph<Artwork: View>: View {
         let halo = metrics.haloWidth * proportion
         return ZStack {
             text.map { text in
-                Text(verbatim: text).font(.system(size: metrics.pillFontSize * proportion, weight: .bold).monospacedDigit()).lineLimit(1).padding(.horizontal, 2 * halo).blendMode(.destinationOut)
+                Text(verbatim: text).font(.system(size: metrics.pillFontSize * proportion, weight: .bold).monospacedDigit()).lineLimit(1).padding(.horizontal, 2 * halo).blendMode(.destination_out)
             }
-        }.frame(minWidth: size.width * proportion).frame(height: size.height * proportion).background { Capsule() }.compositingGroup().padding(halo).background { Capsule().blendMode(.destinationOut) }
+        }.frame(minWidth: size.width * proportion).frame(height: size.height * proportion).background { Capsule() }.compositingGroup().padding(halo).background { Capsule().blendMode(.destination_out) }
     }
 }
 

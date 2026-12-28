@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_photovoltaic_constituent : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_photovoltaic_constituent : uint32_t {
     material_photovoltaic_constituent_cell,
     material_photovoltaic_constituent_metal,
     material_photovoltaic_constituent_backing
@@ -135,7 +135,7 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
 inline auto material_wafer::reflected(const float coating, const float etching, const float ambient) const -> float3 {
     constexpr float2 pyramid_cosines(0.57735F, 0.96225F);
     const shading_thin_film layer{.thickness = coating, .index = film_ior};
-    return observed(shading_spectrum_samples(shading_visible_light), illuminant_d65, [&](const Wavelengths at) {
+    return observed(shading_spectrum_samples(shading_spectrum_samples_visible), shading_spectrum_daylight_d65, [&](const Wavelengths at) {
         const Phasor substrate(absorber.index(at), absorber.extinction(at));
         const auto facet = [&](const float cosine) { return film_light(cosine, at, layer, substrate, ambient).reflected; };
         const float4 once = facet(1.0F);

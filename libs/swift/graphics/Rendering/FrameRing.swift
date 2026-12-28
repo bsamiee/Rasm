@@ -78,7 +78,7 @@ final class PriorCommands: Sendable {
 }
 
 struct SubmissionRequest {
-    var pace = scheduling_pace_frame
+    var pace = scheduling_pace.frame
     var drawable: (any CAMetalDrawable)? = nil
     var presentation = DrawablePresentation.immediate
     var label: String? = nil
@@ -91,7 +91,7 @@ public final class FrameRing: Sendable {
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public var depth: RingDepth = .triple
         public var label: String = "MetalPipeline.FrameRing"
-        public var commandLimit: Duration = .seconds(Double(scheduling_pace_shared.timeout))
+        public var commandLimit: Duration = .seconds(Double(scheduling_pace.shared.timeout))
         public var passLimit: Int = 4_096
         public var scratch: ScratchArena.Configuration = .standard
         public var residency: ResidencyLedger.Configuration = .standard
@@ -168,7 +168,7 @@ public final class FrameRing: Sendable {
 
     public func submit(
         drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil, after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [],
-        signaling: [QueueEventSignal] = [], retainsResources: Bool = false, pace: scheduling_pace = scheduling_pace_frame, encode: (inout PassGraph) throws(RenderingError) -> Void
+        signaling: [QueueEventSignal] = [], retainsResources: Bool = false, pace: scheduling_pace = scheduling_pace.frame, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> GPUSubmission {
         let request = SubmissionRequest(pace: pace, drawable: drawable, presentation: presentation, label: label, signaling: signaling, retainsResources: retainsResources)
         try await GPUSubmission.awaitSuccess(of: producers)

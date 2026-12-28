@@ -85,7 +85,7 @@ struct Reflection_path {
     }
 };
 
-inline auto reflection_light() -> Spectral_sample { return with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_visible_light), 4U)(0U); }
+inline auto reflection_light() -> Spectral_sample { return with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_spectrum_samples_visible), 4U)(0U); }
 
 [[gnu::always_inline]] inline auto traced_row(constant imaging_lens_prescription& lens, const uint index) -> Row {
     constexpr float small = 0x1p-7F;

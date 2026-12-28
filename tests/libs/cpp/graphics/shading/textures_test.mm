@@ -59,7 +59,7 @@ auto weight(const Filter& filter, double apart) -> double {
 auto wrapped(shading_texture_wrap wrap, int index, int size) -> std::optional<int> {
     const auto cycle = [index](int period) { return ((index % period) + period) % period; };
     switch (wrap) {
-    case shading_texture_wrap_black:
+    case shading_texture_wrap_transparent_black:
         return index >= 0 && index < size ? std::optional{index} : std::nullopt;
     case shading_texture_wrap_clamp:
         return std::clamp(index, 0, size - 1);

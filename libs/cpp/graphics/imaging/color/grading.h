@@ -29,14 +29,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_zone_curve : ui
 } imaging_zone_curve;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_hue_curve_kind : uint32_t {
-    imaging_hue_curve_kind_hue_hue,
-    imaging_hue_curve_kind_hue_sat,
-    imaging_hue_curve_kind_hue_lum,
-    imaging_hue_curve_kind_lum_sat,
-    imaging_hue_curve_kind_sat_sat,
-    imaging_hue_curve_kind_lum_lum,
-    imaging_hue_curve_kind_sat_lum,
-    imaging_hue_curve_kind_hue_fx
+    imaging_hue_curve_kind_hue_vs_hue,
+    imaging_hue_curve_kind_hue_vs_saturation,
+    imaging_hue_curve_kind_hue_vs_luma,
+    imaging_hue_curve_kind_luma_vs_saturation,
+    imaging_hue_curve_kind_saturation_vs_saturation,
+    imaging_hue_curve_kind_luma_vs_luma,
+    imaging_hue_curve_kind_saturation_vs_luma,
+    imaging_hue_curve_kind_hue_effects
 } imaging_hue_curve_kind;
 
 typedef struct SUBJECT(color) imaging_grading_settings {
@@ -405,14 +405,14 @@ private:
     const float3 weights = float3(parameters.luminance);
     const float3 hsy = parameters.style.to_hsy(color, weights);
     const float level = parameters.style.applied<false>(float3(hsy.z)).x;
-    const float3 hued = curves(float3(hsy.x), uint3(imaging_hue_curve_kind_hue_hue, imaging_hue_curve_kind_hue_sat, imaging_hue_curve_kind_hue_lum), float3(hsy.x, 1.0F, 1.0F));
-    const float3 leveled = curves(float3(hsy.y, level, level), uint3(imaging_hue_curve_kind_sat_sat, imaging_hue_curve_kind_lum_sat, imaging_hue_curve_kind_lum_lum), float3(hsy.y, 1.0F, level));
+    const float3 hued = curves(float3(hsy.x), uint3(imaging_hue_curve_kind_hue_vs_hue, imaging_hue_curve_kind_hue_vs_saturation, imaging_hue_curve_kind_hue_vs_luma), float3(hsy.x, 1.0F, 1.0F));
+    const float3 leveled = curves(float3(hsy.y, level, level), uint3(imaging_hue_curve_kind_saturation_vs_saturation, imaging_hue_curve_kind_luma_vs_saturation, imaging_hue_curve_kind_luma_vs_luma), float3(hsy.y, 1.0F, level));
     const float3 shares = metal::max(float3(leveled.xy, hued.y), 0.0F);
     const float saturation = shares.x * shares.y * shares.z;
     const float luma_gain = 1.0F - (1.0F - metal::max(hued.z, 0.0F)) * metal::min(saturation, 1.0F);
     const float luma = parameters.style.applied<true>(float3(leveled.z)).x;
     const float hue = metal::fract(hued.x);
-    const float2 shifts = curves(float2(saturation, hue), uint2(imaging_hue_curve_kind_sat_lum, imaging_hue_curve_kind_hue_fx), float2(1.0F, 0.0F));
+    const float2 shifts = curves(float2(saturation, hue), uint2(imaging_hue_curve_kind_saturation_vs_luma, imaging_hue_curve_kind_hue_effects), float2(1.0F, 0.0F));
     const float saturation_gain = metal::max(shifts.x, 0.0F);
     const float graded = metal::select(luma * luma_gain * saturation_gain, luma + (luma_gain + saturation_gain - 2.0F) * 0.1F, parameters.style.style == imaging_grading_style_log);
     return parameters.style.from_hsy(float3(hue + shifts.y, saturation, graded), weights);

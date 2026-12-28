@@ -38,13 +38,13 @@
         "gesso": { "source": "studies/evidence/masonry/coats.md 6: 400 to 500 um, 15 to 20 coats", "thickness": 3e-5, "coats": 15, "shrinkage": 0.5, "leveling": 0.006, "cling": 0.6, "porosity": 0.4, "hardness": 0.15, "roughness": 0.6, "ior": 1.5 }
     },
     "material_pigmentation": {
-        "lime": { "source": "Slaked lime at half the volume of the dry film, as its pores take the other half", "colorants": [{ "name": "lime", "pigment": "pigment_lime", "share": 0.5 }], "chalking": 0.6 },
+        "lime": { "source": "Slaked lime at half the volume of the dry film, as its pores take the other half", "colorants": [{ "name": "lime", "pigment": "shading_pigment_lime", "share": 0.5 }], "chalking": 0.6 },
         "aged_lime": {
             "source": "studies/evidence/masonry/coats.md 2: 0.658 0.597 0.497, fitted by the two-flux film to 0.669 0.577 0.507",
             "colorants": [
-                { "name": "lime", "pigment": "pigment_lime", "share": 0.45 },
-                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.0084 },
-                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0017 }
+                { "name": "lime", "pigment": "shading_pigment_lime", "share": 0.45 },
+                { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.0084 },
+                { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.0017 }
             ],
             "chalking": 0.6
         },
@@ -52,52 +52,52 @@
         "ultramarine_lime": {
             "source": "Coarse grade, two steps over the measured one, which tints lime less and keeps its hue. Share worked out for a color of 0.22 0.26 0.60",
             "colorants": [
-                { "name": "lime", "pigment": "pigment_lime", "share": 0.4 },
-                { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.04, "grind": 2.0 }
+                { "name": "lime", "pigment": "shading_pigment_lime", "share": 0.4 },
+                { "name": "ultramarine", "pigment": "shading_pigment_ultramarine", "share": 0.04, "grind": 2.0 }
             ],
             "chalking": 0.6
         },
         "ultramarine_oil": {
             "source": "The measured grade with the little white that lets its blue show. Share worked out for a color of 0.01 0.02 0.27",
             "colorants": [
-                { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.25 },
-                { "name": "zinc_white", "pigment": "pigment_zinc_white", "share": 0.05 }
+                { "name": "ultramarine", "pigment": "shading_pigment_ultramarine", "share": 0.25 },
+                { "name": "zinc_white", "pigment": "shading_pigment_zinc_white", "share": 0.05 }
             ]
         },
         "viridian": {
             "source": "Looks like turquoise by day, within a CIEDE2000 of 0.4, and parts from it by 2.6 under 2700 K and by 4.7 under high pressure sodium, worked out from the measured pigments",
             "colorants": [
-                { "name": "zinc_white", "pigment": "pigment_zinc_white", "share": 0.16 },
-                { "name": "viridian", "pigment": "pigment_viridian", "share": 0.05 },
-                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.02 }
+                { "name": "zinc_white", "pigment": "shading_pigment_zinc_white", "share": 0.16 },
+                { "name": "viridian", "pigment": "shading_pigment_viridian", "share": 0.05 },
+                { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.02 }
             ]
         },
         "turquoise": {
             "source": "Shares fitted to the color of viridian by day",
             "colorants": [
-                { "name": "zinc_white", "pigment": "pigment_zinc_white", "share": 0.16 },
-                { "name": "cobalt_turquoise", "pigment": "pigment_cobalt_turquoise", "share": 0.0453 },
-                { "name": "cobalt_blue", "pigment": "pigment_cobalt_blue", "share": 0.003 },
-                { "name": "chrome_yellow", "pigment": "pigment_chrome_yellow", "share": 0.0031 }
+                { "name": "zinc_white", "pigment": "shading_pigment_zinc_white", "share": 0.16 },
+                { "name": "cobalt_turquoise", "pigment": "shading_pigment_cobalt_turquoise", "share": 0.0453 },
+                { "name": "cobalt_blue", "pigment": "shading_pigment_cobalt_blue", "share": 0.003 },
+                { "name": "chrome_yellow", "pigment": "shading_pigment_chrome_yellow", "share": 0.0031 }
             ]
         },
         "whiting": {
             "source": "Whiting taken to scatter as lime does",
             "colorants": [
-                { "name": "whiting", "pigment": "pigment_lime", "share": 0.5 },
-                { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.0004 }
+                { "name": "whiting", "pigment": "shading_pigment_lime", "share": 0.5 },
+                { "name": "ultramarine", "pigment": "shading_pigment_ultramarine", "share": 0.0004 }
             ],
             "chalking": 0.8
         },
-        "gypsum": { "source": "Whiting or gypsum taken to scatter as lime does", "colorants": [{ "name": "whiting", "pigment": "pigment_lime", "share": 0.55 }] },
-        "scale": { "source": "Calcite in crystals coarser than the grains of slaked lime, which scatter less for their volume. How much coarser is an estimate", "colorants": [{ "name": "calcite", "pigment": "pigment_lime", "share": 0.5, "grind": 1.5 }] },
+        "gypsum": { "source": "Whiting or gypsum taken to scatter as lime does", "colorants": [{ "name": "whiting", "pigment": "shading_pigment_lime", "share": 0.55 }] },
+        "scale": { "source": "Calcite in crystals coarser than the grains of slaked lime, which scatter less for their volume. How much coarser is an estimate", "colorants": [{ "name": "calcite", "pigment": "shading_pigment_lime", "share": 0.5, "grind": 1.5 }] },
         "scum": { "source": "Lime soap grayed by what it holds of skin and dirt. An estimate", "colorants": [{ "name": "lime_soap", "pigment": { "color": [0.72, 0.68, 0.58], "scattering": 30000.0 }, "share": 0.65 }] },
         "cream": {
             "source": "An estimate",
             "colorants": [
-                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0019 },
-                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.012 }
+                { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.0019 },
+                { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.012 }
             ]
         },
         "stone": { "base": "cream", "colorants": { "ivory_black": { "share": 0.019 }, "yellow_ochre": { "share": 0.091 } }, "hunger": 0.5 },
@@ -106,9 +106,9 @@
         "sage": {
             "source": "An estimate",
             "colorants": [
-                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.00602 },
-                { "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.0155 }
+                { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.00602 },
+                { "name": "chrome_oxide_green", "pigment": "shading_pigment_chrome_oxide_green", "share": 0.0155 }
             ],
             "hunger": 0.4
         },
@@ -118,13 +118,13 @@
         "white_lead": {
             "source": "An estimate",
             "colorants": [
-                { "name": "lead_white", "pigment": "pigment_lead_white", "share": 0.35 },
-                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.004 }
+                { "name": "lead_white", "pigment": "shading_pigment_lead_white", "share": 0.35 },
+                { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.004 }
             ],
             "chalking": 0.35
         },
-        "iron_red": { "source": "An estimate", "colorants": [{ "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.3 }] },
-        "yellow_clay": { "source": "An estimate", "colorants": [{ "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.35 }] }
+        "iron_red": { "source": "An estimate", "colorants": [{ "name": "iron_oxide_red", "pigment": "shading_pigment_iron_oxide_red", "share": 0.3 }] },
+        "yellow_clay": { "source": "An estimate", "colorants": [{ "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.35 }] }
     },
     "material_fronts": {
         "rubbed": { "source": "An estimate, in years", "preference": { "edge": 2.0, "pit": -1.5, "reach": 0.004, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.09, "delay": 60.0, "speed": 0.0006, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5 }, "seed": 18 },
@@ -178,10 +178,10 @@
             "pigments": {
                 "source": "An estimate",
                 "colorants": [
-                    { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03 },
-                    { "name": "lime", "pigment": "pigment_lime", "share": 0.35 },
-                    { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.012 },
-                    { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.003 }
+                    { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.03 },
+                    { "name": "lime", "pigment": "shading_pigment_lime", "share": 0.35 },
+                    { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.012 },
+                    { "name": "iron_oxide_red", "pigment": "shading_pigment_iron_oxide_red", "share": 0.003 }
                 ],
                 "chalking": 0.2
             }
@@ -192,10 +192,10 @@
             "pigments": {
                 "source": "An estimate",
                 "colorants": [
-                    { "name": "lime", "pigment": "pigment_lime", "share": 0.3 },
-                    { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.03 },
-                    { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.006 },
-                    { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.01 }
+                    { "name": "lime", "pigment": "shading_pigment_lime", "share": 0.3 },
+                    { "name": "ultramarine", "pigment": "shading_pigment_ultramarine", "share": 0.03 },
+                    { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.006 },
+                    { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.01 }
                 ],
                 "hunger": 0.3,
                 "chalking": 0.2
@@ -204,15 +204,15 @@
         "oil_paint": { "film": "oil", "pigments": "cream", "strokes": "brush" },
         "emulsion": { "film": "emulsion", "pigments": "sage", "strokes": "roller" },
         "red_oxide": { "source": "Iron oxide in oil, one coat", "film": { "base": "oil", "coats": 1, "roughness": 0.65, "haze": 0.0 }, "pigments": "iron_red", "strokes": "brush" },
-        "red_lead": { "source": "Red lead in linseed oil, one coat", "base": "red_oxide", "film": { "roughness": 0.5 }, "pigments": { "colorants": [{ "name": "red_lead", "pigment": "pigment_red_lead", "share": 0.35 }] } },
+        "red_lead": { "source": "Red lead in linseed oil, one coat", "base": "red_oxide", "film": { "roughness": 0.5 }, "pigments": { "colorants": [{ "name": "red_lead", "pigment": "shading_pigment_red_lead", "share": 0.35 }] } },
         "zinc_primer": { "source": "Zinc dust, matte. An estimate", "base": "red_oxide", "film": { "thickness": 7.5e-5, "porosity": 0.2, "roughness": 0.8 }, "pigments": { "colorants": [{ "name": "zinc_dust", "pigment": { "color": [0.3, 0.31, 0.33], "scattering": 300000.0 }, "share": 0.6 }] }, "strokes": "spray" },
         "enamel": {
             "source": "Alkyd over primer, 2 coats of 45 um. An estimate",
             "film": { "base": "oil", "thickness": 4.5e-5, "leveling": 0.002, "roughness": 0.42, "haze": 0.0 },
             "pigments": {
                 "colorants": [
-                    { "name": "phthalo_green", "pigment": "pigment_phthalo_green", "share": 0.3 },
-                    { "name": "iron_oxide_yellow", "pigment": "pigment_iron_oxide_yellow", "share": 0.035 }
+                    { "name": "phthalo_green", "pigment": "shading_pigment_phthalo_green", "share": 0.3 },
+                    { "name": "iron_oxide_yellow", "pigment": "shading_pigment_iron_oxide_yellow", "share": 0.035 }
                 ],
                 "chalking": 0.12
             },
@@ -290,8 +290,8 @@
                     "film": { "thickness": 1.5e-5, "coats": 2, "leveling": 0.001, "cling": 0.6, "roughness": 0.35, "ior": 1.5 },
                     "pigments": {
                         "colorants": [
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.1 },
-                            { "name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.2 }
+                            { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.1 },
+                            { "name": "phthalo_blue", "pigment": "shading_pigment_phthalo_blue", "share": 0.2 }
                         ]
                     },
                     "flakes": "aluminum"
@@ -302,17 +302,17 @@
         "candy": {
             "source": "A dyed clear over bright flake, 2 coats. The dye is an estimate",
             "base": "metallic",
-            "coats": { "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.02 }] } }, "clear": { "film": { "coats": 2 }, "pigments": { "colorants": [{ "name": "dye", "pigment": { "color": [0.45, 0.004, 0.006], "scattering": 6000.0 }, "share": 0.3 }] } } }
+            "coats": { "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.02 }] } }, "clear": { "film": { "coats": 2 }, "pigments": { "colorants": [{ "name": "dye", "pigment": { "color": [0.45, 0.004, 0.006], "scattering": 6000.0 }, "share": 0.3 }] } } }
         },
-        "coarse_metallic": { "base": "metallic", "coats": { "color": { "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2 }] }, "flakes": "coarse_aluminum" }, "clear": { "pigments": { "colorants": [] } } } },
-        "pearl": { "base": "coarse_metallic", "coats": { "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.18 }] }, "flakes": "mica" } } },
+        "coarse_metallic": { "base": "metallic", "coats": { "color": { "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.2 }] }, "flakes": "coarse_aluminum" }, "clear": { "pigments": { "colorants": [] } } } },
+        "pearl": { "base": "coarse_metallic", "coats": { "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.18 }] }, "flakes": "mica" } } },
         "varnished": { "coats": [{ "name": "varnish", "base": "varnish" }] },
         "shellac": { "source": "French polish, 40 um in all. An estimate", "coats": [{ "name": "polish", "film": "shellac", "pigments": { "colorants": [{ "name": "resin", "pigment": { "color": [0.6, 0.2, 0.02], "scattering": 2500.0 }, "share": 0.5 }] } }] },
         "urushi": {
             "source": "studies/evidence/masonry/coats.md 7: about 30 um a layer. Red ground, black and a brown clear coat over it",
             "coats": [
                 { "name": "ground", "film": { "base": "urushi", "roughness": 0.2 }, "pigments": "iron_red" },
-                { "name": "color", "film": "urushi", "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.15 }] } },
+                { "name": "color", "film": "urushi", "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.15 }] } },
                 { "name": "clear", "film": { "base": "urushi", "roughness": 0.025 }, "pigments": { "colorants": [{ "name": "lacquer", "pigment": { "color": [0.3, 0.06, 0.012], "scattering": 2500.0 }, "share": 0.5 }] } }
             ]
         },

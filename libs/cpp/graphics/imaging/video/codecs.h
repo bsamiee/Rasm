@@ -34,12 +34,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_color : ui
     imaging_jpeg_color_luminance = 0x01U,
     imaging_jpeg_color_rgb = 0x03U,
     imaging_jpeg_color_cmyk = 0x04U,
-    imaging_jpeg_color_ratio444 = 0x13U,
+    imaging_jpeg_color_ycbcr_444 = 0x13U,
     imaging_jpeg_color_ycck = 0x14U,
-    imaging_jpeg_color_ratio422 = 0x113U,
-    imaging_jpeg_color_ratio411 = 0x213U,
-    imaging_jpeg_color_ratio420 = 0x1113U,
-    imaging_jpeg_color_ratio410 = 0x1213U
+    imaging_jpeg_color_ycbcr_422 = 0x113U,
+    imaging_jpeg_color_ycbcr_411 = 0x213U,
+    imaging_jpeg_color_ycbcr_420 = 0x1113U,
+    imaging_jpeg_color_ycbcr_410 = 0x1213U
 } imaging_jpeg_color;
 
 typedef struct SUBJECT(quality) imaging_jpeg {

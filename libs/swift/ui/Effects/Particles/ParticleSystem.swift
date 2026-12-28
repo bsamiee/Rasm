@@ -306,7 +306,7 @@ extension ParticleSystem {
         var resizing = imaging_resizing()
         (resizing.columns, resizing.rows, resizing.pixels) = (UInt32(width), UInt32(height), pixels)
         resizing.region = shading_sample_region(left: left, top: top, right: left + side, bottom: top + side)
-        (resizing.shrinking, resizing.growing, resizing.across, resizing.down) = (.mitchell, .mitchell, .transparentBlack, .transparentBlack)
+        (resizing.shrinking, resizing.growing, resizing.across, resizing.down) = (.mitchell, .mitchell, .transparent_black, .transparent_black)
         return Pass.Plan(
             unsafe imaging_resizing_plan, resizing, size: SIMD2(square.width, square.height), reading: [imaging_resizing_role.picture: .texture(picture)], writing: [.resized: .texture(square)],
             library: .imaging)
@@ -354,7 +354,7 @@ extension SimulationRow where Row == simulation_particle_origin {
         _ width: Float, of picture: Field = .picture(.content), by lane: field_lane = .w, in region: CGRect = .init(x: 0, y: 0, width: 1, height: 1), leaving moment: Following,
         of birth: simulation_particle_birth? = nil, lasting life: Following? = nil, seed: UInt32 = 0
     ) -> Self {
-        var source = simulation_particle_grid_source.coarseSand
+        var source = simulation_particle_grid_source.coarse_sand
         (source.width, source.birth.radius, source.shape.lane, source.seed) = (width, width / 2, lane, seed)
         source.birth = birth ?? source.birth
         let limits: [FieldMember<simulation_particle_grid_source>] = life.map { life in [.varying(\.birth.life, following: life)] } ?? []

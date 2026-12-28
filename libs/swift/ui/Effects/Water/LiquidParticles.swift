@@ -22,7 +22,7 @@ public import ShadingLayout
     public var cellSize: EffectLength = .share(8.0 / 1080)
     public var seed: UInt32 = 0
     public var body: LayerBody = LayerBody(
-        outline: .picture, surface: LayerSurface(profile: LayerProfile(rise: 12, width: 12), material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 12)))
+        outline: .picture, surface: LayerSurface(profile: LayerProfile(rise: 12, width: 12), material: .glass(shading_dielectric.water, dispersion: 0), backing: LayerBacking(thickness: 12)))
     public var substeps: Int = 2
     public var clock: SimulationClock = .init()
     public var id: Int = 0

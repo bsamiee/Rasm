@@ -101,7 +101,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto known_texel(const metal::texture2d<float, metal::access::read> level, const int2 at) -> float4 { return texel(level, at, shading_texture_wrap_black, shading_texture_wrap_black); }
+inline auto known_texel(const metal::texture2d<float, metal::access::read> level, const int2 at) -> float4 { return texel(level, at, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black); }
 
 inline auto straight(const float4 weighed) -> float3 { return weighed.rgb / metal::max(weighed.a, FLT_MIN); }
 

@@ -19,7 +19,8 @@ IncludeCategories:
 
 # --- [MACROS]
 
-AttributeMacros: [MEANING, UCLASS, UENUM, UINTERFACE, USTRUCT]
+AttributeMacros: [EQUATABLE, MEANING, MEMBER, PROPERTY, REFERENCE, SENDABLE, UCLASS, UENUM, UINTERFACE, USTRUCT]
+Macros: ["PRESET(record, look)=const record look", "PRESETS(record, look)=const record look[]"]
 StatementMacros: [GENERATED_BODY, UFUNCTION, UPROPERTY]
 WhitespaceSensitiveMacros: [AROUND, DERIVED, HELD, SEEN, SURFACE]
 

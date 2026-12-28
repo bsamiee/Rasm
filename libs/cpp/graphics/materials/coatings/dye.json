@@ -4,6 +4,6 @@
         "madder": { "color": [0.35, 0.03, 0.018], "depth": 0.8, "mottling": 0.12, "reach": 0.25, "seed": 2 },
         "weld": { "color": [0.72, 0.47, 0.03], "depth": 0.8, "mottling": 0.12, "reach": 0.25, "seed": 3 },
         "walnut": { "color": [0.075, 0.03, 0.011], "depth": 0.45, "absorption": 0.7, "mottling": 0.2, "reach": 0.12, "seed": 4 },
-        "chart_moderate_red_on_wool": { "source": "Chip 9 of the ColorChecker chart. The wool is the undyed yarn of material_yarn/aran", "color": "color_chart_moderate_red", "ground": [0.62, 0.57, 0.47], "depth": 1.0, "mottling": 0.05, "reach": 0.1, "seed": 5 }
+        "chart_moderate_red_on_wool": { "source": "Chip 9 of the ColorChecker chart. The wool is the undyed yarn of material_yarn/aran", "color": "shading_measured_color_chart_moderate_red", "ground": [0.62, 0.57, 0.47], "depth": 1.0, "mottling": 0.05, "reach": 0.1, "seed": 5 }
     }
 }

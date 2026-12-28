@@ -126,7 +126,7 @@ static_assert(sizeof(chart_rows) == 664U && alignof(chart_rows) == 8U && __built
 
 // --- [PLACES]
 
-MEANING("Page point at a share of each scale") static inline packed_float2 chart_frame_point(const chart_frame frame, const float across, const float up) {
+MEANING("Page point at a share of each scale") MEMBER(chart_frame, point(self:across:up:)) static inline packed_float2 chart_frame_point(const chart_frame frame, const float across, const float up) {
     const float angle = frame.start + frame.sweep * across;
     const float radius = frame.extent.x + (frame.extent.y - frame.extent.x) * up;
     const bool turning = frame.layout == chart_layout_round;
@@ -134,7 +134,7 @@ MEANING("Page point at a share of each scale") static inline packed_float2 chart
     return point;
 }
 
-MEANING("Shares of the two scales under a point of the page") static inline packed_float2 chart_frame_shares(const chart_frame frame, const float right, const float down) {
+MEANING("Shares of the two scales under a point of the page") MEMBER(chart_frame, shares(self:right:down:)) static inline packed_float2 chart_frame_shares(const chart_frame frame, const float right, const float down) {
     const float turn = 6.2831855F;
     const float x = right - frame.origin.x;
     const float y = down - frame.origin.y;
@@ -149,11 +149,11 @@ MEANING("Shares of the two scales under a point of the page") static inline pack
     return shares;
 }
 
-MEANING("Page point of a pair of values") static inline packed_float2 chart_frame_place(const chart_frame frame, const float across, const float up) {
+MEANING("Page point of a pair of values") MEMBER(chart_frame, place(self:across:up:)) static inline packed_float2 chart_frame_place(const chart_frame frame, const float across, const float up) {
     return chart_frame_point(frame, shading_value_scale_share(frame.across, across), shading_value_scale_share(frame.up, up));
 }
 
-MEANING("Values under a point of the page") static inline packed_float2 chart_frame_values(const chart_frame frame, const float right, const float down) {
+MEANING("Values under a point of the page") MEMBER(chart_frame, values(self:right:down:)) static inline packed_float2 chart_frame_values(const chart_frame frame, const float right, const float down) {
     const packed_float2 shares = chart_frame_shares(frame, right, down);
     const packed_float2 values = {shading_value_scale_value(frame.across, shares.x), shading_value_scale_value(frame.up, shares.y)};
     return values;
@@ -161,7 +161,7 @@ MEANING("Values under a point of the page") static inline packed_float2 chart_fr
 
 #ifndef __METAL_VERSION__
 
-MEANING("Length on the page of both scales, around a center that of the outermost turn and the way from one radius to the other") static inline packed_float2 chart_frame_lengths(
+MEANING("Length on the page of both scales, around a center that of the outermost turn and the way from one radius to the other") PROPERTY(chart_frame, lengths) static inline packed_float2 chart_frame_lengths(
     const chart_frame frame) {
     const bool turning = frame.layout == chart_layout_round;
     const float outermost = __builtin_fmaxf(frame.extent.x, frame.extent.y);
@@ -169,7 +169,7 @@ MEANING("Length on the page of both scales, around a center that of the outermos
     return lengths;
 }
 
-MEANING("Page whose units are the pixels of a target") static inline chart_page chart_page_flat(const float width, const float height, const shading_color_encoding encoding) {
+MEANING("Page whose units are the pixels of a target") MEMBER(chart_page, init(width:height:encoding:)) static inline chart_page chart_page_flat(const float width, const float height, const shading_color_encoding encoding) {
     const chart_page page = {{{{2.0F / width, 0.0F, 0.0F, 0.0F}, {0.0F, -2.0F / height, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {-1.0F, 1.0F, 0.0F, 1.0F}}}, {width, height}, encoding};
     return page;
 }

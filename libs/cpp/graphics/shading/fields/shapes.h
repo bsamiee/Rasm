@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_distance_field 
 
 typedef enum __attribute__((enum_extensibility(closed))) field_limit : uint32_t {
     field_limit_repeats MEANING("Repeats that stand in one another at once") = 3U,
-    field_limit_stack = 8U,
+    field_limit_stack_depth = 8U,
     field_limit_instructions = 1024U
 } field_limit;
 
@@ -75,7 +75,7 @@ typedef struct LANES("distance", "carried", "width", "covered") SUBJECT(form) fi
         MEANING("Distances to the outline of a traced figure in red, below 0 inside it, for the figures that read a picture. An array holds one in each layer, as a stag and a date");
     field_placement place SUBJECT(pattern);
     float joined PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance apart at which two figures of a plain list still run together, in any order, 0 to keep their corners") SUBJECT(pattern);
-    uint32_t depth PARAMETER(parameter_unit_one, 0, field_limit_stack, "Shapes its own joins hold at once, 0 for a plain list that takes in every figure");
+    uint32_t depth PARAMETER(parameter_unit_one, 0, field_limit_stack_depth, "Shapes its own joins hold at once, 0 for a plain list that takes in every figure");
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
@@ -952,7 +952,7 @@ template <typename Number, typename Pictures = No_pictures>
     }
 }
 
-template <typename Number = float, typename Slots = metal::make_integer_sequence<ushort, field_limit_stack>, typename Carried = Uncarried>
+template <typename Number = float, typename Slots = metal::make_integer_sequence<ushort, field_limit_stack_depth>, typename Carried = Uncarried>
 struct Shape_stack;
 
 template <typename Number, ushort... Slot, typename Carried>
@@ -1026,7 +1026,7 @@ struct Shape_program {
 
     template <typename Number>
     [[gnu::always_inline]] auto operator()(const Number x, const Number y) const -> Shape_sample<Number> {
-        return extent.depth <= 2U ? walked<metal::make_integer_sequence<ushort, 2>>(x, y) : walked<metal::make_integer_sequence<ushort, field_limit_stack>>(x, y);
+        return extent.depth <= 2U ? walked<metal::make_integer_sequence<ushort, 2>>(x, y) : walked<metal::make_integer_sequence<ushort, field_limit_stack_depth>>(x, y);
     }
 };
 
@@ -1310,7 +1310,7 @@ template <typename Read>
     const auto drawn = [&] {
         return depth == 0U && figures.count > 1U ? listed()
                : depth <= 2U                     ? programmed(metal::make_integer_sequence<ushort, 2>{})
-                                                 : programmed(metal::make_integer_sequence<ushort, field_limit_stack>{});
+                                                 : programmed(metal::make_integer_sequence<ushort, field_limit_stack_depth>{});
     };
     return figures.count != 0U ? drawn() : Field_sample(float4(INFINITY, 0.0F, 0.0F, 0.0F));
 }

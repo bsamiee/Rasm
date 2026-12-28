@@ -28,7 +28,7 @@ TEST_CASE("White light keeps its whole energy and stays white in the star of any
     CAPTURE(iris.blades, iris.roundness, iris.seed, dispersion);
     @autoreleasepool {
         const test::metal::Operation_stage stage{129U, 97U};
-        const imaging_diffraction diffraction{.iris = iris, .radius = 0.003F, .scale = 1000.0F, .dispersion = dispersion, .gamut = shading_rec709_gamut};
+        const imaging_diffraction diffraction{.iris = iris, .radius = 0.003F, .scale = 1000.0F, .dispersion = dispersion, .gamut = shading_color_gamut_rec709};
         const auto clear = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
         const auto alone = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture);
         const auto hung = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = clear}});

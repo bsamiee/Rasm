@@ -34,7 +34,7 @@ public sealed record DistanceProgram(Seq<field_instruction> Steps, [property: De
             .Bind(static run => run.Copies.Map((copy, index) => copy with { second = new Vector4(1f, 0f, index == run.Copies.Count - 1 ? run.Read.Count : 1f, 0f) }) + run.Read).Strict();
         Seq<(Picture Picture, bool Layered)> pictures = outline.Pictures.Distinct().Strict();
         return from single in Fault.Unless(pictures.Count <= 1, ImagingReason.Miscounted, pictures.Count)
-               from fitting in Fault.Unless(outline.Depth <= (int)field_limit.stack && steps.Count <= (int)field_limit.instructions, ImagingReason.Oversize, (outline.Depth, steps.Count))
+               from fitting in Fault.Unless(outline.Depth <= (int)field_limit.stack_depth && steps.Count <= (int)field_limit.instructions, ImagingReason.Oversize, (outline.Depth, steps.Count))
                select new DistanceProgram(steps, outline.Depth) { Distances = pictures.Head };
     }
 

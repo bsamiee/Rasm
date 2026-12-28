@@ -42,7 +42,7 @@ public import ShadingLayout
     public func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let shot = try shot(reading, at: .seconds(frame.context.time), in: textures.session.shared.instance(self), graph)
         func field(_ texture: any MTLTexture, lanes: Range<Int> = 0..<4, scale: Float = 1) -> Field {
-            .picture(.texture(texture), fit: fit, across: .transparentBlack, down: .transparentBlack, scale: scale, lanes: lanes)
+            .picture(.texture(texture), fit: fit, across: .transparent_black, down: .transparent_black, scale: scale, lanes: lanes)
         }
         return switch (reading, shot.map { shot in (texture: shot.picture.texture, pace: shot.pace) }) {
         case (.picture, let (texture, _)?): field(texture)

@@ -39,7 +39,7 @@ internal static class Layers {
            };
 
     internal static imaging_layer Stated(BlendingSpace space, BlendingMode mode)
-        => new() { blending = space.Parameters(mode), opacity = 1f, alpha = shading_blend_operator.src_over };
+        => new() { blending = space.Parameters(mode), opacity = 1f, alpha = shading_blend_operator.source_over };
 
     internal static unsafe PlannedOperation Stated(Picture backdrop, Seq<LaidPicture> layers) {
         Picture[] named = [.. layers.Bind(static layer => layer.Named).Distinct()];

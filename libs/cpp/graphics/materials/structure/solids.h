@@ -29,7 +29,7 @@ enum { material_solid_figures = 3, material_solid_inclusions = 2, material_solid
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_solid_constituent : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_solid_constituent : uint32_t {
     material_solid_constituent_matrix,
     material_solid_constituent_inclusion,
     material_solid_constituent_crack,

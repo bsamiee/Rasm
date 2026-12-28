@@ -122,7 +122,7 @@ MEANING("Pixels a sprite covers in full where it is sharp") static inline float 
 
 // --- [PRESETS]
 
-PRESET effect_sprites effect_sprites_standard = {.tiles = 8U, .rounds = 16U, .taps = 8U, .finished = 0x1p-9F, .fill = 0.3F, .support = 3.0F, .sun = {0.0F, 0.0F, 1.0F}};
+PRESET(effect_sprites, standard) = {.tiles = 8U, .rounds = 16U, .taps = 8U, .finished = 0x1p-9F, .fill = 0.3F, .support = 3.0F, .sun = {0.0F, 0.0F, 1.0F}};
 
 #ifndef __METAL_VERSION__
 

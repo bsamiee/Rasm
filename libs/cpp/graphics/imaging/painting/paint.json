@@ -1,19 +1,19 @@
 {
     "imaging_paint_pigment": {
-        "yellow_ochre": { "source": "Grain, density and staining as usual for natural ochre", "body": "pigment_yellow_ochre", "share": 0.5, "grain": 4.0, "density": 3000.0, "staining": 0.3 },
-        "chrome_yellow": { "source": "Grain, density and staining as usual for lead chromate", "body": "pigment_chrome_yellow", "share": 0.5, "grain": 0.5, "density": 5900.0, "staining": 0.3 },
-        "vermilion": { "source": "Grain, density and staining as usual for mercuric sulfide", "body": "pigment_vermilion", "share": 0.5, "grain": 3.0, "density": 8100.0, "staining": 0.2 },
-        "iron_oxide_red": { "source": "Grain, density and staining as usual for synthetic iron oxide", "body": "pigment_iron_oxide_red", "share": 0.5, "grain": 0.4, "density": 5000.0, "staining": 0.6 },
-        "burnt_umber": { "source": "Grain, density and staining as usual for burnt umber", "body": "pigment_burnt_umber", "share": 0.5, "grain": 3.0, "density": 3500.0, "staining": 0.4 },
-        "raw_umber": { "source": "Grain, density and staining as usual for raw umber", "body": "pigment_raw_umber", "share": 0.5, "grain": 3.0, "density": 3300.0, "staining": 0.35 },
-        "ultramarine": { "source": "Grain, density and staining as usual for ultramarine", "body": "pigment_ultramarine", "share": 0.45, "grain": 4.0, "density": 2350.0, "staining": 0.15 },
-        "cobalt_blue": { "source": "Grain, density and staining as usual for cobalt aluminate", "body": "pigment_cobalt_blue", "share": 0.45, "grain": 2.0, "density": 4200.0, "staining": 0.15 },
-        "phthalo_blue": { "source": "Grain, density and staining as usual for copper phthalocyanine", "body": "pigment_phthalo_blue", "share": 0.3, "grain": 0.1, "density": 1600.0, "staining": 0.85 },
-        "phthalo_green": { "source": "Grain, density and staining as usual for chlorinated copper phthalocyanine", "body": "pigment_phthalo_green", "share": 0.3, "grain": 0.1, "density": 2000.0, "staining": 0.85 },
-        "viridian": { "source": "Grain, density and staining as usual for hydrated chromium oxide", "body": "pigment_viridian", "share": 0.45, "grain": 5.0, "density": 3300.0, "staining": 0.1 },
-        "ivory_black": { "source": "Grain, density and staining as usual for bone black", "body": "pigment_ivory_black", "share": 0.45, "grain": 3.0, "density": 2500.0, "staining": 0.3 },
-        "lead_white": { "source": "Grain, density and staining as usual for basic lead carbonate", "body": "pigment_lead_white", "share": 0.45, "grain": 1.0, "density": 6700.0, "staining": 0.2 },
-        "titanium_white": { "source": "Grain, density and staining as usual for rutile", "body": "pigment_titanium_white", "share": 0.35, "grain": 0.25, "density": 4200.0, "staining": 0.4 }
+        "yellow_ochre": { "source": "Grain, density and staining as usual for natural ochre", "body": "shading_pigment_yellow_ochre", "share": 0.5, "grain": 4.0, "density": 3000.0, "staining": 0.3 },
+        "chrome_yellow": { "source": "Grain, density and staining as usual for lead chromate", "body": "shading_pigment_chrome_yellow", "share": 0.5, "grain": 0.5, "density": 5900.0, "staining": 0.3 },
+        "vermilion": { "source": "Grain, density and staining as usual for mercuric sulfide", "body": "shading_pigment_vermilion", "share": 0.5, "grain": 3.0, "density": 8100.0, "staining": 0.2 },
+        "iron_oxide_red": { "source": "Grain, density and staining as usual for synthetic iron oxide", "body": "shading_pigment_iron_oxide_red", "share": 0.5, "grain": 0.4, "density": 5000.0, "staining": 0.6 },
+        "burnt_umber": { "source": "Grain, density and staining as usual for burnt umber", "body": "shading_pigment_burnt_umber", "share": 0.5, "grain": 3.0, "density": 3500.0, "staining": 0.4 },
+        "raw_umber": { "source": "Grain, density and staining as usual for raw umber", "body": "shading_pigment_raw_umber", "share": 0.5, "grain": 3.0, "density": 3300.0, "staining": 0.35 },
+        "ultramarine": { "source": "Grain, density and staining as usual for ultramarine", "body": "shading_pigment_ultramarine", "share": 0.45, "grain": 4.0, "density": 2350.0, "staining": 0.15 },
+        "cobalt_blue": { "source": "Grain, density and staining as usual for cobalt aluminate", "body": "shading_pigment_cobalt_blue", "share": 0.45, "grain": 2.0, "density": 4200.0, "staining": 0.15 },
+        "phthalo_blue": { "source": "Grain, density and staining as usual for copper phthalocyanine", "body": "shading_pigment_phthalo_blue", "share": 0.3, "grain": 0.1, "density": 1600.0, "staining": 0.85 },
+        "phthalo_green": { "source": "Grain, density and staining as usual for chlorinated copper phthalocyanine", "body": "shading_pigment_phthalo_green", "share": 0.3, "grain": 0.1, "density": 2000.0, "staining": 0.85 },
+        "viridian": { "source": "Grain, density and staining as usual for hydrated chromium oxide", "body": "shading_pigment_viridian", "share": 0.45, "grain": 5.0, "density": 3300.0, "staining": 0.1 },
+        "ivory_black": { "source": "Grain, density and staining as usual for bone black", "body": "shading_pigment_ivory_black", "share": 0.45, "grain": 3.0, "density": 2500.0, "staining": 0.3 },
+        "lead_white": { "source": "Grain, density and staining as usual for basic lead carbonate", "body": "shading_pigment_lead_white", "share": 0.45, "grain": 1.0, "density": 6700.0, "staining": 0.2 },
+        "titanium_white": { "source": "Grain, density and staining as usual for rutile", "body": "shading_pigment_titanium_white", "share": 0.35, "grain": 0.25, "density": 4200.0, "staining": 0.4 }
     },
     "imaging_paint_palette": {
         "watercolor": { "pigments": ["chrome_yellow", "yellow_ochre", "vermilion", "iron_oxide_red", "ultramarine", "phthalo_blue", "viridian", "ivory_black"], "count": 8, "binder": 1.4, "roughness": 0.9 },

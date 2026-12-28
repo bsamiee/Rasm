@@ -63,7 +63,7 @@ struct Resampler {
     const auto light = [&](const int tap) {
         const int at = wrapped_index(axis.beyond, center + tap, int(axis.texels));
         const int held = axis.first + at;
-        const bool lies = at >= 0 && (axis.beyond != shading_texture_wrap_black || (held >= 0 && held <= last));
+        const bool lies = at >= 0 && (axis.beyond != shading_texture_wrap_transparent_black || (held >= 0 && held <= last));
         const auto read = [&] {
             const uint2 place = position * along.yx + uint(metal::clamp(held, 0, last)) * along;
             return picture.read(axis.transposed != 0U ? place.yx : place);

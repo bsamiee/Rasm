@@ -81,7 +81,7 @@ static_assert(sizeof(simulation_discharge_parameters) == 56U && alignof(simulati
 
 // --- [PRESETS]
 
-PRESET simulation_branch_parameters simulation_branch_parameters_fibrous_root = {
+PRESET(simulation_branch_parameters, fibrous_root) = {
     .spacing = 0.004F,
     .reach = 0.03F,
     .clearance = 0.0025F,
@@ -97,7 +97,7 @@ PRESET simulation_branch_parameters simulation_branch_parameters_fibrous_root = 
     .seed = {.seed = 1},
     .girth = {.tip = 0.00015F, .widest = 0.004F, .power = 2.0F, .thickening = 0.001F}
 };
-PRESET simulation_branch_parameters simulation_branch_parameters_tree_root = {
+PRESET(simulation_branch_parameters, tree_root) = {
     .spacing = 0.012F,
     .reach = 0.06F,
     .clearance = 0.006F,
@@ -113,7 +113,7 @@ PRESET simulation_branch_parameters simulation_branch_parameters_tree_root = {
     .seed = {.seed = 1},
     .girth = {.tip = 0.00015F, .widest = 0.01F, .power = 2.0F, .thickening = 0.004F}
 };
-PRESET simulation_branch_parameters simulation_branch_parameters_leaf_vein = {
+PRESET(simulation_branch_parameters, leaf_vein) = {
     .spacing = 0.0012F,
     .reach = 0.012F,
     .clearance = 0.0009F,
@@ -128,7 +128,7 @@ PRESET simulation_branch_parameters simulation_branch_parameters_leaf_vein = {
     .seed = {.seed = 1},
     .girth = {.tip = 3.0e-5F, .widest = 0.0009F, .power = 3.0F}
 };
-PRESET simulation_branch_parameters simulation_branch_parameters_coral = {
+PRESET(simulation_branch_parameters, coral) = {
     .spacing = 0.02F,
     .reach = 0.09F,
     .clearance = 0.014F,
@@ -144,7 +144,7 @@ PRESET simulation_branch_parameters simulation_branch_parameters_coral = {
     .seed = {.seed = 1},
     .girth = {.tip = 0.005F, .widest = 0.03F, .power = 2.6F, .thickening = 0.01F}
 };
-PRESET simulation_branch_parameters simulation_branch_parameters_crack = {
+PRESET(simulation_branch_parameters, crack) = {
     .spacing = 0.05F,
     .reach = 0.25F,
     .clearance = 0.035F,
@@ -159,19 +159,19 @@ PRESET simulation_branch_parameters simulation_branch_parameters_crack = {
     .seed = {.seed = 1},
     .girth = {.tip = 0.0001F, .widest = 0.0015F, .power = 4.0F}
 };
-PRESET simulation_discharge_parameters simulation_discharge_parameters_lightning = {
+PRESET(simulation_discharge_parameters, lightning) = {
     .step = 40.0F, .speed = 2.0e5F, .exponent = 2.5F, .pull = 0.6F, .least = 180.0F, .strikes = 1U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.006F, .widest = 0.08F, .power = 2.0F}
 };
-PRESET simulation_discharge_parameters simulation_discharge_parameters_crawler = {
+PRESET(simulation_discharge_parameters, crawler) = {
     .step = 40.0F, .speed = 2.0e5F, .exponent = 1.6F, .pull = 0.25F, .least = 120.0F, .strikes = 3U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.006F, .widest = 0.08F, .power = 2.0F}
 };
-PRESET simulation_discharge_parameters simulation_discharge_parameters_arc = {
+PRESET(simulation_discharge_parameters, arc) = {
     .step = 0.006F, .speed = 80.0F, .exponent = 7.0F, .pull = 3.0F, .least = 0.024F, .strikes = 1U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.00015F, .widest = 0.0012F, .power = 2.0F}
 };
-PRESET simulation_discharge_parameters simulation_discharge_parameters_lichtenberg_figure = {
+PRESET(simulation_discharge_parameters, lichtenberg_figure) = {
     .step = 0.004F, .speed = 1.0e5F, .exponent = 1.6F, .least = 0.008F, .strikes = 1U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.0001F, .widest = 0.003F, .power = 2.2F}
 };
-PRESET simulation_discharge_parameters simulation_discharge_parameters_mineral_dendrite = {
+PRESET(simulation_discharge_parameters, mineral_dendrite) = {
     .step = 0.0004F, .speed = 1.0e-10F, .exponent = 0.8F, .strikes = 1U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.0002F, .widest = 0.0009F, .power = 3.0F}
 };
 

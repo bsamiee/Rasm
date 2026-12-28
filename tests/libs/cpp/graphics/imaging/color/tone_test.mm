@@ -99,7 +99,7 @@ TEST_CASE("Each curve shows light as its paper or Khronos states", "[gpu][color]
 TEST_CASE("The ACES 2 rendering for 100 nits shows neutral light on its published tone scale, and the inverse returns the scene", "[gpu][color]") {
     constexpr auto scene = std::to_array<std::array<float, 4>>({{0.18F, 0.18F, 0.18F, 1}, {1, 1, 1, 1}, {4, 4, 4, 1}, {0.3F, 0.2F, 0.1F, 1}});
     constexpr std::array published{0.1F, 0.4576F, 0.7872F};
-    const auto rendering = imaging_aces_rendering_for(100, shading_rec709_gamut);
+    const auto rendering = imaging_aces_rendering_for(100, shading_color_gamut_rec709);
     with_image(scene.size(), 1, [&](const Image& image) {
         const Image atlas{.gpu = image.gpu, .extent = MTLSizeMake(imaging_aces_table_width, imaging_aces_table_rows, 1)};
         const auto tables = image.plane(atlas.pass("imaging_aces_table", {}, {image.uniform(rendering)}), imaging_aces_table_width);
@@ -117,7 +117,7 @@ TEST_CASE("The ACES 2 rendering for 100 nits shows neutral light on its publishe
 }
 
 TEST_CASE("The ACES rendering for a display of 100 nits has the lightness ACES 2 publishes for its white and its middle gray", "[color]") {
-    const auto rendering = imaging_aces_rendering_for(100, shading_rec709_gamut);
+    const auto rendering = imaging_aces_rendering_for(100, shading_color_gamut_rec709);
     CHECK_THAT(rendering.limit_j, Catch::Matchers::WithinAbs(100, 1e-3));
     CHECK_THAT(rendering.mid_j, Catch::Matchers::WithinAbs(34.0965, 1e-3));
 }

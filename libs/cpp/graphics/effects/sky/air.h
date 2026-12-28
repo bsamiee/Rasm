@@ -133,7 +133,7 @@ static_assert(
 
 // --- [PRESETS]
 
-PRESET effect_sky_air effect_sky_air_earth SOURCE("Haze as AERONET measured it over Beijing and Kanpur, 411 skies, level 2 at 555 nm") = {
+PRESET(effect_sky_air, earth) SOURCE("Haze as AERONET measured it over Beijing and Kanpur, 411 skies, level 2 at 555 nm") = {
     .matter =
         {{.extinction = 1.3558e-5F, .power = 4.0F, .color = {1.0F, 1.0F, 1.0F}, .thickness = 8000.0F, .phase = {.first = {.alpha = 1.0F}}},
             {.extinction = 1.881e-6F, .spectrum = {0.0662F, 0.4577F, 1.3349F, 0.9186F}, .height = 25000.0F, .thickness = 15000.0F, .profile = effect_sky_profile_layer},
@@ -149,7 +149,7 @@ PRESET effect_sky_air effect_sky_air_earth SOURCE("Haze as AERONET measured it o
     .top = 1.0e5F
 };
 
-PRESET effect_sky_body effect_sky_body_sun = {.direction = {0.0F, 1.0F, 0.0F}, .angular_radius = 0.00465F, .light = {1.0F, 1.0F, 1.0F}, .limb = 0.6F};
+PRESET(effect_sky_body, sun) = {.direction = {0.0F, 1.0F, 0.0F}, .angular_radius = 0.00465F, .light = {1.0F, 1.0F, 1.0F}, .limb = 0.6F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

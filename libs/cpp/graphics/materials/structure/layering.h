@@ -111,7 +111,7 @@ typedef struct SUBJECT(pattern) material_accretion {
 #endif
 } material_accretion;
 
-typedef enum material_contact : uint32_t { material_contact_lamina, material_contact_bed } material_contact;
+typedef enum __attribute__((enum_extensibility(closed))) material_contact : uint32_t { material_contact_lamina, material_contact_bed } material_contact;
 
 typedef struct SUBJECT(pattern) material_seam {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Mean thickness of the seam on a contact") USUAL(0.0F, 0.02F);

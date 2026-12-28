@@ -13,7 +13,7 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_texture_wrap : uint32_t {
-    shading_texture_wrap_black MEANING("Nothing lies past an edge"),
+    shading_texture_wrap_transparent_black MEANING("Nothing lies past an edge"),
     shading_texture_wrap_clamp MEANING("The pixels of an edge go on past it"),
     shading_texture_wrap_periodic MEANING("The picture starts again past an edge, as a tile does"),
     shading_texture_wrap_mirror MEANING("The picture turns back at an edge, as in a mirror")
@@ -183,7 +183,7 @@ static inline auto wrapped_index(const shading_texture_wrap wrap, const Index in
         const Index positive = metal::select(remainder, remainder + period, remainder < 0);
         return wrap == shading_texture_wrap_mirror ? metal::min(positive, period - 1 - positive) : positive;
     };
-    return metal::all(inside) ? index : period > 0 ? cycled() : metal::select(metal::min(metal::max(index, Index(0)), Index(extent - 1)), Index(-1), wrap == shading_texture_wrap_black && !inside);
+    return metal::all(inside) ? index : period > 0 ? cycled() : metal::select(metal::min(metal::max(index, Index(0)), Index(extent - 1)), Index(-1), wrap == shading_texture_wrap_transparent_black && !inside);
 }
 
 static inline auto wrapped_point(const shading_texture_wrap across, const shading_texture_wrap down, const float2 point, const float2 size, const float2 offset = float2(0.0F)) -> float3 {
@@ -196,7 +196,7 @@ static inline auto wrapped_point(const shading_texture_wrap across, const shadin
             return float2(wrap == shading_texture_wrap_mirror ? metal::min(span, period - span) : metal::select(turn, turn + period, turn < 0.0F), 1.0F);
         };
         const float at = point[axis] + offset[axis];
-        const float covered = wrap == shading_texture_wrap_black ? metal::saturate(0.5F + metal::min(at, size[axis] - at)) : 1.0F;
+        const float covered = wrap == shading_texture_wrap_transparent_black ? metal::saturate(0.5F + metal::min(at, size[axis] - at)) : 1.0F;
         const bool placed = metal::isfinite(point[axis]) && metal::isfinite(offset[axis]) && size[axis] > 0.0F;
         return !placed ? float2(0.0F) : period > 0.0F ? cycled() : float2(metal::clamp(at, 0.5F, size[axis] - 0.5F), covered);
     };
@@ -386,7 +386,7 @@ static constexpr auto wrapped_table() -> metal::array<metal::array<metal::sample
 
 constexpr constant auto wrapped_samplers = wrapped_table<metal::s_address::clamp_to_zero, metal::s_address::clamp_to_edge, metal::s_address::repeat, metal::s_address::mirrored_repeat>();
 
-static_assert(shading_texture_wrap_black == 0U && shading_texture_wrap_clamp == 1U && shading_texture_wrap_periodic == 2U && shading_texture_wrap_mirror == 3U);
+static_assert(shading_texture_wrap_transparent_black == 0U && shading_texture_wrap_clamp == 1U && shading_texture_wrap_periodic == 2U && shading_texture_wrap_mirror == 3U);
 
 static inline auto trilinear(const metal::texture2d<float, metal::access::sample> texture, const float2 point, const float level, const shading_texture_wrap across, const shading_texture_wrap down)
     -> float4 {

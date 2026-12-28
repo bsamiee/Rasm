@@ -56,7 +56,7 @@ def in_order($book; $record): if type != "object" then . else . as $held | [$boo
 def declared($book; $record; $symbol): reduce assigned($book; $record; literal) as $part ({lists: [], held: null};
         if $part.looks == null then .held |= setpath($part.path; $part.text)
         else "\($symbol)_\($part.name)" as $name | [$part.looks | to_entries[] | "\($name)_\(.key)" as $entry | .value | declared($book; $part.part; $entry)] as $entries
-            | .lists += [$entries[].lists[], "PRESET \($part.part) \($name)[] = {\($entries | map(.text) | join(", "))};"] | .held |= setpath($part.path; "{\($name), \($entries | length)}") end)
+            | .lists += [$entries[].lists[], "static const \($part.part) \($name)[] = {\($entries | map(.text) | join(", "))};"] | .held |= setpath($part.path; "{\($name), \($entries | length)}") end)
     | {lists, text: (.held | in_order($book; $record) | braced)};
 
 def headers(first): . as $book | first, (.included[] | select(owned($book.own)) | "#include \"\(relative)\"");

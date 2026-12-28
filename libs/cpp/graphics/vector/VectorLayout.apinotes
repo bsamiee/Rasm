@@ -1,6 +1,0 @@
----
-Name: VectorLayout
-Enumerators:
-    - { Name: vector_none, SwiftName: vector_shape.absentIndex }
-Functions:
-    - { Name: vector_length_in_pixels, SwiftName: 'vector_length_unit.pixelLength(of:self:in:)' }

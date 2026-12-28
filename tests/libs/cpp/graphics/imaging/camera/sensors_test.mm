@@ -40,7 +40,7 @@ auto quiet(std::uint32_t rows) -> imaging_sensor_capture {
         .height = 1.0e-6F * pitch * static_cast<float>(rows),
         .temperature = 293.0F,
         .seed = {.seed = 7, .draw = 1U, .stream = 0U},
-        .working = shading_rec709_gamut
+        .working = shading_color_gamut_rec709
     };
 }
 

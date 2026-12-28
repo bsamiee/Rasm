@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_sampler material_sampler;
+typedef struct REFERENCE SENDABLE material_sampler material_sampler;
 
 typedef struct material_points {
     void* places MEANING("RGBA32Float. Point of the material in meters, with coverage above 0 in the last lane where a surface is seen");

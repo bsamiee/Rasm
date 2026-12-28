@@ -31,88 +31,88 @@ static_assert(sizeof(shading_measured_color) == 28U && alignof(shading_measured_
 
 // --- [PIGMENTS]
 
-PRESET shading_pigment pigment_titanium_white SOURCE(
+PRESET(shading_pigment, titanium_white) SOURCE(
     "US 4908391 Table II, scattering of 0.12 rutile by volume. Color assumed. Index of Gettens and Stout, Painting Materials, 1942. Grain assumed at the 0.2 um that scatters most") = {
     .color = {0.9F, 0.9F, 0.88F}, .scattering = 1.48e+06F, .index = 2.71F, .grain = 0.2F, .packing = 0.12F
 };
-PRESET shading_pigment pigment_zinc_white SOURCE(
+PRESET(shading_pigment, zinc_white) SOURCE(
     "fligt/revigo-spectra, CC0, oil film of 100 um. Index of Gettens and Stout, Painting Materials, 1942. Grain fitted to the fall of scattering with wavelength") = {
     .color = {0.836F, 0.85F, 0.795F}, .scattering = 3.4e+05F, .index = 2.01F, .grain = 0.13F, .packing = 0.22F, .reflectance = {0.747F, 0.822F, 0.843F, 0.849F, 0.845F, 0.841F, 0.84F, 0.845F}
 };
-PRESET shading_pigment pigment_lead_white SOURCE(
+PRESET(shading_pigment, lead_white) SOURCE(
     "fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint. Index of Gettens and Stout, Painting Materials, 1942. Grain fitted to the fall of scattering with wavelength") = {
     .color = {0.93F, 0.928F, 0.871F}, .scattering = 6.4e+04F, .index = 2.02F, .grain = 0.15F, .reflectance = {0.842F, 0.891F, 0.91F, 0.921F, 0.927F, 0.928F, 0.928F, 0.935F}
 };
-PRESET shading_pigment pigment_chalk SOURCE(
+PRESET(shading_pigment, chalk) SOURCE(
     "fligt/revigo-spectra, CC0, oil film of 100 um. Index of Gettens and Stout, Painting Materials, 1942. Grain fitted to the fall of scattering with wavelength") = {
     .color = {0.231F, 0.224F, 0.121F}, .scattering = 1.0e+03F, .index = 1.6F, .grain = 0.16F, .packing = 0.47F, .reflectance = {0.097F, 0.14F, 0.191F, 0.213F, 0.224F, 0.225F, 0.229F, 0.233F}
 };
-PRESET shading_pigment pigment_lime SOURCE("Assumed, no measurement found") = {.color = {0.87F, 0.86F, 0.82F}, .scattering = 9.0e+04F};
-PRESET shading_pigment pigment_chrome_yellow SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint") = {
+PRESET(shading_pigment, lime) SOURCE("Assumed, no measurement found") = {.color = {0.87F, 0.86F, 0.82F}, .scattering = 9.0e+04F};
+PRESET(shading_pigment, chrome_yellow) SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint") = {
     .color = {0.674F, 0.206F, 0.0F}, .scattering = 2.3e+05F, .reflectance = {0.013F, 0.011F, 0.012F, 0.052F, 0.256F, 0.458F, 0.511F, 0.558F}
 };
-PRESET shading_pigment pigment_yellow_ochre SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 40040, French JCLES. Scattering assumed") = {
+PRESET(shading_pigment, yellow_ochre) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 40040, French JCLES. Scattering assumed") = {
     .color = {0.445F, 0.174F, 0.064F}, .scattering = 2.0e+05F, .reflectance = {0.081F, 0.08F, 0.088F, 0.12F, 0.193F, 0.28F, 0.361F, 0.434F}
 };
-PRESET shading_pigment pigment_yellow_ochre_sahara SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 40130, French Sahara. Scattering assumed") = {
+PRESET(shading_pigment, yellow_ochre_sahara) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 40130, French Sahara. Scattering assumed") = {
     .color = {0.158F, 0.1F, 0.065F}, .scattering = 2.0e+05F, .reflectance = {0.072F, 0.069F, 0.069F, 0.084F, 0.108F, 0.125F, 0.136F, 0.154F}
 };
-PRESET shading_pigment pigment_iron_oxide_yellow SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 48000, iron oxide 920. Scattering assumed") = {
+PRESET(shading_pigment, iron_oxide_yellow) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 48000, iron oxide 920. Scattering assumed") = {
     .color = {0.459F, 0.229F, 0.067F}, .scattering = 2.0e+05F, .reflectance = {0.085F, 0.09F, 0.099F, 0.145F, 0.262F, 0.354F, 0.374F, 0.398F}
 };
-PRESET shading_pigment pigment_iron_oxide_orange SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 48060, iron oxide 960. Scattering assumed") = {
+PRESET(shading_pigment, iron_oxide_orange) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 48060, iron oxide 960. Scattering assumed") = {
     .color = {0.34F, 0.119F, 0.065F}, .scattering = 2.0e+05F, .reflectance = {0.079F, 0.073F, 0.076F, 0.092F, 0.126F, 0.197F, 0.281F, 0.342F}
 };
-PRESET shading_pigment pigment_iron_oxide_red SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 48100, iron oxide 110 M. Scattering assumed") = {
+PRESET(shading_pigment, iron_oxide_red) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 48100, iron oxide 110 M. Scattering assumed") = {
     .color = {0.233F, 0.064F, 0.055F}, .scattering = 2.0e+05F, .reflectance = {0.066F, 0.056F, 0.054F, 0.055F, 0.066F, 0.111F, 0.189F, 0.257F}
 };
-PRESET shading_pigment pigment_cadmium_orange SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 21100, no. 1. Scattering assumed") = {
+PRESET(shading_pigment, cadmium_orange) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 21100, no. 1. Scattering assumed") = {
     .color = {0.698F, 0.07F, 0.044F}, .scattering = 2.0e+05F, .reflectance = {0.075F, 0.051F, 0.049F, 0.05F, 0.068F, 0.23F, 0.573F, 0.76F}
 };
-PRESET shading_pigment pigment_red_lead SOURCE(
+PRESET(shading_pigment, red_lead) SOURCE(
     "fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint. Index of Gettens and Stout, Painting Materials, 1942. Grain assumed within the 1 to 50 um of webexhibits.org/pigments") = {
     .color = {0.712F, 0.041F, 0.0F}, .scattering = 2.2e+04F, .index = 2.42F, .grain = 7.0F, .reflectance = {0.011F, 0.01F, 0.01F, 0.01F, 0.033F, 0.226F, 0.604F, 0.717F}
 };
-PRESET shading_pigment pigment_vermilion SOURCE(
+PRESET(shading_pigment, vermilion) SOURCE(
     "fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint. Index of Gettens and Stout, Painting Materials, 1942. Grain assumed within the 1 to 30 um of webexhibits.org/pigments") = {
     .color = {0.338F, 0.018F, 0.016F}, .scattering = 5.5e+04F, .index = 2.99F, .grain = 5.0F, .reflectance = {0.022F, 0.022F, 0.02F, 0.022F, 0.026F, 0.067F, 0.238F, 0.475F}
 };
-PRESET shading_pigment pigment_raw_umber SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 40610, Cyprus raw. Scattering assumed") = {
+PRESET(shading_pigment, raw_umber) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 40610, Cyprus raw. Scattering assumed") = {
     .color = {0.115F, 0.06F, 0.049F}, .scattering = 1.0e+05F, .reflectance = {0.061F, 0.047F, 0.048F, 0.053F, 0.065F, 0.076F, 0.093F, 0.13F}
 };
-PRESET shading_pigment pigment_burnt_umber SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 40720, Cyprus dark. Scattering assumed") = {
+PRESET(shading_pigment, burnt_umber) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 40720, Cyprus dark. Scattering assumed") = {
     .color = {0.063F, 0.046F, 0.047F}, .scattering = 1.0e+05F, .reflectance = {0.052F, 0.046F, 0.046F, 0.048F, 0.045F, 0.05F, 0.057F, 0.07F}
 };
-PRESET shading_pigment pigment_chrome_oxide_green SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 44204, DD. Scattering assumed") = {
+PRESET(shading_pigment, chrome_oxide_green) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 44204, DD. Scattering assumed") = {
     .color = {0.139F, 0.151F, 0.089F}, .scattering = 2.0e+05F, .reflectance = {0.131F, 0.074F, 0.096F, 0.157F, 0.184F, 0.103F, 0.105F, 0.234F}
 };
-PRESET shading_pigment pigment_viridian SOURCE(
+PRESET(shading_pigment, viridian) SOURCE(
     "fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint. Mean of the three indices and grain assumed within the 1 to 10 um of webexhibits.org/pigments") = {
     .color = {0.0F, 0.029F, 0.021F}, .scattering = 9.7e+03F, .index = 1.79F, .grain = 3.0F, .reflectance = {0.016F, 0.02F, 0.037F, 0.047F, 0.019F, 0.008F, 0.007F, 0.009F}
 };
-PRESET shading_pigment pigment_phthalo_green SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 23000, dark bluish. Scattering assumed") = {
+PRESET(shading_pigment, phthalo_green) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 23000, dark bluish. Scattering assumed") = {
     .color = {0.026F, 0.044F, 0.052F}, .scattering = 3.0e+04F, .reflectance = {0.047F, 0.049F, 0.069F, 0.059F, 0.034F, 0.03F, 0.033F, 0.046F}
 };
-PRESET shading_pigment pigment_phthalo_blue SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 23050. Scattering assumed") = {
+PRESET(shading_pigment, phthalo_blue) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 23050. Scattering assumed") = {
     .color = {0.048F, 0.046F, 0.102F}, .scattering = 3.0e+04F, .reflectance = {0.079F, 0.107F, 0.089F, 0.051F, 0.041F, 0.045F, 0.049F, 0.059F}
 };
-PRESET shading_pigment pigment_cobalt_turquoise SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 45750, light. Scattering assumed as cobalt blue") = {
+PRESET(shading_pigment, cobalt_turquoise) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 45750, light. Scattering assumed as cobalt blue") = {
     .color = {0.0F, 0.258F, 0.38F}, .scattering = 8.5e+04F, .reflectance = {0.211F, 0.425F, 0.461F, 0.365F, 0.202F, 0.079F, 0.076F, 0.186F}
 };
-PRESET shading_pigment pigment_cobalt_blue SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um") = {
+PRESET(shading_pigment, cobalt_blue) SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um") = {
     .color = {0.0F, 0.023F, 0.171F}, .scattering = 8.7e+04F, .packing = 0.18F, .reflectance = {0.144F, 0.168F, 0.124F, 0.046F, 0.008F, 0.005F, 0.006F, 0.016F}
 };
-PRESET shading_pigment pigment_ultramarine SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um, scattering above 0.5 um taken as below it. Index of Gettens and Stout, Painting Materials, 1942. Grain "
+PRESET(shading_pigment, ultramarine) SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um, scattering above 0.5 um taken as below it. Index of Gettens and Stout, Painting Materials, 1942. Grain "
                                                 "assumed within the 1 to 50 um of webexhibits.org/pigments") = {
     .color = {0.003F, 0.0F, 0.07F}, .scattering = 1.0e+04F, .index = 1.5F, .grain = 2.0F, .packing = 0.36F, .reflectance = {0.063F, 0.073F, 0.017F, 0.006F, 0.003F, 0.002F, 0.002F, 0.003F}
 };
-PRESET shading_pigment pigment_ivory_black SOURCE(
+PRESET(shading_pigment, ivory_black) SOURCE(
     "Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 12000, genuine. Scattering from its ratio and the absorption of bone black in fligt/revigo-spectra, CC0, "
     "oil film of 100 um") = {.color = {0.05F, 0.044F, 0.052F}, .scattering = 3.1e+05F, .reflectance = {0.057F, 0.048F, 0.046F, 0.045F, 0.044F, 0.044F, 0.048F, 0.054F}};
-PRESET shading_pigment pigment_grape_black SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 12015. Scattering assumed as ivory black") = {
+PRESET(shading_pigment, grape_black) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 12015. Scattering assumed as ivory black") = {
     .color = {0.045F, 0.05F, 0.052F}, .scattering = 3.1e+05F, .reflectance = {0.056F, 0.05F, 0.05F, 0.05F, 0.05F, 0.049F, 0.044F, 0.047F}
 };
-PRESET shading_pigment pigment_aniline_black SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 24100. Scattering assumed as ivory black") = {
+PRESET(shading_pigment, aniline_black) SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque film of Kremer 24100. Scattering assumed as ivory black") = {
     .color = {0.039F, 0.036F, 0.047F}, .scattering = 3.1e+05F, .reflectance = {0.057F, 0.041F, 0.038F, 0.037F, 0.037F, 0.037F, 0.037F, 0.04F}
 };
 
@@ -120,7 +120,7 @@ PRESET shading_pigment pigment_aniline_black SOURCE("Deborah 2022 Hyperspectral 
 
 // --- [CONDUCTORS]
 
-PRESET shading_conductor conductor_aluminium SOURCE("refractiveindex.info main/Al/nk/McPeak") = {
+PRESET(shading_conductor, aluminium) SOURCE("refractiveindex.info main/Al/nk/McPeak") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -132,7 +132,7 @@ PRESET shading_conductor conductor_aluminium SOURCE("refractiveindex.info main/A
     .reflectance = {0.90618F, 0.91624F, 0.92258F},
     .edge = {0.88761F, 0.91841F, 0.9473F}
 };
-PRESET shading_conductor conductor_silver SOURCE("refractiveindex.info main/Ag/nk/McPeak") = {
+PRESET(shading_conductor, silver) SOURCE("refractiveindex.info main/Ag/nk/McPeak") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -144,7 +144,7 @@ PRESET shading_conductor conductor_silver SOURCE("refractiveindex.info main/Ag/n
     .reflectance = {0.98989F, 0.9876F, 0.97912F},
     .edge = {0.99376F, 0.99561F, 0.99891F}
 };
-PRESET shading_conductor conductor_gold SOURCE("refractiveindex.info main/Au/nk/McPeak") = {
+PRESET(shading_conductor, gold) SOURCE("refractiveindex.info main/Au/nk/McPeak") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -154,7 +154,7 @@ PRESET shading_conductor conductor_gold SOURCE("refractiveindex.info main/Au/nk/
     .reflectance = {1.0533F, 0.78328F, 0.34247F},
     .edge = {0.97209F, 1.0046F, 0.96568F}
 };
-PRESET shading_conductor conductor_copper SOURCE("refractiveindex.info main/Cu/nk/McPeak") = {
+PRESET(shading_conductor, copper) SOURCE("refractiveindex.info main/Cu/nk/McPeak") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -166,7 +166,7 @@ PRESET shading_conductor conductor_copper SOURCE("refractiveindex.info main/Cu/n
     .reflectance = {1.0463F, 0.68765F, 0.56172F},
     .edge = {0.9994F, 0.9634F, 0.95971F}
 };
-PRESET shading_conductor conductor_iron SOURCE("refractiveindex.info main/Fe/nk/Johnson") = {
+PRESET(shading_conductor, iron) SOURCE("refractiveindex.info main/Fe/nk/Johnson") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {2.1123F, 2.2953F, 2.4736F, 2.6081F, 2.6956F, 2.7805F, 2.8979F, 2.9496F, 2.941F, 2.8949F, 2.8891F, 2.919F, 2.893F, 2.86F, 2.8629F, 2.8697F}},
     .extinction =
@@ -176,7 +176,7 @@ PRESET shading_conductor conductor_iron SOURCE("refractiveindex.info main/Fe/nk/
     .reflectance = {0.52969F, 0.51316F, 0.49435F},
     .edge = {0.76502F, 0.76718F, 0.8014F}
 };
-PRESET shading_conductor conductor_austenitic_steel SOURCE("refractiveindex.info other/alloys/stainless steel/nk/Karlsson-austenitic") = {
+PRESET(shading_conductor, austenitic_steel) SOURCE("refractiveindex.info other/alloys/stainless steel/nk/Karlsson-austenitic") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -188,7 +188,7 @@ PRESET shading_conductor conductor_austenitic_steel SOURCE("refractiveindex.info
     .reflectance = {0.66946F, 0.63889F, 0.59847F},
     .edge = {0.78856F, 0.82332F, 0.87015F}
 };
-PRESET shading_conductor conductor_ferritic_steel SOURCE("refractiveindex.info other/alloys/stainless steel/nk/Karlsson-ferritic") = {
+PRESET(shading_conductor, ferritic_steel) SOURCE("refractiveindex.info other/alloys/stainless steel/nk/Karlsson-ferritic") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -200,7 +200,7 @@ PRESET shading_conductor conductor_ferritic_steel SOURCE("refractiveindex.info o
     .reflectance = {0.60451F, 0.58667F, 0.56801F},
     .edge = {0.81376F, 0.84663F, 0.90262F}
 };
-PRESET shading_conductor conductor_brass_70_30 SOURCE("refractiveindex.info other/alloys/Cu-Zn/nk/Querry-Cu70Zn30") = {
+PRESET(shading_conductor, brass_70_30) SOURCE("refractiveindex.info other/alloys/Cu-Zn/nk/Querry-Cu70Zn30") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {1.487F, 1.4269F, 1.278F, 1.0438F, 0.816F, 0.66114F, 0.573F, 0.51594F, 0.468F, 0.451F, 0.445F, 0.4445F, 0.444F, 0.44692F, 0.452F, 0.4575F}},
     .extinction =
@@ -208,7 +208,7 @@ PRESET shading_conductor conductor_brass_70_30 SOURCE("refractiveindex.info othe
     .reflectance = {0.90993F, 0.7783F, 0.4228F},
     .edge = {0.95196F, 0.97872F, 1.021F}
 };
-PRESET shading_conductor conductor_brass_85_15 SOURCE("refractiveindex.info other/alloys/Cu-Zn/nk/Querry-Cu85Zn15") = {
+PRESET(shading_conductor, brass_85_15) SOURCE("refractiveindex.info other/alloys/Cu-Zn/nk/Querry-Cu85Zn15") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {1.237F, 1.1064F, 0.999F, 0.91206F, 0.824F, 0.71244F, 0.583F, 0.48332F, 0.422F, 0.40224F, 0.393F, 0.389F, 0.386F, 0.386F, 0.386F, 0.386F}},
     .extinction =
@@ -216,7 +216,7 @@ PRESET shading_conductor conductor_brass_85_15 SOURCE("refractiveindex.info othe
     .reflectance = {0.91272F, 0.71409F, 0.41982F},
     .edge = {0.96578F, 1.0033F, 1.0562F}
 };
-PRESET shading_conductor conductor_brass_90_10 SOURCE("refractiveindex.info other/alloys/Cu-Zn/nk/Querry-Cu90Zn10") = {
+PRESET(shading_conductor, brass_90_10) SOURCE("refractiveindex.info other/alloys/Cu-Zn/nk/Querry-Cu90Zn10") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {1.156F, 1.0848F, 1.024F, 0.9695F, 0.912F, 0.82344F, 0.667F, 0.48638F, 0.377F, 0.34224F, 0.327F, 0.3185F, 0.311F, 0.30546F, 0.302F, 0.297F}},
     .extinction =
@@ -224,7 +224,7 @@ PRESET shading_conductor conductor_brass_90_10 SOURCE("refractiveindex.info othe
     .reflectance = {0.96263F, 0.71333F, 0.46404F},
     .edge = {0.97059F, 0.99368F, 1.0193F}
 };
-PRESET shading_conductor conductor_gold_silver_50_50 SOURCE("refractiveindex.info other/alloys/Au-Ag/nk/Rioux-Au50Ag50") = {
+PRESET(shading_conductor, gold_silver_50_50) SOURCE("refractiveindex.info other/alloys/Au-Ag/nk/Rioux-Au50Ag50") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -236,7 +236,7 @@ PRESET shading_conductor conductor_gold_silver_50_50 SOURCE("refractiveindex.inf
     .reflectance = {0.9305F, 0.89734F, 0.62279F},
     .edge = {0.96756F, 0.97653F, 1.0322F}
 };
-PRESET shading_conductor conductor_gold_silver_80_20 SOURCE("refractiveindex.info other/alloys/Au-Ag/nk/Rioux-Au80Ag20") = {
+PRESET(shading_conductor, gold_silver_80_20) SOURCE("refractiveindex.info other/alloys/Au-Ag/nk/Rioux-Au80Ag20") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -248,7 +248,7 @@ PRESET shading_conductor conductor_gold_silver_80_20 SOURCE("refractiveindex.inf
     .reflectance = {0.96554F, 0.84836F, 0.42468F},
     .edge = {0.96658F, 0.98612F, 1.0222F}
 };
-PRESET shading_conductor conductor_permalloy SOURCE("refractiveindex.info other/alloys/Ni-Fe/nk/Tikuisis_bare150nm") = {
+PRESET(shading_conductor, permalloy) SOURCE("refractiveindex.info other/alloys/Ni-Fe/nk/Tikuisis_bare150nm") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {1.7328F, 1.787F, 1.8492F, 1.9173F, 1.9896F, 2.0645F, 2.1409F, 2.2179F, 2.295F, 2.3716F, 2.4475F, 2.5225F, 2.5963F, 2.6688F, 2.74F, 2.8099F}},
     .extinction =
@@ -258,7 +258,7 @@ PRESET shading_conductor conductor_permalloy SOURCE("refractiveindex.info other/
     .reflectance = {0.65662F, 0.62587F, 0.57877F},
     .edge = {0.78333F, 0.81105F, 0.84924F}
 };
-PRESET shading_conductor conductor_nickel SOURCE("refractiveindex.info main/Ni/nk/Johnson") = {
+PRESET(shading_conductor, nickel) SOURCE("refractiveindex.info main/Ni/nk/Johnson") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {1.7197F, 1.71F, 1.7093F, 1.7376F, 1.7962F, 1.8306F, 1.8705F, 1.9292F, 1.958F, 1.9846F, 1.99F, 1.99F, 2.0139F, 2.0614F, 2.094F, 2.1284F}},
     .extinction =
@@ -268,7 +268,7 @@ PRESET shading_conductor conductor_nickel SOURCE("refractiveindex.info main/Ni/n
     .reflectance = {0.69701F, 0.64048F, 0.56337F},
     .edge = {0.81499F, 0.83406F, 0.87084F}
 };
-PRESET shading_conductor conductor_chromium SOURCE("refractiveindex.info main/Cr/nk/Johnson") = {
+PRESET(shading_conductor, chromium) SOURCE("refractiveindex.info main/Cr/nk/Johnson") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {1.9157F, 2.039F, 2.1835F, 2.3629F, 2.5975F, 2.8207F, 3.0275F, 3.1922F, 3.2198F, 3.192F, 3.1451F, 3.0955F, 3.0647F, 3.05F, 3.0594F, 3.0791F}},
     .extinction =
@@ -276,7 +276,7 @@ PRESET shading_conductor conductor_chromium SOURCE("refractiveindex.info main/Cr
     .reflectance = {0.54935F, 0.55605F, 0.55448F},
     .edge = {0.74062F, 0.7484F, 0.81403F}
 };
-PRESET shading_conductor conductor_titanium_evaporated SOURCE("refractiveindex.info main/Ti/nk/Johnson") = {
+PRESET(shading_conductor, titanium_evaporated) SOURCE("refractiveindex.info main/Ti/nk/Johnson") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -288,7 +288,7 @@ PRESET shading_conductor conductor_titanium_evaporated SOURCE("refractiveindex.i
     .reflectance = {0.61902F, 0.57932F, 0.54228F},
     .edge = {0.76853F, 0.79052F, 0.82062F}
 };
-PRESET shading_conductor conductor_titanium_sputtered SOURCE("refractiveindex.info main/Ti/nk/Palm") = {
+PRESET(shading_conductor, titanium_sputtered) SOURCE("refractiveindex.info main/Ti/nk/Palm") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -300,7 +300,7 @@ PRESET shading_conductor conductor_titanium_sputtered SOURCE("refractiveindex.in
     .reflectance = {0.44089F, 0.40045F, 0.36133F},
     .edge = {0.86484F, 0.90553F, 0.94621F}
 };
-PRESET shading_conductor conductor_titanium_nitride SOURCE("refractiveindex.info main/TiN/nk/Schnabel") = {
+PRESET(shading_conductor, titanium_nitride) SOURCE("refractiveindex.info main/TiN/nk/Schnabel") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -312,7 +312,7 @@ PRESET shading_conductor conductor_titanium_nitride SOURCE("refractiveindex.info
     .reflectance = {0.67147F, 0.40835F, 0.14976F},
     .edge = {0.97133F, 1.0614F, 1.0514F}
 };
-PRESET shading_conductor conductor_zinc SOURCE("refractiveindex.info main/Zn/nk/Werner-DFT") = {
+PRESET(shading_conductor, zinc) SOURCE("refractiveindex.info main/Zn/nk/Werner-DFT") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -324,7 +324,7 @@ PRESET shading_conductor conductor_zinc SOURCE("refractiveindex.info main/Zn/nk/
     .reflectance = {0.81048F, 0.84637F, 0.86509F},
     .edge = {0.76345F, 0.83503F, 0.8968F}
 };
-PRESET shading_conductor conductor_lead SOURCE("refractiveindex.info main/Pb/nk/Mathewson-298K") = {
+PRESET(shading_conductor, lead) SOURCE("refractiveindex.info main/Pb/nk/Mathewson-298K") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -336,7 +336,7 @@ PRESET shading_conductor conductor_lead SOURCE("refractiveindex.info main/Pb/nk/
     .reflectance = {0.65699F, 0.66072F, 0.69313F},
     .edge = {0.77559F, 0.77922F, 0.81352F}
 };
-PRESET shading_conductor conductor_tin SOURCE(
+PRESET(shading_conductor, tin) SOURCE(
     "refractiveindex.info main/Sn/nk/Golovashkin-293K, measured from 0.73 um on. Shorter waves are an estimate, the straight line through its first two points carried down") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {1.06F, 1.1386F, 1.2171F, 1.2957F, 1.3743F, 1.4529F, 1.5314F, 1.61F, 1.6886F, 1.7671F, 1.8457F, 1.9243F, 2.0029F, 2.0814F, 2.16F, 2.2386F}},
@@ -345,7 +345,7 @@ PRESET shading_conductor conductor_tin SOURCE(
     .reflectance = {0.82661F, 0.82767F, 0.83254F},
     .edge = {0.82826F, 0.84801F, 0.87285F}
 };
-PRESET shading_conductor conductor_magnesium SOURCE("refractiveindex.info main/Mg/nk/Palm") = {
+PRESET(shading_conductor, magnesium) SOURCE("refractiveindex.info main/Mg/nk/Palm") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -357,7 +357,7 @@ PRESET shading_conductor conductor_magnesium SOURCE("refractiveindex.info main/M
     .reflectance = {0.89243F, 0.88164F, 0.89393F},
     .edge = {0.8968F, 0.9136F, 0.94856F}
 };
-PRESET shading_conductor conductor_cobalt SOURCE("refractiveindex.info main/Co/nk/Johnson") = {
+PRESET(shading_conductor, cobalt) SOURCE("refractiveindex.info main/Co/nk/Johnson") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -369,14 +369,14 @@ PRESET shading_conductor conductor_cobalt SOURCE("refractiveindex.info main/Co/n
     .reflectance = {0.68296F, 0.65524F, 0.61604F},
     .edge = {0.79888F, 0.81959F, 0.85881F}
 };
-PRESET shading_conductor conductor_vanadium SOURCE("refractiveindex.info main/V/nk/Johnson") = {
+PRESET(shading_conductor, vanadium) SOURCE("refractiveindex.info main/V/nk/Johnson") = {
     .index = {.shortest = 0.38F, .interval = 0.025F, .values = {2.8562F, 3.191F, 3.514F, 3.6224F, 3.866F, 3.9023F, 3.8941F, 3.9908F, 3.843F, 3.6409F, 3.4341F, 3.2632F, 3.2032F, 3.18F, 3.19F, 3.2F}},
     .extinction =
         {.shortest = 0.38F, .interval = 0.025F, .values = {3.4473F, 3.4869F, 3.49F, 3.4489F, 3.3365F, 3.2303F, 3.1337F, 3.0285F, 3.0002F, 3.0102F, 3.037F, 3.0836F, 3.12F, 3.1511F, 3.1767F, 3.1991F}},
     .reflectance = {0.51925F, 0.53487F, 0.56698F},
     .edge = {0.72847F, 0.70033F, 0.71846F}
 };
-PRESET shading_conductor conductor_manganese SOURCE("refractiveindex.info main/Mn/nk/Johnson") = {
+PRESET(shading_conductor, manganese) SOURCE("refractiveindex.info main/Mn/nk/Johnson") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -388,7 +388,7 @@ PRESET shading_conductor conductor_manganese SOURCE("refractiveindex.info main/M
     .reflectance = {0.60264F, 0.57444F, 0.54109F},
     .edge = {0.7826F, 0.80183F, 0.83555F}
 };
-PRESET shading_conductor conductor_palladium SOURCE("refractiveindex.info main/Pd/nk/Johnson") = {
+PRESET(shading_conductor, palladium) SOURCE("refractiveindex.info main/Pd/nk/Johnson") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -400,7 +400,7 @@ PRESET shading_conductor conductor_palladium SOURCE("refractiveindex.info main/P
     .reflectance = {0.7327F, 0.6969F, 0.65238F},
     .edge = {0.83153F, 0.85181F, 0.88694F}
 };
-PRESET shading_conductor conductor_platinum SOURCE("refractiveindex.info main/Pt/nk/Rakic-BB") = {
+PRESET(shading_conductor, platinum) SOURCE("refractiveindex.info main/Pt/nk/Rakic-BB") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -412,7 +412,7 @@ PRESET shading_conductor conductor_platinum SOURCE("refractiveindex.info main/Pt
     .reflectance = {0.67895F, 0.63954F, 0.58363F},
     .edge = {0.79199F, 0.81905F, 0.85405F}
 };
-PRESET shading_conductor conductor_tungsten SOURCE("refractiveindex.info main/W/nk/Rakic-BB") = {
+PRESET(shading_conductor, tungsten) SOURCE("refractiveindex.info main/W/nk/Rakic-BB") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -424,7 +424,7 @@ PRESET shading_conductor conductor_tungsten SOURCE("refractiveindex.info main/W/
     .reflectance = {0.50611F, 0.49668F, 0.47663F},
     .edge = {0.71779F, 0.7293F, 0.74425F}
 };
-PRESET shading_conductor conductor_molybdenum SOURCE("refractiveindex.info main/Mo/nk/Querry") = {
+PRESET(shading_conductor, molybdenum) SOURCE("refractiveindex.info main/Mo/nk/Querry") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {4.507F, 4.4666F, 4.4951F, 4.6033F, 4.769F, 4.9505F, 5.0766F, 5.0684F, 5.01F, 4.9758F, 4.96F, 4.9437F, 4.919F, 4.8934F, 4.8362F, 4.7592F}},
     .extinction =
@@ -432,7 +432,7 @@ PRESET shading_conductor conductor_molybdenum SOURCE("refractiveindex.info main/
     .reflectance = {0.5939F, 0.60496F, 0.60046F},
     .edge = {0.66268F, 0.66009F, 0.67706F}
 };
-PRESET shading_conductor conductor_rhodium SOURCE("refractiveindex.info main/Rh/nk/Weaver") = {
+PRESET(shading_conductor, rhodium) SOURCE("refractiveindex.info main/Rh/nk/Weaver") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -442,7 +442,7 @@ PRESET shading_conductor conductor_rhodium SOURCE("refractiveindex.info main/Rh/
     .reflectance = {0.79709F, 0.76452F, 0.7421F},
     .edge = {0.80791F, 0.81822F, 0.83632F}
 };
-PRESET shading_conductor conductor_iridium SOURCE("refractiveindex.info main/Ir/nk/Schmitt-ALD") = {
+PRESET(shading_conductor, iridium) SOURCE("refractiveindex.info main/Ir/nk/Schmitt-ALD") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -454,14 +454,14 @@ PRESET shading_conductor conductor_iridium SOURCE("refractiveindex.info main/Ir/
     .reflectance = {0.74492F, 0.73385F, 0.70444F},
     .edge = {0.75878F, 0.78084F, 0.81039F}
 };
-PRESET shading_conductor conductor_niobium SOURCE("refractiveindex.info main/Nb/nk/Golovashkin-293K") = {
+PRESET(shading_conductor, niobium) SOURCE("refractiveindex.info main/Nb/nk/Golovashkin-293K") = {
     .index = {.shortest = 0.38F, .interval = 0.025F, .values = {1.5F, 1.5118F, 1.7628F, 1.9878F, 2.02F, 2.151F, 2.2152F, 2.2825F, 2.29F, 2.2716F, 2.275F, 2.27F, 2.23F, 2.2119F, 2.1478F, 2.1159F}},
     .extinction =
         {.shortest = 0.38F, .interval = 0.025F, .values = {2.99F, 2.9732F, 2.962F, 2.9943F, 3.04F, 3.0729F, 3.1133F, 3.1641F, 3.23F, 3.25F, 3.2682F, 3.349F, 3.38F, 3.4175F, 3.4525F, 3.582F}},
     .reflectance = {0.58064F, 0.55901F, 0.5616F},
     .edge = {0.80795F, 0.81559F, 0.85313F}
 };
-PRESET shading_conductor conductor_zirconium SOURCE("refractiveindex.info main/Zr/nk/Querry") = {
+PRESET(shading_conductor, zirconium) SOURCE("refractiveindex.info main/Zr/nk/Querry") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {1.636F, 1.7593F, 1.8857F, 2.0092F, 2.134F, 2.2727F, 2.4123F, 2.561F, 2.731F, 2.8858F, 3.0236F, 3.1544F, 3.274F, 3.3856F, 3.488F, 3.5782F}},
     .extinction =
@@ -469,7 +469,7 @@ PRESET shading_conductor conductor_zirconium SOURCE("refractiveindex.info main/Z
     .reflectance = {0.58378F, 0.57274F, 0.53448F},
     .edge = {0.74545F, 0.79254F, 0.85371F}
 };
-PRESET shading_conductor conductor_beryllium SOURCE("refractiveindex.info main/Be/nk/Rakic-BB") = {
+PRESET(shading_conductor, beryllium) SOURCE("refractiveindex.info main/Be/nk/Rakic-BB") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -481,7 +481,7 @@ PRESET shading_conductor conductor_beryllium SOURCE("refractiveindex.info main/B
     .reflectance = {0.53895F, 0.53341F, 0.53372F},
     .edge = {0.73055F, 0.73828F, 0.75484F}
 };
-PRESET shading_conductor conductor_bismuth SOURCE("refractiveindex.info main/Bi/nk/Hagemann") = {
+PRESET(shading_conductor, bismuth) SOURCE("refractiveindex.info main/Bi/nk/Hagemann") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -493,7 +493,7 @@ PRESET shading_conductor conductor_bismuth SOURCE("refractiveindex.info main/Bi/
     .reflectance = {0.56114F, 0.53082F, 0.49041F},
     .edge = {0.80996F, 0.84562F, 0.90449F}
 };
-PRESET shading_conductor conductor_indium SOURCE("refractiveindex.info main/In/nk/Mathewson-298K") = {
+PRESET(shading_conductor, indium) SOURCE("refractiveindex.info main/In/nk/Mathewson-298K") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -503,7 +503,7 @@ PRESET shading_conductor conductor_indium SOURCE("refractiveindex.info main/In/n
     .reflectance = {0.86149F, 0.85045F, 0.85198F},
     .edge = {0.87097F, 0.89093F, 0.92343F}
 };
-PRESET shading_conductor conductor_mercury SOURCE("refractiveindex.info main/Hg/nk/Inagaki") = {
+PRESET(shading_conductor, mercury) SOURCE("refractiveindex.info main/Hg/nk/Inagaki") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -515,7 +515,7 @@ PRESET shading_conductor conductor_mercury SOURCE("refractiveindex.info main/Hg/
     .reflectance = {0.78174F, 0.77966F, 0.77871F},
     .edge = {0.81324F, 0.85174F, 0.90226F}
 };
-PRESET shading_conductor conductor_silicon SOURCE("refractiveindex.info main/Si/nk/Aspnes") = {
+PRESET(shading_conductor, silicon) SOURCE("refractiveindex.info main/Si/nk/Aspnes") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -527,7 +527,7 @@ PRESET shading_conductor conductor_silicon SOURCE("refractiveindex.info main/Si/
     .reflectance = {0.3453F, 0.36909F, 0.42524F},
     .edge = {0.71971F, 0.70139F, 0.66361F}
 };
-PRESET shading_conductor conductor_germanium SOURCE("refractiveindex.info main/Ge/nk/Aspnes") = {
+PRESET(shading_conductor, germanium) SOURCE("refractiveindex.info main/Ge/nk/Aspnes") = {
     .index =
         {.shortest = 0.38F,
             .interval = 0.025F,
@@ -539,7 +539,7 @@ PRESET shading_conductor conductor_germanium SOURCE("refractiveindex.info main/G
     .reflectance = {0.50045F, 0.51826F, 0.4649F},
     .edge = {0.61938F, 0.65277F, 0.70159F}
 };
-PRESET shading_conductor conductor_haematite SOURCE("refractiveindex.info main/Fe2O3/nk/Querry-o") = {
+PRESET(shading_conductor, haematite) SOURCE("refractiveindex.info main/Fe2O3/nk/Querry-o") = {
     .index =
         {.shortest = 0.38F, .interval = 0.025F, .values = {2.545F, 2.8103F, 3.052F, 3.2008F, 3.264F, 3.2782F, 3.266F, 3.3346F, 3.348F, 3.2412F, 3.135F, 3.0622F, 3.008F, 2.9637F, 2.929F, 2.8973F}},
     .extinction =
@@ -552,7 +552,7 @@ PRESET shading_conductor conductor_haematite SOURCE("refractiveindex.info main/F
 
 // --- [DIELECTRICS]
 
-PRESET shading_dielectric dielectric_water SOURCE("refractiveindex.info main/H2O/nk/Daimon-20.0C, absorption main/H2O/nk/Hale") = {
+PRESET(shading_dielectric, water) SOURCE("refractiveindex.info main/H2O/nk/Daimon-20.0C, absorption main/H2O/nk/Hale") = {
     .index = {.strengths = {0.568402757F, 0.172617739F, 0.0208618958F, 0.113074869F}, .resonances = {0.00510182971F, 0.0182115394F, 0.0262072229F, 10.6979272F}, .cauchy = {0.0F, 0.0F}},
     .absorption = {
         .shortest = 0.38F,
@@ -560,7 +560,7 @@ PRESET shading_dielectric dielectric_water SOURCE("refractiveindex.info main/H2O
         .values = {0.10201F, 0.05296F, 0.035866F, 0.027466F, 0.024565F, 0.025716F, 0.033472F, 0.048968F, 0.098926F, 0.24238F, 0.28717F, 0.33029F, 0.44081F, 0.71264F, 1.8252F, 2.589F}
     }
 };
-PRESET shading_dielectric dielectric_ice SOURCE("refractiveindex.info main/H2O/nk/Warren-2008") = {
+PRESET(shading_dielectric, ice) SOURCE("refractiveindex.info main/H2O/nk/Warren-2008") = {
     .index = {.strengths = {2.8253992F, -2.13991522F, 0.0F, 0.0F}, .resonances = {0.0327002449F, 0.0F, 0.0F, 0.0F}, .cauchy = {-0.03064509F, -0.001073765F}},
     .absorption = {
         .shortest = 0.38F,
@@ -568,13 +568,13 @@ PRESET shading_dielectric dielectric_ice SOURCE("refractiveindex.info main/H2O/n
         .values = {0.00066139F, 0.00077957F, 0.0012099F, 0.0030541F, 0.0074901F, 0.017172F, 0.033408F, 0.057846F, 0.09011F, 0.12995F, 0.20744F, 0.29616F, 0.38623F, 0.56405F, 0.74021F, 1.072F}
     }
 };
-PRESET shading_dielectric dielectric_soda_lime_clear SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-clear") = {
+PRESET(shading_dielectric, soda_lime_clear) SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-clear") = {
     .index = {.strengths = {2.55101744F, -1.27339794F, 0.0F, 0.0F}, .resonances = {0.028599044F, 0.0F, 0.0F, 0.0F}, .cauchy = {-0.0186388F, -0.0007519671F}},
     .absorption = {
         .shortest = 0.38F, .interval = 0.025F, .values = {19.63F, 6.5609F, 7.005F, 4.963F, 4.4061F, 3.7214F, 4.1943F, 5.3537F, 7.7197F, 10.141F, 13.789F, 16.767F, 20.273F, 23.021F, 27.285F, 31.507F}
     }
 };
-PRESET shading_dielectric dielectric_soda_lime_low_iron SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-lowiron") = {
+PRESET(shading_dielectric, soda_lime_low_iron) SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-lowiron") = {
     .index = {.strengths = {2.55101744F, -1.27339794F, 0.0F, 0.0F}, .resonances = {0.028599044F, 0.0F, 0.0F, 0.0F}, .cauchy = {-0.0186388F, -0.0007519671F}},
     .absorption = {
         .shortest = 0.38F,
@@ -582,7 +582,7 @@ PRESET shading_dielectric dielectric_soda_lime_low_iron SOURCE("refractiveindex.
         .values = {4.3288F, 1.4867F, 1.7178F, 1.0499F, 1.0459F, 0.84543F, 0.96998F, 1.2522F, 1.8626F, 2.2931F, 3.0598F, 3.6481F, 4.5756F, 5.1567F, 6.0783F, 6.9997F}
     }
 };
-PRESET shading_dielectric dielectric_soda_lime_green SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-green") = {
+PRESET(shading_dielectric, soda_lime_green) SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-green") = {
     .index = {.strengths = {2.55101744F, -1.27339794F, 0.0F, 0.0F}, .resonances = {0.028599044F, 0.0F, 0.0F, 0.0F}, .cauchy = {-0.0186388F, -0.0007519671F}},
     .absorption = {
         .shortest = 0.38F,
@@ -590,19 +590,19 @@ PRESET shading_dielectric dielectric_soda_lime_green SOURCE("refractiveindex.inf
         .values = {97.356F, 32.905F, 35.215F, 25.666F, 22.012F, 22.091F, 24.635F, 27.918F, 39.107F, 49.559F, 61.296F, 79.389F, 86.597F, 99.533F, 115.85F, 132.79F}
     }
 };
-PRESET shading_dielectric dielectric_soda_lime_grey SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-grey") = {
+PRESET(shading_dielectric, soda_lime_grey) SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-grey") = {
     .index = {.strengths = {2.55101744F, -1.27339794F, 0.0F, 0.0F}, .resonances = {0.028599044F, 0.0F, 0.0F, 0.0F}, .cauchy = {-0.0186388F, -0.0007519671F}},
     .absorption = {
         .shortest = 0.38F, .interval = 0.025F, .values = {111.74F, 81.65F, 110.85F, 121.65F, 125.17F, 135.14F, 132.49F, 110.44F, 131.32F, 138.18F, 141.08F, 134.99F, 100.9F, 75.817F, 78.428F, 84.777F}
     }
 };
-PRESET shading_dielectric dielectric_soda_lime_bronze SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-bronze") = {
+PRESET(shading_dielectric, soda_lime_bronze) SOURCE("refractiveindex.info glass/misc/soda-lime/nk/Rubin-bronze") = {
     .index = {.strengths = {2.55101744F, -1.27339794F, 0.0F, 0.0F}, .resonances = {0.028599044F, 0.0F, 0.0F, 0.0F}, .cauchy = {-0.0186388F, -0.0007519671F}},
     .absorption = {
         .shortest = 0.38F, .interval = 0.025F, .values = {149.28F, 99.383F, 113.3F, 118.54F, 120.58F, 117.07F, 102.88F, 82.519F, 84.065F, 81.858F, 83.157F, 85.096F, 79.02F, 76.53F, 83.833F, 92.459F}
     }
 };
-PRESET shading_dielectric dielectric_n_bk7 SOURCE("refractiveindex.info specs/schott/optical/N-BK7") = {
+PRESET(shading_dielectric, n_bk7) SOURCE("refractiveindex.info specs/schott/optical/N-BK7") = {
     .index = {.strengths = {1.03961212F, 0.231792344F, 1.01046945F, 0.0F}, .resonances = {0.00600069867F, 0.0200179144F, 103.560653F, 0.0F}, .cauchy = {0.0F, 0.0F}},
     .absorption = {
         .shortest = 0.38F,
@@ -610,7 +610,7 @@ PRESET shading_dielectric dielectric_n_bk7 SOURCE("refractiveindex.info specs/sc
         .values = {0.68586F, 0.28098F, 0.30652F, 0.28904F, 0.26002F, 0.23127F, 0.1867F, 0.17144F, 0.2005F, 0.22627F, 0.24073F, 0.24072F, 0.19934F, 0.15948F, 0.15546F, 0.15171F}
     }
 };
-PRESET shading_dielectric dielectric_n_sf11 SOURCE("refractiveindex.info specs/schott/optical/N-SF11") = {
+PRESET(shading_dielectric, n_sf11) SOURCE("refractiveindex.info specs/schott/optical/N-SF11") = {
     .index = {.strengths = {1.73759695F, 0.313747346F, 1.89878101F, 0.0F}, .resonances = {0.013188707F, 0.0623068142F, 155.23629F, 0.0F}, .cauchy = {0.0F, 0.0F}},
     .absorption = {
         .shortest = 0.38F,
@@ -618,43 +618,43 @@ PRESET shading_dielectric dielectric_n_sf11 SOURCE("refractiveindex.info specs/s
         .values = {84.81F, 16.019F, 6.6174F, 3.7815F, 2.6011F, 1.8039F, 1.2297F, 0.82214F, 0.64517F, 0.72341F, 0.76732F, 0.76731F, 0.68354F, 0.5936F, 0.54109F, 0.49205F}
     }
 };
-PRESET shading_dielectric dielectric_fused_silica SOURCE("refractiveindex.info main/SiO2/nk/Malitson") = {
+PRESET(shading_dielectric, fused_silica) SOURCE("refractiveindex.info main/SiO2/nk/Malitson") = {
     .index = {.strengths = {0.6961663F, 0.4079426F, 0.8974794F, 0.0F}, .resonances = {0.00467914826F, 0.0135120631F, 97.9340025F, 0.0F}, .cauchy = {0.0F, 0.0F}}
 };
-PRESET shading_dielectric dielectric_quartz_ordinary SOURCE(
+PRESET(shading_dielectric, quartz_ordinary) SOURCE(
     "refractiveindex.info main/SiO2/nk/Ghosh-o") = {.index = {.strengths = {1.07044083F, 1.10202242F, 0.28604141F, 0.0F}, .resonances = {0.0100585997F, 100.0F, 0.0F, 0.0F}, .cauchy = {0.0F, 0.0F}}};
-PRESET shading_dielectric dielectric_calcite_ordinary SOURCE(
+PRESET(shading_dielectric, calcite_ordinary) SOURCE(
     "refractiveindex.info main/CaCO3/nk/Ghosh-o") = {.index = {.strengths = {0.96464345F, 1.82831454F, 0.73358749F, 0.0F}, .resonances = {0.0194325203F, 120.0F, 0.0F, 0.0F}, .cauchy = {0.0F, 0.0F}}};
-PRESET shading_dielectric dielectric_calcite_extraordinary SOURCE(
+PRESET(shading_dielectric, calcite_extraordinary) SOURCE(
     "refractiveindex.info main/CaCO3/nk/Ghosh-e") = {.index = {.strengths = {0.8242783F, 0.14429128F, 0.35859695F, 0.0F}, .resonances = {0.0106689543F, 120.0F, 0.0F, 0.0F}, .cauchy = {0.0F, 0.0F}}};
-PRESET shading_dielectric dielectric_sapphire_ordinary SOURCE("refractiveindex.info main/Al2O3/nk/Malitson-o") = {
+PRESET(shading_dielectric, sapphire_ordinary) SOURCE("refractiveindex.info main/Al2O3/nk/Malitson-o") = {
     .index = {.strengths = {1.4313493F, 0.65054713F, 5.3414021F, 0.0F}, .resonances = {0.0052799261F, 0.0142382647F, 325.017834F, 0.0F}, .cauchy = {0.0F, 0.0F}}
 };
-PRESET shading_dielectric dielectric_diamond SOURCE(
+PRESET(shading_dielectric, diamond) SOURCE(
     "refractiveindex.info main/C/nk/Peter") = {.index = {.strengths = {0.3306F, 4.3356F, 0.0F, 0.0F}, .resonances = {0.030625F, 0.011236F, 0.0F, 0.0F}, .cauchy = {0.0F, 0.0F}}};
-PRESET shading_dielectric dielectric_cubic_zirconia SOURCE("refractiveindex.info main/ZrO2/nk/Synowicki") = {
+PRESET(shading_dielectric, cubic_zirconia) SOURCE("refractiveindex.info main/ZrO2/nk/Synowicki") = {
     .index = {.strengths = {1.72566979F, 1.68286031F, 0.0F, 0.0F}, .resonances = {0.0305763466F, 0.0F, 0.0F, 0.0F}, .cauchy = {0.003032375F, -4.611918e-05F}}
 };
-PRESET shading_dielectric dielectric_rutile_ordinary SOURCE("refractiveindex.info main/TiO2/nk/Devore-o") = {
+PRESET(shading_dielectric, rutile_ordinary) SOURCE("refractiveindex.info main/TiO2/nk/Devore-o") = {
     .index = {.strengths = {3.03985056F, 1.87314944F, 0.0F, 0.0F}, .resonances = {0.0803F, 0.0F, 0.0F, 0.0F}, .cauchy = {2.040593e-13F, 1.637856e-14F}}
 };
-PRESET shading_dielectric dielectric_spinel SOURCE(
+PRESET(shading_dielectric, spinel) SOURCE(
     "refractiveindex.info main/MgAl2O4/nk/Tropf") = {.index = {.strengths = {1.8938F, 3.0755F, 0.0F, 0.0F}, .resonances = {0.0098843364F, 250.462276F, 0.0F, 0.0F}, .cauchy = {0.0F, 0.0F}}};
-PRESET shading_dielectric dielectric_yttrium_aluminium_garnet SOURCE(
+PRESET(shading_dielectric, yttrium_aluminium_garnet) SOURCE(
     "refractiveindex.info main/Y3Al5O12/nk/Zelmon") = {.index = {.strengths = {2.282F, 3.27644F, 0.0F, 0.0F}, .resonances = {0.01185F, 282.734F, 0.0F, 0.0F}, .cauchy = {0.0F, 0.0F}}};
-PRESET shading_dielectric dielectric_halite SOURCE("refractiveindex.info main/NaCl/nk/Li") = {
+PRESET(shading_dielectric, halite) SOURCE("refractiveindex.info main/NaCl/nk/Li") = {
     .index = {.strengths = {1.25774943F, 0.070595632F, 0.0F, 0.0F}, .resonances = {0.0211932903F, 0.0F, 0.0F, 0.0F}, .cauchy = {-0.0026294F, -9.411641e-05F}}
 };
-PRESET shading_dielectric dielectric_fluorite SOURCE("refractiveindex.info main/CaF2/nk/Malitson") = {
+PRESET(shading_dielectric, fluorite) SOURCE("refractiveindex.info main/CaF2/nk/Malitson") = {
     .index = {.strengths = {0.5675888F, 0.4710914F, 3.8484723F, 0.0F}, .resonances = {0.00252642999F, 0.0100783328F, 1200.55597F, 0.0F}, .cauchy = {0.0F, 0.0F}}
 };
-PRESET shading_dielectric dielectric_zinc_oxide_ordinary SOURCE("refractiveindex.info main/ZnO/nk/Bond-o") = {
+PRESET(shading_dielectric, zinc_oxide_ordinary) SOURCE("refractiveindex.info main/ZnO/nk/Bond-o") = {
     .index = {.strengths = {0.955709723F, 1.7290699F, 0.0F, 0.0F}, .resonances = {0.0916695658F, 0.0F, 0.0F, 0.0F}, .cauchy = {-0.0005844315F, -0.0002954834F}}
 };
-PRESET shading_dielectric dielectric_acrylic SOURCE("refractiveindex.info organic/(C5H8O2)n - poly(methyl methacrylate)/nk/Szczurowski") = {
+PRESET(shading_dielectric, acrylic) SOURCE("refractiveindex.info organic/(C5H8O2)n - poly(methyl methacrylate)/nk/Szczurowski") = {
     .index = {.strengths = {0.99654F, 0.18964F, 0.00411F, 0.0F}, .resonances = {0.00787F, 0.02191F, 3.85727F, 0.0F}, .cauchy = {0.0F, 0.0F}}
 };
-PRESET shading_dielectric dielectric_polycarbonate SOURCE("refractiveindex.info organic/(C16H14O3)n - polycarbonate/nk/Zhang") = {
+PRESET(shading_dielectric, polycarbonate) SOURCE("refractiveindex.info organic/(C16H14O3)n - polycarbonate/nk/Zhang") = {
     .index = {.strengths = {5.82788652e-22F, 1.44027158F, 0.0F, 0.0F}, .resonances = {0.0940061967F, 0.0F, 0.0F, 0.0F}, .cauchy = {0.008919325F, 0.0003235522F}},
     .absorption = {
         .shortest = 0.38F,
@@ -662,444 +662,444 @@ PRESET shading_dielectric dielectric_polycarbonate SOURCE("refractiveindex.info 
         .values = {370.38F, 171.23F, 10.375F, 6.9338F, 6.5188F, 7.3661F, 8.0377F, 9.4597F, 10.421F, 9.6338F, 6.9414F, 3.9312F, 1.763F, 1.0811F, 0.47511F, 0.58005F}
     }
 };
-PRESET shading_dielectric dielectric_polystyrene SOURCE("refractiveindex.info organic/(C8H8)n - polystyrene/nk/Zhang") = {
+PRESET(shading_dielectric, polystyrene) SOURCE("refractiveindex.info organic/(C8H8)n - polystyrene/nk/Zhang") = {
     .index = {.strengths = {0.00203671147F, 1.43487241F, 0.0F, 0.0F}, .resonances = {0.000269989792F, 0.0F, 0.0F, 0.0F}, .cauchy = {0.00974637F, 3.237912e-05F}},
     .absorption = {
         .shortest = 0.38F, .interval = 0.025F, .values = {26.885F, 23.733F, 19.58F, 17.174F, 15.944F, 15.217F, 13.325F, 13.451F, 12.891F, 13.181F, 12.247F, 11.214F, 10.423F, 10.392F, 9.9154F, 9.5278F}
     }
 };
-PRESET shading_dielectric dielectric_pet SOURCE("refractiveindex.info organic/(C10H8O4)n - polyethylene terephthalate/nk/Zhang") = {
+PRESET(shading_dielectric, pet) SOURCE("refractiveindex.info organic/(C10H8O4)n - polyethylene terephthalate/nk/Zhang") = {
     .index = {.strengths = {0.190893942F, 1.18141626F, 0.0F, 0.0F}, .resonances = {0.000294343616F, 0.0F, 0.0F, 0.0F}, .cauchy = {0.009463445F, 0.0002077916F}},
     .absorption = {
         .shortest = 0.38F, .interval = 0.025F, .values = {76.39F, 66.333F, 46.466F, 38.184F, 34.819F, 33.344F, 32.009F, 30.227F, 30.116F, 26.794F, 24.534F, 20.116F, 16.835F, 15.365F, 14.322F, 12.62F}
     }
 };
-PRESET shading_dielectric dielectric_cellulose SOURCE(
+PRESET(shading_dielectric, cellulose) SOURCE(
     "refractiveindex.info organic/(C6H10O5)n - cellulose/nk/Sultanova") = {.index = {.strengths = {1.124F, 0.0F, 0.0F, 0.0F}, .resonances = {0.011087F, 0.0F, 0.0F, 0.0F}, .cauchy = {0.0F, 0.0F}}};
-PRESET shading_dielectric dielectric_ethanol SOURCE("refractiveindex.info organic/C2H6O - ethanol/nk/Rheims") = {
+PRESET(shading_dielectric, ethanol) SOURCE("refractiveindex.info organic/C2H6O - ethanol/nk/Rheims") = {
     .index = {.strengths = {0.0377184715F, 0.791943244F, 0.0F, 0.0F}, .resonances = {0.00534985163F, 0.0F, 0.0F, 0.0F}, .cauchy = {0.002985512F, 1.957603e-05F}}
 };
-PRESET shading_dielectric dielectric_glycerol SOURCE("refractiveindex.info organic/C3H8O3 - glycerol/nk/Rheims") = {
+PRESET(shading_dielectric, glycerol) SOURCE("refractiveindex.info organic/C3H8O3 - glycerol/nk/Rheims") = {
     .index = {.strengths = {0.0297740076F, 1.09590222F, 0.0F, 0.0F}, .resonances = {0.00568503828F, 0.0F, 0.0F, 0.0F}, .cauchy = {0.005922041F, -0.0003603527F}}
 };
 
 // --- [MEDIA]
 
-PRESET shading_medium medium_apple SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {3.0F, 3.4F, 46.0F}, .scattering = {2290.0F, 2390.0F, 1970.0F}};
-PRESET shading_medium medium_chicken_1 SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {15.0F, 77.0F, 190.0F}, .scattering = {150.0F, 210.0F, 380.0F}};
-PRESET shading_medium medium_chicken_2 SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {18.0F, 88.0F, 200.0F}, .scattering = {190.0F, 250.0F, 320.0F}};
-PRESET shading_medium medium_cream SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {0.2F, 2.8F, 16.3F}, .scattering = {7380.0F, 5470.0F, 3150.0F}};
-PRESET shading_medium medium_ketchup SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {61.0F, 970.0F, 1450.0F}, .scattering = {180.0F, 70.0F, 30.0F}};
-PRESET shading_medium medium_marble SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.1F, 4.1F, 7.1F}, .scattering = {2190.0F, 2620.0F, 3000.0F}};
-PRESET shading_medium medium_potato SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.4F, 9.0F, 120.0F}, .scattering = {680.0F, 700.0F, 550.0F}};
-PRESET shading_medium medium_skimmilk SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.4F, 2.5F, 14.2F}, .scattering = {700.0F, 1220.0F, 1900.0F}};
-PRESET shading_medium medium_skin_1 SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {32.0F, 170.0F, 480.0F}, .scattering = {740.0F, 880.0F, 1010.0F}};
-PRESET shading_medium medium_skin_2 SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {13.0F, 70.0F, 145.0F}, .scattering = {1090.0F, 1590.0F, 1790.0F}};
-PRESET shading_medium medium_spectralon SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {0.0F, 0.0F, 0.0F}, .scattering = {11600.0F, 20400.0F, 14900.0F}};
-PRESET shading_medium medium_wholemilk SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.1F, 2.4F, 14.0F}, .scattering = {2550.0F, 3210.0F, 3770.0F}};
-PRESET shading_medium medium_lowfat_milk SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.875F, 5.75F, 11.5F}, .scattering = {891.87F, 1513.6F, 2532.0F}};
-PRESET shading_medium medium_reduced_milk SOURCE(
+PRESET(shading_medium, apple) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {3.0F, 3.4F, 46.0F}, .scattering = {2290.0F, 2390.0F, 1970.0F}};
+PRESET(shading_medium, chicken_1) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {15.0F, 77.0F, 190.0F}, .scattering = {150.0F, 210.0F, 380.0F}};
+PRESET(shading_medium, chicken_2) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {18.0F, 88.0F, 200.0F}, .scattering = {190.0F, 250.0F, 320.0F}};
+PRESET(shading_medium, cream) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {0.2F, 2.8F, 16.3F}, .scattering = {7380.0F, 5470.0F, 3150.0F}};
+PRESET(shading_medium, ketchup) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {61.0F, 970.0F, 1450.0F}, .scattering = {180.0F, 70.0F, 30.0F}};
+PRESET(shading_medium, marble) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.1F, 4.1F, 7.1F}, .scattering = {2190.0F, 2620.0F, 3000.0F}};
+PRESET(shading_medium, potato) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.4F, 9.0F, 120.0F}, .scattering = {680.0F, 700.0F, 550.0F}};
+PRESET(shading_medium, skimmilk) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.4F, 2.5F, 14.2F}, .scattering = {700.0F, 1220.0F, 1900.0F}};
+PRESET(shading_medium, skin_1) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {32.0F, 170.0F, 480.0F}, .scattering = {740.0F, 880.0F, 1010.0F}};
+PRESET(shading_medium, skin_2) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {13.0F, 70.0F, 145.0F}, .scattering = {1090.0F, 1590.0F, 1790.0F}};
+PRESET(shading_medium, spectralon) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {0.0F, 0.0F, 0.0F}, .scattering = {11600.0F, 20400.0F, 14900.0F}};
+PRESET(shading_medium, wholemilk) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.1F, 2.4F, 14.0F}, .scattering = {2550.0F, 3210.0F, 3770.0F}};
+PRESET(shading_medium, lowfat_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.875F, 5.75F, 11.5F}, .scattering = {891.87F, 1513.6F, 2532.0F}};
+PRESET(shading_medium, reduced_milk) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.5556F, 5.1111F, 12.778F}, .scattering = {2485.8F, 3166.9F, 4521.4F}};
-PRESET shading_medium medium_regular_milk SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.5333F, 4.6F, 19.933F}, .scattering = {4551.3F, 5829.4F, 7136.0F}};
-PRESET shading_medium medium_espresso SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {4798.4F, 6575.1F, 8849.3F}, .scattering = {723.78F, 845.57F, 1024.7F}};
-PRESET shading_medium medium_mint_mocha_coffee SOURCE(
+PRESET(shading_medium, regular_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.5333F, 4.6F, 19.933F}, .scattering = {4551.3F, 5829.4F, 7136.0F}};
+PRESET(shading_medium, espresso) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {4798.4F, 6575.1F, 8849.3F}, .scattering = {723.78F, 845.57F, 1024.7F}};
+PRESET(shading_medium, mint_mocha_coffee) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {3772.0F, 5822.8F, 7820.0F}, .scattering = {316.02F, 385.38F, 481.31F}};
-PRESET shading_medium medium_lowfat_soy_milk SOURCE(
+PRESET(shading_medium, lowfat_soy_milk) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.4375F, 7.1875F, 35.937F}, .scattering = {305.76F, 342.33F, 616.64F}};
-PRESET shading_medium medium_regular_soy_milk SOURCE(
+PRESET(shading_medium, regular_soy_milk) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.9167F, 9.5833F, 65.167F}, .scattering = {592.23F, 738.66F, 1469.3F}};
-PRESET shading_medium medium_lowfat_chocolate_milk SOURCE(
+PRESET(shading_medium, lowfat_chocolate_milk) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {11.5F, 36.8F, 156.4F}, .scattering = {649.25F, 839.16F, 1105.7F}};
-PRESET shading_medium medium_regular_chocolate_milk SOURCE(
+PRESET(shading_medium, regular_chocolate_milk) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {10.063F, 43.125F, 143.75F}, .scattering = {1458.5F, 2128.9F, 2952.7F}};
-PRESET shading_medium medium_coke SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {100.14F, 165.03F, 246.8F}, .scattering = {0.089053F, 0.08372F, 0.0F}};
-PRESET shading_medium medium_pepsi SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {91.641F, 141.58F, 207.29F}, .scattering = {0.061697F, 0.042564F, 0.0F}};
-PRESET shading_medium medium_sprite SOURCE(
+PRESET(shading_medium, coke) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {100.14F, 165.03F, 246.8F}, .scattering = {0.089053F, 0.08372F, 0.0F}};
+PRESET(shading_medium, pepsi) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {91.641F, 141.58F, 207.29F}, .scattering = {0.061697F, 0.042564F, 0.0F}};
+PRESET(shading_medium, sprite) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.886F, 1.8308F, 2.0025F}, .scattering = {0.0060306F, 0.0064139F, 0.0065504F}};
-PRESET shading_medium medium_gatorade SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {24.794F, 19.289F, 8.878F}, .scattering = {2.4574F, 3.007F, 3.7325F}};
-PRESET shading_medium medium_chardonnay SOURCE(
+PRESET(shading_medium, gatorade) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {24.794F, 19.289F, 8.878F}, .scattering = {2.4574F, 3.007F, 3.7325F}};
+PRESET(shading_medium, chardonnay) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {10.782F, 11.855F, 23.997F}, .scattering = {0.017982F, 0.013758F, 0.012023F}};
-PRESET shading_medium medium_white_zinfandel SOURCE(
+PRESET(shading_medium, white_zinfandel) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.072F, 16.184F, 19.843F}, .scattering = {0.017501F, 0.019069F, 0.01288F}};
-PRESET shading_medium medium_merlot SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {116.32F, 251.91F, 294.34F}, .scattering = {0.021129F, 0.0F, 0.0F}};
-PRESET shading_medium medium_budweiser_beer SOURCE(
+PRESET(shading_medium, merlot) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {116.32F, 251.91F, 294.34F}, .scattering = {0.021129F, 0.0F, 0.0F}};
+PRESET(shading_medium, budweiser_beer) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {11.492F, 24.911F, 57.786F}, .scattering = {0.024356F, 0.024079F, 0.010564F}};
-PRESET shading_medium medium_coors_light_beer SOURCE(
+PRESET(shading_medium, coors_light_beer) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {6.164F, 13.984F, 34.983F}, .scattering = {0.050922F, 0.04301F, 0.0F}};
-PRESET shading_medium medium_clorox SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {3.3542F, 14.892F, 26.297F}, .scattering = {2.4035F, 3.1373F, 3.991F}};
-PRESET shading_medium medium_apple_juice SOURCE(
+PRESET(shading_medium, clorox) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {3.3542F, 14.892F, 26.297F}, .scattering = {2.4035F, 3.1373F, 3.991F}};
+PRESET(shading_medium, apple_juice) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.957F, 23.741F, 52.184F}, .scattering = {0.13612F, 0.15836F, 0.227F}};
-PRESET shading_medium medium_cranberry_juice SOURCE(
+PRESET(shading_medium, cranberry_juice) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {39.437F, 94.223F, 124.26F}, .scattering = {0.10402F, 0.11646F, 0.078139F}};
-PRESET shading_medium medium_grape_juice SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {104.04F, 239.58F, 293.25F}, .scattering = {0.05382F, 0.0F, 0.0F}};
-PRESET shading_medium medium_ruby_grapefruit_juice SOURCE(
+PRESET(shading_medium, grape_juice) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {104.04F, 239.58F, 293.25F}, .scattering = {0.05382F, 0.0F, 0.0F}};
+PRESET(shading_medium, ruby_grapefruit_juice) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {85.867F, 183.14F, 252.62F}, .scattering = {11.002F, 10.927F, 11.036F}};
-PRESET shading_medium medium_white_grapefruit_juice SOURCE(
+PRESET(shading_medium, white_grapefruit_juice) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {13.8F, 18.831F, 56.781F}, .scattering = {228.26F, 239.98F, 327.48F}};
-PRESET shading_medium medium_shampoo SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {14.107F, 45.693F, 61.717F}, .scattering = {0.7176F, 0.8303F, 0.9016F}};
-PRESET shading_medium medium_strawberry_shampoo SOURCE(
+PRESET(shading_medium, shampoo) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {14.107F, 45.693F, 61.717F}, .scattering = {0.7176F, 0.8303F, 0.9016F}};
+PRESET(shading_medium, strawberry_shampoo) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {14.49F, 57.96F, 75.823F}, .scattering = {0.15671F, 0.15947F, 0.01518F}};
-PRESET shading_medium medium_head_shoulders_shampoo SOURCE(
+PRESET(shading_medium, head_shoulders_shampoo) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {84.621F, 156.88F, 203.65F}, .scattering = {23.805F, 28.804F, 34.306F}};
-PRESET shading_medium medium_lemon_tea_powder SOURCE(
+PRESET(shading_medium, lemon_tea_powder) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2428.8F, 4575.7F, 7212.7F}, .scattering = {40.224F, 45.264F, 51.081F}};
-PRESET shading_medium medium_orange_powder SOURCE(
+PRESET(shading_medium, orange_powder) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.449F, 3.441F, 7.863F}, .scattering = {0.15617F, 0.17482F, 0.1762F}};
-PRESET shading_medium medium_pink_lemonade_powder SOURCE(
+PRESET(shading_medium, pink_lemonade_powder) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.165F, 2.366F, 3.195F}, .scattering = {0.12103F, 0.13073F, 0.12528F}};
-PRESET shading_medium medium_cappuccino_powder SOURCE(
+PRESET(shading_medium, cappuccino_powder) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {35844.0F, 49547.0F, 61084.0F}, .scattering = {1843.6F, 2585.1F, 2166.2F}};
-PRESET shading_medium medium_salt_powder SOURCE(
+PRESET(shading_medium, salt_powder) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {284.15F, 325.7F, 341.48F}, .scattering = {27.333F, 32.451F, 31.979F}};
-PRESET shading_medium medium_sugar_powder SOURCE(
+PRESET(shading_medium, sugar_powder) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.638F, 31.051F, 50.124F}, .scattering = {0.22272F, 0.25513F, 0.271F}};
-PRESET shading_medium medium_suisse_mocha_powder SOURCE(
+PRESET(shading_medium, suisse_mocha_powder) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {17502.0F, 27004.0F, 35433.0F}, .scattering = {2797.9F, 3545.2F, 4336.5F}};
-PRESET shading_medium medium_pacific_ocean_surface_water SOURCE(
+PRESET(shading_medium, pacific_ocean_surface_water) SOURCE(
     "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {31.845F, 31.324F, 30.147F}, .scattering = {0.1764F, 0.32095F, 0.19617F}};
 
 // --- [LOBES]
 
-PRESET shading_lobe lobe_alum_bronze SOURCE("MERL alum-bronze.binary, backscatter slice fit") = {.base = {0.019F, 0.014F, 0.009F}, .roughness = 0.159F, .haze = 0.943F, .haze_spread = 0.371F};
-PRESET shading_lobe lobe_alumina_oxide SOURCE(
+PRESET(shading_lobe, alum_bronze) SOURCE("MERL alum-bronze.binary, backscatter slice fit") = {.base = {0.019F, 0.014F, 0.009F}, .roughness = 0.159F, .haze = 0.943F, .haze_spread = 0.371F};
+PRESET(shading_lobe, alumina_oxide) SOURCE(
     "MERL alumina-oxide.binary, backscatter slice fit") = {.base = {0.329F, 0.306F, 0.273F}, .roughness = 0.063F, .haze = 0.66F, .haze_spread = 0.054F};
-PRESET shading_lobe lobe_aluminium SOURCE("MERL aluminium.binary, backscatter slice fit") = {.base = {0.004F, 0.004F, 0.005F}, .roughness = 0.114F, .haze = 0.579F, .haze_spread = 0.222F};
-PRESET shading_lobe lobe_aventurnine SOURCE("MERL aventurnine.binary, backscatter slice fit") = {.base = {0.054F, 0.062F, 0.054F}, .roughness = 0.063F, .haze = 0.771F, .haze_spread = 0.117F};
-PRESET shading_lobe lobe_beige_fabric SOURCE("MERL beige-fabric.binary, backscatter slice fit") = {.base = {0.185F, 0.125F, 0.11F}, .roughness = 0.778F, .haze = 0.203F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_black_fabric SOURCE("MERL black-fabric.binary, backscatter slice fit") = {.base = {0.007F, 0.002F, 0.002F}, .roughness = 0.716F, .haze = 0.975F, .haze_spread = 0.718F};
-PRESET shading_lobe lobe_black_obsidian SOURCE("MERL black-obsidian.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.063F, .haze = 0.83F, .haze_spread = 0.064F};
-PRESET shading_lobe lobe_black_oxidized_steel SOURCE(
+PRESET(shading_lobe, aluminium) SOURCE("MERL aluminium.binary, backscatter slice fit") = {.base = {0.004F, 0.004F, 0.005F}, .roughness = 0.114F, .haze = 0.579F, .haze_spread = 0.222F};
+PRESET(shading_lobe, aventurnine) SOURCE("MERL aventurnine.binary, backscatter slice fit") = {.base = {0.054F, 0.062F, 0.054F}, .roughness = 0.063F, .haze = 0.771F, .haze_spread = 0.117F};
+PRESET(shading_lobe, beige_fabric) SOURCE("MERL beige-fabric.binary, backscatter slice fit") = {.base = {0.185F, 0.125F, 0.11F}, .roughness = 0.778F, .haze = 0.203F, .haze_spread = 1.0F};
+PRESET(shading_lobe, black_fabric) SOURCE("MERL black-fabric.binary, backscatter slice fit") = {.base = {0.007F, 0.002F, 0.002F}, .roughness = 0.716F, .haze = 0.975F, .haze_spread = 0.718F};
+PRESET(shading_lobe, black_obsidian) SOURCE("MERL black-obsidian.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.063F, .haze = 0.83F, .haze_spread = 0.064F};
+PRESET(shading_lobe, black_oxidized_steel) SOURCE(
     "MERL black-oxidized-steel.binary, backscatter slice fit") = {.base = {0.008F, 0.006F, 0.005F}, .roughness = 0.471F, .haze = 0.824F, .haze_spread = 0.354F};
-PRESET shading_lobe lobe_black_phenolic SOURCE(
+PRESET(shading_lobe, black_phenolic) SOURCE(
     "MERL black-phenolic.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.134F, .haze = 0.551F, .haze_spread = 0.174F};
-PRESET shading_lobe lobe_black_soft_plastic SOURCE(
+PRESET(shading_lobe, black_soft_plastic) SOURCE(
     "MERL black-soft-plastic.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.605F, .haze = 0.331F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_blue_acrylic SOURCE("MERL blue-acrylic.binary, backscatter slice fit") = {.base = {0.012F, 0.036F, 0.106F}, .roughness = 0.081F, .haze = 0.625F, .haze_spread = 0.174F};
-PRESET shading_lobe lobe_blue_fabric SOURCE("MERL blue-fabric.binary, backscatter slice fit") = {.base = {0.014F, 0.016F, 0.04F}, .roughness = 0.778F, .haze = 0.549F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_blue_metallic_paint SOURCE(
+PRESET(shading_lobe, blue_acrylic) SOURCE("MERL blue-acrylic.binary, backscatter slice fit") = {.base = {0.012F, 0.036F, 0.106F}, .roughness = 0.081F, .haze = 0.625F, .haze_spread = 0.174F};
+PRESET(shading_lobe, blue_fabric) SOURCE("MERL blue-fabric.binary, backscatter slice fit") = {.base = {0.014F, 0.016F, 0.04F}, .roughness = 0.778F, .haze = 0.549F, .haze_spread = 1.0F};
+PRESET(shading_lobe, blue_metallic_paint) SOURCE(
     "MERL blue-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.337F, .haze = 0.963F, .haze_spread = 0.145F};
-PRESET shading_lobe lobe_blue_metallic_paint_2 SOURCE(
+PRESET(shading_lobe, blue_metallic_paint_2) SOURCE(
     "MERL blue-metallic-paint2.binary, backscatter slice fit") = {.base = {0.002F, 0.002F, 0.004F}, .roughness = 0.088F, .haze = 0.595F, .haze_spread = 0.216F};
-PRESET shading_lobe lobe_blue_rubber SOURCE("MERL blue-rubber.binary, backscatter slice fit") = {.base = {0.036F, 0.071F, 0.149F}, .roughness = 0.433F, .haze = 0.919F, .haze_spread = 0.397F};
-PRESET shading_lobe lobe_brass SOURCE("MERL brass.binary, backscatter slice fit") = {.base = {0.005F, 0.004F, 0.003F}, .roughness = 0.104F, .haze = 0.475F, .haze_spread = 0.328F};
-PRESET shading_lobe lobe_cherry_235 SOURCE("MERL cherry-235.binary, backscatter slice fit") = {.base = {0.033F, 0.015F, 0.008F}, .roughness = 0.398F, .haze = 0.445F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_chrome SOURCE("MERL chrome.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.088F, .haze = 0.063F, .haze_spread = 0.378F};
-PRESET shading_lobe lobe_chrome_steel SOURCE("MERL chrome-steel.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.081F, .haze = 0.36F, .haze_spread = 0.345F};
-PRESET shading_lobe lobe_colonial_maple_223 SOURCE(
+PRESET(shading_lobe, blue_rubber) SOURCE("MERL blue-rubber.binary, backscatter slice fit") = {.base = {0.036F, 0.071F, 0.149F}, .roughness = 0.433F, .haze = 0.919F, .haze_spread = 0.397F};
+PRESET(shading_lobe, brass) SOURCE("MERL brass.binary, backscatter slice fit") = {.base = {0.005F, 0.004F, 0.003F}, .roughness = 0.104F, .haze = 0.475F, .haze_spread = 0.328F};
+PRESET(shading_lobe, cherry_235) SOURCE("MERL cherry-235.binary, backscatter slice fit") = {.base = {0.033F, 0.015F, 0.008F}, .roughness = 0.398F, .haze = 0.445F, .haze_spread = 1.0F};
+PRESET(shading_lobe, chrome) SOURCE("MERL chrome.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.088F, .haze = 0.063F, .haze_spread = 0.378F};
+PRESET(shading_lobe, chrome_steel) SOURCE("MERL chrome-steel.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.081F, .haze = 0.36F, .haze_spread = 0.345F};
+PRESET(shading_lobe, colonial_maple_223) SOURCE(
     "MERL colonial-maple-223.binary, backscatter slice fit") = {.base = {0.064F, 0.023F, 0.012F}, .roughness = 0.433F, .haze = 0.73F, .haze_spread = 0.858F};
-PRESET shading_lobe lobe_color_changing_paint_1 SOURCE(
+PRESET(shading_lobe, color_changing_paint_1) SOURCE(
     "MERL color-changing-paint1.binary, backscatter slice fit") = {.base = {0.0F, 0.001F, 0.0F}, .roughness = 0.204F, .haze = 0.537F, .haze_spread = 0.167F};
-PRESET shading_lobe lobe_color_changing_paint_2 SOURCE(
+PRESET(shading_lobe, color_changing_paint_2) SOURCE(
     "MERL color-changing-paint2.binary, backscatter slice fit") = {.base = {0.003F, 0.004F, 0.005F}, .roughness = 0.204F, .haze = 0.773F, .haze_spread = 0.133F};
-PRESET shading_lobe lobe_color_changing_paint_3 SOURCE(
+PRESET(shading_lobe, color_changing_paint_3) SOURCE(
     "MERL color-changing-paint3.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.0F}, .roughness = 0.173F, .haze = 0.767F, .haze_spread = 0.166F};
-PRESET shading_lobe lobe_dark_blue_paint SOURCE(
+PRESET(shading_lobe, dark_blue_paint) SOURCE(
     "MERL dark-blue-paint.binary, backscatter slice fit") = {.base = {0.002F, 0.004F, 0.018F}, .roughness = 0.605F, .haze = 0.614F, .haze_spread = 0.61F};
-PRESET shading_lobe lobe_dark_red_paint SOURCE(
+PRESET(shading_lobe, dark_red_paint) SOURCE(
     "MERL dark-red-paint.binary, backscatter slice fit") = {.base = {0.232F, 0.032F, 0.003F}, .roughness = 0.557F, .haze = 0.965F, .haze_spread = 0.358F};
-PRESET shading_lobe lobe_dark_specular_fabric SOURCE(
+PRESET(shading_lobe, dark_specular_fabric) SOURCE(
     "MERL dark-specular-fabric.binary, backscatter slice fit") = {.base = {0.013F, 0.005F, 0.003F}, .roughness = 0.512F, .haze = 0.857F, .haze_spread = 0.417F};
-PRESET shading_lobe lobe_delrin SOURCE("MERL delrin.binary, backscatter slice fit") = {.base = {0.268F, 0.253F, 0.21F}, .roughness = 0.31F, .haze = 0.932F, .haze_spread = 0.428F};
-PRESET shading_lobe lobe_fruitwood_241 SOURCE(
+PRESET(shading_lobe, delrin) SOURCE("MERL delrin.binary, backscatter slice fit") = {.base = {0.268F, 0.253F, 0.21F}, .roughness = 0.31F, .haze = 0.932F, .haze_spread = 0.428F};
+PRESET(shading_lobe, fruitwood_241) SOURCE(
     "MERL fruitwood-241.binary, backscatter slice fit") = {.base = {0.056F, 0.041F, 0.024F}, .roughness = 0.285F, .haze = 0.411F, .haze_spread = 0.207F};
-PRESET shading_lobe lobe_gold_metallic_paint SOURCE(
+PRESET(shading_lobe, gold_metallic_paint) SOURCE(
     "MERL gold-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.433F, .haze = 0.06F, .haze_spread = 0.218F};
-PRESET shading_lobe lobe_gold_metallic_paint_2 SOURCE(
+PRESET(shading_lobe, gold_metallic_paint_2) SOURCE(
     "MERL gold-metallic-paint2.binary, backscatter slice fit") = {.base = {0.025F, 0.019F, 0.011F}, .roughness = 0.063F, .haze = 0.986F, .haze_spread = 0.324F};
-PRESET shading_lobe lobe_gold_metallic_paint_3 SOURCE(
+PRESET(shading_lobe, gold_metallic_paint_3) SOURCE(
     "MERL gold-metallic-paint3.binary, backscatter slice fit") = {.base = {0.014F, 0.008F, 0.004F}, .roughness = 0.124F, .haze = 0.56F, .haze_spread = 0.277F};
-PRESET shading_lobe lobe_gold_paint SOURCE("MERL gold-paint.binary, backscatter slice fit") = {.base = {0.11F, 0.051F, 0.022F}, .roughness = 0.398F, .haze = 0.67F, .haze_spread = 0.344F};
-PRESET shading_lobe lobe_gray_plastic SOURCE("MERL gray-plastic.binary, backscatter slice fit") = {.base = {0.104F, 0.105F, 0.096F}, .roughness = 0.134F, .haze = 0.805F, .haze_spread = 0.174F};
-PRESET shading_lobe lobe_grease_covered_steel SOURCE(
+PRESET(shading_lobe, gold_paint) SOURCE("MERL gold-paint.binary, backscatter slice fit") = {.base = {0.11F, 0.051F, 0.022F}, .roughness = 0.398F, .haze = 0.67F, .haze_spread = 0.344F};
+PRESET(shading_lobe, gray_plastic) SOURCE("MERL gray-plastic.binary, backscatter slice fit") = {.base = {0.104F, 0.105F, 0.096F}, .roughness = 0.134F, .haze = 0.805F, .haze_spread = 0.174F};
+PRESET(shading_lobe, grease_covered_steel) SOURCE(
     "MERL grease-covered-steel.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.104F, .haze = 0.355F, .haze_spread = 0.26F};
-PRESET shading_lobe lobe_green_acrylic SOURCE(
+PRESET(shading_lobe, green_acrylic) SOURCE(
     "MERL green-acrylic.binary, backscatter slice fit") = {.base = {0.016F, 0.074F, 0.041F}, .roughness = 0.088F, .haze = 0.579F, .haze_spread = 0.146F};
-PRESET shading_lobe lobe_green_fabric SOURCE("MERL green-fabric.binary, backscatter slice fit") = {.base = {0.029F, 0.025F, 0.029F}, .roughness = 0.716F, .haze = 0.773F, .haze_spread = 0.718F};
-PRESET shading_lobe lobe_green_latex SOURCE("MERL green-latex.binary, backscatter slice fit") = {.base = {0.048F, 0.064F, 0.03F}, .roughness = 0.658F, .haze = 0.861F, .haze_spread = 0.549F};
-PRESET shading_lobe lobe_green_metallic_paint SOURCE(
+PRESET(shading_lobe, green_fabric) SOURCE("MERL green-fabric.binary, backscatter slice fit") = {.base = {0.029F, 0.025F, 0.029F}, .roughness = 0.716F, .haze = 0.773F, .haze_spread = 0.718F};
+PRESET(shading_lobe, green_latex) SOURCE("MERL green-latex.binary, backscatter slice fit") = {.base = {0.048F, 0.064F, 0.03F}, .roughness = 0.658F, .haze = 0.861F, .haze_spread = 0.549F};
+PRESET(shading_lobe, green_metallic_paint) SOURCE(
     "MERL green-metallic-paint.binary, backscatter slice fit") = {.base = {0.001F, 0.0F, 0.005F}, .roughness = 0.398F, .haze = 0.828F, .haze_spread = 0.189F};
-PRESET shading_lobe lobe_green_metallic_paint_2 SOURCE(
+PRESET(shading_lobe, green_metallic_paint_2) SOURCE(
     "MERL green-metallic-paint2.binary, backscatter slice fit") = {.base = {0.001F, 0.003F, 0.001F}, .roughness = 0.124F, .haze = 0.534F, .haze_spread = 0.244F};
-PRESET shading_lobe lobe_green_plastic SOURCE(
+PRESET(shading_lobe, green_plastic) SOURCE(
     "MERL green-plastic.binary, backscatter slice fit") = {.base = {0.015F, 0.087F, 0.096F}, .roughness = 0.063F, .haze = 0.758F, .haze_spread = 0.102F};
-PRESET shading_lobe lobe_hematite SOURCE("MERL hematite.binary, backscatter slice fit") = {.base = {0.003F, 0.002F, 0.002F}, .roughness = 0.114F, .haze = 0.565F, .haze_spread = 0.252F};
-PRESET shading_lobe lobe_ipswich_pine_221 SOURCE(
+PRESET(shading_lobe, hematite) SOURCE("MERL hematite.binary, backscatter slice fit") = {.base = {0.003F, 0.002F, 0.002F}, .roughness = 0.114F, .haze = 0.565F, .haze_spread = 0.252F};
+PRESET(shading_lobe, ipswich_pine_221) SOURCE(
     "MERL ipswich-pine-221.binary, backscatter slice fit") = {.base = {0.04F, 0.014F, 0.004F}, .roughness = 0.366F, .haze = 0.589F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_light_brown_fabric SOURCE(
+PRESET(shading_lobe, light_brown_fabric) SOURCE(
     "MERL light-brown-fabric.binary, backscatter slice fit") = {.base = {0.034F, 0.013F, 0.007F}, .roughness = 0.778F, .haze = 0.864F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_light_red_paint SOURCE(
+PRESET(shading_lobe, light_red_paint) SOURCE(
     "MERL light-red-paint.binary, backscatter slice fit") = {.base = {0.42F, 0.033F, 0.002F}, .roughness = 0.605F, .haze = 0.236F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_maroon_plastic SOURCE(
+PRESET(shading_lobe, maroon_plastic) SOURCE(
     "MERL maroon-plastic.binary, backscatter slice fit") = {.base = {0.194F, 0.036F, 0.034F}, .roughness = 0.063F, .haze = 0.725F, .haze_spread = 0.117F};
-PRESET shading_lobe lobe_natural_209 SOURCE("MERL natural-209.binary, backscatter slice fit") = {.base = {0.068F, 0.019F, 0.008F}, .roughness = 0.366F, .haze = 0.747F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_neoprene_rubber SOURCE(
+PRESET(shading_lobe, natural_209) SOURCE("MERL natural-209.binary, backscatter slice fit") = {.base = {0.068F, 0.019F, 0.008F}, .roughness = 0.366F, .haze = 0.747F, .haze_spread = 1.0F};
+PRESET(shading_lobe, neoprene_rubber) SOURCE(
     "MERL neoprene-rubber.binary, backscatter slice fit") = {.base = {0.248F, 0.206F, 0.18F}, .roughness = 0.366F, .haze = 0.808F, .haze_spread = 0.551F};
-PRESET shading_lobe lobe_nickel SOURCE("MERL nickel.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.104F, .haze = 0.996F, .haze_spread = 0.176F};
-PRESET shading_lobe lobe_nylon SOURCE("MERL nylon.binary, backscatter slice fit") = {.base = {0.201F, 0.213F, 0.195F}, .roughness = 0.104F, .haze = 0.994F, .haze_spread = 0.229F};
-PRESET shading_lobe lobe_orange_paint SOURCE("MERL orange-paint.binary, backscatter slice fit") = {.base = {0.398F, 0.124F, 0.002F}, .roughness = 0.658F, .haze = 0.293F, .haze_spread = 0.765F};
-PRESET shading_lobe lobe_pearl_paint SOURCE("MERL pearl-paint.binary, backscatter slice fit") = {.base = {0.14F, 0.136F, 0.122F}, .roughness = 0.512F, .haze = 0.128F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_pickled_oak_260 SOURCE(
+PRESET(shading_lobe, nickel) SOURCE("MERL nickel.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.104F, .haze = 0.996F, .haze_spread = 0.176F};
+PRESET(shading_lobe, nylon) SOURCE("MERL nylon.binary, backscatter slice fit") = {.base = {0.201F, 0.213F, 0.195F}, .roughness = 0.104F, .haze = 0.994F, .haze_spread = 0.229F};
+PRESET(shading_lobe, orange_paint) SOURCE("MERL orange-paint.binary, backscatter slice fit") = {.base = {0.398F, 0.124F, 0.002F}, .roughness = 0.658F, .haze = 0.293F, .haze_spread = 0.765F};
+PRESET(shading_lobe, pearl_paint) SOURCE("MERL pearl-paint.binary, backscatter slice fit") = {.base = {0.14F, 0.136F, 0.122F}, .roughness = 0.512F, .haze = 0.128F, .haze_spread = 1.0F};
+PRESET(shading_lobe, pickled_oak_260) SOURCE(
     "MERL pickled-oak-260.binary, backscatter slice fit") = {.base = {0.143F, 0.103F, 0.081F}, .roughness = 0.366F, .haze = 0.834F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_pink_fabric SOURCE("MERL pink-fabric.binary, backscatter slice fit") = {.base = {0.252F, 0.187F, 0.18F}, .roughness = 0.778F, .haze = 0.395F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_pink_fabric_2 SOURCE("MERL pink-fabric2.binary, backscatter slice fit") = {.base = {0.178F, 0.046F, 0.042F}, .roughness = 0.204F, .haze = 1.0F, .haze_spread = 0.643F};
-PRESET shading_lobe lobe_pink_felt SOURCE("MERL pink-felt.binary, backscatter slice fit") = {.base = {0.251F, 0.175F, 0.171F}, .roughness = 0.716F, .haze = 0.109F, .haze_spread = 0.718F};
-PRESET shading_lobe lobe_pink_jasper SOURCE("MERL pink-jasper.binary, backscatter slice fit") = {.base = {0.232F, 0.143F, 0.113F}, .roughness = 0.069F, .haze = 0.89F, .haze_spread = 0.128F};
-PRESET shading_lobe lobe_pink_plastic SOURCE("MERL pink-plastic.binary, backscatter slice fit") = {.base = {0.343F, 0.085F, 0.062F}, .roughness = 0.471F, .haze = 0.89F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_polyethylene SOURCE("MERL polyethylene.binary, backscatter slice fit") = {.base = {0.185F, 0.224F, 0.224F}, .roughness = 0.605F, .haze = 0.698F, .haze_spread = 0.797F};
-PRESET shading_lobe lobe_polyurethane_foam SOURCE(
+PRESET(shading_lobe, pink_fabric) SOURCE("MERL pink-fabric.binary, backscatter slice fit") = {.base = {0.252F, 0.187F, 0.18F}, .roughness = 0.778F, .haze = 0.395F, .haze_spread = 1.0F};
+PRESET(shading_lobe, pink_fabric_2) SOURCE("MERL pink-fabric2.binary, backscatter slice fit") = {.base = {0.178F, 0.046F, 0.042F}, .roughness = 0.204F, .haze = 1.0F, .haze_spread = 0.643F};
+PRESET(shading_lobe, pink_felt) SOURCE("MERL pink-felt.binary, backscatter slice fit") = {.base = {0.251F, 0.175F, 0.171F}, .roughness = 0.716F, .haze = 0.109F, .haze_spread = 0.718F};
+PRESET(shading_lobe, pink_jasper) SOURCE("MERL pink-jasper.binary, backscatter slice fit") = {.base = {0.232F, 0.143F, 0.113F}, .roughness = 0.069F, .haze = 0.89F, .haze_spread = 0.128F};
+PRESET(shading_lobe, pink_plastic) SOURCE("MERL pink-plastic.binary, backscatter slice fit") = {.base = {0.343F, 0.085F, 0.062F}, .roughness = 0.471F, .haze = 0.89F, .haze_spread = 1.0F};
+PRESET(shading_lobe, polyethylene) SOURCE("MERL polyethylene.binary, backscatter slice fit") = {.base = {0.185F, 0.224F, 0.224F}, .roughness = 0.605F, .haze = 0.698F, .haze_spread = 0.797F};
+PRESET(shading_lobe, polyurethane_foam) SOURCE(
     "MERL polyurethane-foam.binary, backscatter slice fit") = {.base = {0.067F, 0.019F, 0.013F}, .roughness = 0.778F, .haze = 0.976F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_pure_rubber SOURCE("MERL pure-rubber.binary, backscatter slice fit") = {.base = {0.283F, 0.248F, 0.222F}, .roughness = 0.433F, .haze = 0.965F, .haze_spread = 0.498F};
-PRESET shading_lobe lobe_purple_paint SOURCE("MERL purple-paint.binary, backscatter slice fit") = {.base = {0.279F, 0.031F, 0.025F}, .roughness = 0.262F, .haze = 0.596F, .haze_spread = 0.399F};
-PRESET shading_lobe lobe_pvc SOURCE("MERL pvc.binary, backscatter slice fit") = {.base = {0.032F, 0.035F, 0.04F}, .roughness = 0.134F, .haze = 0.915F, .haze_spread = 0.148F};
-PRESET shading_lobe lobe_red_fabric SOURCE("MERL red-fabric.binary, backscatter slice fit") = {.base = {0.157F, 0.02F, 0.0F}, .roughness = 0.337F, .haze = 0.987F, .haze_spread = 0.665F};
-PRESET shading_lobe lobe_red_fabric_2 SOURCE("MERL red-fabric2.binary, backscatter slice fit") = {.base = {0.127F, 0.015F, 0.002F}, .roughness = 0.716F, .haze = 0.853F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_red_metallic_paint SOURCE(
+PRESET(shading_lobe, pure_rubber) SOURCE("MERL pure-rubber.binary, backscatter slice fit") = {.base = {0.283F, 0.248F, 0.222F}, .roughness = 0.433F, .haze = 0.965F, .haze_spread = 0.498F};
+PRESET(shading_lobe, purple_paint) SOURCE("MERL purple-paint.binary, backscatter slice fit") = {.base = {0.279F, 0.031F, 0.025F}, .roughness = 0.262F, .haze = 0.596F, .haze_spread = 0.399F};
+PRESET(shading_lobe, pvc) SOURCE("MERL pvc.binary, backscatter slice fit") = {.base = {0.032F, 0.035F, 0.04F}, .roughness = 0.134F, .haze = 0.915F, .haze_spread = 0.148F};
+PRESET(shading_lobe, red_fabric) SOURCE("MERL red-fabric.binary, backscatter slice fit") = {.base = {0.157F, 0.02F, 0.0F}, .roughness = 0.337F, .haze = 0.987F, .haze_spread = 0.665F};
+PRESET(shading_lobe, red_fabric_2) SOURCE("MERL red-fabric2.binary, backscatter slice fit") = {.base = {0.127F, 0.015F, 0.002F}, .roughness = 0.716F, .haze = 0.853F, .haze_spread = 1.0F};
+PRESET(shading_lobe, red_metallic_paint) SOURCE(
     "MERL red-metallic-paint.binary, backscatter slice fit") = {.base = {0.007F, 0.001F, 0.0F}, .roughness = 0.104F, .haze = 0.617F, .haze_spread = 0.229F};
-PRESET shading_lobe lobe_red_phenolic SOURCE("MERL red-phenolic.binary, backscatter slice fit") = {.base = {0.167F, 0.024F, 0.008F}, .roughness = 0.124F, .haze = 0.725F, .haze_spread = 0.184F};
-PRESET shading_lobe lobe_red_plastic SOURCE("MERL red-plastic.binary, backscatter slice fit") = {.base = {0.251F, 0.038F, 0.012F}, .roughness = 0.557F, .haze = 0.214F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_red_specular_plastic SOURCE(
+PRESET(shading_lobe, red_phenolic) SOURCE("MERL red-phenolic.binary, backscatter slice fit") = {.base = {0.167F, 0.024F, 0.008F}, .roughness = 0.124F, .haze = 0.725F, .haze_spread = 0.184F};
+PRESET(shading_lobe, red_plastic) SOURCE("MERL red-plastic.binary, backscatter slice fit") = {.base = {0.251F, 0.038F, 0.012F}, .roughness = 0.557F, .haze = 0.214F, .haze_spread = 1.0F};
+PRESET(shading_lobe, red_specular_plastic) SOURCE(
     "MERL red-specular-plastic.binary, backscatter slice fit") = {.base = {0.255F, 0.037F, 0.018F}, .roughness = 0.081F, .haze = 0.556F, .haze_spread = 0.134F};
-PRESET shading_lobe lobe_silicon_nitrade SOURCE(
+PRESET(shading_lobe, silicon_nitrade) SOURCE(
     "MERL silicon-nitrade.binary, backscatter slice fit") = {.base = {0.007F, 0.007F, 0.007F}, .roughness = 0.069F, .haze = 0.728F, .haze_spread = 0.111F};
-PRESET shading_lobe lobe_silver_metallic_paint SOURCE(
+PRESET(shading_lobe, silver_metallic_paint) SOURCE(
     "MERL silver-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.398F, .haze = 0.122F, .haze_spread = 0.189F};
-PRESET shading_lobe lobe_silver_metallic_paint_2 SOURCE(
+PRESET(shading_lobe, silver_metallic_paint_2) SOURCE(
     "MERL silver-metallic-paint2.binary, backscatter slice fit") = {.base = {0.029F, 0.031F, 0.032F}, .roughness = 0.337F, .haze = 0.905F, .haze_spread = 0.145F};
-PRESET shading_lobe lobe_silver_paint SOURCE("MERL silver-paint.binary, backscatter slice fit") = {.base = {0.134F, 0.103F, 0.087F}, .roughness = 0.173F, .haze = 0.998F, .haze_spread = 0.361F};
-PRESET shading_lobe lobe_special_walnut_224 SOURCE(
+PRESET(shading_lobe, silver_paint) SOURCE("MERL silver-paint.binary, backscatter slice fit") = {.base = {0.134F, 0.103F, 0.087F}, .roughness = 0.173F, .haze = 0.998F, .haze_spread = 0.361F};
+PRESET(shading_lobe, special_walnut_224) SOURCE(
     "MERL special-walnut-224.binary, backscatter slice fit") = {.base = {0.009F, 0.004F, 0.002F}, .roughness = 0.398F, .haze = 0.874F, .haze_spread = 0.263F};
-PRESET shading_lobe lobe_specular_black_phenolic SOURCE(
+PRESET(shading_lobe, specular_black_phenolic) SOURCE(
     "MERL specular-black-phenolic.binary, backscatter slice fit") = {.base = {0.002F, 0.003F, 0.003F}, .roughness = 0.063F, .haze = 0.647F, .haze_spread = 0.102F};
-PRESET shading_lobe lobe_specular_blue_phenolic SOURCE(
+PRESET(shading_lobe, specular_blue_phenolic) SOURCE(
     "MERL specular-blue-phenolic.binary, backscatter slice fit") = {.base = {0.005F, 0.014F, 0.034F}, .roughness = 0.063F, .haze = 0.719F, .haze_spread = 0.076F};
-PRESET shading_lobe lobe_specular_green_phenolic SOURCE(
+PRESET(shading_lobe, specular_green_phenolic) SOURCE(
     "MERL specular-green-phenolic.binary, backscatter slice fit") = {.base = {0.007F, 0.027F, 0.024F}, .roughness = 0.063F, .haze = 0.719F, .haze_spread = 0.076F};
-PRESET shading_lobe lobe_specular_maroon_phenolic SOURCE(
+PRESET(shading_lobe, specular_maroon_phenolic) SOURCE(
     "MERL specular-maroon-phenolic.binary, backscatter slice fit") = {.base = {0.155F, 0.027F, 0.008F}, .roughness = 0.063F, .haze = 0.71F, .haze_spread = 0.076F};
-PRESET shading_lobe lobe_specular_orange_phenolic SOURCE(
+PRESET(shading_lobe, specular_orange_phenolic) SOURCE(
     "MERL specular-orange-phenolic.binary, backscatter slice fit") = {.base = {0.332F, 0.053F, 0.006F}, .roughness = 0.069F, .haze = 0.596F, .haze_spread = 0.145F};
-PRESET shading_lobe lobe_specular_red_phenolic SOURCE(
+PRESET(shading_lobe, specular_red_phenolic) SOURCE(
     "MERL specular-red-phenolic.binary, backscatter slice fit") = {.base = {0.313F, 0.035F, 0.01F}, .roughness = 0.063F, .haze = 0.737F, .haze_spread = 0.076F};
-PRESET shading_lobe lobe_specular_violet_phenolic SOURCE(
+PRESET(shading_lobe, specular_violet_phenolic) SOURCE(
     "MERL specular-violet-phenolic.binary, backscatter slice fit") = {.base = {0.07F, 0.018F, 0.022F}, .roughness = 0.063F, .haze = 0.7F, .haze_spread = 0.076F};
-PRESET shading_lobe lobe_specular_white_phenolic SOURCE(
+PRESET(shading_lobe, specular_white_phenolic) SOURCE(
     "MERL specular-white-phenolic.binary, backscatter slice fit") = {.base = {0.286F, 0.24F, 0.132F}, .roughness = 0.063F, .haze = 0.571F, .haze_spread = 0.064F};
-PRESET shading_lobe lobe_specular_yellow_phenolic SOURCE(
+PRESET(shading_lobe, specular_yellow_phenolic) SOURCE(
     "MERL specular-yellow-phenolic.binary, backscatter slice fit") = {.base = {0.316F, 0.14F, 0.016F}, .roughness = 0.063F, .haze = 0.72F, .haze_spread = 0.088F};
-PRESET shading_lobe lobe_ss_440 SOURCE("MERL ss440.binary, backscatter slice fit") = {.base = {0.002F, 0.002F, 0.002F}, .roughness = 0.081F, .haze = 0.19F, .haze_spread = 0.197F};
-PRESET shading_lobe lobe_steel SOURCE("MERL steel.binary, backscatter slice fit") = {.base = {0.002F, 0.001F, 0.001F}, .roughness = 0.081F, .haze = 0.234F, .haze_spread = 0.197F};
-PRESET shading_lobe lobe_teflon SOURCE("MERL teflon.binary, backscatter slice fit") = {.base = {0.291F, 0.28F, 0.26F}, .roughness = 0.337F, .haze = 0.986F, .haze_spread = 0.484F};
-PRESET shading_lobe lobe_tungsten_carbide SOURCE(
+PRESET(shading_lobe, ss_440) SOURCE("MERL ss440.binary, backscatter slice fit") = {.base = {0.002F, 0.002F, 0.002F}, .roughness = 0.081F, .haze = 0.19F, .haze_spread = 0.197F};
+PRESET(shading_lobe, steel) SOURCE("MERL steel.binary, backscatter slice fit") = {.base = {0.002F, 0.001F, 0.001F}, .roughness = 0.081F, .haze = 0.234F, .haze_spread = 0.197F};
+PRESET(shading_lobe, teflon) SOURCE("MERL teflon.binary, backscatter slice fit") = {.base = {0.291F, 0.28F, 0.26F}, .roughness = 0.337F, .haze = 0.986F, .haze_spread = 0.484F};
+PRESET(shading_lobe, tungsten_carbide) SOURCE(
     "MERL tungsten-carbide.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.081F, .haze = 0.091F, .haze_spread = 0.383F};
-PRESET shading_lobe lobe_two_layer_gold SOURCE(
+PRESET(shading_lobe, two_layer_gold) SOURCE(
     "MERL two-layer-gold.binary, backscatter slice fit") = {.base = {0.016F, 0.011F, 0.005F}, .roughness = 0.075F, .haze = 0.989F, .haze_spread = 0.35F};
-PRESET shading_lobe lobe_two_layer_silver SOURCE(
+PRESET(shading_lobe, two_layer_silver) SOURCE(
     "MERL two-layer-silver.binary, backscatter slice fit") = {.base = {0.028F, 0.03F, 0.031F}, .roughness = 0.075F, .haze = 0.988F, .haze_spread = 0.35F};
-PRESET shading_lobe lobe_violet_acrylic SOURCE(
+PRESET(shading_lobe, violet_acrylic) SOURCE(
     "MERL violet-acrylic.binary, backscatter slice fit") = {.base = {0.041F, 0.011F, 0.017F}, .roughness = 0.081F, .haze = 0.944F, .haze_spread = 0.31F};
-PRESET shading_lobe lobe_violet_rubber SOURCE(
+PRESET(shading_lobe, violet_rubber) SOURCE(
     "MERL violet-rubber.binary, backscatter slice fit") = {.base = {0.222F, 0.051F, 0.107F}, .roughness = 0.366F, .haze = 0.867F, .haze_spread = 0.551F};
-PRESET shading_lobe lobe_white_acrylic SOURCE(
+PRESET(shading_lobe, white_acrylic) SOURCE(
     "MERL white-acrylic.binary, backscatter slice fit") = {.base = {0.325F, 0.312F, 0.278F}, .roughness = 0.063F, .haze = 0.912F, .haze_spread = 0.15F};
-PRESET shading_lobe lobe_white_diffuse_bball SOURCE(
+PRESET(shading_lobe, white_diffuse_bball) SOURCE(
     "MERL white-diffuse-bball.binary, backscatter slice fit") = {.base = {0.288F, 0.236F, 0.16F}, .roughness = 0.337F, .haze = 0.966F, .haze_spread = 0.571F};
-PRESET shading_lobe lobe_white_fabric SOURCE("MERL white-fabric.binary, backscatter slice fit") = {.base = {0.279F, 0.19F, 0.108F}, .roughness = 0.716F, .haze = 0.396F, .haze_spread = 1.0F};
-PRESET shading_lobe lobe_white_fabric_2 SOURCE(
+PRESET(shading_lobe, white_fabric) SOURCE("MERL white-fabric.binary, backscatter slice fit") = {.base = {0.279F, 0.19F, 0.108F}, .roughness = 0.716F, .haze = 0.396F, .haze_spread = 1.0F};
+PRESET(shading_lobe, white_fabric_2) SOURCE(
     "MERL white-fabric2.binary, backscatter slice fit") = {.base = {0.046F, 0.04F, 0.049F}, .roughness = 0.716F, .haze = 0.809F, .haze_spread = 0.718F};
-PRESET shading_lobe lobe_white_marble SOURCE("MERL white-marble.binary, backscatter slice fit") = {.base = {0.24F, 0.228F, 0.199F}, .roughness = 0.104F, .haze = 0.689F, .haze_spread = 0.153F};
-PRESET shading_lobe lobe_white_paint SOURCE("MERL white-paint.binary, backscatter slice fit") = {.base = {0.335F, 0.332F, 0.325F}, .roughness = 0.285F, .haze = 0.925F, .haze_spread = 0.448F};
-PRESET shading_lobe lobe_yellow_matte_plastic SOURCE(
+PRESET(shading_lobe, white_marble) SOURCE("MERL white-marble.binary, backscatter slice fit") = {.base = {0.24F, 0.228F, 0.199F}, .roughness = 0.104F, .haze = 0.689F, .haze_spread = 0.153F};
+PRESET(shading_lobe, white_paint) SOURCE("MERL white-paint.binary, backscatter slice fit") = {.base = {0.335F, 0.332F, 0.325F}, .roughness = 0.285F, .haze = 0.925F, .haze_spread = 0.448F};
+PRESET(shading_lobe, yellow_matte_plastic) SOURCE(
     "MERL yellow-matte-plastic.binary, backscatter slice fit") = {.base = {0.281F, 0.109F, 0.02F}, .roughness = 0.173F, .haze = 0.893F, .haze_spread = 0.199F};
-PRESET shading_lobe lobe_yellow_paint SOURCE("MERL yellow-paint.binary, backscatter slice fit") = {.base = {0.287F, 0.176F, 0.024F}, .roughness = 0.337F, .haze = 0.999F, .haze_spread = 0.571F};
-PRESET shading_lobe lobe_yellow_phenolic SOURCE(
+PRESET(shading_lobe, yellow_paint) SOURCE("MERL yellow-paint.binary, backscatter slice fit") = {.base = {0.287F, 0.176F, 0.024F}, .roughness = 0.337F, .haze = 0.999F, .haze_spread = 0.571F};
+PRESET(shading_lobe, yellow_phenolic) SOURCE(
     "MERL yellow-phenolic.binary, backscatter slice fit") = {.base = {0.281F, 0.202F, 0.089F}, .roughness = 0.075F, .haze = 0.845F, .haze_spread = 0.14F};
-PRESET shading_lobe lobe_yellow_plastic SOURCE(
+PRESET(shading_lobe, yellow_plastic) SOURCE(
     "MERL yellow-plastic.binary, backscatter slice fit") = {.base = {0.219F, 0.184F, 0.04F}, .roughness = 0.433F, .haze = 0.9F, .haze_spread = 0.397F};
 
 // --- [COLORS]
 
-PRESET shading_measured_color color_construction_concrete SOURCE(
+PRESET(shading_measured_color, construction_concrete) SOURCE(
     "ECOSTRESS, 5 samples: 0598uuucnc, 0092uuu_cnc, 0397uuucnc, 0424uuucnc, 0432uuucnc") = {.mean = {0.3412F, 0.296F, 0.2452F}, .deviation = {0.024F, 0.0453F, 0.0521F}, .samples = 5U};
-PRESET shading_measured_color color_asphaltic_concrete SOURCE("ECOSTRESS manmade.concrete.pavingconcrete.solid.all.0425uuuasp.jhu.becknic") = {.mean = {0.2198F, 0.1744F, 0.1343F}, .samples = 1U};
-PRESET shading_measured_color color_red_smooth_faced_brick SOURCE(
+PRESET(shading_measured_color, asphaltic_concrete) SOURCE("ECOSTRESS manmade.concrete.pavingconcrete.solid.all.0425uuuasp.jhu.becknic") = {.mean = {0.2198F, 0.1744F, 0.1343F}, .samples = 1U};
+PRESET(shading_measured_color, red_smooth_faced_brick) SOURCE(
     "ECOSTRESS manmade.generalconstructionmaterial.brick.solid.all.0097uuubrk.jhu.becknic") = {.mean = {0.2251F, 0.1318F, 0.1001F}, .samples = 1U};
-PRESET shading_measured_color color_weathered_red_brick SOURCE(
+PRESET(shading_measured_color, weathered_red_brick) SOURCE(
     "ECOSTRESS manmade.generalconstructionmaterial.brick.solid.all.0412uuubrk.jhu.becknic") = {.mean = {0.206F, 0.0651F, 0.0325F}, .samples = 1U};
-PRESET shading_measured_color color_bare_red_brick SOURCE("ECOSTRESS manmade.generalconstructionmaterial.brick.solid.all.0413uuubrk.jhu.becknic") = {.mean = {0.2114F, 0.0705F, 0.0376F}, .samples = 1U};
-PRESET shading_measured_color color_ashen_cinders SOURCE("ECOSTRESS manmade.generalconstructionmaterial.cinder.solid.all.0101uuucin.jhu.becknic") = {.mean = {0.044F, 0.0408F, 0.0368F}, .samples = 1U};
-PRESET shading_measured_color color_plate_window_glass SOURCE(
+PRESET(shading_measured_color, bare_red_brick) SOURCE("ECOSTRESS manmade.generalconstructionmaterial.brick.solid.all.0413uuubrk.jhu.becknic") = {.mean = {0.2114F, 0.0705F, 0.0376F}, .samples = 1U};
+PRESET(shading_measured_color, ashen_cinders) SOURCE("ECOSTRESS manmade.generalconstructionmaterial.cinder.solid.all.0101uuucin.jhu.becknic") = {.mean = {0.044F, 0.0408F, 0.0368F}, .samples = 1U};
+PRESET(shading_measured_color, plate_window_glass) SOURCE(
     "ECOSTRESS manmade.generalconstructionmaterial.glas.solid.all.0796uuugls.jhu.becknic") = {.mean = {0.1061F, 0.1144F, 0.118F}, .samples = 1U};
-PRESET shading_measured_color color_white_marble SOURCE("ECOSTRESS, 2 samples: 0722uuumbl, marble6") = {.mean = {0.8291F, 0.8083F, 0.7372F}, .deviation = {0.0018F, 0.0303F, 0.0879F}, .samples = 2U};
-PRESET shading_measured_color color_olive_green_gloss_paint SOURCE(
+PRESET(shading_measured_color, white_marble) SOURCE("ECOSTRESS, 2 samples: 0722uuumbl, marble6") = {.mean = {0.8291F, 0.8083F, 0.7372F}, .deviation = {0.0018F, 0.0303F, 0.0879F}, .samples = 2U};
+PRESET(shading_measured_color, olive_green_gloss_paint) SOURCE(
     "ECOSTRESS, 2 samples: 0385uuupnt, 0386uuupnt") = {.mean = {0.0988F, 0.1934F, 0.1011F}, .deviation = {0.0008F, 0.0013F, 0.0007F}, .samples = 2U};
-PRESET shading_measured_color color_black_gloss_paint SOURCE(
+PRESET(shading_measured_color, black_gloss_paint) SOURCE(
     "ECOSTRESS, 3 samples: 0402uuupnt, 0403uuupnt, 0405uuupnt") = {.mean = {0.038F, 0.0395F, 0.0381F}, .deviation = {0.003F, 0.0033F, 0.0056F}, .samples = 3U};
-PRESET shading_measured_color color_black_paint SOURCE("ECOSTRESS manmade.generalconstructionmaterial.paint.solid.all.0406uuupnt.jhu.becknic") = {.mean = {0.0356F, 0.0358F, 0.0335F}, .samples = 1U};
-PRESET shading_measured_color color_olive_green_paint SOURCE(
+PRESET(shading_measured_color, black_paint) SOURCE("ECOSTRESS manmade.generalconstructionmaterial.paint.solid.all.0406uuupnt.jhu.becknic") = {.mean = {0.0356F, 0.0358F, 0.0335F}, .samples = 1U};
+PRESET(shading_measured_color, olive_green_paint) SOURCE(
     "ECOSTRESS, 2 samples: 0407uuupnt, 0408uuupnt") = {.mean = {0.0981F, 0.195F, 0.1041F}, .deviation = {0.0041F, 0.0053F, 0.0038F}, .samples = 2U};
-PRESET shading_measured_color color_pine_wood SOURCE("ECOSTRESS, 2 samples: 0404uuuwod, 0410uuuwod") = {.mean = {0.7232F, 0.4634F, 0.2153F}, .deviation = {0.038F, 0.0203F, 0.0032F}, .samples = 2U};
-PRESET shading_measured_color color_construction_asphalt SOURCE(
+PRESET(shading_measured_color, pine_wood) SOURCE("ECOSTRESS, 2 samples: 0404uuuwod, 0410uuuwod") = {.mean = {0.7232F, 0.4634F, 0.2153F}, .deviation = {0.038F, 0.0203F, 0.0032F}, .samples = 2U};
+PRESET(shading_measured_color, construction_asphalt) SOURCE(
     "ECOSTRESS, 3 samples: 0095uuuasp, 0096uuuasp, 0674uuuasp") = {.mean = {0.0842F, 0.0724F, 0.0587F}, .deviation = {0.0046F, 0.0026F, 0.0097F}, .samples = 3U};
-PRESET shading_measured_color color_construction_tar SOURCE(
+PRESET(shading_measured_color, construction_tar) SOURCE(
     "ECOSTRESS, 2 samples: 0099uuutar, 0100uuutar") = {.mean = {0.0596F, 0.0622F, 0.0654F}, .deviation = {0.0143F, 0.0153F, 0.019F}, .samples = 2U};
-PRESET shading_measured_color color_aluminum SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0384uuualm.jhu.becknic") = {.mean = {0.5275F, 0.4961F, 0.4418F}, .samples = 1U};
-PRESET shading_measured_color color_galvanized_steel_rusted SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0525uuustla.jhu.becknic") = {.mean = {0.092F, 0.0356F, 0.0213F}, .samples = 1U};
-PRESET shading_measured_color color_galvanized_steel SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0525uuustlb.jhu.becknic") = {.mean = {0.2821F, 0.3034F, 0.2973F}, .samples = 1U};
-PRESET shading_measured_color color_galvanized_steel_oxidized SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0526uuustla.jhu.becknic") = {.mean = {0.2364F, 0.2642F, 0.2841F}, .samples = 1U};
-PRESET shading_measured_color color_copper_tarnished SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0681uuucop.jhu.becknic") = {.mean = {0.178F, 0.1531F, 0.12F}, .samples = 1U};
-PRESET shading_measured_color color_copper_bare SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0682uuucop.jhu.becknic") = {.mean = {0.3865F, 0.1525F, 0.0566F}, .samples = 1U};
-PRESET shading_measured_color color_copper_green SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0692uuucop.jhu.becknic") = {.mean = {0.2944F, 0.4096F, 0.3211F}, .samples = 1U};
-PRESET shading_measured_color color_black_tar_paper SOURCE(
+PRESET(shading_measured_color, aluminum) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0384uuualm.jhu.becknic") = {.mean = {0.5275F, 0.4961F, 0.4418F}, .samples = 1U};
+PRESET(shading_measured_color, galvanized_steel_rusted) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0525uuustla.jhu.becknic") = {.mean = {0.092F, 0.0356F, 0.0213F}, .samples = 1U};
+PRESET(shading_measured_color, galvanized_steel) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0525uuustlb.jhu.becknic") = {.mean = {0.2821F, 0.3034F, 0.2973F}, .samples = 1U};
+PRESET(shading_measured_color, galvanized_steel_oxidized) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0526uuustla.jhu.becknic") = {.mean = {0.2364F, 0.2642F, 0.2841F}, .samples = 1U};
+PRESET(shading_measured_color, copper_tarnished) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0681uuucop.jhu.becknic") = {.mean = {0.178F, 0.1531F, 0.12F}, .samples = 1U};
+PRESET(shading_measured_color, copper_bare) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0682uuucop.jhu.becknic") = {.mean = {0.3865F, 0.1525F, 0.0566F}, .samples = 1U};
+PRESET(shading_measured_color, copper_green) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0692uuucop.jhu.becknic") = {.mean = {0.2944F, 0.4096F, 0.3211F}, .samples = 1U};
+PRESET(shading_measured_color, black_tar_paper) SOURCE(
     "ECOSTRESS, 2 samples: 0522uuutar, 0523uuutar") = {.mean = {0.0343F, 0.0334F, 0.0326F}, .deviation = {0.0107F, 0.0119F, 0.0132F}, .samples = 2U};
-PRESET shading_measured_color color_asphalt_shingle SOURCE("ECOSTRESS manmade.roofingmaterial.roofingshingle.solid.all.0490uuuasp.jhu.becknic") = {.mean = {0.3077F, 0.3013F, 0.2859F}, .samples = 1U};
-PRESET shading_measured_color color_white_rubberized_coating SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0795uuurbr.jhu.becknic") = {.mean = {0.5642F, 0.511F, 0.4134F}, .samples = 1U};
-PRESET shading_measured_color color_black_rubber SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0833uuurbr.jhu.becknic") = {.mean = {0.0633F, 0.0622F, 0.0596F}, .samples = 1U};
-PRESET shading_measured_color color_white_fiberglass_rubber SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0834uuurbr.jhu.becknic") = {.mean = {0.6969F, 0.6529F, 0.5633F}, .samples = 1U};
-PRESET shading_measured_color color_asphalt_roofing_shingle SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0597uuuasp.jhu.becknic") = {.mean = {0.2966F, 0.275F, 0.2411F}, .samples = 1U};
-PRESET shading_measured_color color_reddish_asphalt_roofing_shingle SOURCE(
+PRESET(shading_measured_color, asphalt_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.roofingshingle.solid.all.0490uuuasp.jhu.becknic") = {.mean = {0.3077F, 0.3013F, 0.2859F}, .samples = 1U};
+PRESET(shading_measured_color, white_rubberized_coating) SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0795uuurbr.jhu.becknic") = {.mean = {0.5642F, 0.511F, 0.4134F}, .samples = 1U};
+PRESET(shading_measured_color, black_rubber) SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0833uuurbr.jhu.becknic") = {.mean = {0.0633F, 0.0622F, 0.0596F}, .samples = 1U};
+PRESET(shading_measured_color, white_fiberglass_rubber) SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0834uuurbr.jhu.becknic") = {.mean = {0.6969F, 0.6529F, 0.5633F}, .samples = 1U};
+PRESET(shading_measured_color, asphalt_roofing_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0597uuuasp.jhu.becknic") = {.mean = {0.2966F, 0.275F, 0.2411F}, .samples = 1U};
+PRESET(shading_measured_color, reddish_asphalt_roofing_shingle) SOURCE(
     "ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0672uuuasp.jhu.becknic") = {.mean = {0.0601F, 0.0382F, 0.0311F}, .samples = 1U};
-PRESET shading_measured_color color_slate_stone_shingle SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0680uuusto.jhu.becknic") = {.mean = {0.184F, 0.17F, 0.1591F}, .samples = 1U};
-PRESET shading_measured_color color_reddish_asphalt_shingle SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0683uuuasp.jhu.becknic") = {.mean = {0.1997F, 0.0719F, 0.0545F}, .samples = 1U};
-PRESET shading_measured_color color_terra_cotta_tiles SOURCE("ECOSTRESS manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic") = {.mean = {0.147F, 0.1098F, 0.085F}, .samples = 1U};
-PRESET shading_measured_color color_abies_concolor_bark SOURCE("ECOSTRESS, 2 samples: vh311, vh315") = {.mean = {0.1305F, 0.1017F, 0.0736F}, .deviation = {0.0457F, 0.032F, 0.022F}, .samples = 2U};
-PRESET shading_measured_color color_acer_rubrum_bark SOURCE("ECOSTRESS, 2 samples: acru-1-81, acru-2-82") = {.mean = {0.1804F, 0.1555F, 0.1128F}, .deviation = {0.0767F, 0.064F, 0.0525F}, .samples = 2U};
-PRESET shading_measured_color color_betula_papyrifera_bark SOURCE(
+PRESET(shading_measured_color, slate_stone_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0680uuusto.jhu.becknic") = {.mean = {0.184F, 0.17F, 0.1591F}, .samples = 1U};
+PRESET(shading_measured_color, reddish_asphalt_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0683uuuasp.jhu.becknic") = {.mean = {0.1997F, 0.0719F, 0.0545F}, .samples = 1U};
+PRESET(shading_measured_color, terra_cotta_tiles) SOURCE("ECOSTRESS manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic") = {.mean = {0.147F, 0.1098F, 0.085F}, .samples = 1U};
+PRESET(shading_measured_color, abies_concolor_bark) SOURCE("ECOSTRESS, 2 samples: vh311, vh315") = {.mean = {0.1305F, 0.1017F, 0.0736F}, .deviation = {0.0457F, 0.032F, 0.022F}, .samples = 2U};
+PRESET(shading_measured_color, acer_rubrum_bark) SOURCE("ECOSTRESS, 2 samples: acru-1-81, acru-2-82") = {.mean = {0.1804F, 0.1555F, 0.1128F}, .deviation = {0.0767F, 0.064F, 0.0525F}, .samples = 2U};
+PRESET(shading_measured_color, betula_papyrifera_bark) SOURCE(
     "ECOSTRESS, 2 samples: bepa-1-85, bepa-2-86") = {.mean = {0.5454F, 0.4993F, 0.4323F}, .deviation = {0.0054F, 0.0051F, 0.0131F}, .samples = 2U};
-PRESET shading_measured_color color_calocedrus_decurrens_bark SOURCE("ECOSTRESS, 2 samples: vh312, vh316") = {.mean = {0.2686F, 0.1935F, 0.1424F}, .deviation = {0.01F, 0.0092F, 0.0142F}, .samples = 2U};
-PRESET shading_measured_color color_pinus_coulteri_bark SOURCE(
+PRESET(shading_measured_color, calocedrus_decurrens_bark) SOURCE("ECOSTRESS, 2 samples: vh312, vh316") = {.mean = {0.2686F, 0.1935F, 0.1424F}, .deviation = {0.01F, 0.0092F, 0.0142F}, .samples = 2U};
+PRESET(shading_measured_color, pinus_coulteri_bark) SOURCE(
     "ECOSTRESS, 3 samples: vh342, vh343, vh344") = {.mean = {0.0984F, 0.0777F, 0.0568F}, .deviation = {0.0207F, 0.0123F, 0.0027F}, .samples = 3U};
-PRESET shading_measured_color color_pinus_lambertiana_bark SOURCE(
+PRESET(shading_measured_color, pinus_lambertiana_bark) SOURCE(
     "ECOSTRESS nonphotosyntheticvegetation.bark.pinus.lambertiana.vswir.vh317.ucsb.asd") = {.mean = {0.1261F, 0.092F, 0.0717F}, .samples = 1U};
-PRESET shading_measured_color color_pinus_ponderosa_bark SOURCE("ECOSTRESS, 2 samples: vh313, vh314") = {.mean = {0.2258F, 0.1938F, 0.1666F}, .deviation = {0.0551F, 0.0421F, 0.0342F}, .samples = 2U};
-PRESET shading_measured_color color_pinus_strobus_bark SOURCE(
+PRESET(shading_measured_color, pinus_ponderosa_bark) SOURCE("ECOSTRESS, 2 samples: vh313, vh314") = {.mean = {0.2258F, 0.1938F, 0.1666F}, .deviation = {0.0551F, 0.0421F, 0.0342F}, .samples = 2U};
+PRESET(shading_measured_color, pinus_strobus_bark) SOURCE(
     "ECOSTRESS, 2 samples: pist-1-83, pist-2-84") = {.mean = {0.1348F, 0.0924F, 0.0693F}, .deviation = {0.0062F, 0.0134F, 0.0139F}, .samples = 2U};
-PRESET shading_measured_color color_quercus_rubra_bark SOURCE(
+PRESET(shading_measured_color, quercus_rubra_bark) SOURCE(
     "ECOSTRESS, 2 samples: quru-1-79, quru-2-80") = {.mean = {0.0982F, 0.0848F, 0.0594F}, .deviation = {0.0293F, 0.0296F, 0.0288F}, .samples = 2U};
-PRESET shading_measured_color color_rhyolite SOURCE(
+PRESET(shading_measured_color, rhyolite) SOURCE(
     "ECOSTRESS, 24 samples: ap-936-10, ap-936-185, ap-936-186, ap-936-193b, ap-936-194, ap-937-100, ap-937-168, ap-937-182, ap-937-200, ap-938-226, ap-938-90, ap-938-91, ap-938-93, ap-939-212b, "
     "ap-939-214, ap-939-220a, ap-939-221, ap-939-223, ap-960-134, ap-961-149, ap-980-121, ap-981-175, ap-981-176, rhyolite_h1") = {
     .mean = {0.395F, 0.3157F, 0.2288F}, .deviation = {0.1349F, 0.1309F, 0.1126F}, .samples = 24U
 };
-PRESET shading_measured_color color_aplite SOURCE("ECOSTRESS rock.igneous.felsic.solid.all.aplite_h1.jhu.becknic") = {.mean = {0.5127F, 0.4891F, 0.423F}, .samples = 1U};
-PRESET shading_measured_color color_altered_volcanic_tuff SOURCE(
+PRESET(shading_measured_color, aplite) SOURCE("ECOSTRESS rock.igneous.felsic.solid.all.aplite_h1.jhu.becknic") = {.mean = {0.5127F, 0.4891F, 0.423F}, .samples = 1U};
+PRESET(shading_measured_color, altered_volcanic_tuff) SOURCE(
     "ECOSTRESS, 8 samples: cup1, cup2, cup3, cup4, cup5, cup6, cup7, cup8") = {.mean = {0.4187F, 0.3454F, 0.2812F}, .deviation = {0.0869F, 0.1023F, 0.0928F}, .samples = 8U};
-PRESET shading_measured_color color_alkalic_granite SOURCE("ECOSTRESS rock.igneous.felsic.solid.all.granite_h1.jhu.becknic") = {.mean = {0.1679F, 0.1708F, 0.1517F}, .samples = 1U};
-PRESET shading_measured_color color_granite SOURCE(
+PRESET(shading_measured_color, alkalic_granite) SOURCE("ECOSTRESS rock.igneous.felsic.solid.all.granite_h1.jhu.becknic") = {.mean = {0.1679F, 0.1708F, 0.1517F}, .samples = 1U};
+PRESET(shading_measured_color, granite) SOURCE(
     "ECOSTRESS, 3 samples: granite_h2, granite_h3, granite_h5") = {.mean = {0.2725F, 0.2238F, 0.1876F}, .deviation = {0.0584F, 0.0443F, 0.0455F}, .samples = 3U};
-PRESET shading_measured_color color_augite_hypersthene_andesite SOURCE(
+PRESET(shading_measured_color, augite_hypersthene_andesite) SOURCE(
     "ECOSTRESS, 2 samples: andesite_h1, andesite_h2") = {.mean = {0.1426F, 0.1414F, 0.1332F}, .deviation = {0.1037F, 0.1042F, 0.1004F}, .samples = 2U};
-PRESET shading_measured_color color_basaltic_andesite SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.andesite_h4.jhu.becknic") = {.mean = {0.1138F, 0.1061F, 0.0948F}, .samples = 1U};
-PRESET shading_measured_color color_diorite SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.diorite_h1.jhu.becknic") = {.mean = {0.1059F, 0.1162F, 0.1079F}, .samples = 1U};
-PRESET shading_measured_color color_granodiorite SOURCE(
+PRESET(shading_measured_color, basaltic_andesite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.andesite_h4.jhu.becknic") = {.mean = {0.1138F, 0.1061F, 0.0948F}, .samples = 1U};
+PRESET(shading_measured_color, diorite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.diorite_h1.jhu.becknic") = {.mean = {0.1059F, 0.1162F, 0.1079F}, .samples = 1U};
+PRESET(shading_measured_color, granodiorite) SOURCE(
     "ECOSTRESS, 2 samples: granodior_h1, granodior_h2") = {.mean = {0.1489F, 0.146F, 0.1288F}, .deviation = {0.0479F, 0.0537F, 0.0568F}, .samples = 2U};
-PRESET shading_measured_color color_monzonite SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.monzonite_h1.jhu.becknic") = {.mean = {0.2966F, 0.2792F, 0.2303F}, .samples = 1U};
-PRESET shading_measured_color color_rhyolitic_obsidian SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.obsidian_h1.jhu.becknic") = {.mean = {0.0518F, 0.0514F, 0.0577F}, .samples = 1U};
-PRESET shading_measured_color color_quartz_monzonite SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.qmonzonite_h1.jhu.becknic") = {.mean = {0.3267F, 0.2767F, 0.1939F}, .samples = 1U};
-PRESET shading_measured_color color_alkalic_syenite SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.syenite_h1.jhu.becknic") = {.mean = {0.1561F, 0.1457F, 0.1211F}, .samples = 1U};
-PRESET shading_measured_color color_nepheline_syenite SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.syenite_h2.jhu.becknic") = {.mean = {0.3925F, 0.3858F, 0.3438F}, .samples = 1U};
-PRESET shading_measured_color color_tonalite SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.tonalite_h1.jhu.becknic") = {.mean = {0.2452F, 0.2483F, 0.2246F}, .samples = 1U};
-PRESET shading_measured_color color_anorthosite SOURCE("ECOSTRESS rock.igneous.mafic.solid.all.anorthos_h1.jhu.becknic") = {.mean = {0.1602F, 0.1694F, 0.1592F}, .samples = 1U};
-PRESET shading_measured_color color_basalt SOURCE(
+PRESET(shading_measured_color, monzonite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.monzonite_h1.jhu.becknic") = {.mean = {0.2966F, 0.2792F, 0.2303F}, .samples = 1U};
+PRESET(shading_measured_color, rhyolitic_obsidian) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.obsidian_h1.jhu.becknic") = {.mean = {0.0518F, 0.0514F, 0.0577F}, .samples = 1U};
+PRESET(shading_measured_color, quartz_monzonite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.qmonzonite_h1.jhu.becknic") = {.mean = {0.3267F, 0.2767F, 0.1939F}, .samples = 1U};
+PRESET(shading_measured_color, alkalic_syenite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.syenite_h1.jhu.becknic") = {.mean = {0.1561F, 0.1457F, 0.1211F}, .samples = 1U};
+PRESET(shading_measured_color, nepheline_syenite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.syenite_h2.jhu.becknic") = {.mean = {0.3925F, 0.3858F, 0.3438F}, .samples = 1U};
+PRESET(shading_measured_color, tonalite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.tonalite_h1.jhu.becknic") = {.mean = {0.2452F, 0.2483F, 0.2246F}, .samples = 1U};
+PRESET(shading_measured_color, anorthosite) SOURCE("ECOSTRESS rock.igneous.mafic.solid.all.anorthos_h1.jhu.becknic") = {.mean = {0.1602F, 0.1694F, 0.1592F}, .samples = 1U};
+PRESET(shading_measured_color, basalt) SOURCE(
     "ECOSTRESS, 24 samples: basalt_7, basalt_h1, basalt_h10, basalt_h2, basalt_h5, basalt_h9, me10b, me11a, me13, me13a, me14b, me15a, me16b, me17, me24, me28, me28b, me3, me41, me5, me64, me67, "
     "me69, mewy9") = {.mean = {0.1432F, 0.1304F, 0.1156F}, .deviation = {0.0728F, 0.0616F, 0.0517F}, .samples = 24U};
-PRESET shading_measured_color color_unaltered_volcanic_tuff SOURCE("ECOSTRESS rock.igneous.mafic.solid.all.cup9.usgs.perknic") = {.mean = {0.1739F, 0.1231F, 0.095F}, .samples = 1U};
-PRESET shading_measured_color color_diabase SOURCE("ECOSTRESS, 2 samples: diabase_h1, diabase_h2") = {.mean = {0.1691F, 0.1696F, 0.1569F}, .deviation = {0.0188F, 0.017F, 0.0162F}, .samples = 2U};
-PRESET shading_measured_color color_gabbro SOURCE("ECOSTRESS rock.igneous.mafic.solid.all.gabbro_h1.jhu.becknic") = {.mean = {0.1055F, 0.1048F, 0.0953F}, .samples = 1U};
-PRESET shading_measured_color color_lamprophyre SOURCE("ECOSTRESS rock.igneous.mafic.solid.all.lamproph_h1.jhu.becknic") = {.mean = {0.0849F, 0.0842F, 0.081F}, .samples = 1U};
-PRESET shading_measured_color color_basanite SOURCE("ECOSTRESS, 2 samples: mewy327, mewy327b") = {.mean = {0.1109F, 0.119F, 0.1285F}, .deviation = {0.0018F, 0.0006F, 0.0011F}, .samples = 2U};
-PRESET shading_measured_color color_alkali_basalt SOURCE("ECOSTRESS, 2 samples: mewy366, mewy410a") = {.mean = {0.2205F, 0.2207F, 0.2171F}, .deviation = {0.075F, 0.0609F, 0.0408F}, .samples = 2U};
-PRESET shading_measured_color color_norite SOURCE("ECOSTRESS, 2 samples: norite_h1, norite_h2") = {.mean = {0.1956F, 0.1975F, 0.185F}, .deviation = {0.1305F, 0.1352F, 0.1389F}, .samples = 2U};
-PRESET shading_measured_color color_chloritic_gneiss SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss1.jhu.becknic") = {.mean = {0.3328F, 0.4155F, 0.3378F}, .samples = 1U};
-PRESET shading_measured_color color_garnet_gneiss SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss2.jhu.becknic") = {.mean = {0.2204F, 0.2078F, 0.1875F}, .samples = 1U};
-PRESET shading_measured_color color_felsitic_gneiss SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss3.jhu.becknic") = {.mean = {0.35F, 0.2779F, 0.2168F}, .samples = 1U};
-PRESET shading_measured_color color_syenite_gneiss SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss4.jhu.becknic") = {.mean = {0.233F, 0.2235F, 0.1968F}, .samples = 1U};
-PRESET shading_measured_color color_albite_gneiss SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss5.jhu.becknic") = {.mean = {0.4966F, 0.51F, 0.4308F}, .samples = 1U};
-PRESET shading_measured_color color_hornblende_gneiss SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss6.jhu.becknic") = {.mean = {0.0642F, 0.0671F, 0.0636F}, .samples = 1U};
-PRESET shading_measured_color color_diorite_gneiss SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss7.jhu.becknic") = {.mean = {0.0826F, 0.0944F, 0.05F}, .samples = 1U};
-PRESET shading_measured_color color_augen_gneiss SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss8.jhu.becknic") = {.mean = {0.2186F, 0.2059F, 0.1689F}, .samples = 1U};
-PRESET shading_measured_color color_dolomitic_marble SOURCE("ECOSTRESS, 2 samples: marble1, marble4") = {.mean = {0.5218F, 0.5303F, 0.5112F}, .deviation = {0.2418F, 0.2336F, 0.2041F}, .samples = 2U};
-PRESET shading_measured_color color_serpentine_marble SOURCE("ECOSTRESS, 2 samples: marble2, marble5") = {.mean = {0.5696F, 0.5594F, 0.4054F}, .deviation = {0.3094F, 0.2747F, 0.0545F}, .samples = 2U};
-PRESET shading_measured_color color_marble SOURCE("ECOSTRESS rock.metamorphic.marble.coarse.all.marble3.jhu.becknic") = {.mean = {0.8879F, 0.8619F, 0.797F}, .samples = 1U};
-PRESET shading_measured_color color_pink_marble SOURCE("ECOSTRESS rock.metamorphic.marble.coarse.all.marble7.jhu.becknic") = {.mean = {0.5954F, 0.4464F, 0.3608F}, .samples = 1U};
-PRESET shading_measured_color color_purple_quartzite SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qrtzit4.jhu.becknic") = {.mean = {0.4957F, 0.3873F, 0.3384F}, .samples = 1U};
-PRESET shading_measured_color color_gray_quartzite SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qrtzit5.jhu.becknic") = {.mean = {0.4824F, 0.4018F, 0.3206F}, .samples = 1U};
-PRESET shading_measured_color color_red_quartzite SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qtzite1.jhu.becknic") = {.mean = {0.3104F, 0.1245F, 0.0682F}, .samples = 1U};
-PRESET shading_measured_color color_green_quartzite SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qtzite2.jhu.becknic") = {.mean = {0.4972F, 0.5716F, 0.4804F}, .samples = 1U};
-PRESET shading_measured_color color_pink_quartzite SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qtzite3.jhu.becknic") = {.mean = {0.313F, 0.142F, 0.1041F}, .samples = 1U};
-PRESET shading_measured_color color_quartzite SOURCE("ECOSTRESS rock.metamorphic.quartzite.solid.all.ap-958-111.usgs.perknic") = {.mean = {0.2821F, 0.2581F, 0.2336F}, .samples = 1U};
-PRESET shading_measured_color color_green_schist SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist1.jhu.becknic") = {.mean = {0.3145F, 0.3153F, 0.1967F}, .samples = 1U};
-PRESET shading_measured_color color_graphite_schist SOURCE("ECOSTRESS, 2 samples: schist10, schist5") = {.mean = {0.0905F, 0.088F, 0.0827F}, .deviation = {0.0148F, 0.0133F, 0.0104F}, .samples = 2U};
-PRESET shading_measured_color color_hornblende_schist SOURCE("ECOSTRESS, 2 samples: schist2, schist9") = {.mean = {0.1052F, 0.1103F, 0.0971F}, .deviation = {0.0347F, 0.0376F, 0.0354F}, .samples = 2U};
-PRESET shading_measured_color color_mica_schist SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist3.jhu.becknic") = {.mean = {0.1721F, 0.1559F, 0.1277F}, .samples = 1U};
-PRESET shading_measured_color color_tourmaline_schist SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist4.jhu.becknic") = {.mean = {0.1384F, 0.1103F, 0.0807F}, .samples = 1U};
-PRESET shading_measured_color color_tremolite_schist SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist6.jhu.becknic") = {.mean = {0.7886F, 0.7778F, 0.7037F}, .samples = 1U};
-PRESET shading_measured_color color_chlorite_schist SOURCE("ECOSTRESS, 2 samples: schist7, ap-961-197") = {.mean = {0.1481F, 0.16F, 0.1605F}, .deviation = {0.0324F, 0.0313F, 0.0664F}, .samples = 2U};
-PRESET shading_measured_color color_anthophyllite_mica_schist SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist8.jhu.becknic") = {.mean = {0.1061F, 0.0834F, 0.0645F}, .samples = 1U};
-PRESET shading_measured_color color_biotite_schist SOURCE("ECOSTRESS rock.metamorphic.schist.solid.all.ap-938-95.usgs.perknic") = {.mean = {0.1146F, 0.0779F, 0.0488F}, .samples = 1U};
-PRESET shading_measured_color color_gray_slate SOURCE("ECOSTRESS rock.metamorphic.slate.coarse.all.slate1.jhu.becknic") = {.mean = {0.186F, 0.1963F, 0.1846F}, .samples = 1U};
-PRESET shading_measured_color color_green_slate SOURCE("ECOSTRESS rock.metamorphic.slate.coarse.all.slate2.jhu.becknic") = {.mean = {0.1281F, 0.1401F, 0.1364F}, .samples = 1U};
-PRESET shading_measured_color color_chiastolic_slate SOURCE("ECOSTRESS rock.metamorphic.slate.coarse.all.slate3.jhu.becknic") = {.mean = {0.0847F, 0.0867F, 0.0844F}, .samples = 1U};
-PRESET shading_measured_color color_fossiliferous_limestone SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_1.jhu.becknic") = {.mean = {0.3861F, 0.3123F, 0.2202F}, .samples = 1U};
-PRESET shading_measured_color color_dolomitic_limestone SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_2.jhu.becknic") = {.mean = {0.6496F, 0.5497F, 0.3904F}, .samples = 1U};
-PRESET shading_measured_color color_limestone SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_3.jhu.becknic") = {.mean = {0.1271F, 0.1301F, 0.125F}, .samples = 1U};
-PRESET shading_measured_color color_oolitic_limestone SOURCE(
+PRESET(shading_measured_color, unaltered_volcanic_tuff) SOURCE("ECOSTRESS rock.igneous.mafic.solid.all.cup9.usgs.perknic") = {.mean = {0.1739F, 0.1231F, 0.095F}, .samples = 1U};
+PRESET(shading_measured_color, diabase) SOURCE("ECOSTRESS, 2 samples: diabase_h1, diabase_h2") = {.mean = {0.1691F, 0.1696F, 0.1569F}, .deviation = {0.0188F, 0.017F, 0.0162F}, .samples = 2U};
+PRESET(shading_measured_color, gabbro) SOURCE("ECOSTRESS rock.igneous.mafic.solid.all.gabbro_h1.jhu.becknic") = {.mean = {0.1055F, 0.1048F, 0.0953F}, .samples = 1U};
+PRESET(shading_measured_color, lamprophyre) SOURCE("ECOSTRESS rock.igneous.mafic.solid.all.lamproph_h1.jhu.becknic") = {.mean = {0.0849F, 0.0842F, 0.081F}, .samples = 1U};
+PRESET(shading_measured_color, basanite) SOURCE("ECOSTRESS, 2 samples: mewy327, mewy327b") = {.mean = {0.1109F, 0.119F, 0.1285F}, .deviation = {0.0018F, 0.0006F, 0.0011F}, .samples = 2U};
+PRESET(shading_measured_color, alkali_basalt) SOURCE("ECOSTRESS, 2 samples: mewy366, mewy410a") = {.mean = {0.2205F, 0.2207F, 0.2171F}, .deviation = {0.075F, 0.0609F, 0.0408F}, .samples = 2U};
+PRESET(shading_measured_color, norite) SOURCE("ECOSTRESS, 2 samples: norite_h1, norite_h2") = {.mean = {0.1956F, 0.1975F, 0.185F}, .deviation = {0.1305F, 0.1352F, 0.1389F}, .samples = 2U};
+PRESET(shading_measured_color, chloritic_gneiss) SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss1.jhu.becknic") = {.mean = {0.3328F, 0.4155F, 0.3378F}, .samples = 1U};
+PRESET(shading_measured_color, garnet_gneiss) SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss2.jhu.becknic") = {.mean = {0.2204F, 0.2078F, 0.1875F}, .samples = 1U};
+PRESET(shading_measured_color, felsitic_gneiss) SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss3.jhu.becknic") = {.mean = {0.35F, 0.2779F, 0.2168F}, .samples = 1U};
+PRESET(shading_measured_color, syenite_gneiss) SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss4.jhu.becknic") = {.mean = {0.233F, 0.2235F, 0.1968F}, .samples = 1U};
+PRESET(shading_measured_color, albite_gneiss) SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss5.jhu.becknic") = {.mean = {0.4966F, 0.51F, 0.4308F}, .samples = 1U};
+PRESET(shading_measured_color, hornblende_gneiss) SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss6.jhu.becknic") = {.mean = {0.0642F, 0.0671F, 0.0636F}, .samples = 1U};
+PRESET(shading_measured_color, diorite_gneiss) SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss7.jhu.becknic") = {.mean = {0.0826F, 0.0944F, 0.05F}, .samples = 1U};
+PRESET(shading_measured_color, augen_gneiss) SOURCE("ECOSTRESS rock.metamorphic.gneis.coarse.all.gneiss8.jhu.becknic") = {.mean = {0.2186F, 0.2059F, 0.1689F}, .samples = 1U};
+PRESET(shading_measured_color, dolomitic_marble) SOURCE("ECOSTRESS, 2 samples: marble1, marble4") = {.mean = {0.5218F, 0.5303F, 0.5112F}, .deviation = {0.2418F, 0.2336F, 0.2041F}, .samples = 2U};
+PRESET(shading_measured_color, serpentine_marble) SOURCE("ECOSTRESS, 2 samples: marble2, marble5") = {.mean = {0.5696F, 0.5594F, 0.4054F}, .deviation = {0.3094F, 0.2747F, 0.0545F}, .samples = 2U};
+PRESET(shading_measured_color, marble) SOURCE("ECOSTRESS rock.metamorphic.marble.coarse.all.marble3.jhu.becknic") = {.mean = {0.8879F, 0.8619F, 0.797F}, .samples = 1U};
+PRESET(shading_measured_color, pink_marble) SOURCE("ECOSTRESS rock.metamorphic.marble.coarse.all.marble7.jhu.becknic") = {.mean = {0.5954F, 0.4464F, 0.3608F}, .samples = 1U};
+PRESET(shading_measured_color, purple_quartzite) SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qrtzit4.jhu.becknic") = {.mean = {0.4957F, 0.3873F, 0.3384F}, .samples = 1U};
+PRESET(shading_measured_color, gray_quartzite) SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qrtzit5.jhu.becknic") = {.mean = {0.4824F, 0.4018F, 0.3206F}, .samples = 1U};
+PRESET(shading_measured_color, red_quartzite) SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qtzite1.jhu.becknic") = {.mean = {0.3104F, 0.1245F, 0.0682F}, .samples = 1U};
+PRESET(shading_measured_color, green_quartzite) SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qtzite2.jhu.becknic") = {.mean = {0.4972F, 0.5716F, 0.4804F}, .samples = 1U};
+PRESET(shading_measured_color, pink_quartzite) SOURCE("ECOSTRESS rock.metamorphic.quartzite.coarse.all.qtzite3.jhu.becknic") = {.mean = {0.313F, 0.142F, 0.1041F}, .samples = 1U};
+PRESET(shading_measured_color, quartzite) SOURCE("ECOSTRESS rock.metamorphic.quartzite.solid.all.ap-958-111.usgs.perknic") = {.mean = {0.2821F, 0.2581F, 0.2336F}, .samples = 1U};
+PRESET(shading_measured_color, green_schist) SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist1.jhu.becknic") = {.mean = {0.3145F, 0.3153F, 0.1967F}, .samples = 1U};
+PRESET(shading_measured_color, graphite_schist) SOURCE("ECOSTRESS, 2 samples: schist10, schist5") = {.mean = {0.0905F, 0.088F, 0.0827F}, .deviation = {0.0148F, 0.0133F, 0.0104F}, .samples = 2U};
+PRESET(shading_measured_color, hornblende_schist) SOURCE("ECOSTRESS, 2 samples: schist2, schist9") = {.mean = {0.1052F, 0.1103F, 0.0971F}, .deviation = {0.0347F, 0.0376F, 0.0354F}, .samples = 2U};
+PRESET(shading_measured_color, mica_schist) SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist3.jhu.becknic") = {.mean = {0.1721F, 0.1559F, 0.1277F}, .samples = 1U};
+PRESET(shading_measured_color, tourmaline_schist) SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist4.jhu.becknic") = {.mean = {0.1384F, 0.1103F, 0.0807F}, .samples = 1U};
+PRESET(shading_measured_color, tremolite_schist) SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist6.jhu.becknic") = {.mean = {0.7886F, 0.7778F, 0.7037F}, .samples = 1U};
+PRESET(shading_measured_color, chlorite_schist) SOURCE("ECOSTRESS, 2 samples: schist7, ap-961-197") = {.mean = {0.1481F, 0.16F, 0.1605F}, .deviation = {0.0324F, 0.0313F, 0.0664F}, .samples = 2U};
+PRESET(shading_measured_color, anthophyllite_mica_schist) SOURCE("ECOSTRESS rock.metamorphic.schist.coarse.all.schist8.jhu.becknic") = {.mean = {0.1061F, 0.0834F, 0.0645F}, .samples = 1U};
+PRESET(shading_measured_color, biotite_schist) SOURCE("ECOSTRESS rock.metamorphic.schist.solid.all.ap-938-95.usgs.perknic") = {.mean = {0.1146F, 0.0779F, 0.0488F}, .samples = 1U};
+PRESET(shading_measured_color, gray_slate) SOURCE("ECOSTRESS rock.metamorphic.slate.coarse.all.slate1.jhu.becknic") = {.mean = {0.186F, 0.1963F, 0.1846F}, .samples = 1U};
+PRESET(shading_measured_color, green_slate) SOURCE("ECOSTRESS rock.metamorphic.slate.coarse.all.slate2.jhu.becknic") = {.mean = {0.1281F, 0.1401F, 0.1364F}, .samples = 1U};
+PRESET(shading_measured_color, chiastolic_slate) SOURCE("ECOSTRESS rock.metamorphic.slate.coarse.all.slate3.jhu.becknic") = {.mean = {0.0847F, 0.0867F, 0.0844F}, .samples = 1U};
+PRESET(shading_measured_color, fossiliferous_limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_1.jhu.becknic") = {.mean = {0.3861F, 0.3123F, 0.2202F}, .samples = 1U};
+PRESET(shading_measured_color, dolomitic_limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_2.jhu.becknic") = {.mean = {0.6496F, 0.5497F, 0.3904F}, .samples = 1U};
+PRESET(shading_measured_color, limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_3.jhu.becknic") = {.mean = {0.1271F, 0.1301F, 0.125F}, .samples = 1U};
+PRESET(shading_measured_color, oolitic_limestone) SOURCE(
     "ECOSTRESS, 2 samples: limestone_4, limestone_7") = {.mean = {0.2311F, 0.1734F, 0.119F}, .deviation = {0.0683F, 0.0245F, 0.0081F}, .samples = 2U};
-PRESET shading_measured_color color_lithographic_limestone SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_5.jhu.becknic") = {.mean = {0.6519F, 0.5331F, 0.3849F}, .samples = 1U};
-PRESET shading_measured_color color_argillaceous_limestone SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_6.jhu.becknic") = {.mean = {0.4194F, 0.363F, 0.2924F}, .samples = 1U};
-PRESET shading_measured_color color_greywacke_sandstone SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.greywacke_1.jhu.becknic") = {.mean = {0.0945F, 0.091F, 0.0755F}, .samples = 1U};
-PRESET shading_measured_color color_arkosic_sandstone SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_1.jhu.becknic") = {.mean = {0.4382F, 0.342F, 0.2225F}, .samples = 1U};
-PRESET shading_measured_color color_glauconitic_sandstone SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_2.jhu.becknic") = {.mean = {0.1661F, 0.1569F, 0.1048F}, .samples = 1U};
-PRESET shading_measured_color color_sandstone_micaceous_red SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_3.jhu.becknic") = {.mean = {0.1509F, 0.0686F, 0.0421F}, .samples = 1U};
-PRESET shading_measured_color color_ferruginous_sandstone SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_4.jhu.becknic") = {.mean = {0.1703F, 0.112F, 0.0842F}, .samples = 1U};
-PRESET shading_measured_color color_purple_banded_sandstone SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_6.jhu.becknic") = {.mean = {0.408F, 0.3408F, 0.253F}, .samples = 1U};
-PRESET shading_measured_color color_sandstone_red SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_7.jhu.becknic") = {.mean = {0.375F, 0.1424F, 0.074F}, .samples = 1U};
-PRESET shading_measured_color color_shale_arenaceous SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_1.jhu.becknic") = {.mean = {0.2254F, 0.2014F, 0.1787F}, .samples = 1U};
-PRESET shading_measured_color color_shale_phosphatic SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_2.jhu.becknic") = {.mean = {0.133F, 0.1177F, 0.0922F}, .samples = 1U};
-PRESET shading_measured_color color_shale_calcareous SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_3.jhu.becknic") = {.mean = {0.3097F, 0.2878F, 0.2545F}, .samples = 1U};
-PRESET shading_measured_color color_black_shale SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_4.jhu.becknic") = {.mean = {0.0814F, 0.0707F, 0.053F}, .samples = 1U};
-PRESET shading_measured_color color_illite_bearing_shale SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_5.jhu.becknic") = {.mean = {0.1562F, 0.1768F, 0.1643F}, .samples = 1U};
-PRESET shading_measured_color color_carbonaceous_shale SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_6.jhu.becknic") = {.mean = {0.0837F, 0.0756F, 0.0604F}, .samples = 1U};
-PRESET shading_measured_color color_argillaceous_shale SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_7.jhu.becknic") = {.mean = {0.1485F, 0.1362F, 0.1141F}, .samples = 1U};
-PRESET shading_measured_color color_phosphorite SOURCE(
+PRESET(shading_measured_color, lithographic_limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_5.jhu.becknic") = {.mean = {0.6519F, 0.5331F, 0.3849F}, .samples = 1U};
+PRESET(shading_measured_color, argillaceous_limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_6.jhu.becknic") = {.mean = {0.4194F, 0.363F, 0.2924F}, .samples = 1U};
+PRESET(shading_measured_color, greywacke_sandstone) SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.greywacke_1.jhu.becknic") = {.mean = {0.0945F, 0.091F, 0.0755F}, .samples = 1U};
+PRESET(shading_measured_color, arkosic_sandstone) SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_1.jhu.becknic") = {.mean = {0.4382F, 0.342F, 0.2225F}, .samples = 1U};
+PRESET(shading_measured_color, glauconitic_sandstone) SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_2.jhu.becknic") = {.mean = {0.1661F, 0.1569F, 0.1048F}, .samples = 1U};
+PRESET(shading_measured_color, sandstone_micaceous_red) SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_3.jhu.becknic") = {.mean = {0.1509F, 0.0686F, 0.0421F}, .samples = 1U};
+PRESET(shading_measured_color, ferruginous_sandstone) SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_4.jhu.becknic") = {.mean = {0.1703F, 0.112F, 0.0842F}, .samples = 1U};
+PRESET(shading_measured_color, purple_banded_sandstone) SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_6.jhu.becknic") = {.mean = {0.408F, 0.3408F, 0.253F}, .samples = 1U};
+PRESET(shading_measured_color, sandstone_red) SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.sandstone_7.jhu.becknic") = {.mean = {0.375F, 0.1424F, 0.074F}, .samples = 1U};
+PRESET(shading_measured_color, shale_arenaceous) SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_1.jhu.becknic") = {.mean = {0.2254F, 0.2014F, 0.1787F}, .samples = 1U};
+PRESET(shading_measured_color, shale_phosphatic) SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_2.jhu.becknic") = {.mean = {0.133F, 0.1177F, 0.0922F}, .samples = 1U};
+PRESET(shading_measured_color, shale_calcareous) SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_3.jhu.becknic") = {.mean = {0.3097F, 0.2878F, 0.2545F}, .samples = 1U};
+PRESET(shading_measured_color, black_shale) SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_4.jhu.becknic") = {.mean = {0.0814F, 0.0707F, 0.053F}, .samples = 1U};
+PRESET(shading_measured_color, illite_bearing_shale) SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_5.jhu.becknic") = {.mean = {0.1562F, 0.1768F, 0.1643F}, .samples = 1U};
+PRESET(shading_measured_color, carbonaceous_shale) SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_6.jhu.becknic") = {.mean = {0.0837F, 0.0756F, 0.0604F}, .samples = 1U};
+PRESET(shading_measured_color, argillaceous_shale) SOURCE("ECOSTRESS rock.sedimentary.shale.coarse.all.shale_7.jhu.becknic") = {.mean = {0.1485F, 0.1362F, 0.1141F}, .samples = 1U};
+PRESET(shading_measured_color, phosphorite) SOURCE(
     "ECOSTRESS, 7 samples: phop002, phop004, phop005, phop008, phop009, phop011, phop02a") = {.mean = {0.2714F, 0.222F, 0.1761F}, .deviation = {0.1077F, 0.0987F, 0.0832F}, .samples = 7U};
-PRESET shading_measured_color color_travertine SOURCE("ECOSTRESS rock.sedimentary.travertine.coarse.all.travertine_1.jhu.becknic") = {.mean = {0.3961F, 0.2072F, 0.1209F}, .samples = 1U};
-PRESET shading_measured_color color_ice SOURCE("ECOSTRESS water.ice.none.solid.all.ice_dat_.jhu.becknic") = {.mean = {0.0178F, 0.0181F, 0.0186F}, .samples = 1U};
-PRESET shading_measured_color color_coarse_granular_snow SOURCE("ECOSTRESS water.snow.coarsegranular.coarse.all.coarse_snw_.jhu.becknic") = {.mean = {0.9524F, 0.9738F, 0.9778F}, .samples = 1U};
-PRESET shading_measured_color color_tap_water SOURCE("ECOSTRESS water.tapwater.none.liquid.all.tapwater.jhu.becknic") = {.mean = {0.0267F, 0.0268F, 0.0286F}, .samples = 1U};
-PRESET shading_measured_color color_chart_dark_skin SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1725F, 0.0837F, 0.0576F}, .samples = 30U};
-PRESET shading_measured_color color_chart_light_skin SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5482F, 0.2985F, 0.2169F}, .samples = 30U};
-PRESET shading_measured_color color_chart_blue_sky SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1103F, 0.1968F, 0.3359F}, .samples = 30U};
-PRESET shading_measured_color color_chart_foliage SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1038F, 0.1502F, 0.0521F}, .samples = 30U};
-PRESET shading_measured_color color_chart_blue_flower SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.2244F, 0.2177F, 0.4302F}, .samples = 30U};
-PRESET shading_measured_color color_chart_bluish_green SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1232F, 0.519F, 0.4044F}, .samples = 30U};
-PRESET shading_measured_color color_chart_orange SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.7169F, 0.199F, 0.0271F}, .samples = 30U};
-PRESET shading_measured_color color_chart_purplish_blue SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.065F, 0.1062F, 0.3925F}, .samples = 30U};
-PRESET shading_measured_color color_chart_moderate_red SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5418F, 0.0883F, 0.1203F}, .samples = 30U};
-PRESET shading_measured_color color_chart_purple SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1042F, 0.0438F, 0.1396F}, .samples = 30U};
-PRESET shading_measured_color color_chart_yellow_green SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.3546F, 0.5078F, 0.0482F}, .samples = 30U};
-PRESET shading_measured_color color_chart_orange_yellow SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.7805F, 0.354F, 0.0215F}, .samples = 30U};
-PRESET shading_measured_color color_chart_blue SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0234F, 0.0492F, 0.2916F}, .samples = 30U};
-PRESET shading_measured_color color_chart_green SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0652F, 0.3019F, 0.0645F}, .samples = 30U};
-PRESET shading_measured_color color_chart_red SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.4294F, 0.0319F, 0.0402F}, .samples = 30U};
-PRESET shading_measured_color color_chart_yellow SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.8568F, 0.5753F, 0.0078F}, .samples = 30U};
-PRESET shading_measured_color color_chart_magenta SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5032F, 0.0889F, 0.3055F}, .samples = 30U};
-PRESET shading_measured_color color_chart_cyan SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {-0.0286F, 0.249F, 0.383F}, .samples = 30U};
-PRESET shading_measured_color color_chart_white_9_5 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.9164F, 0.9154F, 0.8705F}, .samples = 30U};
-PRESET shading_measured_color color_chart_neutral_8 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.582F, 0.5911F, 0.5839F}, .samples = 30U};
-PRESET shading_measured_color color_chart_neutral_6_5 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.3552F, 0.3609F, 0.3589F}, .samples = 30U};
-PRESET shading_measured_color color_chart_neutral_5 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1876F, 0.1923F, 0.1917F}, .samples = 30U};
-PRESET shading_measured_color color_chart_neutral_3_5 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0871F, 0.0901F, 0.0908F}, .samples = 30U};
-PRESET shading_measured_color color_chart_black_2 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0321F, 0.0319F, 0.0326F}, .samples = 30U};
+PRESET(shading_measured_color, travertine) SOURCE("ECOSTRESS rock.sedimentary.travertine.coarse.all.travertine_1.jhu.becknic") = {.mean = {0.3961F, 0.2072F, 0.1209F}, .samples = 1U};
+PRESET(shading_measured_color, ice) SOURCE("ECOSTRESS water.ice.none.solid.all.ice_dat_.jhu.becknic") = {.mean = {0.0178F, 0.0181F, 0.0186F}, .samples = 1U};
+PRESET(shading_measured_color, coarse_granular_snow) SOURCE("ECOSTRESS water.snow.coarsegranular.coarse.all.coarse_snw_.jhu.becknic") = {.mean = {0.9524F, 0.9738F, 0.9778F}, .samples = 1U};
+PRESET(shading_measured_color, tap_water) SOURCE("ECOSTRESS water.tapwater.none.liquid.all.tapwater.jhu.becknic") = {.mean = {0.0267F, 0.0268F, 0.0286F}, .samples = 1U};
+PRESET(shading_measured_color, chart_dark_skin) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1725F, 0.0837F, 0.0576F}, .samples = 30U};
+PRESET(shading_measured_color, chart_light_skin) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5482F, 0.2985F, 0.2169F}, .samples = 30U};
+PRESET(shading_measured_color, chart_blue_sky) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1103F, 0.1968F, 0.3359F}, .samples = 30U};
+PRESET(shading_measured_color, chart_foliage) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1038F, 0.1502F, 0.0521F}, .samples = 30U};
+PRESET(shading_measured_color, chart_blue_flower) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.2244F, 0.2177F, 0.4302F}, .samples = 30U};
+PRESET(shading_measured_color, chart_bluish_green) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1232F, 0.519F, 0.4044F}, .samples = 30U};
+PRESET(shading_measured_color, chart_orange) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.7169F, 0.199F, 0.0271F}, .samples = 30U};
+PRESET(shading_measured_color, chart_purplish_blue) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.065F, 0.1062F, 0.3925F}, .samples = 30U};
+PRESET(shading_measured_color, chart_moderate_red) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5418F, 0.0883F, 0.1203F}, .samples = 30U};
+PRESET(shading_measured_color, chart_purple) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1042F, 0.0438F, 0.1396F}, .samples = 30U};
+PRESET(shading_measured_color, chart_yellow_green) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.3546F, 0.5078F, 0.0482F}, .samples = 30U};
+PRESET(shading_measured_color, chart_orange_yellow) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.7805F, 0.354F, 0.0215F}, .samples = 30U};
+PRESET(shading_measured_color, chart_blue) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0234F, 0.0492F, 0.2916F}, .samples = 30U};
+PRESET(shading_measured_color, chart_green) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0652F, 0.3019F, 0.0645F}, .samples = 30U};
+PRESET(shading_measured_color, chart_red) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.4294F, 0.0319F, 0.0402F}, .samples = 30U};
+PRESET(shading_measured_color, chart_yellow) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.8568F, 0.5753F, 0.0078F}, .samples = 30U};
+PRESET(shading_measured_color, chart_magenta) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5032F, 0.0889F, 0.3055F}, .samples = 30U};
+PRESET(shading_measured_color, chart_cyan) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {-0.0286F, 0.249F, 0.383F}, .samples = 30U};
+PRESET(shading_measured_color, chart_white_9_5) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.9164F, 0.9154F, 0.8705F}, .samples = 30U};
+PRESET(shading_measured_color, chart_neutral_8) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.582F, 0.5911F, 0.5839F}, .samples = 30U};
+PRESET(shading_measured_color, chart_neutral_6_5) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.3552F, 0.3609F, 0.3589F}, .samples = 30U};
+PRESET(shading_measured_color, chart_neutral_5) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1876F, 0.1923F, 0.1917F}, .samples = 30U};
+PRESET(shading_measured_color, chart_neutral_3_5) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0871F, 0.0901F, 0.0908F}, .samples = 30U};
+PRESET(shading_measured_color, chart_black_2) SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0321F, 0.0319F, 0.0326F}, .samples = 30U};
 
 // --- [EMISSION_LINES]
 
-PRESET shading_spectrum_lines shading_lines_hydrogen SOURCE("NIST Atomic Spectra Database, transition probabilities of H I") = {
+PRESET(shading_spectrum_lines, hydrogen) SOURCE("NIST Atomic Spectra Database, transition probabilities of H I") = {
     .lengths = {{0.38353874F, 0.38890522F, 0.39700754F, 0.41017381F}, {0.43404672F, 0.4861329F, 0.65628071F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}},
     .radiances = {{0.0005208F, 0.0007394F, 0.001099F, 0.001733F}, {0.002957F, 0.005621F, 0.01227F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}},
     .energies = {{1.343F, 1.2985F, 1.2334F, 1.1332F}, {0.96699F, 0.66103F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}},
     .temperature = 11600.0F
 };
-PRESET shading_spectrum_lines shading_lines_helium SOURCE("NIST Atomic Spectra Database, transition probabilities of He I") = {
+PRESET(shading_spectrum_lines, helium) SOURCE("NIST Atomic Spectra Database, transition probabilities of He I") = {
     .lengths =
         {{0.38886429F, 0.39647288F, 0.40092565F, 0.4026209F},
             {0.41208352F, 0.41437591F, 0.43879291F, 0.44375534F},
@@ -1113,13 +1113,13 @@ PRESET shading_spectrum_lines shading_lines_helium SOURCE("NIST Atomic Spectra D
     .energies = {{0.28864F, 1.0236F, 1.5911F, 1.3242F}, {1.2535F, 1.4908F, 1.3243F, 1.2927F}, {1.0176F, 0.87549F, 1.0179F, 0.36855F}, {0.9551F, 0.35519F, 0.35561F, 0.0F}},
     .temperature = 11600.0F
 };
-PRESET shading_spectrum_lines shading_lines_lithium SOURCE("NIST Atomic Spectra Database, transition probabilities of Li I") = {
+PRESET(shading_spectrum_lines, lithium) SOURCE("NIST Atomic Spectra Database, transition probabilities of Li I") = {
     .lengths = {{0.38356234F, 0.39153255F, 0.3985517F, 0.41325945F}, {0.42731F, 0.46028667F, 0.49717133F, 0.61036047F}, {0.670781F, 0.687308F, 0.713517F, 0.758245F}, {0.0F, 0.0F, 0.0F, 0.0F}},
     .radiances = {{0.001185F, 0.02219F, 0.001897F, 0.0384F}, {0.003243F, 0.07358F, 0.00609F, 0.1638F}, {0.04813F, 3.548e-05F, 4.419e-05F, 5.051e-05F}, {0.0F, 0.0F, 0.0F, 0.0F}},
     .energies = {{3.2315F, 3.1657F, 3.11F, 2.9993F}, {2.9007F, 2.6929F, 2.4931F, 2.0307F}, {0.0F, 3.3287F, 3.2624F, 3.16F}, {0.0F, 0.0F, 0.0F, 0.0F}},
     .temperature = 2000.0F
 };
-PRESET shading_spectrum_lines shading_lines_neon SOURCE("NIST Atomic Spectra Database, transition probabilities of Ne I") = {
+PRESET(shading_spectrum_lines, neon) SOURCE("NIST Atomic Spectra Database, transition probabilities of Ne I") = {
     .lengths =
         {{0.57644054F, 0.58524879F, 0.58818952F, 0.59448342F},
             {0.60299969F, 0.60743377F, 0.60961631F, 0.61430626F},
@@ -1133,7 +1133,7 @@ PRESET shading_spectrum_lines shading_lines_neon SOURCE("NIST Atomic Spectra Dat
     .energies = {{2.3239F, 0.58433F, 0.34476F, 0.32245F}, {0.34476F, 0.32975F, 0.32245F, 0.25517F}, {0.34476F, 0.23108F, 0.31174F, 0.25517F}, {0.19421F, 0.23108F, 0.17348F, 0.19421F}},
     .temperature = 11600.0F
 };
-PRESET shading_spectrum_lines shading_lines_sodium SOURCE("NIST Atomic Spectra Database, transition probabilities of Na I") = {
+PRESET(shading_spectrum_lines, sodium) SOURCE("NIST Atomic Spectra Database, transition probabilities of Na I") = {
     .lengths =
         {{0.42767709F, 0.4324615F, 0.4390022F, 0.439334F},
             {0.449418F, 0.4497657F, 0.46648107F, 0.46685592F},
@@ -1147,7 +1147,7 @@ PRESET shading_spectrum_lines shading_lines_sodium SOURCE("NIST Atomic Spectra D
     .energies = {{2.9003F, 2.8683F, 2.8234F, 2.8234F}, {2.758F, 2.758F, 2.6571F, 2.6571F}, {2.4897F, 2.4897F, 2.1812F, 2.1812F}, {0.002132F, 0.0F, 2.0141F, 2.0141F}},
     .temperature = 2000.0F
 };
-PRESET shading_spectrum_lines shading_lines_argon SOURCE("NIST Atomic Spectra Database, transition probabilities of Ar I") = {
+PRESET(shading_spectrum_lines, argon) SOURCE("NIST Atomic Spectra Database, transition probabilities of Ar I") = {
     .lengths =
         {{0.41585907F, 0.42006747F, 0.42593617F, 0.42662867F},
             {0.42721689F, 0.43001009F, 0.43335612F, 0.5495873F},
@@ -1158,7 +1158,7 @@ PRESET shading_spectrum_lines shading_lines_argon SOURCE("NIST Atomic Spectra Da
     .energies = {{1.3758F, 1.3459F, 1.585F, 1.3758F}, {1.3718F, 1.3529F, 1.5351F, 2.1779F}, {1.9837F, 1.9646F, 1.9774F, 1.9928F}, {0.17471F, 0.14908F, 0.14908F, 0.018634F}},
     .temperature = 11600.0F
 };
-PRESET shading_spectrum_lines shading_lines_potassium SOURCE("NIST Atomic Spectra Database, transition probabilities of K I") = {
+PRESET(shading_spectrum_lines, potassium) SOURCE("NIST Atomic Spectra Database, transition probabilities of K I") = {
     .lengths =
         {{0.40441422F, 0.40472132F, 0.48697574F, 0.49650297F},
             {0.50992001F, 0.51122504F, 0.53232786F, 0.53396873F},
@@ -1168,7 +1168,7 @@ PRESET shading_spectrum_lines shading_lines_potassium SOURCE("NIST Atomic Spectr
     .energies = {{1.4549F, 1.4526F, 2.5525F, 2.5036F}, {2.4379F, 2.4317F, 2.3284F, 2.3284F}, {2.3199F, 2.3199F, 2.1436F, 2.1436F}, {2.1326F, 2.1326F, 0.0071552F, 0.0F}},
     .temperature = 2000.0F
 };
-PRESET shading_spectrum_lines shading_lines_krypton SOURCE("NIST Atomic Spectra Database, transition probabilities of Kr I") = {
+PRESET(shading_spectrum_lines, krypton) SOURCE("NIST Atomic Spectra Database, transition probabilities of Kr I") = {
     .lengths =
         {{0.42739694F, 0.43185519F, 0.43195796F, 0.43761216F},
             {0.43999663F, 0.44636898F, 0.45023543F, 0.55622253F},
@@ -1179,7 +1179,7 @@ PRESET shading_spectrum_lines shading_lines_krypton SOURCE("NIST Atomic Spectra 
     .energies = {{1.2892F, 1.2593F, 1.2586F, 1.3387F}, {1.9346F, 1.2831F, 1.2593F, 0.61754F}, {0.61431F, 0.61754F, 1.839F, 1.824F}, {2.0599F, 1.8489F, 1.8368F, 0.019707F}},
     .temperature = 11600.0F
 };
-PRESET shading_spectrum_lines shading_lines_xenon SOURCE("NIST Atomic Spectra Database, transition probabilities of Xe I") = {
+PRESET(shading_spectrum_lines, xenon) SOURCE("NIST Atomic Spectra Database, transition probabilities of Xe I") = {
     .lengths =
         {{0.4500979F, 0.4524681F, 0.4582747F, 0.4624276F},
             {0.4671226F, 0.4690972F, 0.4697021F, 0.4734152F},
@@ -1193,7 +1193,7 @@ PRESET shading_spectrum_lines shading_lines_xenon SOURCE("NIST Atomic Spectra Da
     .energies = {{0.16757F, 0.15315F, 0.23965F, 0.09415F}, {0.06721F, 0.05604F, 0.052637F, 0.15315F}, {0.11346F, 0.10135F, 0.09415F, 0.05604F}, {0.052637F, 0.94871F, 0.84716F, 0.67833F}},
     .temperature = 11600.0F
 };
-PRESET shading_spectrum_lines shading_lines_mercury SOURCE("NIST Atomic Spectra Database, transition probabilities of Hg I") = {
+PRESET(shading_spectrum_lines, mercury) SOURCE("NIST Atomic Spectra Database, transition probabilities of Hg I") = {
     .lengths =
         {{0.40465643F, 0.4077837F, 0.4108054F, 0.43392228F},
             {0.43474951F, 0.43583363F, 0.4916045F, 0.50256307F},

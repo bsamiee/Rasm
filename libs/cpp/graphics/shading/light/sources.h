@@ -96,7 +96,7 @@ static_assert(sizeof(shading_light_environment) == 48U && __builtin_offsetof(sha
 
 // --- [PRESETS]
 
-PRESET shading_light_studio shading_light_studio_photographic = {
+PRESET(shading_light_studio, photographic) = {
     .sky = {0.39F, 0.47F, 0.59F},
     .ground = 0.25F,
     .horizon = {0.56F, 0.42F, 0.3F},

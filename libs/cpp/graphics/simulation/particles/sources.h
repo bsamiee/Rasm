@@ -126,29 +126,29 @@ static_assert(sizeof(simulation_particle_emission) == 28U && sizeof(simulation_p
 
 // --- [PRESETS]
 
-PRESET simulation_particle_emission simulation_particle_emission_steady = {.rate = 200.0F, .length = INFINITY};
+PRESET(simulation_particle_emission, steady) = {.rate = 200.0F, .length = INFINITY};
 
-PRESET simulation_particle_emission simulation_particle_emission_puff = {.burst = 400U, .length = INFINITY};
+PRESET(simulation_particle_emission, puff) = {.burst = 400U, .length = INFINITY};
 
-PRESET simulation_particle_emission simulation_particle_emission_pulsed = {.rate = 400.0F, .length = INFINITY, .on = 0.2F, .off = 0.8F};
+PRESET(simulation_particle_emission, pulsed) = {.rate = 400.0F, .length = INFINITY, .on = 0.2F, .off = 0.8F};
 
-PRESET simulation_particle_birth simulation_particle_birth_spark SOURCE(
+PRESET(simulation_particle_birth, spark) SOURCE(
     "Iron without carbon, which burns out and never bursts. Radius 50 +- 20 um at the 34 m/s of an angle grinder's disk (Guillen 2019)") = {
     .life = 2.0F, .radius = 5.0e-5F, .radius_spread = 0.6F, .speed = 34.0F, .speed_spread = 0.2F, .cone = 0.25F, .temperature = 500.0F, .density = 7870.0F
 };
 
-PRESET simulation_particle_birth simulation_particle_birth_steel_spark SOURCE(
+PRESET(simulation_particle_birth, steel_spark) SOURCE(
     "Spark of mild steel, which bursts at an even chance a meter, 1/e left after 24 to 33 cm (Guillen 2019). Half have burst after 20 cm, which they fly in 6.4 ms") = {
     .life = 6.4e-3F, .life_spread = 1.7F, .radius = 5.0e-5F, .radius_spread = 0.6F, .speed = 34.0F, .speed_spread = 0.2F, .cone = 0.25F, .temperature = 500.0F, .density = 7870.0F
 };
 
-PRESET simulation_particle_birth simulation_particle_birth_ember = {.life = INFINITY, .radius = 5.0e-4F, .radius_spread = 0.7F, .scatter = 0.3F, .temperature = 1200.0F, .density = 299.0F};
+PRESET(simulation_particle_birth, ember) = {.life = INFINITY, .radius = 5.0e-4F, .radius_spread = 0.7F, .scatter = 0.3F, .temperature = 1200.0F, .density = 299.0F};
 
-PRESET simulation_particle_birth simulation_particle_birth_dust = {
+PRESET(simulation_particle_birth, dust) = {
     .life = 12.0F, .life_spread = 0.5F, .radius = 1.0e-5F, .radius_spread = 0.8F, .scatter = 0.02F, .temperature = 293.0F, .density = 1500.0F
 };
 
-PRESET simulation_particle_child_source simulation_particle_child_source_steel_burst SOURCE(
+PRESET(simulation_particle_child_source, steel_burst) SOURCE(
     "Star at the end of a spark, whose drops keep its velocity on the whole. A tenth as wide as the spark (Kimura and Inoue 2022), thrown at the 4 to 14 m/s that the tension of liquid iron gives. "
     "6 to 10 rays of 10 to 30 mm in a photograph of the U.S. Air Force (8748261672)") = {
     .parents = 1U,
@@ -158,9 +158,9 @@ PRESET simulation_particle_child_source simulation_particle_child_source_steel_b
     .birth = {.life = 0.02F, .radius = 6.0e-6F, .radius_spread = 0.5F, .speed = 9.0F, .speed_spread = 0.5F, .cone = 3.14159265F, .temperature = 2000.0F, .density = 7870.0F}
 };
 
-PRESET simulation_particle_grid_source simulation_particle_grid_source_coarse_sand = {.width = 2.2e-3F, .birth = {.life = INFINITY, .radius = 1.1e-3F, .temperature = 293.0F, .density = 2650.0F}};
+PRESET(simulation_particle_grid_source, coarse_sand) = {.width = 2.2e-3F, .birth = {.life = INFINITY, .radius = 1.1e-3F, .temperature = 293.0F, .density = 2650.0F}};
 
-PRESET simulation_particle_grid_source simulation_particle_grid_source_dust = {.width = 1.7e-3F, .birth = {.life = INFINITY, .radius = 0.85e-3F, .temperature = 293.0F, .density = 2650.0F}};
+PRESET(simulation_particle_grid_source, dust) = {.width = 1.7e-3F, .birth = {.life = INFINITY, .radius = 0.85e-3F, .temperature = 293.0F, .density = 2650.0F}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

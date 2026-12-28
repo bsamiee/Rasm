@@ -42,7 +42,7 @@ static_assert(sizeof(effect_splats) == 492U && alignof(effect_splats) == 4U && _
 
 // --- [PRESETS]
 
-PRESET effect_splats effect_splats_whole = {.degree = 3U, .variance = 0.3F, .lower = {-INFINITY, -INFINITY, -INFINITY}, .upper = {INFINITY, INFINITY, INFINITY}};
+PRESET(effect_splats, whole) = {.degree = 3U, .variance = 0.3F, .lower = {-INFINITY, -INFINITY, -INFINITY}, .upper = {INFINITY, INFINITY, INFINITY}};
 
 #ifndef __METAL_VERSION__
 

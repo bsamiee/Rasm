@@ -147,7 +147,7 @@ extension imaging_film_stage {
 
 extension imaging_film_process {
     public init(exposing camera: imaging_film_stage, printedOn print: imaging_film_stage? = nil, by printing: imaging_film_printing = .timed, shownBy projection: imaging_film_projection = .xenon) {
-        self.init(camera: camera, print: print ?? .init(), printing: printing, projection: projection, working: shading_rec709_gamut)
+        self.init(camera: camera, print: print ?? .init(), printing: printing, projection: projection, working: shading_color_gamut.rec709)
     }
 }
 

@@ -97,7 +97,7 @@ extension Following {
     }
 
     public static func picture(_ picture: FieldPicture, fit: shading_picture_fit = .stretched, lane: field_lane? = nil) -> Self {
-        let past: shading_texture_wrap = fit == .contained ? .transparentBlack : .clamp
+        let past: shading_texture_wrap = fit == .contained ? .transparent_black : .clamp
         return Self(.picture(picture, fit: fit, across: past, down: past), lane: lane ?? picture.covering)
     }
 

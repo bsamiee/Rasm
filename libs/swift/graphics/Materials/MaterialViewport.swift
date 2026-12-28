@@ -106,14 +106,14 @@ public final class MaterialViewport: Sendable {
                     isIdentified: isIdentified)
                 let isRested = state.withLock(\.rested).elementsEqual(drawing.programs, by: ===)
                 let scene = try await placed(shapes, texels: isRested ? quality.resting : quality.moving, in: studio?.library)
-                try await show(drawn(drawing, in: scene, isRested: isRested, pace: scheduling_pace_frame))
+                try await show(drawn(drawing, in: scene, isRested: isRested, pace: scheduling_pace.frame))
                 return drawing
             }
             try RenderingError.checkCancellation()
             let scene = try await placed(drawing.shapes, texels: quality.resting, in: studio?.library)
             state.withLock { held in held.rested = drawing.programs }
             let pictures = ThrowingStream(unfolding: { [self] () async throws(RenderingError) -> Picture? in
-                state.withLock(\.isFinished) ? nil : try await drawn(drawing, in: scene, isRested: true, pace: scheduling_pace_shared)
+                state.withLock(\.isFinished) ? nil : try await drawn(drawing, in: scene, isRested: true, pace: scheduling_pace.shared)
             })
             try await pictures.forEach { picture in await show(picture) }
         }

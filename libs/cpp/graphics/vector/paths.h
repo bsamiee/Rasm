@@ -16,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_none = ~0U, vector_curve_limit = 1U << 24U, vector_dash_limit = 1U << 16U };
+enum : uint32_t { vector_none MEMBER(vector_shape, absent_index) = ~0U, vector_curve_limit = 1U << 24U, vector_dash_limit = 1U << 16U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -225,7 +225,7 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_length_unit : ui
 } vector_length_unit;
 
 #if __STDC_HOSTED__
-static inline float vector_length_in_pixels(const float length, const vector_length_unit unit, const simd_uint2 viewport) {
+MEMBER(vector_length_unit, pixelLength(of:self:in:)) static inline float vector_length_in_pixels(const float length, const vector_length_unit unit, const simd_uint2 viewport) {
     const simd_float2 extent = simd_float(viewport);
     const simd_float4 sides = {extent.x, extent.y, simd_reduce_min(extent), simd_reduce_max(extent)};
     return unit == vector_length_unit_pixels ? length : length * sides[unit - vector_length_unit_viewport_width];

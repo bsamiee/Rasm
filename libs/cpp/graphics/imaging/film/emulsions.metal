@@ -26,13 +26,13 @@ constant bool moved_stated [[function_constant(imaging_film_constant_moved)]];
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Film_quadrature {
-    static auto wavelength(const uint sample) -> float { return shading_cie_1931_observer.shortest + shading_cie_1931_observer.interval * float(sample); }
+    static auto wavelength(const uint sample) -> float { return shading_spectrum_observer_cie_1931.shortest + shading_spectrum_observer_cie_1931.interval * float(sample); }
 
-    static auto weight(const uint sample) -> float { return shading_cie_1931_observer.interval * (sample == 0U || sample + 1U == uint(imaging_film_wavelengths) ? 0.5F : 1.0F); }
+    static auto weight(const uint sample) -> float { return shading_spectrum_observer_cie_1931.interval * (sample == 0U || sample + 1U == uint(imaging_film_wavelengths) ? 0.5F : 1.0F); }
 
     static auto observer(const float wavelength) -> float3 {
-        constexpr float rows = float(sizeof(shading_cie_1931_observer.matching) / sizeof(packed_float3));
-        return wavelength < shading_cie_1931_observer.shortest + shading_cie_1931_observer.interval * rows ? shading_cie_1931_observer(Wavelengths{wavelength, 0.0F})[0] : float3(0.0F);
+        constexpr float rows = float(sizeof(shading_spectrum_observer_cie_1931.matching) / sizeof(packed_float3));
+        return wavelength < shading_spectrum_observer_cie_1931.shortest + shading_spectrum_observer_cie_1931.interval * rows ? shading_spectrum_observer_cie_1931(Wavelengths{wavelength, 0.0F})[0] : float3(0.0F);
     }
 
     static auto value(const constant imaging_film_spectrum& held, const float wavelength) -> float {
@@ -68,7 +68,7 @@ struct Film_light {
 
     auto operator()(const float wavelength) const -> float {
         constexpr float4 places(-0.375F, -0.125F, 0.125F, 0.375F);
-        return metal::dot(lamp(Wavelengths{wavelength + shading_cie_1931_observer.interval * places, 0.0F}), float4(0.25F));
+        return metal::dot(lamp(Wavelengths{wavelength + shading_spectrum_observer_cie_1931.interval * places, 0.0F}), float4(0.25F));
     }
 };
 
@@ -254,7 +254,7 @@ struct Film_pipeline {
         return metal::exp2(-lost * metal::log2(metal::max(seconds, 1.0F)));
     }
 
-    auto working() const -> shading_color_gamut { return settings->working.to_xyz.c1.y > 0.0F ? shading_color_gamut(settings->working) : shading_color_gamut(shading_rec709_gamut); }
+    auto working() const -> shading_color_gamut { return settings->working.to_xyz.c1.y > 0.0F ? shading_color_gamut(settings->working) : shading_color_gamut(shading_color_gamut_rec709); }
 
     auto prints() const -> bool { return settings->print.stock.layers[0].curve.contrast > 0.0F; }
 
@@ -297,7 +297,7 @@ struct Film_pipeline {
     }
 
     [[gnu::always_inline]] auto exposing() const -> metal::float3x4 {
-        const metal::float3x3 entering = gamut_conversion(working(), shading_rec709_gamut);
+        const metal::float3x3 entering = gamut_conversion(working(), shading_color_gamut_rec709);
         return Film_quadrature::integrate(metal::float3x4(0.0F), [&](const uint sample) {
             const float3 share = primary_spectra(Wavelengths{Film_quadrature::wavelength(sample), 0.0F})[0] * entering;
             const float4 layers = basis->reflectance[sample];

@@ -240,8 +240,8 @@
             "film": { "thickness": 0.00025, "leveling": 0.006, "cling": 0.55, "roughness": 0.05, "haze": 0.12, "haze_spread": 0.3, "ior": 1.55 },
             "pigments": {
                 "colorants": [
-                    { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.2 },
-                    { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0008 }
+                    { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.2 },
+                    { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.0008 }
                 ]
             },
             "strokes": { "stipple": [0.004, 0.004], "relief": 4e-6, "hurst": 0.8, "seed": 84 },
@@ -251,8 +251,8 @@
             "film": { "thickness": 0.00012, "leveling": 0.004, "cling": 0.55, "roughness": 0.1, "haze": 0.12, "haze_spread": 0.3, "ior": 1.55 },
             "pigments": {
                 "colorants": [
-                    { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2 },
-                    { "name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.02 }
+                    { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.2 },
+                    { "name": "phthalo_blue", "pigment": "shading_pigment_phthalo_blue", "share": 0.02 }
                 ]
             },
             "seed": 85
@@ -313,9 +313,9 @@
             "film": { "thickness": 0.00012, "leveling": 0.004, "cling": 0.3, "roughness": 0.26, "haze": 0.4, "haze_spread": 0.35, "ior": 1.5 },
             "pigments": {
                 "colorants": [
-                    { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.12 },
-                    { "name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.05 },
-                    { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.012 }
+                    { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.12 },
+                    { "name": "phthalo_blue", "pigment": "shading_pigment_phthalo_blue", "share": 0.05 },
+                    { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.012 }
                 ],
                 "chalking": 0.12
             },

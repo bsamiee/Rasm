@@ -94,7 +94,7 @@ extension shading_texture_wrap {
         case .periodic: ("periodic", "repeat", "periodic", 10497)
         case .mirror: ("mirror", "mirror", "mirror", 33648)
         case .clamp: ("clamp", "clamp", "clamp", 33071)
-        case .transparentBlack: ("black", "black", "constant", 33071)
+        case .transparent_black: ("black", "black", "constant", 33071)
         }
     }
 }

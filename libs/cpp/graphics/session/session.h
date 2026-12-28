@@ -20,9 +20,9 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct graphics_shaders graphics_shaders;
+typedef struct REFERENCE graphics_shaders graphics_shaders;
 
-typedef struct graphics_stream graphics_stream;
+typedef struct REFERENCE graphics_stream graphics_stream;
 
 // --- [OPERATIONS_OF_A_CALL]
 

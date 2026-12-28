@@ -51,7 +51,7 @@ static_assert(sizeof(material_threshold) == 20U && sizeof(material_difference) =
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET material_threshold material_threshold_seen = {.color = 0.02F, .gloss = 0.05F, .slope = 0.02F, .share = 0.02F, .gain = 1.0F};
+PRESET(material_threshold, seen) = {.color = 0.02F, .gloss = 0.05F, .slope = 0.02F, .share = 0.02F, .gain = 1.0F};
 
 #ifndef __METAL_VERSION__
 
@@ -59,7 +59,7 @@ PRESET material_threshold material_threshold_seen = {.color = 0.02F, .gloss = 0.
 
 // --- [BAKES]
 
-typedef struct material_bake material_bake;
+typedef struct REFERENCE SENDABLE material_bake material_bake;
 
 // --- [DOMAIN]
 

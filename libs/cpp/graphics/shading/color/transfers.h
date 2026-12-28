@@ -70,7 +70,7 @@ static_assert(__builtin_offsetof(shading_transfer, power) == 196U && __builtin_o
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET shading_log_curve shading_working_logarithm = {
+PRESET(shading_log_curve, working_logarithm) = {
     .log2_slope = {0.04F, 0.04F, 0.04F},
     .log_side_offset = {0.49895725F, 0.49895725F, 0.49895725F},
     .linear_side_slope = {1.0F, 1.0F, 1.0F},
@@ -78,7 +78,7 @@ PRESET shading_log_curve shading_working_logarithm = {
     .linear_side_break = {0.00017578125F, 0.00017578125F, 0.00017578125F},
     .linear_slope = {328.29327F, 328.29327F, 328.29327F}
 };
-PRESET shading_transfer shading_transfer_acescc = {
+PRESET(shading_transfer, acescc) = {
     .law = shading_transfer_law_logarithmic,
     .below = shading_transfer_below_clipped,
     .greatest = 65504.0F,

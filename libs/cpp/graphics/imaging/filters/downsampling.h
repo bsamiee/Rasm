@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float imaging_downsample_variance = 1.75F;
+CONSTANT float imaging_downsample_variance = 1.75F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

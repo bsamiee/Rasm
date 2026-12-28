@@ -110,7 +110,7 @@ static_assert(sizeof(simulation_ocean_sea) == 228U && alignof(simulation_ocean_s
 
 #pragma clang assume_nonnull begin
 
-typedef struct simulation_ocean simulation_ocean;
+typedef struct REFERENCE simulation_ocean simulation_ocean;
 
 typedef struct SUBJECT(motion) simulation_ocean_planes {
     METAL_OBJECT(MTLTexture) waves MEANING("Planes of simulation_ocean_role_waves, two for each band");
@@ -119,7 +119,7 @@ typedef struct SUBJECT(motion) simulation_ocean_planes {
     double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Moment the waves belong to");
 } simulation_ocean_planes;
 
-typedef struct simulation_foams simulation_foams;
+typedef struct REFERENCE simulation_foams simulation_foams;
 
 typedef struct simulation_foam_scene {
     const simulation_ocean* ocean MEANING("Sea it lies on, made earlier in the same world");

@@ -52,7 +52,7 @@ struct Mirror {
 
 struct Moved {
     Resource picture{};
-    shading_motion_field field{reconstruction_frame_motion_field};
+    shading_motion_field field{shading_motion_field_frame};
 };
 
 struct Drawn {

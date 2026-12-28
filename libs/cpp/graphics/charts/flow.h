@@ -95,7 +95,7 @@ MEANING("Texels from one arrow to the next along one axis") static inline float 
     return SCALAR(exp2)(SCALAR(floor)(level + 0.5F));
 }
 
-MEANING("Columns and rows of arrows that cover a page") static inline packed_float2 chart_flow_arrows_over(const chart_flow flow, const float width, const float height) {
+MEANING("Columns and rows of arrows that cover a page") MEMBER(chart_flow, arrows(self:width:height:)) static inline packed_float2 chart_flow_arrows_over(const chart_flow flow, const float width, const float height) {
     const float across = width * SCALAR(fabs)(flow.step.x) / chart_flow_pitch(flow.spacing, flow.step.x);
     const float down = height * SCALAR(fabs)(flow.step.y) / chart_flow_pitch(flow.spacing, flow.step.y);
     const packed_float2 arrows = {SCALAR(ceil)(across) + 1.0F, SCALAR(ceil)(down) + 1.0F};
@@ -115,7 +115,7 @@ typedef struct chart_flow_drawing {
 
 static_assert(sizeof(chart_flow_drawing) == 232U && alignof(chart_flow_drawing) == 8U);
 
-MEANING("Bytes of a buffer the plan fills for a page, 0 for a picture") static inline size_t chart_flow_size(
+MEANING("Bytes of a buffer the plan fills for a page, 0 for a picture") MEMBER(chart_flow_drawing, size(self:width:height:of:)) static inline size_t chart_flow_size(
     const chart_flow_drawing drawing, const float width, const float height, const chart_flow_role role) {
     const packed_float2 arrows = chart_flow_arrows_over(drawing.flow, width, height);
     const size_t places = STATIC_CAST(size_t, arrows.x) * STATIC_CAST(size_t, arrows.y);

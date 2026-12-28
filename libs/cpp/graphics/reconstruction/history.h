@@ -38,7 +38,7 @@ typedef struct reconstruction_frame_motion {
     uint32_t objects MEANING("Rows bound, one for each thing that moves. A number none covers moves with the camera alone");
 } reconstruction_frame_motion;
 
-typedef enum reconstruction_history_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) reconstruction_history_role : uint32_t {
     reconstruction_history_role_light MEANING("Linear light of this frame, as noisy as it was drawn. A pixel that holds no number was not drawn"),
     reconstruction_history_role_reflected MEANING("Part of that light mirrored by the surface shown or a pane before it. It moves with its image, so it gathers apart from the rest"),
     reconstruction_history_role_depth MEANING("Depth of each pixel as its coding reads it, a depth buffer or a picture of meters"),
@@ -118,22 +118,22 @@ static_assert(sizeof(reconstruction_froxel_history) == 320U && alignof(reconstru
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET shading_motion_field reconstruction_frame_motion_field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 1U, .fit = shading_picture_fit_stretched};
+PRESET(shading_motion_field, frame) = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 1U, .fit = shading_picture_fit_stretched};
 
-PRESET reconstruction_frame_history reconstruction_frame_history_live = {
+PRESET(reconstruction_frame_history, live) = {
     .accumulation = {.interval = 1.0F / 60.0F, .half_life = 0.5F, .response = 0.05F, .clip = 1.25F, .certainty = 3.0F, .separation = 0.02F, .turn = 0.436332F, .exposure = 1.0F},
     .view = {},
-    .motion = reconstruction_frame_motion_field,
+    .motion = shading_motion_field_frame,
     .frames = 64.0F,
     .settled = 32.0F,
     .rounds = 4U,
     .antialiasing = 0.0F
 };
 
-PRESET reconstruction_frame_history reconstruction_frame_history_still = {
+PRESET(reconstruction_frame_history, still) = {
     .accumulation = {.interval = 1.0F / 60.0F, .half_life = INFINITY, .response = 0.05F, .clip = INFINITY, .certainty = 3.0F, .separation = 0.02F, .turn = 0.436332F, .exposure = 1.0F},
     .view = {},
-    .motion = reconstruction_frame_motion_field,
+    .motion = shading_motion_field_frame,
     .frames = 4096.0F,
     .settled = 32.0F,
     .rounds = 4U,

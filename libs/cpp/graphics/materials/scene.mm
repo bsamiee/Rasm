@@ -1642,7 +1642,7 @@ auto sun_lamp(const Panorama_sun& sun, const material_light_sources& rig) -> sha
     const auto turn = simd_float4{rig.turn.x, rig.turn.y, rig.turn.z, rig.turn.w};
     const auto toward = simd_length_squared(turn) > 0.0F ? simd_act(simd_inverse(simd_normalize(simd_quaternion(turn))), sun.toward) : sun.toward;
     const auto radius = rig.sun > 0.0F ? sun.radius : sun_radius;
-    const auto light = simd_float3{rig.sun > 0.0F ? rig.sun * loaded(rig.gain) * sun.irradiance : shading_transformed(shading_rec709_gamut.to_xyz, rig.gain).y * sun.clear};
+    const auto light = simd_float3{rig.sun > 0.0F ? rig.sun * loaded(rig.gain) * sun.irradiance : shading_transformed(shading_color_gamut_rec709.to_xyz, rig.gain).y * sun.clear};
     return shading_light_facing(shading_light_shape_distant, stored(toward), radius, stored(light));
 }
 

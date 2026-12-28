@@ -71,7 +71,7 @@ static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_fil
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET imaging_guide_measure imaging_light_and_color = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
+PRESET(imaging_guide_measure, light_and_color) = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -92,7 +92,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
     const auto lustrous = [&] {
         const Dual<2> thickness = evenness.content(layers, layers.restored(held.stock), held.strain.field(), seed) * tablet;
         const Repeated_layers stack{{ior, thickness.value}, {organic_ior, organic}, disorder, metal::sqrt(thickness.variance), tablets};
-        const auto returned = [&](const float cosine) { return metal::saturate(observed(shading_visible_light, illuminant_d65, [&](const Wavelengths light) { return stack(cosine, light); }).reflectance()); };
+        const auto returned = [&](const float cosine) { return metal::saturate(observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65, [&](const Wavelengths light) { return stack(cosine, light); }).reflectance()); };
         const float3 straight = returned(1.0F);
         const float3 tilted = safe_div(returned(oblique), metal::max(straight, faintest * metal::max3(straight.x, straight.y, straight.z)), float3(1.0F));
         const float3 flash = straight * (weight * facing * facing);

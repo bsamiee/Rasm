@@ -86,15 +86,15 @@ static_assert(sizeof(imaging_film_span) == 12U && alignof(imaging_film_span) == 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline uint32_t imaging_film_draws(const imaging_film_frame frame, const uint32_t stream) {
+MEMBER(imaging_film_frame, draws(self:stream:)) static inline uint32_t imaging_film_draws(const imaging_film_frame frame, const uint32_t stream) {
     return shading_mixed_word(shading_mixed_word(shading_mixed_word(frame.reel ^ 0x9E3779B9U) ^ STATIC_CAST(uint32_t, frame.stage)) ^ stream);
 }
 
-static inline float imaging_film_drift(const imaging_film_frame frame, const uint32_t stream, const float pace) { return shading_drift_at(imaging_film_draws(frame, stream), frame.index, frame.gauge.rate, pace); }
+MEMBER(imaging_film_frame, drift(self:stream:pace:)) static inline float imaging_film_drift(const imaging_film_frame frame, const uint32_t stream, const float pace) { return shading_drift_at(imaging_film_draws(frame, stream), frame.index, frame.gauge.rate, pace); }
 
 #ifndef __METAL_VERSION__
 
-static inline int32_t imaging_film_frame_index(const imaging_film_gauge gauge, const double seconds) {
+MEMBER(imaging_film_gauge, index(self:at:)) static inline int32_t imaging_film_frame_index(const imaging_film_gauge gauge, const double seconds) {
     const double farthest = 2147483647.0;
     const double frames = seconds * STATIC_CAST(double, gauge.rate < 0.0F ? -gauge.rate : gauge.rate) + 0.00390625;
     const double held = frames < -farthest ? -farthest : frames < farthest ? frames : farthest;
@@ -103,16 +103,16 @@ static inline int32_t imaging_film_frame_index(const imaging_film_gauge gauge, c
     return gauge.rate < 0.0F ? -index : index;
 }
 
-static inline double imaging_film_stood(const imaging_film_stop stop, const double seconds) {
+MEMBER(imaging_film_stop, stood(self:at:)) static inline double imaging_film_stood(const imaging_film_stop stop, const double seconds) {
     const double since = seconds > STATIC_CAST(double, stop.start) ? seconds - STATIC_CAST(double, stop.start) : 0.0;
     return stop.length > 0.0F && since > STATIC_CAST(double, stop.length) ? STATIC_CAST(double, stop.length) : since;
 }
 
-static inline float imaging_film_crawled(const imaging_film_stop stop, const double seconds) {
+MEMBER(imaging_film_stop, crawled(self:at:)) static inline float imaging_film_crawled(const imaging_film_stop stop, const double seconds) {
     return stop.settling > 0.0F ? -stop.crawl * stop.settling * __builtin_expm1f(-STATIC_CAST(float, imaging_film_stood(stop, seconds)) / stop.settling) : 0.0F;
 }
 
-static inline imaging_film_gauge imaging_film_gauge_covering(const imaging_film_gauge gauge, const packed_float2 picture) {
+MEMBER(imaging_film_gauge, covering(self:picture:)) static inline imaging_film_gauge imaging_film_gauge_covering(const imaging_film_gauge gauge, const packed_float2 picture) {
     const float cosine = __builtin_cosf(gauge.travel);
     const float below = cosine * cosine;
     const float along = below * (picture.y / gauge.picture.y) + (1.0F - below) * (picture.x / gauge.picture.x);
@@ -120,7 +120,7 @@ static inline imaging_film_gauge imaging_film_gauge_covering(const imaging_film_
     return covering;
 }
 
-static inline imaging_film_frame imaging_film_frame_shown(const imaging_film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
+MEMBER(imaging_film_gauge, frame(self:width:height:at:)) static inline imaging_film_frame imaging_film_frame_shown(const imaging_film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
     const float pixel = gauge.picture.x / STATIC_CAST(float, width);
     const packed_float2 picture = {gauge.picture.x, pixel * STATIC_CAST(float, height)};
     const imaging_film_frame shown = {
@@ -135,7 +135,7 @@ static inline imaging_film_frame imaging_film_frame_shown(const imaging_film_gau
     return shown;
 }
 
-static inline imaging_film_frame imaging_film_frame_printed(const imaging_film_frame negative, const imaging_film_gauge gauge, const float enlargement) {
+MEMBER(imaging_film_frame, printed(self:on:enlargement:)) static inline imaging_film_frame imaging_film_frame_printed(const imaging_film_frame negative, const imaging_film_gauge gauge, const float enlargement) {
     const packed_float2 picture = {enlargement * negative.gauge.picture.x, enlargement * negative.gauge.picture.y};
     const imaging_film_gauge camera = {.picture = picture, .pitch = enlargement * negative.gauge.pitch, .travel = negative.gauge.travel, .rate = negative.gauge.rate};
     const imaging_film_gauge print = {.picture = gauge.picture, .pitch = gauge.pitch, .travel = gauge.travel, .rate = negative.gauge.rate};

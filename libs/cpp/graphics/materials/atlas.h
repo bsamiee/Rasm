@@ -16,7 +16,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_atlas material_atlas;
+typedef struct REFERENCE SENDABLE material_atlas material_atlas;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

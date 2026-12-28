@@ -80,7 +80,7 @@ extension ChartPage {
     ) throws(RenderingError) -> [any MTLBuffer] {
         let table = table(of: lines.map(\.rows))
         let drawing = chart_series_drawing(frame: geometry, buckets: plan, count: UInt32(lines.count))
-        let made = try roles.map { role throws(RenderingError) in try graph.buffer(of: UInt8.self, count: plan.size(for: drawing.count, of: role), label: "Chart.Series") }
+        let made = try roles.map { role throws(RenderingError) in try graph.buffer(of: UInt8.self, count: plan.size(count: drawing.count, role: role), label: "Chart.Series") }
         let reading: [chart_series_role: Pass.Plan.Resource?] = [
             .rows: .array(zip(lines, table.rows).map(SeriesLayer.Line.record), accesses: table.reads), .lines: ribbons.map { ribbons in .array(ribbons, accesses: []) }
         ]
@@ -127,7 +127,7 @@ extension SeriesLayer {
         let isHaloed = lines.contains { line in line.halo != nil }
         let layers: UInt32 = (gathers ? 2 : 1) * (isHaloed ? 2 : 1)
         let ribbons = lines.enumerated().map { index, line in
-            let (own, beneath) = (UInt32(index), line.halo == nil ? UInt32(vector_shape.absentIndex) : UInt32(lines.count + index))
+            let (own, beneath) = (UInt32(index), line.halo == nil ? UInt32(vector_shape.absent_index) : UInt32(lines.count + index))
             var ribbon = vector_ribbon()
             (ribbon.path, ribbon.stroke, ribbon.paint, ribbon.identity, ribbon.beneath, ribbon.beneath_paint) = (own, own, own, own + 1, beneath, beneath)
             return ribbon

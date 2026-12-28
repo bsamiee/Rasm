@@ -17,10 +17,10 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float shading_noise_peak_one = 1.06F;
-PRESET float shading_noise_peak_two = 1.36F;
-PRESET float shading_noise_peak_three = 1.92F;
-PRESET float shading_noise_peak_four = 2.16F;
+CONSTANT float shading_noise_peak_one = 1.06F;
+CONSTANT float shading_noise_peak_two = 1.36F;
+CONSTANT float shading_noise_peak_three = 1.92F;
+CONSTANT float shading_noise_peak_four = 2.16F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_wave_type { sha
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_wave_profile {
     shading_wave_profile_sine,
-    shading_wave_profile_saw,
+    shading_wave_profile_sawtooth,
     shading_wave_profile_triangle,
     shading_wave_profile_square
 } shading_wave_profile;
@@ -252,7 +252,7 @@ struct Wave_profile {
         if constexpr (Code == shading_wave_profile_sine) {
             return Repeated<Profile<Sine_shape>>{};
         } else {
-            constexpr float rise = Code == shading_wave_profile_saw ? 1.0F : square ? 0.0F : 0.5F;
+            constexpr float rise = Code == shading_wave_profile_sawtooth ? 1.0F : square ? 0.0F : 0.5F;
             return wave_form(rise, square ? 0.5F : 0.0F, Code == shading_wave_profile_triangle ? 0.5F : 0.0F);
         }
     }
@@ -841,7 +841,7 @@ static inline auto magic_noise(const uint depth, const float distortion) {
 
 template <typename Then>
 static inline auto with_profile(const shading_wave_profile profile, const Then then) {
-    return chosen<shading_wave_profile_sine, shading_wave_profile_saw, shading_wave_profile_triangle, shading_wave_profile_square>(
+    return chosen<shading_wave_profile_sine, shading_wave_profile_sawtooth, shading_wave_profile_triangle, shading_wave_profile_square>(
         profile, [&](const auto known) { return then(Wave_profile<decltype(known)::value>{}); });
 }
 

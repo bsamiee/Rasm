@@ -79,9 +79,9 @@ public static partial class ShaderTypes {
     internal static imaging_channel_source Code(this ChannelSource item) => (imaging_channel_source)item.Key;
 
     internal static imaging_hue_curve_kind Code(this HueCurveKind item)
-        => item.Map(hueHue: imaging_hue_curve_kind.hue_hue, hueSat: imaging_hue_curve_kind.hue_sat, hueLum: imaging_hue_curve_kind.hue_lum,
-            lumSat: imaging_hue_curve_kind.lum_sat, satSat: imaging_hue_curve_kind.sat_sat, lumLum: imaging_hue_curve_kind.lum_lum,
-            satLum: imaging_hue_curve_kind.sat_lum, hueFx: imaging_hue_curve_kind.hue_fx);
+        => item.Map(hueHue: imaging_hue_curve_kind.hue_vs_hue, hueSat: imaging_hue_curve_kind.hue_vs_saturation, hueLum: imaging_hue_curve_kind.hue_vs_luma,
+            lumSat: imaging_hue_curve_kind.luma_vs_saturation, satSat: imaging_hue_curve_kind.saturation_vs_saturation, lumLum: imaging_hue_curve_kind.luma_vs_luma,
+            satLum: imaging_hue_curve_kind.saturation_vs_luma, hueFx: imaging_hue_curve_kind.hue_effects);
 
     internal static shading_color_alpha Code(this PixelContent content)
         => content switch {

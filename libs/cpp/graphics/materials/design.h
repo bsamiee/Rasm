@@ -16,9 +16,9 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_design material_design;
+typedef struct REFERENCE SENDABLE material_design material_design;
 
-typedef struct material_program material_program;
+typedef struct REFERENCE SENDABLE material_program material_program;
 
 // --- [GRAPH]
 

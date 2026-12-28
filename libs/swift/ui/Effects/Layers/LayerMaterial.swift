@@ -24,7 +24,7 @@ extension LayerMaterial {
     public static func library(_ surface: shading_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
     public static func glass(
-        _ substance: shading_dielectric = dielectric_n_bk7, roughness: Float = 0, passing color: SIMD3<Float> = .one, over depth: CGFloat = 8, dispersion: Float = 1, cloudiness: SIMD3<Float> = .zero
+        _ substance: shading_dielectric = shading_dielectric.n_bk7, roughness: Float = 0, passing color: SIMD3<Float> = .one, over depth: CGFloat = 8, dispersion: Float = 1, cloudiness: SIMD3<Float> = .zero
     ) -> Self {
         let (index, inverseAbbe) = substance.index.indexAndInverseAbbe
         return dielectric(index: index, roughness: roughness) { surface in
@@ -41,7 +41,7 @@ extension LayerMaterial {
     }
 
     public static func metal(_ reflectance: SIMD3<Float>, edge: SIMD3<Float> = .one, roughness: Float = 0.2) -> Self {
-        dielectric(index: shading_surface_properties_dielectric.ior, roughness: roughness) { surface in
+        dielectric(index: shading_surface_properties.dielectric.ior, roughness: roughness) { surface in
             surface.conductor = SIMD4(reflectance, 1)
             surface.edge = packed_float3(edge)
         }
@@ -50,22 +50,22 @@ extension LayerMaterial {
     public static func opaque(_ color: EffectColor, roughness: Float = 0.5, index: Float = 1.5) -> Self { dielectric(index: index, roughness: roughness).colored(color) }
 
     private static func dielectric(index: Float, roughness: Float, _ change: (inout shading_surface_properties) -> Void = { _ in }) -> Self {
-        var surface = shading_surface_properties_dielectric
+        var surface = shading_surface_properties.dielectric
         (surface.ior, surface.roughness) = (index, roughness)
         change(&surface)
         return Self(surface: surface)
     }
 
-    public static let chrome = metal(conductor_chromium, roughness: 0.08)
-    public static let brushedAluminum = metal(conductor_aluminium, roughness: 0.28).brushed(0.65)
-    public static let titanium = metal(conductor_titanium_evaporated, roughness: 0.34).brushed(0.45)
-    public static let gold = metal(conductor_gold, roughness: 0.2).brushed(0.2)
-    public static let copper = metal(conductor_copper, roughness: 0.26).brushed(0.35)
-    public static let bronze = metal(conductor_brass_90_10, roughness: 0.36).brushed(0.4)
-    public static let satinSteel = metal(conductor_austenitic_steel, roughness: 0.32).brushed(0.5)
+    public static let chrome = metal(shading_conductor.chromium, roughness: 0.08)
+    public static let brushedAluminum = metal(shading_conductor.aluminium, roughness: 0.28).brushed(0.65)
+    public static let titanium = metal(shading_conductor.titanium_evaporated, roughness: 0.34).brushed(0.45)
+    public static let gold = metal(shading_conductor.gold, roughness: 0.2).brushed(0.2)
+    public static let copper = metal(shading_conductor.copper, roughness: 0.26).brushed(0.35)
+    public static let bronze = metal(shading_conductor.brass_90_10, roughness: 0.36).brushed(0.4)
+    public static let satinSteel = metal(shading_conductor.austenitic_steel, roughness: 0.32).brushed(0.5)
     public static let roseGold = metal(SIMD3(0.92, 0.57, 0.51), roughness: 0.22).brushed(0.22)
     public static let gunmetal = metal(SIMD3(0.24, 0.26, 0.31), roughness: 0.38).brushed(0.3)
-    public static let anodizedBlue = metal(conductor_aluminium, roughness: 0.3).brushed(0.42).colored(.light(SIMD4(0.12, 0.47, 0.82, 1)))
+    public static let anodizedBlue = metal(shading_conductor.aluminium, roughness: 0.3).brushed(0.42).colored(.light(SIMD4(0.12, 0.47, 0.82, 1)))
     public static let soapFilm = dielectric(index: 1, roughness: 0) { surface in surface.transmission = .one }.filmed(0.3)
     public static let obsidian = opaque(.light(SIMD4(0.01, 0.011, 0.014, 1)), roughness: 0.14)
 

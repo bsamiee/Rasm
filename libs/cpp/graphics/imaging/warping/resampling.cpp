@@ -334,7 +334,7 @@ auto kind_of(std::span<const std::byte> record) -> std::optional<const Kind&> { 
 
 // --- [CHAINS]
 
-static_assert(imaging_warp_edge_black == shading_texture_wrap_black + 1U && imaging_warp_edge_clamp == shading_texture_wrap_clamp + 1U && imaging_warp_edge_periodic == shading_texture_wrap_periodic + 1U
+static_assert(imaging_warp_edge_black == shading_texture_wrap_transparent_black + 1U && imaging_warp_edge_clamp == shading_texture_wrap_clamp + 1U && imaging_warp_edge_periodic == shading_texture_wrap_periodic + 1U
               && imaging_warp_edge_mirror == shading_texture_wrap_mirror + 1U);
 
 auto edged(const Range& place, std::uint32_t edge, float size) -> Range {

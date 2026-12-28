@@ -42,10 +42,10 @@ static_assert(sizeof(scheduling_pace) == 12U && alignof(scheduling_pace) == 4U &
 
 // --- [PRESETS]
 
-PRESET scheduling_pace scheduling_pace_shared = {.command = 0.004F, .share = 0.5F, .timeout = 3.0F};
-PRESET scheduling_pace scheduling_pace_frame = {.command = 0.008F, .share = 1.0F, .timeout = 1.0F};
-PRESET scheduling_pace scheduling_pace_least = {.command = 0.0F, .share = 0.05F, .timeout = 0.1F};
-PRESET scheduling_pace scheduling_pace_most = {.command = 0.1F, .share = 1.0F, .timeout = 60.0F};
+PRESET(scheduling_pace, shared) = {.command = 0.004F, .share = 0.5F, .timeout = 3.0F};
+PRESET(scheduling_pace, frame) = {.command = 0.008F, .share = 1.0F, .timeout = 1.0F};
+PRESET(scheduling_pace, least) = {.command = 0.0F, .share = 0.05F, .timeout = 0.1F};
+PRESET(scheduling_pace, most) = {.command = 0.1F, .share = 1.0F, .timeout = 60.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

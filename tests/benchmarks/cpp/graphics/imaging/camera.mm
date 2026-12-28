@@ -126,7 +126,7 @@ auto starred(const benchmark::State&) -> Work {
                     .radius = 0.003F,
                     .scale = 1000.0F,
                     .dispersion = 1.0F,
-                    .gamut = shading_rec709_gamut
+                    .gamut = shading_color_gamut_rec709
                 }},
         .given = {},
         .wanted = imaging_diffraction_role_picture,
@@ -240,7 +240,7 @@ auto sensed(const benchmark::State& state) -> Work {
     auto capture = imaging_sensor_capture_full_frame;
     capture.sensor.filter = static_cast<imaging_sensor_filter>(state.range(2));
     capture.rows = extent_of(state).height;
-    capture.working = shading_rec709_gamut;
+    capture.working = shading_color_gamut_rec709;
     return {
         .plan = {imaging_sensor_plan, capture},
         .given = {{.role = imaging_sensor_role_scene, .content = evenly(card)}},

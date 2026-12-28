@@ -126,7 +126,7 @@ auto fit_coverage(Plan& plan, const imaging_foreground& settings, float reaches,
         const auto certainty = plan.run({.function = "imaging_matte_certainty"},
             content,
             {.resources = {pictures.picture, pictures.matte}, .records = {Record{reach}}, .reach = std::vector(2UZ, around(scheduling::texels(reach + static_cast<float>(step))))});
-        const imaging_guided_filter filter{.guide = imaging_light_and_color, .tolerance = 0.0F, .radius = static_cast<std::uint32_t>(window), .reduction = reduction, .scalar = 1U};
+        const imaging_guided_filter filter{.guide = imaging_guide_measure_light_and_color, .tolerance = 0.0F, .radius = static_cast<std::uint32_t>(window), .reduction = reduction, .scalar = 1U};
         return std::array{certainty, guided_sums(plan, filter, {.picture = pictures.matte, .guide = pictures.picture, .weights = certainty})};
     };
     const auto [certainty, sums] = reach > 0.0F ? fitted() : std::array{Resource::none, Resource::none};

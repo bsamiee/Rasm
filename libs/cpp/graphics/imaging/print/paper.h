@@ -15,7 +15,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum imaging_paper_limit {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paper_limit {
     imaging_paper_limit_folds = 64U,
     imaging_paper_limit_curls = 8U,
     imaging_paper_limit_rips = 16U,
@@ -96,7 +96,7 @@ typedef struct SUBJECT(age) imaging_paper_tear {
     float core PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of the torn inner layer left bare beside the print");
 } imaging_paper_tear;
 
-typedef enum imaging_rip_action : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_rip_action : uint32_t {
     imaging_rip_action_opened MEANING("The sheet parts along the line and closes at its end or at the first fastener it meets. A line that starts inside the sheet is a gash, closed at both ends"),
     imaging_rip_action_removed MEANING("What the line closes around is torn away, or what lies to its left where it stays open. Paper under a fastener stays")
 } imaging_rip_action;
@@ -125,7 +125,7 @@ typedef struct SUBJECT(age) imaging_paper_rip {
 
 ROWS(imaging_paper_rip);
 
-typedef enum imaging_fastener_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_fastener_kind : uint32_t {
     imaging_fastener_kind_tape MEANING("Clear or colored strip with a serrated cut at each end"),
     imaging_fastener_kind_staple MEANING("Wire of the given length and thickness"),
     imaging_fastener_kind_pin MEANING("Round head"),

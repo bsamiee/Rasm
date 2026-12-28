@@ -271,8 +271,8 @@
                             "film": { "thickness": 6e-5, "leveling": 0.0003, "cling": 0.35, "roughness": 0.42, "ior": 1.5 },
                             "pigments": {
                                 "colorants": [
-                                    { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.2 },
-                                    { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.02 }
+                                    { "name": "iron_oxide_red", "pigment": "shading_pigment_iron_oxide_red", "share": 0.2 },
+                                    { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.02 }
                                 ]
                             },
                             "cracks": {

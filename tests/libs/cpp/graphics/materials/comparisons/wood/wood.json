@@ -40,7 +40,7 @@
             { "stage": "material_log", "base": "pine", "drying": 0.04 },
             { "stage": "material_tooling", "base": "brushed" },
             { "stage": "material_pointing", "base": "floor_dirt" },
-            { "stage": "material_paint", "base": "road", "coats": { "line": { "film": { "thickness": 4e-5 }, "pigments": { "colorants": [{ "pigment": "pigment_ivory_black", "share": 0.12 }] }, "loss": { "age": 1.1 } } } }
+            { "stage": "material_paint", "base": "road", "coats": { "line": { "film": { "thickness": 4e-5 }, "pigments": { "colorants": [{ "pigment": "shading_pigment_ivory_black", "share": 0.12 }] }, "loss": { "age": 1.1 } } } }
         ]
     },
     { "name": "fence-weathered", "reference": "Old Weathered Vertical Wood Fence_11821_Poliigon", "width": 2.5, "formed": [{ "chain": "larch_fence" }] },
@@ -58,8 +58,8 @@
                         "film": { "thickness": 5e-5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_iron_oxide_red", "share": 0.1 },
-                                { "pigment": "pigment_ivory_black", "share": 0.03 }
+                                { "pigment": "shading_pigment_iron_oxide_red", "share": 0.1 },
+                                { "pigment": "shading_pigment_ivory_black", "share": 0.03 }
                             ]
                         },
                         "loss": { "age": 3.5 }

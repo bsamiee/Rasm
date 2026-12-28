@@ -71,25 +71,25 @@ static_assert(sizeof(simulation_reaction_leg) == sizeof(simulation_domain) + 64U
 
 // --- [PRESETS]
 
-PRESET simulation_reaction_parameters simulation_reaction_parameters_maze = {
+PRESET(simulation_reaction_parameters, maze) = {
     .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
 };
-PRESET simulation_reaction_parameters simulation_reaction_parameters_stripes = {
+PRESET(simulation_reaction_parameters, stripes) = {
     .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .grain = {1.0F, 0.0F}, .stretch = 2.0F, .height = 0.002F
 };
-PRESET simulation_reaction_parameters simulation_reaction_parameters_spots = {
+PRESET(simulation_reaction_parameters, spots) = {
     .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0635F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
 };
-PRESET simulation_reaction_parameters simulation_reaction_parameters_worms = {
+PRESET(simulation_reaction_parameters, worms) = {
     .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.05F, 0.0645F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
 };
-PRESET simulation_reaction_parameters simulation_reaction_parameters_holes = {
+PRESET(simulation_reaction_parameters, holes) = {
     .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.04F, 0.0572F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
 };
-PRESET simulation_reaction_parameters simulation_reaction_parameters_rings = {
+PRESET(simulation_reaction_parameters, rings) = {
     .model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F, .period = 1.25F
 };
-PRESET simulation_reaction_parameters simulation_reaction_parameters_spiral = {
+PRESET(simulation_reaction_parameters, spiral) = {
     .model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F
 };
 
@@ -119,7 +119,7 @@ typedef struct SUBJECT(pattern) simulation_reaction_scene {
     METAL_OBJECT(MTLTexture) _Nullable grain MEANING("Volume texture of the grain, in place of that of the parameters");
 } simulation_reaction_scene;
 
-typedef struct simulation_reaction simulation_reaction;
+typedef struct REFERENCE simulation_reaction simulation_reaction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

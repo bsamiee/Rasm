@@ -75,7 +75,7 @@ extension ImagingQueue {
 
     public func image(
         at time: Duration = .zero, width: Int, height: Int, role: ColorRole = .drawable, highlights: HighlightMapping? = nil, within memory: PixelBudget = .memory,
-        pace: scheduling_pace = scheduling_pace_frame, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
+        pace: scheduling_pace = scheduling_pace.frame, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
     ) async throws(RenderingError) -> CGImage {
         try memory.admit(width: width, height: height, bytesPerPixel: MemoryLayout<SIMD4<Float16>>.stride)
         let texture = try makeTexture(width: width, height: height)
@@ -85,7 +85,7 @@ extension ImagingQueue {
 
     @discardableResult public func export(
         to url: URL, as encoding: ImageEncoding, over timeline: ImageTimeline = .still(), width: Int, height: Int, layout: BitmapLayout? = nil, within memory: PixelBudget = .memory,
-        pace: scheduling_pace = scheduling_pace_shared, progress: (@Sendable (Double) async -> Void)? = nil, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
+        pace: scheduling_pace = scheduling_pace.shared, progress: (@Sendable (Double) async -> Void)? = nil, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
     ) async throws(RenderingError) -> [URL] {
         try timeline.requireFrames()
         let layout = layout ?? (colorContract.dynamicRange.isExtended ? .rgba16Float : .rgba8)

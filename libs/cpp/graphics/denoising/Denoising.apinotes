@@ -1,4 +1,0 @@
----
-Name: Denoising
-Tags:
-    - { Name: denoising_filter, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }

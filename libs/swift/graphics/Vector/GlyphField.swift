@@ -89,7 +89,7 @@ extension GlyphField {
         let framed = zip(bitmaps, firsts).map { bitmap, first in vector_glyph_picture(bounds: bitmap.bounds, width: bitmap.size.x, height: bitmap.size.y, first_texel: UInt32(first)) }
         let numbers = drawn.reductions(UInt32.zero) { count, glyph in glyph.shape.bitmap == nil ? count : count + 1 }
         letters = zip(drawn, numbers).map { glyph, picture in
-            let outline = glyph.shape.outline.flatMap { outline in places[outline] } ?? UInt32(vector_shape.absentIndex)
+            let outline = glyph.shape.outline.flatMap { outline in places[outline] } ?? UInt32(vector_shape.absent_index)
             return Letter(transform: glyph.transform, color: color, rank: glyph.rank, outline: outline, picture: picture)
         }
         outlines = try Self.written(shapes, on: device)

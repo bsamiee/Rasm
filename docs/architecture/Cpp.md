@@ -137,7 +137,7 @@ Each declaration takes the narrowest scope its readers need, stated once by the 
 
 ## [07]-[FOLDERS]
 
-Header, units, and kernels of one concept sit together in its domain folder, file sets in place of folders separating their roles. Package roots hold the manifest, module map, API notes and the package's primary concept:
+Header, units, and kernels of one concept sit together in its domain folder, file sets in place of folders separating their roles. Package roots hold the manifest, module map and the package's primary concept:
 
 | [INDEX] | [SMELL]                                                                | [REBUILD]                                              |
 | :-----: | :--------------------------------------------------------------------- | :----------------------------------------------------- |

@@ -24,7 +24,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_blur_most_reads = 1024 };
+enum { imaging_blur_most_reads MEMBER(imaging_blur_frame, most_reads) = 1024 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -213,7 +213,7 @@ static inline auto wrap_of(const imaging_blur_edge edge) -> shading_texture_wrap
     case imaging_blur_edge_transparent:
     case imaging_blur_edge_normalize:
     case imaging_blur_edge_layer:
-        return shading_texture_wrap_black;
+        return shading_texture_wrap_transparent_black;
     case imaging_blur_edge_clamp:
         return shading_texture_wrap_clamp;
     case imaging_blur_edge_periodic:
@@ -223,7 +223,7 @@ static inline auto wrap_of(const imaging_blur_edge edge) -> shading_texture_wrap
     }
 }
 
-static inline auto bounded(const imaging_blur_edge edge) -> bool { return wrap_of(edge) == shading_texture_wrap_black; }
+static inline auto bounded(const imaging_blur_edge edge) -> bool { return wrap_of(edge) == shading_texture_wrap_transparent_black; }
 
 static inline auto read_wrapped(const metal::texture2d<float> picture, const float2 share, const float level, const imaging_blur_edge edge) -> float4 {
     const shading_texture_wrap wrap = bounded(edge) ? shading_texture_wrap_clamp : wrap_of(edge);
@@ -510,8 +510,8 @@ template <typename Place, typename Picture, typename Flow>
         return safe_div(float4(sum[0]), float4(sum[1]));
     };
     const auto parted = [&] {
-        const float half_band = 0.5F * (shading_visible_light.longest - shading_visible_light.shortest);
-        const float center = shading_visible_light.shortest + half_band;
+        const float half_band = 0.5F * (shading_spectrum_samples_visible.longest - shading_spectrum_samples_visible.shortest);
+        const float center = shading_spectrum_samples_visible.shortest + half_band;
         const auto wavelength = [&](const float time) { return center - 2.0F * half_band * (time / length - middle); };
         const float2 ends(metal::floor(span.x / gap - shift), metal::ceil(span.y / gap - shift));
         const float count = 4.0F * metal::ceil(0.25F * (ends.y - ends.x));
@@ -527,7 +527,7 @@ template <typename Place, typename Picture, typename Flow>
 
 template <typename Place, typename Picture, typename Flow>
 [[gnu::always_inline]] static inline auto view(
-    const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const float share, const shading_color_gamut gamut = shading_rec709_gamut) -> float4 {
+    const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const float share, const shading_color_gamut gamut = shading_color_gamut_rec709) -> float4 {
     const float farthest = metal::isfinite(record.reach) ? record.reach : metal::length(site.bounds.zw);
     const float length = imaging_path_blur_length(record, record.shutter.seconds > 0.0F ? farthest : 0.0F);
     const imaging_blur_walk walk{.gap = site.pixel / metal::max(length, site.pixel), .tents = 1U, .stages = 0U, .reach = 1.0F};

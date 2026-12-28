@@ -26,7 +26,7 @@ static_assert(sizeof(shading_surface_fiber) == 16U && alignof(shading_surface_fi
 
 // --- [PRESETS]
 
-PRESET shading_surface_fiber shading_surface_fiber_hair = {.roughness = 0.3F, .spread = 0.3F, .ior = 1.55F, .tilt = 0.035F};
+PRESET(shading_surface_fiber, hair) = {.roughness = 0.3F, .spread = 0.3F, .ior = 1.55F, .tilt = 0.035F};
 
 #ifdef __METAL_VERSION__
 namespace shading {

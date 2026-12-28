@@ -18,16 +18,16 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct simulation_library simulation_library;
+typedef struct REFERENCE simulation_library simulation_library;
 
 typedef struct simulation_clock {
     double frame PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time from one state to the next") USUAL(0.004F, 0.042F);
     uint64_t history MEANING("Bytes kept for earlier states and for what earlier scenes name. 0 keeps the present frame and the one before it, for a world that only runs forward");
 } simulation_clock;
 
-typedef struct simulation_world simulation_world;
+typedef struct REFERENCE SENDABLE simulation_world simulation_world;
 
-typedef struct simulation_frame simulation_frame;
+typedef struct REFERENCE simulation_frame simulation_frame;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

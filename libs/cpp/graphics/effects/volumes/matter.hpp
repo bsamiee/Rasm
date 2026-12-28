@@ -266,7 +266,7 @@ struct Volumes {
         const float3 share = box.share(point);
         const float3 repeated = metal::select(share, metal::fract(share), side == uint(shading_texture_wrap_periodic));
         const float3 folded = metal::select(repeated, 1.0F - metal::abs(1.0F - 2.0F * metal::fract(0.5F * share)), side == uint(shading_texture_wrap_mirror));
-        const bool outside = metal::any(side == uint(shading_texture_wrap_black) && (share < 0.0F || share > 1.0F));
+        const bool outside = metal::any(side == uint(shading_texture_wrap_transparent_black) && (share < 0.0F || share > 1.0F));
         return outside ? float4(-field.offset / field.gain()) : read(field.picture.slot, folded);
     }
 

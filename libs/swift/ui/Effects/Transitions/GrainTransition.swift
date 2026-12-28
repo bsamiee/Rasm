@@ -51,8 +51,8 @@ public import SimulationLayout
 extension RenderedTransition where Self == GrainTransition {
     public static var coarseSand: Self {
         Self(
-            sheet: PictureTransition(FlatGeometry(), scene: effect_transition.coarseSand.scene), width: simulation_particle_grid_source.coarseSand.width,
-            forces: .settling(in: .coarseSand, spread: 0.8, through: .coarseSand), clearing: 0.12)
+            sheet: PictureTransition(FlatGeometry(), scene: effect_transition.coarseSand.scene), width: simulation_particle_grid_source.coarse_sand.width,
+            forces: .settling(in: .coarse_sand, spread: 0.8, through: .coarse_sand), clearing: 0.12)
     }
 
     public static var dust: Self {

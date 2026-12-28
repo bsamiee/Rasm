@@ -315,7 +315,7 @@ extension ClipEdit {
 extension ImagingQueue {
     public func export(
         _ edit: ClipEdit, to url: URL, as encoding: ClipEncoding? = nil, over timeline: ImageTimeline? = nil, width: Int? = nil, height: Int? = nil, sounds: [ClipSound] = [],
-        within memory: PixelBudget = .memory, pace: scheduling_pace = scheduling_pace_shared, progress: (@Sendable (Double) async -> Void)? = nil,
+        within memory: PixelBudget = .memory, pace: scheduling_pace = scheduling_pace.shared, progress: (@Sendable (Double) async -> Void)? = nil,
         draw: ((ImageFrame) async throws(RenderingError) -> GPUSubmission?)? = nil
     ) async throws(RenderingError) {
         let isUntouched = encoding == nil && timeline == nil && width == nil && height == nil

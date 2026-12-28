@@ -57,7 +57,7 @@ typedef struct SUBJECT(form) viewport_marks {
 
 // --- [PRESETS]
 
-PRESET viewport_marks viewport_marks_drawn = {
+PRESET(viewport_marks, drawn) = {
     .frame = {.across = {1.0F, 0.0F, 0.0F}, .up = {0.0F, 1.0F, 0.0F}},
     .paper = viewport_paper_model,
     .pixel = 1.0F,
@@ -73,7 +73,7 @@ PRESET viewport_marks viewport_marks_drawn = {
     .reach = INFINITY
 };
 
-PRESET viewport_marks viewport_marks_hidden = {
+PRESET(viewport_marks, hidden) = {
     .frame = {.across = {1.0F, 0.0F, 0.0F}, .up = {0.0F, 1.0F, 0.0F}},
     .paper = viewport_paper_model,
     .pixel = 1.0F,
@@ -88,7 +88,7 @@ PRESET viewport_marks viewport_marks_hidden = {
     .reach = INFINITY
 };
 
-PRESET viewport_marks viewport_marks_grid = {
+PRESET(viewport_marks, grid) = {
     .frame = {.across = {1.0F, 0.0F, 0.0F}, .up = {0.0F, 1.0F, 0.0F}},
     .paper = viewport_paper_ground,
     .pixel = 1.0F,

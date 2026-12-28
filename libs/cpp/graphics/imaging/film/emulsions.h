@@ -223,7 +223,7 @@ struct Film_table {
     }
 
     auto spectral(const imaging_film_light light, const float wavelength) const -> float4 {
-        const float place = (wavelength - shading_cie_1931_observer.shortest) / shading_cie_1931_observer.interval;
+        const float place = (wavelength - shading_spectrum_observer_cie_1931.shortest) / shading_spectrum_observer_cie_1931.interval;
         const float low = metal::clamp(metal::floor(place), 0.0F, float(imaging_film_wavelengths - 2));
         const uint first = uint(low) + (light == imaging_film_light_radiance ? uint(imaging_film_wavelengths) : 0U);
         const auto read = [&](const uint at) { return texels.read(uint2(at, film_response_row)); };

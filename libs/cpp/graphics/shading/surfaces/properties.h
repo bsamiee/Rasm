@@ -68,7 +68,7 @@ static_assert(__builtin_offsetof(shading_surface_properties, haze_anisotropy) ==
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET shading_surface_properties shading_surface_properties_dielectric = {
+PRESET(shading_surface_properties, dielectric) = {
     .base = {1.0F, 1.0F, 1.0F, 1.0F},
     .conductor = {1.0F, 1.0F, 1.0F, 0.0F},
     .edge = {1.0F, 1.0F, 1.0F},

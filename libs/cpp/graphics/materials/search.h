@@ -16,9 +16,9 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_search material_search;
+typedef struct REFERENCE SENDABLE material_search material_search;
 
-typedef struct material_matches material_matches;
+typedef struct REFERENCE SENDABLE material_matches material_matches;
 
 // --- [INPUTS]
 
@@ -38,7 +38,7 @@ typedef struct material_likeness {
 
 // --- [ANSWERS]
 
-typedef enum material_answer_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_answer_kind : uint32_t {
     material_answer_kind_none MEANING("Nothing in the match holds the word"),
     material_answer_kind_name MEANING("Title, synonym or term of the match"),
     material_answer_kind_look MEANING("Preset a part of it stands on, as a bond, or the name of an entry"),

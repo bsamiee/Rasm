@@ -127,7 +127,7 @@ static_assert(__builtin_offsetof(effect_star_field, spread) == 544U && __builtin
 
 // --- [PRESETS]
 
-PRESET effect_sky_night effect_sky_night_clear SOURCE(
+PRESET(effect_sky_night, clear) SOURCE(
     "Stars that crowd the Milky Way, counted in Gaia DR3 to magnitude 11 (doi.org/10.1051/0004-6361/202243940). Airglow, zodiacal light, spread and twinkling are estimated") = {
     .turn = {.c0 = {1.0F, 0.0F, 0.0F}, .c1 = {0.0F, 1.0F, 0.0F}, .c2 = {0.0F, 0.0F, 1.0F}},
     .faintest = 6.5F,
@@ -142,7 +142,7 @@ PRESET effect_sky_night effect_sky_night_clear SOURCE(
     .starlight = 2.5e-4F
 };
 
-PRESET effect_sky_star_counts effect_sky_counted_stars SOURCE(
+PRESET(effect_sky_star_counts, counted) SOURCE(
     "Within 2% of Gaia DR3 to magnitude 10 and 7% above it at 11 (doi.org/10.1051/0004-6361/202243940)") = {.first = 0.865F, .rise = 0.545F, .bend = 0.00533F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -153,7 +153,7 @@ MEANING("Angle of the trail a star draws on the equator of the sky while the shu
 
 MEANING("Logarithm to base 10 of the stars over the whole sky that are brighter than a magnitude") static inline float effect_sky_star_count_log(const float magnitude) {
     const float past = magnitude - 0.5F;
-    return effect_sky_counted_stars.first + past * (effect_sky_counted_stars.rise - effect_sky_counted_stars.bend * past);
+    return effect_sky_star_counts_counted.first + past * (effect_sky_star_counts_counted.rise - effect_sky_star_counts_counted.bend * past);
 }
 
 static inline float effect_star_light(const float size, const float gain) { return 6.2831853F * size * size * gain; }
@@ -210,12 +210,12 @@ template <typename Stars>
 static inline auto with_luminance(const float4 spectrum, const float level) -> float4 { return spectrum * (level / luminance(air_seen(spectrum))); }
 
 static inline auto glowing(const float temperature) -> float4 {
-    return shading_spectrum_thermal{.temperature = temperature, .optical_depth = INFINITY}(Wavelengths{float4(shading_daylit_air.wavelengths), float4(0.0F)});
+    return shading_spectrum_thermal{.temperature = temperature, .optical_depth = INFINITY}(Wavelengths{float4(shading_air_light_daylit.wavelengths), float4(0.0F)});
 }
 
 static inline auto star_light(const effect_sky_star star, const float color) -> float4 {
     constexpr float one_lux = -13.98F;
-    const float4 white = with_luminance(float4(shading_daylit_air.irradiance), 1.0F);
+    const float4 white = with_luminance(float4(shading_air_light_daylit.irradiance), 1.0F);
     const float4 hue = metal::max(metal::mix(white, with_luminance(glowing(star.temperature), 1.0F), color), 0.0F);
     return with_luminance(hue, metal::exp10(-0.4F * (star.magnitude - one_lux)));
 }
@@ -228,7 +228,7 @@ static inline auto star_drawn(const constant effect_sky_night& night, const uint
     constexpr float brightest = -1.5F;
     constexpr float thickness = 0.2F;
     const auto numbered = [](const float count_log) {
-        const effect_sky_star_counts law = effect_sky_counted_stars;
+        const effect_sky_star_counts law = effect_sky_star_counts_counted;
         const float past = count_log - law.first;
         return 0.5F + 2.0F * past / (law.rise + metal::sqrt(metal::max(metal::fma(law.rise, law.rise, -4.0F * law.bend * past), 0.0F)));
     };
@@ -287,7 +287,7 @@ static inline auto night_light(const float3 ray, const float3 sun, const constan
     const bool smooth = metal::is_null_texture(galaxy);
     const float3 band = smooth ? banded() : pictured();
     const float4 stars = with_luminance(glowing(mean_temperature), night.starlight) * (smooth ? float4(luminance(band)) : float4(shading_air_shares(packed_float3(band))));
-    return with_luminance(lines, night.airglow) * metal::rsqrt(1.0F - shell * shell * (1.0F - ray.y * ray.y)) + with_luminance(float4(shading_daylit_air.irradiance), night.zodiacal) * zodiacal() + stars;
+    return with_luminance(lines, night.airglow) * metal::rsqrt(1.0F - shell * shell * (1.0F - ray.y * ray.y)) + with_luminance(float4(shading_air_light_daylit.irradiance), night.zodiacal) * zodiacal() + stars;
 }
 
 // --- [SPREAD]

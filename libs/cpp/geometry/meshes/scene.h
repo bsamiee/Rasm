@@ -36,7 +36,7 @@ typedef struct mesh_edge {
     uint32_t faces MEANING("Triangles the surface passes between there, the greatest value at a free edge. Where more meet, each pair with air between has an edge of its own")[2];
 } mesh_edge;
 
-typedef struct mesh_shape mesh_shape;
+typedef struct REFERENCE mesh_shape mesh_shape;
 
 typedef struct mesh_placement {
     const mesh_shape* shape;
@@ -59,8 +59,8 @@ typedef struct mesh_window {
     uint32_t height;
 } mesh_window;
 
-typedef struct mesh_scene mesh_scene;
-typedef struct mesh_atlas mesh_atlas;
+typedef struct REFERENCE mesh_scene mesh_scene;
+typedef struct REFERENCE mesh_atlas mesh_atlas;
 
 typedef struct mesh_places {
     const mesh_scene* _Nullable scene MEANING("Bodies around the places. Null with an atlas for its shape by itself, as it was prepared, where a measure asks nothing of what stands around it");

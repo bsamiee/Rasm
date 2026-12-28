@@ -17,7 +17,7 @@ internal import simd
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Night: Sendable {
-        @Init(label: "_") public var form: effect_sky_night = effect_sky_night_clear
+        @Init(label: "_") public var form: effect_sky_night = effect_sky_night.clear
         public var stars: [effect_sky_star] = []
         public var galaxy: FieldPicture? = nil
     }
@@ -75,8 +75,8 @@ internal import simd
         }
     }
 
-    @Init(label: "through") public var air: effect_sky_air = effect_sky_air_earth
-    public var bodies: [Body] = [Body(effect_sky_body_sun)]
+    @Init(label: "through") public var air: effect_sky_air = effect_sky_air.earth
+    public var bodies: [Body] = [Body(effect_sky_body.sun)]
     public var towns: [effect_sky_town] = []
     public var fogs: [Fog] = []
     public var clouds: Clouds? = nil

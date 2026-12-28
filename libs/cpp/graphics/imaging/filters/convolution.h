@@ -17,7 +17,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_convolution_tap_limit = 1U << 14U, imaging_convolution_tile_bytes = 1U << 14U };
+enum { imaging_convolution_tap_limit MEMBER(imaging_correlation, tap_limit) = 1U << 14U, imaging_convolution_tile_bytes = 1U << 14U };
 
 enum { imaging_convolution_direct_taps = 1U << 6U, imaging_convolution_block_limit = 1U << 12U, imaging_convolution_line_samples = 1U << 9U, imaging_convolution_lane_samples = 1U << 4U };
 

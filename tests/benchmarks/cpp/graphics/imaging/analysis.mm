@@ -125,7 +125,7 @@ auto clustered(const benchmark::State& state) -> Work {
     const auto extent = extent_of(state);
     const auto count = static_cast<std::uint32_t>(state.range(2));
     const auto reading = Reading::of();
-    reading->palette = {.count = count, .turns = 16U, .perceived = 0U, .gamut = shading_rec709_gamut};
+    reading->palette = {.count = count, .turns = 16U, .perceived = 0U, .gamut = shading_color_gamut_rec709};
     reading->asked.palette = &reading->palette;
     return {
         .plan = planned(reading),

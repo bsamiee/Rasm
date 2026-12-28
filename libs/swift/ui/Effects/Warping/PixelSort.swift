@@ -109,7 +109,7 @@ internal import simd
             return EffectDraw(
                 effect_sort(spans: record, headings: plane), members: share.members(at: \.spans.share), payload: RecordRows(headings.rows),
                 reach: CGSize(simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent)),
-                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(imaging_spans.viewRun) ? .samplingExtent : nil), refusals: unsafe imaging_sort.refusals(of: hold, at: \.hold))
+                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(imaging_spans.view_run) ? .samplingExtent : nil), refusals: unsafe imaging_sort.refusals(of: hold, at: \.hold))
         } ?? .unchanged
     }
 

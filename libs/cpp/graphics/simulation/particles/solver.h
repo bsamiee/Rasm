@@ -51,7 +51,7 @@ static_assert(sizeof(simulation_particle_frame) == 464U && alignof(simulation_pa
 
 #pragma clang assume_nonnull begin
 
-typedef struct simulation_fluid simulation_fluid;
+typedef struct REFERENCE simulation_fluid simulation_fluid;
 
 typedef struct simulation_particle_design {
     simulation_medium medium;

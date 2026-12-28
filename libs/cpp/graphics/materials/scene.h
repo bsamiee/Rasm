@@ -51,9 +51,9 @@ static_assert(sizeof(material_strand_point) == 24U && alignof(material_strand_po
 
 #pragma clang assume_nonnull begin
 
-typedef struct material_lighting material_lighting;
+typedef struct REFERENCE SENDABLE material_lighting material_lighting;
 
-typedef struct material_scene material_scene;
+typedef struct REFERENCE SENDABLE material_scene material_scene;
 
 ROWS(shading_light);
 
@@ -189,7 +189,7 @@ typedef struct material_picture {
     void* _Nullable diffuse MEANING("Share of light the surface scatters, after the panes before it");
     void* _Nullable specular MEANING("Share of light it mirrors straight on, after the panes before it");
     void* _Nullable depths MEANING("Distance along the view in the coding of the shot");
-    void* _Nullable motions MEANING("Pixels right and down from this picture to the one before in the same radiance texture. Two lanes more, as in reconstruction_frame_motion_field, hold the share of its history a "
+    void* _Nullable motions MEANING("Pixels right and down from this picture to the one before in the same radiance texture. Two lanes more, as in shading_motion_field_frame, hold the share of its history a "
                                     "pixel keeps and the meters the surface stood farther away then");
     void* _Nullable roughness;
     void* _Nullable reflections MEANING("Meters from the surface to what the first surface met mirrors there, so a denoiser can follow a reflection past it. Below 0 where a pane mirrors something "
@@ -204,15 +204,15 @@ typedef struct material_picture {
 
 // --- [PRESETS]
 
-PRESET material_view material_view_face = {.toward = {0.0F, 0.0F, 1.0F}, .share = 1.0F};
+PRESET(material_view, face) = {.toward = {0.0F, 0.0F, 1.0F}, .share = 1.0F};
 
-PRESET material_view material_view_grazing = {.toward = {-0.27F, -0.75F, 0.6F}, .distance = 2.5F, .share = 1.0F};
+PRESET(material_view, grazing) = {.toward = {-0.27F, -0.75F, 0.6F}, .distance = 2.5F, .share = 1.0F};
 
-PRESET material_view material_view_close = {.toward = {0.0F, 0.0F, 1.0F}, .share = 0.18F};
+PRESET(material_view, close) = {.toward = {0.0F, 0.0F, 1.0F}, .share = 0.18F};
 
-PRESET material_view material_view_corner = {.toward = {-0.56F, -0.7F, 0.45F}, .distance = 6.0F, .share = 1.0F};
+PRESET(material_view, corner) = {.toward = {-0.56F, -0.7F, 0.45F}, .distance = 6.0F, .share = 1.0F};
 
-PRESET material_sampling material_sampling_quick = {
+PRESET(material_sampling, quick) = {
     .method = material_method_traced, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F
 };
 

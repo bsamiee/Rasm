@@ -154,7 +154,7 @@ auto lost_by(const effect_sky_matter& matter) -> packed_float4 {
     constexpr auto reference = 0.55F;
     const auto& stated = matter.spectrum;
     const bool follows = std::ranges::all_of(std::array{stated.x, stated.y, stated.z, stated.w}, [](float share) static { return share == 0.0F; });
-    return each_wavelength([&](float share, float wavelength) { return matter.extinction * (follows ? std::pow(wavelength / reference, -matter.power) : share); }, stated, shading_daylit_air.wavelengths);
+    return each_wavelength([&](float share, float wavelength) { return matter.extinction * (follows ? std::pow(wavelength / reference, -matter.power) : share); }, stated, shading_air_light_daylit.wavelengths);
 }
 
 // --- [COEFFICIENTS]
@@ -198,7 +198,7 @@ auto source_of(const effect_sky_body& body) -> effect_sky_source {
     return {
         .direction = {.x = body.direction.x / length, .y = body.direction.y / length, .z = body.direction.z / length},
         .angular_radius = body.angular_radius,
-        .irradiance = each_wavelength(std::multiplies{}, shading_daylit_air.irradiance, shading_air_shares(body.light)),
+        .irradiance = each_wavelength(std::multiplies{}, shading_air_light_daylit.irradiance, shading_air_shares(body.light)),
         .limb = body.limb,
         .lit = body.lit,
         .north = body.north
@@ -332,7 +332,7 @@ auto range_of(const Seen_sky& sky, std::size_t deck, float stated, std::size_t c
 auto is_dark(const effect_sky_sight& sight) -> bool {
     constexpr auto brightest_moon = 1.0e-3F;
     return std::ranges::none_of(
-        std::span{sight.bodies}.first(sight.count), [](const effect_sky_source& body) static { return body.share > 0.0F && summed(body.irradiance) > brightest_moon * summed(shading_daylit_air.irradiance); });
+        std::span{sight.bodies}.first(sight.count), [](const effect_sky_source& body) static { return body.share > 0.0F && summed(body.irradiance) > brightest_moon * summed(shading_air_light_daylit.irradiance); });
 }
 
 // --- [REFUSALS]

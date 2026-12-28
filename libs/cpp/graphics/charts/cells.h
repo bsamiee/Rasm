@@ -164,7 +164,7 @@ MEANING("Column and row of the cell nearest a place, where a cell is 1 across an
     return lattice.cell == chart_cell_rectangular ? square : lower_nearer ? lower : upper;
 }
 
-MEANING("Number of the cell a pair of values falls into, counted row after row. 0xFFFFFFFF beside all cells") static inline uint32_t chart_lattice_index(
+MEANING("Number of the cell a pair of values falls into, counted row after row. 0xFFFFFFFF beside all cells") MEMBER(chart_lattice, index(self:across:up:)) static inline uint32_t chart_lattice_index(
     const chart_lattice lattice, const float across, const float up) {
     const float columns = STATIC_CAST(float, lattice.columns);
     const float rows = STATIC_CAST(float, lattice.rows);
@@ -175,7 +175,7 @@ MEANING("Number of the cell a pair of values falls into, counted row after row. 
     return inside ? row * lattice.columns + column : 0xFFFFFFFFU;
 }
 
-MEANING("Share by which a cell of so many rows stands in for its marks") static inline float chart_handover_share(const chart_crowding crowding, const float rows) {
+MEANING("Share by which a cell of so many rows stands in for its marks") MEMBER(chart_crowding, share(self:ofRows:)) static inline float chart_handover_share(const chart_crowding crowding, const float rows) {
     const float start = crowding.handover.x;
     const float width = crowding.handover.y - start;
     const float share = width > 0.0F ? shading_value_scale_clipped((rows - start) / width) : rows > start ? 1.0F : 0.0F;
@@ -186,7 +186,7 @@ MEANING("Share by which a cell of so many rows stands in for its marks") static 
 
 // --- [LATTICES]
 
-MEANING("Bytes the bins of all cells take, with their categories") static inline size_t chart_bins_size(const chart_binning binning) {
+MEANING("Bytes the bins of all cells take, with their categories") PROPERTY(chart_binning, size) static inline size_t chart_bins_size(const chart_binning binning) {
     const size_t cells = binning.lattice.columns * STATIC_CAST(size_t, binning.lattice.rows);
     return cells * (sizeof(chart_bin) + binning.category.knots * sizeof(uint32_t));
 }
@@ -198,7 +198,7 @@ typedef struct chart_run {
     float share;
 } chart_run;
 
-MEANING("A picture stretched over a page, its first row at the top, colored without lines, gaps or relief") static inline chart_scaled chart_scaled_over(
+MEANING("A picture stretched over a page, its first row at the top, colored without lines, gaps or relief") MEMBER(chart_scaled, init(_:columns:rows:width:height:)) static inline chart_scaled chart_scaled_over(
     const shading_value_scale scale, const uint32_t columns, const uint32_t rows, const float width, const float height) {
     const shading_value_scale across = shading_value_scale_between(0.0F, STATIC_CAST(float, columns));
     const shading_value_scale up = shading_value_scale_between(0.0F, STATIC_CAST(float, rows));
@@ -241,7 +241,7 @@ chart_run_over(const shading_value_scale scale, const float length, const float 
     return run;
 }
 
-MEANING("Cells laid over the whole of a frame, none wider than a size on its page") static inline chart_lattice chart_lattice_over(const chart_frame frame, const float size, const chart_cell cell) {
+MEANING("Cells laid over the whole of a frame, none wider than a size on its page") MEMBER(chart_lattice, init(over:size:cell:)) static inline chart_lattice chart_lattice_over(const chart_frame frame, const float size, const chart_cell cell) {
     const packed_float2 lengths = chart_frame_lengths(frame);
     const chart_run across = chart_run_over(frame.across, lengths.x, size, cell);
     const chart_run up = chart_run_over(frame.up, lengths.y, cell == chart_cell_hexagonal ? 0.8660254F * size : size, cell);
@@ -251,7 +251,7 @@ MEANING("Cells laid over the whole of a frame, none wider than a size on its pag
     return lattice;
 }
 
-MEANING("The cells a person sees between two sizes, each pair that is more one than two as one, for reading what a cell holds") static inline chart_lattice chart_lattice_seen(
+MEANING("The cells a person sees between two sizes, each pair that is more one than two as one, for reading what a cell holds") PROPERTY(chart_lattice, seen) static inline chart_lattice chart_lattice_seen(
     const chart_lattice lattice) {
     const chart_lattice seen = {
         .across = lattice.across,

@@ -15,9 +15,9 @@
 
 enum { effect_fire_most_bands = 4, effect_fire_temperatures = 512, effect_flame_most_slices = 16 };
 
-PRESET float effect_flame_root_swing = 0.3F;
-PRESET float effect_flame_sheet_reach = 3.0F;
-PRESET float effect_flame_sheet_spent = 16.0F;
+CONSTANT float effect_flame_root_swing = 0.3F;
+CONSTANT float effect_flame_sheet_reach = 3.0F;
+CONSTANT float effect_flame_sheet_spent = 16.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

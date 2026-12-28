@@ -67,7 +67,7 @@ struct Blur_level {
     static auto widest_of(const float4 channels) -> float { return metal::max(metal::max3(channels.r, channels.g, channels.b), channels.a); }
 
     auto at(const int2 place) const -> Blurred_texel {
-        const auto edge = border == shading_texture_wrap_black ? shading_texture_wrap_clamp : border;
+        const auto edge = border == shading_texture_wrap_transparent_black ? shading_texture_wrap_clamp : border;
         const float4 stored = metal::is_null_texture(blur) ? float4(level.radius, 0.0F, 0.0F, 1.0F) : texel(blur, place, edge, edge);
         const float radius = metal::isfinite(stored.r) ? stored.r : 0.0F;
         const bool counted = (radius < 0.0F) == (level.side < 0.0F);

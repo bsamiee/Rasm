@@ -73,7 +73,7 @@ static_assert(sizeof(denoising_reach) == 8U && alignof(denoising_reach) == 4U);
 
 // --- [INTERFACE]
 
-typedef struct denoising_filter denoising_filter;
+typedef struct REFERENCE SENDABLE denoising_filter denoising_filter;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

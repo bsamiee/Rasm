@@ -184,7 +184,7 @@ extension ColorStep {
 
     public static func hueCurves(_ curves: [imaging_hue_curve_kind: [SIMD3<Float>]], style: imaging_grading_settings = .linear, _ members: FieldMember<imaging_hue_curve>...) -> Self {
         let kinds: [(kind: imaging_hue_curve_kind, period: Float?)] = [
-            (.hueVsHue, 1), (.hueVsSaturation, 0), (.hueVsLuma, 0), (.lumaVsSaturation, nil), (.saturationVsSaturation, nil), (.lumaVsLuma, nil), (.saturationVsLuma, nil), (.hueEffects, 0)
+            (.hue_vs_hue, 1), (.hue_vs_saturation, 0), (.hue_vs_luma, 0), (.luma_vs_saturation, nil), (.saturation_vs_saturation, nil), (.luma_vs_luma, nil), (.saturation_vs_luma, nil), (.hue_effects, 0)
         ]
         let table = ColorTable(knots: kinds.map { curves[$0.kind] ?? [] }, periods: kinds.map(\.period))
         return Self(imaging_hue_curve(curves: .init(), style: style, luminance: .luminance), tables: [table], members)
@@ -266,7 +266,7 @@ extension ColorStep {
     }
 
     public static func nightVision(candela: Float = 0.1, share: Float = 1, cast: SIMD2<Float> = SIMD2(repeating: 0.25), _ members: FieldMember<imaging_night_sight>...) -> Self {
-        Self(imaging_night_sight.moonlit.with { sight in (sight.candela, sight.share, sight.cast, sight.working) = (candela, share, cast, shading_rec709_gamut) }, members)
+        Self(imaging_night_sight.moonlit.with { sight in (sight.candela, sight.share, sight.cast, sight.working) = (candela, share, cast, shading_color_gamut.rec709) }, members)
     }
 
     public static func fill(
@@ -287,7 +287,7 @@ extension ColorStep {
     }
 
     public static func aces(
-        peak: Float = 100, showing limit: shading_color_gamut = shading_rec709_gamut, white: Float = 100, inverted: Bool = false, using renderer: Renderer
+        peak: Float = 100, showing limit: shading_color_gamut = shading_color_gamut.rec709, white: Float = 100, inverted: Bool = false, using renderer: Renderer
     ) async throws(RenderingError) -> [Self] {
         try RenderingError.require((1...10_000).contains(peak) && white > 0 && white.isFinite, .parameters)
         let rendering = imaging_aces_rendering_for(peak, limit)
@@ -297,8 +297,8 @@ extension ColorStep {
         _ = try await ticket.completion()
         let step = Self(imaging_aces(tables: .init(), rendering: rendering, inverted: inverted ? 1 : 0), tables: [ColorTable(width: width, texels: ImageGPU.texels(of: hues))])
         return inverted
-            ? [Self(imaging_affine(from: shading_rec709_gamut, to: limit, scale: white / 100)), step, Self(imaging_affine(from: shading_acescg_gamut, to: shading_rec709_gamut))]
-            : [Self(imaging_affine(from: shading_rec709_gamut, to: shading_acescg_gamut)), step, Self(imaging_affine(from: limit, to: shading_rec709_gamut, scale: 100 / white))]
+            ? [Self(imaging_affine(from: shading_color_gamut.rec709, to: limit, scale: white / 100)), step, Self(imaging_affine(from: shading_color_gamut.acescg, to: shading_color_gamut.rec709))]
+            : [Self(imaging_affine(from: shading_color_gamut.rec709, to: shading_color_gamut.acescg)), step, Self(imaging_affine(from: limit, to: shading_color_gamut.rec709, scale: 100 / white))]
     }
 
     public static func gamut(compressing share: Float = 0.25, from onset: Float = 0.65, _ members: FieldMember<imaging_gamut_compression>...) -> Self {
@@ -323,8 +323,8 @@ extension ColorStep {
     public static func camera(_ curve: shading_transfer, _ primaries: shading_primaries, inverted: Bool = false) -> [Self] {
         let (codes, gamut) = (shading_transfer.power(2.4, offset: 0.055, below: .continued), shading_gamut(primaries))
         return inverted
-            ? [Self(imaging_affine(from: shading_rec709_gamut, to: gamut)), .transfer(codes, inverted: true, in: .display), .transfer(curve, in: .display)]
-            : [.transfer(curve, inverted: true, in: .display), .transfer(codes, in: .display), Self(imaging_affine(from: gamut, to: shading_rec709_gamut))]
+            ? [Self(imaging_affine(from: shading_color_gamut.rec709, to: gamut)), .transfer(codes, inverted: true, in: .display), .transfer(curve, in: .display)]
+            : [.transfer(curve, inverted: true, in: .display), .transfer(codes, in: .display), Self(imaging_affine(from: gamut, to: shading_color_gamut.rec709))]
     }
 
     public static func quantized(

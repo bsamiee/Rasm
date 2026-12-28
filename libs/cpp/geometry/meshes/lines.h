@@ -51,7 +51,7 @@ typedef struct mesh_segment {
 
 static_assert(sizeof(mesh_edge_search) == 16U && sizeof(mesh_line_point) == 20U && sizeof(mesh_line) == 24U && sizeof(mesh_segment) == 52U);
 
-typedef struct mesh_lines mesh_lines;
+typedef struct REFERENCE mesh_lines mesh_lines;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -25,7 +25,7 @@ extern "C" {
 
 enum { effect_layer_most_styles = 64, effect_layer_most_lamps = 32 };
 
-PRESET float effect_layer_style_deviations = 3.0F;
+CONSTANT float effect_layer_style_deviations = 3.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -426,7 +426,7 @@ template <typename Shape>
             const auto over = [&](const float4 backdrop, const Light_layer layer) {
                 const float3 uneven = metal::max(layer.transmission.rgb - layer.transmission.a, 0.0F);
                 const Light_layer tinted = with<&Light_layer::emission>(layer, layer.emission + (likeliest_backdrop * (1.0F - backdrop.a)) * uneven);
-                return composite(style.blending, shading_blend_operator_src_over, backdrop, tinted, 1.0F, threshold);
+                return composite(style.blending, shading_blend_operator_source_over, backdrop, tinted, 1.0F, threshold);
             };
             const auto beneath = [&](const float kept) -> Layer_stack {
                 return {over(held.ground, ink.matter.weighted(kept)), held.layer, held.cover, held.light + (kept * (1.0F - held.cover)) * ink.light};

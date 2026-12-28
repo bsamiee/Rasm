@@ -50,7 +50,7 @@ auto lossless() -> imaging_codec {
     auto stream = imaging_codec_stream_clean;
     stream.motion.field = shading_motion_field_displacement(-1);
     stream.partition = {.largest = 16U, .smallest = 8U, .spread = 0.5F, .precision = 1, .form = 0};
-    stream.correction = {.quality = 100, .color = imaging_jpeg_color_ratio444, .steps = {}};
+    stream.correction = {.quality = 100, .color = imaging_jpeg_color_ycbcr_444, .steps = {}};
     stream.tolerance = 255;
     stream.smoothing = 0;
     stream.interval = 1;

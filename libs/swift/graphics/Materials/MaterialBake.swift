@@ -85,7 +85,7 @@ public enum MaterialLanes: Sendable {
 
     public init(
         _ program: MaterialProgram, over domain: MaterialProgram.Domain, as instance: Instance? = nil, in environment: MaterialProgram.Environment? = nil, memory: Float = 0,
-        pace: scheduling_pace = scheduling_pace_shared
+        pace: scheduling_pace = scheduling_pace.shared
     ) throws(RenderingError) {
         let library = program.library
         let arena = RecordArena()

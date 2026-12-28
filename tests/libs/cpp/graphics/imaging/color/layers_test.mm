@@ -49,7 +49,7 @@ struct Layering {
     shading_blend_mode mode{shading_blend_mode_normal};
     shading_blend_settings space{signal};
     float opacity{1};
-    shading_blend_operator alpha{shading_blend_operator_src_over};
+    shading_blend_operator alpha{shading_blend_operator_source_over};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -186,16 +186,16 @@ TEST_CASE("Component blends set hue, saturation and luminosity and clip toward g
 
 TEST_CASE("Porter-Duff operators weigh each layer by the coverage of the other, after the blend and the opacity of the source", "[gpu][color]") {
     constexpr auto operators = std::to_array<std::tuple<shading_blend_operator, double, double, double, double>>(
-        {{shading_blend_operator_src_over, 1, 1, 1, 0},
-            {shading_blend_operator_src, 1, 1, 0, 0},
-            {shading_blend_operator_src_atop, 0, 1, 1, 0},
-            {shading_blend_operator_src_in, 0, 1, 0, 0},
-            {shading_blend_operator_src_out, 1, 0, 0, 0},
-            {shading_blend_operator_dest, 0, 0, 1, 1},
-            {shading_blend_operator_dest_atop, 1, 0, 0, 1},
-            {shading_blend_operator_dest_over, 1, 0, 1, 1},
-            {shading_blend_operator_dest_in, 0, 0, 0, 1},
-            {shading_blend_operator_dest_out, 0, 0, 1, 0},
+        {{shading_blend_operator_source_over, 1, 1, 1, 0},
+            {shading_blend_operator_source, 1, 1, 0, 0},
+            {shading_blend_operator_source_atop, 0, 1, 1, 0},
+            {shading_blend_operator_source_in, 0, 1, 0, 0},
+            {shading_blend_operator_source_out, 1, 0, 0, 0},
+            {shading_blend_operator_destination, 0, 0, 1, 1},
+            {shading_blend_operator_destination_atop, 1, 0, 0, 1},
+            {shading_blend_operator_destination_over, 1, 0, 1, 1},
+            {shading_blend_operator_destination_in, 0, 0, 0, 1},
+            {shading_blend_operator_destination_out, 0, 0, 1, 0},
             {shading_blend_operator_clear, 0, 0, 0, 0},
             {shading_blend_operator_xor, 1, 0, 1, 0},
             {shading_blend_operator_plus, 1, 1, 1, 1}});
@@ -226,9 +226,9 @@ TEST_CASE("Porter-Duff operators weigh each layer by the coverage of the other, 
 
 TEST_CASE("Light without coverage and a layer laid as light add to any backdrop by their opacity and leave its coverage", "[gpu][color]") {
     const auto [mode, alpha, coverage] = GENERATE(table<shading_blend_mode, shading_blend_operator, float>(
-        {{shading_blend_mode_normal, shading_blend_operator_src_over, 0},
-            {shading_blend_mode_multiply, shading_blend_operator_src_over, 0},
-            {shading_blend_mode_screen, shading_blend_operator_src_over, 0},
+        {{shading_blend_mode_normal, shading_blend_operator_source_over, 0},
+            {shading_blend_mode_multiply, shading_blend_operator_source_over, 0},
+            {shading_blend_mode_screen, shading_blend_operator_source_over, 0},
             {shading_blend_mode_normal, shading_blend_operator_light, 1},
             {shading_blend_mode_add, shading_blend_operator_light, 0.5F}}));
     @autoreleasepool {
@@ -242,7 +242,7 @@ TEST_CASE("Light without coverage and a layer laid as light add to any backdrop 
 }
 
 TEST_CASE("Infinite light leaves every blend a number and vanishes at zero opacity", "[gpu][color]") {
-    const auto alpha = GENERATE(shading_blend_operator_src_over, shading_blend_operator_light);
+    const auto alpha = GENERATE(shading_blend_operator_source_over, shading_blend_operator_light);
     const std::vector<std::array<float, 4>> levels{{0, 0, 0, 1}, {0.18F, 0.18F, 0.18F, 1}, {INFINITY, INFINITY, INFINITY, 1}};
     @autoreleasepool {
         const Pairs pairs{levels, levels};

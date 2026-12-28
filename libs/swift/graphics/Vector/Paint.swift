@@ -20,7 +20,7 @@ public struct VectorPaint: Sendable {
         case radial(Gradient, focalPoint: SIMD2<Float> = .zero, focalRadius: Float = 0)
         case conic(Gradient, sweep: Float = 1)
         case mesh(points: [vector_mesh_point], columns: Int, smoothness: Float = 0, mixing: shading_color_mixing = .oklab)
-        case image(any MTLTexture, across: shading_texture_wrap = .transparentBlack, down: shading_texture_wrap = .transparentBlack)
+        case image(any MTLTexture, across: shading_texture_wrap = .transparent_black, down: shading_texture_wrap = .transparent_black)
     }
 
     public var tint: SIMD4<Float>

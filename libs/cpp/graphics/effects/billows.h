@@ -10,8 +10,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float effect_billow_datum = 0.25F;
-PRESET float effect_billow_widest = 0.85F;
+CONSTANT float effect_billow_datum = 0.25F;
+CONSTANT float effect_billow_widest = 0.85F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -17,8 +17,8 @@ enum {
     imaging_video_copy_limit = 64
 };
 
-PRESET float imaging_video_pull_in = 0.85F;
-PRESET float imaging_video_settling = 4.15888308F;
+CONSTANT float imaging_video_pull_in = 0.85F;
+CONSTANT float imaging_video_settling = 4.15888308F;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_video_color_system : uint32_t { imaging_video_color_system_ntsc, imaging_video_color_system_pal, imaging_video_color_system_secam } imaging_video_color_system;
 

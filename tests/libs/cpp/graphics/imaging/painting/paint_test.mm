@@ -30,7 +30,7 @@ TEST_CASE("Paint loses its water by the clock and none of its pigment, lying lev
     constexpr double sheet = 0.05;
     constexpr double radius = 0.0175;
     const imaging_paint_medium medium{
-        .palette = {.pigments = {{.body = pigment_ultramarine, .share = 0.45F, .grain = 4.0F, .density = 2350.0F, .staining = 0.15F}}, .count = 1U, .binder = 1.4F, .roughness = 0.9F},
+        .palette = {.pigments = {{.body = shading_pigment_ultramarine, .share = 0.45F, .grain = 4.0F, .density = 2350.0F, .staining = 0.15F}}, .count = 1U, .binder = 1.4F, .roughness = 0.9F},
         .water = {.viscosity = 1.0e-3F, .drying = 600.0F, .spreading = 1.0e-3F, .straying = 0.5F, .tilt = tilt}
     };
     const imaging_paint_step step{

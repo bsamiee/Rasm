@@ -69,7 +69,7 @@ struct Film {
             const Phasor under = beneath(at);
             return film_light(cosine, at, layer, under, ambient).reflected - film_light(cosine, at, shading_thin_film{.index = ambient}, under, ambient).reflected;
         };
-        const float3 change = split ? light(changed(light.at)) : observed(shading_spectrum_samples(shading_visible_light), illuminant_d65, changed).reflectance();
+        const float3 change = split ? light(changed(light.at)) : observed(shading_spectrum_samples(shading_spectrum_samples_visible), shading_spectrum_daylight_d65, changed).reflectance();
         return metal::clamp(bare + weight * change, 0.0F, metal::max(bare, 1.0F));
     }
 
@@ -87,10 +87,10 @@ struct Conductor {
 
     template <typename Index, typename Extinction, typename Layer = shading_thin_film>
     static auto measured(
-        const Index index, const Extinction extinction, const Layer film = {.index = 1.0F}, const shading_spectrum_samples samples = shading_visible_light, const shading_color_gamut gamut = shading_rec709_gamut)
+        const Index index, const Extinction extinction, const Layer film = {.index = 1.0F}, const shading_spectrum_samples samples = shading_spectrum_samples_visible, const shading_color_gamut gamut = shading_color_gamut_rec709)
         -> Conductor {
         const auto exact = [&](const float cosine) {
-            return observed(samples, illuminant_d65, [&](const Wavelengths at) { return film_light(cosine, at, film, Phasor(index(at), extinction(at))).reflected; }).reflectance(gamut);
+            return observed(samples, shading_spectrum_daylight_d65, [&](const Wavelengths at) { return film_light(cosine, at, film, Phasor(index(at), extinction(at))).reflected; }).reflectance(gamut);
         };
         const float3 facing = exact(1.0F);
         return {facing, exact(conductor_edge_cosine) / fresnel_schlick(conductor_edge_cosine, facing)};

@@ -46,16 +46,16 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_blend_space : u
 } shading_blend_space;
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_blend_operator : uint32_t {
-    shading_blend_operator_src_over,
-    shading_blend_operator_src,
-    shading_blend_operator_src_atop,
-    shading_blend_operator_src_in,
-    shading_blend_operator_src_out,
-    shading_blend_operator_dest,
-    shading_blend_operator_dest_atop,
-    shading_blend_operator_dest_over,
-    shading_blend_operator_dest_in,
-    shading_blend_operator_dest_out,
+    shading_blend_operator_source_over,
+    shading_blend_operator_source,
+    shading_blend_operator_source_atop,
+    shading_blend_operator_source_in,
+    shading_blend_operator_source_out,
+    shading_blend_operator_destination,
+    shading_blend_operator_destination_atop,
+    shading_blend_operator_destination_over,
+    shading_blend_operator_destination_in,
+    shading_blend_operator_destination_out,
     shading_blend_operator_clear,
     shading_blend_operator_xor,
     shading_blend_operator_plus,
@@ -321,16 +321,16 @@ static inline auto composite(const shading_blend_settings blending, const shadin
         return replaces(blending.mode) ? backdrop.rgb + attenuated(layer.emission, float3(share)) : crossfaded(backdrop.rgb, blend(blending, backdrop.rgb, layer.emission), share);
     };
     const auto matted = [&] {
-        constexpr ulong codes = (0b11'01UL << (4U * shading_blend_operator_src_over))
-                                | (0b00'01UL << (4U * shading_blend_operator_src))
-                                | (0b11'10UL << (4U * shading_blend_operator_src_atop))
-                                | (0b00'10UL << (4U * shading_blend_operator_src_in))
-                                | (0b00'11UL << (4U * shading_blend_operator_src_out))
-                                | (0b01'00UL << (4U * shading_blend_operator_dest))
-                                | (0b10'11UL << (4U * shading_blend_operator_dest_atop))
-                                | (0b01'11UL << (4U * shading_blend_operator_dest_over))
-                                | (0b10'00UL << (4U * shading_blend_operator_dest_in))
-                                | (0b11'00UL << (4U * shading_blend_operator_dest_out))
+        constexpr ulong codes = (0b11'01UL << (4U * shading_blend_operator_source_over))
+                                | (0b00'01UL << (4U * shading_blend_operator_source))
+                                | (0b11'10UL << (4U * shading_blend_operator_source_atop))
+                                | (0b00'10UL << (4U * shading_blend_operator_source_in))
+                                | (0b00'11UL << (4U * shading_blend_operator_source_out))
+                                | (0b01'00UL << (4U * shading_blend_operator_destination))
+                                | (0b10'11UL << (4U * shading_blend_operator_destination_atop))
+                                | (0b01'11UL << (4U * shading_blend_operator_destination_over))
+                                | (0b10'00UL << (4U * shading_blend_operator_destination_in))
+                                | (0b11'00UL << (4U * shading_blend_operator_destination_out))
                                 | (0b00'00UL << (4U * shading_blend_operator_clear))
                                 | (0b11'11UL << (4U * shading_blend_operator_xor))
                                 | (0b01'01UL << (4U * shading_blend_operator_plus));

@@ -87,7 +87,7 @@ typedef struct imaging_layers {
 #else
 
 inline auto color_fill_applied(const float4 color, const float2 point, const imaging_color_fill fill) -> float4 {
-    return composite(fill.blending, shading_blend_operator_src_over, color, packed_layer(float4(fill.color)), 1.0F, [&] { return dissolve_threshold(uint2(point), fill.seed); });
+    return composite(fill.blending, shading_blend_operator_source_over, color, packed_layer(float4(fill.color)), 1.0F, [&] { return dissolve_threshold(uint2(point), fill.seed); });
 }
 
 #endif

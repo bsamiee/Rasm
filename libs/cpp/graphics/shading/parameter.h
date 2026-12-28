@@ -16,11 +16,21 @@
 
 #ifdef __METAL_VERSION__
 #define DESCRIBED(meaning, ...)
-#define PRESET constant
+#define EQUATABLE
+#define MEMBER(record, name)
+#define PROPERTY(record, name)
+#define PRESET(record, look) constant MEMBER(record, look) record record##_##look
+#define PRESETS(record, look) constant MEMBER(record, look) record record##_##look[]
 #define PARAMETER_HALF half
 #else
 #define DESCRIBED(meaning, ...) [[clang::annotate(meaning, __VA_ARGS__)]]
-#define PRESET static const
+#define EQUATABLE __attribute__((swift_attr("conforms_to:Swift.Equatable")))
+#define MEMBER(record, name) __attribute__((swift_name(#record "." #name)))
+#define PROPERTY(record, name) __attribute__((swift_name("getter:" #record "." #name "(self:)")))
+#define REFERENCE __attribute__((swift_attr("import_reference"), swift_attr("retain:immortal"), swift_attr("release:immortal"), swift_attr("unsafe")))
+#define SENDABLE __attribute__((swift_attr("@Sendable")))
+#define PRESET(record, look) static const MEMBER(record, look) record record##_##look
+#define PRESETS(record, look) static const MEMBER(record, look) record record##_##look[]
 #define PARAMETER_HALF _Float16
 #endif
 

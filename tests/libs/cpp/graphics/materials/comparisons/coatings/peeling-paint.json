@@ -36,9 +36,9 @@
                             "film": { "thickness": 0.00012, "leveling": 0.002, "cling": 0.3, "roughness": 0.5, "ior": 1.5 },
                             "pigments": {
                                 "colorants": [
-                                    { "pigment": "pigment_titanium_white", "share": 0.15 },
-                                    { "pigment": "pigment_ultramarine", "share": 0.000308 },
-                                    { "pigment": "pigment_ivory_black", "share": 0.00593 }
+                                    { "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                                    { "pigment": "shading_pigment_ultramarine", "share": 0.000308 },
+                                    { "pigment": "shading_pigment_ivory_black", "share": 0.00593 }
                                 ],
                                 "chalking": 0.3
                             },
@@ -50,9 +50,9 @@
                             "film": { "thickness": 0.00025, "leveling": 0.002, "cling": 0.3, "roughness": 0.55, "ior": 1.5 },
                             "pigments": {
                                 "colorants": [
-                                    { "pigment": "pigment_titanium_white", "share": 0.15 },
-                                    { "pigment": "pigment_iron_oxide_yellow", "share": 0.01738 },
-                                    { "pigment": "pigment_iron_oxide_red", "share": 0.004 }
+                                    { "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                                    { "pigment": "shading_pigment_iron_oxide_yellow", "share": 0.01738 },
+                                    { "pigment": "shading_pigment_iron_oxide_red", "share": 0.004 }
                                 ],
                                 "chalking": 0.3
                             },
@@ -82,9 +82,9 @@
                         "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.85, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_titanium_white", "share": 0.03 },
-                                { "pigment": "pigment_iron_oxide_red", "share": 0.10407 },
-                                { "pigment": "pigment_ivory_black", "share": 0.01774 }
+                                { "pigment": "shading_pigment_titanium_white", "share": 0.03 },
+                                { "pigment": "shading_pigment_iron_oxide_red", "share": 0.10407 },
+                                { "pigment": "shading_pigment_ivory_black", "share": 0.01774 }
                             ],
                             "chalking": 0.3
                         },
@@ -97,9 +97,9 @@
                         "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_titanium_white", "share": 0.15 },
-                                { "pigment": "pigment_ivory_black", "share": 0.0374 },
-                                { "pigment": "pigment_cobalt_turquoise", "share": 0.00177 }
+                                { "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                                { "pigment": "shading_pigment_ivory_black", "share": 0.0374 },
+                                { "pigment": "shading_pigment_cobalt_turquoise", "share": 0.00177 }
                             ],
                             "chalking": 0.3
                         },
@@ -112,9 +112,9 @@
                         "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_titanium_white", "share": 0.15 },
-                                { "pigment": "pigment_iron_oxide_yellow", "share": 0.037 },
-                                { "pigment": "pigment_iron_oxide_red", "share": 0.00337 }
+                                { "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                                { "pigment": "shading_pigment_iron_oxide_yellow", "share": 0.037 },
+                                { "pigment": "shading_pigment_iron_oxide_red", "share": 0.00337 }
                             ],
                             "chalking": 0.3
                         },
@@ -127,9 +127,9 @@
                         "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_titanium_white", "share": 0.15 },
-                                { "pigment": "pigment_ultramarine", "share": 0.000308 },
-                                { "pigment": "pigment_ivory_black", "share": 0.00593 }
+                                { "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                                { "pigment": "shading_pigment_ultramarine", "share": 0.000308 },
+                                { "pigment": "shading_pigment_ivory_black", "share": 0.00593 }
                             ],
                             "chalking": 0.3
                         },
@@ -142,9 +142,9 @@
                         "film": { "thickness": 0.0003, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_titanium_white", "share": 0.15 },
-                                { "pigment": "pigment_iron_oxide_yellow", "share": 0.01738 },
-                                { "pigment": "pigment_iron_oxide_red", "share": 0.004 }
+                                { "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                                { "pigment": "shading_pigment_iron_oxide_yellow", "share": 0.01738 },
+                                { "pigment": "shading_pigment_iron_oxide_red", "share": 0.004 }
                             ],
                             "chalking": 0.3
                         },
@@ -171,9 +171,9 @@
                         "film": { "thickness": 0.0003, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_titanium_white", "share": 0.15 },
-                                { "pigment": "pigment_ivory_black", "share": 0.00351 },
-                                { "pigment": "pigment_chrome_oxide_green", "share": 0.021 }
+                                { "pigment": "shading_pigment_titanium_white", "share": 0.15 },
+                                { "pigment": "shading_pigment_ivory_black", "share": 0.00351 },
+                                { "pigment": "shading_pigment_chrome_oxide_green", "share": 0.021 }
                             ],
                             "chalking": 0.3
                         },
@@ -259,9 +259,9 @@
                         "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.7, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_titanium_white", "share": 0.12 },
-                                { "pigment": "pigment_chrome_oxide_green", "share": 0.0685 },
-                                { "pigment": "pigment_phthalo_green", "share": 0.0741 }
+                                { "pigment": "shading_pigment_titanium_white", "share": 0.12 },
+                                { "pigment": "shading_pigment_chrome_oxide_green", "share": 0.0685 },
+                                { "pigment": "shading_pigment_phthalo_green", "share": 0.0741 }
                             ],
                             "chalking": 0.3
                         },

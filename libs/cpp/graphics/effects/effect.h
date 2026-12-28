@@ -227,7 +227,7 @@ struct Texture_layer {
         const float2 point = (at - canvas.xy) / canvas.zw * size;
         const float2 edge = level > 0U ? canvas.zw / float2(texture_extent(picture, level)) : float2(pixel);
         const float2 covered = metal::saturate(0.5F + metal::min(at - canvas.xy, canvas.xy + canvas.zw - at) / edge);
-        const bool2 ends(beside == shading_texture_wrap_black, below == shading_texture_wrap_black);
+        const bool2 ends(beside == shading_texture_wrap_transparent_black, below == shading_texture_wrap_transparent_black);
         const float2 shown = metal::select(float2(1.0F), covered, ends);
         const shading_texture_wrap aside = ends.x ? shading_texture_wrap_clamp : beside;
         const shading_texture_wrap under = ends.y ? shading_texture_wrap_clamp : below;
@@ -235,7 +235,7 @@ struct Texture_layer {
         return share > 0.0F ? share * shown.x * shown.y * filtered() : float4(0.0F);
     }
 
-    auto sample(const float2 at) const -> float4 { return read(texture, at, 0U, shading_texture_wrap_black, shading_texture_wrap_black); }
+    auto sample(const float2 at) const -> float4 { return read(texture, at, 0U, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black); }
 
     auto held(const metal::texture2d<float> picture, const Site site, const float2 at, const uint level = 0U) const -> float4 {
         const float2 first = metal::max(site.bounds.xy, canvas.xy);
@@ -427,7 +427,7 @@ inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 sprea
 template <typename Layer>
 inline auto Layer_site<Layer>::alone(const float2 at, const metal::float2x2 spread) const -> float4 {
     if constexpr (metal::is_same_v<Layer, Texture_layer>) {
-        const auto ended = with<&Texture_layer::across, &Texture_layer::down>(layer, shading_texture_wrap_black, shading_texture_wrap_black);
+        const auto ended = with<&Texture_layer::across, &Texture_layer::down>(layer, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black);
         return Layer_site{with<&Site::bounds>(site, layer.canvas), ended}.soft(at, spread);
     } else {
         return blurs::gathered([own = *this](const float2 point) __attribute__((always_inline)) { return own.site.linear(own.layer.sample(point)); }, at, spread, site.reads, site.draw());

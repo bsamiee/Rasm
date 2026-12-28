@@ -436,7 +436,7 @@ static inline auto monochrome(const shading_primaries primaries) -> bool { retur
 static inline auto colored(const shading_primaries primaries, const float3 drive) -> float3 {
     const auto mixed = [&] { return transform(shading_primary_matrix(primaries)) * drive; };
     const float3 light = monochrome(primaries) ? float3(shading_tristimulus(primaries.white)) * luminance(drive) : mixed();
-    const float3 shown = metal::max(transform(shading_rec709_gamut.from_xyz) * light, 0.0F);
+    const float3 shown = metal::max(transform(shading_color_gamut_rec709.from_xyz) * light, 0.0F);
     return shown * safe_div(light.y, luminance(shown));
 }
 

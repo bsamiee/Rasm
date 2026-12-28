@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_film_mark : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_mark : uint32_t {
     imaging_film_mark_stroke MEANING("Scratch, tear, splice or tape"),
     imaging_film_mark_particle MEANING("Dust, or a chip of the emulsion"),
     imaging_film_mark_fiber MEANING("Hair or lint"),
@@ -16,9 +16,9 @@ typedef enum imaging_film_mark : uint32_t {
     imaging_film_mark_path MEANING("Scratch a maker drew, as points")
 } imaging_film_mark;
 
-typedef enum imaging_film_place : uint32_t { imaging_film_place_strip MEANING("Travels with the film"), imaging_film_place_gate MEANING("Stays in place as the film passes") } imaging_film_place;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_place : uint32_t { imaging_film_place_strip MEANING("Travels with the film"), imaging_film_place_gate MEANING("Stays in place as the film passes") } imaging_film_place;
 
-typedef enum imaging_film_damage_limit : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_damage_limit : uint32_t {
     imaging_film_damage_limit_populations = 64U,
     imaging_film_damage_limit_events = 16U,
     imaging_film_damage_limit_points MEANING("Points of one path") = 256U,
@@ -192,7 +192,7 @@ MEANING("Where the gate holds the film of this frame") static inline imaging_fil
 
 #ifndef __METAL_VERSION__
 
-MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown") static inline imaging_film_gate imaging_film_gate_stopped(
+MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown") MEMBER(imaging_film_gate, stopped(self:by:rate:at:)) static inline imaging_film_gate imaging_film_gate_stopped(
     const imaging_film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
     imaging_film_gate stopped = gate;
     stopped.shift.y -= imaging_film_crawled(stop, seconds);
@@ -200,7 +200,7 @@ MEANING("Gate while film stands in it. The film creeps on and the lamp flickers 
     return stopped;
 }
 
-MEANING("Um across and down the picture from a place on the screen to the farthest film that lights it, infinite once the frame leaves for the next") static inline packed_float2
+MEANING("Um across and down the picture from a place on the screen to the farthest film that lights it, infinite once the frame leaves for the next") MEMBER(imaging_film_gate, reach(self:)) static inline packed_float2
 imaging_film_gate_reach(const imaging_film_gate gate) {
     const imaging_film_gauge gauge = gate.marking.frame.gauge;
     const imaging_film_motion held = gate.marking.frame.motion;

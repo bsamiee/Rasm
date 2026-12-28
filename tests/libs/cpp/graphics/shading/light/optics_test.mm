@@ -36,10 +36,10 @@ struct Spectrum {
 
 TEST_CASE_METHOD(shading::Probes, "Visible wavelengths disperse in refractive index order without tinting a uniform translucent surface", "[gpu][shading][optics]") {
     const std::array published{
-        Spectrum{.curve = dielectric_n_bk7.index, .indices = {1.52238, 1.51680, 1.51432}},
-        Spectrum{.curve = dielectric_n_sf11.index, .indices = {1.80645, 1.78472, 1.77596}},
-        Spectrum{.curve = dielectric_diamond.index, .indices = {2.4354, 2.4175, 2.4099}},
-        Spectrum{.curve = dielectric_water.index, .indices = {1.33712, 1.33300, 1.33115}}
+        Spectrum{.curve = shading_dielectric_n_bk7.index, .indices = {1.52238, 1.51680, 1.51432}},
+        Spectrum{.curve = shading_dielectric_n_sf11.index, .indices = {1.80645, 1.78472, 1.77596}},
+        Spectrum{.curve = shading_dielectric_diamond.index, .indices = {2.4354, 2.4175, 2.4099}},
+        Spectrum{.curve = shading_dielectric_water.index, .indices = {1.33712, 1.33300, 1.33115}}
     };
     const auto curves = published | std::views::transform(&Spectrum::curve) | std::ranges::to<std::vector>();
     const auto result = probe<std::array<float, 4>, spectral_cases>("spectral_probe", curves.size(), curves);

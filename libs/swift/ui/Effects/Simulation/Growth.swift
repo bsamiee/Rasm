@@ -13,7 +13,7 @@ internal import Vector
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Growth: Editable, Equatable, Sendable {
     @TaggedCodable(tag: "kind") public enum Form: Equatable, Sendable {
-        case branches(_ parameters: simulation_branch_parameters = .treeRoot)
+        case branches(_ parameters: simulation_branch_parameters = .tree_root)
         case discharge(_ parameters: simulation_discharge_parameters = .lightning)
 
         fileprivate var shared: (step: Float, most: UInt32, girth: field_branch_girth) {

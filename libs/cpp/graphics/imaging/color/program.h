@@ -139,7 +139,7 @@ template <auto& Applied, shading_color_alpha Alpha, shading_color_alpha Given = 
         return !maps ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
     };
     const auto worked = [&]() __attribute__((always_inline)) {
-        const shading_log_curve curve = shading_working_logarithm;
+        const shading_log_curve curve = shading_log_curve_working_logarithm;
         const float4 entered =
             mapped(color, [&](const float3 light) { return curve(light, false); }, [](const float3 light) { return metal::select(srgb_encoded(light), 12.92F * light, light < 0.0F); });
         const float4 found = mapped(

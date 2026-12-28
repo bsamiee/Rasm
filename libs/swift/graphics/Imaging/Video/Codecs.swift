@@ -14,7 +14,7 @@ extension FieldTypes { fileprivate static let coded = unsafe Self(count: 1) { un
 extension imaging_jpeg_color { public var minimumCodedUnit: SIMD2<Int> { SIMD2(8 << Int(rawValue >> 8 & 3), 8 << Int(rawValue >> 12 & 3)) } }
 
 extension imaging_jpeg_copy {
-    public init(quality: Int32, color: imaging_jpeg_color = .yCbCr420, size: SIMD2<UInt32> = .zero, cut: SIMD2<UInt32> = .zero) {
+    public init(quality: Int32, color: imaging_jpeg_color = .ycbcr_420, size: SIMD2<UInt32> = .zero, cut: SIMD2<UInt32> = .zero) {
         self.init()
         (coding.quality, coding.color) = (quality, color)
         (left, top, width, height) = (cut.x, cut.y, size.x, size.y)

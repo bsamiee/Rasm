@@ -22,7 +22,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_sort_view_run = 1U << 10U, imaging_sort_walk_taps = 1U << 8U, imaging_sort_heading_cell = 4U, imaging_sort_constant_path = 0U };
+enum { imaging_sort_view_run MEMBER(imaging_spans, view_run) = 1U << 10U, imaging_sort_walk_taps MEMBER(imaging_spans, walk_taps) = 1U << 8U, imaging_sort_heading_cell = 4U, imaging_sort_constant_path = 0U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -15,7 +15,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float imaging_structure_faint = 0.01F;
+CONSTANT float imaging_structure_faint = 0.01F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

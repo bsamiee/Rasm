@@ -22,7 +22,7 @@ extern "C" {
 
 enum { imaging_glare_lobe_limit = 8, imaging_glare_cause_limit = 8, imaging_glare_tap_limit = 256, imaging_glare_halving_limit = 12, imaging_glare_far_overlap = 2 };
 
-PRESET float imaging_glare_kept_radius = 1.69F;
+CONSTANT float imaging_glare_kept_radius = 1.69F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

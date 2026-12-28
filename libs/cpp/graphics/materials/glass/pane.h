@@ -33,7 +33,7 @@ enum { material_glass_line_kinds = 2, material_glass_plies = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_glass_constituent : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_glass_constituent : uint32_t {
     material_glass_constituent_wire = material_solid_constituent_count,
     material_glass_constituent_coating,
     material_glass_constituent_backing,

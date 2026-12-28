@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_defocus_detail_limit = 64, imaging_defocus_level_limit = 12, imaging_defocus_tile = 16 };
+enum { imaging_defocus_detail_limit MEMBER(imaging_defocus, detail_limit) = 64, imaging_defocus_level_limit = 12, imaging_defocus_tile = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

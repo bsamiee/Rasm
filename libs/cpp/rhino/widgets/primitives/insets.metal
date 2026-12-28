@@ -32,7 +32,7 @@
     const auto interior = [&] {
         constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
         constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
-        constexpr shading_texture_wrap outside = shading_texture_wrap_black;
+        constexpr shading_texture_wrap outside = shading_texture_wrap_transparent_black;
         const auto associated = [&](const metal::texture2d<float> texture, const float2 uv) {
             return bilinear(texture, uv * float2(texture_extent(texture)), outside, outside, float2(0.0F), [](const float4 color) { return premultiply(color); });
         };

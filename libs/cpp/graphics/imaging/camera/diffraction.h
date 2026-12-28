@@ -13,8 +13,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float imaging_airy_zero = 3.83170597F;
-PRESET float imaging_airy_wavelength = 0.55F;
+CONSTANT float imaging_airy_zero = 3.83170597F;
+CONSTANT float imaging_airy_wavelength = 0.55F;
 
 enum { imaging_diffraction_pupil_limit = 4096, imaging_diffraction_ray_limit = 64, imaging_diffraction_tap_limit = 256, imaging_diffraction_sample_limit = 256, imaging_diffraction_ring_limit = 8193 };
 
@@ -80,7 +80,7 @@ MEANING("The star a lamp in focus becomes behind this lens at its f-number, for 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") static inline float imaging_diffraction_narrowest(const imaging_diffraction star) {
     const float cold = star.bands.y < star.bands.z ? star.bands.y : star.bands.z;
-    const float shortest = star.bands.x > 0.0F ? (star.bands.x < cold ? star.bands.x : cold) * (1.0F - 0.5F * star.bandwidth) : shading_visible_light.shortest;
+    const float shortest = star.bands.x > 0.0F ? (star.bands.x < cold ? star.bands.x : cold) * (1.0F - 0.5F * star.bandwidth) : shading_spectrum_samples_visible.shortest;
     return star.radius * star.scale * (1.0F - star.dispersion * (1.0F - shortest / imaging_airy_wavelength));
 }
 #endif

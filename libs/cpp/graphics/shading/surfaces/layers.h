@@ -20,7 +20,7 @@ constexpr constant uint wavelength_lanes = sizeof(float4) / sizeof(float);
 // --- [TYPES] ---------------------------------------------------------------------------
 
 static inline auto wavelength_bundle(const float offset = 0.5F, const float averaging = 1.0F) -> shading_spectrum_samples {
-    return {.shortest = shading_visible_light.shortest, .longest = shading_visible_light.longest, .count = wavelength_lanes, .offset = offset, .averaging = averaging};
+    return {.shortest = shading_spectrum_samples_visible.shortest, .longest = shading_spectrum_samples_visible.longest, .count = wavelength_lanes, .offset = offset, .averaging = averaging};
 }
 
 struct Inner_wall {

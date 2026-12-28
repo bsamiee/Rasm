@@ -66,7 +66,7 @@ public import ShadingLayout
     public var mode: shading_blend_mode = .shading_blend_mode_normal
     public var space: BlendingSpace = .sceneLinear()
     public var opacity: Float = 1
-    public var alpha: shading_blend_operator = .sourceOver
+    public var alpha: shading_blend_operator = .source_over
     public var selection: Following? = nil
     public var transmission: (any MTLTexture)? = nil
     public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights

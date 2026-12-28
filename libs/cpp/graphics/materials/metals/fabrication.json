@@ -462,7 +462,7 @@
             "source": "Lead and tin run into a seam with an iron and wiped, smooth and low. Sizes are estimates",
             "synonyms": ["soldered seam", "soldered", "soldered copper"],
             "crown": "flat_crown",
-            "filler": { "metal": "conductor_lead" },
+            "filler": { "metal": "shading_conductor_lead" },
             "width": 0.006,
             "center": [0.0, 0.05],
             "wander": 0.0004,
@@ -470,7 +470,7 @@
             "reach": 0.03,
             "seed": 6
         },
-        "hard_solder": { "source": "A narrow line of silver solder, filed nearly flush. Sizes are estimates", "synonyms": ["brazed seam", "silver solder"], "base": "soft_solder", "filler": { "metal": "conductor_silver" }, "width": 0.0012, "wander": 0.0001, "swelling": 0.3, "reach": 0.012, "seed": 7 }
+        "hard_solder": { "source": "A narrow line of silver solder, filed nearly flush. Sizes are estimates", "synonyms": ["brazed seam", "silver solder"], "base": "soft_solder", "filler": { "metal": "shading_conductor_silver" }, "width": 0.0012, "wander": 0.0001, "swelling": 0.3, "reach": 0.012, "seed": 7 }
     },
     "material_marks": { "battered": { "share": 0.6, "size": 0.03, "least": 0.3, "depth": 0.006, "spread": 0.8, "seed": 3, "easing": 2.0 } },
     "material_engraving": {

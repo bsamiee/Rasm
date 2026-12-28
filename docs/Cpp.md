@@ -25,7 +25,6 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [15]   | `assets/sdks/rhino/rhino/cpp/`                     | Reference Windows libraries, Mac link stubs, and Xcode settings                  |
 |  [16]   | `libs/cpp/<package path>/CMakeLists.txt`           | Project, targets, and links of one package                                       |
 |  [17]   | `libs/cpp/<package path>/module.modulemap`         | Clang module of one package and the headers it leaves out                        |
-|  [18]   | `libs/cpp/<package path>/<module>.apinotes`        | Swift import refinements for C declarations                                      |
 |  [19]   | `libs/cpp/graphics/shading/listing/`               | Listings and preset constants from package headers and JSON                      |
 |  [20]   | `libs/cpp/graphics/emulation/lower.cmake`          | Shader and host units for CPU execution                                          |
 |  [21]   | `tests/CMakeLists.txt`                             | Order and systems of support, suites, and benchmarks                             |
@@ -198,7 +197,7 @@ Functions a manifest calls:
 
 `target_interface` reads the package's folder, so a new header or `.metal` needs no manifest edit:
 - `.h` files enter `HEADERS` and `.metal` files enter `kernels`
-- The module map, API notes, `.json` files and `listing.jq` enter `documents`, which Clang and the listing generator read in an installed package too
+- The module map, `.json` files and `listing.jq` enter `documents`, which Clang and the listing generator read in an installed package too
 - Interface libraries publish `.hpp` and `.hxx` in `HEADERS` too, as only their readers can include one
 - In other targets, each `.hpp` belongs to the target whose files include it. Those a kernel or published header includes join `HEADERS`
 - State a `.hpp` for C++ readers of a target with units through `target_sources(<target> PUBLIC FILE_SET HEADERS … FILES <header>.hpp)`

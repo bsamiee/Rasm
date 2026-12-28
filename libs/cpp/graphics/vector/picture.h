@@ -16,7 +16,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct vector_picture vector_picture;
+typedef struct REFERENCE vector_picture vector_picture;
 
 typedef struct vector_preparation {
     vector_picture* picture;

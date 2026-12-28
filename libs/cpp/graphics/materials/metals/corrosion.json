@@ -594,8 +594,8 @@
                     "color": {
                         "pigments": {
                             "colorants": [
-                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.12 },
-                                { "name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.025 }
+                                { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.12 },
+                                { "name": "phthalo_blue", "pigment": "shading_pigment_phthalo_blue", "share": 0.025 }
                             ]
                         }
                     }
@@ -673,8 +673,8 @@
                         "film": { "leveling": 0.004, "roughness": 0.08 },
                         "pigments": {
                             "colorants": [
-                                { "name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.12 },
-                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.01 }
+                                { "name": "phthalo_blue", "pigment": "shading_pigment_phthalo_blue", "share": 0.12 },
+                                { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.01 }
                             ],
                             "chalking": 0.0
                         },

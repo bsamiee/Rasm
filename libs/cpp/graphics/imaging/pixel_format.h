@@ -50,11 +50,11 @@ static_assert(sizeof(imaging_pixel_layout) == 7U * sizeof(size_t) && alignof(ima
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] imaging_pixel_layout imaging_pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);
+[[gnu::nothrow]] MEMBER(imaging_pixel_layout, init(format:options:)) imaging_pixel_layout imaging_pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);
 [[gnu::nothrow]] size_t imaging_pixel_transfer_row_blocks(imaging_pixel_block block, size_t width);
-[[gnu::nothrow]] imaging_pixel_transfer imaging_pixel_transfer_footprint(imaging_pixel_block block, MTLSize extent, size_t row_stride, imaging_pixel_image_stride image_stride);
-[[gnu::nothrow]] size_t imaging_pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type);
-[[gnu::nothrow]] size_t imaging_pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, imaging_pixel_block block);
+[[gnu::nothrow]] MEMBER(imaging_pixel_transfer, init(block:extent:rowStride:imageStride:)) imaging_pixel_transfer imaging_pixel_transfer_footprint(imaging_pixel_block block, MTLSize extent, size_t row_stride, imaging_pixel_image_stride image_stride);
+[[gnu::nothrow]] MEMBER(imaging_pixel_block, maximumTextureWidth(on:type:)) size_t imaging_pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type);
+[[gnu::nothrow]] MEMBER(imaging_pixel_block, maximumRowBlocks(on:type:self:)) size_t imaging_pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, imaging_pixel_block block);
 
 #ifdef __cplusplus
 }

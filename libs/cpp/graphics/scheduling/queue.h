@@ -36,7 +36,7 @@ enum : uint32_t { scheduling_color_limit = 8U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct graphics_session graphics_session;
+typedef struct REFERENCE SENDABLE graphics_session graphics_session;
 
 typedef enum __attribute__((enum_extensibility(closed))) scheduling_status : uint32_t {
     scheduling_status_done,

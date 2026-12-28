@@ -29,9 +29,9 @@ enum { imaging_edge_constant_down MEANING("1 to follow the columns of what the r
 
 enum { imaging_line_profile_taps = 64, imaging_line_trace_taps = 32, imaging_edge_trace_tile = 16, imaging_edge_trace_reach = 192 };
 
-PRESET float imaging_line_deviation = 0.7F;
-PRESET float imaging_line_surround_deviation = 1.12F;
-PRESET float imaging_line_surround_reach = 2.8F;
+CONSTANT float imaging_line_deviation = 0.7F;
+CONSTANT float imaging_line_surround_deviation = 1.12F;
+CONSTANT float imaging_line_surround_reach = 2.8F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -359,7 +359,7 @@ Add an effect from another package:
 Add a C module:
 1. For a native package under `libs/cpp`, follow [the C++ module rules](architecture/Cpp.md#03-entry_files). A new source, shader or preset in the package needs no manifest entry
 2. For a private SwiftPM module, add it to `internalTargets` under `[NATIVE]`. A compiled target uses `include/` or its `publicHeadersPath`. A system library takes the folder holding its map
-3. Put any `<Module>.apinotes` beside the map. Declare the module as a direct dependency of each Swift target that imports its types
+3. Declare the module as a direct dependency of each Swift target that imports its types
 4. Run `nx sync`
 
 Add an app:

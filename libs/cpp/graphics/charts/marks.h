@@ -84,7 +84,7 @@ static_assert(sizeof(chart_bars) == 1592U && __builtin_offsetof(chart_bars, rows
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Cushion of a tile that rises inside its parent, by the shares of the frame it covers") static inline chart_cushion chart_cushion_within(
+MEANING("Cushion of a tile that rises inside its parent, by the shares of the frame it covers") MEMBER(chart_cushion, raised(self:over:by:)) static inline chart_cushion chart_cushion_within(
     const chart_cushion parent, const chart_interval tile, const float height) {
     const float across = tile.high.x - tile.low.x;
     const float up = tile.high.y - tile.low.y;

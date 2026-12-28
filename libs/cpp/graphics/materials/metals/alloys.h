@@ -121,9 +121,9 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
     const float hot = heat.kelvin() - chill * (1.0F - surface.conductor.a);
     const auto glowing = [&] {
         const shading_spectrum_thermal emitter{.temperature = hot, .optical_depth = opaque};
-        const float3 black = observed(shading_glowing_light, emitter).light();
+        const float3 black = observed(shading_spectrum_samples_glowing, emitter).light();
         const auto exposed = [&] {
-            const float3 mirrored = observed(shading_glowing_light, emitter, held.metal_bands()).light();
+            const float3 mirrored = observed(shading_spectrum_samples_glowing, emitter, held.metal_bands()).light();
             const float3 crusted = black * (1.0F - metal::saturate(surface.base.rgb * surface.base.a));
             return metal::mix(crusted, black - surface.conductor_weight * mirrored, surface.conductor.a);
         };
