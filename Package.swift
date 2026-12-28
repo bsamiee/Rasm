@@ -420,11 +420,11 @@ let layouts: [Target] = [
             "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal", "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.json",
             "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.json", "painting/mosaics.metal", "painting/paint.json", "painting/paint.metal",
             "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/noise.metal", "patterns/ornament.metal", "patterns/ramps.metal", "patterns/shapes.metal",
-            "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.metal", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.metal",
-            "print/proof.json", "print/tearing.json", "procedural/atmosphere.metal", "procedural/embers.metal", "procedural/particles.metal", "procedural/relief.metal", "relief/erosion.metal",
-            "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal", "relief/sky_view.metal", "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal",
-            "video/displays.json", "video/displays.metal", "video/glitch.metal", "video/signals.json", "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal",
-            "warping/strokes.metal"
+            "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.json", "print/halftones.metal", "print/inks.json", "print/inks.metal", "print/paper.json",
+            "print/paper.metal", "print/processes.json", "print/processes.metal", "print/proof.json", "print/tearing.json", "procedural/atmosphere.metal", "procedural/embers.metal",
+            "procedural/particles.metal", "procedural/relief.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal", "relief/sky_view.metal",
+            "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal", "video/glitch.metal", "video/signals.json",
+            "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
         ],
         sources: [
             "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/sorting.cpp",
@@ -445,7 +445,7 @@ let layouts: [Target] = [
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
-        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["fields/ornament.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json"],
+        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["climate.json", "fields/ornament.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json", "weather.json"],
         sources: ["color/spectra.cpp", "fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
