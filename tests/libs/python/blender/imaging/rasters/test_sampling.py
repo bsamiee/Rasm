@@ -79,6 +79,14 @@ def test_pupil_kernel_has_unit_rgb_sums_centrosymmetry_and_respects_closed_or_ze
     numpy.testing.assert_allclose(kernel, kernel[::-1, ::-1], atol=1e-5)
 
 
+def test_a_seed_gives_one_dirt_pattern_at_every_picture_size() -> None:
+    """A picture four times as large, averaged down, shows the dirt of the small one at the same strength."""
+    small, large = (Specks(seed=7).field((90 * scale, 160 * scale)) for scale in (1, 4))
+    averaged = large.reshape(90, 4, 160, 4).mean(axis=(1, 3))
+    assert numpy.corrcoef(small.ravel(), averaged.ravel())[0, 1] > 0.8
+    assert float(small.mean()) == pytest.approx(float(large.mean()), rel=0.15)
+
+
 def test_specks_gaussian_tile_normal_scores_correlated_ranks_and_streams() -> None:
     """Specks hits coverage quantile and 1x1 edge; tiles standardize and correlate; streams are deterministic within float32 mantissa."""
     field = Specks(coverage=0.25, scale=0.08, seed=7).field((64, 64))
