@@ -15,13 +15,6 @@ use tracing::field::{self, Empty};
 #[derive(Debug, Clone)]
 pub struct Downloader(pub Client);
 
-#[derive(Debug)]
-pub struct Download {
-    pub mut(self) response: Response,
-    pub mut(self) transferred: usize,
-    span: Span,
-}
-
 impl Downloader {
     pub fn request(&self, request: Request) -> io::Result<Download> {
         let span = tracing::info_span!(
@@ -64,6 +57,13 @@ impl typst_kit::downloader::Downloader for Downloader {
         body.read_to_end(&mut bytes)?;
         Ok(bytes)
     }
+}
+
+#[derive(Debug)]
+pub struct Download {
+    pub mut(self) response: Response,
+    pub mut(self) transferred: usize,
+    span: Span,
 }
 
 impl Read for Download {

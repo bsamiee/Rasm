@@ -12,6 +12,8 @@ use typst::syntax::VirtualPath;
 use super::{File, Operation, Plan};
 use crate::TypstError;
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod directory;
 mod memory;
 
@@ -46,9 +48,10 @@ pub enum Retirement {
     Modified,
 }
 
-pub struct Publication<S: Sink> {
-    pub mut(self) sink: S,
-    owned: IndexMap<VirtualPath, (Receipt<S::File, S::Directory>, Option<u128>), FxBuildHasher>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReceipt {
+    identity: (u64, u64),
+    digest: u128,
 }
 
 #[derive(Debug, Default)]
@@ -58,18 +61,15 @@ pub struct Report {
     pub errors: Vec<TypstError>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileReceipt {
-    identity: (u64, u64),
-    digest: u128,
-}
-
 struct Write<F, D> {
     created: Vec<(VirtualPath, D)>,
     output: Result<(VirtualPath, Commit<F>, u128), TypstError>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+pub struct Publication<S: Sink> {
+    pub mut(self) sink: S,
+    owned: IndexMap<VirtualPath, (Receipt<S::File, S::Directory>, Option<u128>), FxBuildHasher>,
+}
 
 impl<S: Sink> Publication<S> {
     #[must_use]
@@ -79,6 +79,8 @@ impl<S: Sink> Publication<S> {
     pub fn resume(sink: S, receipts: impl IntoIterator<Item = (VirtualPath, Receipt<S::File, S::Directory>)>) -> Self {
         Self { sink, owned: receipts.into_iter().map(|(path, receipt)| (path, (receipt, None))).collect() }
     }
+
+    // --- [RECEIPTS]
 
     pub fn receipts(&self) -> impl ExactSizeIterator<Item = (&VirtualPath, &Receipt<S::File, S::Directory>)> { self.owned.iter().map(|(path, (receipt, _))| (path, receipt)) }
 
@@ -90,9 +92,7 @@ impl<S: Sink> Publication<S> {
         }
     }
 
-    pub fn retire(&mut self, path: &VirtualPath) -> Result<Option<Retirement>, TypstError> {
-        self.owned.get(path).map(|(receipt, _)| self.retire_receipt(path, receipt)).transpose().inspect(|retired| retired.iter().for_each(|_| drop(self.owned.shift_remove(path))))
-    }
+    // --- [PUBLICATION]
 
     #[must_use]
     pub fn publish(&mut self, plan: &Plan<'_>) -> Report { self.apply(plan, true) }
@@ -163,22 +163,6 @@ impl<S: Sink> Publication<S> {
         report
     }
 
-    fn retire_blockers<'path>(&mut self, mut paths: impl Iterator<Item = &'path VirtualPath>, collapse: bool, report: &mut Report) -> Result<(), TypstError> {
-        paths.try_for_each(|path| {
-            let receipt = self.owned.get(path).filter(|(receipt, _)| collapse || matches!(receipt, Receipt::File(_)));
-            let outcome = receipt.map(|(receipt, _)| self.retire_receipt(path, receipt)).transpose()?;
-            match outcome {
-                Some(Retirement::Modified) => Err(TypstError::Publish { operation: Operation::Remove, path: path.clone(), source: io::ErrorKind::AlreadyExists.into() }),
-                Some(state @ (Retirement::Removed | Retirement::Missing)) => {
-                    self.owned.swap_remove(path);
-                    report.retired.push((path.clone(), state));
-                    Ok(())
-                }
-                None => Ok(()),
-            }
-        })
-    }
-
     fn write(&self, file: Result<(File, u128), TypstError>) -> Write<S::File, S::Directory> {
         let mut created = Vec::new();
         let output = file.and_then(|(file, fingerprint)| {
@@ -215,6 +199,28 @@ impl<S: Sink> Publication<S> {
         }
     }
 
+    // --- [RETIREMENT]
+
+    pub fn retire(&mut self, path: &VirtualPath) -> Result<Option<Retirement>, TypstError> {
+        self.owned.get(path).map(|(receipt, _)| self.retire_receipt(path, receipt)).transpose().inspect(|retired| retired.iter().for_each(|_| drop(self.owned.shift_remove(path))))
+    }
+
+    fn retire_blockers<'path>(&mut self, mut paths: impl Iterator<Item = &'path VirtualPath>, collapse: bool, report: &mut Report) -> Result<(), TypstError> {
+        paths.try_for_each(|path| {
+            let receipt = self.owned.get(path).filter(|(receipt, _)| collapse || matches!(receipt, Receipt::File(_)));
+            let outcome = receipt.map(|(receipt, _)| self.retire_receipt(path, receipt)).transpose()?;
+            match outcome {
+                Some(Retirement::Modified) => Err(TypstError::Publish { operation: Operation::Remove, path: path.clone(), source: io::ErrorKind::AlreadyExists.into() }),
+                Some(state @ (Retirement::Removed | Retirement::Missing)) => {
+                    self.owned.swap_remove(path);
+                    report.retired.push((path.clone(), state));
+                    Ok(())
+                }
+                None => Ok(()),
+            }
+        })
+    }
+
     fn prune(&mut self, plan: &Plan<'_>, directories: &FxHashSet<VirtualPath>, report: &mut Report) {
         let mut stale = self
             .owned
@@ -249,6 +255,8 @@ impl<S: Sink> Publication<S> {
 impl<S: Sink> core::fmt::Debug for Publication<S> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { f.debug_struct("Publication").field("paths", &self.owned.keys()).finish_non_exhaustive() }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn parents(path: &VirtualPath) -> impl Iterator<Item = VirtualPath> { iter::successors(path.parent(), VirtualPath::parent).take_while(|path| !path.is_root()) }
 

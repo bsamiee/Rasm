@@ -3,7 +3,7 @@ use std::borrow::Cow;
 
 use geo_types::Coord;
 use itertools::Itertools;
-use kurbo::Point;
+use kurbo::{Point, Rect};
 use pdf_oxide::measure::CoordinateSystem;
 use rasm_site::crs::{Context, Crs, Encoding, Transformation};
 use serde::de::IgnoredAny;
@@ -12,7 +12,7 @@ use serde_json::value::RawValue;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
 
-use super::{RegistrationError, crs, pairs, unit_point};
+use super::geospatial::RegistrationError;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,6 +20,8 @@ pub(super) const GEOGRAPHIC: &str = "GEOGCS";
 pub(super) const PROJECTED: &str = "PROJCS";
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CONTROL_POINTS]
 
 pub(super) enum Grid {
     Geographic(Option<Crs>),
@@ -114,6 +116,8 @@ impl Grid {
     }
 }
 
+// --- [PROJJSON]
+
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 enum Kind {
     #[default]
@@ -180,4 +184,19 @@ enum Unit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+pub(super) fn crs(system: &CoordinateSystem) -> Result<Crs, RegistrationError> {
+    let declared =
+        system.wkt.as_deref().map(str::trim).filter(|wkt| !wkt.is_empty()).map(str::to_owned).or_else(|| system.epsg.map(|code| format!("EPSG:{code}"))).ok_or(RegistrationError::MissingCrs)?;
+    Ok(Crs::try_from(Cow::Owned(declared))?)
+}
+
 fn geographic(x: f64, y: f64) -> Result<Coord<f64>, RegistrationError> { (y.abs() <= Angle::HALF_TURN.get::<degree>() * 0.5).then_some(Coord { x, y }).ok_or(RegistrationError::Latitude(y)) }
+
+pub(super) fn includes(bounds: Rect, point: Point) -> bool { bounds.contains_rect(Rect::from_points(point, point)) }
+
+pub(super) fn unit_point(point: Point) -> bool { includes(Rect::new(0.0, 0.0, 1.0, 1.0), point) }
+
+pub(super) fn pairs(values: &[f64]) -> Option<impl ExactSizeIterator<Item = Point>> {
+    let (pairs, trailing) = values.as_chunks::<2>();
+    trailing.is_empty().then(|| pairs.iter().map(|&[x, y]| Point::new(x, y)))
+}

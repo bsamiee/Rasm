@@ -21,6 +21,8 @@ pub(super) struct Membership<'document, F> {
 impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> {
     pub(super) fn new(document: &'document lopdf::Document, visibility: F, anchor: Option<ObjectId>) -> Self { Self { document, visibility, anchor, expressions: HashMap::new() } }
 
+    // --- [MEMBERSHIP_DICTIONARIES]
+
     pub(super) fn resolve(&mut self, dictionary: &Dictionary) -> Result<Option<Dictionary>, PdfError> {
         let implied = !dictionary.has(TYPE) && (dictionary.has(VE) || dictionary.has(OCGS) && dictionary.has(P));
         (dictionary.has_type(OCMD) || implied).then(|| self.scope(dictionary)).transpose().map(Option::flatten)
@@ -55,6 +57,8 @@ impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> 
             })
             .transpose()
     }
+
+    // --- [VISIBILITY]
 
     fn policy(&self, dictionary: &Dictionary) -> Result<Option<bool>, PdfError> {
         let declared = dictionary.as_hashmap().get(OCGS);

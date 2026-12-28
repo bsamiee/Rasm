@@ -13,7 +13,7 @@ use typst_utils::Numeric;
 
 use crate::layout::curve::elements;
 
-// --- [CLIPPING] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(crate) struct Clip<'frame> {
@@ -51,8 +51,6 @@ impl<'frame> Clip<'frame> {
         }
     }
 
-    pub(crate) fn ancestors(&self) -> impl Iterator<Item = &Self> { iter::successors(Some(self), |clip| clip.parent.as_deref()) }
-
     fn new(parent: Option<Arc<Self>>, curve: &'frame Curve, transform: Transform, native: &BezPath) -> Self {
         let path: BezPath = native.subpaths().flat_map(|path| iter::chain(path.iter().copied(), (!matches!(path.last(), Some(PathEl::ClosePath))).then_some(PathEl::ClosePath))).collect();
         let control = path.control_box();
@@ -80,9 +78,9 @@ impl<'frame> Clip<'frame> {
         };
         Self { parent, curve, transform, path, boundary, fill }
     }
-}
 
-// --- [COVERAGE] ------------------------------------------------------------------------
+    pub(crate) fn ancestors(&self) -> impl Iterator<Item = &Self> { iter::successors(Some(self), |clip| clip.parent.as_deref()) }
+}
 
 pub(crate) struct Coverage {
     pub(crate) quad: [Point; 4],
@@ -126,7 +124,20 @@ impl Coverage {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RECTANGLES]
+
+pub(crate) fn intersect(clip: Rect, ink: Rect) -> Option<Rect> {
+    let rect = Rect::new(clip.min.max(ink.min), clip.max.min(ink.max));
+    rect.size().all(|&length| length > Abs::zero()).then_some(rect)
+}
+
+pub(crate) fn union(left: Rect, right: Rect) -> Rect { Rect::new(left.min.min(right.min), left.max.max(right.max)) }
+
 pub(crate) const fn corners(Rect { min, max }: Rect) -> [Point; 4] { [min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)] }
+
+// --- [COORDINATES]
 
 pub(crate) fn coordinates(point: Point) -> [f64; 2] { [point.x.to_pt(), point.y.to_pt()] }
 

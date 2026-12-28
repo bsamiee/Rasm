@@ -22,18 +22,6 @@ pub struct Document<T> {
     pub mut(self) world: Project<Sources>,
 }
 
-#[derive(Debug, Clone)]
-pub struct Match<T> {
-    pub value: T,
-    pub span: Span,
-    pub location: Option<Location>,
-    pub position: Option<DocumentPosition>,
-    pub path: Option<VirtualPath>,
-    pub anchor: Option<EcoString>,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 impl<T> Document<T>
 where T: Output
 {
@@ -44,6 +32,8 @@ where T: Output
             Err(error) => Err(error),
         }
     }
+
+    // --- [EXPRESSIONS]
 
     pub fn evaluate<'text>(&self, expression: impl Into<Expression<'text>>) -> Result<Evaluation, TypstError> {
         let expression = expression.into();
@@ -77,6 +67,8 @@ where T: Output
         }
     }
 
+    // --- [DOCUMENT_ELEMENTS]
+
     pub fn select(&self, expression: &str) -> Result<impl ExactSizeIterator<Item = Match<Content>> + use<'_, T>, TypstError> { Ok(self.elements(&selector(&self.world, expression)?)) }
 
     pub fn elements(&self, selector: &Selector) -> impl ExactSizeIterator<Item = Match<Content>> + use<'_, T> {
@@ -90,6 +82,8 @@ where T: Output
         layout.query_first(selector).map(|value| native_match(layout, value))
     }
 
+    // --- [TYPED_QUERIES]
+
     #[must_use]
     pub fn query<R>(&self, expression: &str) -> Validated<Vec<Match<R>>, TypstError>
     where R: DeserializeOwned {
@@ -102,10 +96,17 @@ where T: Output
     }
 }
 
-impl<T> Match<T> {
-    #[must_use]
-    pub fn map<R>(self, project: impl FnOnce(T) -> R) -> Match<R> { Match { value: project(self.value), ..self } }
+#[derive(Debug, Clone)]
+pub struct Match<T> {
+    pub value: T,
+    pub span: Span,
+    pub location: Option<Location>,
+    pub position: Option<DocumentPosition>,
+    pub path: Option<VirtualPath>,
+    pub anchor: Option<EcoString>,
+}
 
+impl<T> Match<T> {
     pub(crate) fn from_content(layout: &dyn Introspector, content: &Content, value: T) -> Self {
         let location = content.location();
         Self {
@@ -117,6 +118,11 @@ impl<T> Match<T> {
             anchor: location.and_then(|id| layout.anchor(id)).cloned(),
         }
     }
+
+    #[must_use]
+    pub fn map<R>(self, project: impl FnOnce(T) -> R) -> Match<R> { Match { value: project(self.value), ..self } }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn native_match(layout: &dyn Introspector, value: Content) -> Match<Content> { Match::from_content(layout, &value, ()).map(|()| value) }

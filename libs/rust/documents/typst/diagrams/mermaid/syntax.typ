@@ -1,4 +1,6 @@
-// --- [TEXT] ----------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LABELS]
 
 #let label(value) = {
   str(value)
@@ -7,6 +9,8 @@
 }
 
 #let quoted(value) = "\"" + label(value) + "\""
+
+// --- [DIRECTIVES]
 
 #let items(value) = if type(value) == array { value } else if value == none { () } else { (value,) }
 
@@ -22,7 +26,7 @@
   directive + " " + id + " " + fields.pairs().map(((key, value)) => key + ":" + css(value)).join(",")
 }
 
-// --- [SOURCE] --------------------------------------------------------------------------
+// --- [DOCUMENT]
 
 #let source(declaration, lines, title: none, description: none, config: (:), accessibility: true) = {
   let options = (:

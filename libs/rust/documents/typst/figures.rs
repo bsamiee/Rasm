@@ -7,21 +7,20 @@ use itertools::Itertools as _;
 use rstar::primitives::GeomWithData;
 use rstar::{AABB, Envelope as _, RTree};
 use typst::foundations::{Content, Packed, Smart};
-use typst::layout::{Abs, Frame, FrameItem, FrameKind, Point, Size, Sizing, TrackSizings};
+use typst::layout::{Abs, FrameItem, Point, Size, Sizing, TrackSizings};
 use typst::model::{TableCell, TableChild, TableElem, TableHeader, TableItem};
 use typst::pdf::{TableCellKind, TableHeaderScope};
 use typst::visualize::Curve;
 use typst_utils::Numeric as _;
 use zink_d3::scale::{Continuous, Transform};
 
-use crate::layout::frame::geometry::coordinates;
-use crate::layout::{enclose, occupied_bounds};
+use crate::layout::geometry::coordinates;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
-mod axes;
 pub mod network;
 pub mod path;
+mod plot;
 mod scales;
 mod selection;
 
@@ -34,6 +33,8 @@ pub trait Scale {
     fn interpolate(&self, fraction: f64) -> Option<Self::Value>;
     fn ticks(&self, intervals: usize) -> Vec<Self::Value>;
 }
+
+// --- [PLOT_COORDINATES]
 
 #[derive(Debug, Clone)]
 pub struct Axis<T> {
@@ -75,19 +76,9 @@ impl<X: Scale, Y: Scale> Plot<X, Y> {
             .collect();
         Series { records, viewport: selection::viewport(self.size), samples: OnceLock::new() }
     }
-
-    #[must_use]
-    pub fn draw(&self, marks: impl IntoIterator<Item = (Point, FrameItem)>, annotations: impl IntoIterator<Item = (Point, FrameItem)>) -> (Frame, Point) {
-        let mut data = Frame::hard(self.size);
-        data.push_multiple(marks);
-        data.clip(Curve::rect(self.size));
-        let mut frame = Frame::hard(self.size);
-        frame.push_multiple(annotations);
-        let bounds = occupied_bounds(&frame);
-        frame.prepend_frame(Point::zero(), data);
-        (enclose(frame, bounds).with_kind(FrameKind::Hard), -bounds.min)
-    }
 }
+
+// --- [DATA_SERIES]
 
 #[derive(Debug)]
 pub struct Series<T, const N: usize> {
@@ -119,6 +110,17 @@ impl<T, const N: usize> Series<T, N> {
         self.viewport.contains_point(&position).then_some(position)
     }
 
+    pub fn runs(&self) -> impl Iterator<Item = impl DoubleEndedIterator<Item = (&T, [Point; N])> + Clone> {
+        self.ranges().map(|range| self.records[range].iter().filter_map(|(row, points)| Some((row, points.try_map(core::convert::identity)?))))
+    }
+
+    fn ranges(&self) -> impl Iterator<Item = Range<usize>> {
+        self.records.iter().positions(|(_, points)| points.iter().all(Option::is_some)).map(|row| row..row + 1).coalesce(|current, next| match next.start {
+            start if start == current.end => Ok(current.start..next.end),
+            _ => Err((current, next)),
+        })
+    }
+
     #[must_use]
     pub fn table<const C: usize>(&self, mut row: impl FnMut(&T) -> (Content, [Content; C]), key_heading: Content, headings: [Content; C]) -> TableElem {
         let cells = |label, values: [Content; C]| iter::once(label).chain(values.into_iter().map(TableCell::new)).map(|cell| TableItem::Cell(Packed::new(cell)));
@@ -130,17 +132,6 @@ impl<T, const N: usize> Series<T, N> {
             cells(label, values).map(TableChild::Item)
         });
         TableElem::new(iter::once(TableChild::Header(Packed::new(header))).chain(rows).collect()).with_columns(columns)
-    }
-
-    pub fn runs(&self) -> impl Iterator<Item = impl DoubleEndedIterator<Item = (&T, [Point; N])> + Clone> {
-        self.ranges().map(|range| self.records[range].iter().filter_map(|(row, points)| Some((row, points.try_map(core::convert::identity)?))))
-    }
-
-    fn ranges(&self) -> impl Iterator<Item = Range<usize>> {
-        self.records.iter().positions(|(_, points)| points.iter().all(Option::is_some)).map(|row| row..row + 1).coalesce(|current, next| match next.start {
-            start if start == current.end => Ok(current.start..next.end),
-            _ => Err((current, next)),
-        })
     }
 }
 

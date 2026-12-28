@@ -24,11 +24,11 @@ bench   = false
 [features]
 default     = ["calculation", "ods"]
 arrow       = ["dep:arrow-array", "dep:arrow-schema", "dep:serde_json"]
+calculation = ["editing", "dep:ironcalc", "dep:ironcalc_base"]
+editing     = ["xlsx", "dep:umya-spreadsheet"]
 interchange = ["dep:bytemuck", "dep:bytes", "dep:calamine", "dep:csv", "dep:jiff", "dep:msoffice-crypto", "dep:secrecy", "dep:serde_core", "dep:serde_path_to_error"]
 ods         = ["interchange", "dep:spreadsheet-ods"]
-xlsx        = ["interchange", "dep:rust_xlsxwriter", "dep:xlsx-intact", "dep:formualizer-workbook"]
-editing     = ["xlsx", "dep:umya-spreadsheet"]
-calculation = ["editing", "dep:ironcalc_base", "dep:ironcalc"]
+xlsx        = ["interchange", "dep:formualizer-workbook", "dep:rust_xlsxwriter", "dep:xlsx-intact"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -51,11 +51,23 @@ thiserror          = { workspace = true }
 uuid               = { workspace = true, public = true }
 xxhash-rust        = { workspace = true }
 
+# --- [ARROW]
+
+arrow-array  = { workspace = true, public = true, optional = true }
+arrow-schema = { workspace = true, public = true, optional = true }
+serde_json   = { workspace = true, optional = true }
+
+# --- [EXCEL]
+
+formualizer-workbook = { workspace = true, public = true, optional = true, features = ["xlsx-recalc"] }
+ironcalc             = { workspace = true, public = true, optional = true }
+ironcalc_base        = { workspace = true, public = true, optional = true }
+rust_xlsxwriter      = { workspace = true, public = true, optional = true, features = ["enhanced_autofit", "jiff", "serde", "streaming"] }
+umya-spreadsheet     = { workspace = true, public = true, optional = true }
+xlsx-intact          = { workspace = true, public = true, optional = true }
+
 # --- [INTERCHANGE]
 
-arrow-array         = { workspace = true, public = true, optional = true }
-arrow-schema        = { workspace = true, public = true, optional = true }
-serde_json          = { workspace = true, optional = true }
 bytemuck            = { workspace = true, optional = true, features = ["derive"] }
 bytes               = { workspace = true, public = true, optional = true }
 calamine            = { workspace = true, public = true, optional = true }
@@ -66,16 +78,6 @@ secrecy             = { workspace = true, public = true, optional = true }
 serde_core          = { workspace = true, public = true, optional = true }
 serde_path_to_error = { workspace = true, public = true, optional = true }
 spreadsheet-ods     = { workspace = true, public = true, optional = true }
-
-# --- [EXCEL]
-
-formualizer-workbook = { workspace = true, public = true, optional = true, features = ["xlsx-recalc"] }
-
-ironcalc         = { workspace = true, public = true, optional = true }
-ironcalc_base    = { workspace = true, public = true, optional = true }
-rust_xlsxwriter  = { workspace = true, public = true, optional = true, features = ["streaming", "serde", "enhanced_autofit", "jiff"] }
-umya-spreadsheet = { workspace = true, public = true, optional = true }
-xlsx-intact      = { workspace = true, public = true, optional = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

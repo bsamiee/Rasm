@@ -32,7 +32,7 @@ fn sparse_print_titles_keep_an_empty_spacer_inside_the_header() -> Result<(), Fa
     let mut book = WorkBook::new_empty();
     book.push_sheet(sheet);
     let xml = write_fods_buf(&mut book, Vec::new())?;
-    let text = std::str::from_utf8(&xml).map_err(std::io::Error::other)?;
+    let text = core::str::from_utf8(&xml).map_err(std::io::Error::other)?;
     let parsed = Document::parse(text)?;
     assert!(parsed.descendants().any(|node| node.has_tag_name("table-header-rows")));
     let restored = read_fods_buf(&xml)?;
@@ -66,8 +66,8 @@ fn paginates_offset_rows_and_persists_the_actual_excel_print_settings() -> Resul
     assert_eq!(data.columns(), ["Run", "Accepted", "Mean", "Uncertainty", "Notes"]);
 
     let xml = sheet_xml(&bytes, 1)?;
-    let sheet = Document::parse(&xml)?;
-    let elements = |tag| sheet.descendants().filter(move |node| node.has_tag_name(tag));
+    let document = Document::parse(&xml)?;
+    let elements = |tag| document.descendants().filter(move |node| node.has_tag_name(tag));
     let setup = elements("pageSetup").next();
     assert_eq!(setup.and_then(|setup| setup.attribute("scale")), Some("50"));
     assert_eq!(setup.and_then(|setup| setup.attribute("fitToHeight")), None);
@@ -88,7 +88,7 @@ fn merges_overlapping_keep_together_groups_and_keeps_adjacent_groups_independent
 #[test]
 fn splits_an_oversized_group_using_the_current_pages_remaining_space() -> Result<(), Failure> {
     let page = Page { area: Dimensions::new((0, 0), (3, 1)), repeated_rows: 0, printable_height_points: 24.0, scale_percent: 100 };
-    let layout = Pagination::new(page, &[12.0, 6.0, 6.0, 15.0], [1..=3])?;
+    let layout = Pagination::new(page, &[12.0, 6.0, 6.0, 15.0], core::iter::once(1..=3))?;
     assert_eq!(layout.pages().collect::<Vec<_>>(), [0..=2, 3..=3]);
     Ok(())
 }
@@ -100,7 +100,7 @@ fn decimal_heights_at_the_physical_capacity_use_one_page(#[case] rows: u32, #[ca
     let area = Dimensions::new((0, 0), (rows - 1, 0));
     let page = Page { area, repeated_rows: 0, printable_height_points: capacity, scale_percent: 100 };
     let layout = Pagination::new(page, &vec![0.1; rows as usize], [])?;
-    assert_eq!(layout.pages().collect::<Vec<_>>(), [0..=rows - 1]);
+    assert!(layout.pages().eq(core::iter::once(0..=rows - 1)));
     Ok(())
 }
 
@@ -108,7 +108,7 @@ fn decimal_heights_at_the_physical_capacity_use_one_page(#[case] rows: u32, #[ca
 fn a_single_page_uses_native_xlsx_heights_without_inheriting_other_sheet_settings() -> Result<(), Failure> {
     let page = Page { area: Dimensions::new((0, 0), (2, 0)), repeated_rows: 0, printable_height_points: 19.5, scale_percent: 100 };
     let (mut sheet, layout) = worksheet(page, &[10.1, 0.0, 10.1], [])?;
-    assert_eq!(layout.pages().collect::<Vec<_>>(), [0..=2]);
+    assert!(layout.pages().eq(core::iter::once(0..=2)));
     sheet.set_name("Export")?.write_column(0, 0, ["a", "b", "c"])?;
     let mut workbook = Workbook::new();
     workbook.add_worksheet().set_name("Original")?.write_column(0, 0, ["a", "b", "c"])?.set_repeat_rows(0, 0)?.set_page_breaks(&[2])?.set_row_hidden(1)?;
@@ -118,8 +118,8 @@ fn a_single_page_uses_native_xlsx_heights_without_inheriting_other_sheet_setting
     let previous = sheet_xml(&bytes, 1)?;
     let previous = Document::parse(&previous)?;
     assert_eq!(previous.descendants().find(|node| node.has_tag_name("brk")).and_then(|node| node.attribute("id")), Some("2"));
-    let row = |sheet: &Document<'_>, number| {
-        sheet
+    let row = |document: &Document<'_>, number| {
+        document
             .descendants()
             .find(|node| node.has_tag_name("row") && node.attribute("r") == Some(number))
             .map(|node| (node.attribute("ht").map(str::to_owned), node.attribute("hidden").map(str::to_owned)))
@@ -127,11 +127,11 @@ fn a_single_page_uses_native_xlsx_heights_without_inheriting_other_sheet_setting
     assert_eq!(row(&previous, "2").and_then(|(_, hidden)| hidden).as_deref(), Some("1"));
 
     let xml = sheet_xml(&bytes, 2)?;
-    let sheet = Document::parse(&xml)?;
-    assert_eq!(row(&sheet, "1").and_then(|(height, _)| height).as_deref(), Some("9.75"));
-    assert_eq!(row(&sheet, "2").and_then(|(_, hidden)| hidden).as_deref(), Some("1"));
-    assert_eq!(row(&sheet, "3").and_then(|(height, _)| height).as_deref(), Some("9.75"));
-    assert!(!sheet.descendants().any(|node| node.has_tag_name("rowBreaks")));
+    let printed = Document::parse(&xml)?;
+    assert_eq!(row(&printed, "1").and_then(|(height, _)| height).as_deref(), Some("9.75"));
+    assert_eq!(row(&printed, "2").and_then(|(_, hidden)| hidden).as_deref(), Some("1"));
+    assert_eq!(row(&printed, "3").and_then(|(height, _)| height).as_deref(), Some("9.75"));
+    assert!(!printed.descendants().any(|node| node.has_tag_name("rowBreaks")));
 
     let reopened = Xlsx::new(Cursor::new(bytes)).map_err(calamine::Error::from)?;
     let titles = Reader::defined_names(&reopened).iter().filter(|(name, _)| name == "_xlnm.Print_Titles").map(|(_, address)| address.as_str()).collect::<Vec<_>>();
@@ -159,8 +159,8 @@ fn refuses_a_row_taller_than_the_space_remaining_after_titles() {
 #[test]
 fn refuses_groups_that_overlap_titles_and_accepts_a_title_only_area() -> Result<(), Failure> {
     let page = Page { area: Dimensions::new((7, 4), (7, 5)), repeated_rows: 1, printable_height_points: 15.0, scale_percent: 100 };
-    assert_matches!(Pagination::new(page, &[15.0], [7..=7]), Err(PaginationError::Group(group)) if group == (7..=7));
-    assert_eq!(Pagination::new(page, &[15.0], [])?.pages().collect::<Vec<_>>(), [7..=7]);
+    assert_matches!(Pagination::new(page, &[15.0], core::iter::once(7..=7)), Err(PaginationError::Group(group)) if group == (7..=7));
+    assert!(Pagination::new(page, &[15.0], [])?.pages().eq(core::iter::once(7..=7)));
     Ok(())
 }
 
@@ -177,7 +177,7 @@ fn native_page_break_limit_can_refuse_authoring_a_previewable_plan() -> Result<(
 fn ods_print_ranges_replace_prior_titles_and_areas_and_keep_row_layout() -> Result<(), Failure> {
     let page = Page { area: Dimensions::new((4, 2), (9, 3)), repeated_rows: 1, printable_height_points: 24.0, scale_percent: 100 };
     let heights = [8.0, 6.125, 0.0, 8.0, 8.0, 8.0];
-    let layout = Pagination::new(page, &heights, [7..=8])?;
+    let layout = Pagination::new(page, &heights, core::iter::once(7..=8))?;
     let mut sheet = Sheet::new("Survey");
     (4..=9).for_each(|row| sheet.set_value(row, 2, f64::from(row)));
     sheet.add_print_range(CellRange::local(0, 0, 1, 1));
@@ -189,16 +189,16 @@ fn ods_print_ranges_replace_prior_titles_and_areas_and_keep_row_layout() -> Resu
     let mut workbook = WorkBook::new_empty();
     workbook.push_sheet(sheet);
     let mut reopened = read_fods_buf(&write_fods_buf(&mut workbook, Vec::new())?)?;
-    let sheet = reopened.sheet_mut(0);
-    assert_eq!(sheet.print_ranges().map(Vec::as_slice), Some([CellRange::local(4, 2, 6, 3), CellRange::local(7, 2, 8, 3), CellRange::local(9, 2, 9, 3)].as_slice()));
-    assert_eq!(sheet.header_rows().map(|rows| (rows.from, rows.to)), Some((4, 4)));
-    assert_eq!(sheet.row_height(5), Length::Pt(6.125));
-    assert_eq!(sheet.row_visible(6), Visibility::Collapsed);
+    let restored = reopened.sheet_mut(0);
+    assert_eq!(restored.print_ranges().map(Vec::as_slice), Some([CellRange::local(4, 2, 6, 3), CellRange::local(7, 2, 8, 3), CellRange::local(9, 2, 9, 3)].as_slice()));
+    assert_eq!(restored.header_rows().map(|rows| (rows.from, rows.to)), Some((4, 4)));
+    assert_eq!(restored.row_height(5), Length::Pt(6.125));
+    assert_eq!(restored.row_visible(6), Visibility::Collapsed);
 
     let page = Page { printable_height_points: 60.0, repeated_rows: 0, ..page };
-    Pagination::new(page, &heights, [])?.set_ods_print_ranges(sheet);
-    assert_eq!(sheet.print_ranges().map(Vec::as_slice), Some([CellRange::local(4, 2, 9, 3)].as_slice()));
-    assert!(sheet.header_rows().is_none());
+    Pagination::new(page, &heights, [])?.set_ods_print_ranges(restored);
+    assert_eq!(restored.print_ranges().map(Vec::as_slice), Some([CellRange::local(4, 2, 9, 3)].as_slice()));
+    assert_matches!(restored.header_rows(), None);
     Ok(())
 }
 

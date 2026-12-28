@@ -29,13 +29,13 @@ pub struct Navigation<Item = OutlineItem> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [READING]
-
 pub fn read(document: &Document) -> Result<Navigation<pdf_oxide::OutlineItem>, PdfError> {
     let labels = read_labels(document.structure()?)?;
     let outline = document.reader()?.get_outline()?.unwrap_or_default();
     Ok(Navigation { outline, labels })
 }
+
+// --- [PAGE_LABELS]
 
 pub(crate) fn read_labels(structure: &lopdf::Document) -> Result<Vec<PageLabelRange>, lopdf::Error> {
     let style = |name: &[u8]| {
@@ -76,8 +76,6 @@ fn numbered(range: &PageLabelRange, page: usize) -> Option<u64> {
 
 fn indexed_labels(labels: &[PageLabelRange]) -> BTreeMap<usize, &PageLabelRange> { iter::chain(labels.first().map(|_first| &*UNCOVERED), labels).map(|range| (range.start_page, range)).collect() }
 
-// --- [REMAPPING]
-
 pub(crate) fn assembled_labels<'part, I, P>(parts: I) -> Vec<PageLabelRange>
 where
     I: IntoIterator<Item = (&'part [PageLabelRange], P)>,
@@ -112,7 +110,29 @@ where
         .collect()
 }
 
-// --- [WRITING]
+pub(crate) fn write_labels(structure: &mut lopdf::Document, page_count: usize, labels: &[PageLabelRange]) -> Result<(), PdfError> {
+    labels
+        .iter()
+        .map(|range| match (range.start_page, range.start_value) {
+            (index, _) if index >= page_count => Err((Subject::Page(index), PdfError::Page { index, count: page_count })),
+            (index, 0) if range.style != PageLabelStyle::None => Err((Subject::Page(index), PdfError::Numbering(index))),
+            _ => Ok(()),
+        })
+        .collect::<Validated<(), _>>()
+        .ok()?;
+    let entries = indexed_labels(labels)
+        .into_iter()
+        .map(|(page, range)| {
+            let key = i64::try_from(page)?;
+            let start = (range.style != PageLabelStyle::None && range.start_value != UNCOVERED.start_value).then(|| i64::try_from(range.start_value).map(Object::from)).transpose()?;
+            Ok::<_, lopdf::Error>((key, Object::Dictionary(present([(S, range.style.to_name().map(Object::from)), (P, range.prefix.as_deref().map(text_string)), (ST, start)]).collect())))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    place(structure.catalog_mut()?, PAGE_LABELS, (!entries.is_empty()).then(|| trees::numbers(Dictionary::new(), entries).into()));
+    Ok(())
+}
+
+// --- [OUTLINES_AND_DESTINATIONS]
 
 pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigation: &Navigation) -> Result<(), PdfError> {
     (!navigation.labels.is_empty()).then(|| write_labels(structure, pages.len(), &navigation.labels)).transpose()?;
@@ -152,6 +172,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
             (None, None) => Err(Refusal::Destination.named(title)),
         }
     };
+
     let inspect = |item: &OutlineItem| {
         match &item.destination {
             OutlineDestination::Page(index) | OutlineDestination::PageFit { page: index, .. } => pages.get(*index).map(|_| ()).ok_or_else(|| Refusal::Destination.named(item.title.as_str())),
@@ -172,6 +193,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
         })?;
         Ok::<_, PdfError>(((id, 0), node))
     };
+
     let built = (size > 0)
         .then(|| {
             let start = structure.max_id.checked_add(1).ok_or(lopdf::Error::ObjectIdOverflow)?;
@@ -227,28 +249,6 @@ pub(crate) fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64
     })?;
     let ends = siblings.first().zip(siblings.last());
     Ok((count, [(FIRST, ends.map(|(&(first, _), _)| first.into())), (LAST, ends.map(|(_, &(last, _))| last.into())), (COUNT, (count != 0).then(|| count.into()))]))
-}
-
-pub(crate) fn write_labels(structure: &mut lopdf::Document, page_count: usize, labels: &[PageLabelRange]) -> Result<(), PdfError> {
-    labels
-        .iter()
-        .map(|range| match (range.start_page, range.start_value) {
-            (index, _) if index >= page_count => Err((Subject::Page(index), PdfError::Page { index, count: page_count })),
-            (index, 0) if range.style != PageLabelStyle::None => Err((Subject::Page(index), PdfError::Numbering(index))),
-            _ => Ok(()),
-        })
-        .collect::<Validated<(), _>>()
-        .ok()?;
-    let entries = indexed_labels(labels)
-        .into_iter()
-        .map(|(page, range)| {
-            let key = i64::try_from(page)?;
-            let start = (range.style != PageLabelStyle::None && range.start_value != UNCOVERED.start_value).then(|| i64::try_from(range.start_value).map(Object::from)).transpose()?;
-            Ok::<_, lopdf::Error>((key, Object::Dictionary(present([(S, range.style.to_name().map(Object::from)), (P, range.prefix.as_deref().map(text_string)), (ST, start)]).collect())))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    place(structure.catalog_mut()?, PAGE_LABELS, (!entries.is_empty()).then(|| trees::numbers(Dictionary::new(), entries).into()));
-    Ok(())
 }
 
 #[stacksafe::stacksafe]

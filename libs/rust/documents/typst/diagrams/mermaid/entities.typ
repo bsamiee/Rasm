@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let entities(tables, relations, groups: (:), direction: auto, ..options) = {
   import "syntax.typ": source, quoted, label, orientation, styling
 
@@ -8,6 +10,9 @@
     if left { outer + inner } else { inner + outer }
   }
   let indexed = names => names.map(name => (name, true)).to-dict()
+
+  // --- [TABLES_AND_KEYS]
+
   let tables = tables.pairs().enumerate().map(((index, (key, table))) => {
     let table = (
       label: key,
@@ -29,6 +34,9 @@
     )
   }).to-dict()
   let nullable = (table, name) => name not in table.primary and table.fields.at(name).at("nullable", default: false)
+
+  // --- [RELATIONSHIPS]
+
   let relation = (
     from, to,
     from-cardinality: (1, 1),
@@ -45,6 +53,9 @@
       quoted(label),
     ).join(" ")
   }
+
+  // --- [ATTRIBUTES]
+
   let declarations = tables.values().map(table => {
     let foreign = indexed(table.references.map(it => it.fields).flatten())
     let attributes = table.fields.pairs().map(((name, field)) => {
@@ -67,6 +78,9 @@
       declaration: if attributes.len() > 0 { (header + " {", attributes, "}") } else { header },
     )
   })
+
+  // --- [GROUPS]
+
   let members = declarations.filter(it => it.group != none)
   let ordered = members.sorted(key: it => it.group)
   let boundaries = ordered.windows(2).enumerate(start: 1)
@@ -89,6 +103,9 @@
       styling("style", id, group.at("style", default: (:))),
     )
   })
+
+  // --- [FOREIGN_KEYS]
+
   let references = tables.pairs().map(((key, table)) => table.references.map(reference => {
     let columns = indexed(reference.fields)
     let optional = reference.fields.any(name => nullable(table, name))
@@ -101,6 +118,7 @@
       label: reference.at("label", default: ""),
     )
   }))
+
   source(
     "erDiagram",
     (

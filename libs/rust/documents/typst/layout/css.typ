@@ -1,4 +1,4 @@
-#let direction() = if text.dir == rtl { "rtl" } else { "ltr" }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #let dimension(value, unit: "%") = {
   let number(value) = str(value).replace("−", "-")
@@ -12,3 +12,5 @@
     "calc(" + ratio + op + str(calc.abs(points)) + "pt)"
   }
 }
+
+#let direction() = if text.dir == rtl { "rtl" } else { "ltr" }

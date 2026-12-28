@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let classes(model, relations: (), groups: (:), styles: (:), notes: (), direction: ttb, ..options) = {
   import "syntax.typ": source, quoted, label, orientation, styling
 
@@ -7,6 +9,9 @@
   let member-text = value => label(value).replace(regex("[{}()~$*+-]"), match => "#" + str(match.text.to-unicode()) + ";")
   let generic = arguments => if arguments != () { "~" + arguments.join(", ") + "~" } else { "" }
   let visibility = value => (public: "+", private: "-", protected: "#", package: "~").at(value, default: "")
+
+  // --- [RELATIONSHIPS]
+
   let multiplicity = value => if value != none {
     if type(value) == array {
       let (minimum, maximum) = value
@@ -25,6 +30,8 @@
     ).filter(part => part != none).join(" ")
   }
 
+  // --- [MEMBER_TYPES]
+
   let resolve(value, parameters) = {
     let spec = if type(value) == dictionary { value } else { (name: value) }
     let arguments = spec.at("arguments", default: ()).map(value => resolve(value, parameters))
@@ -38,6 +45,9 @@
       uses: direct + arguments.map(it => it.uses).flatten(),
     )
   }
+
+  // --- [CLASS_DECLARATIONS]
+
   let declarations = model.pairs().map(((key, class)) => {
     let class = (
       label: key, parameters: (), fields: (:), methods: (:), stereotype: none,
@@ -107,6 +117,8 @@
     ))
   }).to-dict()
 
+  // --- [NAMESPACES]
+
   let namespaces(groups, prefix) = groups.pairs().enumerate().map(((index, (key, group))) => {
     let id = prefix + str(index)
     let group = (label: key, members: (), groups: (:), notes: ()) + group
@@ -123,6 +135,7 @@
     group.notes.map(note => "note " + quoted(note)),
     group-lines(group.children), "}",
   ))
+
   source("classDiagram", (
     orientation(direction),
     declarations.keys().filter(key => key not in owners).map(key => declarations.at(key).body),

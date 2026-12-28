@@ -14,6 +14,8 @@ use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PAGE_REGIONS]
+
 #[derive(Debug, Clone, Copy)]
 pub struct Comparison<'area> {
     pub registration: Registration,
@@ -41,6 +43,8 @@ impl Difference {
         })
     }
 }
+
+// --- [PIXEL_COMPARISON]
 
 struct Pair<'document> {
     registration: Registration,
@@ -163,6 +167,8 @@ impl<'document, 'options> Comparator<'document, 'options> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PAGE_PAIRS]
+
 pub fn differences<'document, 'area, 'options, I>(
     documents: [&'document Document; 2],
     comparisons: I,
@@ -218,6 +224,8 @@ where
         }))
 }
 
+// --- [TILE_GEOMETRY]
+
 fn windows([width, height]: [u32; 2], tile: Option<u16>) -> impl Iterator<Item = PixelRect> {
     let stride = move |extent| tile.map_or(extent, u32::from).max(1);
     let axis = move |extent| (0..extent).step_by(stride(extent) as usize).map(move |start| (start, stride(extent).min(extent - start)));
@@ -246,6 +254,8 @@ fn points(PixelRect { x, y, width, height }: PixelRect) -> Rect {
     let [x, y, width, height] = [x, y, width, height].map(f64::from);
     Rect::new(x, y, x + width, y + height)
 }
+
+// --- [IMAGE_BUFFERS]
 
 fn view(image: &RgbaImage) -> RgbaView<'_> { RgbaView { width: image.width(), height: image.height(), data: image.as_raw() } }
 

@@ -1,5 +1,7 @@
 #import "syntax.typ": items, label, source
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let gantt(
   tasks,
   axis-format: none,
@@ -19,6 +21,9 @@
     + task + (id: "t" + str(index))
   ))
   let ids = tasks.keys().zip(rows.map(row => row.id)).to-dict()
+
+  // --- [DATES_AND_DURATIONS]
+
   let timed = rows.any(row => (row.start, row.end).any(value => type(value) == datetime and value.hour() != none))
   let day = value => value.display("[year]-[month]-[day]")
   let date = value => day(value) + if timed {
@@ -26,6 +31,8 @@
   } else { "" }
   let calendar = values => values.map(value => if type(value) == datetime { day(value) } else { value }).join(", ")
   let milliseconds = value => int(calc.round(value.seconds() * 1000))
+
+  // --- [TASKS]
 
   let dependencies(value, relation) = if type(value) == dictionary { items(value.at(relation, default: none)) }
     else if type(value) not in (datetime, duration) { items(value) } else { () }
@@ -68,6 +75,8 @@
     caption(row.label) + ":" + fields.join(", ")
   }
 
+  // --- [TICK_INTERVALS]
+
   let interval = value => if type(value) == duration {
     let elapsed = milliseconds(value)
     let units = (
@@ -89,6 +98,9 @@
   } else {
     str(value.count) + value.unit
   }
+
+  // --- [TASK_ORDER]
+
   let sections = ((none,) + rows.map(row => row.section)).dedup()
   let arranged = sections.map(section => rows.filter(row => row.section == section)).flatten()
   let ordered = if order == "dependency" {
@@ -102,6 +114,7 @@
     })
     scheduled.values() + waiting
   } else { arranged }
+
   source(
     "gantt",
     (

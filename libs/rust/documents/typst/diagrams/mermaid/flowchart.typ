@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let flowchart(nodes, edges, direction: ttb, groups: (:), classes: (:), link-style: (:), ..options) = {
   import "syntax.typ": source, quoted, items, orientation, styling
 
@@ -19,11 +21,15 @@
     id + "@{" + fields.pairs().map(((key, value)) => scalar(key) + ": " + scalar(value)).join(", ") + "}"
   }
 
+  // --- [STYLES]
+
   let class-ids = indexed("c", classes).map(((key, id, _)) => (key, id)).to-dict() + (default: "default")
   let presentation(id, settings, directive: "style", target: none) = (
     items(settings.at("classes", default: none)).map(name => "class " + id + " " + class-ids.at(name)),
     styling(directive, if target == none { id } else { target }, settings.at("style", default: (:))),
   )
+
+  // --- [NODES_AND_SUBGRAPHS]
 
   let nodes = indexed("n", nodes).map(((key, id, value)) => (
     key, (id: id, settings: (label: key, properties: (:), shape: none) + if type(value) == dictionary { value } else { (label: value) }),
@@ -59,6 +65,8 @@
     metadata(group.id, group.settings.properties),
     presentation(group.id, group.settings),
   ))
+
+  // --- [EDGES]
 
   let markers = (
     arrow: ("", ">"), "none": ("", ""), both: ("<", ">"),

@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let ports(choice, size, default: 50%) = {
   let sides = (left, right, top, bottom)
   let pair = type(choice) == array and choice.len() == 2 and choice.first() in sides and (

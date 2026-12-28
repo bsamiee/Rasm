@@ -4,7 +4,7 @@ use core::{assert_matches, iter};
 use formualizer_common::LiteralValue;
 use indexmap::{IndexMap, IndexSet};
 use rasm_workbooks::formulas::Formula;
-use rasm_workbooks::sync::{Change, Departure, Member, Refresh, Source, SyncError};
+use rasm_workbooks::sync::{Change, Departure, Member, Refresh, RefreshError, Source};
 use rasm_workbooks::views::View;
 use rasm_workbooks::views::live::{Delta, Placement};
 use rasm_workbooks::{Changes, Field, FieldId, FieldKind, ModelError, Record, RecordId, Sheet, SheetId, Snapshot, Workbook, WorkbookId, WorkbooksError, Workspace};
@@ -109,27 +109,27 @@ fn scoped_refresh_keeps_ids_and_local_fields_through_departure_and_return() -> R
     assert_eq!(source.member(&east), Some(Member::Left(east_id)));
 
     let persisted = serde_json::to_vec(&(workspace.snapshot(), &source))?;
-    let (snapshot, mut source): (Snapshot, Source<(usize, String), u64>) = serde_json::from_slice(&persisted)?;
-    let mut workspace = Workspace::try_from(snapshot)?;
-    assert_eq!(serde_json::to_vec(&(workspace.snapshot(), &source))?, persisted);
-    assert!(source.fields().eq([QUANTITY, CONTACT]));
-    assert_eq!(source.sheet(), INVENTORY);
-    assert_eq!(source.position(), Some(&3));
-    let refreshed = source.refresh(
-        &mut workspace,
+    let (snapshot, mut resumed): (Snapshot, Source<(usize, String), u64>) = crate::fixtures::decode(&persisted)?;
+    let mut restored = Workspace::try_from(snapshot)?;
+    assert_eq!(serde_json::to_vec(&(restored.snapshot(), &resumed))?, persisted);
+    assert!(resumed.fields().eq([QUANTITY, CONTACT]));
+    assert_eq!(resumed.sheet(), INVENTORY);
+    assert_eq!(resumed.position(), Some(&3));
+    let refreshed = resumed.refresh(
+        &mut restored,
         Refresh::Complete { previous: Some(3), position: 4, absent: Departure::Delete },
         [quantity(west.clone(), LiteralValue::Int(18))].map(Ok::<_, Failure>),
         |_| MANUAL,
     )?;
     assert!(refreshed.inserted.is_empty());
     assert!(refreshed.removed.iter().copied().eq([north_id]));
-    assert_eq!(source.member(&west), Some(Member::Present(west_id)));
-    assert_eq!(source.member(&north), None);
-    assert_eq!(source.member(&east), Some(Member::Left(east_id)));
-    assert_eq!(workspace.value(west_id, NOTE)?, &LiteralValue::Text("Inspect next week".to_owned()));
-    assert_eq!(workspace.record(west_id)?.links[&CONTACT], [PERSON]);
-    assert_eq!(workspace.value(east_id, QUANTITY)?, &LiteralValue::Int(31));
-    assert_eq!(workspace.value(MANUAL, QUANTITY)?, &LiteralValue::Int(7));
+    assert_eq!(resumed.member(&west), Some(Member::Present(west_id)));
+    assert_eq!(resumed.member(&north), None);
+    assert_eq!(resumed.member(&east), Some(Member::Left(east_id)));
+    assert_eq!(restored.value(west_id, NOTE)?, &LiteralValue::Text("Inspect next week".to_owned()));
+    assert_eq!(restored.record(west_id)?.links[&CONTACT], [PERSON]);
+    assert_eq!(restored.value(east_id, QUANTITY)?, &LiteralValue::Int(31));
+    assert_eq!(restored.value(MANUAL, QUANTITY)?, &LiteralValue::Int(7));
     Ok(())
 }
 
@@ -151,24 +151,24 @@ fn source_and_workspace_stay_at_same_revision_on_a_late_error() -> Result<(), Fa
     assert_eq!(source, membership);
     assert_eq!(workspace.snapshot(), snapshot);
 
-    let rejected =
-        source.refresh(&mut workspace, Refresh::Partial { previous: Some(1), position: 2 }, [Ok::<_, SyncError>(quantity("A", LiteralValue::Text("invalid quantity".to_owned())))], |_| MANUAL);
-    assert_matches!(rejected, Err(SyncError::Model(ModelError::Invalid { record, field: QUANTITY })) if record == id);
+    let invalid =
+        source.refresh(&mut workspace, Refresh::Partial { previous: Some(1), position: 2 }, [Ok::<_, RefreshError>(quantity("A", LiteralValue::Text("invalid quantity".to_owned())))], |_| MANUAL);
+    assert_matches!(invalid, Err(RefreshError::Model(ModelError::Cell { record, field: QUANTITY, reason: rasm_workbooks::CellViolation::Invalid })) if record == id);
     assert_eq!(source, membership);
     assert_eq!(workspace.snapshot(), snapshot);
 
-    let rejected = source.refresh(
+    let duplicate = source.refresh(
         &mut workspace,
         Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Leave },
-        [quantity("A", LiteralValue::Int(6)), quantity("A", LiteralValue::Int(6))].map(Ok::<_, SyncError>),
+        [quantity("A", LiteralValue::Int(6)), quantity("A", LiteralValue::Int(6))].map(Ok::<_, RefreshError>),
         |_| MANUAL,
     );
-    assert_matches!(rejected, Err(SyncError::DuplicateKey { first: 0, row: 1 }));
+    assert_matches!(duplicate, Err(RefreshError::DuplicateKey { first: 0, row: 1 }));
     assert_eq!(source, membership);
     assert_eq!(workspace.snapshot(), snapshot);
 
-    let stale = source.refresh(&mut workspace, Refresh::Partial { previous: None, position: 2 }, iter::empty::<Result<_, SyncError>>(), |_| MANUAL);
-    assert_matches!(stale, Err(SyncError::Position(_)));
+    let stale = source.refresh(&mut workspace, Refresh::Partial { previous: None, position: 2 }, iter::empty::<Result<_, RefreshError>>(), |_| MANUAL);
+    assert_matches!(stale, Err(RefreshError::Position(_)));
     assert_eq!(source, membership);
     let before = workspace.revision();
     let polled = Cell::new(false);
@@ -177,11 +177,11 @@ fn source_and_workspace_stay_at_same_revision_on_a_late_error() -> Result<(), Fa
         Refresh::Partial { previous: Some(1), position: 1 },
         iter::once_with(|| {
             polled.set(true);
-            Ok::<_, SyncError>(quantity("A", LiteralValue::Int(18)))
+            Ok::<_, RefreshError>(quantity("A", LiteralValue::Int(18)))
         }),
         |_| MANUAL,
     );
-    assert_matches!(repeated, Err(SyncError::Position(_)));
+    assert_matches!(repeated, Err(RefreshError::Position(_)));
     assert!(!polled.get());
     assert_eq!(workspace.revision(), before);
     let empty = source.refresh(&mut workspace, Refresh::Partial { previous: Some(1), position: 2 }, iter::empty::<Result<_, Failure>>(), |_| MANUAL)?;
@@ -206,12 +206,12 @@ fn a_saved_cursor_cannot_repeat_an_insert_after_the_workspace_commits_it() -> Re
     workspace.edit(|draft| draft.set(MANUAL, NOTE, LiteralValue::Text("Local stock".into())))?;
     source.refresh(&mut workspace, page.clone(), [Ok::<_, Failure>(item.clone())], |_| first)?;
     let committed = workspace.snapshot();
-    let mut restored = Workspace::try_from(serde_json::from_slice::<Snapshot>(&serde_json::to_vec(&committed)?)?)?;
+    let mut restored = Workspace::try_from(crate::fixtures::decode::<Snapshot>(&serde_json::to_vec(&committed)?)?)?;
     [&mut workspace, &mut restored].into_iter().for_each(|data| {
         let before = data.revision();
-        let mut replay = iter::once(Ok::<_, SyncError>(item.clone()));
+        let mut replay = iter::once(Ok::<_, RefreshError>(item.clone()));
         let rejected = stale.refresh(data, page.clone(), &mut replay, |_| duplicate);
-        assert_matches!(rejected, Err(SyncError::Position(id)) if id == source.id());
+        assert_matches!(rejected, Err(RefreshError::Position(id)) if id == source.id());
         assert_eq!((stale.position(), replay.len(), data.revision()), (Some(&1), 1, before));
         assert_eq!(data.snapshot(), committed);
     });
@@ -263,8 +263,8 @@ fn explicit_departures_and_allocation_apply_only_to_source_records() -> Result<(
     let mut source = Source::new(Uuid::from_u128(10), INVENTORY, [QUANTITY, CONTACT]);
     let id = RecordId(Uuid::from_u128(11));
     let insert = quantity("part", LiteralValue::Int(19));
-    let refused = source.refresh(&mut workspace, Refresh::Partial { previous: None, position: 1 }, [Ok::<_, SyncError>(insert.clone())], |_| MANUAL);
-    assert_matches!(refused, Err(SyncError::Claimed(record)) if record == MANUAL);
+    let refused = source.refresh(&mut workspace, Refresh::Partial { previous: None, position: 1 }, [Ok::<_, RefreshError>(insert.clone())], |_| MANUAL);
+    assert_matches!(refused, Err(RefreshError::Claimed(record)) if record == MANUAL);
     assert_eq!(source.position(), None);
     assert_eq!(workspace.value(MANUAL, QUANTITY)?, &LiteralValue::Int(7));
     let patched = source.refresh(&mut workspace, Refresh::Partial { previous: None, position: 1 }, [insert, quantity("part", LiteralValue::Int(20))].map(Ok::<_, Failure>), |_| id)?;
@@ -328,14 +328,14 @@ fn empty_complete_refresh_applies_only_declared_membership_and_links_require_own
     source.refresh(&mut workspace, Refresh::Partial { previous: None, position: 1 }, [Ok::<_, Failure>(quantity("A", LiteralValue::Int(5)))], |_| id)?;
     workspace.edit(|draft| draft.set_links(id, CONTACT, [PERSON]))?;
 
-    let rejected = source.refresh(&mut workspace, Refresh::Partial { previous: Some(1), position: 2 }, [Ok::<_, SyncError>(contact("A", Vec::new()))], |_| MANUAL);
-    assert_matches!(rejected, Err(SyncError::Field(field)) if field == CONTACT);
+    let rejected = source.refresh(&mut workspace, Refresh::Partial { previous: Some(1), position: 2 }, [Ok::<_, RefreshError>(contact("A", Vec::new()))], |_| MANUAL);
+    assert_matches!(rejected, Err(RefreshError::Field(field)) if field == CONTACT);
     assert_eq!(source.position(), Some(&1));
     assert_eq!(workspace.record(id)?.links[&CONTACT], [PERSON]);
 
     let mut foreign = Source::<&str, u64>::new(Uuid::from_u128(12), INVENTORY, [NAME]);
-    let rejected = foreign.refresh(&mut workspace, Refresh::Complete { previous: None, position: 1, absent: Departure::Delete }, iter::empty::<Result<_, SyncError>>(), |_| MANUAL);
-    assert_matches!(rejected, Err(SyncError::Model(ModelError::WrongField { sheet: INVENTORY, field: NAME })));
+    let foreign_sheet = foreign.refresh(&mut workspace, Refresh::Complete { previous: None, position: 1, absent: Departure::Delete }, iter::empty::<Result<_, RefreshError>>(), |_| MANUAL);
+    assert_matches!(foreign_sheet, Err(RefreshError::Model(ModelError::WrongField { sheet: INVENTORY, field: NAME })));
     assert_eq!(foreign.position(), None);
 
     let empty = source.refresh(&mut workspace, Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Delete }, iter::empty::<Result<_, Failure>>(), |_| MANUAL)?;

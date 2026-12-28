@@ -1,12 +1,12 @@
 use core::{mem, ptr};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use hayro_syntax::object::dict::keys::{COLLECTION, D, N, NEXT, S, T};
+use hayro_syntax::object::dict::keys::{COLLECTION, D, EMBEDDED_FILES, N, NAMES, NEXT, S, T};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, text_string};
 
-use super::{child_target, directory, write_directory};
-use crate::objects::trees::Leaf;
+use super::child_target;
+use crate::objects::trees::{self, Kind, Leaf};
 use crate::objects::{entry, nested, place, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -61,6 +61,8 @@ impl Navigation<'_> {
         Ok(())
     }
 
+    // --- [EMBEDDED_TARGETS]
+
     #[stacksafe::stacksafe]
     fn visit(&mut self, object: &mut Object) -> Result<bool, lopdf::Error> {
         match object {
@@ -100,6 +102,8 @@ impl Navigation<'_> {
         });
         Ok(true)
     }
+
+    // --- [ACTION_SEQUENCES]
 
     fn promote(&mut self, next: Option<Object>) -> Result<Option<Object>, lopdf::Error> {
         let mut actions = Vec::new();
@@ -144,6 +148,14 @@ impl Navigation<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [DIRECTORY_LOOKUP]
+
+pub(super) fn directory(structure: &lopdf::Document) -> Result<impl Iterator<Item = Result<Leaf<'_>, lopdf::Error>>, lopdf::Error> {
+    let names = nested(structure, structure.catalog()?, &[NAMES])?;
+    let root = names.and_then(|names| names.as_hashmap().get(EMBEDDED_FILES));
+    Ok(trees::leaves(structure, root, Kind::Names))
+}
+
 pub(super) fn index(structure: &lopdf::Document) -> Result<Index<'_>, lopdf::Error> {
     directory(structure)?
         .map(|leaf| {
@@ -151,6 +163,24 @@ pub(super) fn index(structure: &lopdf::Document) -> Result<Index<'_>, lopdf::Err
             Ok((decode_text_string(leaf.key)?, (resolved(structure, leaf.value)?, leaf)))
         })
         .process_results(|entries| Index(entries.into_group_map()))
+}
+
+// --- [NAME_ASSIGNMENT]
+
+pub(super) fn register<'data>(structure: &mut lopdf::Document, added: impl IntoIterator<Item = (&'data str, Object)>) -> Result<(), lopdf::Error> {
+    let (mut indexed, taken): (BTreeMap<_, _>, Vec<_>) = directory(structure)?
+        .map(|leaf| {
+            let Leaf { key, value, .. } = leaf?;
+            Ok::<_, lopdf::Error>(((key.as_str()?.to_vec(), value.clone()), decode_text_string(key)?))
+        })
+        .process_results(|entries| entries.unzip())?;
+    let offered = added.into_iter().map(|(name, object)| (name.to_owned(), object));
+    trees::aliases(taken, offered, |name, ordinal| format!("{name} ({ordinal})")).try_for_each(|entry| {
+        let (alias, object) = entry?;
+        indexed.insert(mem::take(text_string(&alias).as_str_mut()?), object);
+        Ok::<_, lopdf::Error>(())
+    })?;
+    write_directory(structure, indexed)
 }
 
 pub(super) fn change(source: &lopdf::Document, structure: &mut lopdf::Document, objects: &[ObjectId], changes: HashMap<&[u8], Option<&str>>) -> Result<(), lopdf::Error> {
@@ -186,4 +216,24 @@ pub(super) fn change(source: &lopdf::Document, structure: &mut lopdf::Document, 
         .filter_map(Result::transpose)
         .collect::<Result<_, _>>()?;
     write_directory(structure, files)
+}
+
+// --- [DIRECTORY_WRITING]
+
+pub(super) fn directory_root_mut(structure: &mut lopdf::Document) -> Result<&mut Dictionary, lopdf::Error> {
+    match structure.catalog()?.get(NAMES)? {
+        Object::Reference(id) => structure.get_dictionary_mut(*id)?,
+        _ => structure.catalog_mut()?.get_mut(NAMES)?.as_dict_mut()?,
+    }
+    .get_mut(EMBEDDED_FILES)?
+    .as_dict_mut()
+}
+
+fn write_directory(structure: &mut lopdf::Document, files: BTreeMap<Vec<u8>, Object>) -> Result<(), lopdf::Error> {
+    let catalog = structure.catalog()?;
+    let mut names = nested(structure, catalog, &[NAMES])?.cloned().unwrap_or_default();
+    let tree = nested(structure, &names, &[EMBEDDED_FILES])?.cloned().unwrap_or_default();
+    place(&mut names, EMBEDDED_FILES, trees::names(tree, files));
+    place(structure.catalog_mut()?, NAMES, (!names.is_empty()).then_some(names.into()));
+    Ok(())
 }

@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let mermaid(source, alt: auto, fallback: auto, block: true, ..options) = {
   let diagram = raw(source, lang: "mermaid", block: block)
   if "mermaid" in sys {

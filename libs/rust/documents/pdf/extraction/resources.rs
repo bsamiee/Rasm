@@ -23,34 +23,13 @@ use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [DECLARATIONS]
+
 #[derive(Debug, Clone)]
 pub struct Inventory<'pdf> {
     pub size: Size,
     pub declarations: Vec<Scope<'pdf>>,
     pub images: Vec<ImagePlacement<'pdf>>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Scope<'pdf> {
-    pub owner: Option<ObjectIdentifier>,
-    pub resources: Resources<'pdf>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Font<'pdf> {
-    pub scope: usize,
-    pub name: Name<'pdf>,
-    pub dictionary: Dict<'pdf>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ImagePlacement<'pdf> {
-    pub source: Option<Stream<'pdf>>,
-    pub pixels: [u32; 2],
-    pub bits_per_component: Option<u8>,
-    pub stencil: bool,
-    pub transform: Affine,
-    pub clip_bounds: Rect,
 }
 
 impl<'pdf> Inventory<'pdf> {
@@ -79,6 +58,12 @@ impl<'pdf> Inventory<'pdf> {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Scope<'pdf> {
+    pub owner: Option<ObjectIdentifier>,
+    pub resources: Resources<'pdf>,
+}
+
 impl<'pdf> Scope<'pdf> {
     pub fn images(&self) -> impl Iterator<Item = (Name<'pdf>, Stream<'pdf>)> {
         names(&self.resources.x_objects).filter_map(move |name| {
@@ -86,6 +71,13 @@ impl<'pdf> Scope<'pdf> {
             (source.dict().get::<Name<'_>>(SUBTYPE).as_deref() == Some(IMAGE)).then_some((name, source))
         })
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct Font<'pdf> {
+    pub scope: usize,
+    pub name: Name<'pdf>,
+    pub dictionary: Dict<'pdf>,
 }
 
 impl<'pdf> Font<'pdf> {
@@ -109,6 +101,18 @@ impl<'pdf> Font<'pdf> {
 
     #[must_use]
     pub fn has_to_unicode(&self) -> bool { self.dictionary.get::<Stream<'_>>(TO_UNICODE).is_some() }
+}
+
+// --- [PLACED_IMAGES]
+
+#[derive(Debug, Clone)]
+pub struct ImagePlacement<'pdf> {
+    pub source: Option<Stream<'pdf>>,
+    pub pixels: [u32; 2],
+    pub bits_per_component: Option<u8>,
+    pub stencil: bool,
+    pub transform: Affine,
+    pub clip_bounds: Rect,
 }
 
 impl<'pdf> ImagePlacement<'pdf> {
@@ -173,21 +177,13 @@ impl<'pdf> Capture<'pdf> for Images<'pdf> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [INVENTORY]
+// --- [RESOURCE_SCOPES]
 
 pub fn inventory<'pdf>(document: &'pdf Document, index: usize, settings: &InterpreterSettings) -> Result<Inventory<'pdf>, PdfError> {
     let page = document.page(index)?;
     let images = Images { xref: page.xref(), sources: HashMap::new(), placements: Vec::new() };
     let (size, images) = capture(page, &InterpreterCache::new(), settings.clone(), None, images)?;
     Ok(Inventory { size, declarations: scopes(page), images: images.placements })
-}
-
-// --- [DECLARATIONS]
-
-fn names<'pdf>(dictionary: &Dict<'pdf>) -> impl Iterator<Item = Name<'pdf>> + use<'pdf> { dictionary.keys().sorted().dedup() }
-
-fn declared_colors<'pdf>(category: &Dict<'pdf>, path: &'static [&'static [u8]]) -> impl Iterator<Item = Object<'pdf>> {
-    names(category).filter_map(move |name| category.get::<Object<'_>>(name)).filter_map(move |object| path.iter().try_fold(object, |owner, key| dict_or_stream(&owner)?.0.get::<Object<'_>>(key)))
 }
 
 fn scopes<'pdf>(page: &Page<'pdf>) -> Vec<Scope<'pdf>> {
@@ -214,6 +210,14 @@ fn scopes<'pdf>(page: &Page<'pdf>) -> Vec<Scope<'pdf>> {
         Some(scope)
     })
     .collect()
+}
+
+fn names<'pdf>(dictionary: &Dict<'pdf>) -> impl Iterator<Item = Name<'pdf>> + use<'pdf> { dictionary.keys().sorted().dedup() }
+
+// --- [COLOR_SPACES]
+
+fn declared_colors<'pdf>(category: &Dict<'pdf>, path: &'static [&'static [u8]]) -> impl Iterator<Item = Object<'pdf>> {
+    names(category).filter_map(move |name| category.get::<Object<'_>>(name)).filter_map(move |object| path.iter().try_fold(object, |owner, key| dict_or_stream(&owner)?.0.get::<Object<'_>>(key)))
 }
 
 fn colorants(space: Object<'_>) -> Vec<Name<'_>> {

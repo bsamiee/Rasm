@@ -7,6 +7,8 @@ use typst_utils::{Numeric as _, Scalar};
 
 use super::{Allocation, Columns, Cursor, Group};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Clone, Copy)]
 struct Slot {
     page: usize,
@@ -15,6 +17,12 @@ struct Slot {
     width: Abs,
     limit: Abs,
     end: usize,
+}
+
+impl Slot {
+    fn allocation(self, groups: Range<usize>, height: Abs) -> Allocation {
+        Allocation { groups, page: self.page, column: Some(self.column), bounds: Rect::from_pos_size(self.origin, Size::new(self.width, height)) }
+    }
 }
 
 pub(super) struct Series<'group> {
@@ -41,6 +49,8 @@ impl<'group> Series<'group> {
             .collect();
         Self { frames, offsets, start, gap }
     }
+
+    // --- [PLACEMENT]
 
     pub(super) fn positions(&self, entry: &Allocation) -> impl Iterator<Item = (usize, Point, &'group Frame)> {
         let start = entry.groups.start - self.start;
@@ -109,6 +119,8 @@ impl<'group> Series<'group> {
         }
     }
 
+    // --- [COLUMN_BREAKS]
+
     fn extent(&self, start: usize, end: usize) -> Abs { (self.offsets[end] - self.offsets[start] - self.gap).max(Abs::zero()) }
 
     fn balance(&self, first: usize, end: usize, count: u32) -> Abs {
@@ -168,11 +180,5 @@ impl<'group> Series<'group> {
                 Some(allocation)
             })
             .collect()
-    }
-}
-
-impl Slot {
-    fn allocation(self, groups: Range<usize>, height: Abs) -> Allocation {
-        Allocation { groups, page: self.page, column: Some(self.column), bounds: Rect::from_pos_size(self.origin, Size::new(self.width, height)) }
     }
 }

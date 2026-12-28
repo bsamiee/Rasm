@@ -6,7 +6,7 @@ use rust_xlsxwriter::{ColNum, Worksheet, XlsxError};
 
 use crate::printing::{Page, Pagination, PaginationError};
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum PrintError {

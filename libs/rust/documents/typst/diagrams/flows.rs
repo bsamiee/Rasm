@@ -18,7 +18,7 @@ use typst::visualize::Color;
 use crate::TypstError;
 use crate::diagnostics::typst_error;
 
-// --- [TRANSFERS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub struct Flows<K, V> {
@@ -51,18 +51,6 @@ impl<K: Eq + Hash, V: Copy + IntoValue + FromValue> Flows<K, V> {
 impl<K, V: Copy + IntoValue> Flows<K, V> {
     pub fn transfers(&self) -> impl ExactSizeIterator<Item = ([&K; 2], V)> { self.edges.iter().map(|(&pair, &amount)| (pair.map(|index| &self.nodes[index]), amount)) }
 
-    pub fn source(&self, mut node: impl FnMut(&K) -> (Str, Option<Color>), frontmatter: Dict) -> Result<Str, TypstError> {
-        self.encode(
-            Span::detached(),
-            |key| {
-                let (label, color) = node(key);
-                Ok((label, color.map_or(Value::Auto, Value::Color)))
-            },
-            frontmatter,
-        )
-        .map_err(|errors| typst_error(None, &errors))
-    }
-
     fn totals(&self) -> HintedStrResult<Vec<[Value; 2]>> {
         let mut totals = vec![[Value::Int(0), Value::Int(0)]; self.nodes.len()];
         self.edges.iter().try_for_each(|(&[from, to], &amount)| {
@@ -73,6 +61,18 @@ impl<K, V: Copy + IntoValue> Flows<K, V> {
             })
         })?;
         Ok(totals)
+    }
+
+    pub fn source(&self, mut node: impl FnMut(&K) -> (Str, Option<Color>), frontmatter: Dict) -> Result<Str, TypstError> {
+        self.encode(
+            Span::detached(),
+            |key| {
+                let (label, color) = node(key);
+                Ok((label, color.map_or(Value::Auto, Value::Color)))
+            },
+            frontmatter,
+        )
+        .map_err(|errors| typst_error(None, &errors))
     }
 
     fn encode(&self, span: Span, mut node: impl FnMut(&K) -> HintedStrResult<(Str, Value)>, mut frontmatter: Dict) -> SourceResult<Str> {
@@ -153,31 +153,7 @@ impl<K, V: Copy + IntoValue> Flows<K, V> {
     }
 }
 
-// --- [MERMAID] -------------------------------------------------------------------------
-
-fn number(value: Value) -> HintedStrResult<String> {
-    Ok(match value.cast::<DecNum>()? {
-        DecNum::Int(number) => number.to_string(),
-        DecNum::Float(number) => number.to_string(),
-        DecNum::Decimal(number) => number.to_string().replace('−', "-"),
-    })
-}
-
-fn identifier(label: &str, repetition: usize) -> Str {
-    let encoded = label.chars().enumerate().format_with("", |(position, character), write| {
-        let width = match position {
-            0 => repetition,
-            _ => 0,
-        };
-        match character {
-            ' '..='~' if width == 0 && !matches!(character, '#' | '%' | '&' | ';' | '=' | '<' | '>' | '0'..='9') => write(&character),
-            _ => write(&format_args!("&#{}{}", "0".repeat(width), u32::from(character))),
-        }
-    });
-    format_str!("{encoded}")
-}
-
-// --- [TYPST] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[func]
 pub(crate) fn sankey(span: Span, nodes: Dict, transfers: Vec<Array>, frontmatter: Dict) -> SourceResult<Str> {
@@ -197,4 +173,26 @@ pub(crate) fn sankey(span: Span, nodes: Dict, transfers: Vec<Array>, frontmatter
         },
         frontmatter,
     )
+}
+
+fn identifier(label: &str, repetition: usize) -> Str {
+    let encoded = label.chars().enumerate().format_with("", |(position, character), write| {
+        let width = match position {
+            0 => repetition,
+            _ => 0,
+        };
+        match character {
+            ' '..='~' if width == 0 && !matches!(character, '#' | '%' | '&' | ';' | '=' | '<' | '>' | '0'..='9') => write(&character),
+            _ => write(&format_args!("&#{}{}", "0".repeat(width), u32::from(character))),
+        }
+    });
+    format_str!("{encoded}")
+}
+
+fn number(value: Value) -> HintedStrResult<String> {
+    Ok(match value.cast::<DecNum>()? {
+        DecNum::Int(number) => number.to_string(),
+        DecNum::Float(number) => number.to_string(),
+        DecNum::Decimal(number) => number.to_string().replace('−', "-"),
+    })
 }

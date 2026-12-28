@@ -38,6 +38,8 @@ impl Press {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CONFIGURATION]
+
 pub(super) fn archival(options: &Options) -> Option<Archival> { options.standards.archival.or_else(|| options.serializer.as_ref().and_then(|settings| settings.configuration.validators().archival())) }
 
 pub(super) fn settings(options: &Options, measured: bool) -> Result<SerializeSettings, PdfError> {
@@ -67,6 +69,8 @@ pub(super) fn settings(options: &Options, measured: bool) -> Result<SerializeSet
         ..defaults
     })
 }
+
+// --- [PRESS_OUTPUT]
 
 pub(super) fn close(structure: &mut lopdf::Document, press: &Press, archival: Option<Archival>) -> Result<(), PdfError> {
     const TRAPPED: &str = "Trapped";

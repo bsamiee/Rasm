@@ -9,6 +9,8 @@ use crate::PdfError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [COLOR_PROFILES]
+
 #[derive(Debug, Clone, Default)]
 pub struct Appearance {
     pub background: AlphaColor<Srgb> = palette::css::WHITE,
@@ -23,16 +25,12 @@ pub struct Simulation {
     pub viewing: RenderingIntent = RenderingIntent::RelativeColorimetric,
 }
 
+// --- [PIXEL_CONVERSION]
+
 pub(super) struct Pipeline {
     pub(super) background: AlphaColor<Srgb>,
     pub(super) encoding: Cicp,
     conversion: Option<Conversion>,
-}
-
-struct Conversion {
-    first: Arc<Transform8BitExecutor>,
-    second: Option<(Layout, Arc<Transform8BitExecutor>)>,
-    scratch: Vec<u8>,
 }
 
 impl Pipeline {
@@ -55,6 +53,12 @@ impl Pipeline {
         self.conversion.as_mut().map(|conversion| conversion.apply(pixels, row_bytes)).transpose()?;
         Ok(())
     }
+}
+
+struct Conversion {
+    first: Arc<Transform8BitExecutor>,
+    second: Option<(Layout, Arc<Transform8BitExecutor>)>,
+    scratch: Vec<u8>,
 }
 
 impl Conversion {

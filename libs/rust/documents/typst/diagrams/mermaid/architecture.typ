@@ -1,5 +1,7 @@
 #import "syntax.typ": items, quoted, source
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let architecture(services, connections, groups: (:), junctions: (:), align: (:), direction: ltr, ..options) = {
   let record(value) = if type(value) == dictionary { value } else { (label: value) }
   let lineage(key) = if key == none { () } else {
@@ -23,6 +25,8 @@
   }
   let icon(settings) = if "icon" in settings and settings.icon != none { "(" + settings.icon + ")" } else { "" }
   let within(key) = if key == none { "" } else { " in " + groups.at(key).id }
+
+  // --- [PORTS_AND_ALIGNMENT]
 
   let sides = ((left, "L"), (right, "R"), (top, "T"), (bottom, "B"))
   let port(side) = sides.find(pair => pair.first() == side).last()
@@ -59,6 +63,8 @@
     }
   }
 
+  // --- [CONNECTIONS]
+
   let endpoint(value) = if type(value) == dictionary { value } else { (node: value) }
   let arrows = (forward: ("", ">"), backward: ("<", ""), both: ("<", ">"), "none": ("", ""))
   let connection(from, to, settings) = {
@@ -81,6 +87,8 @@
     let middle = tail + "-" + caption(settings.at("label", default: none)) + "-" + head
     (boundary(from, a, b) + ":" + port(start), middle, port(end) + ":" + boundary(to, b, a)).join(" ")
   }
+
+  // --- [DECLARATIONS]
 
   source(
     "architecture-beta",

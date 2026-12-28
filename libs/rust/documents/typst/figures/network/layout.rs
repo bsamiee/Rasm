@@ -20,7 +20,9 @@ use super::curves::Painter;
 use super::{Route, routing};
 use crate::layout::curve::curve;
 
-// --- [LAYOUT] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LAYOUT_AND_ROUTING]
 
 #[func(contextual)]
 pub(crate) fn shoal(
@@ -136,44 +138,7 @@ pub(crate) fn route(context: Tracked<'_, Context<'_>>, boxes: Dict, connection: 
     }
 }
 
-fn painted(painter: &mut Painter<'_>, index: usize, style: RouteStyle, spec: &EdgeSpec) -> HintedStrResult<Dict> {
-    let (bounds, path) = painter.path(index, style, routing::markers(spec)).map_err(|error| eco_format!("edge {index}: {error}"))?;
-    let origin = Point::new(bounds.min_x, bounds.min_y);
-    let local = |point: typst::layout::Point| Axes::new(point.x, point.y).map(|length| Rel::from(Length::from(length)));
-    let tangent = path
-        .segments()
-        .filter_map(|segment| {
-            let vector = match segment {
-                kurbo::PathSeg::Line(line) => line.p1 - line.p0,
-                kurbo::PathSeg::Quad(quad) => ParamCurve::end(&ParamCurveDeriv::deriv(&quad)).to_vec2(),
-                kurbo::PathSeg::Cubic(cubic) => ParamCurve::end(&ParamCurveDeriv::deriv(&cubic)).to_vec2(),
-            };
-            (vector != Vec2::ZERO).then(|| vector.normalize())
-        })
-        .last()
-        .map(|unit| array![unit.x, unit.y]);
-    let local_path = Affine::translate(-origin.to_vec2()) * path;
-    let commands = curve(local_path)
-        .0
-        .into_iter()
-        .map(|item| {
-            match item {
-                CurveItem::Move(to) => CurveMove::new(local(to)).pack(),
-                CurveItem::Line(to) => CurveLine::new(local(to)).pack(),
-                CurveItem::Cubic(first, second, to) => CurveCubic::new(Some(Smart::Custom(local(first))), Some(local(second)), local(to)).pack(),
-                CurveItem::Close => CurveClose::new().pack(),
-            }
-            .into_value()
-        })
-        .collect::<Array>();
-    Ok(dict! {
-        "x" => Abs::pt(origin.x), "y" => Abs::pt(origin.y),
-        "width" => Abs::pt(bounds.max_x - origin.x), "height" => Abs::pt(bounds.max_y - origin.y),
-        "commands" => commands, "tangent" => tangent,
-    })
-}
-
-// --- [GRAPH] ---------------------------------------------------------------------------
+// --- [DECODING]
 
 fn graph(sizes: Dict, groups: &Dict, edges: Vec<Dict>, direction: Dir, styles: StyleChain<'_>) -> HintedStrResult<(Graph, Vec<Route>, IndexMap<Str, Size>)> {
     let flow = |orientation| match orientation {
@@ -252,21 +217,6 @@ fn edge(mut record: Dict, nodes: &IndexMap<Str, Size>, styles: StyleChain<'_>) -
     Ok((edge, Route { alternatives: [starts, ends], via, bounds, labels }))
 }
 
-// --- [MEASUREMENTS] --------------------------------------------------------------------
-
-fn optional<T>(record: &Dict, key: &str) -> HintedStrResult<Option<T>>
-where T: FromValue {
-    record.contains(key).then(|| record.get(key)?.clone().cast::<T>()).transpose()
-}
-
-fn frame(rect: Rect) -> Dict {
-    dict! {
-        "x" => Abs::pt(rect.x), "y" => Abs::pt(rect.y), "width" => Abs::pt(rect.width), "height" => Abs::pt(rect.height),
-    }
-}
-
-fn point(x: f64, y: f64) -> Value { array![Abs::pt(x), Abs::pt(y)].into_value() }
-
 fn dimensions(size: &Dict, styles: StyleChain<'_>) -> HintedStrResult<Size> {
     let extent = |name| size.get(name)?.clone().cast::<Length>().map(|length| length.resolve(styles).to_pt());
     Ok(Size { width: extent("width")?, height: extent("height")? })
@@ -317,3 +267,55 @@ fn port(choice: &Value, dimensions: Size, styles: StyleChain<'_>) -> HintedStrRe
         alignment => Ok(PortSideHint::Side(face(alignment)?.0)),
     }
 }
+
+fn optional<T>(record: &Dict, key: &str) -> HintedStrResult<Option<T>>
+where T: FromValue {
+    record.contains(key).then(|| record.get(key)?.clone().cast::<T>()).transpose()
+}
+
+// --- [ENCODING]
+
+fn painted(painter: &mut Painter<'_>, index: usize, style: RouteStyle, spec: &EdgeSpec) -> HintedStrResult<Dict> {
+    let (bounds, path) = painter.path(index, style, routing::markers(spec)).map_err(|error| eco_format!("edge {index}: {error}"))?;
+    let origin = Point::new(bounds.min_x, bounds.min_y);
+    let local = |point: typst::layout::Point| Axes::new(point.x, point.y).map(|length| Rel::from(Length::from(length)));
+    let tangent = path
+        .segments()
+        .filter_map(|segment| {
+            let vector = match segment {
+                kurbo::PathSeg::Line(line) => line.p1 - line.p0,
+                kurbo::PathSeg::Quad(quad) => ParamCurve::end(&ParamCurveDeriv::deriv(&quad)).to_vec2(),
+                kurbo::PathSeg::Cubic(cubic) => ParamCurve::end(&ParamCurveDeriv::deriv(&cubic)).to_vec2(),
+            };
+            (vector != Vec2::ZERO).then(|| vector.normalize())
+        })
+        .last()
+        .map(|unit| array![unit.x, unit.y]);
+    let local_path = Affine::translate(-origin.to_vec2()) * path;
+    let commands = curve(local_path)
+        .0
+        .into_iter()
+        .map(|item| {
+            match item {
+                CurveItem::Move(to) => CurveMove::new(local(to)).pack(),
+                CurveItem::Line(to) => CurveLine::new(local(to)).pack(),
+                CurveItem::Cubic(first, second, to) => CurveCubic::new(Some(Smart::Custom(local(first))), Some(local(second)), local(to)).pack(),
+                CurveItem::Close => CurveClose::new().pack(),
+            }
+            .into_value()
+        })
+        .collect::<Array>();
+    Ok(dict! {
+        "x" => Abs::pt(origin.x), "y" => Abs::pt(origin.y),
+        "width" => Abs::pt(bounds.max_x - origin.x), "height" => Abs::pt(bounds.max_y - origin.y),
+        "commands" => commands, "tangent" => tangent,
+    })
+}
+
+fn frame(rect: Rect) -> Dict {
+    dict! {
+        "x" => Abs::pt(rect.x), "y" => Abs::pt(rect.y), "width" => Abs::pt(rect.width), "height" => Abs::pt(rect.height),
+    }
+}
+
+fn point(x: f64, y: f64) -> Value { array![Abs::pt(x), Abs::pt(y)].into_value() }

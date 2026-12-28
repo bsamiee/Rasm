@@ -22,12 +22,6 @@ use crate::{Document, PdfError};
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-pub struct Field<'document> {
-    pub source: FormField,
-    pub widgets: Vec<Widget<'document>>,
-}
-
-#[derive(Debug, Clone)]
 pub struct Widget<'document> {
     pub page: usize,
     pub object: Option<ObjectId>,
@@ -35,6 +29,27 @@ pub struct Widget<'document> {
     pub state: Option<&'document [u8]>,
     pub on_states: BTreeSet<&'document [u8]>,
     pub attributes: &'document Dictionary,
+}
+
+#[derive(Debug, Clone)]
+pub struct Field<'document> {
+    pub source: FormField,
+    pub widgets: Vec<Widget<'document>>,
+}
+
+impl Field<'_> {
+    fn retain_value(&self, removed: &BTreeSet<ObjectId>) -> Result<(), pdf_oxide::Error> {
+        let kept = |widget: &Widget<'_>| widget.object.is_none_or(|id| !removed.contains(&id));
+        match (&self.source.field_type, &self.source.value) {
+            (FieldType::Button, FieldValue::Name(state)) if state != "Off" && self.widgets.iter().any(kept) => {
+                let active = |widget: &&Widget<'_>| widget.state == Some(state.as_bytes());
+                let mut selected = self.widgets.iter().filter(active).peekable();
+                (selected.peek().is_none() || selected.any(kept))
+                    .ok_or_else(|| pdf_oxide::Error::InvalidOperation(format!("flattening the active button widget would leave field '{}' without its current state", self.source.full_name)))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +85,8 @@ impl DataFormat {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [FIELDS_AND_WIDGETS]
+
 pub fn read<'document>(document: &'document Document) -> Result<Vec<Field<'document>>, PdfError> {
     let structure = document.structure()?;
     let mut fields = terminals(structure, document.reader()?)?.into_iter().map(|source| Field { source, widgets: Vec::new() }).collect::<Vec<_>>();
@@ -89,60 +106,48 @@ pub fn read<'document>(document: &'document Document) -> Result<Vec<Field<'docum
     Ok(fields)
 }
 
-pub fn fill<K>(document: &Document, values: impl IntoIterator<Item = (K, FormFieldValue)>, finish: Finish) -> Result<Document, PdfError>
-where K: AsRef<str> {
-    updated(document, finish, |editor| Ok(values.into_iter().try_for_each(|(name, value)| editor.set_form_field_value(name.as_ref(), value))?)).map(|(document, ())| document)
-}
-
 pub fn widget_rect(page: &Page<'_>, area: Rect) -> Result<pdf_oxide::geometry::Rect, PdfError> { annotations::enclosing(frame(page).0.inverse().transform_rect_bbox(crate::placement::area(area)?)) }
 
-pub fn flatten(document: &Document, mut selected: impl FnMut(&FormField, &Widget<'_>) -> bool) -> Result<(Document, Vec<ObjectId>), PdfError> {
-    let fields = read(document)?;
-    let mut picked = BTreeMap::<_, BTreeSet<_>>::new();
-    fields
-        .iter()
-        .flat_map(|field| field.widgets.iter().map(move |widget| (&field.source, widget)))
-        .filter(|(source, widget)| selected(source, widget))
-        .filter_map(|(_, widget)| Some((widget.page, widget.object?)))
-        .for_each(|(page, id)| {
-            picked.entry(page).or_default().insert(id);
-        });
-    let structure = document.structure()?;
-    let xfa = nested(structure, structure.catalog()?, &[ACRO_FORM])?.is_some_and(|form| form.has(XFA));
-    (!xfa || picked.is_empty()).ok_or_else(|| pdf_oxide::Error::InvalidOperation("selective flattening requires AcroForm fields independent of XFA".to_owned()))?;
-    annotations::bake_selected(document, &picked, |prior, target, baked| {
-        let locations = fields.iter().flat_map(|field| field.widgets.iter().filter_map(|widget| widget.object)).counts();
-        let removed = baked.iter().copied().counts().into_iter().filter_map(|(id, count)| (locations.get(&id) == Some(&count)).then_some(id)).collect();
-        fields.iter().try_for_each(|field| field.retain_value(&removed))?;
-        trim_form(prior, target, removed).map_err(PdfError::from)
-    })
+fn terminals(structure: &lopdf::Document, engine: &PdfDocument) -> Result<Vec<FormField>, PdfError> {
+    let fields = FormExtractor::extract_fields(engine)?;
+    let identities = fields.iter().filter_map(|field| field.object_ref.map(identity)).collect::<BTreeSet<_>>();
+    let is_terminal = |field: &FormField| -> Result<bool, lopdf::Error> {
+        match field.object_ref.map(identity) {
+            None => Ok(true),
+            Some(id) => {
+                let kids = entry(structure, structure.get_dictionary(id)?, KIDS)?.map(Object::as_array).transpose()?;
+                Ok(!kids.into_iter().flat_map(|children| references(children)).any(|child| identities.contains(&child)))
+            }
+        }
+    };
+    fields.into_iter().filter_map(|field| is_terminal(&field).map(|terminal| terminal.then_some(field)).transpose()).collect::<Result<_, _>>().map_err(PdfError::from)
 }
 
-impl Field<'_> {
-    fn retain_value(&self, removed: &BTreeSet<ObjectId>) -> Result<(), pdf_oxide::Error> {
-        let kept = |widget: &Widget<'_>| widget.object.is_none_or(|id| !removed.contains(&id));
-        match (&self.source.field_type, &self.source.value) {
-            (FieldType::Button, FieldValue::Name(state)) if state != "Off" && self.widgets.iter().any(kept) => {
-                let active = |widget: &&Widget<'_>| widget.state == Some(state.as_bytes());
-                let mut selected = self.widgets.iter().filter(active).peekable();
-                (selected.peek().is_none() || selected.any(kept))
-                    .ok_or_else(|| pdf_oxide::Error::InvalidOperation(format!("flattening the active button widget would leave field '{}' without its current state", self.source.full_name)))
-            }
-            _ => Ok(()),
+fn placed_widget<'document>(structure: &'document lopdf::Document, page: usize, transform: Affine, item: &'document Object) -> Result<Option<(Option<ObjectId>, Widget<'document>)>, lopdf::Error> {
+    match structure.dereference(item) {
+        Ok((object, Object::Dictionary(holder))) if entry(structure, holder, SUBTYPE)?.map(Object::as_name).transpose()? == Some(WIDGET) => {
+            let parent = holder.as_hashmap().get(PARENT).filter(|value| !value.is_null()).map(Object::as_reference).transpose()?;
+            let area = annotations::rectangle_of(structure, holder, RECT)?.map(|bounds| transform.transform_rect_bbox(bounds));
+            let normal = nested(structure, holder, &[AP])?.map(|appearance| entry(structure, appearance, N)).transpose()?.flatten();
+            let on_states = match normal {
+                Some(Object::Dictionary(states)) => states.iter().map(|(state, _)| state.as_slice()).filter(|&state| state != b"Off").collect(),
+                _ => BTreeSet::new(),
+            };
+            let state = entry(structure, holder, AS)?.map(Object::as_name).transpose()?;
+            Ok(Some((parent, Widget { page, object, area, state, on_states, attributes: holder })))
         }
+        Ok(_) | Err(lopdf::Error::ObjectNotFound(_)) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
-pub fn flatten_all(document: &Document) -> Result<(Document, Vec<String>), PdfError> {
-    let mut editor = document.editor()?;
-    annotations::unsigned(editor.source())?;
-    flatten_native(document, &mut editor)
-}
+const fn identity(reference: ObjectRef) -> ObjectId { (reference.id, reference.r#gen) }
 
-pub fn convert_xfa(document: &Document, options: Option<XfaConversionOptions>) -> Result<Document, PdfError> {
-    let mut engine = document.engine()?;
-    annotations::unsigned(&engine)?;
-    document.sealed(convert_xfa_document(&mut engine, options)?)
+// --- [EDITING]
+
+pub fn fill<K>(document: &Document, values: impl IntoIterator<Item = (K, FormFieldValue)>, finish: Finish) -> Result<Document, PdfError>
+where K: AsRef<str> {
+    updated(document, finish, |editor| Ok(values.into_iter().try_for_each(|(name, value)| editor.set_form_field_value(name.as_ref(), value))?)).map(|(document, ())| document)
 }
 
 pub fn reset(document: &Document, selected: impl FnMut(&FormField) -> bool) -> Result<Document, PdfError> {
@@ -162,6 +167,12 @@ pub fn reset(document: &Document, selected: impl FnMut(&FormField) -> bool) -> R
         Ok(())
     })
     .map(|(document, ())| document)
+}
+
+pub fn convert_xfa(document: &Document, options: Option<XfaConversionOptions>) -> Result<Document, PdfError> {
+    let mut engine = document.engine()?;
+    annotations::unsigned(&engine)?;
+    document.sealed(convert_xfa_document(&mut engine, options)?)
 }
 
 fn updated<T>(document: &Document, finish: Finish, edit: impl FnOnce(&mut DocumentEditor) -> Result<T, PdfError>) -> Result<(Document, T), PdfError> {
@@ -188,13 +199,43 @@ fn updated<T>(document: &Document, finish: Finish, edit: impl FnOnce(&mut Docume
     Ok((revision, outcome))
 }
 
+// --- [FLATTENING]
+
+pub fn flatten(document: &Document, mut selected: impl FnMut(&FormField, &Widget<'_>) -> bool) -> Result<(Document, Vec<ObjectId>), PdfError> {
+    let fields = read(document)?;
+    let mut picked = BTreeMap::<_, BTreeSet<_>>::new();
+    fields
+        .iter()
+        .flat_map(|field| field.widgets.iter().map(move |widget| (&field.source, widget)))
+        .filter(|(source, widget)| selected(source, widget))
+        .filter_map(|(_, widget)| Some((widget.page, widget.object?)))
+        .for_each(|(page, id)| {
+            picked.entry(page).or_default().insert(id);
+        });
+    let structure = document.structure()?;
+    let xfa = nested(structure, structure.catalog()?, &[ACRO_FORM])?.is_some_and(|form| form.has(XFA));
+    (!xfa || picked.is_empty()).ok_or_else(|| pdf_oxide::Error::InvalidOperation("selective flattening requires AcroForm fields independent of XFA".to_owned()))?;
+    annotations::bake_selected(document, &picked, |prior, target, baked| {
+        let locations = fields.iter().flat_map(|field| field.widgets.iter().filter_map(|widget| widget.object)).counts();
+        let removed = baked.iter().copied().counts().into_iter().filter_map(|(id, count)| (locations.get(&id) == Some(&count)).then_some(id)).collect();
+        fields.iter().try_for_each(|field| field.retain_value(&removed))?;
+        trim_form(prior, target, removed).map_err(PdfError::from)
+    })
+}
+
+pub fn flatten_all(document: &Document) -> Result<(Document, Vec<String>), PdfError> {
+    let mut editor = document.editor()?;
+    annotations::unsigned(editor.source())?;
+    flatten_native(document, &mut editor)
+}
+
 fn flatten_native(document: &Document, editor: &mut DocumentEditor) -> Result<(Document, Vec<String>), PdfError> {
     editor.flatten_forms()?;
     let output = document.sealed(editor.save_to_bytes_with_options(SaveOptions::full_rewrite())?)?;
     Ok((output, editor.flatten_warnings().to_vec()))
 }
 
-// --- [FIELD_TREE] ----------------------------------------------------------------------
+// --- [FIELD_REMOVAL]
 
 fn trim_form(prior: &lopdf::Document, target: &mut lopdf::Document, mut removed: BTreeSet<ObjectId>) -> Result<(), lopdf::Error> {
     match (!removed.is_empty()).then(|| nested(prior, prior.catalog()?, &[ACRO_FORM])).transpose()?.flatten() {
@@ -273,38 +314,3 @@ fn trim_node(
         }
     }
 }
-
-fn terminals(structure: &lopdf::Document, engine: &PdfDocument) -> Result<Vec<FormField>, PdfError> {
-    let fields = FormExtractor::extract_fields(engine)?;
-    let identities = fields.iter().filter_map(|field| field.object_ref.map(identity)).collect::<BTreeSet<_>>();
-    let is_terminal = |field: &FormField| -> Result<bool, lopdf::Error> {
-        match field.object_ref.map(identity) {
-            None => Ok(true),
-            Some(id) => {
-                let kids = entry(structure, structure.get_dictionary(id)?, KIDS)?.map(Object::as_array).transpose()?;
-                Ok(!kids.into_iter().flat_map(|children| references(children)).any(|child| identities.contains(&child)))
-            }
-        }
-    };
-    fields.into_iter().filter_map(|field| is_terminal(&field).map(|terminal| terminal.then_some(field)).transpose()).collect::<Result<_, _>>().map_err(PdfError::from)
-}
-
-fn placed_widget<'document>(structure: &'document lopdf::Document, page: usize, transform: Affine, item: &'document Object) -> Result<Option<(Option<ObjectId>, Widget<'document>)>, lopdf::Error> {
-    match structure.dereference(item) {
-        Ok((object, Object::Dictionary(holder))) if entry(structure, holder, SUBTYPE)?.map(Object::as_name).transpose()? == Some(WIDGET) => {
-            let parent = holder.as_hashmap().get(PARENT).filter(|value| !value.is_null()).map(Object::as_reference).transpose()?;
-            let area = annotations::rectangle_of(structure, holder, RECT)?.map(|bounds| transform.transform_rect_bbox(bounds));
-            let normal = nested(structure, holder, &[AP])?.map(|appearance| entry(structure, appearance, N)).transpose()?.flatten();
-            let on_states = match normal {
-                Some(Object::Dictionary(states)) => states.iter().map(|(state, _)| state.as_slice()).filter(|&state| state != b"Off").collect(),
-                _ => BTreeSet::new(),
-            };
-            let state = entry(structure, holder, AS)?.map(Object::as_name).transpose()?;
-            Ok(Some((parent, Widget { page, object, area, state, on_states, attributes: holder })))
-        }
-        Ok(_) | Err(lopdf::Error::ObjectNotFound(_)) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-const fn identity(reference: ObjectRef) -> ObjectId { (reference.id, reference.r#gen) }

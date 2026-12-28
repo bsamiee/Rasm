@@ -1,5 +1,7 @@
 #import "routes.typ": route
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let network(
   nodes,
   edges,
@@ -29,6 +31,9 @@
       let title = group.at("title", default: none)
       (padding: clearance, ..group, ..if title == none { (:) } else { (title-size: measure(title)) })
     })
+
+    // --- [EDGE_MEASUREMENTS]
+
     let frame(point, size) = (x: point.first(), y: point.last(), ..size)
     let style(value, edge) = if type(value) == function { value(edge) } else { value }
     let links = edges.map(edge => {
@@ -44,6 +49,9 @@
       (edge: edge, captions: captions, pen: pen, thickness: thickness, head: head,
        spec: (..edge, ..sizes, ..marker, shaft-width: thickness))
     })
+
+    // --- [NODE_PLACEMENT]
+
     let custom = type(routing) == function
     let plan = if positions != auto and containers == (:) and custom and layout == auto and sizes.keys().all(id => id in positions) {
       sizes.pairs().map(((id, size)) => (id, frame(positions.at(id).map(it => it.to-absolute()), size))).to-dict()
@@ -60,6 +68,8 @@
     }
     let solved = type(plan.at("edges", default: none)) == array
     let boxes = (if solved { plan.nodes } else { plan }).pairs().map(((key, box)) => (key, sizes.at(key) + box)).to-dict()
+
+    // --- [GEOMETRY]
 
     let right-of(rect) = rect.x + rect.width
     let bottom-of(rect) = rect.y + rect.height
@@ -82,6 +92,8 @@
       )
     }
 
+    // --- [EDGE_ROUTING]
+
     let routed = links.enumerate().map(((index, link)) => {
       let edge = link.edge
       let path = if solved and (layout != auto or not custom) { plan.edges.at(index) }
@@ -98,6 +110,8 @@
       (..link, points: points, segments: segments, anchors: if path != none { path } else { (:) },
         path: if path != none { path.at("path", default: none) })
     }).filter(result => result.segments != ())
+
+    // --- [CURVES_AND_ARROWS]
 
     let curves = routed.map(result => {
       let (pen, thickness, head) = result
@@ -120,6 +134,8 @@
         }
       }
     }).flatten()
+
+    // --- [LABEL_PLACEMENT]
 
     let obstacles = boxes.values() + routed.map(result => {
       result.segments.map(part => bounds((part.start, part.tip), outset: clearance / 2))
@@ -148,6 +164,8 @@
         placed + ((rect: rect, body: body),)
       })
     })
+
+    // --- [LAYERS]
 
     let panels = containers.pairs().map(((id, group)) => {
       let bounds = plan.groups.at(id)
