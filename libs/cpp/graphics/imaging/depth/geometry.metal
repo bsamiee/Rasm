@@ -1,3 +1,4 @@
+#include "geometry.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
