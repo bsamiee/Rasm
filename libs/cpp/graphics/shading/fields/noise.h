@@ -515,7 +515,7 @@ template <uint Most = shading_octaves_limit_count, typename T, typename Step>
         constexpr float finest_lattice = 0x1p60F;
         return Held{step(held.value, octave), metal::min(held.frequency * spectrum.lacunarity, finest_lattice), held.amplitude * spectrum.roughness};
     };
-    return fold(Steps<Most>(metal::ceil(detail) + 1.0F), Held{initial, 1.0F, 1.0F}, stepped, [](const Held held) { return held.amplitude != 0.0F; }).value;
+    return fold(Steps<Most>(metal::ceil(detail) + 1.0F), Held{initial, 1.0F, 1.0F}, stepped, [](const Held& held) { return held.amplitude != 0.0F; }).value;
 }
 
 template <shading_fractal Law = shading_fractal_fbm, uint Most = shading_octaves_limit_count>
@@ -1160,9 +1160,9 @@ inline auto field_noise::swing() const -> float {
 
 inline auto field_noise::share(const Field_site& at) const -> Dual<2> {
     struct Alone {
-        auto timed(const Field_site site, const uint) const -> Field_site { return site; }
+        [[gnu::always_inline]] auto timed(const Field_site& site, const uint) const -> Field_site { return site; }
 
-        auto placed(const Field_site site, const field_basis) const -> Field_site { return site; }
+        [[gnu::always_inline]] auto placed(const Field_site& site, const field_basis) const -> Field_site { return site; }
     };
 
     const Dual<2> level = (*this)(at, Alone{}).lane(field_lane_x);

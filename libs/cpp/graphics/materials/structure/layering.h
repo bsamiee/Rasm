@@ -701,7 +701,7 @@ static inline auto log_variance(const T variation) -> T {
         const bool near = margin.value < 0.5F * width.value;
         const Dual<3> inside = near ? saturate(0.5F + margin / width) : Dual<3>(1.0F);
         const Group other = near ? grouped(depth + (upper ? 2.0F : -2.0F) * margin) : own;
-        const auto blended = [&] { return Dual_vector<4, 3>::made([&](const int axis) { return mix(other.grade[axis], own.grade[axis], inside); }); };
+        const auto blended = [&]() __attribute__((always_inline)) { return Dual_vector<4, 3>::made([&](const int axis) { return mix(other.grade[axis], own.grade[axis], inside); }); };
         return {
             .height = above,
             .span = thickness,

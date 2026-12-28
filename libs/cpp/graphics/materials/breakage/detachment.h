@@ -210,7 +210,7 @@ struct Dried_layer {
         const Layer_loss torn,
         const Dual<2> rim,
         const uint seed) const -> Layer_remains {
-        const auto failed = [&] { return loss.lost(ground.with<&Surface_state::stock, &Surface_state::pieces>(crack.stock, plates), hold); };
+        const auto failed = [&]() __attribute__((always_inline)) { return loss.lost(ground.with<&Surface_state::stock, &Surface_state::pieces>(crack.stock, plates), hold); };
         const Layer_loss own = (loss.active() ? failed() : Layer_loss{}).joined(blisters(crack.stock, seed));
         const Layer_loss gone = own.joined(torn);
         const Dual<2> crazed = loss.crazed(gone);

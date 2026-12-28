@@ -348,7 +348,7 @@ inline auto field_star_crack::standing(const thread Crack_sector& sector, const 
 }
 
 inline auto field_star_crack::separates(const uint key, const float2 first_place, const float2 second_place) const -> bool {
-    const auto found = [&](const float2 place) { return this->at(key, {float3(place, 0.0F), float3(0.0F), float3(0.0F)}); };
+    const auto found = [&](const float2 place) __attribute__((always_inline)) { return this->at(key, {float3(place, 0.0F), float3(0.0F), float3(0.0F)}); };
     const Crack_place start = found(first_place);
     const Crack_place end = found(second_place);
     return radials > 0U && start.parts() && end.parts() && start.shard != end.shard;

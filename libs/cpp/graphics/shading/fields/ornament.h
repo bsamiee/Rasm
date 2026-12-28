@@ -816,14 +816,14 @@ inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float p
     const bool framed = ornament.border.width > 0.0F;
     const Border_place run = framed ? ornament.border(at, step * ornament.size) : Border_place{};
     const Dual<2> beside = (0.5F - run.across) * ornament.border.width;
-    const auto bordered = [&] {
+    const auto bordered = [&]() __attribute__((always_inline)) {
         const auto axes = rotation(float2(rows.along) / step);
         const float middle = metal::dot(axes[1], float2(rows.up)) * (rows.low.y + 0.5F * rows.span.y);
         const Dual_vector<2, 2> own{{{run.along * step, run.corner ? Dual<2>(nowhere) : beside * inverse + middle}}};
         const Pattern_period round(float2(rows.along.y == 0.0F ? run.count * step : 0.0F, 0.0F));
         return Ornament_place{axes * own, round, run.mirrored, int2(0, int(2U * run.side) + int(run.mirrored < 0.0F))};
     };
-    const auto spread = [&] { return Ornament_place{at * inverse, Pattern_period(period * inverse)}; };
+    const auto spread = [&]() __attribute__((always_inline)) { return Ornament_place{at * inverse, Pattern_period(period * inverse)}; };
     const Ornament_sample found = drawn(ornament.strap, framed ? bordered() : spread());
     const Dual<2> kept = framed ? outline_coverage(beside, float(ornament.border.width)) : Dual<2>(1.0F);
     const Dual<2> edge = found.edge * ornament.size;

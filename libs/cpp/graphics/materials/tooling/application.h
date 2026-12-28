@@ -264,7 +264,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                     const metal::float2x2 frame = base * rotation(turned);
                     const Dual<2> along = plane_axis(at, frame[0]) - metal::dot(center, frame[0]);
                     const Dual<2> across = plane_axis(at, frame[1]) - metal::dot(center, frame[1]);
-                    const auto lined = [&] { return Strand_guide{along, across + squared(along) * (0.5F * bow) + stray, false}; };
+                    const auto lined = [&]() __attribute__((always_inline)) { return Strand_guide{along, across + squared(along) * (0.5F * bow) + stray, false}; };
                     const Strand_guide guide = circling ? round_guide(at, center).steered(stray) : lined();
                     const Dual<2> edge = circling ? half_size.y - guide.across : min(half_size.x - abs(along), half_size.y - abs(guide.across));
                     const float2 after = cell - home;

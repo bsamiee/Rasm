@@ -245,7 +245,7 @@ struct Path_tree {
         const field_tree tree = *held;
         metal::array<Branch, (children - 1U) * field_tree_levels + 1U> branches;
         branches[0] = {-INFINITY, tree.level_count << level_bit};
-        const auto opened = [&](const Cursor cursor, const uint level, const uint index) {
+        const auto opened = [&](const Cursor cursor, const uint level, const uint index) __attribute__((always_inline)) {
             const float4 bounds = bound(nodes()[tree.first_node[level - 1U] + index]);
             const auto child = [&](const uint at) { return Branch{bounds[at], ((level - 1U) << level_bit) | (children * index + at)}; };
             metal::array<Branch, children> next{{child(0U), child(1U), child(2U), child(3U)}};
@@ -272,14 +272,14 @@ struct Path_tree {
         return fold(
             Steps<2U * field_tree_leaf_limit>(tree.node_count + tree.leaf_count),
             Cursor{uint(tree.level_count > 0U), start},
-            [&](const uint, const Cursor cursor) {
+            [&](const uint, const Cursor cursor) __attribute__((always_inline)) {
                 const Branch branch = branches[cursor.waiting - 1U];
                 const uint level = branch.place >> level_bit;
                 const uint index = metal::extract_bits(branch.place, 0U, level_bit);
-                const auto visited = [&] { return Cursor{cursor.waiting - 1U, step(leaves()[index], index, cursor.state)}; };
+                const auto visited = [&]() __attribute__((always_inline)) { return Cursor{cursor.waiting - 1U, step(leaves()[index], index, cursor.state)}; };
                 return branch.bound >= limit(cursor.state) ? Cursor{cursor.waiting - 1U, cursor.state} : level > 0U ? opened(cursor, level, index) : visited();
             },
-            [](const Cursor cursor) { return cursor.waiting > 0U; })
+            [](const Cursor& cursor) { return cursor.waiting > 0U; })
             .state;
     }
 

@@ -183,11 +183,11 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
     const float caliper = thickness > 0.0F ? thickness : stated;
     const float stiffness = wrinkle_spacing * metal::sqrt(caliper);
     const auto place = in_plane(at);
-    const auto over_ties = [&](const auto start, const auto visit) {
-        return fold(Steps<field_rows_limit>(ties.count), start, [&](const uint index, const auto held) {
+    const auto over_ties = [&](const auto start, const auto visit) __attribute__((always_inline)) {
+        return fold(Steps<field_rows_limit>(ties.count), start, [&](const uint index, const auto held) __attribute__((always_inline)) {
             const material_tie tie = ties.first[index];
             const float2 step = copy_steps(period, float2(tie.pitch));
-            const auto around = [&](const Dual_vector<2, 2> offset, const auto before) {
+            const auto around = [&](const Dual_vector<2, 2> offset, const auto before) __attribute__((always_inline)) {
                 const auto near = [&](const int axis) { return step[axis] > 0.0F ? max(1.0F - squared(offset[axis] / step[axis]), 0.0F) : Dual<2>(1.0F); };
                 return visit(index, tie, offset, near(0) * near(1), before);
             };
@@ -278,7 +278,9 @@ inline auto material_tension::drawn(const material_constituent body, const float
 [[gnu::always_inline]] inline auto material_tension::operator()(const Surface_state held) const -> Surface_state {
     const auto taut = [&]() __attribute__((always_inline)) {
         const Taut_sheet found = laid(held.site, held.period, held.surface.thickness);
-        const auto filled = [&] { return drawn(material_constituent::of(held.surface), found.strain.value).filling(held.surface, held.surface.thickness * thinned(found.strain.value)); };
+        const auto filled = [&]() __attribute__((always_inline)) {
+            return drawn(material_constituent::of(held.surface), found.strain.value).filling(held.surface, held.surface.thickness * thinned(found.strain.value));
+        };
         const auto sheet = held.surface.transmission.a > 0.0F ? filled() : held.surface;
         const auto open = with<&shading_surface_properties::opacity>(sheet, sheet.opacity * (1.0F - found.hole.value));
         return held.with<&Surface_state::surface>(phase_mixed(open, eyelet(), found.ring.value)).raised(found.rise);

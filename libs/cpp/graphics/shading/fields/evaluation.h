@@ -176,9 +176,9 @@ struct Field_reading {
 
     auto extent() const -> float2 { return host.extent(); }
 
-    auto placed(const Field_site at, const field_basis basis) const -> Field_site { return host.placed(at, basis); }
+    [[gnu::always_inline]] auto placed(const Field_site& at, const field_basis basis) const -> Field_site { return host.placed(at, basis); }
 
-    auto surface(const uint number) const { return host.surface(number); }
+    [[gnu::always_inline]] auto surface(const uint number) const { return host.surface(number); }
 
     template <typename Map, typename... Of>
     auto measured(const Map map, const Of... of) const -> Field_sample {
