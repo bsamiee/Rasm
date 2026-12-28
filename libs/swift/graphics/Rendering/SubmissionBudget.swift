@@ -1,5 +1,6 @@
 internal import Concurrency
 public import Foundation
+public import SchedulingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,7 +10,7 @@ public struct SubmissionBudget: Equatable, Sendable {
     public private(set) var units = 1
     private var cost: TimeInterval?
 
-    public init(ceiling: Int, target: TimeInterval = 0.008) { (self.target, self.ceiling) = (target, max(1, ceiling)) }
+    public init(ceiling: Int, target: TimeInterval = TimeInterval(scheduling_pace_shared.command)) { (self.target, self.ceiling) = (target, max(1, ceiling)) }
 
     public mutating func record(_ submitted: Int, in seconds: TimeInterval) {
         switch seconds.isFinite && seconds > 0 && submitted > 0 {

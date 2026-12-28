@@ -136,6 +136,7 @@ public final class Renderer: Sendable {
         try RenderingError.require(ring.device === device, .sameDevice)
         try await GPUSubmission.awaitSuccess(of: producers)
         try validate()
+        let passes = try await arrived(passes, on: ring)
         let early = try await program(passes, on: ring, bundle: bundle)
         let isCurrent = !passes.contains(where: \.follows)
         try await ring.waitForEvents(waitingFor)
@@ -205,8 +206,18 @@ public final class Renderer: Sendable {
     // --- [PREPARATION]
 
     public func prepare(_ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil) async throws(RenderingError) {
-        _ = try await program(passes, on: ring ?? offscreen, bundle: bundle)
+        let ring = ring ?? offscreen
+        _ = try await program(arrived(passes, on: ring), on: ring, bundle: bundle)
         try await flushPipelineArchive()
+    }
+
+    private func arrived(_ passes: [Pass], on ring: FrameRing) async throws(RenderingError) -> [Pass] {
+        try await passes.concurrentMap { [self] pass async throws(RenderingError) in
+            switch pass.operation {
+            case .awaited(let passes): try await arrived(try await passes(self, ring), on: ring)
+            default: [pass]
+            }
+        }.flatMap(\.self)
     }
 
     private func program(_ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle?) async throws(RenderingError) -> (passes: [PreparedPass], transients: TransientLease) {
@@ -230,20 +241,13 @@ public final class Renderer: Sendable {
         default:
             try await Array(zip(passes, ready)).concurrentMap { [self] entry async throws(RenderingError) in
                 let (pass, ready) = entry
-                return switch ready {
-                case let ready?: [ready]
-                case nil: try await prepareAwaited(pass.operation, on: ring, bundle: bundle, transients: transients)
+                return switch (ready, pass.operation) {
+                case (let ready?, _): ready
+                case (nil, .model(let name, let arguments, let dimensions, let source)):
+                    try await prepareModel(name, arguments: arguments, dimensions: dimensions, library: pipelineLibrary(for: source, bundle: bundle))
+                case (nil, _): throw .unmet(.parameters)
                 }
-            }.flatMap(\.self)
-        }
-    }
-
-    private func prepareAwaited(_ operation: Pass.Operation, on ring: FrameRing, bundle: ShaderBundle?, transients: TransientLease) async throws(RenderingError) -> [PreparedPass] {
-        switch operation {
-        case .awaited(let passes): return try await prepared(try await passes(self, ring), on: ring, bundle: bundle, transients: transients)
-        case .model(let name, let arguments, let dimensions, let source):
-            return [try await prepareModel(name, arguments: arguments, dimensions: dimensions, library: pipelineLibrary(for: source, bundle: bundle))]
-        default: throw .unmet(.parameters)
+            }
         }
     }
 
