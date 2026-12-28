@@ -1,5 +1,9 @@
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Geometry;
+using Rasm.Geometry.Meshes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -62,6 +66,29 @@ public sealed record MeshField {
                 return Validated(mesh, space, toSeq(values));
             })
             select sampled);
+
+    [Description("The area nearest each vertex, in square units of the model. Over all vertices it adds up to the area of the mesh, a quad taken as two triangles")]
+    public static IO<MeshField> Areas(Mesh mesh, MeshVertexSpace space)
+        => Operations.Detached(Seq(mesh), held =>
+            from body in IO.lift(() => Body(held[0]))
+            from parts in (from shapes in Scopes.Acquired(MeshShape.Prepared([body]))
+                           from read in shapes[0].Areas()
+                           select read).Bracket()
+            from field in IO.lift(() => Validated(mesh, space, Summed(held[0], space, body.Triangles.Span, parts.Span)))
+            select field);
+
+    private static MeshBody Body(Mesh mesh) {
+        Point3d middle = mesh.GetBoundingBox(accurate: false).Center;
+        return new(mesh.Vertices.ToPoint3dArray().Select(point => point - middle).Select(static at => new Vector3((float)at.X, (float)at.Y, (float)at.Z)).ToArray(),
+            MemoryMarshal.Cast<int, uint>(mesh.Faces.ToIntArray(asTriangles: true)).ToArray());
+    }
+
+    private static Seq<double> Summed(Mesh mesh, MeshVertexSpace space, ReadOnlySpan<uint> vertices, ReadOnlySpan<Vector3> areas) {
+        double[] sums = new double[space.Count(mesh)];
+        ReadOnlySpan<float> parts = MemoryMarshal.Cast<Vector3, float>(areas);
+        for (int corner = 0; corner < parts.Length; corner++) sums[space.Index(mesh, (int)vertices[corner])] += parts[corner];
+        return toSeq(sums);
+    }
 
     public IO<MeshField> Rebound(Mesh target, Seq<int> sources = default, Option<MeshVertexSpace> space = default)
         => Calls.OnGeometry([target], IO.lift(() => {
