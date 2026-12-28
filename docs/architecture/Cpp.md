@@ -6,7 +6,7 @@ Use [API design](../API.md) for what callers need from a package, [File organiza
 
 ## [01]-[CATEGORIES]
 
-Paths read `libs/cpp/<category>/<package>/<domain>/<file>`. GPU code joins the field it computes, as Metal is a mechanism and names no category, package, record or function.
+Paths read `libs/cpp/<category>/<package>/<domain>/<file>`. A category with one package is that package, with its manifest in the category folder. GPU code joins the field it computes, as Metal is a mechanism and names no category, package, record or function.
 
 ## [02]-[PACKAGES]
 
@@ -121,7 +121,7 @@ Each declaration takes the narrowest scope its readers need, stated once by the 
 
 - Module maps exclude what an importer cannot read, and `target_exports(<target> <prefix>)` hides every symbol without the prefix
 - Helpers a header's templates share go to `private` static members of their type, as an unnamed namespace in a header copies into every unit
-- C++ namespaces are `<category>::<package>`, or `<host>::<subject>` in a host's package (`rhino::widgets`)
+- C++ namespaces are `<category>::<package>`, or `<package>::<subject>` where a category is one package (`rhino::widgets`)
 - Subjects are the folders directly under such a package. Folders inside them, and inside any other package, add no segment
 - Names no other file reads move into the file that uses them, and the operation above them offers what they did
 
@@ -153,7 +153,6 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 - Shared host/shader layouts sit in freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks beside `.metal`
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
 - Kernels sit in the package that links every other package they include
-- `graphics/emulation` compiles `.metal` sources as C++ for a processor. Suites and products call its `target_metal_sources`
 - `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
 - One operation has one entry point. Direction, format, radius, pass and variant are function constants, template arguments or fields of its record
 - Pass order belongs to the library that owns the operation and is data a caller encodes or schedules, written by portable C++ beside its record
@@ -215,7 +214,7 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 |  [05]   | Composing project, shared library      | `<prefix>-<category>`                                                                 |
 |  [06]   | Second target                          | `<primary target>-<part>` (`-abi`), never a kind of file                              |
 |  [07]   | Imported target                        | `<project>::<target>`                                                                 |
-|  [08]   | Namespace                              | `<category>::<package>`, `<host>::<subject>` in a host package                        |
+|  [08]   | Namespace                              | `<category>::<package>`, `<package>::<subject>` for a category of one package         |
 |  [09]   | Clang module, API notes                | `<Library>Layout` for shader layouts, `<Library>` otherwise, `<Module>.apinotes`      |
 |  [10]   | Package-wide error type                | `<Library>_error` in `errors.hpp`, a case per cause a caller handles apart            |
 |  [11]   | C record, enum, entry, MSL entry point | `<package word>_<name>`, never a mechanism (`metal_`, `shader_`)                      |
@@ -223,6 +222,7 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 - `<prefix>` is the owner's identity in CMake package and target names
 - Package words are singular nouns (`vector_resolve`, `material_light`). Unprefixed names meet a caller's own, in C and in one `.metallib`
 - Packages publish one Clang module, named for the package whichever of its targets holds the map
+- Renames of a public name change every caller, binding and archive key in the same commit
 - Composing package folders name the concept they hold (the library's session and lifecycle), as a folder named for the category repeats it
 - Types a C reader sees are `snake_case` (`material_kiln`), and types C++ or shaders alone read are `Leading_upper` (`Surface_state`)
 - Template parameters are `PascalCase` and macros `UPPER_CASE`. Types take no `_t` suffix, as POSIX reserves it
