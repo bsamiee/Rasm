@@ -102,10 +102,11 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         return {str(source): self._placed(form.format(project)) for project, name in names.items() for form in forms if (source := build / project / form.format(name)).exists()}
 
     def _listed(self, include: Path, name: str, /) -> dict[str, str]:
-        """Lists a library from its declarations, compiling no shader, and places the listing."""
+        """Lists a library from its declarations, compiling no shader, and places the listing. The tools it runs load their own libraries, not those a wrapper put before the interpreter's."""
         self._scratch = TemporaryDirectory()
         listing = Path(self._scratch.name, name)
-        environment = {**os.environ, "LISTING_EXPORTS": " ".join(self.config.get("exports", ()))}
+        inherited = {name: value for name, value in os.environ.items() if name not in {"LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"}}
+        environment = {**inherited, "LISTING_EXPORTS": " ".join(self.config.get("exports", ()))}
         subprocess.run((include / "data/parameters/listing/listing.sh", listing, include, *self.config["headers"]), check=True, env=environment)
         return {str(listing): self._placed(name)}
 
