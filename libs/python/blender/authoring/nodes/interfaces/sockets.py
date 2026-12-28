@@ -165,20 +165,24 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
 
         metas = tuple(entry for entry in reversed(metadata) if isinstance(entry, msgspec.Meta))
 
-        def limit(held: Iterable[float | None], passed: Iterable[float | None], inward: float, /) -> float | None:
-            """The first bound stated, held or passed, as the nearest number inside it a socket holds, so no slider can stand where the record refuses it."""
-            found = ((bound, excluded) for excluded, bounds in ((False, held), (True, passed)) for bound in bounds if bound is not None and abs(bound) < SINGLE_MAX)
-            match next(found, None):
+        def limit(bounds: Iterable[tuple[float | None, float | None]], sign: int, /) -> float | None:
+            """Nearest socket value satisfying every bound, including a decimal between adjacent floats."""
+            found = ((bound * sign, excluded) for pair in bounds for excluded, bound in enumerate(pair) if bound is not None and abs(bound) < SINGLE_MAX)
+            match max(found, default=None):
                 case None:
                     return None
                 case bound, excluded if kind is int:
-                    return int(bound + math.copysign(excluded, inward))
+                    return sign * (math.floor(bound) + 1 if excluded else math.ceil(bound))
+                case bound, excluded if abs(bound) < SINGLE_MIN:
+                    return sign * SINGLE_MIN if bound > 0.0 or (bound == 0.0 and excluded) else 0.0
                 case bound, excluded:
-                    near = float(numpy.nextafter(numpy.float32(bound), numpy.float32(inward))) if excluded else bound
-                    return near if near == 0.0 or abs(near) >= SINGLE_MIN else math.copysign(SINGLE_MIN, inward)
+                    near = float(numpy.float32(bound))
+                    if near < bound or (near == bound and excluded):
+                        near = float(numpy.nextafter(numpy.float32(near), numpy.float32(math.inf)))
+                    return sign * near if abs(near) >= SINGLE_MIN else 0.0
 
-        low = limit((meta.ge for meta in metas), (meta.gt for meta in metas), math.inf)
-        high = limit((meta.le for meta in metas), (meta.lt for meta in metas), -math.inf)
+        low = limit(((meta.ge, meta.gt) for meta in metas), 1)
+        high = limit(((meta.le, meta.lt) for meta in metas), -1)
         extra = {name: value for meta in reversed(metas) for name, value in (meta.extra or {}).items()}
         unit, usual = extra.get("unit", "1"), extra.get("usual", (None, None))
         names = get_args(kind) if get_origin(kind) is Literal else ()

@@ -48,8 +48,8 @@ from rasm.materials.designs.live import LIVE
 from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.trees import DesignTree
 from rasm.materials.slots import assign_material
-from rasm.materials.texture_maps.imports import Photographs
 from rasm.materials.texture_maps.marks import draw_marks, mark_photograph, MarkChoice, MarkedPhotograph, MARKS, read_photograph_colors
+from rasm.materials.texture_maps.photographs import Photographs
 from rasm.rasters.files.buffers import applied, rgba, srgb_curve, unassociated
 from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.progress import continued, portion, threaded

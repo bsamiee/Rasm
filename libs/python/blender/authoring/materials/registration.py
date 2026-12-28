@@ -24,7 +24,8 @@ from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.gallery import keep_active_material, material_finder, QUERY
 from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx, render_materialx
-from rasm.materials.texture_maps.imports import import_texture_set, PhotographPanel, Photographs, repeating_material
+from rasm.materials.texture_maps.imports import import_texture_set
+from rasm.materials.texture_maps.photographs import PhotographPanel, Photographs, repeating_material
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
 from rasm.materials.trials import MaterialTrialRow

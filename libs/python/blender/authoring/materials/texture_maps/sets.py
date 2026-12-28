@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial, reduce
+from itertools import takewhile
 from math import copysign
 from pathlib import Path
 from types import MappingProxyType
@@ -20,6 +21,7 @@ from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, I
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Finite, Unit
+from rasm.records.names import words
 from rasm.textures.materials.texture_sets import texture_files, TextureFile, upright
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -99,6 +101,12 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def shared_name(paths: Iterable[Path], /) -> str:
+    """Words the names of some files open with, blank where they share none."""
+    shared = takewhile(lambda row: len(set(row)) == 1, zip(*(words(path.stem) for path in paths), strict=False))
+    return " ".join(first for first, *_ in shared)
 
 
 def _terms(file: TextureFile, placed: Callable[[Component | None], Expr], /) -> dict[str, Expr]:
