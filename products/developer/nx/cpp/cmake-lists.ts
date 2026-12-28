@@ -115,8 +115,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         const functions = new Map(
             reached.flatMap(({ file, commands }) => {
                 const groups = Map.groupBy(commands, Struct.get('definition'));
-                const parameters = Record.fromEntries(commands.filter(({ name }) => name === 'function' || name === 'macro').map(({ words: [declared, ...rest] }) => [declared?.value.toLowerCase() ?? '', rest.map(Struct.get('value'))]));
-                return [...groups].flatMap(([name, body]) => (name === undefined ? [] : [[name, { file, commands: body, parameters: parameters[name] ?? [] }] as const]));
+                return [...groups].flatMap(([name, body]) => (name === undefined ? [] : [[name, { file, commands: body }] as const]));
             }),
         );
         const perform = ({ file, scope, commands }: Unit, active: readonly string[] = [], inherited: Record.ReadonlyRecord<string, string> = {}): readonly { readonly file: string; readonly name: string; readonly words: readonly string[]; readonly folder: string; readonly conditions: Enclosure['conditions'] }[] => {
@@ -125,11 +124,10 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
                 const [key = '', value = ''] = words;
                 const remaining = (name === 'set' || name === 'unset') && Record.has(paths, key) ? Record.remove(paths, key) : paths;
                 const next = name === 'set' && words.length === 2 && conditions.length === 0 && value.startsWith(ROOT) ? { ...paths, [key]: value } : remaining;
-                const [called = '', ...given] = name === 'cmake_language' ? words.slice(words.indexOf('CALL') + 1) : [name, ...words];
-                const command = called.toLowerCase();
-                const body = active.includes(command) ? undefined : functions.get(command);
+                const called = (name === 'cmake_language' ? words[words.indexOf('CALL') + 1] : name)?.toLowerCase() ?? '';
+                const body = active.includes(called) ? undefined : functions.get(called);
                 const enclosed = [...scope.conditions, ...conditions];
-                const nested = body === undefined ? [] : perform({ ...body, scope: { ...scope, conditions: enclosed } }, [...active, command], { ...paths, ...Record.fromEntries(Array.zip(body.parameters, given)) });
+                const nested = body === undefined ? [] : perform({ ...body, scope: { ...scope, conditions: enclosed } }, [...active, called], paths);
                 return [next, [{ file, name, words, folder: scope.folder, conditions: enclosed }, ...nested]] as const;
             });
             return calls.flat();
