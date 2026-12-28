@@ -6,7 +6,7 @@ from functools import partial
 from itertools import chain
 from pathlib import Path
 
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 
 from rasm.mahak.comparisons.comparison import Comparison, named
@@ -174,18 +174,8 @@ def prepared(candidate: Subject, reference: Subject | None, medium: Medium, libr
             missing=candidate.missing,
         )
         return stated.assembled({side: captured[side] if side in captured else Evidence.joined(foreseen[side]) for side in items}).map(
-            lambda comparison: Prepared(candidate=candidate, reference=reference, comparison=comparison, captured=captured, drawings=drawings, kept=_kept(comparison, captured))
+            lambda comparison: Prepared(candidate=candidate, reference=reference, comparison=comparison, captured=captured, drawings=drawings)
         )
 
     form = library.map(lambda source: partial(formed, source))
     return completed(item.source.shown(item.name, form) for item in items.values()).bind(held)
-
-
-def _kept(comparison: Comparison, captured: Mapping[Side, Evidence], /) -> Comparison | None:
-    """The account a study holds of a comparison where that shows all that is planned, under the names and the files of today."""
-    match Comparison.account(comparison.folder).found():
-        case Ok(Some(kept)) if {frame.file for frame in comparison.frames if not frame.crop} <= kept.pictures.keys():
-            rasters = {**kept.rasters, **{source: file for evidence in captured.values() for source, file in evidence.rasters.items()}}
-            return copy.replace(kept, subject=comparison.subject, word=comparison.word, home=comparison.home, rasters=rasters)
-        case _:
-            return None

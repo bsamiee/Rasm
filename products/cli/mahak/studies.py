@@ -188,18 +188,18 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         subjects = {outcome.ok.word: outcome.ok for _, outcome in found if isinstance(outcome, Ok)}
 
         files = sorted(self.home.glob("comparisons/*/comparison.json"), key=lambda file: file.stat().st_mtime)
-        accounts = {outcome.ok.word: copy.replace(outcome.ok, home=str(self.home)) for file in files if isinstance(outcome := Comparison.account(file.parent).read(), Ok)}
+        accounts = tuple(copy.replace(outcome.ok, home=str(self.home)) for file in files if isinstance(outcome := Comparison.account(file.parent).read(), Ok))
 
         def foreseen(subject: Subject, /) -> Outcome[tuple[Prepared | None, Plan, Comparison]]:
             stated = partial(prepared, study=self.study.name, home=self.home, selection=settings)
             read = opposed(catalog, subject, settings.reference).bind(lambda held: stated(*held, library))
-            return read.map(lambda row: _resumed(row, accounts.get(subject.word))).map(lambda row: (row, self.planned(row.shown, row), row.shown))
+            return read.map(lambda row: _resumed(row, accounts)).map(lambda row: (row, self.planned(row.shown, row), row.shown))
 
         with settings.sources.snapshot() as library:
             ready = tuple(zip(subjects, await gathered(*(_apart(subject.name, partial(to_thread.run_sync, foreseen, subject)) for subject in subjects.values())), strict=True))
         rows = {word: outcome.ok for word, outcome in ready if isinstance(outcome, Ok)}
         refused = tuple((word, outcome.error) for word, outcome in (*found, *ready) if isinstance(outcome, Error))
-        lost = tuple(own for word, own in accounts.items() if word not in rows and any(word == other or word.startswith((f"{other}#", f"{other}/")) for other, _ in refused))
+        lost = tuple(own for word, own in {own.word: own for own in accounts}.items() if word not in rows and any(word == other or word.startswith((f"{other}#", f"{other}/")) for other, _ in refused))
         return (*rows.values(), *((None, self.planned(own), own) for own in lost)), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
 
     def planned(self, shown: Comparison, row: Prepared | None = None, /) -> Plan:
@@ -358,19 +358,16 @@ async def compare(
 # --- [ACCOUNTS]
 
 
-def _resumed(row: Prepared, held: Comparison | None, /) -> Prepared:
-    """Goes on with what a study showed before while both sides are still the same things, though this version of the program plans or draws them another way, so that no answer is lost to it.
+def _resumed(row: Prepared, accounts: tuple[Comparison, ...], /) -> Prepared:
+    """Goes on with the account a study holds of a comparison: the one planned alike, or the last of its word while both sides are still the same things, though this version of the program plans or draws them another way, so that no answer is lost to it.
 
-    Captured files have to be the same and stated the same, and a drawn side made of the same files, or of the same
-    design at the same revision. What a judge sees also has to be on this machine, as another drawing is another picture.
+    For the second, captured files have to be the same and stated the same, and a drawn side made of the same files, or of
+    the same design at the same revision. What a judge sees also has to be on this machine, as another drawing is another picture.
 
     Returns:
-        The row over the account the study holds, with nothing left to draw, or the row as it was planned anew.
+        The row over the account, under the names and the files of today and with nothing left to draw where it was planned another way, or the row as it was planned anew.
     """
     now, made = row.comparison, {side: drawing.provenance for (side, _), (drawing, _) in reversed(tuple(row.drawings.items()))}
-
-    def stated(comparison: Comparison, /) -> tuple[object, ...]:
-        return comparison.medium, comparison.seed, comparison.thickness, comparison.anchor, comparison.sources.keys()
 
     def shown(comparison: Comparison, /) -> frozenset[object]:
         return frozenset((frame.file, frame.columns, frame.rows) if frame.side in made else copy.replace(frame, gain=1.0) for frame in comparison.frames if not frame.crop)
@@ -379,11 +376,19 @@ def _resumed(row: Prepared, held: Comparison | None, /) -> Prepared:
         origins = tuple((origin.input, origin.revision) for origin in (made.get(side), own.origins[side]) if origin is not None and origin.revision)
         return own.sources[side] == now.sources[side] or (len(origins) == len(Side) and origins[0] == origins[1])
 
-    if row.kept is not None or held is None or stated(held) != stated(now) or not shown(now) <= shown(held) or not all(same(side, held) for side in now.sources):
+    def alike(own: Comparison, /) -> bool:
+        stated = ((held.word, held.medium, held.seed, held.thickness, held.anchor, held.sources.keys()) for held in (own, now))
+        return next(stated) == next(stated) and shown(now) <= shown(own) and all(same(side, own) for side in now.sources)
+
+    exact = next((own for own in accounts if own.digest == now.digest and {frame.file for frame in now.frames if not frame.crop} <= own.pictures.keys()), None)
+    held = exact or next(filter(alike, reversed(accounts)), None)
+    if held is None:
         return row
     files = {source: file for evidence in row.captured.values() for source, file in evidence.rasters.items()}
     origins = {**held.origins, **{side: now.origins[side] for side in row.captured}}
-    kept = copy.replace(held, subject=now.subject, families=now.families, missing=now.missing, origins=origins, rasters={**held.rasters, **files})
+    kept = copy.replace(held, subject=now.subject, word=now.word, families=now.families, missing=now.missing, origins=origins, rasters={**held.rasters, **files})
+    if exact is not None:
+        return copy.replace(row, kept=kept)
     seen = all(path.is_file() for session in Questions.of(kept).blind for path in session.files(Path(kept.home) / "pictures").values())
     resumed = copy.replace(row, comparison=kept, kept=kept, drawings={})
     return resumed if seen or resumed.whole else row
