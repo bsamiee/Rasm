@@ -5,6 +5,7 @@ using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
