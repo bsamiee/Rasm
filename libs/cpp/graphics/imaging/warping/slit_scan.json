@@ -1,0 +1,6 @@
+{
+    "imaging_slit_scan": {
+        "opened": { "source": "Chosen. The form, a scan that opens inside a picture that goes on around it, is that of Static No. 12 by Daniel Crooks", "slit": [0.6, 0.5], "direction": 3.1415927, "speed": 0.04, "band": 0.7, "opening": 0.25 },
+        "across": { "base": "opened", "source": "Chosen, for a walker who crosses the picture in about nine seconds and keeps their shape", "slit": [1.0, 0.5], "speed": 0.2, "band": 2.0, "opening": 0.0 }
+    }
+}
