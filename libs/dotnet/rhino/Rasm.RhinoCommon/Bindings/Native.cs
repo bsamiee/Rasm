@@ -150,7 +150,7 @@ public static unsafe class Native {
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static bool Requested(void* context) => context is not null && Volatile.Read(ref *(int*)context) is not 0;
+    private static byte Requested(void* context) => Convert.ToByte(context is not null && Volatile.Read(ref *(int*)context) is not 0);
 
     public static T Pinned<TItem, T>(ReadOnlyMemory<TItem> items, SentEntry<TItem, T> call) where TItem : unmanaged {
         using MemoryHandle held = items.Pin();
