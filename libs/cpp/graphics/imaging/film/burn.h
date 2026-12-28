@@ -58,7 +58,7 @@ typedef struct Imaging_film_burn_dyes {
     packed_float3 residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each dye that no heat takes");
     float crusting PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of that heat from crust to crust") USUAL(0.0F, 0.5F);
     packed_float3 browning PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of browned gelatin in red, green and blue");
-    packed_float2 cooking PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Heat at which gelatin starts to brown, in full at twice that, and heat at which it leaves as smoke and browns no more");
+    packed_float2 cooking PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Heat at which gelatin starts to brown, in full at twice that, and heat at which it leaves as smoke and browns no more");
     float browning_rate PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Share of the raw gelatin that browns each second between the two") USUAL(0.1F, 3.0F);
     float streaks PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the brown in streaks that run toward the hottest place") USUAL(0.0F, 0.6F);
 } Imaging_film_burn_dyes;
@@ -89,7 +89,7 @@ typedef struct Imaging_film_burn_emulsion {
     float grain PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Density of the grain a softened emulsion shows");
 } Imaging_film_burn_emulsion;
 
-typedef struct Imaging_film_burn_base {
+typedef struct Imaging_film_burn_support {
     float softening PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the film softens and buckles. It leaves focus there, and has settled back by the heat of the first blisters");
     float swelling PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Height the softened film swells out of focus") USUAL(0.0F, 500.0F);
     float defocus PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Blur for each um out of focus, the reciprocal of the f-number");
@@ -103,14 +103,14 @@ typedef struct Imaging_film_burn_base {
     float roll PARAMETER(parameter_unit_micrometer, 0.1F, 5000.0F, "Width of the rolled edge around the hole");
     float bead PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of that edge");
     float lip PARAMETER(parameter_unit_micrometer, 0.1F, 5000.0F, "Reach of the thin film that hangs inside the hole");
-} Imaging_film_burn_base;
+} Imaging_film_burn_support;
 
 typedef struct Imaging_film_burn {
     Imaging_film_burn_lamp lamp;
     Imaging_film_burn_dyes dyes;
     Imaging_film_burn_blisters blisters;
     Imaging_film_burn_emulsion emulsion;
-    Imaging_film_burn_base base;
+    Imaging_film_burn_support support;
 } Imaging_film_burn;
 
 typedef struct Imaging_film_burning {
@@ -139,7 +139,7 @@ typedef struct Imaging_film_burn_pass {
 } Imaging_film_burn_pass;
 
 static_assert(sizeof(Imaging_film_burn_lamp) == 44U && sizeof(Imaging_film_burn_dyes) == 56U && sizeof(Imaging_film_burn_blisters) == 40U);
-static_assert(sizeof(Imaging_film_burn_emulsion) == 48U && sizeof(Imaging_film_burn_base) == 52U && sizeof(Imaging_film_burn) == 240U && alignof(Imaging_film_burn) == 4U);
+static_assert(sizeof(Imaging_film_burn_emulsion) == 48U && sizeof(Imaging_film_burn_support) == 52U && sizeof(Imaging_film_burn) == 240U && alignof(Imaging_film_burn) == 4U);
 static_assert(sizeof(Imaging_film_burn_pass) == 304U && alignof(Imaging_film_burn_pass) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -241,7 +241,7 @@ PRESET Imaging_film_burn imaging_film_burn_stuck_frame = {
         {.boiling = 0.4F, .bursting = 0.98F, .size = 125.0F, .size_spread = 0.32F, .fineness = 0.5F, .crowding = 0.66F, .stretch = 0.6F, .scattering = 1.9F, .thickness = 0.9F, .crumbling = 0.55F},
     .emulsion =
         {.loosening = 0.72F, .melting = 0.84F, .clearing = 0.0F, .charring = 0.3F, .opacity = 2.4F, .soot = {0.75F, 1.7F, 2.2F}, .thinning = 0.35F, .ridge = 0.9F, .scorch = 0.12F, .grain = 0.25F},
-    .base = {
+    .support = {
         .softening = 0.3F,
         .swelling = 900.0F,
         .defocus = 0.3F,
@@ -275,7 +275,7 @@ PRESET Imaging_film_burn imaging_film_burn_cleared_emulsion = {
         {.boiling = 0.2F, .bursting = 0.6F, .size = 75.0F, .size_spread = 0.35F, .fineness = 0.55F, .crowding = 0.75F, .stretch = 0.2F, .scattering = 1.1F, .thickness = 0.25F, .crumbling = 0.2F},
     .emulsion =
         {.loosening = 0.31F, .melting = 0.33F, .clearing = 1.0F, .charring = 0.0F, .opacity = 1.2F, .soot = {1.0F, 1.15F, 1.3F}, .thinning = 0.85F, .ridge = 1.1F, .scorch = 0.3F, .grain = 0.35F},
-    .base = {
+    .support = {
         .softening = 0.3F,
         .swelling = 200.0F,
         .defocus = 0.3F,
@@ -409,8 +409,8 @@ template <typename Show>
             return metal::min(nearest, state(place + offset).w + metal::length(offset));
         });
     };
-    const float beside = middle > 0.5F * burn.base.tearing ? hole_beside() : near.nearest;
-    const float drawn_back = burn.base.retreat * pass.duration / pitch * smootherstep(burn.base.tearing, burn.base.tearing + burn.lamp.soaking, middle);
+    const float beside = middle > 0.5F * burn.support.tearing ? hole_beside() : near.nearest;
+    const float drawn_back = burn.support.retreat * pass.duration / pitch * smootherstep(burn.support.tearing, burn.support.tearing + burn.lamp.soaking, middle);
     const float nearest = beside < float(imaging_film_burn_cells) ? beside - drawn_back : burn_unopened;
     const float torn = metal::max(heat, near.hottest) >= 1.0F ? metal::clamp((1.0F - heat) / metal::max(metal::length(near.rise), coldest), -1.0F, 1.0F) : burn_unopened;
     return {heat, cooked, cooked_gelatin(burn, before, cooked, middle, pass.duration), metal::max(metal::min(nearest, torn), -burn_unopened)};
@@ -507,20 +507,20 @@ template <typename Cooked, typename Thick>
 // --- [OPENING]
 
 [[gnu::always_inline]] static inline auto opened(
-    const Imaging_film_burn_base base, const uint field, const float2 at, const float smooth, const float window, const Burn_grid grid, const Burn_state state) -> Hole {
+    const Imaging_film_burn_support support, const uint field, const float2 at, const float smooth, const float window, const Burn_grid grid, const Burn_state state) -> Hole {
     const auto torn = [&] {
-        const int2 cell = int2(metal::floor(at / base.shards));
-        const float2 pieces = fold(Steps<9U>(base.facets > 0.0F ? 9U : 0U), float2(0.0F, FLT_MIN), [&](const uint index, const float2 held) {
+        const int2 cell = int2(metal::floor(at / support.shards));
+        const float2 pieces = fold(Steps<9U>(support.facets > 0.0F ? 9U : 0U), float2(0.0F, FLT_MIN), [&](const uint index, const float2 held) {
             const int2 beside = cell + int2(uint2(index % 3U, index / 3U)) - 1;
-            const float2 site = (float2(beside) + unit_draws(int4(beside, 0, 7), field).xy) * base.shards;
+            const float2 site = (float2(beside) + unit_draws(int4(beside, 0, 7), field).xy) * support.shards;
             const float apart = metal::length(at - site);
-            const float weight = metal::exp(-24.0F * apart / base.shards);
+            const float weight = metal::exp(-24.0F * apart / support.shards);
             return held + weight * float2(metal::min(grid.pitch() * state(grid.cell(site)).w, smooth + apart), 1.0F);
         });
-        return metal::mix(smooth, pieces.x / pieces.y, base.facets) + 0.02F * base.shards * gradient_noise(at / (0.2F * base.shards), branch(field, 21U));
+        return metal::mix(smooth, pieces.x / pieces.y, support.facets) + 0.02F * support.shards * gradient_noise(at / (0.2F * support.shards), branch(field, 21U));
     };
-    const float edge = smooth < 2.0F * base.shards + base.roll ? torn() : smooth;
-    const float hanging = base.lip * (0.1F + 2.6F * metal::max(gradient_noise(0.7F * at / base.shards, branch(field, 15U)), 0.0F));
+    const float edge = smooth < 2.0F * support.shards + support.roll ? torn() : smooth;
+    const float hanging = support.lip * (0.1F + 2.6F * metal::max(gradient_noise(0.7F * at / support.shards, branch(field, 15U)), 0.0F));
     return {edge, shape_coverage(edge, window), metal::exp(metal::min(edge, 0.0F) / hanging)};
 }
 
@@ -542,17 +542,17 @@ template <typename Dyes, typename Show>
         const auto noise = [&](const float size, const uint stream) { return pixel < size ? frequency_clamp(pixel / size) * gradient_noise(at / size, branch(field, stream)) : 0.0F; };
         const float level = film.cooked;
         const float size = burn.blisters.size;
-        const float shards = burn.base.shards;
+        const float shards = burn.support.shards;
         const metal::float2x4 slopes = state.rise(cell);
         const float2 rise = float2(slopes[0].y, slopes[1].y) / grid.pitch();
         const float edge = grid.pitch() * film.edge / metal::max(metal::length(float2(slopes[0].w, slopes[1].w)), flattest);
-        const float soft = metal::smoothstep(0.5F * burn.base.softening, 1.5F * burn.base.softening, level);
+        const float soft = metal::smoothstep(0.5F * burn.support.softening, 1.5F * burn.support.softening, level);
         const auto buckled = [&](const uint stream) { return noise(0.9F * shards, stream) + 0.45F * noise(0.38F * shards, stream + 2U); };
         const float2 buckle(buckled(16U), buckled(17U));
-        const float settled = metal::saturate((level - 0.5F * burn.base.softening) / (burn.blisters.boiling - 0.5F * burn.base.softening));
-        const float focus = 4.0F * settled * (1.0F - settled) * burn.base.swelling * burn.base.defocus * (0.8F + 0.4F * noise(3.0F * shards, 20U));
+        const float settled = metal::saturate((level - 0.5F * burn.support.softening) / (burn.blisters.boiling - 0.5F * burn.support.softening));
+        const float focus = 4.0F * settled * (1.0F - settled) * burn.support.swelling * burn.support.defocus * (0.8F + 0.4F * noise(3.0F * shards, 20U));
         const float window = pixel + focus;
-        const Hole hole = opened(burn.base, field, at, edge, window, grid, state);
+        const Hole hole = opened(burn.support, field, at, edge, window, grid, state);
         const Blister_layer blisters = blistered(
             burn,
             field,
@@ -565,7 +565,7 @@ template <typename Dyes, typename Show>
                 return formed * formed;
             });
 
-        const float2 moved = place - (burn.base.buckling * soft * buckle + blisters.lift) / pixel;
+        const float2 moved = place - (burn.support.buckling * soft * buckle + blisters.lift) / pixel;
         const auto unsharp = [&] {
             return fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 sum) { return sum + dyes(moved + 0.5F * focus / pixel * fibonacci_point(tap, taps).disc()); }) / float(taps);
         };
@@ -587,17 +587,17 @@ template <typename Dyes, typename Show>
 
         const float line = (level - burn.emulsion.loosening) / metal::max(metal::length(rise), FLT_MIN) / (0.35F * size * (0.6F + metal::saturate(0.5F + noise(1.4F * size, 28U))));
         const float4 fold_line = gradient_noise<float4>(at / (3.5F * shards) + 0.12F * buckle, branch(field, 5U));
-        const float across = 3.5F * shards * metal::abs(fold_line.w) / metal::max(metal::length(fold_line.xy), 0.05F) / burn.base.crease_width;
-        const float creased = smootherstep(burn.base.softening, burn.blisters.boiling + 0.3F * burn.base.softening, level) * metal::smoothstep(0.0F, 0.15F, noise(2.2F * shards, 6U))
+        const float across = 3.5F * shards * metal::abs(fold_line.w) / metal::max(metal::length(fold_line.xy), 0.05F) / burn.support.crease_width;
+        const float creased = smootherstep(burn.support.softening, burn.blisters.boiling + 0.3F * burn.support.softening, level) * metal::smoothstep(0.0F, 0.15F, noise(2.2F * shards, 6U))
                               * (1.0F - film.charred()) * metal::exp(-across * across);
-        const float rolled = metal::saturate(hole.edge / burn.base.roll);
+        const float rolled = metal::saturate(hole.edge / burn.support.roll);
         const float beaded = 2.0F * metal::sqrt(rolled * (1.0F - rolled));
 
         const float charred = burn.emulsion.opacity * film.charred() * metal::mix(1.0F, film.charred(), blisters.cores);
         const float scorched = burn.emulsion.scorch * smootherstep(burn.blisters.boiling, burn.emulsion.melting, level) * (1.0F - melted);
         const float speckled = burn.emulsion.grain * soft * (noise(0.09F * size, 26U) + 0.8F * noise(0.05F * size, 25U));
         const float blocking = (1.0F - 0.85F * cleared) * (burn.blisters.scattering * blisters.walls + speckled + crumbled) + (1.0F - cleared) * (charred + scorched)
-                               + burn.emulsion.ridge * metal::exp(-line * line) + burn.base.crease * creased + burn.base.bead * beaded;
+                               + burn.emulsion.ridge * metal::exp(-line * line) + burn.support.crease * creased + burn.support.bead * beaded;
         const float3 stain = float3(burn.dyes.browning) * (film.browned() * streaked * metal::mix(stretched, 1.0F, cleared)) + float3(burn.emulsion.soot) * metal::max(blocking, 0.0F);
         const float3 light = light_through(show, dye, left, stretched * (1.0F - cleared), stain);
 
