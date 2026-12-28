@@ -220,8 +220,6 @@ auto make_studio(const Library& library, const material_lighting& lighting) -> s
         const auto images = textures.empty() ? material_light_textures{} : textures[index];
         light.picture = {handle(borrowed(images.picture))};
         light.profile = {handle(borrowed(images.profile))};
-        light.mask = {handle(borrowed(images.mask))};
-        light.mask_distance *= lighting.size;
         light.center = stored((light.shape == metal_light_shape_distant ? 1.0F : lighting.size) * loaded(light.center));
         light.across = scaled(light.across);
         light.up = scaled(light.up);

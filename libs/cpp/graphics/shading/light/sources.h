@@ -7,6 +7,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -25,22 +26,30 @@ typedef struct metal_filtered_texture {
 } metal_filtered_texture;
 #endif
 
-enum { metal_most_lamps = 256 };
+enum { metal_most_lamps = 256, light_most_masks = 8 };
 
 typedef enum metal_light_shape : uint32_t { metal_light_shape_rectangle, metal_light_shape_ellipse, metal_light_shape_sphere, metal_light_shape_tube, metal_light_shape_distant } metal_light_shape;
+
+typedef struct light_mask {
+    metal_filtered_texture picture MEANING("Light each part lets pass, in color, as a window, a blind or leaves. Its rim goes on outside");
+    packed_float3 center MEANING("Where the middle of the picture stands, in meters");
+    uint32_t repeats MEANING("1 to repeat the picture over the whole plane in place of its rim");
+    packed_float3 across MEANING("Half its width in meters. Its direction is the right of the picture");
+    packed_float3 up MEANING("Half its height in meters");
+} light_mask;
 
 typedef struct metal_light {
     metal_filtered_texture picture MEANING("Emission across the face a point sees, which multiplies the radiance. Null for an even one");
     metal_filtered_texture profile MEANING("Intensity of a luminaire over its largest, the angle off the axis across from 0 to 180 degrees and the turn about it down. Null for the beam focus states");
-    metal_filtered_texture mask MEANING("Light a gobo in front of the lamp lets pass, whose edge goes on outside. Null for none. Distant lights take none");
+    DEVICE_POINTER(light_mask) masks MEANING("Address of the first mask before it. All of them hide the same lamp, so a bar behind a leaf hides nothing twice");
     metal_light_shape shape;
     float focus PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Power of the cosine off the axis of a face. 0 shines evenly, as a softbox does") USUAL(0.0F, 16.0F);
     packed_float3 center MEANING("Position in meters. Direction toward a distant light");
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Half the angle a distant light covers. 0.00465 for the sun") USUAL(0.0F, 0.1F);
     packed_float3 across MEANING("Half the width of a face in meters, half the length of a tube, or the radius of a sphere. Its direction is the right of the picture");
-    float mask_distance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Way from the lamp to its mask") USUAL(0.05F, 5.0F);
+    uint32_t mask_count PARAMETER(parameter_unit_one, 0U, light_most_masks, "Masks before it, which lie in a row");
     packed_float3 up MEANING("Half the height of a face in meters, or the radius of a tube. A face shines along across × up");
-    float mask_reach PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Half the width of the mask over half the width of the face") USUAL(0.5F, 20.0F);
+    uint32_t reserved;
     packed_float3 radiance MEANING("Light each point of the source sends into each direction, in W/(m² sr)");
     uint32_t emitter MEANING("Place of its spectrum in the list of lamp_emitter that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
 } metal_light;
@@ -67,6 +76,7 @@ typedef struct metal_studio {
 
 static_assert(sizeof(metal_studio) == 56U && alignof(metal_studio) == 4U);
 static_assert(sizeof(metal_filtered_texture) == 8U && alignof(metal_filtered_texture) == 8U);
+static_assert(sizeof(light_mask) == 48U && alignof(light_mask) == 8U && __builtin_offsetof(light_mask, across) == 24U);
 static_assert(sizeof(metal_light) == 96U && alignof(metal_light) == 8U);
 static_assert(__builtin_offsetof(metal_light, center) == 32U && __builtin_offsetof(metal_light, radiance) == 80U);
 static_assert(sizeof(metal_environment) == 48U && __builtin_offsetof(metal_environment, gain) == 32U);
@@ -277,6 +287,7 @@ struct Light {
     metal_light held;
 
     static constexpr constant uint most_corners = 24U;
+    static constexpr constant uint most_crossings = 16U;
 
     struct Face {
         float3 middle;
@@ -293,6 +304,14 @@ struct Light {
             const float2 projected(metal::dot(place, metal::cross(up, axis)), metal::dot(place, metal::cross(axis, across)));
             return safe_div(projected, float2(metal::length_squared(axis)), float2(INFINITY));
         }
+
+        auto reach(const float3 direction) const -> float { return safe_div(metal::dot(middle, normal()), metal::dot(direction, normal()), -1.0F); }
+    };
+
+    struct Crossing {
+        float2 place;
+        float texels;
+        bool between;
     };
 
     auto distant() const -> bool { return held.shape == metal_light_shape_distant; }
@@ -326,45 +345,78 @@ struct Light {
         return (held.focus > 0.0F ? metal::powr(cosine, held.focus) : 1.0F) * (metal::is_null_texture(held.profile) ? float3(1.0F) : measured());
     }
 
-    auto masked(const Face face, const float3 offset, const float3 toward, const float cosine, const float covered) const -> float3 {
-        const auto crossing = [&] {
-            const float away = metal::min(held.mask_distance / metal::max(cosine, FLT_EPSILON), metal::length(offset));
-            const float2 at = face.placed(offset + away * toward) / metal::max(held.mask_reach, FLT_MIN);
-            const float blurred = covered * (1.0F - safe_div(away, metal::length(offset))) / metal::max(held.mask_reach, FLT_MIN) * float(held.mask.get_width());
-            return filtered_radiance(held.mask, float2(0.5F, -0.5F) * at + 0.5F, metal::log2(metal::max(blurred, 1.0F)));
-        };
-        return distant() || metal::is_null_texture(held.mask) ? float3(1.0F) : crossing();
-    }
-
     auto emitted(const Face face, const float2 at, const float covered = 0.0F) const -> float3 {
         const float3 offset = face.at(at);
         const float3 toward = -safe_normalize(offset);
         const float cosine = metal::max(metal::dot(safe_normalize(face.normal()), toward), 0.0F);
         const auto pictured = [&] { return filtered_radiance(held.picture, float2(0.5F, -0.5F) * at + 0.5F, metal::log2(metal::max(covered * float(held.picture.get_width()), 1.0F))); };
-        return float3(held.radiance) * beamed(face, toward, cosine) * masked(face, offset, toward, cosine, covered) * (metal::is_null_texture(held.picture) ? float3(1.0F) : pictured());
+        return float3(held.radiance) * beamed(face, toward, cosine) * (metal::is_null_texture(held.picture) ? float3(1.0F) : pictured());
     }
 
-    auto shone(const Face face, const float2 at) const -> Light_sample {
+    // --- [MASKS]
+
+    auto crossed(const light_mask mask, const float3 point, const Face face, const float3 offset) const -> Crossing {
+        const Face plane{float3(mask.center) - point, float3(mask.across), float3(mask.up)};
+        const float reach = plane.reach(offset);
+        const float2 size(texture_extent(mask.picture));
+        const float narrowing = metal::length(plane.up) / metal::length(plane.across);
+        const float finest = metal::max(size.x * size.x * narrowing, size.y * size.y / narrowing);
+        const float spread = reach * reach * metal::abs(safe_div(metal::dot(area(face), offset), metal::dot(plane.normal(), offset)));
+        return {float2(0.5F, -0.5F) * plane.placed(reach * offset) + 0.5F, 0.25F * spread * finest, reach > 0.0F && (distant() || reach < 1.0F)};
+    }
+
+    auto masked(const float3 point, const Face face, const float3 offset, const float share) const -> float3 {
+        const auto passed = [&](const uint index, const float3 kept) {
+            const light_mask mask = held.masks[index];
+            const Crossing crossing = crossed(mask, point, face, offset);
+            const auto shown = [&] {
+                constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::address::repeat);
+                const float level = 0.5F * metal::log2(metal::max(share * crossing.texels, 1.0F));
+                return mask.repeats != 0U ? mask.picture.sample(around, crossing.place, metal::level(level)).rgb : filtered_radiance(mask.picture, crossing.place, level);
+            };
+            return crossing.between ? kept * shown() : kept;
+        };
+        return fold(Steps<light_most_masks>(held.mask_count), float3(1.0F), passed);
+    }
+
+    auto masked(const float3 point, const Face face) const -> float3 {
+        const float widest = fold(Steps<light_most_masks>(held.mask_count), 1.0F, [&](const uint index, const float most) {
+            const Crossing crossing = crossed(held.masks[index], point, face, face.middle);
+            return crossing.between ? metal::max(most, crossing.texels) : most;
+        });
+        const Steps<most_crossings> crossings(widest);
+        const float share = 1.0F / float(crossings.count);
+        return share * fold(crossings, float3(0.0F), [&](const uint index, const float3 sum) {
+            const float2 even = fibonacci_point(index, crossings.count, float2(0.5F)).square.yx;
+            return sum + masked(point, face, face.at(spot(even)), share);
+        });
+    }
+
+    // --- [SAMPLING]
+
+    auto area(const Face face) const -> float3 { return (round() ? M_PI_F : 4.0F) * face.normal(); }
+
+    auto spot(const float2 random) const -> float2 { return round() ? metal::sqrt(random.x) * bearing(math_tau * random.y) : 2.0F * random - 1.0F; }
+
+    auto shone(const float3 point, const Face face, const float2 at) const -> Light_sample {
         const float3 offset = face.at(at);
-        const float3 area = (round() ? M_PI_F : 4.0F) * face.normal();
         const float squared = metal::length_squared(offset);
         const float distance = metal::sqrt(squared);
-        const float facing = -metal::dot(area, offset);
-        const auto lit = [&] { return Light_sample{offset / distance, emitted(face, at), distant() ? INFINITY : distance, squared * distance / facing, held.emitter}; };
+        const float facing = -metal::dot(area(face), offset);
+        const auto lit = [&] {
+            return Light_sample{offset / distance, emitted(face, at) * masked(point, face, offset, 0.0F), distant() ? INFINITY : distance, squared * distance / facing, held.emitter};
+        };
         return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
     }
 
-    auto sample(const float3 point, const float2 random) const -> Light_sample {
-        return shone(seen_from(point), round() ? metal::sqrt(random.x) * bearing(math_tau * random.y) : 2.0F * random - 1.0F);
-    }
+    auto sample(const float3 point, const float2 random) const -> Light_sample { return shone(point, seen_from(point), spot(random)); }
 
     auto found(const float3 point, const float3 direction) const -> Light_sample {
         const Face face = seen_from(point);
-        const float3 normal = face.normal();
-        const float distance = safe_div(metal::dot(face.middle, normal), metal::dot(direction, normal), -1.0F);
+        const float distance = face.reach(direction);
         const float2 at = face.placed(distance * direction);
         const bool covered = round() ? metal::length_squared(at) <= 1.0F : metal::all(metal::abs(at) <= 1.0F);
-        return distance > 0.0F && covered ? shone(face, at) : Light_sample::absent(direction);
+        return distance > 0.0F && covered ? shone(point, face, at) : Light_sample::absent(direction);
     }
 
     template <typename To_cosine>
@@ -413,7 +465,7 @@ struct Light {
             const float distance = metal::length(face.middle);
             const float escaped = bends ? metal::min(share / lobe.escaping().share, 1.0F) : share;
             const float flashing = sparkle(lobe.inward(face.middle / distance), metal::sqrt(metal::length(face.normal())) / (distance * lobe.index));
-            return flashing * escaped * emitted(face, float2(0.0F), 1.0F);
+            return flashing * escaped * emitted(face, float2(0.0F), 1.0F) * masked(point, face);
         };
         return share > 0.0F ? shining() : float3(0.0F);
     }

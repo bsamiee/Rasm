@@ -25,6 +25,7 @@ extern "C" {
 #ifdef __METAL_VERSION__
 typedef metal::texture2d<float, metal::access::read> metal_table_texture;
 typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
+#define DEVICE_POINTER(type) const device type*
 #else
 #if !__STDC_HOSTED__ || !__has_include(<math.h>)
 typedef struct packed_float2 {
@@ -76,6 +77,8 @@ typedef struct metal_table_texture {
 typedef struct metal_table_texture_3d {
     uint64_t handle;
 } metal_table_texture_3d;
+
+#define DEVICE_POINTER(type) uint64_t
 #endif
 
 typedef packed_float4 metal_packed_quaternion;

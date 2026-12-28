@@ -101,8 +101,8 @@ extension LayerLamp {
         let packed = { (value: SIMD3<Float>) in packed_float3(x: value.x, y: value.y, z: value.z) }
         let none = metal_filtered_texture(handle: 0)
         return metal_light(
-            picture: none, profile: none, mask: none, shape: source.shape, focus: max(focus, 0), center: packed(source.center), angular_radius: source.radius, across: packed(source.across),
-            mask_distance: 0, up: packed(source.up), mask_reach: 0, radiance: packed(source.covered > 0 ? arriving / source.covered : .zero), emitter: 0)
+            picture: none, profile: none, masks: 0, shape: source.shape, focus: max(focus, 0), center: packed(source.center), angular_radius: source.radius, across: packed(source.across),
+            mask_count: 0, up: packed(source.up), reserved: 0, radiance: packed(source.covered > 0 ? arriving / source.covered : .zero), emitter: 0)
     }
 
     private func source(in size: CGSize, context: EffectContext) -> Source {
