@@ -118,9 +118,6 @@ public static class Ramps {
     internal static ColorRamp Between(Unicolour low, Unicolour high, params ReadOnlySpan<float> positions)
         => Sampled(at => low.Mix(high, ColourSpace.RgbLinear, at), positions.IsEmpty ? [0f, 1f] : positions);
 
-    internal static ColorRamp Stops(params Seq<(float Position, Unicolour Color)> stops)
-        => Linear(stops.Map(static stop => new RampStop(stop.Color, Fraction.Clamped(stop.Position))));
-
     public static float Share(float value, float low, float high) => float.Clamp((value - low) / (high - low), 0f, 1f);
 
     private static ColorRamp.Smooth Linear(params Seq<RampStop> stops) => new(stops) { Space = ColourSpace.RgbLinear };

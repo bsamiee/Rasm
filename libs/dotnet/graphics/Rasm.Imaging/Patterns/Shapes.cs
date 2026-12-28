@@ -39,11 +39,6 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
         Matrix3x2 laid = Matrix3x2.CreateRotation((float)Rotation.Radians) * Matrix3x2.CreateTranslation(DistanceField.Point(extent, Center)) * Matrix3x2.CreateScale(1f, -1f);
         return Field.Of(new field_ramp { shape = shape, basis = field_basis.side, start = new Vector3(Vector2.Transform(start, laid), 0f), end = new Vector3(Vector2.Transform(end, laid), 0f) });
     }
-
-    public Matrix3x2 Shares(PixelExtent extent)
-        => Matrix3x2.CreateRotation((float)Rotation.Radians) * Matrix3x2.CreateScale(new Vector2(extent.ShortSide, -extent.ShortSide))
-            * Matrix3x2.CreateTranslation(extent.Point(Center.Vector))
-            * Matrix3x2.CreateScale(new Vector2(1f / extent.Width, 1f / extent.Height));
 }
 
 [SmartEnum<string>]

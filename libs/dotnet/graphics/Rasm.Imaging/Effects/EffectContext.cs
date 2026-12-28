@@ -117,11 +117,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Matrix3x2 Frame(FieldPlacement placement)
         => Window.Fold(placement.Frame(Canvas), static (frame, held) => Matrix3x2.CreateTranslation(held.Origin.X, held.Origin.Y) * frame);
 
-    [Description("Turns a point of the placement into a share of the drawn window")]
-    public Matrix3x2 Shares(FieldPlacement placement)
-        => Window.Fold(placement.Shares(Canvas), (shares, held) => shares * Matrix3x2.CreateScale(held.Extent.Width, held.Extent.Height)
-            * Matrix3x2.CreateTranslation(-held.Origin.X, -held.Origin.Y) * Matrix3x2.CreateScale(1f / Extent.Width, 1f / Extent.Height));
-
     [Description("Camera that faces a picture nobody took a camera for. The origin of its world stands at the placement, z runs up the picture, y into it, and the short side spans a distance")]
     internal Fin<Camera> Flat(FieldPlacement placement, UnitsNet.Length side) {
         float meters = (float)side.Meters;
