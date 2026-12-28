@@ -80,10 +80,11 @@ public sealed class MaterialOrderTests : IDisposable {
     }
 
     [Fact]
-    public async Task ADesignOnNoWallListsOneRepeatOfItsBond() {
+    public async Task ADesignOnNoWallListsOneRepeatOfItsBondWithAWholeJointAcrossEachBorder() {
         MaterialPieces listed = await MaterialPieces.Of(Stacked(), new LayoutRequest()).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(0.01, Assert.Single(listed.Pieces).Outline.Area, 1e-6);
+        Assert.Equal([0.06, 0.21], listed.Middles().Subpaths.Map(static line => double.Round(Complex.Abs(line.Segments[^1].End - line.Start), 6)).Order());
         Assert.Equal((0.21, 0.06), (listed.Repeat.Width.Map(static side => double.Round(side.Meters, 6)).IfNone(0d), listed.Repeat.Height.Map(static side => double.Round(side.Meters, 6)).IfNone(0d)));
     }
 
