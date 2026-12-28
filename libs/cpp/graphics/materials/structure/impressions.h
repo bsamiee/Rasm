@@ -191,7 +191,8 @@ typedef struct ROLE(wear, 1.5F) SUBJECT(relief) material_tracks {
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a crossing from the direction of its ways");
     uint32_t crossings PARAMETER(parameter_unit_one, 0, material_track_crossings, "Times the ground was crossed, the first on the ways stated and each other on ways of its own");
     float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water filled as they passed, where the ground was wetter then than now");
-    material_bearing strength MEANING("Strength of what they press into, taken from its hardness, its water and the air of what lies loose where no pressure is stated, so tracks meet snow, clay or bare stone as each lies there");
+    material_bearing strength MEANING("Strength of what they press into, taken from its hardness, its water and the air of what lies loose where no pressure is stated, so tracks meet snow, clay or "
+                                      "bare stone as each lies there");
     material_shrinkage breaking MEANING("How plates that had dried, or a crust of the depth stated, break under them");
     STAGE
 } material_tracks;
@@ -208,7 +209,8 @@ ROWS(material_imprint);
 
 typedef struct ROLE(finish, 0.4F) SUBJECT(relief) material_imprints {
     material_imprint_rows marks MEANING("What was pressed in, in the order it was done, each meeting the ground as the ones before it left it");
-    material_bearing strength MEANING("Strength of what they press into, taken from its hardness, its water and the air of what lies loose where no pressure is stated, so tracks meet snow, clay or bare stone as each lies there");
+    material_bearing strength MEANING("Strength of what they press into, taken from its hardness, its water and the air of what lies loose where no pressure is stated, so tracks meet snow, clay or "
+                                      "bare stone as each lies there");
     material_shrinkage breaking MEANING("How plates that had dried, or a crust of the depth stated, break under them");
     float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water filled as they pressed, where the ground was wetter then than now");
     uint32_t seed SEED("Draw of the crumbs");
