@@ -270,7 +270,7 @@
                     "stage": "field_shape",
                     "figures": [
                         { "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.02, 0.0], "[1]": [0.0, 2.4], "[2]": [0.0, 1.2] } }, "second": [1.0, 0.0, 1.0, 0.0] } },
-                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.003, 0.003, 2.0, 0.0] } }
+                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [0.0, -1.2] } }, "first": [0.003, 0.003, 2.0, 0.0] } }
                     ],
                     "depth": 1
                 }
