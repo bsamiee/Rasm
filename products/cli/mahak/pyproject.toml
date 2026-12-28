@@ -32,7 +32,6 @@ dependencies = [
     # --- [COMMANDS]
 
     "cyclopts>=5.5.1",            # App and options of the `mahak` script
-    "platformdirs>=4.14.5",       # Per-user cache folder kits are kept in by content
 ]
 
 [project.scripts]

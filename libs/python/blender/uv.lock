@@ -1975,7 +1975,6 @@ dependencies = [
     { name = "msgspec" },
     { name = "numpy" },
     { name = "openimageio" },
-    { name = "platformdirs" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
