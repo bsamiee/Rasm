@@ -48,7 +48,7 @@ auto request_of(rhino_loft_kind kind, rhino_loft_simplification simplification) 
         .start = natural,
         .end = natural,
         .tolerance = tolerance,
-        .angle_tolerance = 1.0e-2,
+        .angle_tolerance_radians = 1.0e-2,
         .refit_tolerance = simplification == rhino_loft_simplification_refit ? tolerance : 0.0,
         .rebuild_points = 10,
         .kind = kind,

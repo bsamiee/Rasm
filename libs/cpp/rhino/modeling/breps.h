@@ -19,13 +19,13 @@ extern "C" {
 
 typedef enum rhino_tangent_direction : uint32_t { rhino_tangent_direction_automatic, rhino_tangent_direction_isocurve, rhino_tangent_direction_perpendicular } rhino_tangent_direction;
 
-typedef struct rhino_edge_link {
+typedef struct rhino_edge_chain_link {
     int32_t trim;
     bool reversed;
     uint8_t reserved[3];
-} rhino_edge_link;
+} rhino_edge_chain_link;
 
-typedef struct rhino_edge_tangents {
+typedef struct rhino_edge_chain_sample {
     rhino_point point;
     rhino_vector tangent;
     rhino_vector binormal;
@@ -41,7 +41,7 @@ typedef struct rhino_edge_tangents {
     rhino_vector2d uv;
     int32_t face;
     int32_t edge;
-} rhino_edge_tangents;
+} rhino_edge_chain_sample;
 
 typedef struct rhino_edge_chain_refusal {
     int32_t link;
@@ -127,12 +127,12 @@ typedef struct rhino_face_bend {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_edge_chain_evaluate(const void* brep,
-    const rhino_edge_link* _Nullable chain,
+    const rhino_edge_chain_link* _Nullable chain,
     size_t link_count,
     rhino_tangent_direction direction,
     const double* _Nullable parameters,
     size_t sample_count,
-    rhino_rows tangents,
+    rhino_rows samples,
     rhino_edge_chain_refusal* refusal);
 
 [[gnu::nothrow]] rhino_status rhino_brep_edit_apply(const void* brep, const rhino_brep_edit* edit, void* _Nullable* _Nonnull result, bool* _Nullable complete);

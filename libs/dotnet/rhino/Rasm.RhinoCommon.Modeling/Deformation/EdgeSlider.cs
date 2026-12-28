@@ -37,7 +37,8 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
     private EdgeSlider(Handle handle) => _handle = handle;
 
     public static IO<EdgeSlider<TGeometry>> Open(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
-        => Scopes.Acquired(IO.lift(() => Created(geometry, components, minimumEdgeLength))).Map(static handle => new EdgeSlider<TGeometry>(handle));
+        => Scopes.Acquired(Scopes.Acquired(Calls.Copied(geometry)).Bind(own => IO.lift(() => Created(own, components, minimumEdgeLength))).Bracket())
+            .Map(static handle => new EdgeSlider<TGeometry>(handle));
 
     private static Fin<Handle> Created(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
         => from valid in geometry.Within(components)

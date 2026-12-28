@@ -169,7 +169,9 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 
     private IO<SubDEditResult> Detached(Conditions conditions, SubD subject, bool report)
         => Calls.OnGeometry([subject], IO.lift(() => Fault.Unless(Chains.ForAll(chain => chain.BelongsTo(subject)), RhinoReason.Mismatched, this))
-            .Bind(_ => Staged(conditions, subject, report, detached: true)));
+            .Bind(_ => this is Offset
+                ? Staged(conditions, subject, report)
+                : EditSequence<SubD>.Stage.Apply(subject, copy => Staged(conditions, copy, report)).Map(static outcome => outcome.Result)));
 
     private Seq<SubDChain> Chains => this switch {
         Bridge bridge => [bridge.From, bridge.To],
@@ -190,7 +192,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         staged.UpdateSurfaceMeshCache(lazyUpdate: true);
     }
 
-    private IO<SubDEditResult> Staged(Conditions conditions, SubD staged, bool report = false, bool detached = false) {
+    private IO<SubDEditResult> Staged(Conditions conditions, SubD staged, bool report = false) {
         IO<SubDEditResult> Unchanged<T>(IO<T> edit) => edit.Map(_ => new SubDEditResult(staged, [], Some((true, Seq<(ComponentIndex, ComponentIndex)>()))));
 
         IO<SubDEditResult> Unmapped<T>(IO<T> edit)
@@ -200,14 +202,13 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 
         IO<SubDEditResult> Applied(rhino_subd_edit_kind kind, rhino_subd_edit_parameters parameters,
             Seq<(ComponentIndex Component, bool Reversed)> rows = default)
-            => IO.lift(() => staged.Within(rows.Map(static row => row.Component))).Bind(_ => Natively(staged, kind, parameters, rows, detached, report));
+            => IO.lift(() => staged.Within(rows.Map(static row => row.Component))).Bind(_ => Natively(staged, kind, parameters, rows, report));
 
         IO<SubDEditResult> Joined(rhino_subd_edit_kind kind, SubDChain first, SubDChain second, rhino_subd_edit_parameters parameters)
             => IO.lift(() => Paired(staged, first, second)).Bind(_ => {
                 bool complete = this is Weld { RequireAll: true };
-                IO<SubDEditResult> edit = Natively(staged, kind, parameters, Directed(first.Edges + second.Edges), detached || complete, report || complete);
-                return complete ? Scopes.Transfer(edit, made => IO.lift(Fault.Unless(made.Affected.Exists(count => count == first.Edges.Count),
-                    RhinoReason.Declined, (Expected: first.Edges.Count, made.Affected)).Map(_ => made))) : edit;
+                return Natively(staged, kind, parameters, Directed(first.Edges + second.Edges), report || complete).Bind(made => IO.lift(
+                    Fault.Unless(!complete || made.Affected.Exists(count => count == first.Edges.Count), RhinoReason.Declined, (Expected: first.Edges.Count, made.Affected)).Map(_ => made)));
             });
 
         IO<Seq<int>> Held(ComponentIndexType kind, Seq<uint> ids) => IO.lift(() => staged.Within(kind, ids.Map(static id => unchecked((int)id))));
@@ -235,7 +236,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 patch = new() { style = (byte)patch.Style, edge_tag = (byte)patch.EdgeTag },
             }, Ids(ComponentIndexType.SubdEdge, patch.Edges)),
             Bridge { EdgeTag: SubDEdgeTag.Smooth } bridge when Native.Available => Joined(rhino_subd_edit_kind.bridge, bridge.From, bridge.To, new() {
-                bridge = new() { first_count = (nuint)bridge.From.Edges.Count, edge_tag = (byte)bridge.BoundaryTag },
+                join = new() { first_count = (nuint)bridge.From.Edges.Count, edge_tag = (byte)bridge.BoundaryTag },
             }),
             Weld weld when weld.Location is not (>= 0d and <= 1d) => IO.fail<SubDEditResult>(Fault.Of(RhinoReason.OutOfRange, weld.Location)),
             Weld weld => Joined(rhino_subd_edit_kind.weld, weld.Kept, weld.Dropped, new() {
@@ -257,7 +258,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             Separate separate => Applied(rhino_subd_edit_kind.separate, default, Ids(ComponentIndexType.SubdEdge, separate.Edges)),
             Merge merge => Applied(rhino_subd_edit_kind.merge, new() {
                 merge = new() {
-                    distance = merge.Distance, aspect = merge.Aspect, angle = merge.Angle,
+                    distance = merge.Distance, aspect = merge.Aspect, angle_radians = merge.Angle,
                     boundaries = merge.Boundaries, crease_edges = merge.CreaseEdges, smooth_edges = merge.SmoothEdges,
                 },
             }),
@@ -277,7 +278,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             FollowSymmetry follow => Applied(rhino_subd_edit_kind.follow_symmetry, new() { permit_topology_change = follow.PermitTopologyChange }, Ids(ComponentIndexType.SubdVertex, follow.Moved)),
             Tag { At.IsEmpty: true, Value: SubDEdgeTag.Smooth } when Native.Available => Applied(rhino_subd_edit_kind.remove_creases, default),
             Offset offset => Calls.Of(() => staged.Offset(offset.Distance, offset.Solid)).Map(made => new SubDEditResult(made, report ? Every(made) : [])),
-            _ when detached => EditSequence<SubD>.Stage.Apply(staged, copy => Staged(conditions, copy, report)).Map(static outcome => outcome.Result),
             Patch patch => IO.lift(() => SubDChain.Sorted(staged, patch.Edges).Bind(chains => patch.Style switch {
                 SubDPatchStyle.SingleFace when chains is [var loop] && SubDChain.Looped(loop) && loop.Count == patch.Edges.Count && loop.ForAll(static edge => edge.FaceCount is 1)
                     => Fin.Succ(SubDChain.Bounding(loop)),
@@ -379,37 +379,26 @@ public closed record SubDEdit : GeometryEdit<SubD> {
     private static Seq<(ComponentIndex Component, bool Reversed)> Directed(Seq<(uint Edge, bool Reversed)> edges)
         => edges.Map(static row => (new ComponentIndex(ComponentIndexType.SubdEdge, unchecked((int)row.Edge)), row.Reversed));
 
-    private unsafe IO<SubDEditResult> Natively(SubD subject, rhino_subd_edit_kind kind, rhino_subd_edit_parameters parameters,
-        Seq<(ComponentIndex Component, bool Reversed)> components, bool detached, bool report) {
-        rhino_subd_component[] rows = [.. components.Map(static row => new rhino_subd_component {
-            type = (int)row.Component.ComponentIndexType, id = row.Component.Index, reversed = row.Reversed,
-        })];
+    private unsafe IO<SubDEditResult> Natively(SubD staged, rhino_subd_edit_kind kind, rhino_subd_edit_parameters parameters,
+        Seq<(ComponentIndex Component, bool Reversed)> components, bool report) {
+        rhino_subd_component[] rows = [.. components.Map(static row => new rhino_subd_component { component = row.Component, reversed = row.Reversed })];
 
-        rhino_status Apply(rhino_subd_edit_report* receipt, rhino_rows changes, void** result, int* refused) {
+        rhino_status Apply(rhino_subd_edit_report* receipt, rhino_rows changes, int* refused) {
             fixed (rhino_subd_component* first = rows) {
                 rhino_subd_edit edit = new() { kind = kind, parameters = parameters, components = first, count = (nuint)rows.Length };
-                return ModelingNative.rhino_subd_edit_apply(
-                    (void*)(result is null ? Interop.NativeGeometryNonConstPointer(subject) : Interop.NativeGeometryConstPointer(subject)),
-                    &edit, receipt, changes, result, refused);
+                return ModelingNative.rhino_subd_edit_apply((void*)Interop.NativeGeometryNonConstPointer(staged), &edit, receipt, changes, refused);
             }
         }
 
-        return report
-            ? Shapes<SubD>.Reported(result => Operations.Refusing(refused => Native.Rows<rhino_subd_edit_report, rhino_subd_change, rhino_subd_change>(
-                this, static row => row, (receipt, changes) => Apply(receipt, changes, result, refused), subject))
-                .Bind(answer => Conversions.Known(answer.Value.correspondence).Map(quality => (answer.Rows, Receipt: answer.Value, Quality: quality))))
-                .Map(static outcome => {
-                    (Seq<rhino_subd_change> changes, rhino_subd_edit_report receipt, rhino_subd_correspondence_kind quality) = outcome.Report;
-                    Seq<ComponentIndex> added = changes.Filter(static row => row.added).Map(static row => row.target).Strict();
-                    Seq<(ComponentIndex Source, ComponentIndex Target)> pairs = changes.Filter(static row => row.paired).Map(static row => (row.source, row.target)).Strict();
-                    return new SubDEditResult(outcome.Value, added, quality is rhino_subd_correspondence_kind.unknown ? None : Some((quality is rhino_subd_correspondence_kind.exact, pairs))) {
-                        Affected = Conversions.Present(receipt.has_affected_count, receipt.affected),
-                    };
-                })
-            : IO.lift(() => Operations.Refusing(refused => detached
-                    ? Native.Geometry<SubD>(this, result => Apply(receipt: null, default, (void**)result, refused), subject)
-                    : Native.Value<byte>(this, _ => Apply(receipt: null, default, result: null, refused), subject).Map(_ => subject)))
-                .Map(static value => new SubDEditResult(value, []));
+        return IO.lift(() => Operations.Refusing(refused => report
+            ? Native.Rows<rhino_subd_edit_report, rhino_subd_change, rhino_subd_change>(this, static row => row, (receipt, changes) => Apply(receipt, changes, refused), staged)
+                .Bind(answer => Conversions.Known(answer.Value.correspondence).Map(quality => new SubDEditResult(staged,
+                    answer.Rows.Filter(static row => row.added).Map(static row => row.target).Strict(),
+                    quality is rhino_subd_correspondence_kind.unknown ? None : Some((quality is rhino_subd_correspondence_kind.exact,
+                        answer.Rows.Filter(static row => row.paired).Map(static row => (row.source, row.target)).Strict()))) {
+                    Affected = Conversions.Present(answer.Value.has_affected_count, answer.Value.affected),
+                }))
+            : Native.Value<byte>(this, _ => Apply(receipt: null, default, refused), staged).Map(_ => new SubDEditResult(staged, []))));
     }
 }
 
@@ -429,10 +418,10 @@ public closed record SubDSymmetry {
             .Bind(static found => found.Traverse(static state => Raised(state.symmetry).Map(symmetry => (Symmetry: symmetry, Holds: state.holds))).As())));
 
     public static unsafe IO<Seq<ComponentIndex>> Sets(SubD subd, Seq<ComponentIndex> components)
-        => Calls.OnGeometry([subd], IO.lift(() => subd.Within(components).Bind(held => Native.Rows<ComponentIndex, ComponentIndex>(subd.ObjectType, static row => row, rows => {
+        => Scopes.Acquired(Calls.Copied(subd)).Bind(own => IO.lift(() => own.Within(components).Bind(held => Native.Rows<ComponentIndex, ComponentIndex>(own.ObjectType, static row => row, rows => {
             fixed (ComponentIndex* first = held.AsSpan())
-                return ModelingNative.rhino_subd_symmetry_sets_read((void*)Interop.NativeGeometryConstPointer(subd), first, (nuint)held.Count, *rows);
-        }, subd))));
+                return ModelingNative.rhino_subd_symmetry_sets_read((void*)Interop.NativeGeometryConstPointer(own), first, (nuint)held.Count, *rows);
+        }, own)))).Bracket();
 
     private static Fin<SubDSymmetry> Raised(rhino_subd_symmetry lowered)
         => Conversions.Known(lowered.kind).Map<SubDSymmetry>(kind => kind switch {
@@ -455,8 +444,8 @@ public closed record SubDSymmetry {
 
 public static class SubDPreview {
     public static unsafe IO<Unit> Show(RhinoDoc document, Guid subject, Option<SubD> preview)
-        => IO.lift(() => Native.Value<Unit>(subject, _ => ModelingNative.rhino_subd_dynamic_display_set(
+        => Scopes.Acquired(preview.Traverse(static shown => Calls.Copied(shown)).As()).Bind(held => IO.lift(() => Native.Value<Unit>(subject, _ => ModelingNative.rhino_subd_dynamic_display_set(
                 new() { document = document.RuntimeSerialNumber, id = subject },
-                (void*)preview.Map(static shown => Interop.NativeGeometryConstPointer(shown)).IfNone(nint.Zero)), preview))
-            .OnMainThread;
+                (void*)held.Map(static shown => Interop.NativeGeometryConstPointer(shown)).IfNone(nint.Zero)), held)))
+            .Bracket().OnMainThread;
 }

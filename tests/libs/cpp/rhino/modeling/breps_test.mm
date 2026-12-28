@@ -15,6 +15,7 @@
 
 #include "geometry.hpp"
 #include "rhino/modeling/breps.h"
+#include "rhino/modeling/surfaces.h"
 #include "rhino_host/library_session.hpp"
 #include "testing/string_makers.hpp"
 
@@ -140,7 +141,7 @@ TEST_CASE("A refused brep edit names the row that caused it", "[modeling][brep]"
         CHECK(refused == 1);
     }
     SECTION("An edge chain names the missing trim, and then the sample past its end") {
-        const auto link = [](std::int32_t trim) static { return rhino_edge_link{.trim = trim, .reversed = false, .reserved = {}}; };
+        const auto link = [](std::int32_t trim) static { return rhino_edge_chain_link{.trim = trim, .reversed = false, .reserved = {}}; };
         const auto [trims, positions, link_refused, sample_refused] = GENERATE_COPY(table<std::array<std::int32_t, 2>, std::array<double, 2>, std::int32_t, std::int32_t>(
             {{std::array{0, brep->m_T.Count()}, std::array{0.0, 1.0}, 1, -1}, {std::array{0, 1}, std::array{0.0, 1.5}, -1, 1}}));
         const std::array chain{link(trims[0]), link(trims[1])};
@@ -152,5 +153,15 @@ TEST_CASE("A refused brep edit names the row that caused it", "[modeling][brep]"
         CHECK(deliveries == 0U);
         CHECK(refusal.link == link_refused);
         CHECK(refusal.sample == sample_refused);
+    }
+    SECTION("A brep whose trim names a missing edge is refused before Rhino reads it") {
+        brep->m_T[0].m_ei = brep->m_E.Count();
+        const std::array constraints{through(ON_2dPoint{1.0, 1.0}, ON_3dPoint{1.0, 1.0, 0.5})};
+        const auto bend = bend_of(constraints);
+        const rhino_brep_edit unnest{.kind = rhino_brep_edit_kind_unnest, .reserved = 0U, .data = {.unnest = {.curves = rhino_unnest_curves_both, .extract_single_segments = false, .reserved = {}}}};
+        std::int32_t refused{};
+        test::expect_geometry_refusal(rhino_status_invalid, [&](void*& output) { return rhino_brep_face_bend(brep.get(), &bend, &output, &refused); });
+        test::expect_geometry_refusal(rhino_status_invalid, [&](void*& output) { return rhino_brep_edit_apply(brep.get(), &unnest, &output, nullptr); });
+        test::expect_geometry_refusal(rhino_status_invalid, [&](void*& output) { return rhino_fit_create(brep.get(), rhino_fit_kind_straighten, tolerance, &output); });
     }
 }

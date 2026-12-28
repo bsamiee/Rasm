@@ -77,6 +77,19 @@ public sealed class SubDEditTests {
         Assert.Equal(2, caps.Faces.Count);
     }
 
+    [Fact]
+    public async Task CopiesOfOneCageSubdividedOnSeveralThreadsMatchTheCopyMadeAlone() {
+        using SubD? shared = SubD.CreateSubDBox(new Box(Plane.WorldXY, new Interval(0, 5), new Interval(0, 3), new Interval(0, 8)), SubDEdgeSharpness.CreaseValue, 16, 16, 16);
+        Assert.NotNull(shared);
+        SubDEdit.Subdivide divide = new();
+        using SubD alone = await RhinoHost.RunAsync(divide.Run(ModelGrid.Model, shared));
+        SubD[] together = await Fixtures.TogetherAsync([.. Enumerable.Repeat<Func<Task<SubD>>>(() => RhinoHost.RunAsync(divide.Run(ModelGrid.Model, shared)), 8)]);
+        Assert.All(together, made => {
+            using SubD copy = made;
+            Assert.Equal(alone.Vertices.Select(static vertex => (vertex.Id, vertex.ControlNetPoint)), copy.Vertices.Select(static vertex => (vertex.Id, vertex.ControlNetPoint)));
+        });
+    }
+
 #if !WINDOWS
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
