@@ -74,7 +74,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         return {packed_float3(low + float3(share, element.draw.w) * size), -gain, packed_float3(0.0F), safe_div(element.size, starts.size), 0.0F, left};
     };
     const auto first = [&] {
-        const effect_ribbon_station placed = birth(0U, lasting.y);
+        const effect_ribbon_station placed = birth(0U, ending > 0.0F ? lasting.y : 1.0F);
         history[start + last] = placed;
         return placed;
     };
@@ -149,7 +149,8 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float thin = 1.0F - look.taper * (1.0F - shade);
     const float left = look.fading > 0.0F ? metal::powr(metal::saturate(station.left), look.fading) : 1.0F;
     const auto scaled = [&] { return Value_colors{look.speeds, metal_table_texture{}, {{knots, look.knots, 0U}, look.blend, field_measure_value}}.at(station.speed); };
-    const float4 ink = look.knots != 0U ? scaled() : metal::mix(float4(look.tip), float4(look.root), shade);
+    const float4 along = metal::mix(float4(look.tip), float4(look.root), shade);
+    const float4 ink = look.knots != 0U ? scaled() * along : along;
     const half4 color = half4(premultiply(float4(ink.rgb * metal::abs(own.w), ink.a), thin * thin * left));
     const float4 offset = look.in_box != 0U ? section.offset : float4(heading * ndc_per_pixel * section.clip.w, 0.0F, 0.0F);
     const float4 reach = look.width * station.width * thin * side * offset;

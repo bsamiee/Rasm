@@ -46,7 +46,7 @@ extension Field {
         return below(over: extent).reduce(Contents(isFramed: isDrawn || isLaid, isShared: bases[record.name] != nil)) { held, next in held.beside(next.contents(over: extent)) }
     }
 
-    private func framed(over extent: SIMD2<Float>) -> [Field] {
+    fileprivate func framed(over extent: SIMD2<Float>) -> [Field] {
         let contents = contents(over: extent)
         return switch (contents.isFramed, contents.isShared) {
         case (false, _): []

@@ -41,7 +41,7 @@ internal import Synchronization
     public var samples: Int = 8
     public var clock: SimulationClock = SimulationClock(mostSteps: 32)
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver { (ripples?.heights.drivers ?? []).union(.clock) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let linear = shading_color_encoding()
