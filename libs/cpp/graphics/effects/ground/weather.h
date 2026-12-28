@@ -28,7 +28,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_ground_weather_r
     effect_ground_weather_role_picture MEANING("The scene after the weather"),
     effect_ground_weather_role_scene MEANING("Light of the dry scene, premultiplied, which the caller gives"),
     effect_ground_weather_role_depth MEANING("Depth of the scene, coded as the view states. Without it the ground is level, at the height the scene states"),
-    effect_ground_weather_role_whole MEANING("Light of the whole picture at any size, which the caller gives for a tile. Smaller levels make it finer and cheaper. Without it wet ground mirrors the tile alone"),
+    effect_ground_weather_role_whole
+    MEANING("Light of the whole picture at any size, which the caller gives for a tile. Smaller levels make it finer and cheaper. Without it wet ground mirrors the tile alone"),
     effect_ground_weather_role_whole_depth MEANING("Depth of the whole picture, coded as its view states, which goes with that light"),
     effect_ground_weather_role_normals MEANING("Unit normals of the scene, y up, which the caller gives. Without them they follow from the depth"),
     effect_ground_weather_role_sky MEANING("Share of the sky each place sees, in red. Without it the sky is open"),

@@ -21,7 +21,5 @@
         "harbor": { "base": "breeze", "synonyms": ["port", "marina"], "wind": { "velocity": [4.0, 0.0, 1.5] }, "fetch": 1500.0, "depth": 8.0, "shortest": 0.02, "swells": ["round_the_mole"] },
         "storm": { "base": "breeze", "synonyms": ["gale"], "wind": { "velocity": [19.0, 0.0, 6.0], "gustiness": 0.3 }, "fetch": 800000.0, "depth": 200.0, "swells": ["far_storm"] }
     },
-    "simulation_foam": {
-        "whitecaps": { "window": { "size": 120.0, "rings": 4 }, "breaking": [0.35, 0.9], "drift": [0.15, 0.05], "half_life": 4.0 }
-    }
+    "simulation_foam": { "whitecaps": { "window": { "size": 120.0, "rings": 4 }, "breaking": [0.35, 0.9], "drift": [0.15, 0.05], "half_life": 4.0 } }
 }
