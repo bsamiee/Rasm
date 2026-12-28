@@ -251,8 +251,9 @@
                 {
                     "stage": "material_layer",
                     "name": "plaster_repair",
+                    "source": "12 mm over brick and tile that stand 0.1 m high, of which it levels eight tenths",
                     "share": { "field": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "patch", "softness": 0.004, "share": 1.0 } },
-                    "thickness": 0.012,
+                    "thickness": 0.092,
                     "leveling": 0.8,
                     "blend": 0.002,
                     "with": [

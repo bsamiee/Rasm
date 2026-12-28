@@ -17,7 +17,7 @@
             },
             "stages": [
                 {
-                    "stage": "material_layer",
+                    "stage": "material_mixture",
                     "name": "lost",
                     "share": {
                         "field": "bed",
@@ -27,9 +27,11 @@
                         ],
                         "blend": "linear"
                     },
-                    "thickness": { "field": "depth" },
-                    "leveling": 1.0,
-                    "with": [{ "stage": "material_plaster", "base": "keyed_scratch_coat", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": { "field": "gypsum" } } } } } } }]
+                    "contrast": 1.0,
+                    "with": [
+                        { "stage": "material_plaster", "base": "keyed_scratch_coat", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": "gypsum" } } } } } },
+                        { "stage": "material_displacement", "source": "The bed is 10 mm of gypsum, so its foot lies that much deeper than its face", "height": { "field": { "stage": "field_combination", "operation": "difference", "first": "depth", "other": 0.01, "share": 1.0 } } }
+                    ]
                 }
             ]
         },

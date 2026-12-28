@@ -483,7 +483,7 @@
             "stages": [
                 { "chain": "bathhouse_plaster" },
                 {
-                    "stage": "material_layer",
+                    "stage": "material_mixture",
                     "name": "stone_wall",
                     "share": {
                         "field": "forward",
@@ -493,12 +493,11 @@
                         ],
                         "blend": "linear"
                     },
-                    "thickness": 0.0,
-                    "leveling": 1.0,
+                    "contrast": 1.0,
                     "with": [{ "chain": "bathhouse_stone" }]
                 },
                 {
-                    "stage": "material_layer",
+                    "stage": "material_mixture",
                     "name": "floor",
                     "share": {
                         "field": "up",
@@ -508,12 +507,11 @@
                         ],
                         "blend": "linear"
                     },
-                    "thickness": 0.0,
-                    "leveling": 1.0,
+                    "contrast": 1.0,
                     "with": [{ "stage": "material_terrazzo", "base": "mended_terrazzo", "strips": ["brass"], "panels": { "joint": [0.0064, 0.0064] } }, { "chain": "terrazzo_ground_and_grouted" }, { "stage": "material_abrasion", "name": "polish", "base": "terrazzo_polished" }]
                 },
                 {
-                    "stage": "material_layer",
+                    "stage": "material_mixture",
                     "name": "bench",
                     "share": {
                         "field": "bench",
@@ -523,12 +521,11 @@
                         ],
                         "blend": "linear"
                     },
-                    "thickness": 0.0,
-                    "leveling": 1.0,
+                    "contrast": 1.0,
                     "with": [{ "chain": "bathhouse_stone" }]
                 },
                 {
-                    "stage": "material_layer",
+                    "stage": "material_mixture",
                     "name": "pool",
                     "share": {
                         "field": "up",
@@ -538,12 +535,11 @@
                         ],
                         "blend": "linear"
                     },
-                    "thickness": 0.0,
-                    "leveling": 1.0,
+                    "contrast": 1.0,
                     "with": [{ "chain": "crazed_pool_tile" }]
                 },
                 {
-                    "stage": "material_layer",
+                    "stage": "material_mixture",
                     "name": "ceiling",
                     "share": {
                         "field": "facing",
@@ -554,8 +550,7 @@
                         ],
                         "blend": "linear"
                     },
-                    "thickness": 0.0,
-                    "leveling": 1.0,
+                    "contrast": 1.0,
                     "with": [
                         { "stage": "material_plaster", "base": "gypsum_skim" },
                         { "chain": "steam_peeled_ceiling", "fields": { "shower": "shower", "years": "years" } }
