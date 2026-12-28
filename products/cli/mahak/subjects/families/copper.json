@@ -1,6 +1,6 @@
 [
-    { "name": "brushed-satin", "title": "Brushed Satin Copper Metal_13322_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "satin_copper" }] },
-    { "name": "crosshatched", "title": "Crosshatched Copper Metal_13326_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "crosshatched_copper" }] },
+    { "name": "brushed-satin", "title": "Brushed Satin Copper Metal_13322_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" }, { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "fresh" }, { "stage": "material_fingerprints", "base": "carried" }] },
+    { "name": "crosshatched", "title": "Crosshatched Copper Metal_13326_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "waves": [{ "amplitude": 1.2e-05, "wavelength": 0.0025, "stretch": 8.0 }, { "amplitude": 1e-05, "wavelength": 0.02, "stretch": 0.125 }, { "amplitude": 4e-06, "wavelength": 0.025, "stretch": 2.0 }], "tool": { "grit": { "grooves": "cross_first", "abundance": 2.5, "unevenness": 0.0906, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 6e-06, "bridging": 0.02 }, "roughness": 0.17, "mottle": 0.2, "mottle_size": 0.008, "haze": 0.04, "haze_spread": 0.16, "loss": 0.71, "rebound": 0.5, "seed": 160, "name": "first" }, { "stage": "material_metal_finish", "tool": { "grit": { "grooves": "cross_second", "abundance": 2.5, "unevenness": 0.0906, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "bridging": 0.02 }, "roughness": 0.17, "mottle": 0.2, "mottle_size": 0.008, "haze": 0.04, "haze_spread": 0.16, "loss": 0.71, "rebound": 0.5, "seed": 161, "name": "second" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "fresh" }, { "stage": "material_fingerprints", "base": "carried" }] },
     {
         "name": "cast-pitted",
         "title": "Pitted Cast Copper Metal_13325_Poliigon",
@@ -10,7 +10,7 @@
             { "stage": "material_finish", "base": "cast" }
         ]
     },
-    { "name": "polished", "title": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "polished_copper" }] },
+    { "name": "polished", "title": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "fresh" }, { "stage": "material_fingerprints", "base": "carried" }] },
     {
         "name": "patina-panels",
         "title": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",

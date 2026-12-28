@@ -128,9 +128,9 @@ auto specimens() {
     constexpr std::array fingertip{0.041F, 0.060F};
     return std::array {
         observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip),
-            observe(@{@"stage" : @"material_metal", @"base" : @"cast_bronze", @"alloy" : alloy, @"prints" : @"hand"}, 0x1p-13F, fingertip),
+            observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip, "cast_bronze"),
             observe(@{@"stage" : @"material_pattern_weld", @"base" : @"random"}, 0x1p-13F, fingertip, "cast_bronze"),
-            observe(@{@"stage" : @"material_treated_metal", @"base" : @"enameled_steel", @"metal" : bronze, @"coating" : varnish}, 0x1p-13F, fingertip),
+            observe(@{@"stage" : @"material_coating", @"base" : varnish}, 0x1p-13F, fingertip, "cast_bronze"),
             observe(
                 @{@"stage" : @"material_painted_metal",
                     @"base" : @"peeling_steel",
@@ -843,7 +843,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                                                                                                                      : "";
             const std::string_view finish = name == "material_sawing" || name == "material_register" ? "material_log/oak"
                                             : name == "material_flow" || name == "material_slabs"    ? "material_veined/carrara"
-                                            : mill                                                   ? "material_metal/satin_copper"
+                                            : mill                                                   ? "satin_copper"
                                                                                                      : "";
             const auto under = support.empty() ? std::vector<Node>{} : checked(library().chain(support));
             const auto over = finish.empty() ? std::vector<Node>{} : checked(library().chain(finish));

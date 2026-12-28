@@ -24,11 +24,11 @@
         "title": "Hammered Brass_Textures",
         "width": 0.3,
         "formed": [
-            { "stage": "material_metal", "base": "hammered_brass" },
+            { "stage": "material_alloy", "base": "brass" }, { "stage": "material_metal_finish", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "tool": { "share": 1.0 }, "dents": [{ "name": "blows", "share": 4.0, "size": 0.019, "least": 0.75, "abundance": 1.0, "depth": 0.0213, "spread": 0.35, "easing": 1.0, "stretch": 0.25, "turn": 0.6, "ridge": 2.5e-05 }], "roughness": 0.13, "mottle": 0.2, "mottle_size": 0.01, "haze": 0.08, "haze_spread": 0.25, "seed": 200, "name": "hammer" }, { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 6e-05, "bridging": 0.02 }, "roughness": 0.1, "seed": 201, "name": "buff" }, { "stage": "material_tarnish", "base": "aged_brass" },
             { "stage": "material_corrosion", "base": "brown_copper" }
         ]
     },
-    { "name": "brass-polished", "title": "Polished Brass Metal_13344_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "polished_brass" }] },
+    { "name": "brass-polished", "title": "Polished Brass Metal_13344_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "brass" }, { "stage": "material_fingerprints", "base": "carried" }] },
     {
         "name": "brass-polished-brushed",
         "title": "Polished Brushed Brass Metal_13316_Poliigon",
@@ -49,5 +49,5 @@
             { "stage": "material_tarnish", "base": "fresh" }
         ]
     },
-    { "name": "gold-polished", "title": "Polished Gold Metal_13382_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "polished_gold" }] }
+    { "name": "gold-polished", "title": "Polished Gold Metal_13382_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "gold" }, { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 }] }
 ]
