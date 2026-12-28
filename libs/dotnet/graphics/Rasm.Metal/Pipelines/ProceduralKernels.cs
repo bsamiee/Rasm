@@ -154,17 +154,7 @@ internal static class ProceduralKernels {
             })),
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
-            ProceduralField.Spread spread => (spread.Function, new Spread_block { width = generated.Extent.Width, height = generated.Extent.Height }) switch {
-                (PointSpread.Veiling veiling, var block) => Dispatch(new Eye_spread { block = block, degrees_per_pixel = (float)veiling.DegreesPerPixel }, []),
-                (PointSpread.Diffraction diffraction, var block) => Dispatch(new Diffraction_spread {
-                    block = block, iris = diffraction.Pupil.Parameters(), radius = (float)diffraction.Airy, dispersion = diffraction.SpectralSpread,
-                    gamut = diffraction.Working.Parameters(),
-                }, []),
-                (PointSpread.Bokeh bokeh, var block) => Dispatch(new Defocus_spread {
-                    block = block,
-                    pupil = new Lens_pupil { iris = bokeh.Iris.Parameters(), axial_color = (float)bokeh.Fringe }, radii = bokeh.Radii,
-                }, []),
-            },
+            ProceduralField.Spread spread => Work.Draw((spread.Function, generated.Extent), generated.Extent, Lenses.Spread),
             ProceduralField.Surface surface => (surface.Glass, new Glass_texture { cell = surface.Scale, seed = surface.Seed.Parameters(), edge = 2f, dome = 1f, pressed = 1f }) switch {
                 (GlassSurface.Raindrops rain, _) => surface.Drops.ToFin(Fault.Of(MetalReason.Missing, rain))
                 .Map<Work>(placed => new Work.Kernel(KernelRecord.Of(bind => new Surface_raindrops_parameters {

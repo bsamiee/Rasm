@@ -149,7 +149,7 @@ internal sealed class PictureGraph {
             Picture.Generated { Field: DrawnVectors } => [],
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
-            Picture pass => Optical(pass).Match(Some: static convolved => Seq<KernelResource>(convolved.Input), None: () => PictureDigest.Inputs(pass)).Map(static read => new GraphItem(read)),
+            Picture pass => PictureDigest.Inputs(pass).Map(static read => new GraphItem(read)),
             KernelResource => [],
         };
 
@@ -392,10 +392,8 @@ internal sealed class PictureGraph {
                         return digest;
                     })),
             Picture.Generated generated => ProceduralKernels.Generated(generated).Bind(work => Lower(generated, work)),
-            Picture.Convolved convolved => Optical(convolved).Match(
-                Some: optical => Scattered(optical).Bind(work => Lower(convolved, work)),
-                None: () => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
-                    scope.Image(pass.Spread).Bind(spread => Filtering.Convolved(scope, spread, pass.Border, source, destination))))),
+            Picture.Convolved convolved => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
+                scope.Image(pass.Spread).Bind(spread => Filtering.Convolved(scope, spread, pass.Border, source, destination)))),
             Picture.Composited composited => Passes.Layers.Laid(composited).Bind(laid => Lower(composited, new Work.Layers(composited.Backdrop, [laid]))),
             Picture.Masked masked => Selections.Plan(masked).Bind(work => Lower(masked, work)),
             Picture.Measured measured => Lower(measured, Statistics.Plan(measured)),
@@ -428,30 +426,5 @@ internal sealed class PictureGraph {
                 Vector2 scale = extent.Point(Vector2.One) / size.Point(Vector2.One);
                 return Walked(KernelRecord.Kernel(ShaderFunction.ImagingCubicUpsample).Drawn(extent, new Picture.Generated(size, field(Matrix3x2.CreateScale(scale)))));
             });
-    }
-
-    private static Option<(Picture Input, PixelExtent Frame, PointSpread Function, WrapMode Border)> Optical(Picture pass)
-        => pass is Picture.Convolved {
-            Spread: Picture.Generated { Extent: var extent, Field: ProceduralField.Spread { Function: PointSpread.Veiling or PointSpread.Diffraction } field },
-        } convolved && (extent.ShortSide >= PixelExtent.Reference.ShortSide || int.Max(extent.Width, extent.Height) > TexturePool.MaximumExtent)
-            ? Some((convolved.Input, extent, field.Function, convolved.Border))
-            : None;
-
-    private static Fin<Work> Scattered((Picture Input, PixelExtent Frame, PointSpread Function, WrapMode Border) optical) {
-        int width = optical.Frame.Width / 2 + 1;
-        int height = optical.Frame.Height / 2 + 1;
-        int step = int.Max(2, int.Min(width, height) / (PixelExtent.Reference.ShortSide / (optical.Function is PointSpread.Diffraction ? 6 : 3)));
-        int columns = width / step;
-        int rows = height / step;
-        int support = optical.Function is PointSpread.Diffraction ? int.Max(1, int.Min(columns, rows) / 4) : int.Max(columns, rows);
-        Fin<PointSpread> scaled = optical.Function switch {
-            PointSpread.Diffraction diffraction => diffraction with { Airy = diffraction.Airy * rows / height },
-            PointSpread.Veiling veiling => veiling with { DegreesPerPixel = veiling.DegreesPerPixel * width / columns },
-            PointSpread.Bokeh bokeh => Fault.Of(ImagingReason.Unsupported, bokeh),
-        };
-        return from size in PixelExtent.Validated(columns, rows)
-               from kernel in PixelExtent.Validated(2 * int.Min(columns, support) - 1, 2 * int.Min(rows, support) - 1)
-               from spread in scaled
-               select Work.Transform(optical.Input, (Spread: new Picture.Generated(kernel, new ProceduralField.Spread(spread)), Size: size, optical.Border), Filtering.Scattered);
     }
 }

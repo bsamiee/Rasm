@@ -102,11 +102,5 @@ public closed record PositionalOperation {
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
     public sealed record EdgeSource(EdgeChannel Channel, Gamut Working) : PositionalOperation;
-    public sealed record BokehDepth(LensFocus Focus, Projection Lens, double Cap, VaryingNumber Scale) : PositionalOperation {
-        [Description("Distances before and behind the focus that stay sharp")]
-        public (UnitsNet.Length Before, UnitsNet.Length Behind) Zone { get; init; }
-        [Description("Factors on the blur in front of the focus and behind it")]
-        public Vector2 Strength { get; init; } = Vector2.One;
-    }
     public sealed record Reciprocal : PositionalOperation;
 }

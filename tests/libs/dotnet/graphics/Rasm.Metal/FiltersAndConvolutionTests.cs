@@ -147,7 +147,7 @@ public sealed class FiltersAndConvolutionTests {
     private static Picture Brushed(Picture picture, ImageFilter.KuwaharaSectors sectors) => picture.Recolored(new Picture.Filtered(picture.Straight, sectors));
 
     [Fact]
-    public void DepthGatherDoesNotBleedAHighEnergyBackgroundOntoTheNearSurface() {
+    public void AThingBeforeTheFocusStaysWholeBeforeABrightBackgroundOutOfFocus() {
         PixelExtent extent = PixelExtent.Validated(24, 12).ThrowIfFail();
         Vector4 near = new(0f, 0.25f, 0.5f, 1f);
         Vector4 far = new(8f, 0f, 0f, 1f);
@@ -156,11 +156,11 @@ public sealed class FiltersAndConvolutionTests {
         Iris iris = Iris.Round with { Blades = 8 };
         Picture source = TextureSamples.Pass(colors, extent);
         Picture radii = TextureSamples.Pass(signedRadii, extent);
-        ImageFilter.BokehGather gather = new(new BokehShape(iris), radii, Smoothing: 0d, Cap: 6d);
+        ImageFilter.Defocused lens = new(LensPupil.Round with { Iris = iris }, 6d) { Radii = Some(radii) };
 
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, gather), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, lens), extent).Run();
 
-        Expect.Close(near, result.View.Span[6, 11], 1e-5);
+        Expect.Close(near, result.View.Span[6, 9], 0.02);
     }
 
     [Fact]

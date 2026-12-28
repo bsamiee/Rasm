@@ -94,11 +94,6 @@ internal static class PixelKernels {
             PositionalOperation.EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
                 measure = edge.Channel.Measure, light = edge.Channel == EdgeChannel.Luma ? new Light_weights { rgb = edge.Working.Luminance } : default,
             }),
-            PositionalOperation.BokehDepth depth => KernelRecord.Of(bind => new Defocus_radius {
-                scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
-                lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Focus.On(depth.Lens).Parameters() },
-                zone = new Vector2((float)depth.Zone.Before.Meters, (float)depth.Zone.Behind.Meters), strength = depth.Strength,
-            }),
             PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.Reciprocal),
         };
 

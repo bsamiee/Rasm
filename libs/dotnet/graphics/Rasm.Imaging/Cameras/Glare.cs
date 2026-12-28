@@ -76,6 +76,7 @@ public sealed record VeilingGlare(
 
     [Description("Angle a frame's greater side spans at size 0")] public Angle Widest { get; init; } = Angle.FromDegrees(180);
     [Description("Angle a frame's greater side spans at size 1")] public Angle Narrowest { get; init; } = Angle.FromDegrees(10);
+    [Description("Age of the eye, which veils more with the years")][Range(0d, 120d)] public float Years { get; init; }
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
     [Range(0d, 1d)] public float Strength { get; init; } = 1f;
@@ -86,8 +87,8 @@ public sealed record VeilingGlare(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Spread(input, From, Strength, Threshold, Knee, (bright, size) =>
-            new PointSpread.Veiling(double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(size.Width, size.Height))
-                .Convolved(bright, size, WrapMode.Black));
+            new Picture.Filtered(bright, new ImageFilter.Veiled(
+                double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(size.Width, size.Height)) { Years = Years }));
 }
 
 public sealed record StarGlare : IEffect<StarGlare> {
@@ -154,8 +155,9 @@ public sealed record Ghosts(
             from masks in From.Masks(input, context)
             let bright = Glare.Bright(input, Threshold, Knee, masks)
             let radius = (float)Softness.Pixels(context.Canvas)
-            from narrow in Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius), WrapMode.Black)
-            from wide in Copies is 1 || Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius * Spread), WrapMode.Black)
+            let lens = new ImageFilter.Defocused(LensPupil.Round with { Iris = Aperture }, 0d) { Border = WrapMode.Black }
+            let narrow = bright.Through(lens, new VaryingNumber(radius))
+            let wide = Copies is 1 || Spread is 1f ? narrow : bright.Through(lens, new VaryingNumber(radius * Spread))
             select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))) { AddsLight = true });
 }
 

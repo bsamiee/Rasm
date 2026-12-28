@@ -9,16 +9,18 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record BokehShape(Iris Iris, double Fringe = 0d, float CatEye = 0f, float Swirl = 0f, float Highlights = 0f) {
-    internal Fin<Unit> Valid
-        => Fault.Unless(float.IsFinite((float)Fringe) && CatEye is >= 0f and <= 1f && float.IsFinite(Swirl) && Highlights >= 0f && float.IsFinite(float.Exp2(Highlights)),
-            ImagingReason.Range, (Fringe, CatEye, Swirl, Highlights));
+public sealed partial record LensPupil {
+    [Description("Farthest light lands from the middle of a blur, over its radius")]
+    public double Reach => CameraTypes.lens_reach(new Lens_pupil {
+        iris = new metal_iris_parameters { squeeze = Iris.Squeeze, circumradius = Iris.Circumradius }, coma = Coma, astigmatism = Astigmatism,
+    });
 }
 
 public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
@@ -53,31 +55,30 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     ];
 
     public static Defocus Default { get; } = new Uniform { Radius = ShortSideLength.Create(0.006f) };
-    public static Defocus Portrait { get; } = new Depth { Radius = ShortSideLength.Create(0.018f), CatEye = 0.4f, Highlights = 1.5f };
+    public static Defocus Portrait { get; } = new Depth { Radius = ShortSideLength.Create(0.018f), Pupil = LensPupil.Round with { Barrel = 0.4f }, Highlights = 1.5f };
     public static Defocus Miniature { get; } = new Tilt();
-    public static Defocus Swirling { get; } = new Curvature { CatEye = 0.55f, Swirl = Angle.FromDegrees(45), Highlights = 2f };
+    public static Defocus Swirling { get; } = new Curvature { Pupil = LensPupil.Round with { Barrel = 0.55f, Swirl = Angle.FromDegrees(45) }, Highlights = 2f };
 
     public Varying<ShortSideLength> Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.02f));
-    public Iris Aperture { get; init; } = Iris.Round;
-    public float Fringe { get; init; }
-    [Description("Fraction of the pupil clipped at a corner")]
-    [Range(0d, 1d)] public float CatEye { get; init; }
-    [Description("Rotation of the aperture at a corner")] public Angle Swirl { get; init; }
-    [Description("Extra weight of white highlights in stops")]
-    [Range(0d, 16d)] public float Highlights { get; init; }
+    [Description("Opening of the lens and the errors that shape its blur")]
+    public LensPupil Pupil { get; init; } = LensPupil.Round;
+    [Description("What the glass takes from the light on its way through the opening")]
+    public LensGlass Glass { get; init; } = LensGlass.Default;
+    [Description("Stops by which clipped white was brighter than the picture holds")]
+    [Range(0d, 12d), Usual(0d, 4d)] public float Highlights { get; init; }
 
-    public bool Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1f;
+    public bool Idle => (float)Radius.Value is 0f || Pupil.Iris.Obstruction is 1f;
 
     public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [PlaneRole.Depth] } + Radius.Needs : Radius.Needs;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        BokehShape shape = new(Aperture, Fringe, CatEye, (float)Swirl.Radians, Highlights);
+        ImageFilter.Defocused lens = new(Pupil, 0d) { Glass = Glass, Highlights = Highlights };
         return from radius in context.Varied(input, Radius)
                from blurred in this switch {
-                   Uniform => Bokeh.Uniform(input, context.Extent, shape, radius, WrapMode.Clamp).Map(static pass => Some(pass)),
+                   Uniform => Some(input.Through(lens, radius)),
                    Depth depth => from guide in context.Required(PlaneRole.Depth)
                                   from camera in context.View
-                                  from gathered in Bokeh.Depth(input, guide, shape, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)
+                                  from gathered in Bokeh.Depth(input, guide, lens, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)
                                   select gathered,
                    Curvature curvature => Focal(radius, curvature.Placement, curvature.Extent, curvature.Feather, curvature.Aspect, 2),
                    Tilt tilt => Focal(radius, tilt.Placement, tilt.Extent, tilt.Feather, 0f, 1),
@@ -85,62 +86,47 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                select blurred.Map(static EffectResult (pass) => pass);
 
         Fin<Option<Picture>> Focal(VaryingNumber radius, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
-            => from valid in Fault.Unless(aspect is >= 0f and < float.PositiveInfinity && (float)feather > 0f, ImagingReason.Range, (aspect, feather))
+            => from valid in Fault.Unless(aspect is >= 0f and < float.PositiveInfinity && (float)feather is > 0f and < float.PositiveInfinity, ImagingReason.Range, (aspect, feather))
                from region in aspect switch {
                    > 0f => ShapePrimitive.Default.Sized(new Vector2(extent * aspect, extent)),
                    _ => DistanceField.Shape.Box(new Vector2(float.PositiveInfinity, extent)),
                }
-               from focal in Bokeh.Focal(input, shape, context.Extent, region, context.Frame(placement), feather, power, radius)
-               select Some(focal);
+               let blurred = new Picture.Generated(context.Extent, new ProceduralField.Focus(region, context.Frame(placement), feather, power, 1f))
+               select Some(input.Through(lens, radius, share => share.Match(
+                   Some: held => blurred.Times(new Picture.Filtered(held, new ImageFilter.Scale(context.Extent, Sampling.Linear))), None: () => blurred)));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Bokeh {
-    internal static Fin<Picture> Uniform(Picture input, PixelExtent extent, BokehShape shape, VaryingNumber radius, WrapMode border, Option<Vector4> channels = default)
-        => radius.Coverage.Match(
-                Some: coverage => Varied(coverage, extent, radius.Least, radius.Value),
-                None: () => Picture.Table([new Vector4(new Vector3(radius.Value), 1f)])
-                    .Map(Picture (plane) => new Picture.Filtered(plane, new ImageFilter.Scale(extent, Sampling.Linear))))
-            .Bind(radii => Gathered(input, shape, radii, radius.Magnitude, gather => gather with { ChannelScale = channels, Border = border }));
+    [Description("A picture through a lens whose blur a share holds back, unchanged where nothing blurs")]
+    internal static Picture Through(this Picture input, ImageFilter.Defocused lens, VaryingNumber radius, Func<Option<Picture>, Option<Picture>>? shared = null, double headroom = 1d) {
+        float widest = radius.Magnitude;
+        Option<Picture> share = radius.IsVarying
+            ? radius.Coverage.Map(Picture (coverage) => new Picture.Point(
+                coverage.Opaque, new ColorTransform.Range(Some((0f, radius.Least * radius.Value / widest)), Some((1f, radius.Value / widest)))))
+            : None;
+        return widest is 0f || lens.Pupil.Iris.Obstruction is 1f
+            ? input : new Picture.Filtered(input, lens with { Radius = headroom * widest, Share = shared is null ? share : shared(share) });
+    }
 
     internal static Fin<Option<Picture>> Depth(
-        Picture input, Picture depth, BokehShape shape, Camera camera, VaryingNumber radius,
-        Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> lens = default, Option<Vector3> focusNormal = default) {
+        Picture input, Picture depth, ImageFilter.Defocused lens, Camera camera, VaryingNumber radius,
+        Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> optics = default, Option<Vector3> focusNormal = default) {
         double reach = radius.Magnitude;
-        return from valid in shape.Valid
-               from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
-               from optical in lens.Traverse(Optical).As()
+        return from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
+               from optical in optics.Traverse(Optical).As()
                from stated in (focusDistance || camera.Focus.Map(static held => held.Distance)).Filter(_ => optical.IsNone && reach is not 0d)
                    .Traverse(focus => LensFocus.Blurring(camera.Lens, focus, reach / camera.Lens.Extent.Height)).As()
-               let scale = radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) }
-               from pass in (optical.Map(focus => (Focus: focus, Cap: reach)) || stated.Map(focus => (Focus: focus, Cap: 1.5d * reach)))
-                   .Traverse(resolved => Gathered(input, shape,
-                       new Picture.Positional(depth, new PositionalOperation.BokehDepth(
-                           focusNormal.Fold(resolved.Focus, static (focus, normal) => focus.Facing(normal)), camera.Lens, resolved.Cap, scale)),
-                       resolved.Cap, gather => gather with { Smoothing = double.Min(resolved.Cap / 6d, 2.5d), Depth = Some(depth) })).As()
-               select pass;
+               select (optical.Map(static focus => (Focus: focus, Headroom: 1d)) || stated.Map(static focus => (Focus: focus, Headroom: 1.5d))).Map(resolved => input.Through(lens with {
+                   Depth = Some(depth),
+                   Lens = Some((focusNormal.Fold(resolved.Focus, static (focus, normal) => focus.Facing(normal)).On(camera.Lens), camera.Lens)),
+               }, radius, headroom: resolved.Headroom));
 
         Fin<LensFocus> Optical(LensFocus optical)
             => from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
                from focus in focusDistance.Fold(optical, static (held, distance) => held with { Distance = distance }).Focusing
                select focus;
-    }
-
-    internal static Fin<Picture> Focal(
-        Picture input, BokehShape shape, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, VaryingNumber cap)
-        => from falloff in Fault.Unless(feather is > 0f and < float.PositiveInfinity && power > 0, ImagingReason.Range, (feather, power))
-           let radius = new Picture.Generated(extent, new ProceduralField.Focus(region, frame, feather, power, cap.Value))
-           let varied = cap.Coverage.Fold<Picture>(radius, (plane, coverage) => plane.Times(Varied(coverage, extent, cap.Least, 1f)))
-           from gathered in Gathered(input, shape, varied, cap.Magnitude, identity)
-           select gathered;
-
-    private static Picture.Point Varied(Picture coverage, PixelExtent extent, float least, float value)
-        => new(new Picture.Filtered(coverage, new ImageFilter.Scale(extent, Sampling.Linear)).Opaque, new ColorTransform.Range(Some((0f, least * value)), Some((1f, value))));
-
-    private static Fin<Picture> Gathered(Picture input, BokehShape shape, Picture radii, double cap, Func<ImageFilter.BokehGather, ImageFilter.BokehGather> varied) {
-        ImageFilter.BokehGather gather = varied(new(shape, radii, 0d, cap));
-        return gather.Taps.Map(Picture (span) => span is 1 || shape.Iris.Obstruction is 1f ? input : new Picture.Filtered(input, gather));
     }
 }

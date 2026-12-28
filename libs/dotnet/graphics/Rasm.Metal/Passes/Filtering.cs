@@ -129,7 +129,8 @@ internal static class Filtering {
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
             ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(KernelRecord.Of(ghosts.Parameters()), target.Destination, [target.Source, wide]))),
-            ImageFilter.BokehGather gather => Pass(target => Defocus.Gather(target, gather)),
+            ImageFilter.Defocused lens => Pass(target => Lenses.Defocused(target, lens)),
+            ImageFilter.Veiled eye => Pass(target => Lenses.Veiled(target, eye)),
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
             ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),
@@ -251,17 +252,6 @@ internal static class Filtering {
            }, extent, ((uint)imaging_convolution_role.picture, destination),
                [((uint)imaging_convolution_role.scene, Some(source)), ((uint)imaging_convolution_role.spread, Some(spread))])
            select convolved;
-
-    internal static IO<Unit> Scattered(
-        CommandScope scope, (Picture.Generated Spread, PixelExtent Size, WrapMode Border) optical, MPSImage source, MPSImage destination)
-        => (from spread in scope.Image(optical.Spread)
-            from coarse in Resampling.Bilinear(scope, source, optical.Size)
-            from blurred in scope.Scratch(optical.Size)
-            from convolved in Convolved(scope, spread, optical.Border, coarse, blurred)
-            from stats in scope.Scratch(Statistics.Bounds)
-            from averaged in scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageStatisticsMeanAndVariance(device), spread, stats)
-            from resolved in scope.Dispatch(new KernelRecord(ShaderFunction.SpreadResolve), destination, [source, coarse, blurred, spread, stats])
-            select resolved).Bracket();
 
     private static Fin<(int Width, int Height, float[] Values)> Odd(ImageFilter.Dilate dilation)
         => from counted in Fault.Unless(

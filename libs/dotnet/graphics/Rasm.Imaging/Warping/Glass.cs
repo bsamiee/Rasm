@@ -29,7 +29,7 @@ public sealed record Glass(
 
     public static Glass Default { get; } = new();
     public static EffectLook<Glass> WetGlass { get; } = new(nameof(WetGlass), Default with {
-        Aperture = Some(Defocus.Default.Aperture),
+        Aperture = Some(Iris.Round),
         Blur = Some(Defocus.Default.Radius.Value),
     }) { Where = Coverage.Banks };
 
@@ -57,10 +57,10 @@ public sealed record Glass(
                : surface
            let refraction = 1f - 1f / RefractiveIndex
            let bend = -refraction * Strength * drops.Map(static placed => placed.Size.Value).IfNone((float)Pitch)
-           from light in Blur.Map(length => length.Pixels(context.Canvas)).IfNone(0d) switch {
+           let light = Blur.Map(length => length.Pixels(context.Canvas)).IfNone(0d) switch {
                0d => input,
                var radius => Aperture.Match(
-                   Some: iris => Bokeh.Uniform(input, context.Extent, new BokehShape(iris), new VaryingNumber((float)radius), Sampler.Across),
+                   Some: iris => input.Through(new ImageFilter.Defocused(LensPupil.Round with { Iris = iris }, 0d) { Border = Sampler.Across }, new VaryingNumber((float)radius)),
                    None: () => new Picture.Filtered(input, new ImageFilter.Gaussian(radius, Sampler.Across))),
            }
            select new Warp(new WarpMap.Slopes(relief, Matrix3x2.CreateScale(bend), refraction / context.Canvas.ShortSide)) {

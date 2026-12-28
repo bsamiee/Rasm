@@ -22,16 +22,24 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PointSpread {
-    public sealed record Veiling(double DegreesPerPixel) : PointSpread;
-    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread;
-    public sealed record Bokeh(Iris Iris, double Fringe, Vector4 Radii) : PointSpread;
+    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread {
+        [Description("What stands in the opening beside the blades, each bending light its own way")]
+        public LensGlass Glass { get; init; } = LensGlass.Default;
+    }
+    [Description("Light of a point out of focus, by the blur of red, green, blue and alpha in pixels")]
+    public sealed record Bokeh(LensPupil Pupil, Vector4 Radii) : PointSpread {
+        public LensGlass Glass { get; init; } = LensGlass.Default;
+
+        [Description("Farthest of the four, with its side of the focus")]
+        public float Widest => TensorPrimitives.MaxMagnitude([Radii.X, Radii.Y, Radii.Z, Radii.W]);
+    }
 
     public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border)
         => (this switch {
-            Veiling or Diffraction => PixelExtent.Validated(2 * frame.Width - 1, 2 * frame.Height - 1),
-            Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(TensorPrimitives.MaxMagnitude([bokeh.Radii.X, bokeh.Radii.Y, bokeh.Radii.Z, bokeh.Radii.W])) * bokeh.Iris.Reach)
-                .Bind(static side => PixelExtent.Validated(side, side)),
-        }).Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
+            Diffraction => 2 * int.Max(frame.ShortSide / 4, int.Min(frame.ShortSide, 128)) - 1,
+            Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(bokeh.Widest) * bokeh.Pupil.Reach),
+        }).Bind(static side => PixelExtent.Validated(side, side))
+            .Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
 }
 
 public closed record ImageFilter {
@@ -70,22 +78,32 @@ public closed record ImageFilter {
         public int OutlierSuppressionLevels { get; init; } = InitialOutlierSuppressionLevels;
     }
     public sealed record Ghosts(Picture Wide, int Count, float First, float Last, float Modulation, float Shift) : ImageFilter;
-    public sealed record BokehGather(BokehShape Shape, Picture Radius, double Smoothing, double Cap) : ImageFilter {
-        public Option<Vector4> ChannelScale { get; init; }
+    [Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
+    public sealed record Defocused(LensPupil Pupil, double Radius) : ImageFilter {
+        [Description("Meters to what each place shows, in red, which the lens turns into a blur")]
         public Option<Picture> Depth { get; init; }
+        [Description("Focus of the lens and the view it looks through")]
+        public Option<(LensFocus Focus, Projection View)> Lens { get; init; }
+        [Description("Blur of each place in pixels, in red and below 0 in front of the focus, measured elsewhere")]
+        public Option<Picture> Radii { get; init; }
+        [Description("Share of the blur at each place, from 0 to 1 in red")]
+        public Option<Picture> Share { get; init; }
+        [Description("Picture this filter made of what the scene hides. The alpha of the scene is then the share of a pixel it holds")]
+        public Option<Picture> Behind { get; init; }
+        [Description("Distances before and behind the focus that stay sharp")]
+        public (UnitsNet.Length Before, UnitsNet.Length Behind) Zone { get; init; }
+        [Description("Factors on the blur in front of the focus and behind it")]
+        public Vector2 Strength { get; init; } = Vector2.One;
+        public Vector4 ChannelScale { get; init; } = Vector4.One;
+        public LensGlass Glass { get; init; } = LensGlass.Default;
+        [Description("Stops by which clipped white was brighter than the picture holds")] public float Highlights { get; init; }
+        [Description("Most pixels from the middle of a blur to its rim")] public float Detail { get; init; } = 8f;
+        [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
-
-        [Description("Taps across the widest blur, one where nothing blurs")]
-        public Fin<int> Taps {
-            get {
-                Vector4 scale = ChannelScale.IfNone(Vector4.One);
-                return from optics in Shape.Valid
-                       from size in Fault.Unless(Vector4.GreaterThanOrEqualAll(scale, Vector4.Zero) && Cap is >= 0d and <= float.MaxValue && Smoothing is >= 0d and < double.PositiveInfinity,
-                           ImagingReason.Range, (scale, Cap, Smoothing))
-                       from span in TapsWithin(Cap * Shape.Iris.Reach * TensorPrimitives.Max([scale.X, scale.Y, scale.Z, scale.W]))
-                       select span;
-            }
-        }
+    }
+    [Description("Light as the eye scatters it over all it sees")]
+    public sealed record Veiled(double DegreesPerPixel) : ImageFilter {
+        [Description("Age of the eye, which veils more with the years")] public double Years { get; init; }
     }
     public sealed record Film(Picture Table, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public bool Printed { get; init; }

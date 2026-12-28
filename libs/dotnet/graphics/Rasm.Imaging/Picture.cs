@@ -150,7 +150,7 @@ public closed class Picture : KernelResource {
                     or PositionalOperation.PictureDamage or PositionalOperation.FlickerGain
                     or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill or PositionalOperation.Premultiply
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
-                PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition or PositionalOperation.BokehDepth
+                PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition
                     or PositionalOperation.Reciprocal => s_values,
                 PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
                     && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
