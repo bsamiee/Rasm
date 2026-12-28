@@ -70,7 +70,8 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
 
     public Seq<(Point3d Front, Point3d Back)> Corners {
         get {
-            Func<Complex, Point3d> front = Bay.Projected(Through.T0), back = Bay.Projected(Through.T1);
+            Func<Complex, Point3d> front = Bay.Projected(Through.T0);
+            Func<Complex, Point3d> back = Bay.Projected(Through.T1);
             return (Unit.Beds is { IsEmpty: false } beds && !Bay.Ring.Exists(static ring => ring.CourseHeight > 0d)
                 ? beds.Bind(static bed => Seq(bed.Intrados, bed.Extrados)) : Unit.Face.Shell.Map(static corner => corner.Position)).Map(at => (front(at), back(at)));
         }
