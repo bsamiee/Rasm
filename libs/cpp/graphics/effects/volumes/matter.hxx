@@ -480,7 +480,6 @@ struct Volumes {
     auto depth(const float3 point, const float3 toward, const float distance, const uint samples, const float growth, const float offset) const -> float3 {
         const Ray sight{point, toward};
         return fold(Steps<effect_volume_most>(count), float3(0.0F), [&](const uint index, const float3 held) {
-            const auto [first, last] = matter[index].box.crossed(sight);
             const auto media = [&](const float place, const float width) {
                 const device Volume_matter& own = matter[index];
                 const float3 at = point + toward * place;
@@ -489,6 +488,7 @@ struct Volumes {
                 return level > 0.0F ? stained(own, at) * level : graphics::shading::Medium<>{};
             };
             const auto taken = [&] {
+                const auto [first, last] = matter[index].box.crossed(sight);
                 return graphics::shading::optical_depth(graphics::shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media);
             };
             return matter[index].seen() ? held + taken() : held;

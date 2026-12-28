@@ -87,9 +87,9 @@ struct Volume_lighting {
         const float3 spacing = float3(own.stated.size) / float3(volume_extent(kept));
         const uint near = frame.view.near_samples;
         const float reach = near > 0U ? cells * metal::max3(spacing.x, spacing.y, spacing.z) : 0.0F;
-        const float3 beyond = own.box.share(point + toward * reach);
+        const float3 boundary = own.box.share(point + toward * reach);
         const auto read = [&](const float3 share) { return kept.sample(bounded, share, metal::level(0.0F)); };
-        const float ahead = metal::all(beyond >= 0.0F && beyond <= 1.0F) ? read(beyond)[first] : 0.0F;
+        const float ahead = metal::all(boundary >= 0.0F && boundary <= 1.0F) ? read(boundary)[first] : 0.0F;
         const float3 extinction = here.medium.extinction();
         const float3 share = safe_div(extinction, float3(graphics::shading::channel_mean(extinction)));
         const float3 searched = near > 0U ? volumes.depth(point, toward, reach, near, 1.0F, random.y) : float3(0.0F);
@@ -107,9 +107,11 @@ struct Volume_lighting {
         const auto passed = [&] {
             const shading_camera_view camera = frame.seen;
             const uint2 pixels(camera.camera.lens.width, camera.camera.lens.height);
-            const uint2 position(camera_pixel(camera, float4(point, 1.0F)).point);
+            const float2 position = camera_pixel(camera, float4(point, 1.0F)).point;
             const auto read = [&](const uint2 at) { return graphics::shading::Blocker{camera.depth(beyond.read(texel_under((float2(at) + 0.5F) / float2(pixels), texture_extent(beyond))).r), 1.0F}; };
-            return 1.0F - graphics::shading::contact_occlusion<most_steps>(camera, pixels, position, contact, random.y, point, toward * reach, read);
+            return graphics::shading::inside_extent(position, pixels)
+                       ? 1.0F - graphics::shading::contact_occlusion<most_steps>(camera, pixels, uint2(position), contact, random.y, point, toward * reach, read)
+                       : 1.0F;
         };
         return shown > 0.0F && reach > 0.0F && contact.thickness > contact.bias && contact.steps > 0U && !metal::is_null_texture(beyond) ? shown * passed() : shown;
     }
@@ -543,13 +545,14 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     const auto sequence = sample_sequence(position, frame.view.frame, seeded(frame.view.seed));
     const float2 draws = sequence(0U).square;
     const Volumes volumes{matter, frame.volumes, glow, metal::max(step.x, step.y) * pixel_footprint(camera.camera, sight, pixel), float3(frame.view.up), Grid_reads{grids}};
-    const float farthest = metal::min(graphics::shading::surface_distance(camera, sight, surfaces, position), frame.view.froxels.reach);
+    const effect_froxels froxels = frame.view.froxels;
+    const float farthest = metal::min(graphics::shading::surface_distance(camera, sight, surfaces, position), froxels.reach);
     const Volume_spans spans = volumes.spans(sight, farthest);
     const Volume_lighting source{volumes, frame, lamps, shades, masks, emitters, drawn_depths, flames, depths, beyond, sight, sequence(0U, 1U).square};
     const shading_medium_march stated = frame.view.march;
     const shading_medium_march march =
         sliced ? shading_medium_march{metal::max(stated.samples / extent.z, 1U), stated.octaves, 1.0F, -1.0F} : graphics::shading::reaching(stated, float3(volumes.slowest()));
-    const auto edge = [&](const uint slice) { return frame.view.froxels.edge(float(slice) / float(extent.z)); };
+    const auto edge = [&](const uint slice) { return froxels.edge(float(slice) / float(extent.z)); };
     fold(Steps<effect_volume_most_slices>(extent.z), graphics::shading::Traversal<>{}, [&](const uint slice, const graphics::shading::Traversal<> held) {
         const uint3 at(position, slice);
         const graphics::shading::Ray_interval part{edge(slice), metal::min(edge(slice + 1U), farthest)};
@@ -589,8 +592,8 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
         const device Volume_matter& own = matter[index];
         const device field_picture& heat = own.stated.temperature;
         const float air = own.stated.air;
-        const auto [first, last] = own.box.crossed(sight);
-        const auto summed = [&, first = first, last = last] {
+        const auto summed = [&] {
+            const auto [first, last] = own.box.crossed(sight);
             const float3 cells = volumes.read.cells(heat.picture.slot);
             const auto refracted = [&](const float3 point) { return frame.view.refractivity * air / metal::max(volumes.value(own.temperature, heat, point), air); };
             const Steps<shading_march_most_samples> steps(frame.view.march.samples);
