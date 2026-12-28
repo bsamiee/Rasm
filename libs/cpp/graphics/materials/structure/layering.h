@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -563,7 +564,7 @@ inline auto material_seam::laid(const Stratigraphy_sample layers, const uint fie
 }
 
 inline auto material_rings::settled(const Dual<2> inward) const -> Dual<2> {
-    const auto place = placed(float2(0.0F), 1.0F);
+    const auto place = placed(0.0F, 1.0F);
     const Dual<2> soaked = max(inward, 0.0F) / spacing;
     const float ratio = 1.0F + growth;
     const Dual<2> order = growth > 0.0F ? log(soaked * growth + 1.0F) / metal::log(ratio) : soaked;
