@@ -28,6 +28,7 @@ typedef struct SUBJECT(pattern) imaging_ink_wash {
     float pooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the film inside a pool");
     float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Film pigment leaves where a pool dries, as a share of its thickness");
     float tide_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Width of that line");
+    float retreat PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Fall in pool level between tide lines. Zero lays independent washes, a positive fall dries one pool in stages");
 } imaging_ink_wash;
 
 typedef struct SUBJECT(age) imaging_feed_roller {
@@ -216,8 +217,8 @@ typedef struct SUBJECT(tone) imaging_halftone {
     imaging_print_process process MEANING("The plates follow it");
 } imaging_halftone;
 
-static_assert(sizeof(imaging_ink_wash) == 24U && sizeof(imaging_feed_roller) == 16U);
-static_assert(sizeof(imaging_brush_profile) == 20U && sizeof(imaging_print_press) == 292U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U
+static_assert(sizeof(imaging_ink_wash) == 28U && sizeof(imaging_feed_roller) == 16U);
+static_assert(sizeof(imaging_brush_profile) == 20U && sizeof(imaging_print_press) == 296U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U
               && __builtin_offsetof(imaging_print_press, wash) == 164U);
 static_assert(sizeof(imaging_print_plate) == sizeof(imaging_ink) + sizeof(imaging_print_screen) + sizeof(imaging_print_press) + 68U && alignof(imaging_print_plate) == 4U);
 static_assert(sizeof(imaging_plate_curve) == 12U && sizeof(imaging_plate_marks) == 24U && sizeof(imaging_plate_setter) == 52U && __builtin_offsetof(imaging_plate_setter, marks) == 28U);
@@ -417,15 +418,30 @@ inline auto imaging_print_plate::tinted(const float tone) const -> float {
 
 static inline auto washed(const imaging_ink_wash wash, const float2 point, const float texel, const uint field) -> float2 {
     constexpr uint most_layers = 6U;
-    const float least = normal_quantile(1.0F - wash.share);
-    const auto pooled = [&](const uint layer, const float2 held) {
-        const uint own = branch(field, layer);
-        const float inside = (roughened(point, wash.size, texel, branch(own, 0U), 1.6F) - least) * wash.size;
-        const float film = 1.0F + wash.pooling * roughened(point, 2.0F * wash.size, texel, branch(own, 1U)) + wash.tide * tide_mark(inside, wash.tide_width);
-        const float reached = shape_coverage(-inside, texel);
-        return float2(1.0F - (1.0F - held.x) * (1.0F - reached), held.y + metal::max(film, 0.0F) * reached);
+    const auto drying = [&] {
+        const float least = normal_quantile(1.0F - wash.share);
+        const auto pool = [&](const uint layer) {
+            const uint own = branch(field, layer);
+            const auto level = fbm(branch(own, 0U), {.detail = 6.0F, .roughness = metal::exp2(-1.6F), .lacunarity = 2.0F})(point / wash.size, texel / wash.size);
+            const float pigment = 1.0F + wash.pooling * roughened(point, 2.0F * wash.size, texel, branch(own, 1U));
+            return float3((level.value - least) * wash.size, metal::max(metal::length(level.slope), FLT_EPSILON), metal::max(pigment, 0.0F));
+        };
+        const float3 first = pool(0U);
+        const auto deposited = [&](const uint layer, const float2 held) {
+            const float3 water = layer > 0U && wash.retreat <= 0.0F ? pool(layer) : first;
+            const float inside = (water.x - float(layer) * wash.retreat) / water.y;
+            const float reached = shape_coverage(-inside, texel);
+            const auto rim = [&] {
+                const auto tail = [&](const float edge) { return tide_mark(metal::max(edge, 0.0F), wash.tide_width); };
+                return wash.tide_width / texel * (tail(inside - 0.5F * texel) - tail(inside + 0.5F * texel));
+            };
+            const float film = water.z * (reached + (wash.tide > 0.0F ? wash.tide * rim() : 0.0F));
+            const float covered = wash.retreat > 0.0F ? metal::max(held.x, reached) : held.x + (1.0F - held.x) * reached;
+            return float2(covered, held.y + film);
+        };
+        return fold(Steps<most_layers>(wash.layers), float2(0.0F), deposited);
     };
-    return wash.share > 0.0F ? fold(Steps<most_layers>(wash.layers), float2(0.0F), pooled) : float2(1.0F);
+    return wash.share > 0.0F ? drying() : float2(1.0F);
 }
 
 static inline auto curved(const imaging_plate_curve curve, const float tone) -> float {
