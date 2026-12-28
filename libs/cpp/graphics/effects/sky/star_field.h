@@ -60,8 +60,8 @@ typedef struct SUBJECT(light) effect_star_field {
 } effect_star_field;
 
 static_assert(sizeof(effect_star_spread) == 48U && alignof(effect_star_spread) == 8U);
-static_assert(sizeof(effect_star_field) == 784U && alignof(effect_star_field) == 8U);
-static_assert(__builtin_offsetof(effect_star_field, spread) == 640U && __builtin_offsetof(effect_star_field, streak) == 688U && __builtin_offsetof(effect_star_field, gas) == 752U);
+static_assert(sizeof(effect_star_field) == 688U && alignof(effect_star_field) == 8U);
+static_assert(__builtin_offsetof(effect_star_field, spread) == 544U && __builtin_offsetof(effect_star_field, streak) == 592U && __builtin_offsetof(effect_star_field, gas) == 656U);
 
 #ifdef __METAL_VERSION__
 

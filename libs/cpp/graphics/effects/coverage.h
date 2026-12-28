@@ -64,6 +64,7 @@ typedef struct shader_scatter {
     shader_coverage gain;
     shader_coverage attractor;
     metal_scatter_parameters elements;
+    packed_float4 least MEANING("Share of the density, radius, light and pull of the elements that stays where their coverage ends, 1 for one that holds everywhere");
 } shader_scatter;
 
 typedef struct shader_luma_sampling {
@@ -92,7 +93,7 @@ static_assert(sizeof(shader_blur_raster) == 32U && alignof(shader_blur_raster) =
 static_assert(sizeof(shader_effect_frame) == 12U && alignof(shader_effect_frame) == 4U);
 static_assert(sizeof(shader_coverage) == 48U && alignof(shader_coverage) == 16U);
 static_assert(sizeof(shader_varying) == 64U && alignof(shader_varying) == 16U);
-static_assert(sizeof(shader_scatter) == 496U && alignof(shader_scatter) == 16U);
+static_assert(sizeof(shader_scatter) == 464U && alignof(shader_scatter) == 16U);
 static_assert(sizeof(shader_luma_sampling) == 16U && alignof(shader_luma_sampling) == 8U);
 static_assert(sizeof(shader_luma_reduce_result) == 8U && alignof(shader_luma_reduce_result) == 4U);
 

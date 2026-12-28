@@ -210,7 +210,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Particles` `ParticleLayers.curlRibbons`: ribbons cache keys on time, reallocating samples (`alloc_count`)
 - `Particles` `ParticleSystem.encode`: flocking scans all particles in place of `SpatialCellIndex` cells (`gpu_ns`)
 - `Particles` `CelebrationBurst.encode`: drag integrals move into the per-vertex shader (`gpu_ns`)
-- `Particles` `BokehParticles.encode`, `FluidDust.encode`: `population_layer` visits cells that none of its elements reach (`gpu_ns`)
+- `Particles` `BokehParticles`, `FluidDust`, `ScatteredShapes`: `effect_population_layer` visits cells that none of its elements reach (`gpu_ns`)
 - `Particles` `TrailAgents.encode`: `TrailAgents` cache keys on time, reallocating agents and fields (`alloc_count`)
 - `Particles` `FlowTrails.advance`: `advance` splits fade and trails into separate render passes (`gpu_ns`)
 - `Pipeline` `Pipeline.passTimings`: one pass of a chart does more work while the others stay level (`pass_<name>_ns`), or `Renderer.run` splits timestamped passes into encoders (`gpu_ns`)

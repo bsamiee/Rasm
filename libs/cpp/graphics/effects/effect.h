@@ -461,14 +461,19 @@ struct Scatter_reader {
     packed_float2 scale;
     [[no_unique_address]] Color color;
 
-    [[gnu::always_inline]] auto at(const shader_coverage coverage, const metal_varying_parameters number, const float2 site) const -> float {
+    [[gnu::always_inline]] auto at(const shader_coverage coverage, const float most, const float least, const float2 site) const -> float {
         const float2 position = metal::fma(site, float2(scale), float2(center));
-        return number.least == 1.0F ? number.value
-                                    : varied(number.value, number.least, covered(coverage, with<&Site::position>(frame, position), [sample = color, position] { return sample(position); }));
+        return least == 1.0F ? most : varied(most, least, covered(coverage, with<&Site::position>(frame, position), [sample = color, position] { return sample(position); }));
     }
 
     [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 site) const -> Scatter_numbers {
-        return {at(placement.density, scatter.density, site), at(placement.size, scatter.size, site), at(placement.gain, scatter.gain, site), at(placement.attractor, scatter.attractor, site)};
+        const float4 least(placement.least);
+        return {
+            at(placement.density, scatter.density, least.x, site),
+            at(placement.size, scatter.size, least.y, site),
+            at(placement.gain, scatter.gain, least.z, site),
+            at(placement.attractor, scatter.attractor, least.w, site)
+        };
     }
 
     auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }

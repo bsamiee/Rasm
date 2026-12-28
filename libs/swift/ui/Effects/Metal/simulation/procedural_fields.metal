@@ -16,10 +16,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant uint population_most_visits = 448U;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct Bolt {
@@ -39,35 +35,6 @@ struct Pattern_grid {
     auto operator()(const Site at) const -> float4 {
         const float4 layer = ornament_painted(record, Ornament::in(at.payload), at.texel(), [&](const uint entry) { return at.ink(entry); });
         return at.shown(source_over(at.linear(at.color), layer));
-    }
-};
-
-struct Shape {
-    shader_shape record;
-
-    auto operator()(const Site at) const -> float4 {
-        const metal::float3x2 frame = transform(record.style.frame);
-        const float2 point = frame * float3(at.texel(), 1.0F);
-        const float panel = Rounded_rectangle{float2(record.half_size), float4(record.corner), 1.0F}(point.x, point.y).distance;
-        const float disc = metal::length(point - float2(record.disc)) - record.disc_radius;
-        const Shape_join<float> joined = Shape_join<float>{record.melting, 0.0F}.joined({panel, float2(0.0F)}, 0.0F).joined({disc, float2(0.0F)}, 1.0F);
-        const float4 ink = metal::mix(at.ink(0U), at.ink(1U), joined.mixed());
-        const float2 cover = shape_coverages(record.style, Shape_sample<float>{joined.contour().distance, INFINITY}, point, seeded(record.style.seed), noise_footprint(frame));
-        return at.shown(source_over(at.linear(at.color), shape_paint(cover, float4(ink.rgb, ink.a * record.fill), ink)));
-    }
-};
-
-struct Population_field {
-    shader_population_field record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const Site site = at;
-        const auto read = scatter_reader(record.elements, site, [&](const float2 position) { return at.clamped(position); });
-        const auto tint = [&](const float draw) { return metal::mix(site.ink(0U), site.ink(1U), draw); };
-        const Sprite stamp{record.sprite, site.payload, site.pixel / site.side()};
-        const float4 light = population_light<population_most_visits>({record.elements.elements, record.clusters, record.cluster}, stamp, site.centered() / site.side(), read, tint, site.ink(2U));
-        return site.shown(source_over(site.linear(at.center()), light));
     }
 };
 
@@ -114,9 +81,7 @@ struct Alpha_outline {
 INSTANTIATE_NAMED_VIEW("lightning", Bolt);
 INSTANTIATE_NAMED_EFFECT("image_lightning", Bolt);
 INSTANTIATE_NAMED_VIEW("pattern_grid", Pattern_grid);
-INSTANTIATE_NAMED_VIEW("shape", Shape);
-INSTANTIATE_NAMED_EFFECT("image_shape", Shape);
-INSTANTIATE_NAMED_VIEW("population_field", Population_field);
+INSTANTIATE_VIEW(effect_population_layer);
 INSTANTIATE_NAMED_VIEW("alpha_outline", Alpha_outline);
 
 [[kernel]] void alpha_outline_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

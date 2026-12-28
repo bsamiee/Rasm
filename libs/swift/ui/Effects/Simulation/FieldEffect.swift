@@ -10,14 +10,12 @@ internal import SwiftUI
 internal enum ProceduralFunction: String, EffectFunction {
     case lightning
     case patternGrid = "pattern_grid"
-    case shape
-    case population = "population_field"
     case alphaOutline = "alpha_outline"
 
     var usage: Shader.UsageType {
         switch self {
-        case .population, .alphaOutline: .layerEffect
-        case .lightning, .patternGrid, .shape: .colorEffect
+        case .alphaOutline: .layerEffect
+        case .lightning, .patternGrid: .colorEffect
         }
     }
 }
