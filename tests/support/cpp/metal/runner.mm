@@ -235,9 +235,10 @@ auto record_gpu_context() -> void {
         [](const auto& row) static { benchmark::AddCustomContext(row.first, row.second); });
 }
 
-auto open_context(std::function<std::chrono::steady_clock::time_point()> clock, const std::filesystem::path& metallib) -> std::expected<std::shared_ptr<Bench_context>, std::string> {
-    return Compute_harness::open(metallib, nil, std::move(clock)).transform_error(described).transform([](Compute_harness harness) static {
-        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness)});
+auto open_context(std::function<std::chrono::steady_clock::time_point()> clock, std::filesystem::path (*scratch)(), const std::filesystem::path& metallib)
+    -> std::expected<std::shared_ptr<Bench_context>, std::string> {
+    return Compute_harness::open(metallib, nil, std::move(clock)).transform_error(described).transform([scratch](Compute_harness harness) {
+        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = test::metal::Pipeline_inspector{scratch()}});
     });
 }
 
