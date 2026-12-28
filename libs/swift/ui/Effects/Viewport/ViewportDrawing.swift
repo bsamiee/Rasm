@@ -131,6 +131,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         let descriptor = try MTL4RenderPassDescriptor.behind(depth, into: target, load: load)
         descriptor.colorAttachments[1].texture = try target.device.texture(.viewportPlane(like: target, format: .rgba32Float, usage: .renderTarget, storage: .memoryless), label: "Viewport.Density")
         descriptor.colorAttachments[1].loadAction = .clear
+        descriptor.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
         descriptor.colorAttachments[1].storeAction = .dontCare
         let settings = shader_xray(
             camera: try camera.view(of: target), density: max(0, density), rim_exponent: max(0.01, rimExponent), facing: held(minimumDensity, in: 0...1),
