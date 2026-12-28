@@ -325,6 +325,14 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
+    public func pyramid(
+        of picture: any MTLTexture, levels: Int = .max, reduction: PyramidReduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float, into graph: inout PassGraph
+    ) throws(RenderingError) -> any MTLTexture {
+        let pyramid = try pyramid(of: ImagePyramid.self, width: picture.width, height: picture.height, pixelFormat: pixelFormat, levels: levels, in: graph)
+        try EffectLibrary.encode(try ImagePyramid.passes(of: picture, into: pyramid.levels, reduction: reduction), into: &graph)
+        return pyramid.texture
+    }
+
     // --- [TIME]
 
     public func evolve<each Key: Hashable & Sendable, State: Sendable>(

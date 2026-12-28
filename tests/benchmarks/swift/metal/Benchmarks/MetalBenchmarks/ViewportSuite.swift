@@ -477,12 +477,12 @@ private func registerRelief() {
 
 private func registerPictures() {
     pyramidReductions.forEach { name, reduction in
-        registerMetalWorkload("PlatformImagePass.imagePyramid", tags: ["levels": "\(pyramidLevels)", "reduction": name]) { resolution async throws(RenderingError) in
+        registerMetalWorkload("ComputeEffectSession.pyramid", tags: ["levels": "\(pyramidLevels)", "reduction": name]) { resolution async throws(RenderingError) in
             let device = try Renderer.shared.device
             let sources = try resolution.sources(on: device)
             let session = ComputeEffectSession(device: device)
             return Workload { step, _, graph throws(RenderingError) in
-                try PlatformImagePass.imagePyramid(source: sources[cycling: step], levels: pyramidLevels, session: session, into: &graph, reduction: reduction)
+                try session.pyramid(of: sources[cycling: step], levels: pyramidLevels, reduction: reduction, into: &graph)
             } answer: { step, pyramid, read in
                 let reduced = { (picture: Picture) -> Float in
                     let reds = picture.texels.values.lazy.map(\.x)
@@ -500,16 +500,17 @@ private func registerPictures() {
         }
     }
 
-    registerMetalWorkload("PlatformImagePass.bounceLight") { resolution async throws(RenderingError) in
+    registerMetalWorkload("SurfacePicture.bounced") { resolution async throws(RenderingError) in
         let surfaces = try sharedSurfaces(resolution)
         let positions = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
         let normals = try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-        let motion = try motionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-        let session = ComputeEffectSession(device: surfaces.device)
+        let (camera, stream) = (try defaultViewportCamera(width: resolution.width, height: resolution.height), Pass.Plan.Stream())
+        let surface = SurfacePicture(points: .positions(positions), normals: normals, camera: camera)
         return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-            try PlatformImagePass.bounceLight(
-                lighting: surfaces.natural[cycling: step], position: positions, normals: normals, motion: motion, destination: surfaces.output, eye: .zero, previousEye: .zero, frame: UInt32(step),
-                radiusPixels: 24, radiusWorld: 1.2, positionTolerance: 0.15, session: session, into: &graph)
+            var occlusion = viewport_occlusion.standard
+            (occlusion.occlusion.radius, occlusion.occlusion.frame) = (1.2, UInt32(step))
+            let passes = try surface.bounced(surfaces.natural[cycling: step], by: occlusion, into: surfaces.output, following: stream, graph: &graph)
+            try graph.encode(passes, label: "Viewport.Bounced")
         } answer: { step, picture in
             let lighting = try Picture(surfaces.natural[cycling: step])
             return [Claim("light against the lighting's", picture.light / lighting.light, in: 1e-7...1)]

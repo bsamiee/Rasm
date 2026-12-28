@@ -1,4 +1,7 @@
+internal import Effects
+internal import Imaging
 @unsafe @preconcurrency public import Metal
+public import ReconstructionLayout
 public import Rendering
 internal import ShadingLayout
 public import ViewportLayout
@@ -34,6 +37,27 @@ extension SurfacePicture {
         return Pass.Plan(
             viewport_occlusion_plan, record, reading: reading([SurfaceRole(viewport_occlusion_role.scene): scene, SurfaceRole(viewport_occlusion_role.light): light]),
             writing: Dictionary(uniqueKeysWithValues: results.map { role, texture in (SurfaceRole(role), .texture(texture)) }), library: Self.library)
+    }
+
+    public func bounced(
+        _ light: any MTLTexture, by occlusion: viewport_occlusion = .standard, over history: Frame_history = .live, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil,
+        moved objects: [Object_motion] = [], seconds: Float? = nil, into picture: any MTLTexture, following stream: Pass.Plan.Stream, graph: inout PassGraph
+    ) throws(RenderingError) -> [Pass] {
+        let arriving = try plane(.rgba16Float, "Viewport.Bounced", graph: &graph)
+        let (depth, read) = try depths(graph: &graph)
+        let gathered = history.plan(
+            seeing: try Frame_motion(camera, after: previous, covering: picture), reading: [.light: arriving, .depth: depth, .normal: normals, .identifiers: identifiers], moved: objects,
+            writing: [.picture: picture], seconds: seconds, following: stream)
+        return [read, .plan(try occluded(occlusion, bouncing: light, writing: [.bounced: arriving])), .plan(gathered)].compactMap(\.self)
+    }
+
+    private func depths(graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture, Pass?) {
+        switch points {
+        case .depths(let texture): return (texture, nil)
+        case .positions(let texture):
+            let (depths, pass) = try camera.depth(of: texture, in: &graph)
+            return (depths, pass)
+        }
     }
 
     public func shadowed(
