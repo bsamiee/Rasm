@@ -16,6 +16,7 @@
 #include "graphics/materials/metals/heat.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -108,7 +109,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const material_fractures network = cracked ? cracks.cracks(depth, piece.name) : material_fractures{};
         const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
         const auto skinned = [&](const Surface_state plate) {
-            const Surface_state chilled = made(plate.with<&Surface_state::stock>(with<&Surface_location::curvature>(plate.stock, flow.curvature + found.bend)));
+            const Surface_state chilled = made(plate);
             return glass.thickness > 0.0F ? filmed(chilled) : chilled;
         };
         const Surface_state cooled = cracked ? fractured(network, found, bare, skinned) : skinned(bare);
@@ -131,7 +132,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Surface_state laid =
             glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::age, &Surface_state::element, &Surface_state::constituent>(
                 at, height, height, spread ? beneath.edge : edge, age, spread ? beneath.element : piece.name, 0U);
-        return spread ? laid : covered(beneath, laid, coverage(edge) * reach.seen(at));
+        return spread ? laid : covered(beneath, laid, shape_coverage(edge) * reach.seen(at));
     };
     return fold(Steps<material_heap_layers + 1>(count + sheets), substrate, flowing);
 }

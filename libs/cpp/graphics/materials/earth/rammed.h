@@ -94,13 +94,7 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
         const Surface_state exposed = stones.aggregate.packing.volume > 0.0F ? stones.settled(ground, open, stones.exposure.hold * openness) : ground.surface();
         return exposed >> lifts >> ties;
     };
-    const auto settled = [&] {
-        const Fractured found = fractures(settlement, substrate.stock);
-        return fractured(settlement, found, substrate, [&](const Surface_state wall) {
-            return rammed(wall.with<&Surface_state::stock>(with<&Surface_location::curvature>(found.stock, substrate.stock.curvature + found.bend)));
-        });
-    };
-    return settlement.network.aperture > 0.0F && settlement.network.active() ? settled() : rammed(substrate);
+    return settlement.network.aperture > 0.0F && settlement.network.active() ? fractured(settlement, substrate, rammed) : rammed(substrate);
 }
 
 #endif

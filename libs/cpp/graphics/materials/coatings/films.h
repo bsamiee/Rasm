@@ -429,7 +429,7 @@ inline auto material_coating::applied(const Surface_state bare, const Dual<2> le
     const material_coating coat = *this;
     const float pixel = bare.site.footprint();
     const Fractured crack = cracks.network.active() ? fractures(cracks, bare.site) : Fractured{.edge = INFINITY, .stock = bare.site};
-    const Dual<2> blur = crack.stock.footprint(crack.bend);
+    const Dual<2> blur = crack.stock.footprint(metal::float3x3(0.0F));
     const auto uneven_places = [&] { return unit_fields(crack.stock, film.reach, spread_hurst, branch(seed, 1U)); };
     const Unit_fields places = film.unevenness * film.reach > 0.0F ? uneven_places() : Unit_fields{.field = {.seen = 0.0F}};
     const Application_sample hand = strokes.laid(crack.stock, film.leveling, 0.0F, bare.period);
@@ -440,7 +440,7 @@ inline auto material_coating::applied(const Surface_state bare, const Dual<2> le
     const Dual<2> full = smooth_maximum(laid, Dual<2>(least), metal::min(least, film.thickness - least));
 
     const Coating_damage tear = sample_film_damage(coat, crack, attacked, full, weather);
-    const Film_rim blister = blisters.share * blisters.radius > 0.0F ? blisters(crack.stock, crack.bend, branch(seed, 4U)) : Film_rim{};
+    const Film_rim blister = blisters.share * blisters.radius > 0.0F ? blisters(crack.stock, metal::float3x3(0.0F), branch(seed, 4U)) : Film_rim{};
     const Dual<2> inside = min(tear.rim.intact_distance, blister.intact_distance);
     const Dual<2> shoulder = min(inside, crack.edge);
     const Dual<2> unworn = full * (loss.rolling > 0.0F && metal::isfinite(shoulder.value) ? retracted_film_profile(shoulder, loss.rolling) : Dual<2>(1.0F));

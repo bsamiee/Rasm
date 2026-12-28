@@ -29,6 +29,7 @@ typedef struct material_girth {
     float stretch PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Width thick bark gains around the stem before it splits, over its own") USUAL(0.0F, 0.3F);
     float closing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Width a wound heals from each side for each unit the radius grows") USUAL(0.5F, 1.6F);
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto at(const Dual<2> height) const -> Dual<2> { return max(radius - height * taper, metal::min(radius, 0.002F)); }
 
     auto widened(const float thick, const float since) const -> float { return 1.0F / metal::max(1.0F - ring * since / thick, 0.05F); }
@@ -252,8 +253,8 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     const Dual<2> across = inside * (1.0F / reach);
     const float sunk = (cut + grown) * metal::exp(-metal::max(closed - breadth, 0.0F) / breadth);
     const Dual<2> fall = 1.0F - sqrt(max(1.0F - squared(saturate(across)), squarest));
-    const Dual<2> cover = coverage(-inside);
-    return {cover, cover, closed < breadth ? coverage(closed - inside) : Dual<2>(), exp(-squared(across - 0.5F)) * (lip * reach) - fall * sunk};
+    const Dual<2> cover = shape_coverage(-inside);
+    return {cover, cover, closed < breadth ? shape_coverage(closed - inside) : Dual<2>(), exp(-squared(across - 0.5F)) * (lip * reach) - fall * sunk};
 }
 
 static inline auto lengthened(const material_spots shoot, const float thick) -> material_spots {
@@ -288,7 +289,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
             const Dual<2> window = smootherstep(saturate(2.0F - away * (2.0F / apart)));
             const Dual<2> parted = window * (flow * radius * radius) / (squared(away) + radius * radius);
             const Dual<2> crease = abs(across) * slant.x - below * slant.y;
-            const auto hanging = [&] { return band_coverage(crease, saturate(1.0F - below * (0.5F / (brow * radius))) * (narrow * radius)); };
+            const auto hanging = [&] { return outline_coverage(crease, saturate(1.0F - below * (0.5F / (brow * radius))) * (2.0F * narrow * radius)); };
             const Dual<2> folds = brow > 0.0F && below.value > 0.0F ? hanging() : Dual<2>();
             const Healing scar = girth.healed(radius - away, radius, since, 0.0F, lip);
             return {{{{held.point[0], held.point[1] - beside * parted, held.point[2]}}}, held.healing.joined({scar.cover, max(scar.cork, folds * window), scar.open, scar.rise * window})};
@@ -323,8 +324,8 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const auto stripped = [&]() -> Stripped_bark {
         const Dual<2> beyond = above - height - (wander > 0.0F ? undulation(stem, float3(span), field) * wander : Dual<2>());
         const float width = slant * step.value;
-        const Dual<2> taken = coverage(beyond, width);
-        return {beyond.value < 0.0F, band_coverage(beyond, 0.5F * width), taken * step};
+        const Dual<2> taken = shape_coverage(beyond, width);
+        return {beyond.value < 0.0F, outline_coverage(beyond, width), taken * step};
     };
     return height > 0.0F ? stripped() : Stripped_bark{};
 }
@@ -392,7 +393,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const Dual<2> ragged = raggedness > 0.0F ? max(ruggedness(at, float3(size[1]), outline, branch(field, 1U)) * raggedness, -stray) : Dual<2>();
     const auto parted = [&](const Fall before, const Boolean_element<2> plate) {
         const Dual<2> edge = (length(plate.local) + ragged - 1.0F) * plate.radius;
-        return before.met(dated(plate.draw.y), coverage(edge), edge * safe_div(pixel, metal::length(edge.slope)));
+        return before.met(dated(plate.draw.y), shape_coverage(edge), edge * safe_div(pixel, metal::length(edge.slope)));
     };
     const Fall none{since + window, since + window};
     const Fall top = boolean_fold<2, boolean_layer_visits>(
@@ -416,7 +417,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const float wall = thickness + curl;
     return {
         .depth = (level * thickness - lift) * top.seen + metal::exp(-1.0F) * thickness * (1.0F - top.seen),
-        .broken = standing ? coverage(top.border - thickness) * top.seen : Dual<2>(),
+        .broken = standing ? shape_coverage(top.border - thickness) * top.seen : Dual<2>(),
         .recent = metal::mix(mean, metal::mix(toned(top.beneath), toned(top.years), top.cover.value), top.seen),
         .seen = 1.0F - 0.5F * top.cover.value * top.seen * (1.0F - beyond * metal::rsqrt(beyond * beyond + wall * wall + FLT_MIN)),
         .years = metal::mix(since + interval, metal::mix(top.beneath, top.years, top.cover.value), top.seen)
@@ -485,7 +486,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const auto cracked = [&] { return fractures(cracks, grown, parting.opening * (1.0F / parting.opening.value), reach > 0.0F ? -metal::log(least_share) * reach : 0.0F); };
     const Fractured crack = parting.opening.value > 0.0F ? cracked() : Fractured{.edge = INFINITY, .stock = grown};
     const uint plate = furrows.divides() && parting.share > 0.0F ? crack.piece : held.element;
-    const Surface_location seated = with<&Surface_location::curvature>(crack.stock, crack.stock.curvature + crack.bend);
+    const Surface_location seated = crack.stock;
     const bool split = crack.edge.value < INFINITY;
     const Dual<2> sound = 1.0F - healing.cover;
     const Dual<2> open = split ? crack.within(crack.opening) * sound : Dual<2>();

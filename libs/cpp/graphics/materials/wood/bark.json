@@ -327,18 +327,7 @@
             "seed": 81
         },
         "cork_pine": { "source": "Color: lowest tenth of Poly Haven pine_bark", "body": { "color": [0.125, 0.087, 0.051], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0009, "pitch": 0.012, "hurst": 0.69, "mottle": 0.14, "patch": 0.03, "mottle_hurst": 0.42, "seed": 82 },
-        "cork_birch": {
-            "source": "Color: darkest of 20 stems of Betula pendula, Juola 2022, 10.17632/pwfxgzz5fj",
-            "body": { "color": [0.101, 0.082, 0.054], "roughness": 0.95, "ior": 1.5 },
-            "porosity": 0.7,
-            "relief": 0.0012,
-            "pitch": 0.01,
-            "hurst": 0.62,
-            "mottle": 0.3,
-            "patch": 0.02,
-            "mottle_hurst": 0.51,
-            "seed": 83
-        },
+        "cork_birch": { "source": "Color: darkest of 20 stems of Betula pendula, Juola 2022, 10.17632/pwfxgzz5fj", "body": { "color": [0.101, 0.082, 0.054], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0012, "pitch": 0.01, "hurst": 0.62, "mottle": 0.3, "patch": 0.02, "mottle_hurst": 0.51, "seed": 83 },
         "cork_beech": { "body": { "color": [0.12, 0.1, 0.075], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.5, "relief": 0.0004, "pitch": 0.006, "hurst": 0.74, "mottle": 0.2, "patch": 0.02, "mottle_hurst": 0.51, "seed": 84 },
         "cork_natural": { "source": "Color: darker tenth of a photograph of cork", "body": { "color": [0.266, 0.151, 0.081], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0007, "pitch": 0.006, "hurst": 0.74, "mottle": 0.25, "patch": 0.02, "mottle_hurst": 0.51, "seed": 85 },
         "bark_ash": { "source": "Color: palest tenth of 20 stems of Fraxinus excelsior, Juola 2022, 10.17632/pwfxgzz5fj", "base": "bark_oak", "body": { "color": [0.367, 0.303, 0.219] }, "relief": 0.0006, "seed": 91 },

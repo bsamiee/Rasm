@@ -242,8 +242,7 @@ inline auto material_binder::aged(const material_matrix fines) const -> material
                            const float depth,
                            const auto older) {
         const Fractured found = drying ? shrinking.split(set, held, opening, depth) : open ? fractures(set, held, opening, depth) : Fractured{.edge = INFINITY, .stock = held.stock};
-        const Surface_location bent = with<&Surface_location::curvature>(found.stock, held.stock.curvature + found.bend);
-        const Surface_state plates = fractured(set, found, held, [&](const Surface_state plate) { return older(plate.with<&Surface_state::stock>(bent), found); }, opening);
+        const Surface_state plates = fractured(set, found, held, [&](const Surface_state plate) { return older(plate, found); }, opening);
         return found.presence.value > 0.5F && !set.filling.healed() ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
     };
 

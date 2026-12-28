@@ -41,6 +41,7 @@
             "smear": 0.07,
             "reach": 0.014,
             "raggedness": 0.6,
+            "adhesion": { "response": { "knots": [{ "at": 0.0, "value": [0.2, 0.0, 0.0, 0.0] }] } },
             "seed": 9
         },
         "sanded": {
@@ -53,6 +54,7 @@
             "reach": 0.012,
             "raggedness": 0.6,
             "tooling": 0.34,
+            "adhesion": { "response": { "knots": [{ "at": 0.0, "value": [0.5, 0.0, 0.0, 0.0] }] } },
             "seed": 9
         }
     }
