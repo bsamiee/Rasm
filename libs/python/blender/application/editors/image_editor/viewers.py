@@ -4,7 +4,7 @@ from functools import partial
 from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
-from expression import Ok, Option, option, try_downcast
+from expression import NOTHING, Ok, Option, Some
 import gpu
 import msgspec
 import numpy
@@ -115,12 +115,11 @@ def reveal_render(context: bpy.types.Context) -> Outcome[EditorArea]:
 
 def shown_image(space: bpy.types.Space | None, scene: bpy.types.Scene | None = None, /) -> Option[bpy.types.Image]:
     """Returns the image an Image Editor shows, Nothing for another editor or, given a scene, for a Render Viewer following another one."""
-    return (
-        option
-        .of_optional(try_downcast(bpy.types.SpaceImageEditor, space))
-        .filter(lambda editor: scene is None or not editor.is_render_viewer or editor.render_scene == scene)
-        .bind(lambda editor: option.of_optional(editor.image))
-    )
+    match space:
+        case bpy.types.SpaceImageEditor(image=bpy.types.Image() as image) as editor if scene is None or not editor.is_render_viewer or editor.render_scene == scene:
+            return Some(image)
+        case _:
+            return NOTHING
 
 
 def image_rect(region: bpy.types.Region) -> Rect:

@@ -1,6 +1,7 @@
 """Points, lines and triangles kept as arrays until a canvas first draws them."""
 
-from typing import Final, Literal, Self
+from functools import cache
+from typing import Literal, Self
 from weakref import WeakKeyDictionary
 
 import gpu
@@ -69,17 +70,22 @@ class DrawnGeometry(msgspec.Struct, frozen=True, eq=False):
     edges: NDArray[numpy.float32] | None
 
 
-UPLOADS: Final[WeakKeyDictionary[Geometry, DrawnGeometry]] = WeakKeyDictionary()
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@cache
+def uploads() -> WeakKeyDictionary[Geometry, DrawnGeometry]:
+    """Returns the GPU copies of the geometry still in use."""
+    return WeakKeyDictionary()
 
 
 def on_gpu(geometry: Geometry, /) -> DrawnGeometry | None:
     """Returns the GPU copy of a geometry, making it once, and nothing for one without vertices."""
-    if (held := UPLOADS.get(geometry)) is not None:
+    copies = uploads()
+    if (held := copies.get(geometry)) is not None:
         return held
     order = geometry.vertices
-    return UPLOADS.setdefault(geometry, _uploaded(geometry, order)) if order.size else None
+    return copies.setdefault(geometry, _uploaded(geometry, order)) if order.size else None
 
 
 def _uploaded(geometry: Geometry, order: NDArray[numpy.uint32], /) -> DrawnGeometry:

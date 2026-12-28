@@ -1,6 +1,6 @@
 """Pick a rectangle of the shown image, or drag the four corners of one, in shares of its frame."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from functools import lru_cache, partial, wraps
 from itertools import batched
 import math
@@ -183,7 +183,7 @@ def _cage(state: tuple[QuadEdit, Rect]) -> tuple[float, ...]:
     return tuple(value for column in _cage_matrix(_pixels(edit.corners, frame)).transposed() for value in column)
 
 
-def _corners(shares: Iterable[Iterable[float]], /) -> Corners:
+def _corners(shares: NDArray[numpy.float64], /) -> Corners:
     first, second, third, fourth = ((float(x), float(y)) for x, y in shares)
     return first, second, third, fourth
 

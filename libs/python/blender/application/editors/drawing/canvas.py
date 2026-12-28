@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 from uniseg.graphemecluster import grapheme_cluster_boundaries
 
 from rasm.editors.drawing.framebuffer import read_pixels
-from rasm.editors.drawing.geometry import Geometry, on_gpu, UPLOADS
+from rasm.editors.drawing.geometry import Geometry, on_gpu, uploads
 from rasm.editors.drawing.shaders import box_program, point_program, PROGRAM_CACHES, releasing, shaded, Shader
 from rasm.editors.drawing.state import Blend, blended, limited_fill, mapped, matrices, UNCLIPPED
 from rasm.editors.drawing.text import TextStyle, typeset, WIDGET_TEXT
@@ -251,10 +251,11 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case TexelEncoding.DISPLAY:
                     shaded(_DISPLAY_IMAGE, rect, blend=blend, image=texture, tint=tint)
                 case _:
-                    primaries = mathutils.Matrix.Identity(3)
-                    columns = primaries if texels is TexelEncoding.LINEAR_REC709 else tuple(mathutils.Color(primary).from_scene_linear_to_rec709_linear() for primary in primaries)
-                    red, green, blue = ((*(column[row] * share for column, share in zip(columns, tint[:3], strict=True)), tint[3]) for row in range(3))
-                    shaded(_LINEAR_IMAGE, rect, blend=blend, image=texture, redRow=red, greenRow=green, blueRow=blue)
+                    primaries = tuple(map(mathutils.Color, ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))))
+                    red, green, blue = primaries if texels is TexelEncoding.LINEAR_REC709 else (primary.from_scene_linear_to_rec709_linear() for primary in primaries)
+                    rows = ((red.r, green.r, blue.r), (red.g, green.g, blue.g), (red.b, green.b, blue.b))
+                    red_row, green_row, blue_row = ((of_red * tint[0], of_green * tint[1], of_blue * tint[2], tint[3]) for of_red, of_green, of_blue in rows)
+                    shaded(_LINEAR_IMAGE, rect, blend=blend, image=texture, redRow=red_row, greenRow=green_row, blueRow=blue_row)
 
     # --- [TEXT]
 
@@ -329,12 +330,12 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def _coverage(geometry: Geometry, edges: NDArray[numpy.float32], line: float) -> NDArray[numpy.float64]:
         """Returns the device pixels each flat triangle or line segment covers under the active matrices."""
         drawn = edges @ (numpy.asarray(gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix())[:2, :2].T * numpy.divide(gpu.state.viewport_get()[2:], 2.0))
-        return abs(numpy.linalg.det(drawn)) / 2.0 if geometry.primitive == "TRIS" else numpy.linalg.norm(drawn, axis=-1) * line
+        return numpy.asarray(abs(numpy.linalg.det(drawn)) / 2.0 if geometry.primitive == "TRIS" else numpy.linalg.norm(drawn, axis=-1) * line, dtype=numpy.float64)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-GPU_OBJECTS: Final = releasing(UPLOADS.clear, *PROGRAM_CACHES)
+GPU_OBJECTS: Final = releasing(uploads.cache_clear, *PROGRAM_CACHES)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

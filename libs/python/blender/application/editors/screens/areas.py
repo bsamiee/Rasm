@@ -25,7 +25,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.editors.rectangles import Rect
 from rasm.editors.theme import Metrics
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -195,7 +195,7 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
 
     def ray(self, point: Sequence[float], /, *, clamp: float | None = None) -> Option[tuple[Vector, Vector]]:
         """Returns the world-space origin and unit direction a region pixel of a 3D View looks along."""
-        return self._view3d().map(lambda view: (region_2d_to_origin_3d(*view, point, clamp=clamp), region_2d_to_vector_3d(*view, point)))
+        return self._view3d().starmap(lambda region, view: (region_2d_to_origin_3d(region, view, point, clamp=clamp), region_2d_to_vector_3d(region, view, point)))
 
     def _view3d(self) -> Option[tuple[bpy.types.Region, bpy.types.RegionView3D]]:
         return self.region.bind(lambda region: option.of_optional(try_downcast(bpy.types.RegionView3D, region.data)).map(lambda view: (region, view)))
@@ -209,12 +209,8 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
         x, y, width, height = (bounds if rect is None else rect.translated(bounds.x, bounds.y).intersection(bounds)).pixels
         if min(width, height) <= 0:
             return Error(Fault.of(Reason.OUTSIDE, shown, rect, member="non-empty rectangle inside it"))
-
-        def copied() -> NDArray[numpy.uint8]:
-            shot = self.window.screenshot(region=((x, y), (x + width, y + height)), use_alpha=use_alpha)
-            return numpy.asarray(shot, dtype=numpy.uint8)[::-1].copy()
-
-        return bpy_call(self.window, copied)
+        shot = bpy_call(self.window, self.window.screenshot, region=((x, y), (x + width, y + height)), use_alpha=use_alpha)
+        return shot.bind(lambda held: typed(memoryview, self.window, held)).map(lambda rows: numpy.asarray(rows, dtype=numpy.uint8)[::-1].copy())
 
 
 class AreaQuery(msgspec.Struct, frozen=True, kw_only=True):

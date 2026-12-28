@@ -112,15 +112,17 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
                         lambda held: self._continued(undo=(partial(_undone, self.target, held.applied),) if held.values else ())
                     )
                 )
-            case EditorPlacement(where=None) as editor:
+            case EditorPlacement(where="WINDOW") as editor:
+                return _opened(at).map(partial(self._placed, editor, at))
+            case EditorPlacement(where=(side, share)) as editor:
+                return _split(at, side, share).map(partial(self._placed, editor, at))
+            case EditorPlacement() as editor:
                 prior_type = at.area.ui_type
                 return at.retyped(editor.ui_type).map(
                     lambda prior: self._continued(
                         *((editor.state,) if editor.state.values else ()), undo=tuple(partial(_undone, self.target, lambda live: live.retyped(prior_type)) for _ in prior.to_list())
                     )
                 )
-            case EditorPlacement(where=where) as editor:
-                return (_opened(at) if where == "WINDOW" else _split(at, *where)).map(partial(self._placed, editor, at))
             case fill:
                 return self._filled(at, {"use_hide_panels": fill == "FULLSCREEN"})
 

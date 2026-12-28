@@ -16,21 +16,6 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.editors.drawing.state import Blend, blended, mapped, UNCLIPPED
 from rasm.editors.rectangles import Rect
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_QUAD: Final = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))
-_FUNCTIONS: Final = """
-vec3 to_framebuffer(vec3 displayColor) {
-    vec3 c = max(displayColor, vec3(0.0));
-    return srgbTarget ? mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)) : displayColor;
-}
-vec2 pixel_units(vec2 interpolated) {
-    vec2 dx = dFdx(interpolated);
-    vec2 dy = dFdy(interpolated);
-    return max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), vec2(1e-8));
-}
-"""
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -87,11 +72,12 @@ def shaded(shader: Shader, rect: Rect, /, *, blend: Blend, **values: float | Seq
                 case gpu.types.GPUTexture():
                     program.uniform_sampler(name, value)
                 case _:
+                    numbers = value if isinstance(value, Sequence) else (value,)
                     match shader.uniforms[name]:
                         case "BOOL":
-                            program.uniform_bool(name, value)
+                            program.uniform_bool(name, tuple(map(bool, numbers)))
                         case "INT" | "IVEC2" | "IVEC3" | "IVEC4":
-                            program.uniform_int(name, value)
+                            program.uniform_int(name, tuple(map(int, numbers)))
                         case _:
                             program.uniform_float(name, value)
         UNCLIPPED()
@@ -117,9 +103,22 @@ def _quad_program(info: gpu.types.GPUShaderCreateInfo, stage: gpu.types.GPUStage
     info.push_constant("MAT4", "ModelViewProjectionMatrix")
     info.push_constant("BOOL", "srgbTarget")
     info.vertex_source(vertex)
-    info.fragment_source(_FUNCTIONS + fragment)
+    info.fragment_source(
+        """
+vec3 to_framebuffer(vec3 displayColor) {
+    vec3 c = max(displayColor, vec3(0.0));
+    return srgbTarget ? mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)) : displayColor;
+}
+vec2 pixel_units(vec2 interpolated) {
+    vec2 dx = dFdx(interpolated);
+    vec2 dy = dFdy(interpolated);
+    return max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), vec2(1e-8));
+}
+"""
+        + fragment
+    )
     program = gpu.shader.create_from_info(info)
-    return program, batch_for_shader(program, "TRI_STRIP", {"pos": _QUAD})
+    return program, batch_for_shader(program, "TRI_STRIP", {"pos": ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))})
 
 
 # --- [INSTANCES]
