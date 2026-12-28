@@ -54,7 +54,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_depth MEANING("Depth of the scene, coded as the view states. Without it the water lies over a bed at the stated depth"),
     effect_water_role_waves MEANING("Two planes for each band, as simulation_ocean_role_waves holds them. Without them the water is level"),
     effect_water_role_foam MEANING("A plane for each ring of the window. Age of the foam on the water, as simulation_foam_role_age holds it"),
-    effect_water_role_sunlight MEANING("Share of the light of the lamps that reaches each pixel, as effect_sky_role_sunlight holds it"),
+    effect_water_role_sunlight MEANING("Share of the light of the distant lamps, the sun or the moon, that reaches each pixel, as effect_sky_role_sunlight holds it"),
     effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it. A photographic studio without it"),
     effect_water_role_whole MEANING("Light of the whole picture at any size, which the water in a tile of it mirrors. Smaller levels make it finer and cheaper"),
     effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same. Where the scene has a depth, the water mirrors the tile alone until this is given as well"),

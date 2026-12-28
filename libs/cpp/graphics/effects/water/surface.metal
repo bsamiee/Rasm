@@ -64,7 +64,10 @@ struct Dimmed_lamps {
 
     operator constant metal_light*() const { return rows; }
 
-    auto operator[](const uint index) const -> metal_light { return with<&metal_light::radiance>(metal_light(rows[index]), packed_float3(share * float3(rows[index].radiance))); }
+    auto operator[](const uint index) const -> metal_light {
+        const metal_light lamp = rows[index];
+        return lamp.shape == metal_light_shape_distant ? with<&metal_light::radiance>(lamp, packed_float3(share * float3(lamp.radiance))) : lamp;
+    }
 };
 
 // --- [DEPTHS]

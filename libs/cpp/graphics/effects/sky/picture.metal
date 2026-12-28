@@ -307,17 +307,20 @@ template <typename Standing>
     const Atmosphere atmosphere{&medium, depths, scattered};
     const Cloud_shades shades{rows, march.count, march.bodies, medium.radius, march.reach, stored};
     const auto open = [&](const float3 point, const uint body) { return shades.passed(point, float3(sight.bodies[body].direction), body); };
+    const float level = safe_div(lens.level - view.origin.y, view.direction.y);
+    const float reached = level > 0.0F ? metal::min(distance, level) : distance;
     const auto lit = [&] {
         const effect_sky_source body = sight.bodies[0];
-        const float3 point = view.origin + view.direction * distance;
-        return air_passed(atmosphere.passed(point, float3(body.direction), body.angular_radius)) * open(point, 0U);
+        const float3 point = view.origin + view.direction * reached;
+        const auto arriving = [&](const float3 place) { return air_passed(atmosphere.passed(place, float3(body.direction), body.angular_radius)); };
+        return safe_div(arriving(point), arriving(float3(0.0F, sight.altitude, 0.0F))) * open(point, 0U);
     };
     const shading::Transported<4> seen = marched ? atmosphere.between(view.origin, view.direction, distance, sight, open) : shading::Transported<4>::clear();
     const float2 along = seen.distance();
     write_bound(light, float4(metal::min(air_seen(seen.radiance) * sight.exposure, float(HALF_MAX)), 1.0F), position);
     write_bound(transmission, float4(air_passed(seen.transmission), 1.0F), position);
     write_bound(distances, float4(metal::select(along, float2(0.0F), metal::isinf(along)), 0.0F, 0.0F), position);
-    write_bound(sunlight, float4(!metal::is_null_texture(sunlight) && stands && sight.count > 0U ? lit() : float3(0.0F), 1.0F), position);
+    write_bound(sunlight, float4(!metal::is_null_texture(sunlight) && metal::isfinite(reached) && sight.count > 0U ? lit() : float3(0.0F), 1.0F), position);
 }
 
 [[kernel]] void effect_sky_joined(metal::texture2d<float, metal::access::write> output [[texture(0)]],

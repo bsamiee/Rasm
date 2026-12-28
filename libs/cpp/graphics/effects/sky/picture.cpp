@@ -263,7 +263,7 @@ auto sight_of(const effect_sky_scene& scene, const effect_sky_medium& medium) ->
 }
 
 auto lens_of(const effect_sky_scene& scene, const scheduling_request& request) -> effect_sky_lens {
-    effect_sky_lens placed{.view = shading_camera_part(scene.view, {}, request.width, request.height), .encoding = scene.encoding, .most = scene.most, .discs = scene.discs};
+    effect_sky_lens placed{.view = shading_camera_part(scene.view, {}, request.width, request.height), .encoding = scene.encoding, .most = scene.most, .discs = scene.discs, .level = scene.level};
     placed.view.camera.view_to_world.rows[3] = {0.0F, eye(scene).y, 0.0F, 1.0F};
     return placed;
 }
