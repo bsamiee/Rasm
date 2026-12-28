@@ -48,9 +48,9 @@ internal sealed class ComponentHost {
         (Owner, _definition, Ports) = (owner, definition, ports);
         _kept = definition.Keeps(ports) ? Some(new KeptIterations(owner)) : None;
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
-        _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (seat.Id, seat.Widget.Shown(owner, seat, _pose)))
+        _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (Id: seat.Id, Instances: seat.Widget.Shown(owner, seat, _pose)))
             + (ports.HasPreview || ports.Outputs.Exists(static port => TypeAssistantServer.FindByType(port.Codec.Item) is IModelParts { Shades: true })
-                ? Seq<(string, WidgetInstances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
+                ? Seq<(string Id, WidgetInstances Instances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
         _ = owner.Parameters is null ? unit : Declared(marker, created);
         _ = owner is ModularComponent { ModularInputs: not null } modular ? ParameterLayout.Remembered(modular) : unit;
         _ = owner.Parameters is null ? unit : definition.Attach(owner, () =>

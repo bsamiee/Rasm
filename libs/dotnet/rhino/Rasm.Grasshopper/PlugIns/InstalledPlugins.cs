@@ -118,14 +118,13 @@ public static class InstalledPlugins {
 
     extension(PluginRequirements required) {
         public IO<Seq<Fin<RestoreReport>>> Restore(bool fleeting = false, Option<IProgress<string>> log = default)
-            => from intact in IO.lift(Fin<Unit> () => toSeq(required.Missing).Filter(static requirement => requirement.Core) switch {
+            => IO.lift(Fin<Unit> () => toSeq(required.Missing).Filter(static requirement => requirement.Core) switch {
                    { IsEmpty: true } => unit,
                 var damaged => Error.Many(damaged.Map<Error>(static requirement => Fault.Of(RhinoReason.Unavailable, (requirement.Id, requirement.Name, requirement.Version)))),
             })
-               from reports in required.Restorable.MapM(requirement =>
+               >> required.Restorable.MapM(requirement =>
                    Restored(requirement, fleeting, log).Map<Fin<RestoreReport>>(static report => report)
-                       | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<RestoreReport>(error))))
-               select reports;
+                       | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<RestoreReport>(error))));
     }
 
     private static IO<RestoreReport> Restored(PluginRequirement requirement, bool fleeting, Option<IProgress<string>> log)

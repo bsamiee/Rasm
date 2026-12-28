@@ -80,7 +80,7 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, string Explanatio
         => Gathers && (item.IsAssignableTo(typeof(TSource)) || ConversionServer.FindConversion(item, typeof(TSource)) is { Merit: Merit.Direct });
 
     internal override IPear? Gathered(ITwig branch, ConversionRecord record, CancellationToken token)
-        => Try.lift(() => Whole?.Invoke(branch.TryConvert<TSource>(token, record)) ?? Fault.Of(RhinoReason.Unsupported, Route)).Run().Match(
+        => Try.lift(() => Whole is { } gather && branch.TryConvert<TSource>(token, record) is { } converted ? gather(converted) : Fault.Of(RhinoReason.Unsupported, Route)).Run().Match(
             Succ: value => {
                 record.Add(Merit, $"Conversion from {Naming.Format<TSource>(Prose.GrammarNumber.Plural)} to {Naming.Format<TTarget>()}. {Explanation}");
                 return Garden.Pear(value, branch.CommonMetaData);

@@ -43,7 +43,7 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
             Some: rows => place is not 0 ? rows[place] : rows[0].Match<Fin<IterationResult>>(
                 Succ: row => row.With(Write),
                 Fail: error => new IterationResult(at => Write(at).Bind(_ => Fin.Fail<Unit>(error)))),
-            None: () => place is 0 ? this : Fin.Fail<IterationResult>(Errors.None));
+            None: () => place is 0 ? this : Errors.None);
 
     internal Fin<IterationResult> Matching(int count)
         => Rows.ForAll(rows => rows.Count == count) ? this : Fault.Of(RhinoReason.Mismatched, (count, Rows.Map(static rows => rows.Count)));

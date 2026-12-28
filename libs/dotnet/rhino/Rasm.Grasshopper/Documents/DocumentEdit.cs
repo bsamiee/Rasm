@@ -275,7 +275,7 @@ public sealed class DocumentEdit {
         => Acting((document, actions) =>
             from held in Existing(document, wire)
             from free in Unwired(inserted)
-            from position in at.Match(Some: static point => Fin.Succ(point), None: () => Midpoint(held.Source, held.Target))
+            from position in at.Match(Some: static point => point, None: () => Midpoint(held.Source, held.Target))
             from placed in Placed(document, inserted, position, actions)
             from removed in Cut(document, held.Wire, actions)
             from first in Linked(held.Source, inserted, held.Wire.SourceIndex, 0, actions)

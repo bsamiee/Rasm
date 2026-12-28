@@ -7,6 +7,7 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon;
 using static Rasm.Traversals.Effects;
+using static Rasm.Traversals.IOResources;
 
 namespace Rasm.Grasshopper.Documents;
 

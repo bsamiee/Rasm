@@ -29,7 +29,7 @@ public sealed class GestureTests {
             from document in GrasshopperHost.Inert
             let relay = new Relay()
             from placed in IO.lift(() => Assert.True(document.Objects.Add(relay)))
-            let state = relay.Preference(new StoredValueKey<Access>(nameof(Access)), Access.Item, relay.Nomen)
+            let state = relay.Setting(new StoredValueKey<Access>(nameof(Access)), Access.Item, relay.Nomen)
             let choices = Assert.IsType<CanvasAction.Choice>(CanvasCommand.Choose(relay.Nomen, state, [
                 (new(nameof(Access.Tree), ""), Access.Tree),
                 (new(nameof(Access.Twig), ""), Access.Twig),

@@ -25,7 +25,7 @@ public static class GrasshopperSettings {
     // --- [CHOICES]
 
     extension<T>(Settings.Setting<T> setting) where T : notnull {
-        public Preference<T> Preference => setting.Stated(identity, static value => Fin.Succ(value));
+        public Preference<T> Preference => setting.Stated(identity, static value => value);
 
         private Preference<TOut> Stated<TOut>(Func<T, TOut> to, Func<TOut, Fin<T>> from) where TOut : notnull
             => Preference.Of(
@@ -36,7 +36,7 @@ public static class GrasshopperSettings {
 
     public static Preference<CanvasAppearanceMode> CanvasAppearance { get; } = Choice<CanvasAppearanceMode>(Settings.CanvasAppearance);
 
-    public static Preference<Language> Language { get; } = Choice<Language>(Settings.PrimaryUiLang);
+    public static Preference<Language> PrimaryLanguage { get; } = Choice<Language>(Settings.PrimaryUiLang);
 
     private static Preference<T> Choice<T>(Settings.Setting<int> setting) where T : struct, Enum
         => setting.Stated(
@@ -54,8 +54,8 @@ public static class GrasshopperSettings {
             string.Equals(Translation.LanguageCode(language), culture.TwoLetterISOLanguageName, StringComparison.OrdinalIgnoreCase));
 
     public static IO<Unit> FollowRhinoLanguage
-        => IO.lift(static () => LanguageOf(LocalText.Culture).IfNone(Grasshopper2.Localisation.Language.English))
-            .Bind(static wanted => Language.Read.Bind(held => unless(held == wanted, Language.Write(wanted)).As())).OnMainThread;
+        => IO.lift(static () => LanguageOf(LocalText.Culture).IfNone(Language.English))
+            .Bind(static wanted => PrimaryLanguage.Read.Bind(held => unless(held == wanted, PrimaryLanguage.Write(wanted)).As())).OnMainThread;
 
     // --- [EVENTS]
 

@@ -97,7 +97,7 @@ public sealed record CanvasCommand {
         => (Action, Children.Choose(child => child.Placed(included)).Strict()) switch {
             (CanvasAction.Group, []) => None,
             (CanvasAction.Group, var children) => Some(this with { Action = new CanvasAction.Group(children) }),
-            _ => Conversions.Present(included(this), this),
+            (CanvasAction.Run or CanvasAction.Picked or CanvasAction.Toggle or CanvasAction.Number or CanvasAction.Choice, _) => Conversions.Present(included(this), this),
         };
 
     // --- [EFFECT]

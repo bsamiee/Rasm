@@ -308,5 +308,5 @@ internal static class AcceptedValues<T> where T : notnull {
             None: native);
 
     internal static ITree Held(ITree value)
-        => value is null or Tree<T> ? value : Gathering.Map<ITree>(assistant => assistant.Taken(value, new ConversionRecord(), CancellationToken.None)).IfNone(value);
+        => value is null ? Garden.TreeEmpty<T>() : value is Tree<T> ? value : Gathering.Map<ITree>(assistant => assistant.Taken(value, new ConversionRecord(), CancellationToken.None)).IfNone(value);
 }

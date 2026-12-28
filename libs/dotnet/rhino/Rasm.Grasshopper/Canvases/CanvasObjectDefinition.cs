@@ -35,12 +35,15 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
 
     public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
 
-    public CanvasObjectHost(IReader reader) : base(reader) => s_definition.Renamed(this, typeof(TMarker)).Return(s_definition.Attach(this));
+    public CanvasObjectHost(IReader reader) : base(reader) {
+        _ = s_definition.Renamed(this, typeof(TMarker));
+        s_definition.Attach(this);
+    }
 
     public Guid CustomIoId => s_definition.Id;
 
     private StateSource<TState> Source
-        => field ??= this.Preference(s_definition.Key, s_definition.Initial, Nomen) switch {
+        => field ??= this.Setting(s_definition.Key, s_definition.Initial, Nomen) switch {
             var held => StateSource.Of(held.Read, held.State.Changed,
                 commit => this.Revise(s_definition.Key, s_definition.Initial, commit.Change, (commit.Name, Nomen.Name))) with { Atomic = true },
         };

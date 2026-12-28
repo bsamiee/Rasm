@@ -106,15 +106,15 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
 
     internal bool Missing => Data is null && Site.Exists(at => at.Item is not 0 && !Shown.IsCoincidentWith(at));
 
-    internal Fin<DocumentEdit> Written(Seq<(Site Site, ITree Data, int Leaf, bool Preserve)> edits, bool compact, Guid gesture = default)
+    internal Fin<DocumentEdit> Written(Seq<(Site Site, ITree Data, int Leaf, bool Preserve)> edits, bool compact, Guid gesture = default, CancellationToken cancellationToken = default)
         => from store in Store.ToFin(Fault.Of(RhinoReason.Unwritable, Parameter.Map(static held => held.InstanceId)))
-           from tree in edits.FoldM(Persistent, (tree, edit) => Fitted(edit.Data, tree.Type)
+           from tree in edits.FoldM(Persistent, (tree, edit) => Fitted(edit.Data, tree.Type, cancellationToken)
                .Map(data => tree.WithData(edit.Site, Access, data, edit.Preserve, compact, edit.Leaf))).As()
            select DocumentEdit.SetData(store, tree, Some(Persistent), gesture);
 
-    private static Fin<ITree> Fitted(ITree data, Type stored)
+    private static Fin<ITree> Fitted(ITree data, Type stored, CancellationToken cancellationToken)
         => data.Type == stored || !IsNumber(data.Type) || !IsNumber(stored) ? Fin.Succ(data)
-            : data.MapPears((site, pear) => ConversionServer.ConvertPear(pear, stored, out IPear number) ? Fin.Succ(number) : Fault.Of(RhinoReason.Mismatched, (site, pear.Type, stored)));
+            : data.MapPears((site, pear) => ConversionServer.ConvertPear(pear, stored, out IPear number) ? Fin.Succ(number) : Fault.Of(RhinoReason.Mismatched, (site, pear.Type, stored)), cancellationToken);
 
     // --- [VALIDITY]
 

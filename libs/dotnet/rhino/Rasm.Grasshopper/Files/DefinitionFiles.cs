@@ -23,7 +23,7 @@ namespace Rasm.Grasshopper.Files;
 public sealed record DefinitionFragment(ReadOnlyMemory<byte> Content) {
     public Option<FilePath> Origin { get; init; }
 
-    internal Node Root => GrasshopperIO.IO.ReadNodeFromByteArray(Content.ToArray(), Origin.Map(static path => path.To()).ValueUnsafe());
+    internal GrasshopperIO.IReader Root => GrasshopperIO.IO.ReadNodeFromByteArray(Content.ToArray(), Origin.Map(static path => path.To()).ValueUnsafe());
 
     internal Document Decoded() => new(Root);
 }
@@ -156,7 +156,7 @@ public static class DefinitionFiles {
         };
 
     private static PluginRequirements Listed(Option<(string Path, Option<SessionEntry> Recovery)> stored, Option<DefinitionFragment> content)
-        => (content.Map(static fragment => Try.lift(() => DefinitionSummary.Required(fragment.Root)).Run())
+        => (content.Map(static fragment => Try.lift(() => fragment.Root is Node node ? DefinitionSummary.Required(node) : PluginRequirements.Empty).Run())
                 || stored.Map(static file => FilePath.From(file.Path).Bind(static path => DefinitionSummary.Summarised(path, FileContents.Plugins | FileContents.Objects))
                     .Map(static summary => summary.Requirements)))
             .Bind(static read => read.ToOption()).IfNone(static () => PluginRequirements.Empty);
@@ -165,16 +165,18 @@ public static class DefinitionFiles {
         DocumentIO Reader(bool trackFiles)
             => new(document: null, trackFiles, opening.ReportErrors, retainRoot: false, opening.Missing is MissingPlugins.Ask);
 
+        Fin<Document> Open((string Path, Option<SessionEntry> Recovery) file)
+            => Try.lift(() => {
+                DocumentIO io = Reader(opening.TrackFiles && file.Recovery.IsNone);
+                return Fault.Unless(io.Open(file.Path), RhinoReason.Unreadable, file.Path).Bind(_ => Conversions.Required(io.Document, subject: file.Path));
+            }).Run().MapFail(error => error switch {
+                _ when error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>() => Fault.Of(RhinoReason.Missing, file.Path, inner: error),
+                { IsExceptional: true } => Fault.Of(RhinoReason.Unreadable, file.Path, inner: error),
+                _ => error,
+            });
+
         return source switch {
-            FilePath or SessionEntry => IO.lift(stored.ToFin(Fault.Of(RhinoReason.Missing, typeof(SessionEntry)))).Bind(file =>
-                IO.lift(() => Try.lift(() => {
-                    DocumentIO io = Reader(opening.TrackFiles && file.Recovery.IsNone);
-                    return Fault.Unless(io.Open(file.Path), RhinoReason.Unreadable, file.Path).Bind(_ => Conversions.Required(io.Document, subject: file.Path));
-                }).Run().MapFail(error => error switch {
-                    _ when error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>() => Fault.Of(RhinoReason.Missing, file.Path, inner: error),
-                    { IsExceptional: true } => Fault.Of(RhinoReason.Unreadable, file.Path, inner: error),
-                    _ => error,
-                }))).OnMainThread,
+            FilePath or SessionEntry => IO.lift(() => stored.ToFin(Fault.Of(RhinoReason.Missing, typeof(SessionEntry))).Bind(Open)).OnMainThread,
             ClipboardKind kind => IO.lift(() => Conversions.Known(kind).Bind(known => Fault.Unless(known is not ClipboardKind.Instance, RhinoReason.Unsupported, known)).Bind(_ => {
                 DocumentIO io = Reader(trackFiles: false);
                 return Fault.Unless(io.Paste(kind), RhinoReason.Missing, kind).Bind(_ => Conversions.Required(io.Document, subject: kind));
@@ -265,28 +267,32 @@ public static class DefinitionFiles {
                 select unit).Bracket().OnMainThread;
     }
 
-    private static IO<int> Published(Document document, FilePath path, Saving saving)
-        => (from allowed in IO.lift(Fin<bool> () => (Settings.SandBox && File.Exists(path.To()), RhinoApp.IsRunningUnattended) switch {
+    private static IO<int> Published(Document document, FilePath path, Saving saving) {
+        Fin<Unit> Added(Archive archive, Action<Archive> add, FilePath staged)
+            => Try.lift(() => {
+                archive.Compression = saving.Compression.IfNone(archive.Compression);
+                add(archive);
+                archive.Write(staged.To());
+            }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error));
+
+        return (from allowed in IO.lift(Fin<bool> () => (Settings.SandBox && File.Exists(path.To()), RhinoApp.IsRunningUnattended) switch {
             (false, _) => true,
             (true, true) => false,
             (true, false) => Private($"{nameof(DocumentIO)}.{nameof(DocumentIO.SandBoxAllowsSave)}", () => DocumentIO.SandBoxAllowsSave(path.To())),
         }).OnMainThread
-            from permitted in IO.lift(Fault.Unless(allowed, RhinoReason.Declined, path))
-            from staged in Scopes.Acquired(IO.lift(() => {
-                _ = Directory.CreateDirectory(path.Folder.To());
-                return path.Folder[NamePart.Create($".{Guid.NewGuid():N}"), path.Extension.IfNone(static () => FileExtension.Create(DocumentIO.G2ZipExtension))];
-            }), static file => IO.lift(() => File.Delete(file.To())))
-            from saved in document.Exclusively(IO.lift(() => Written(document, staged, path, saving)).OnMainThread)
-            from added in saving.Sidecars.Traverse(add => Archive.Load(staged).Bind(archive => IO.lift(() => Try.lift(() => {
-                archive.Compression = saving.Compression.IfNone(archive.Compression);
-                add(archive);
-                archive.Write(staged.To());
-            }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error))))
-                >> IO.lift(() => Private($"{nameof(TrustedFiles)}.{nameof(TrustedFiles.Trust)}", fun(() => TrustedFiles.Trust(staged.To()))).IfFail(static error => Session.Failed(error)))).As()
-            from kept in BackedUp(document, path, saving)
-            from published in FilePublication.Publish(staged, path)
-            from tracked in when(saving.TrackFiles, IO.lift(() => RecentFiles.AddFile(path.To(), RecentFiles.State.Modified))).As()
-            select saved).Bracket();
+                from permitted in IO.lift(Fault.Unless(allowed, RhinoReason.Declined, path))
+                from staged in Scopes.Acquired(IO.lift(() => {
+                    _ = Directory.CreateDirectory(path.Folder.To());
+                    return path.Folder[NamePart.Create($".{Guid.NewGuid():N}"), path.Extension.IfNone(static () => FileExtension.Create(DocumentIO.G2ZipExtension))];
+                }), static file => IO.lift(() => File.Delete(file.To())))
+                from saved in document.Exclusively(IO.lift(() => Written(document, staged, path, saving)).OnMainThread)
+                from added in saving.Sidecars.Traverse(add => Archive.Load(staged).Bind(archive => IO.lift(() => Added(archive, add, staged)))
+                    >> IO.lift(() => Private($"{nameof(TrustedFiles)}.{nameof(TrustedFiles.Trust)}", fun(() => TrustedFiles.Trust(staged.To()))).IfFail(static error => Session.Failed(error)))).As()
+                from kept in BackedUp(document, path, saving)
+                from published in FilePublication.Publish(staged, path)
+                from tracked in when(saving.TrackFiles, IO.lift(() => RecentFiles.AddFile(path.To(), RecentFiles.State.Modified))).As()
+                select saved).Bracket();
+    }
 
     private static Fin<int> Written(Document document, FilePath staged, FilePath path, Saving saving) {
         DocumentIO io = new(document, trackFiles: false, saving.ReportErrors);
@@ -302,11 +308,10 @@ public static class DefinitionFiles {
     private static IO<Unit> BackedUp(Document document, FilePath path, Saving saving)
         => (from method in IO.lift(() => Conversions.Known(saving.Backup is BackupMethod.Default ? document.File.BackupMethod : saving.Backup))
             from copied in unless(method is BackupMethod.None or BackupMethod.Default || Settings.SandBox || !File.Exists(path.To()),
-                from backup in IO.lift(() => Private($"{nameof(DocumentIO)}.{nameof(DocumentIO.ResolvePath)}", () => new DocumentIO(document).ResolvePath(path.To(),
+                IO.lift(() => Private($"{nameof(DocumentIO)}.{nameof(DocumentIO.ResolvePath)}", () => new DocumentIO(document).ResolvePath(path.To(),
                     method is BackupMethod.UserFolder && !Directory.Exists(document.File.BackupUserFolder) ? BackupMethod.SameFolder : method,
-                    saving.Stamp.IfNone(document.File.BackupTimestampWithFallback))))
-                from written in IO.lift(() => Try.lift(() => File.Copy(path.To(), backup)).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, method), inner: error)))
-                select written).As()
+                    saving.Stamp.IfNone(document.File.BackupTimestampWithFallback)))
+                    .Bind(backup => Try.lift(() => File.Copy(path.To(), backup)).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, method), inner: error))))).As()
             select unit).OnMainThread;
 
     // --- [RECENT_FILES]

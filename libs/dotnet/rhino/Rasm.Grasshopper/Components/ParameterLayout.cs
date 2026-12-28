@@ -161,12 +161,12 @@ internal sealed class ParameterLayout {
             .Map(static row => (row.Port, Former: row.Match, Kept: row.Match.Filter(row.Port.Codec.Fits))).Filter(row => resize || row.Kept.IsSome).Strict();
         return resolved.Traverse(row => row.Kept.Match(
                     Some: static parameter => Fin.Succ(parameter),
-                    None: () => Created(row.Port).Bind(created => Try.lift(() => row.Former.Map(former => Replacing(former, created)).IfNone(created)).Run()))
+                    None: () => Created(row.Port).Bind(created => Try.lift(() => row.Former.Map<IParameter>(former => Replacing(former, created)).IfNone(created)).Run()))
                 .Map(parameter => (row.Port, parameter))).As()
             .Map(rows => (toHashSet(resolved.Choose(static row => row.Kept).Map(static parameter => parameter.InstanceId)), rows));
     }
 
-    private static IParameter Replacing(IParameter former, AbstractParameter created) {
+    private static AbstractParameter Replacing(IParameter former, AbstractParameter created) {
         AbstractParameter.SiphonProperties(former, created, StateAspects.Name | StateAspects.Display | StateAspects.Modifiers | StateAspects.Expression
             | (former.PersistentDataWeak.PathCount > 0 ? StateAspects.Data : StateAspects.None));
         (created.HardMetaData, created.SoftMetaData, created.Activity) = (former.HardMetaData, former.SoftMetaData, former.Activity);

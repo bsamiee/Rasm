@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -27,7 +28,7 @@ internal sealed record IterationInputs(Seq<object?> Values) {
 
     // --- [EQUALITY]
 
-    public bool Equals(IterationInputs? other)
+    public bool Equals([NotNullWhen(true)] IterationInputs? other)
         => other is not null && Values.Count == other.Values.Count && Values.Zip(other.Values).ForAll(static pair => Same(pair.First, pair.Second));
 
     public override int GetHashCode() => Values.Fold(0, static (hash, value) => HashCode.Combine(hash, Hashed(value)));
@@ -162,8 +163,8 @@ internal sealed class KeptIterations {
 
     internal IO<Unit> Refining
         => from document in IO.lift(() => Conversions.Required(_component.Document, subject: _component.Nomen.Name))
-           from worker in Scopes.Forked(_due.Reader.ReadAllAsync().FoldWhileM(unit,
-               (_, _) => Turn(document).Map(Next.Loop<Unit, Unit>), static done => done))
+           from worker in Scopes.Forked(IO.env.Bind(env => _due.Reader.ReadAllAsync(env.Token).FoldWhileM(unit,
+               (_, _) => Turn(document).Map(Next.Loop<Unit, Unit>), static done => done)))
            from stopped in DocumentSolutions.Stopped(document).Subscribe(_ => Signalled())
            select unit;
 

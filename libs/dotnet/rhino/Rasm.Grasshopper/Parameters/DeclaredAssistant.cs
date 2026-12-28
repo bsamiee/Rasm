@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Diagnostics;
 using Grasshopper2;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
@@ -52,10 +51,10 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             ": ", conversion.Explanation)).Strict();
 
     internal SolutionData Collected(Solution solution, ITree[] sources) {
-        long started = Stopwatch.GetTimestamp();
+        TimeSpan started = solution.Age;
         ConversionRecord record = new();
         Tree<T> tree = Taken(Garden.MergeITrees(sources), record, solution.Token);
-        SolutionData result = SolutionData.FromData(solution.Id, Stopwatch.GetElapsedTime(started), tree);
+        SolutionData result = SolutionData.FromData(solution.Id, solution.Age - started, tree);
         result.AddMessages(Messages.FromConversionRecord(record));
         return result;
     }
@@ -70,7 +69,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     private Twig<T> Taken(ITwig twig, ConversionRecord record, CancellationToken token)
         => twig.ItemCount is 0 ? Garden.TwigNulls<T>(twig.LeafCount) : _gathering(twig.Constraint).Match(
             Some: gathering => Garden.TwigFromPears<T>([gathering.Gathered(twig, record, token) as Pear<T>]),
-            None: () => twig.Constraint.IsSealed || !twig.NonNullPears.Any(pear => _gathering(pear.Type).IsSome) ? twig.TryConvert<T>(token, record) : Mixed(twig, record, token));
+            None: () => twig.Constraint.IsSealed || !twig.NonNullPears.Any(pear => _gathering(pear.Type).IsSome) ? twig.TryConvert<T>(token, record) ?? Garden.TwigNulls<T>(twig.LeafCount) : Mixed(twig, record, token));
 
     private Twig<T> Mixed(ITwig twig, ConversionRecord record, CancellationToken token)
         => Garden.TwigFromPears(twig.Pears.Select((pear, index) => (Pear: pear, Index: index, Gathering: Optional(pear).Bind(held => _gathering(held.Type))))
@@ -78,7 +77,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             .Select(group => (Branch: Garden.ITwigFromPears(group), group.Key.Gathering))
             .Select(set => set.Gathering.Match(
                 Some: gathering => gathering.Gathered(set.Branch, record, token) as Pear<T>,
-                None: () => set.Branch.TryConvert<T>(token, record)[0]))
+                None: () => set.Branch.TryConvert<T>(token, record)?[0]))
             .ToArray());
 
     // --- [VALUES]

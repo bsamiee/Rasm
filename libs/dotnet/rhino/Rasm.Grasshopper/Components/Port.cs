@@ -217,7 +217,11 @@ public sealed record Port<T> : Port where T : notnull {
 
     private static Action<TShown> Answering<TShown>(TShown current, Func<TShown, TShown> accept, Action<TShown> show) where TShown : notnull {
         Atom<TShown> shown = Atom(current);
-        return offered => _ = Conversions.Present(!EqualityComparer<TShown>.Default.Equals(shown.Value, offered), offered).Map(accept).Iter(accepted => show(shown.Swap(_ => accepted)));
+        return offered => {
+            TShown prior = shown.Value;
+            _ = Conversions.Present(!EqualityComparer<TShown>.Default.Equals(prior, offered), offered).Map(accept)
+                .Iter(accepted => show(shown.Swap(held => EqualityComparer<TShown>.Default.Equals(held, prior) ? accepted : held)));
+        };
     }
 
     private RadioToggle Toggled(Func<bool, bool> write, bool current) {

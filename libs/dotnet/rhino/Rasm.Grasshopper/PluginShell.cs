@@ -48,7 +48,7 @@ public closed record Hosted(Type Marker) {
 
     public Fin<Unit> Check()
         => Try.lift(() => this switch {
-            Plugin { Definition: var declared } => Fin.Succ(ignore(declared())),
+            Plugin { Definition: var declared } => ignore(declared()),
             Data { Checked: var valid } => valid(),
             Object { Host: var host } => host().Map(static _ => unit),
         }).Run();

@@ -97,7 +97,7 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
            }.OfType<Node>()
            from blob in list.Nodes
            let content = blob.FindNode("obj")
-           where content is not null && content.HasItem("id") && content.HasItem("__ioid")
+           where content?.HasItem("id") is true && content.HasItem("__ioid")
            from item in Stored(content).Prepend(new StoredObject(content.Guid128("id"), content.Guid128("__ioid"), blob, content))
            select item;
 

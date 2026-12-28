@@ -128,7 +128,7 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
             ? Conversions.Required(canvas.ParentWindow, subject: nameof(canvas.ParentWindow)).Map(editor => new CoveredView(s_region, editor.NativeHandle) {
                 Part = Placed(editor.RectangleFromScreen(canvas.RectangleToScreen(new RectangleF(canvas.Size)))),
             })
-            : Fin.Succ(new CoveredView(s_region, canvas.NativeHandle))).Bind(covered => docked.Cover([covered]));
+            : new CoveredView(s_region, canvas.NativeHandle)).Bind(covered => docked.Cover([covered]));
 
     private static SKRect Placed(RectangleF frame) => SKRect.Create(frame.X, frame.Y, frame.Width, frame.Height);
 
