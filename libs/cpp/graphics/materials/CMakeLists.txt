@@ -23,12 +23,13 @@ get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+add_library(${PROJECT_NAME}-processor SHARED ${portable})
 set(libraries ${PROJECT_NAME}-processor)
 if(TARGET rasm-scheduling)
+    add_library(${PROJECT_NAME} SHARED ${portable})
     list(APPEND libraries ${PROJECT_NAME})
 endif()
 foreach(library IN LISTS libraries)
-    add_library(${library} SHARED ${portable})
     target_interface(${library})
     target_exports(${library} material_)
     target_sources(${library} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents} listing.jq)
