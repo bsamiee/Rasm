@@ -142,6 +142,12 @@ def accumulated[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
             return Ok(tuple(result.ok for result in held if isinstance(result, Ok)))
 
 
+def keyed[K, V](results: Iterable[tuple[K, Outcome[V]]], /) -> Outcome[dict[K, V]]:
+    """Reads the result of each key, keeping every fault in input order. A repeated key takes its last value."""
+    held = tuple(results)
+    return accumulated(result for _, result in held).map(lambda values: dict(zip((key for key, _ in held), values, strict=True)))
+
+
 @overload
 def combined[A, B](a: Outcome[A], b: Outcome[B], /) -> _Combined[A, B]: ...
 @overload
@@ -173,4 +179,4 @@ def converted_value[T](kind: TypeForm[T], subject: object, value: object, /) -> 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "converted_value", "shown", "typed"]
+__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "converted_value", "keyed", "shown", "typed"]
