@@ -150,8 +150,8 @@ public closed record ImageFilter {
     }
     [Description("Marks dust, scratches and dirt as the holes of a repair: dark ones in red, bright ones in green and either in alpha")]
     public sealed record Defects([property: Description("Stops a defect stands beyond its bounds before it counts")] float Threshold, Gamut Working) : ImageFilter {
-        [Description("The same place in the frame before and in the one after, which bound the picture in place of its own surroundings")]
-        public Option<(Picture Before, Picture After)> Frames { get; init; }
+        [Description("The frames before and after, which bound the picture in place of its own surroundings, each with the vectors that lead to it from this one and their trust. A frame without them lies as this one does")]
+        public Option<((Picture Picture, Option<Picture> Motion) Before, (Picture Picture, Option<Picture> Motion) After)> Frames { get; init; }
         [Description("Pixels from the middle to the rim of the widest spot found in a picture alone")] public float Spots { get; init; } = 4f;
         [Description("Stops over which a mark comes in")] public float Softness { get; init; } = 0.25f;
         [Description("Times the texture around it a defect has to stand out, where 0 takes every spot")] public float Isolation { get; init; } = 6f;

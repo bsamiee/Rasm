@@ -58,7 +58,8 @@ internal static class Restoration {
 
     internal static Fin<PlannedOperation> Planned(ImageFilter.Defects filter)
         => Widest.Map(extent => PlannedOperation.Asked(nameof(Planners.imaging_defects_plan), Settings(filter), extent, imaging_defects_role.marks, [
-            imaging_defects_role.picture, .. filter.Frames.ToSeq().Bind(static _ => Seq(imaging_defects_role.before, imaging_defects_role.after)),
+            imaging_defects_role.picture, .. filter.Frames.ToSeq().Bind(static held => Seq(imaging_defects_role.before, imaging_defects_role.after)
+                + held.Before.Motion.Map(static _ => imaging_defects_role.before_motion).ToSeq() + held.After.Motion.Map(static _ => imaging_defects_role.after_motion).ToSeq()),
         ]));
 
     internal static Fin<PlannedOperation> Planned(ImageFilter.Repair repair)
@@ -132,7 +133,8 @@ internal static class Restoration {
 
     internal static IO<Unit> Marked(Target target, ImageFilter.Defects filter)
         => target.Scope.Record(nameof(Planners.imaging_defects_plan), _ => Settings(filter), (imaging_defects_role.marks, target.Destination), [
-            (imaging_defects_role.picture, target.Source), (imaging_defects_role.before, filter.Frames.Map(static held => held.Before)), (imaging_defects_role.after, filter.Frames.Map(static held => held.After)),
+            (imaging_defects_role.picture, target.Source), (imaging_defects_role.before, filter.Frames.Map(static held => held.Before.Picture)), (imaging_defects_role.after, filter.Frames.Map(static held => held.After.Picture)),
+            (imaging_defects_role.before_motion, filter.Frames.Bind(static held => held.Before.Motion)), (imaging_defects_role.after_motion, filter.Frames.Bind(static held => held.After.Motion)),
         ]);
 
     private static imaging_defects Settings(ImageFilter.Defects filter)

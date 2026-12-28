@@ -11,7 +11,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using Rasm.Imaging.Warping;
 using UnitsNet;
 
 namespace Rasm.Imaging.Masks;
@@ -129,10 +128,7 @@ public closed record CoverageSource {
             };
             return new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque;
 
-            Picture Moved((Picture Frame, Picture Motion) held)
-                => BlendingMode.Normal.Composite(
-                    without, held.Frame.Through(new Warp(new WarpMap.Offsets(held.Motion.Opaque, new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f }))),
-                    1f, [new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.blue), Some(held.Motion), Inverted: false)]);
+            static (Picture Picture, Option<Picture> Motion) Moved((Picture Frame, Picture Motion) held) => (held.Frame, Some(held.Motion));
         }
     }
 
