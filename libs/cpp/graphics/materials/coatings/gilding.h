@@ -80,7 +80,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal, .tarnish = tarnish};
 
         const auto absorbed = [&](const Wavelengths at) { return metal::exp(-round_trip * thickness * layers.value * metal.extinction(at) / at.length); };
-        const float3 passed = metal::mix(metal::saturate(observed(visible_light, illuminant_d65, absorbed).reflectance()), float3(1.0F), metal::powr(pinholes, layers.value));
+        const float3 passed = metal::mix(observed(visible_light, illuminant_d65, absorbed).reflectance(), float3(1.0F), metal::powr(pinholes, layers.value));
         const float clear = metal::max3(passed.r, passed.g, passed.b);
         const float4 tint(safe_div(passed, float3(clear)), 1.0F);
         const auto shown = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::specular>(

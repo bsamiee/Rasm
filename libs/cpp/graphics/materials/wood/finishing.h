@@ -142,9 +142,9 @@ inline auto material_tooling::operator()(const Surface_state blank,
 
 // --- [FINISHING]
 
-static inline auto recolored(const Wood_sample wood, const float3 absorbed, const float3 beneath, const float roughness, const Dual<2> loss) -> Wood_sample {
+static inline auto recolored(const Wood_sample wood, const Band_spectrum absorbed, const Band_spectrum beneath, const float roughness, const Dual<2> loss) -> Wood_sample {
     const auto surface =
-        with<&metal_surface_properties::base, &metal_surface_properties::roughness>(wood.state.surface, float4(kubelka_munk_reflectance(absorbed, float3(1.0F)), 1.0F), metal::saturate(roughness));
+        with<&metal_surface_properties::base, &metal_surface_properties::roughness>(wood.state.surface, float4(Pigment{absorbed, 1.0F}.opaque().color(), 1.0F), metal::saturate(roughness));
     return with<&Wood_sample::state, &Wood_sample::beneath>(wood, wood.state.with<&Surface_state::surface>(surface).raised(-loss), beneath);
 }
 
@@ -155,8 +155,8 @@ static inline auto charred(const material_charring burn, const Wood_sample wood,
     const Dual<2> soft = wood.softness();
     const auto held = wood.state.surface;
     const float burnt = metal::max(metal::saturate(2.0F * burn.degree - 1.0F + soft.value), burn.degree * open.value);
-    const float3 scorched = kubelka_munk_ratio(held.base.rgb) * (1.0F + burn.degree);
-    return recolored(wood, metal::mix(scorched, kubelka_munk_ratio(float3(burn.color)), burnt), scorched, fourth_mean(held.roughness, burn.roughness, burnt), (soft * burn.depth + fall) * burn.degree);
+    const Band_spectrum scorched = Pigment::from(held.base.rgb).absorption * (1.0F + burn.degree);
+    return recolored(wood, mix(scorched, Pigment::from(float3(burn.color)).absorption, burnt), scorched, fourth_mean(held.roughness, burn.roughness, burnt), (soft * burn.depth + fall) * burn.degree);
 }
 
 static inline auto greyed(const material_greying weather, const Wood_sample wood, const uint field) -> Wood_sample {
@@ -168,11 +168,11 @@ static inline auto greyed(const material_greying weather, const Wood_sample wood
     const Lumen_sample check = rays_cut(weather.checks, at, branch(field, 2U));
     const float open = metal::saturate(check.share.value);
     const float mildewed = metal::saturate(weather.mildew_share * (2.0F * soft.value + cloud.value) + wood.pore.share.value + open);
-    const float3 silver = metal::mix(kubelka_munk_ratio(float3(weather.color)), kubelka_munk_ratio(float3(weather.mildew)), mildewed);
+    const Band_spectrum silver = mix(Pigment::from(float3(weather.color)), Pigment::from(float3(weather.mildew)), mildewed).absorption;
     const auto held = wood.state.surface;
-    const float3 sound = kubelka_munk_ratio(held.base.rgb);
+    const Band_spectrum sound = Pigment::from(held.base.rgb).absorption;
     return recolored(wood,
-        metal::mix(sound, silver, metal::max(reached.value, open)),
+        mix(sound, silver, metal::max(reached.value, open)),
         sound,
         fourth_mean(held.roughness, weather.roughness, reached.value),
         soft * (weather.erosion * reached) + check.depth * weather.opening);
@@ -182,11 +182,10 @@ static inline auto oiled(const material_oiling oil, const Wood_sample wood) -> W
     const float soaked = oil.uptake * metal::mix(1.0F - wood.solid, 1.0F, wood.pore.share.value);
     const float skinned = oil.uptake * (1.0F - wood.pore.share.value);
     const auto held = wood.state.surface;
-    const float3 dry = kubelka_munk_ratio(held.base.rgb);
-    const float3 deepened = kubelka_munk_reflectance(dry * (1.0F + oil.deepening * soaked), float3(1.0F)) * metal::powr(float3(oil.tint), 2.0F * soaked);
+    const float3 deepened = reflectance_scaled(held.base.rgb, float3(1.0F + oil.deepening * soaked)) * metal::powr(float3(oil.tint), 2.0F * soaked);
     const Wood_sample wiped = recolored(wood,
-        kubelka_munk_ratio(metal::mix(deepened, float3(oil.filler), metal::max(wood.pore.share.value * oil.filling, oil.veil * metal::saturate(wood.softness().value)))),
-        dry,
+        Pigment::from(metal::mix(deepened, float3(oil.filler), metal::max(wood.pore.share.value * oil.filling, oil.veil * metal::saturate(wood.softness().value)))).absorption,
+        Pigment::from(held.base.rgb).absorption,
         fourth_mean(held.roughness, oil.roughness, skinned),
         -(wood.pore.depth * oil.filling));
     const auto shown = with<&metal_surface_properties::haze, &metal_surface_properties::haze_spread>(
@@ -199,7 +198,7 @@ static inline auto rubbed(const material_face_wear rub, const Wood_sample wood) 
     const auto held = wood.state.surface;
     const float bared = rub.baring * metal::mix(soft.value, 1.0F - soft.value, rub.proud) * (1.0F - wood.pore.share.value);
     const float polished = held.roughness * (1.0F - rub.burnish * (1.0F - soft.value));
-    return recolored(wood, metal::mix(kubelka_munk_ratio(held.base.rgb), wood.beneath, bared), wood.beneath, fourth_mean(polished, 1.0F, rub.fuzz * soft.value), soft * rub.erosion);
+    return recolored(wood, mix(Pigment::from(held.base.rgb).absorption, wood.beneath, bared), wood.beneath, fourth_mean(polished, 1.0F, rub.fuzz * soft.value), soft * rub.erosion);
 }
 
 #endif

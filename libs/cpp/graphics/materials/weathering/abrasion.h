@@ -258,7 +258,7 @@ inline auto Abraded::joined(const Abraded& other, const Dual<2>& area) const -> 
     };
 }
 
-static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? kubelka_munk_reflectance(kubelka_munk_ratio(color), float3(1.0F + bruising)) : color; }
+static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? reflectance_scaled(color, float3(1.0F), float3(1.0F + bruising)) : color; }
 
 inline auto Abraded::finished(const metal_surface_properties surface) const -> metal_surface_properties {
     constexpr float groove = 0.55F;

@@ -390,7 +390,7 @@ struct Wood_sample {
     Dual<2> density;
     Lumen_sample pore;
     float solid;
-    float3 beneath = 0.0F;
+    Band_spectrum beneath = 0.0F;
 
     auto softness() const -> Dual<2> { return Dual<2>(1.0F) - density; }
 
@@ -901,13 +901,13 @@ inline auto material_log::grown(const Surface_state held, const Wood_cut cut) co
     const float shade = metal::exp(board.x + cloud + fibers.contrast * strand.bundle.value) * (1.0F + wood.ray_tone * radiating.value)
                         / (1.0F + wood.ray_tone * metal::saturate(wood.broad_rays.share() + wood.fine_rays.share()));
     const float3 grown_color =
-        metal::mix(wood.reflectance(clear * shade, metal::mix(gravity.value, usual, radiating.value)), kubelka_munk_reflectance(kubelka_munk_ratio(float3(wood.extractive)) * shade, float3(1.0F)), taken);
+        metal::mix(wood.reflectance(clear * shade, metal::mix(gravity.value, usual, radiating.value)), reflectance_scaled(float3(wood.extractive), float3(shade)), taken);
     const auto stained = [&] {
         const material_log_stain spot = defects.stain;
         const Log_stain_sample spread = spot.reached(straight.location(), branch(tree, 18U));
         const float held_in = kept_to(spot.sapwood, ripe);
-        const float3 soaked = metal::mix(kubelka_munk_ratio(grown_color), kubelka_munk_ratio(float3(spot.color)), spot.strength * spread.body * held_in);
-        return kubelka_munk_reflectance(metal::mix(soaked, kubelka_munk_ratio(float3(spot.border)), spread.border * held_in), float3(1.0F));
+        const Pigment soaked = mix(Pigment::from(grown_color), Pigment::from(float3(spot.color)), spot.strength * spread.body * held_in);
+        return mix(soaked, Pigment::from(float3(spot.border)), spread.border * held_in).opaque().color();
     };
     const float3 tint = defects.stain.share > 0.0F ? stained() : grown_color;
 
@@ -935,7 +935,7 @@ inline auto material_log::grown(const Surface_state held, const Wood_cut cut) co
         density,
         pore,
         solid.value,
-        kubelka_munk_ratio(finished.base.rgb)
+        Pigment::from(finished.base.rgb).absorption
     };
 }
 

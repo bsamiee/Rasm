@@ -10,7 +10,7 @@ typedef struct material_tone {
     packed_float3 color COLOR("Color of a hiding layer, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face") USUAL(0.3F, 0.95F);
 #ifdef __METAL_VERSION__
-    auto turned(const material_tone other, const float share) const -> material_tone { return {metal::mix(float3(color), float3(other.color), share), metal::mix(roughness, other.roughness, share)}; }
+    auto turned(const material_tone other, const float share) const -> material_tone;
 #endif
 } material_tone;
 
@@ -130,6 +130,12 @@ struct Lobed_margin {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TONES]
+
+inline auto material_tone::turned(const material_tone other, const float share) const -> material_tone {
+    return {pigment_mix(float3(color), float3(other.color), share), metal::mix(roughness, other.roughness, share)};
+}
 
 // --- [DEPOSITION]
 
