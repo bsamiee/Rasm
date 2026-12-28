@@ -4,7 +4,7 @@
 #include "chipping.h"
 #include "constituents.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/crack_star.h"
+#include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/primitives.h"
 #include "roughness.h"
 
@@ -160,7 +160,7 @@ typedef struct ROLE(finish, 1.0F) material_fractures {
     material_fracture_motion motion;
     material_fracture_filling filling;
     material_chipping chips MEANING("What broke off its lips");
-    field_crack_star star MEANING("Cracks that ran out from a blow beside those of the set, whose aperture, depth, walls and filling they share. Its place lies on the wall");
+    field_star_crack star MEANING("Cracks that ran out from a blow beside those of the set, whose aperture, depth, walls and filling they share. Its place lies on the wall");
     material_guide lift PARAMETER(
         parameter_unit_meter, -1.0F, 1.0F, "Height the ground pushed up under a loose piece, as over a root or an ice lens, read at its middle and leaning it with the slope there");
 #ifdef __METAL_VERSION__
