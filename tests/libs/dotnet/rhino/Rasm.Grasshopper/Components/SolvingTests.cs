@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using CsCheck;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -83,31 +84,29 @@ public sealed class SolvingTests {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task AFunctionOverEveryIterationReadsAllBranchesAndAnswersEachItemAtItsOwnSite()
-        => RhinoHost.RunAsync((
-            from stations in IO.lift(static () => Garden.TreeFromArrays([[100, 107], [88]]))
-            from solved in DocumentSolutions.Solve<ThreeOffsets>([stations])
-            from offsets in IO.lift(solved.Output<int>())
-            from observed in IO.lift(() => {
-                Assert.Equal(stations.Paths, offsets.Paths);
-                Assert.Equal<int[]>([[0, 7], [-12]], offsets.AllTwigs.Select(static twig => twig.NonNullItems.ToArray()));
-            })
-            select unit).Bracket());
+    public Task AWholeSolutionUsesOneOriginAcrossBranchesAndReturnsEachOffsetToItsOwnSite()
+        => Gen.Int[-5000, 5000].Select(Gen.Int[1, 1000], Gen.Int[1, 1000]).SampleAsync(static async (origin, rise, fall) => {
+            Tree<int> stations = Garden.TreeFromArrays([[origin, origin + rise], [origin - fall]]);
+            Tree<int> offsets = await RhinoHost.RunAsync(DocumentSolutions.Solve<ThreeOffsets>([stations]).Bind(static solved => IO.lift(solved.Output<int>())).Bracket());
+            Assert.Equal(stations.Paths, offsets.Paths);
+            Assert.Equal<int[]>([[0, rise], [-fall]], offsets.AllTwigs.Select(static twig => twig.NonNullItems.ToArray()));
+        });
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task AFunctionThatAnswersFewerIterationsThanItReadIsAnErrorAndPublishesNoneOfThem()
+    public Task AShortWholeSolutionReportsTheMismatchBeforePublishingAnyPrefix()
         => RhinoHost.RunAsync((
             from solved in DocumentSolutions.Solve<ThreeOffsets>([Garden.TreeFromList([17, 23, 37, 41])])
             from observed in IO.lift(() => {
                 Assert.Contains(RhinoReason.Mismatched.Message, Assert.Single(Definition.Messages(solved.Report, MessageLevel.Error)).Text, StringComparison.Ordinal);
                 Assert.True(solved.Component.Parameters.Output(0).State.Data.Tree() is null or { ItemCount: 0 });
+                _ = Expect.FailedReason(solved.Report.Valid(), RhinoReason.Unfinished);
             })
             select unit).Bracket());
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task ASolveStartedOnRhinosMainThreadRunsEveryUiIterationThereWithItsOwnIndex()
+    public Task AnInertSolveStartedOnRhinosMainThreadRunsEveryUiIterationWithItsOwnIndex()
         => RhinoHost.RunAsync((
             from main in IO.lift(static () => Environment.CurrentManagedThreadId).OnMainThread
             from graph in Definition.With<Dispatch>(Garden.TreeFromList([13, -7, 29]))
@@ -120,9 +119,17 @@ public sealed class SolvingTests {
 
     [Fact]
     public async Task ParallelItemFailuresRetainTheirOriginalIndicesAndCausesEvenWhenValuesRepeat() {
-        Error failures = await Solving.Each([4, 0, -2, 1, 0], static value => value > 0 ? IO.pure(value) : IO.fail<int>(Fault.Of(RhinoReason.OutOfRange, value))).RequireFailureAsync();
-        Assert.Equal([(1, 0), (2, -2), (4, 0)], failures.Failures<Fault<RhinoReason>>().Map(static failure =>
-            (Assert.Single(failure.Index.ToSeq()), Assert.IsType<int>(Assert.IsType<Fault<RhinoReason>>(Assert.Single(failure.Inner.ToSeq())).Subject))));
+        Error failures = await Solving.Each([4, 0, -2, 1, 0], static value => value switch {
+            0 => IO.fail<int>(Fault.Of(RhinoReason.Missing, value)),
+            < 0 => IO.fail<int>(Fault.Of(RhinoReason.OutOfRange, value)),
+            _ => IO.pure(value),
+        }).RequireFailureAsync();
+        Assert.Equal([(1, RhinoReason.Missing), (2, RhinoReason.OutOfRange), (4, RhinoReason.Missing)],
+            failures.Failures<Fault<RhinoReason>>().Map(static failure => {
+                Assert.Equal(Some(RhinoReason.Failed), failure.Reason);
+                Fault<RhinoReason> cause = Assert.IsType<Fault<RhinoReason>>(Assert.Single(failure.Inner.ToSeq()));
+                return (Assert.Single(failure.Index.ToSeq()), Assert.Single(cause.Reason.ToSeq()));
+            }));
     }
 
     // --- [CONDITIONS]
@@ -144,11 +151,25 @@ public sealed class SolvingTests {
             from observed in IO.lift(() => Assert.Equal(((0.0078125, 0.125), (0.0078125, 0.03125)), (overridden, restored)))
             select unit));
 
+    public static TheoryData<IndexModifier, int, int[]> Boundaries
+        => new() {
+            { IndexModifier.Clip, 4, [0, 0, 0, 3, 3, 3] },
+            { IndexModifier.Wrap, 4, [3, 3, 0, 3, 0, 1] },
+            { IndexModifier.Ping, 4, [1, 1, 0, 3, 2, 3] },
+            { IndexModifier.Ping, 1, [0, 0, 0, 0, 0, 0] },
+        };
+
+    [Theory]
+    [MemberData(nameof(Boundaries))]
+    public void IndicesOutsideBothEndsRespectTheChosenBoundaryAndKeepDuplicates(IndexModifier modifier, int length, int[] expected)
+        => Assert.Equal(expected, new Indexing([-5, -1, 0, 3, 4, 9], modifier).Within(length).ThrowIfFail());
+
     [Fact]
-    public void AnIndexOutsideAListIsRefusedUnlessItsModifierBringsItBack() {
-        Assert.Equal([0, 0, 0], new Indexing([-5, 0, 9], IndexModifier.Ping).Within(1).ThrowIfFail());
-        Assert.Equal([(4, IndexModifier.None, 4), (-1, IndexModifier.None, 4)], new Indexing([4, 1, -1, 3], IndexModifier.None).Within(4).RequireFailure()
-            .Failures<Fault<RhinoReason>>().Map(static fault => Assert.IsType<(int, IndexModifier, int)>(fault.Subject)));
+    public void UnmodifiedIndicesReportBothInvalidPositionsInRequestOrder() {
+        Seq<Fault<RhinoReason>> faults = new Indexing([4, 1, -1, 3], IndexModifier.None).Within(4).RequireFailure().Failures<Fault<RhinoReason>>();
+        Assert.All(faults, static fault => Assert.Equal(Some(RhinoReason.OutOfRange), fault.Reason));
+        Assert.Equal([(4, IndexModifier.None, 4), (-1, IndexModifier.None, 4)],
+            faults.Map(static fault => Assert.IsType<(int, IndexModifier, int)>(fault.Subject)));
     }
 
     // --- [NOTICES]
@@ -159,9 +180,10 @@ public sealed class SolvingTests {
         => RhinoHost.RunAsync((
             from graph in Definition.With<Trim>(Garden.TreeFromList([7]), Garden.TreeFromList([13]))
             from initial in graph.Document.Solve(SolutionMode.Headless)
+            let warning = Assert.Single(initial.Messages, static row => row.Message.Level is MessageLevel.Warning)
             from applied in IO.lift(() => {
-                Message warning = Assert.Single(Definition.Messages(initial, MessageLevel.Warning));
-                Assert.Single(warning.Actions).Delegate(graph.Component, warning);
+                Assert.Same(graph.Component, warning.Object);
+                Assert.Single(warning.Message.Actions).Delegate(warning.Object, warning.Message);
             }).OnMainThread
             from repaired in graph.Document.Solve(SolutionMode.Headless)
             let remaining = Assert.Single(Definition.Output<int>(graph.Component).AllItems)
@@ -169,8 +191,9 @@ public sealed class SolvingTests {
             from restored in graph.Document.Solve(SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Equal(7, remaining);
-                Assert.Empty(Definition.Messages(repaired, MessageLevel.Warning));
-                Assert.Equal("waste", Assert.Single(Definition.Messages(restored, MessageLevel.Warning)).Text);
+                Assert.DoesNotContain(repaired.Messages, static row => row.Message.Level is MessageLevel.Warning);
+                Assert.Equal(0, Assert.Single(Definition.Output<int>(graph.Component).AllItems));
+                Assert.Same(graph.Component, Assert.Single(restored.Messages, static row => row.Message.Level is MessageLevel.Warning).Object);
             })
             select unit).Bracket());
 }

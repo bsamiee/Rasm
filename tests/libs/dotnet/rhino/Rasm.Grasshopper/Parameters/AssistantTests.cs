@@ -12,12 +12,12 @@ namespace Rasm.Grasshopper.Tests.Parameters;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-internal sealed record Rail(Curve Path) : IDefined<TypeDefinition> {
-    public static TypeDefinition Definition { get; } = new TypeDefinition<Rail>(
-        new(0xb83cc108, 0xdea9, 0x4b3c, 0x89, 0x91, 0x96, 0xe7, 0x2b, 0x55, 0x3e, 0x6f));
+public interface ICurvePair : IDisposable {
+    public LineCurve First { get; }
+    public LineCurve Second { get; }
 }
 
-internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeDefinition>, IDisposable {
+internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeDefinition>, ICurvePair {
     public static TypeDefinition Definition { get; } = new TypeDefinition<Elbow>(
         new(0xaa91705b, 0x52a7, 0x4990, 0xb4, 0x54, 0xc6, 0xc2, 0x21, 0x80, 0x30, 0xab)) {
         Parts = static pear => [new ModelPart(pear.Item.First), new ModelPart(pear.Item.Second)],
@@ -30,7 +30,31 @@ internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeD
         => new(new LineCurve(Point3d.Origin, new Point3d(width, 0, 0)), new LineCurve(new Point3d(width, 0, 0), new Point3d(width, height, 0)));
 
     private Elbow Mapped(Func<Point3d, Point3d> map)
-        => new(new LineCurve(map(First.PointAtStart), map(First.PointAtEnd)), new LineCurve(map(Second.PointAtStart), map(Second.PointAtEnd)));
+        => this with {
+            First = new LineCurve(map(First.PointAtStart), map(First.PointAtEnd)),
+            Second = new LineCurve(map(Second.PointAtStart), map(Second.PointAtEnd)),
+        };
+
+    public void Dispose() {
+        First.Dispose();
+        Second.Dispose();
+    }
+}
+
+internal sealed class Brace(Line first, Line second) : IDefined<TypeDefinition>, ICurvePair {
+    public static TypeDefinition Definition { get; } = new TypeDefinition<Brace>(
+        new(0xb83cc108, 0xdea9, 0x4b3c, 0x89, 0x91, 0x96, 0xe7, 0x2b, 0x55, 0x3e, 0x6f)) {
+        Parts = static pear => [new ModelPart(pear.Item.First), new ModelPart(pear.Item.Second)],
+        Geometry = new GeometryRole<Brace>(
+            static (brace, matrix) => brace.Mapped(point => matrix * point),
+            static (brace, morph) => brace.Mapped(morph.MorphPoint)),
+    };
+
+    public LineCurve First { get; } = new(first);
+
+    public LineCurve Second { get; } = new(second);
+
+    private Brace Mapped(Func<Point3d, Point3d> map) => new(new Line(map(First.PointAtStart), map(First.PointAtEnd)), new Line(map(Second.PointAtStart), map(Second.PointAtEnd)));
 
     public void Dispose() {
         First.Dispose();
@@ -41,13 +65,22 @@ internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeD
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AssistantTests {
-    [Fact]
-    public Task ACopyOfARecordOwnsItsGeometry()
+    public static TheoryData<Func<Line, Line, ICurvePair>> CurvePairs
+        => new() {
+            static (first, second) => new Elbow(new LineCurve(first), new LineCurve(second)),
+            static (first, second) => new Brace(first, second),
+        };
+
+    [Theory]
+    [MemberData(nameof(CurvePairs), DisableDiscoveryEnumeration = true)]
+    public Task MovingBothCurvesOfACopyLeavesEachOriginalEndpointInPlace(Func<Line, Line, ICurvePair> made)
         => RhinoHost.RunAsync((
-            from path in use(static () => new LineCurve(Point3d.Origin, new Point3d(3, 0, 0)))
-            from copy in use(() => TypeAssistantServer.Find<Rail>().Copy(new Rail(path)).Path)
-            from moved in IO.lift(() => Assert.True(copy.Translate(0, 2, 0)))
-            from observed in IO.lift(() => Assert.Equal((Point3d.Origin, new Point3d(0, 2, 0)), (path.PointAtStart, copy.PointAtStart)))
+            from original in use(() => made(new Line(Point3d.Origin, new Point3d(3, 0, 0)), new Line(new Point3d(3, 0, 0), new Point3d(3, 4, 0))))
+            from copy in use(() => Assert.IsType<ICurvePair>(
+                Assert.IsType<ITypeAssistant>(TypeAssistantServer.FindByType(original.GetType()), exactMatch: false).Copy(original), exactMatch: false))
+            from moved in IO.lift(() => Assert.Equal((true, true), (copy.First.Translate(0, 2, 0), copy.Second.Translate(0, 0, 5))))
+            from observed in IO.lift(() => Assert.Equal((Point3d.Origin, new Point3d(3, 4, 0), new Point3d(0, 2, 0), new Point3d(3, 4, 5)),
+                (original.First.PointAtStart, original.Second.PointAtEnd, copy.First.PointAtStart, copy.Second.PointAtEnd)))
             select unit).Bracket());
 
     [Fact]
@@ -71,7 +104,7 @@ public sealed class AssistantTests {
         }));
 
     [Fact]
-    public Task TheShapesOfOneValueBakeAsNumberedPartsOfOneGroup()
+    public Task ReopeningAMultipartBakeKeepsDistinctPartKeysInOneGroupWithoutConsumingTheSourceCurves()
         => RhinoHost.RunAsync((
             from file in use(static () => new File3dm())
             from elbow in use(static () => Elbow.Of(3, 4))

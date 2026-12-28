@@ -17,34 +17,36 @@ public sealed class GraphTests {
     [Fact]
     public Task ClosingARingCollapsesItsMembersToOneLayerWithoutMovingTheIsolatedSource()
         => Gen.Int[2, 9].SampleAsync(static async size => await RhinoHost.RunAsync((
-            from graph in RelayGraph.Of(size + 3, toSeq(Enumerable.Range(0, size + 1)).Map(static at => (at, at + 1)).Strict())
+            from graph in RelayGraph.Of(size + 3, toSeq(Enumerable.Range(1, size + 1)).Map(static at => (at + 1, at)).Strict())
             let chain = WireGraph.Of(graph.Document.Objects.Connectivity)
-            from closed in IO.lift(() => Assert.True(Connections.Connect(graph[size], graph[1], ActionList.Empty)))
+            from closed in IO.lift(() => Assert.True(Connections.Connect(graph[2], graph[size + 1], ActionList.Empty)))
             let loop = WireGraph.Of(graph.Document.Objects.Connectivity)
-            let ring = toSeq(Enumerable.Range(1, size)).Strict()
+            let ring = toSeq(Enumerable.Range(2, size)).Strict()
             from observed in IO.lift(() => {
                 Assert.Empty(chain.Cycles);
-                Assert.Equal(Enumerable.Range(0, size + 2), graph.Relays.Take(size + 2).Map(relay => chain.Ranks[relay.InstanceId]));
+                Assert.Equal(Enumerable.Range(0, size + 2), graph.Relays.Skip(1).Rev().Map(relay => chain.Ranks[relay.InstanceId]));
                 Assert.Equal(ring, Assert.Single(loop.Cycles).Map(graph.At).Order());
-                Assert.Equal<Seq<int>>([[0, size + 2], ring, [size + 1]], loop.Layers().Map(layer => toSeq(layer.Map(graph.At).Order()).Strict()));
+                Assert.Equal<Seq<int>>([[0, size + 2], ring, [1]], loop.Layers().Map(layer => toSeq(layer.Map(graph.At).Order()).Strict()));
             })
             select unit).Bracket().OnMainThread));
 
     [Fact]
-    public Task AShortcutPastACycleIsRedundantAndStillTheShortestPath()
+    public Task AShortcutBypassingACycleIsRedundantButStillGivesTheShortestDirectedPath()
         => RhinoHost.RunAsync((
             from graph in RelayGraph.Of(4, (0, 1), (1, 2), (2, 1), (2, 3), (0, 3))
             let wires = WireGraph.Of(graph.Document.Objects.Connectivity)
             let shortcut = new SEquatableEdge<Guid>(graph[0].InstanceId, graph[3].InstanceId)
             from observed in IO.lift(() => {
+                CancellationToken token = TestContext.Current.CancellationToken;
                 Assert.Equal(shortcut, Assert.Single(wires.Redundant()));
-                Assert.Equal(shortcut, Assert.Single(Assert.Single(wires.Path(shortcut.Source, shortcut.Target, TestContext.Current.CancellationToken).ToSeq())));
-                Assert.True(wires.Path(shortcut.Target, shortcut.Source, TestContext.Current.CancellationToken).IsNone);
+                Assert.Equal(shortcut, Assert.Single(Assert.Single(wires.Path(shortcut.Source, shortcut.Target, token).ToSeq())));
+                Assert.True(wires.Path(graph[2].InstanceId, shortcut.Source, token).IsNone);
+                Assert.True(wires.Path(shortcut.Source, Guid.NewGuid(), token).IsNone);
             })
             select unit).Bracket().OnMainThread);
 
     [Fact]
-    public Task AnEdgeBetweenComponentsNamesEachWireBehindIt()
+    public Task OneComponentEdgeRecoversBothPhysicalWiresAndExcludesTheOtherRecipient()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>()
             let next = Definition.Create<Subtraction, Component>()
