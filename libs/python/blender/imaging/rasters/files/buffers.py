@@ -15,6 +15,8 @@ from typing import Literal, overload
 
 from expression import Error, Ok, option
 from expression.collections import seq
+import imagecodecs
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -414,6 +416,41 @@ def applied(
     return out
 
 
+# --- [RECORDS]
+
+
+def pack_array(values: object, /) -> tuple[tuple[int, ...], str, bytes]:
+    """Packs an array of plain numbers without loss, as the `enc_hook` of a record that holds some.
+
+    Returns:
+        Shape, number type and packed bytes.
+
+    Raises:
+        NotImplementedError: The value is no array.
+    """
+    match values:
+        case numpy.ndarray():
+            return values.shape, values.dtype.str, imagecodecs.blosc2_encode(numpy.ascontiguousarray(values), typesize=values.itemsize)
+        case _:
+            raise NotImplementedError(type(values))
+
+
+def unpack_array(_kind: type, held: object, /) -> NDArray[numpy.generic]:
+    """Reads an array back that `pack_array` packed, as the `dec_hook` of such a record.
+
+    Returns:
+        Array, which takes no writes.
+
+    Raises:
+        ValueError: The bytes are cut short or of another form.
+    """
+    shape, kind, content = msgspec.convert(held, tuple[tuple[int, ...], str, bytes])
+    try:
+        return numpy.frombuffer(imagecodecs.blosc2_decode(content), kind).reshape(shape)
+    except imagecodecs.Blosc2Error as error:
+        raise ValueError(*error.args) from error
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
@@ -427,6 +464,7 @@ __all__ = [
     "checked",
     "fitted",
     "located",
+    "pack_array",
     "pixels",
     "premultiplied",
     "reduced",
@@ -435,4 +473,5 @@ __all__ = [
     "rgba",
     "srgb_curve",
     "unassociated",
+    "unpack_array",
 ]

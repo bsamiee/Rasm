@@ -213,21 +213,25 @@ struct Bound {
 
 class Stream {
 public:
-    auto resource(std::uint32_t role) const -> id<MTLResource> _Nullable {
-        const auto found = std::ranges::find(pairs_, role, [](const Pair& pair) static { return pair.content.role; });
-        return found != pairs_.end() ? found->held : nil;
-    }
-
-    auto clear() -> void { pairs_.clear(); }
-
-private:
-    friend class Queue;
-
     struct Pair {
         scheduling_resource content;
         id<MTLResource> held;
         id<MTLResource> _Nullable spare{};
     };
+
+    auto pairs() const [[clang::lifetimebound]] -> std::span<const Pair> { return pairs_; }
+
+    auto resource(std::uint32_t role) const -> id<MTLResource> _Nullable {
+        const auto found = std::ranges::find(pairs_, role, [](const Pair& pair) static { return pair.content.role; });
+        return found != pairs_.end() ? found->held : nil;
+    }
+
+    auto resume(std::vector<Pair> pairs) -> void { pairs_ = std::move(pairs); }
+
+    auto clear() -> void { pairs_.clear(); }
+
+private:
+    friend class Queue;
 
     std::vector<Pair> pairs_{};
 };

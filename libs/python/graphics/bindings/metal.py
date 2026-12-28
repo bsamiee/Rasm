@@ -52,7 +52,7 @@ class Texture(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True)
 
 
 class Buffer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Rows a library wrote, for as long as this lives. `read` copies them out as an array."""
+    """Rows a library reads or wrote, for as long as this lives. `read` copies them out as an array."""
 
     native: int
     backing: object
@@ -173,6 +173,15 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         whole = numpy.concatenate((lanes, numpy.ones_like(lanes[..., :1])), axis=-1) if lanes.shape[-1] == 3 else lanes
         return self._made(whole.shape, whole.dtype, numpy.ascontiguousarray(whole))
 
+    def upload_rows(self, values: "NDArray[numpy.generic]", /) -> Outcome[Buffer]:
+        """Copies an array of any kind into a buffer, a fault where memory ran out."""
+        rows = numpy.ascontiguousarray(values)
+        with self.pool():
+            held = self.device.newBufferWithBytes_length_options_(rows, rows.nbytes, self.metal.MTLResourceStorageModeShared)
+        if held is None:
+            return Error(Fault.of(NativeReason.OUT_OF_MEMORY, f"buffer of {rows.nbytes} bytes"))
+        return Ok(self._rows(self.objc.pyobjc_id(held), held, held, rows.dtype))
+
     def create(self, shape: tuple[int, ...], scalar: "numpy.typing.DTypeLike" = numpy.float16, /) -> Outcome[Texture]:
         """Makes an empty texture of rows, columns and lanes, slices first for a volume, for a library to fill again and again. Three lanes get a fourth."""
         *sides, lanes = shape
@@ -194,12 +203,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def buffer(self, address: int, kind: "numpy.dtype[numpy.generic]", /, *, keeper: object) -> Buffer:
         """Reads rows of a kind a library wrote at an address, whose owner `keeper` holds them while the result lives."""
         held = self._object(address, keeper)
-        size = int(held.length()) // kind.itemsize * kind.itemsize
-
-        def copy(encoder: _Object, target: _Object, /) -> object:
-            return encoder.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size_(held, 0, target, 0, size)
-
-        return Buffer(native=address, backing=(held, keeper), read=lambda: numpy.frombuffer(self._copied(size, copy), kind))
+        return self._rows(address, held, (held, keeper), kind)
 
     # --- [STEPS]
 
@@ -232,6 +236,14 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 region = self.metal.MTLRegionMake3D(0, 0, 0, columns, rows, depth)
                 texture.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage_(region, 0, 0, pixels, row, row * rows if slices else 0)
         return self._texture(texture, texture, version=0 if pixels is None else next(_VERSIONS))
+
+    def _rows(self, address: int, held: _Object, backing: object, kind: "numpy.dtype[numpy.generic]", /) -> Buffer:
+        size = int(held.length()) // kind.itemsize * kind.itemsize
+
+        def copy(encoder: _Object, target: _Object, /) -> object:
+            return encoder.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size_(held, 0, target, 0, size)
+
+        return Buffer(native=address, backing=backing, read=lambda: numpy.frombuffer(self._copied(size, copy), kind))
 
     def _texture(self, texture: _Object, backing: object, /, *, version: int = 0) -> Outcome[Texture]:
         code, depth, rows, columns = (int(held()) for held in (texture.pixelFormat, texture.depth, texture.height, texture.width))

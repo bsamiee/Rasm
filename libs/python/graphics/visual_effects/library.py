@@ -9,11 +9,12 @@ from typing import ClassVar, Self
 
 from expression import Error, Ok
 import msgspec
+import numpy
 
 from rasm.bindings.library import Handle, NativeLibrary, Progress
 from rasm.bindings.metal import Buffer, Queue, Texture
 from rasm.records.faults import accumulated, Fault, keyed, named, Outcome, present, Reason
-from rasm.visual_effects.operations import Catalog, Operation, Planned, Result, Stream
+from rasm.visual_effects.operations import Catalog, Kept, Operation, Planned, Result, Stream
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -81,10 +82,43 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
 
         return accumulated(chain(clashes, unknown)).bind(lambda _: accumulated(starmap(planned, enumerate(ordered)))).bind(run)
 
-    def create_stream(self) -> Outcome[Stream]:
-        """Creates an empty stream, whose first frame starts anew."""
-        handle = self.take("graphics_stream_create")
-        return Error(Fault.of(Reason.FAILED, "stream", "Memory ran out")) if handle is None else Ok(Stream(native=handle))
+    # --- [STREAMS]
+
+    def create_stream(self, kept: Iterable[Kept] = (), /) -> Outcome[Stream]:
+        """Creates a stream whose first frame goes on from what another one `kept`, or starts anew without it."""
+
+        def created(objects: tuple[tuple[Kept, Texture | Buffer], ...], /) -> Outcome[Stream]:
+            handle, row = self.take("graphics_stream_create"), self.records.types.structure("graphics_kept")
+            if handle is None:
+                return Error(Fault.of(Reason.FAILED, "stream", "Memory ran out"))
+            sizes = (part.values.nbytes if part.values.ndim == 1 else 0 for part, _ in objects)
+            rows = (row(object=held.native, bytes=size, identity=part.identity, pair=part.pair, role=part.role) for size, (part, held) in zip(sizes, objects, strict=True))
+            with self.pool():
+                self.functions["graphics_stream_kept_write"](handle, (row * len(objects))(*rows), len(objects))
+            return Ok(Stream(native=handle))
+
+        def uploaded(part: Kept, /) -> Outcome[tuple[Kept, Texture | Buffer]]:
+            held: Outcome[Texture | Buffer] = self.queue.upload_rows(part.values) if part.values.ndim == 1 else self.queue.upload(part.values)
+            return held.map(lambda held: (part, held))
+
+        return accumulated(map(uploaded, kept)).bind(created)
+
+    def kept(self, stream: Stream, /) -> Outcome[tuple[Kept, ...]]:
+        """Copies out what a stream holds behind its last frame, nothing before its first."""
+        read = self.functions["graphics_stream_kept_read"]
+        with self.pool():
+            rows = (self.records.types.structure("graphics_kept") * msgspec.convert(read(stream.native, None, 0), int))()
+            read(stream.native, rows, len(rows))
+
+        def copied(row: ctypes.Structure, /) -> Outcome[Kept]:
+            stored = (
+                Ok(self.queue.buffer(row.object, numpy.dtype(numpy.uint8), keeper=stream).read()[: row.bytes])
+                if row.bytes
+                else self.queue.texture(row.object, keeper=stream).map(lambda held: held.read())
+            )
+            return stored.map(lambda values: Kept(pair=row.pair, role=row.role, identity=row.identity, values=values))
+
+        return accumulated(map(copied, rows))
 
     # --- [STEPS]
 

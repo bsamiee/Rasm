@@ -33,6 +33,8 @@ using graphics::scheduling::Opening;
 using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
+using graphics::scheduling::Stream;
+using graphics::scheduling::texture_of;
 using graphics::scheduling::valid;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,7 +44,7 @@ struct graphics_shaders {
 };
 
 struct graphics_stream {
-    graphics::scheduling::Stream frames{};
+    Stream frames{};
 };
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -90,6 +92,27 @@ auto performed(std::span<const graphics_operation> stated, Work work) -> std::in
         });
         return (made, ...);
     });
+}
+
+auto pair_of(const graphics_kept& kept) -> Stream::Pair {
+    const auto picture = texture_of(kept.object);
+    const auto kind = picture == nil                                 ? scheduling_resource_kind_buffer
+                      : picture.textureType == MTLTextureType3D      ? scheduling_resource_kind_volume
+                      : picture.textureType == MTLTextureType2DArray ? scheduling_resource_kind_planes
+                                                                     : scheduling_resource_kind_plane;
+    return {
+        .content =
+            {.kind = kind,
+                .source = scheduling_source_next,
+                .format = static_cast<scheduling_format>(picture.pixelFormat),
+                .role = kept.role,
+                .extent = {static_cast<std::uint32_t>(picture.width), static_cast<std::uint32_t>(picture.height), static_cast<std::uint32_t>(std::max(picture.depth, picture.arrayLength))},
+                .levels = static_cast<std::uint32_t>(picture.mipmapLevelCount),
+                .bytes = kept.bytes,
+                .identity = kept.identity,
+                .pair = kept.pair},
+        .held = kept.object
+    };
 }
 
 }
@@ -178,6 +201,19 @@ auto graphics_stream_create() noexcept -> graphics_stream* _Nullable { return ne
 auto graphics_stream_clear(graphics_stream* stream) noexcept -> void { stream->frames.clear(); }
 
 auto graphics_stream_resource_read(const graphics_stream* stream, uint32_t role) noexcept -> void* _Nullable { return (__bridge void*)stream->frames.resource(role); }
+
+auto graphics_stream_kept_read(const graphics_stream* stream, graphics_kept* _Nullable kept, size_t capacity) noexcept -> size_t {
+    const auto pairs = stream->frames.pairs();
+    std::ranges::for_each(std::views::zip(borrowed(kept, capacity), pairs), [](const auto& row) static -> void {
+        const auto& [into, pair] = row;
+        into = {.object = pair.held, .bytes = pair.content.bytes, .identity = pair.content.identity, .pair = pair.content.pair, .role = pair.content.role};
+    });
+    return pairs.size();
+}
+
+auto graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* kept, size_t count) noexcept -> void {
+    stream->frames.resume(borrowed(kept, count) | std::views::transform(pair_of) | std::ranges::to<std::vector>());
+}
 
 auto graphics_stream_destroy(graphics_stream* _Nullable stream) noexcept -> void { std::default_delete<graphics_stream>{}(stream); }
 
