@@ -58,7 +58,7 @@ struct Shop {
     std::span<const Sheet_crease> folds;
     std::span<const Paper_curl> curls;
     std::span<const Paper_rip> rips;
-    std::span<const packed_float2> points;
+    std::span<const std::byte> points;
     std::span<const Paper_fastener> fasteners;
     std::uint32_t groups;
 
@@ -93,13 +93,13 @@ auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Sho
     const auto folds = listed(proof.folds, proof.fold_count);
     const auto curls = listed(proof.curls, proof.curl_count);
     const auto rips = listed(proof.rips, proof.rip_count);
-    const auto points = listed(proof.points, proof.point_count);
+    const auto points = listed(static_cast<const std::byte*>(static_cast<const void*>(proof.points)), proof.point_count * sizeof(packed_float2));
     const auto fasteners = listed(proof.fasteners, proof.fastener_count);
     auto sheet = proof.sheet;
     sheet.fold_count = static_cast<std::uint32_t>(folds.size());
     sheet.curl_count = static_cast<std::uint32_t>(curls.size());
     sheet.rip_count = static_cast<std::uint32_t>(rips.size());
-    sheet.point_count = static_cast<std::uint32_t>(points.size());
+    sheet.point_count = static_cast<std::uint32_t>(points.size() / sizeof(packed_float2));
     sheet.fastener_count = static_cast<std::uint32_t>(fasteners.size());
     return {
         .proof = proof,
@@ -163,7 +163,7 @@ auto creased(const Shop& shop) -> std::expected<void, scheduling_refusal> {
             const auto& rip = shop.rips[index];
             const auto row = static_cast<std::uint32_t>(index) + 1U;
             return held.and_then([&] { return within("rips.count", rip.count, 2.0, double{tearing_limit_points}, row); })
-                .and_then([&] { return within("rips.first", rip.first, 0.0, static_cast<double>(shop.points.size()) - rip.count, row); })
+                .and_then([&] { return within("rips.first", rip.first, 0.0, static_cast<double>(shop.sheet.point_count) - rip.count, row); })
                 .and_then([&] { return within("rips.straying", double{rip.straying}, smallest, greatest, row); });
         });
     };

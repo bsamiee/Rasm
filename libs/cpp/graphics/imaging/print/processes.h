@@ -33,11 +33,11 @@ typedef struct Print_process {
     metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
     Print_separation separation;
     Paper_stock stock;
-    uint32_t reserved[3];
+    uint32_t reserved;
 } Print_process;
 
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_process) == 4U);
-static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 64U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
+static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 56U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
 
 // --- [VALUES] --------------------------------------------------------------------------
 
