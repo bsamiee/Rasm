@@ -25,13 +25,14 @@ public struct PlotArea: View {
     private let shown: Shown
     private let onSelection: ((Result<ChartHit?, RenderingError>) -> Void)?
     private let onPointing: ((Result<ChartHit?, RenderingError>) -> Void)?
+    private let onPresentation: (@MainActor @Sendable (Result<Void, RenderingError>) -> Void)?
 
     public init(
         _ frame: ChartFrame, onSelection: ((Result<ChartHit?, RenderingError>) -> Void)? = nil, onPointing: ((Result<ChartHit?, RenderingError>) -> Void)? = nil,
-        @ListBuilder<any ChartLayer> layers: () -> [any ChartLayer]
+        onPresentation: (@MainActor @Sendable (Result<Void, RenderingError>) -> Void)? = nil, @ListBuilder<any ChartLayer> layers: () -> [any ChartLayer]
     ) {
         shown = Shown(frame: frame, layers: layers())
-        (self.onSelection, self.onPointing) = (onSelection, onPointing)
+        (self.onSelection, self.onPointing, self.onPresentation) = (onSelection, onPointing, onPresentation)
     }
 
     public var body: some View {
@@ -39,7 +40,21 @@ public struct PlotArea: View {
             let (shown, page) = (drawing.state, drawing.frame)
             try shown.frame.encode(shown.layers, into: drawing.textures.destination, size: page.bounds.size, in: page.context, session: drawing.session, graph: &graph)
         }
-        MetalSurface(MetalSurfaceContent(state: shown, program: program, cadence: .demand)).onStatusChange { [failures] status in failures?.found([status.error].compactMap(\.self)) }.contentShape(Rectangle()).onGeometryChange(for: CGSize.self, of: \.size) { measured in
+        let presented: (@MainActor @Sendable (SurfacePresentation<Shown>?) -> Void)? = onPresentation.map { report in
+            { shown in
+                switch shown?.presented {
+                case .some: report(.success(()))
+                case nil: ()
+                }
+            }
+        }
+        MetalSurface(MetalSurfaceContent(state: shown, program: program, cadence: .demand), onPresentation: presented).onStatusChange { [failures, onPresentation] status in
+            failures?.found([status.error].compactMap(\.self))
+            switch status.error {
+            case let error?: onPresentation?(.failure(error))
+            case nil: ()
+            }
+        }.contentShape(Rectangle()).onGeometryChange(for: CGSize.self, of: \.size) { measured in
             size = measured.width > 0 && measured.height > 0 ? measured : size
         }.gesture(SpatialTapGesture().onEnded { tap in Task { await answer(tap.location, to: onSelection) } }, isEnabled: onSelection != nil).onPointerSample(isEnabled: onPointing != nil) { sample in
             pointed = sample.isInside ? sample.location : nil

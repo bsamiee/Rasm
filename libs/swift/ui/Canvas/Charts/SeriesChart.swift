@@ -98,6 +98,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         var visible: ClosedRange<Double>?
     }
 
+    private enum Screen { case paper, drawing, drawn }
+
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiatesWithoutColor
     @Environment(\.chartDescription) private var description
     @Environment(\.chartStyle) private var chartStyle
@@ -109,7 +111,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     @State private var pinned: Position.PrimitivePlottable?
     @State private var scrollPosition: Position.PrimitivePlottable?
     @State private var plot = Plot()
-    @State private var isOnScreen = false
+    @State private var screen = Screen.paper
 
     private let data: ChartData<Position>
     private let positions: ChartDimension<Position>
@@ -146,7 +148,9 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     public var body: some View {
         switch data.extremes {
         case nil: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.xyaxis.line")
-        case let extremes?: chart.accessibilityChartDescriptor(speech(over: valueRange(over: [extremes.min.value, extremes.max.value]), extremes: extremes)).task { isOnScreen = true }
+        case let extremes?: chart.accessibilityChartDescriptor(speech(over: valueRange(over: [extremes.min.value, extremes.max.value]), extremes: extremes)).task {
+                screen = screen == .paper ? .drawing : screen
+            }
         }
     }
 
@@ -201,9 +205,15 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     // --- [SCREEN]
 
     @ContentBuilder private func shown(_ marks: SeriesMarks<Position>) -> some View {
-        switch isOnScreen && (data.isOrdered || !style.isLine) {
+        switch screen != .paper && (data.isOrdered || !style.isLine) {
         case true:
-            scrolled(scaled(Chart { marks.captions }, over: marks)).chartOverlay { proxy in GeometryReader { geometry in drawing(of: marks, on: proxy, in: geometry) }.allowsHitTesting(false) }
+            let chart = Chart {
+                switch screen {
+                case .paper, .drawing: marks
+                case .drawn: marks.captions
+                }
+            }
+            scrolled(scaled(chart, over: marks)).chartOverlay { proxy in GeometryReader { geometry in drawing(of: marks, on: proxy, in: geometry) }.allowsHitTesting(false) }
                 .accessibilityRepresentation { scrolled(scaled(Chart { marks.spoken }, over: marks)) }
         case false: scrolled(scaled(Chart { marks }, over: marks))
         }
@@ -214,12 +224,37 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         let place = frames.flatMap { frames in frame(of: frames, on: proxy) }
         let size = frames?.container.size ?? .zero
         let layers = Result { () throws(RenderingError) in try place.map { place throws(RenderingError) in try marks.layers(on: place, over: size) } }
-        switch (frames?.container, place, layers) {
-        case (let container?, let place?, .success(let layers?)):
+        switch (frames, place, layers) {
+        case (let frames?, let place?, .success(let layers?)):
+            let container = frames.container
             let margin = visibleLength == nil ? max(chartStyle.symbolSize, chartStyle.lineWidth) : 0
-            PlotArea(place.widened(by: margin, around: size)) { layers }.frame(width: size.width + 2 * margin, height: size.height + 2 * margin).position(x: container.midX, y: container.midY)
-        case (_, _, .failure): Color.clear.onAppear { isOnScreen = false }
+            PlotArea(place.widened(by: margin, around: size), onPresentation: { frame in show(frame) }) { layers }.frame(
+                width: size.width + 2 * margin, height: size.height + 2 * margin
+            ).position(x: container.midX, y: container.midY)
+            switch screen {
+            case .paper, .drawing: EmptyView()
+            case .drawn: PaperContent(content: printed(marks, on: place, in: frames)).frame(width: size.width, height: size.height).position(x: container.midX, y: container.midY)
+            }
+        case (_, _, .failure): Color.clear.onAppear { screen = .paper }
         case (_, _, .success): EmptyView()
+        }
+    }
+
+    private func printed(_ marks: SeriesMarks<Position>, on place: ChartFrame, in frames: ChartPlotFrames) -> some View {
+        let (names, axis) = (data.names.keys.elements, style.isVertical ? place.across : place.up)
+        let ends = min(axis.lowest, axis.highest)...max(axis.lowest, axis.highest)
+        let chart = Chart { marks }.modifier(SeriesValueScale(domain: ends, range: ends, isVertical: style.isVertical))
+        return domained(chart, padding: visibleLength == nil ? nil : 0).chartForegroundStyleScale(
+            domain: names, range: theme.chartColors(for: names, overrides: data.statedColors), type: .category
+        ).chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).frame(width: frames.plot.width, height: frames.plot.height).offset(
+            x: frames.plot.minX - frames.container.minX, y: frames.plot.minY - frames.container.minY
+        ).frame(width: frames.container.width, height: frames.container.height, alignment: .topLeading).clipped()
+    }
+
+    private func show(_ frame: Result<Void, RenderingError>) {
+        switch frame {
+        case .success: screen = .drawn
+        case .failure: screen = .paper
         }
     }
 

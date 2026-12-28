@@ -1,4 +1,5 @@
 public import ChartsLayout
+internal import Darwin
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import Synchronization
@@ -92,7 +93,27 @@ public struct ChartColumn: Sendable {
     }
 }
 
-extension ChartColumn: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { lhs.shift == rhs.shift && lhs.firstRow == rhs.firstRow && identical(lhs.record, rhs.record) } }
+extension ChartColumn: Equatable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.shift == rhs.shift && lhs.firstRow == rhs.firstRow && (identical(lhs.record, rhs.record) || lhs.holdsNumbers(of: rhs))
+    }
+
+    private func holdsNumbers(of other: Self) -> Bool {
+        var placed = other.record
+        (placed.values, placed.present) = (record.values, record.present)
+        let rows = Int(max(record.count, record.capacity))
+        switch (memory, other.memory) {
+        case (let own?, let given?) where identical(record, placed):
+            let isAlike = own.numbers.holds(given.numbers, at: own.offset, given.offset, bytes: rows * Int(record.stride))
+            return switch (own.present, given.present) {
+            case (let marks?, let others?): isAlike && marks.buffer.holds(others.buffer, at: marks.offset, others.offset, bytes: (rows + 7) / 8)
+            case (nil, nil): isAlike
+            case (nil, _), (_, nil): false
+            }
+        case (_, _): return false
+        }
+    }
+}
 
 public final class ChartSignal<Number: ChartNumber>: Sendable {
     private let storage: any MTLBuffer
@@ -150,6 +171,13 @@ extension ChartColumn {
                 return number.isNaN ? nil : number
             }
         }
+    }
+}
+
+extension MTLBuffer {
+    fileprivate func holds(_ other: any MTLBuffer, at offset: Int, _ start: Int, bytes count: Int) -> Bool {
+        let isReadable = storageMode == .shared && other.storageMode == .shared
+        return isReadable && unsafe memcmp(contents() + offset, other.contents() + start, count) == 0
     }
 }
 
