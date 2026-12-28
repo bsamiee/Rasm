@@ -219,7 +219,7 @@ internal static class PanelInterface {
                     .Map(workspace => EffectGallery.Submit(workspace, search.Value, text, culture)).IfNone(unitIO)),
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
             },
-            .. search.Value.Value.Map<View>(_ => new View.Layers {
+            .. search.Value.Value.Filter(static text => text.Length is 0).Map<View>(_ => new View.Layers {
                 Style = StyleRole.Dismiss,
                 BoxSizing = new BoxSizing(close, close),
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = dismiss },
