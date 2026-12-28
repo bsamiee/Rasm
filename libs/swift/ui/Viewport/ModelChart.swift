@@ -60,7 +60,7 @@ extension SurfacePicture {
         switch held.shows(chart) {
         case true: ()
         case false:
-            try chart.frame.encode(chart.layers, into: held.texture, size: chart.page, in: .extendedLinearSRGB, session: session, graph: &graph)
+            try chart.frame.encode(chart.layers, into: held.texture, size: chart.page, in: EffectContext(destination: .extendedLinearSRGB), session: session, graph: &graph)
             graph.onSubmission(of: held) { held.hold(chart) }
         }
         let board = viewport_board(

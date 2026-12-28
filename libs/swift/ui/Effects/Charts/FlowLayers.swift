@@ -5,6 +5,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
+internal import SwiftUI
 public import Vector
 public import VectorLayout
 
@@ -88,7 +89,7 @@ extension FlowField {
             let vector = SIMD2(Double(held.x), Double(held.y))
             let length = (vector * vector).sum().squareRoot()
             var hit = lattice.hit(in: cell, rows: 1, value: length, on: pointer.frame)
-            hit.turn = length > 0 ? atan2(vector.x * ways.x, -vector.y * ways.y) : nil
+            hit.turn = length > 0 ? .radians(atan2(vector.x * ways.x, -vector.y * ways.y)) : nil
             return length.isFinite ? hit : nil
         }
     }
@@ -124,7 +125,7 @@ extension StreakLayer {
         let size = SIMD2(page.target.width, page.target.height)
         var laid = unsafe chart_scaled(colors.scale, columns: UInt32(size.x), rows: UInt32(size.y), width: Float(size.x), height: Float(size.y))
         unsafe (laid.tone, laid.encoding) = (.z, page.placement.encoding)
-        let colored = try unsafe colors.pass(streaks, in: .x, covering: .y, lit: (streaks, SIMD2(tones.lowerBound, tones.upperBound)), into: picture, laid: laid)
+        let colored = try unsafe colors.pass(streaks, in: .x, covering: .y, lit: (streaks, SIMD2(tones.lowerBound, tones.upperBound)), into: picture, laid: laid, resolving: page.context)
         return [.plan(field.plan(flow, size: size, writing: [.streaks: .texture(streaks)])), colored] + (try ImagePresentation().passes(picture, into: page.target, load: .load))
     }
 }
@@ -168,7 +169,7 @@ extension TrailLayer {
         var flow = try field.record(on: page.frame, over: page.area, pixel: 1)
         (flow.spacing, flow.grain, flow.steps, flow.seed) = (Float(max(1, spacing)), 1, 1, seed)
         flow.reference = max(abs(colors.scale.lowest), abs(colors.scale.highest), .leastNormalMagnitude)
-        let knots = colors.knots
+        let knots = colors.knots(in: page.context)
         var trails = unsafe chart_trails()
         unsafe (trails.life, trails.tail) = (SIMD2(Float(life.lowerBound), Float(life.upperBound)), Float(max(0, tail)))
         unsafe (trails.pace, trails.time) = (Float(speed * max(across, up)), Float(time.truncatingRemainder(dividingBy: 0x1p16)))
@@ -196,7 +197,7 @@ extension TrailLayer {
         let drawing = VectorRibbons(
             strokes: [VectorRibbons.Stroke(width: stroke.width, style: stroke.style, medium: medium)], painted: .buffer(paints),
             joined: VectorRibbons.Joined(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(distances)), view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper),
-            heights: paper.heights, gathers: medium != nil || fading > 0 || strength.value < 1 || strength.follows != nil || colors.opacity < 1 || colors.stops.contains { stop in stop.color.w < 1 })
+            heights: paper.heights, gathers: medium != nil || fading > 0 || strength.value < 1 || strength.follows != nil || knots.contains { knot in knot.value.w < 1 })
         let grid = Pass.MeshGrid.threadgroups(MTLSize(width: count, height: 1, depth: 1))
         return [try drawing.pass([(ribbons: .buffer(ribbons), grid: grid)], into: page.target, label: "Chart.Trails", graph: &graph)]
     }

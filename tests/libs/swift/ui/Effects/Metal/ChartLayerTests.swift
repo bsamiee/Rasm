@@ -1,6 +1,7 @@
 internal import CoreGraphics
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import SwiftUI
 internal import TestSupport
 internal import Testing
 internal import Vector
@@ -15,6 +16,7 @@ private struct Sheet {
     static let size = CGSize(width: 64, height: 64)
     static let red = SIMD4<Float>(1, 0, 0, 1)
     static let blue = SIMD4<Float>(0, 0, 1, 1)
+    static let context = EffectContext(destination: .extendedLinearSRGB)
     static let unit = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
 
     let device: any MTLDevice
@@ -25,20 +27,20 @@ private struct Sheet {
         try await frame.hit(at: frame.place(of: SIMD2(across, up), in: CGRect(origin: .zero, size: Self.size)), of: layers, size: Self.size, on: Renderer.shared(for: device))
     }
 
-    func color(_ layers: [any ChartLayer], at across: Double, _ up: Double, on frame: ChartFrame = unit) async throws -> SIMD4<Float> {
-        try await colors(layers, at: [SIMD2(across, up)], on: frame)[0]
+    func color(_ layers: [any ChartLayer], at across: Double, _ up: Double, on frame: ChartFrame = unit, in context: EffectContext = context) async throws -> SIMD4<Float> {
+        try await colors(layers, at: [SIMD2(across, up)], on: frame, in: context)[0]
     }
 
-    func colors(_ layers: [any ChartLayer], at values: [SIMD2<Double>], on frame: ChartFrame = unit) async throws -> [SIMD4<Float>] {
+    func colors(_ layers: [any ChartLayer], at values: [SIMD2<Double>], on frame: ChartFrame = unit, in context: EffectContext = context) async throws -> [SIMD4<Float>] {
         let (output, session) = (try device.output(.rgba32, Int(Self.size.width), Int(Self.size.height)), ComputeEffectSession(device: device))
         let ring = try FrameRing(device: device, depth: .double)
-        let ticket = try await ring.submit { graph throws(RenderingError) in try frame.encode(layers, into: output, size: Self.size, in: .extendedLinearSRGB, session: session, graph: &graph) }
+        let ticket = try await ring.submit { graph throws(RenderingError) in try frame.encode(layers, into: output, size: Self.size, in: context, session: session, graph: &graph) }
         _ = try await ticket.completion()
         let picture = try output.raster(.rgba32)
         return values.map { value in frame.place(of: value, in: CGRect(origin: .zero, size: Self.size)) }.map { place in picture[Int(place.x), Int(place.y)] }
     }
 
-    func marks(_ across: [Double], _ up: [Double], radius: Double = 6, color: ChartChannel = .color(red), crowding: MarkLayer.Crowding? = nil) throws -> MarkLayer {
+    func marks(_ across: [Double], _ up: [Double], radius: Double = 6, color: ChartChannel = .color(.light(red)), crowding: MarkLayer.Crowding? = nil) throws -> MarkLayer {
         MarkLayer(MarkLayer.Rows(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), radius: .number(radius), color: color), crowding: crowding)
     }
 }
@@ -104,9 +106,17 @@ private struct Sheet {
         let sheet = try Sheet()
         let place = try ChartColumn([Float](repeating: 0.3, count: 4), on: sheet.device)
         let categories = try ChartColumn([UInt8(0), 0, 0, 1], on: sheet.device)
-        let bins = BinLayer(across: place, up: place, colors: ColorScale(0...4, colors: [SIMD4(1, 1, 1, 1)]), cells: ChartCells(size: 16, measure: .categories(categories, colors: [Sheet.red, Sheet.blue])))
+        let bins = BinLayer(across: place, up: place, colors: ColorScale(0...4, colors: [SIMD4(1, 1, 1, 1)]), cells: ChartCells(size: 16, measure: .categories(categories, colors: [.light(Sheet.red), .light(Sheet.blue)])))
         let mixed = try await sheet.color([bins], at: 0.3, 0.3)
         #expect(simd_distance(mixed, SIMD4(0.75, 0, 0.25, 1)) < 0.01)
+    }
+
+    @Test(arguments: [(LayerColor.stated(.primary), true), (.light(Sheet.red), false)]) func aBarFollowsItsAppearanceUnlessItsColorIsGivenInNumbers(color: LayerColor, follows: Bool) async throws {
+        let sheet = try Sheet()
+        let bar = BarLayer(BarLayer.Rows(across: (low: .number(0), high: .number(1)), up: (low: .number(0), high: .number(1)), color: .color(color)))
+        let day = try await sheet.color([bar], at: 0.5, 0.5, in: EffectContext(colorScheme: .light, destination: .extendedLinearSRGB))
+        let night = try await sheet.color([bar], at: 0.5, 0.5, in: EffectContext(colorScheme: .dark, destination: .extendedLinearSRGB))
+        #expect((day != night) == follows)
     }
 
     @Test(arguments: [(2, true), (40, false)]) func marksGiveWayWhereManyMeet(count: Int, isShown: Bool) async throws {
@@ -119,8 +129,8 @@ private struct Sheet {
 
     @Test(arguments: [(0.25, 1), (0.75, 2)]) func aClickOnATreemapNamesTheInnermostTile(across: Double, row: Int) async throws {
         let sheet = try Sheet()
-        let halves = [TreemapTile(across: 0...0.5, up: 0...1, color: Sheet.red), TreemapTile(across: 0.5...1, up: 0...1, color: Sheet.blue)]
-        let layer = try BarLayer([TreemapTile(across: 0...1, up: 0...1, color: SIMD4(1, 1, 1, 1), children: halves)], on: sheet.device)
+        let halves = [TreemapTile(across: 0...0.5, up: 0...1, color: .light(Sheet.red)), TreemapTile(across: 0.5...1, up: 0...1, color: .light(Sheet.blue))]
+        let layer = try BarLayer([TreemapTile(across: 0...1, up: 0...1, color: .light(.one), children: halves)], on: sheet.device)
         let hit = try await sheet.hit([layer], at: across, 0.5)
         #expect(hit?.row == row)
     }
@@ -146,7 +156,7 @@ private struct Sheet {
         #expect(tip.w > 0.5)
         #expect(tail.w < 0.5)
         #expect(read?.value == 1)
-        #expect(abs((read?.turn ?? .nan) - turn) < 1e-6)
+        #expect(abs((read?.turn?.radians ?? .nan) - turn) < 1e-6)
     }
 
     @Test func aTrailRunsAheadWithTimeAndReturnsToWhereItWas() async throws {
@@ -193,7 +203,7 @@ private struct Sheet {
     @Test func linesOfChalkAndOfEvenInkShareALayer() async throws {
         let sheet = try Sheet()
         func line(_ level: Float, _ medium: vector_medium?) throws -> SeriesLayer.Line {
-            SeriesLayer.Line(try ChartColumn([Float](repeating: level, count: 9), on: sheet.device), width: 12, medium: medium, color: Sheet.red)
+            SeriesLayer.Line(try ChartColumn([Float](repeating: level, count: 9), on: sheet.device), width: 12, medium: medium, color: .light(Sheet.red))
         }
         let layer = SeriesLayer([try line(0.25, .chalk), try line(0.75, nil)])
         let frame = ChartFrame(across: ChartAxis(from: 0, to: 8), up: ChartAxis(from: 0, to: 1))
@@ -208,7 +218,7 @@ private struct Sheet {
     @Test func aTranslucentLineKeepsOneToneWhereItCrossesItself() async throws {
         let sheet = try Sheet()
         let samples = (0..<4_096).map { index in Float(index % 2) }
-        let series = SeriesLayer([SeriesLayer.Line(try ChartColumn(samples, on: sheet.device), width: 2, color: SIMD4(1, 0, 0, 0.5))])
+        let series = SeriesLayer([SeriesLayer.Line(try ChartColumn(samples, on: sheet.device), width: 2, color: .light(SIMD4(1, 0, 0, 0.5)))])
         let color = try await sheet.color([series], at: 2_048, 0.5, on: ChartFrame(across: ChartAxis(from: 0, to: 4_096), up: ChartAxis(from: 0, to: 1)))
         #expect(simd_distance(color, SIMD4(0.5, 0, 0, 0.5)) < 0.01)
     }
@@ -226,7 +236,7 @@ private struct Sheet {
     @Test(arguments: [(0.25, true), (0.75, false)]) func aWaveformChangesColorAtItsPlayhead(share: Double, isPlayed: Bool) async throws {
         let sheet = try Sheet()
         let samples = (0..<1_024).map { index in index % 2 == 0 ? Float(0.8) : -0.8 }
-        let wave = WaveformLayer(try ChartColumn(samples, on: sheet.device), bar: 4, gap: 0, playhead: 0.5, played: Sheet.red, remaining: Sheet.blue)
+        let wave = WaveformLayer(try ChartColumn(samples, on: sheet.device), bar: 4, gap: 0, playhead: 0.5, played: .light(Sheet.red), remaining: .light(Sheet.blue))
         let frame = ChartFrame(across: ChartAxis(from: 0, to: 1_024), up: ChartAxis(from: -1, to: 1))
         let (loud, silent) = (try await sheet.color([wave], at: share * 1_024, 0.2, on: frame), try await sheet.color([wave], at: share * 1_024, 0.95, on: frame))
         #expect(simd_distance(loud, isPlayed ? Sheet.red : Sheet.blue) < 0.02)
