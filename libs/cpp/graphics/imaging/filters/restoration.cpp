@@ -30,6 +30,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::texels;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,7 +73,7 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
         within("reduction.chroma", double{reduction.chroma}, 0.0, greatest_finite),
         within("reduction.noise.shot", unknown ? 1.0 : double{reduction.noise.shot}, least_normal, greatest_finite),
         within("measurement.share", double{measurement.share}, 0.0, 1.0),
-        within("levels", levels, 1.0, 12.0))
+        within_limits(settings, levels))
         .transform([&] {
             Plan plan{request, imaging_noise_role_quiet};
             const auto any = plan.picture(scheduling_format_any);
@@ -101,8 +102,7 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
         within("search.isolation", double{search.isolation}, 0.0, greatest_finite),
         within("search.dark", double{search.dark}, 0.0, 1.0),
         within("search.bright", double{search.bright}, 0.0, 1.0),
-        within("spots", double{settings.spots}, 0.0, grid_longest_side),
-        within("growth", double{settings.growth}, 0.0, grid_longest_side))
+        within_limits(settings, settings.spots, settings.growth))
         .transform([&] {
             Plan plan{request, imaging_defects_role_marks};
             const auto any = plan.picture(scheduling_format_any);

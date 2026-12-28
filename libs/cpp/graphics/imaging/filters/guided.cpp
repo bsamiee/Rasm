@@ -17,13 +17,13 @@ using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::constant;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,11 +36,7 @@ struct Averaging {
 
 auto planned(const imaging_guided_filter& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto variance = settings.tolerance * settings.tolerance;
-    return every(within("tolerance", settings.tolerance, 0x1p-63, 0x1p63),
-        within("radius", settings.radius, 1.0, grid_longest_side),
-        within("reduction", settings.reduction, 0.0, grid_longest_side),
-        within("guide.color", double{settings.guide.color}, 0.0, greatest_finite),
-        within("guide.black", double{settings.guide.black}, 0.0, greatest_finite))
+    return every(within_limits(settings, settings.tolerance, settings.radius, settings.guide.color, settings.guide.black), within("reduction", settings.reduction, 0.0, grid_longest_side))
         .transform([&] {
             Plan plan{request, imaging_guided_role_smoothed};
             const auto any = plan.picture(scheduling_format_any);

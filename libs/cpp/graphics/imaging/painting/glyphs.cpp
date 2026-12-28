@@ -31,6 +31,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -81,7 +82,7 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request) 
         within("aspect", page.aspect, 1.0 / proportions, proportions),
         within("side", page.side, 1.0, imaging_glyph_side),
         within("count", page.count, 1.0, characters),
-        within("areas", page.areas, 1.0, imaging_glyph_areas));
+        within_limits(page, page.areas));
 }
 
 auto planned(const imaging_glyph_page& page, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

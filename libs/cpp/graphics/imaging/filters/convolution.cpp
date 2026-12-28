@@ -43,6 +43,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -347,13 +348,8 @@ auto planned(const imaging_convolution& convolution, const scheduling_request& r
 auto carried(const imaging_deconvolution& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& filter = settings.filter;
     return every(sized(request),
-        within("filter.width", filter.width, 1.0, imaging_deconvolution_most_taps),
-        within("filter.height", filter.height, 1.0, imaging_deconvolution_most_taps),
-        within("filter.noise", filter.noise, 1e-6, 1.0),
-        within("filter.smoothness", filter.smoothness, 0.0, unlimited),
-        within("overshoot", settings.overshoot, 0.0, greatest_finite),
-        within("clipping", settings.clipping, least_normal, unlimited),
-        within("rounds", settings.rounds, 1.0, imaging_deconvolution_most_rounds));
+        within_limits(settings, filter.width, filter.height, filter.noise, filter.smoothness, settings.overshoot, settings.rounds),
+        within("clipping", settings.clipping, least_normal, unlimited));
 }
 
 auto laid(const imaging_deconvolution& settings, std::uint32_t width, std::uint32_t height) -> imaging_convolution {

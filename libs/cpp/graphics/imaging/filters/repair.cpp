@@ -31,6 +31,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,8 +56,7 @@ auto carried(const Picture_repair& settings, const scheduling_request& request) 
         return every(within("repair.black", settings.repair.black, least_normal, greatest_finite),
             within("repair.donors", settings.repair.donors, 0.0, stated),
             within("widest", settings.widest, 0.0, grid_longest_side),
-            within("rounds", settings.rounds, 1.0, 8.0),
-            within("search.radius", search.radius, 1.0, repair_most_radius),
+            within_limits(settings, settings.rounds, search.radius),
             within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001));
     });
 }

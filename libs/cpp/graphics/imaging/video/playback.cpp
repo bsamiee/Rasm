@@ -37,6 +37,7 @@ using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -142,8 +143,7 @@ auto viewable(const imaging_video& video) -> std::expected<void, scheduling_refu
         within("display.screen.face.size.y", screen.face.size.y, least_normal, greatest_finite),
         within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity),
         within("display.beam.lines", video.display.beam.lines, 0.0, 8192.0 / rows),
-        within("view.distance", video.view.distance, least_normal, greatest_finite),
-        within("view.zoom", video.view.zoom, least_normal, greatest_finite));
+        within_limits(video, video.view.distance, video.view.zoom));
 }
 
 auto accepted(const imaging_video& video) -> std::expected<void, scheduling_refusal> {

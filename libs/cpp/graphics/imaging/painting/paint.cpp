@@ -35,6 +35,7 @@ using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::halved;
@@ -45,8 +46,8 @@ using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -231,15 +232,14 @@ auto carried(const imaging_paint_work& work, const scheduling_request& request) 
         const auto role = imaging_paint_role_drawings + (2U * (std::clamp(step.drawing, 1U, std::uint32_t{imaging_paint_limit_drawings}) - 1U));
         const bool drawn = step.drawing == 0U || holds(role) || holds(role + 1U);
         return every(within("steps.drawing", step.drawing, paints && !holds(imaging_paint_role_picture) ? 1.0 : 0.0, drawn ? double{imaging_paint_limit_drawings} : 0.0, row),
-            within("steps.seconds", step.seconds, 0.0, unlimited, row),
+            entry_within_limits<&imaging_paint_work::steps>(step, row, step.seconds),
             within("steps.brush.width", paints ? step.brush.width : 1.0F, least_normal, greatest_finite, row),
             within("steps.brush.length", paints ? step.brush.length : 1.0F, 1.0, 16.0, row));
     };
     return every(sized(request),
         within("palette.count", work.palette.count, 1.0, imaging_paint_limit_pigments),
         within("sheet.pixel", work.sheet.pixel, least_normal, greatest_finite),
-        within("water.viscosity", work.water.viscosity, least_normal, greatest_finite),
-        within("water.drying", work.water.drying, least_normal, greatest_finite),
+        within_limits(work, work.water.viscosity, work.water.drying),
         within("motion.span", holds(imaging_paint_role_motion) ? std::abs(double{work.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] { return each_row(borrowed(work.steps, work.step_count), done); });
 }
