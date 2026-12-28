@@ -28,12 +28,12 @@ typedef struct SUBJECT(pattern) Spans_parameters {
     shading_color_encoding encoding MEANING("Form of the stored picture");
     Light_weights light;
     uint32_t stops MEANING("1 to measure in stops");
-    float low MEANING("Least value a run holds. Above high, runs pass through the seam of the hue circle");
-    float high MEANING("Greatest value a run holds");
-    float margin MEANING("Distance past a limit at which a pixel that was in a run leaves it, so grain at the limit splits no run from frame to frame");
+    float low PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Least value a run holds. Above high, runs pass through the seam of the hue circle") USUAL(0.0F, 1.0F);
+    float high PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Greatest value a run holds") USUAL(0.0F, 1.0F);
+    float margin PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Distance past a limit at which a pixel that was in a run leaves it, so grain at the limit splits no run from frame to frame") USUAL(0.0F, 0.1F);
     uint32_t descending MEANING("1 to order each run from its greatest value along the heading");
-    float jitter MEANING("Farthest both limits stray from line to line, in the unit of the measure");
-    uint32_t length MEANING("Pixels after which a run ends and the next begins, 0 for no limit");
+    float jitter PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Farthest both limits stray from line to line, in the unit of the measure") USUAL(0.0F, 0.3F);
+    uint32_t length PARAMETER(parameter_unit_pixel, 0, 536870911, "Pixels after which a run ends and the next begins, 0 for no limit") USUAL(0, 1000);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that length by which the ends of runs stray");
     float angle PARAMETER(parameter_unit_radian,
         -__FLT_MAX__,

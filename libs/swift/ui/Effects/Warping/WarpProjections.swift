@@ -83,9 +83,8 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_shake(
-                amplitude: travel, rotation: Float(turn.radians), zoom: zoom, sway: sway, tremor: tremor, tremble: min(max(0, tremble), 1), coupling: min(max(0, coupling), 1),
-                roughness: min(max(0, roughness), 1), lacunarity: min(max(1, lacunarity), 8), octaves: max(1, octaves), seed: seed)
-            return [WarpMap(Warp_homography(map: .init(), matrix: warp_shake_at(record, frame.context.time, frame.bounds.size.extent)))]
+                amplitude: travel, rotation: Float(turn.radians), zoom: zoom, sway: sway, tremor: tremor, tremble: tremble, coupling: coupling, roughness: roughness, lacunarity: lacunarity, octaves: octaves, seed: seed)
+            return [WarpMap(Warp_homography(map: .init(), matrix: warp_shake_at(record.held, frame.context.time, frame.bounds.size.extent)), refusals: record.refusals)]
         }
     }
 }
