@@ -335,12 +335,12 @@ auto course_of(const simulation_fluid_step& step) -> std::expected<Course, sched
 
 auto ended(const simulation_fluid_step& step) noexcept -> Whole {
     const auto& scene = *step.scene;
-    const Whole stated{.numbers = {.fluid = scene.fluid, .fuel = scene.fuel}, .air = scene.air};
+    const auto stated = [&] { return Whole{.numbers = {.fluid = scene.fluid, .fuel = scene.fuel}, .air = scene.air}; };
     const auto length = step.interval / std::max(step.steps, 1U);
     try {
-        return whole_at(scene, {.time = step.time + step.interval - length, .interval = length}).value_or(stated);
+        return whole_at(scene, {.time = step.time + step.interval - length, .interval = length}).value_or(stated());
     } catch (const std::exception&) {
-        return stated;
+        return stated();
     }
 }
 
@@ -399,7 +399,7 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     const auto& fine = stage.fine;
     const auto made = [&](scheduling_format format, const std::array<std::uint32_t, 3>& cells, bool wanted = true) { return wanted ? plan.scratch(grid_of(format, cells)) : Resource::none; };
     const auto alone = [&](std::vector<Resource> resources) { return Reads{.resources = std::move(resources), .records = {Record{frame}}}; };
-    const auto count_of = [](const std::array<std::uint32_t, 3>& cells) static { return double{cells[0]} * double{cells[1]} * double{cells[2]}; };
+    const auto count_of = [](const std::array<std::uint32_t, 3>& cells) static { return static_cast<double>(cells[0]) * cells[1] * cells[2]; };
     const auto& [matter_rows, totals] = given.matter;
     const auto& force_rows = given.forces.rows;
     const auto balance = plan.scratch(buffer(sizeof(simulation_balance), true));
@@ -568,7 +568,7 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         plan.output({.function = "simulation_motion"},
             std::array{shown(simulation_fluid_role_motion, scheduling_format_rgba16_float), flat},
             {.resources = {next.velocity, stage.faces}, .records = {Record{end}}});
-        const auto finer = std::pow(double{step.refinement}, static_cast<double>(std::ranges::count_if(coarse, [](std::uint32_t count) static { return count > 1U; })));
+        const auto finer = std::pow(static_cast<double>(step.refinement), static_cast<double>(std::ranges::count_if(coarse, [](std::uint32_t count) static { return count > 1U; })));
         std::ranges::for_each(std::views::repeat(last, empty ? 0 : 1), [&](const Driven& driven) {
             plan.output({.function = "simulation_measured", .grid = {coarse[0], coarse[1], coarse[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(finer)},
                 as_role(simulation_fluid_role_measures, buffer(simulation_measures * sizeof(float), true)),

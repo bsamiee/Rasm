@@ -54,6 +54,19 @@
             "joining": 0.02,
             "crown": 0.5
         },
+        "cat_paw": {
+            "source": "A house cat, its claws drawn in, its pad broad behind and its toes a little to one side. Estimates",
+            "parts": [
+                { "near": [-0.18, -0.3], "far": [0.18, -0.3], "breadth": 0.24, "taper": 1.0, "load": 1.0 },
+                { "near": [0.0, -0.3], "far": [0.0, -0.08], "breadth": 0.4, "taper": 0.6, "load": 1.0 },
+                { "near": [-0.36, 0.06], "far": [-0.34, 0.14], "breadth": 0.2, "taper": 0.9, "load": 0.9 },
+                { "near": [-0.14, 0.27], "far": [-0.12, 0.37], "breadth": 0.2, "taper": 0.9, "load": 0.95 },
+                { "near": [0.14, 0.29], "far": [0.13, 0.39], "breadth": 0.2, "taper": 0.9, "load": 0.95 },
+                { "near": [0.37, 0.09], "far": [0.35, 0.17], "breadth": 0.2, "taper": 0.9, "load": 0.9 }
+            ],
+            "joining": 0.03,
+            "crown": 0.6
+        },
         "bird_foot": {
             "parts": [
                 { "near": [0.0, -0.4], "far": [0.0, 0.5], "breadth": 0.07, "taper": 0.6, "load": 1.0 },
@@ -85,6 +98,7 @@
         "cow_hoof": { "outline": "cloven_hoof", "length": 0.115, "pressure": 220000.0, "source": "studies/evidence/masonry/ground.md [02]: a walking cow presses with 220 kPa on 90 cm2" },
         "shod_hoof": { "outline": "horseshoe", "length": 0.13, "pressure": 260000.0, "source": "studies/evidence/masonry/ground.md [02]: a sole 115 to 132 mm long" },
         "dog_paw": { "outline": "paw", "length": 0.07, "pressure": 50000.0, "source": "Assumed: a dog of 30 kg on two feet" },
+        "cat_paw": { "outline": "cat_paw", "length": 0.032, "pressure": 40000.0, "source": "Assumed: a cat of 4 kg on two feet" },
         "gull_foot": { "outline": "bird_foot", "length": 0.055, "pressure": 14000.0, "source": "Assumed: a gull of 1 kg on one foot" },
         "car_tire": { "tread": "zigzag", "width": 0.2, "pressure": 220000.0, "source": "Assumed: a tire presses with about its pressure, 2.2 bar" },
         "tractor_tire": { "tread": "tractor_lugs", "width": 0.65, "pressure": 120000.0, "source": "studies/evidence/masonry/ground.md [02]: tire 650/75 R32 with lugs 39 mm high and 44 mm wide" },

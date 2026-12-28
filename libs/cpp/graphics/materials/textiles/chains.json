@@ -34,6 +34,50 @@
                 { "stage": "material_folding", "base": "crumpled", "crushing": { "size": 0.07, "wear": 0.1 } }
             ]
         },
+        "stonewashed_denim": {
+            "synonyms": ["washed jeans", "prewashed denim"],
+            "source": "One wash rubs the crests of the warp down to its white core and leaves loose indigo on the weft. Its 60 um are those of material_weave/denim_washed. How much indigo settles back is an estimate",
+            "width": 0.1,
+            "fields": { "wash": { "stage": "field_value", "value": 6e-5, "least": 0.0, "most": 0.00015, "unit": "meter" } },
+            "stages": [
+                { "stage": "material_weave", "base": "denim", "warp": { "yarn": { "abrasion": { "field": "wash" } } } },
+                {
+                    "stage": "material_dye",
+                    "base": "indigo",
+                    "depth": {
+                        "field": "wash",
+                        "knots": [
+                            [0.0, 0.0],
+                            [0.00015, 0.03]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
+        "darned_tartan": {
+            "synonyms": ["mended kilt", "darned moth hole"],
+            "source": "A hole a moth ate through a worsted tartan, darned 3 mm past its edge. Sizes are estimates",
+            "width": 0.06,
+            "fields": { "hole": { "stage": "field_shape", "figures": [{ "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.03, -0.03] } }, "first": [0.0042, 0.0055, 2.0, 0.0] } }] } },
+            "stages": [
+                { "stage": "material_weave", "base": "royal_stewart" },
+                { "stage": "material_stamping", "shapes": { "outline": { "field": "hole" }, "raggedness": 0.0003 }, "open": 1.0 },
+                {
+                    "stage": "material_layer",
+                    "base": "film",
+                    "share": {
+                        "field": "hole",
+                        "knots": [
+                            [0.0026, 1.0],
+                            [0.0034, 0.0]
+                        ]
+                    },
+                    "leveling": 0.5,
+                    "with": [{ "stage": "material_weave", "base": "darning" }]
+                }
+            ]
+        },
         "furnishing_velvet": {
             "synonyms": ["velour", "plush"],
             "width": 0.1,

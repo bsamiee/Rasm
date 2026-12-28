@@ -254,9 +254,8 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
         const float fines = packed.fines.value;
         const float crossed = -metal::log(metal::max(1.0F - fines, FLT_EPSILON)) / body;
         const auto clouded = [&] {
-            const material_constituent clean = host.medium.solved();
-            const auto mixture = clean.attenuating(float3(clean.absorption) + crossed * (1.0F - color), (1.0F - clean.asymmetry) * float3(clean.scattering) + crossed * stopping * color, 0.0F);
-            return mixture.filling(held.surface, metal::max(body - found.displaced, 0.0F));
+            const float3 turned = (1.0F - host.medium.asymmetry) * float3(host.medium.scattering) + crossed * stopping * color;
+            return host.medium.attenuating(float3(host.medium.absorption) + crossed * (1.0F - color), turned, 0.0F).filling(held.surface, metal::max(body - found.displaced, 0.0F));
         };
         const auto seen = host.laid ? found.seen.behind(color, fines * stopping, 0.5F * (shallowest + deepest) * body) : found.seen;
         return seen.seen_in(!host.laid && crossed + found.displaced > 0.0F ? held.with<&Surface_state::surface>(clouded()) : held, material_solid_constituent_inclusion);

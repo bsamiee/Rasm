@@ -712,7 +712,9 @@ template <typename Reached>
     const Print_face face = print_face(process, inks, look);
     const Lamp_response seen{lamp, inks, process.count};
     const Lamp_light light = seen(
-        printed_reflectance(body.over(ground) * (front ? Band_spectrum(1.0F) : twice), face.inks.light), [&](const uint plate) { return films(plate / 4U)[plate % 4U]; }, !metal::is_null_texture(emission));
+        printed_reflectance(body.over(ground) * (front ? Band_spectrum(1.0F) : twice), face.inks.light),
+        [&](const uint plate) { return films(plate / 4U)[plate % 4U]; },
+        !metal::is_null_texture(emission));
     const Band_spectrum once = face.inks.light.passed.mapped([](const float4 returned) { return metal::sqrt(metal::saturate(returned)); });
     const float binder = dielectric_fresnel(1.0F, print_binder_index);
     const Band_spectrum through = shading::Stacked_light{}.under(body).transmitted * once * behind * Band_spectrum(1.0F - sheet.contact);

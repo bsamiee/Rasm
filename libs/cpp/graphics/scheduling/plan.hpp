@@ -646,6 +646,8 @@ constexpr auto forgetting(scheduling_resource content, double pictures) -> sched
     return content;
 }
 
+inline auto until_faded(double share, double bits) -> double { return share < 1.0 ? bits / -std::log2(share) : std::numeric_limits<double>::infinity(); }
+
 constexpr auto any_size(scheduling_resource content) -> scheduling_resource {
     std::ranges::fill(content.extent, 0U);
     return content;

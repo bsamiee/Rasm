@@ -1119,9 +1119,9 @@ inline auto field_noise::swing() const -> float {
 
 inline auto field_noise::share(const Field_site at) const -> Dual<2> {
     struct Alone {
-        auto timed(const Field_site place, const uint) const -> Field_site { return place; }
+        auto timed(const Field_site site, const uint) const -> Field_site { return site; }
 
-        auto placed(const Field_site place, const field_basis) const -> Field_site { return place; }
+        auto placed(const Field_site site, const field_basis) const -> Field_site { return site; }
     };
 
     const Dual<2> level = (*this)(at, Alone{}).lane(field_lane_x);

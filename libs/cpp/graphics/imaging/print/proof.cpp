@@ -148,9 +148,9 @@ auto printable(std::span<const Print_plate> plates, float side) -> std::expected
 }
 
 auto exposable(const Plate_setter* _Nullable setter) -> std::expected<void, scheduling_refusal> {
-    return within("setter", setter != nullptr ? 1.0 : 0.0, 1.0, 1.0).and_then([&] { return within("setter.resolution", setter->resolution, least_normal, greatest_finite); }).and_then([&] {
-        return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0);
-    });
+    return setter == nullptr
+               ? within("setter", 0.0, 1.0, 1.0)
+               : within("setter.resolution", setter->resolution, least_normal, greatest_finite).and_then([&] { return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0); });
 }
 
 auto stays_bare(const scheduling_request& request) -> bool {

@@ -279,10 +279,36 @@ struct Inner_flash {
     auto leaving(const float share, const float3 tint) const -> Flashing { return {metal::saturate(share), color * tint, spared(tint)}; }
 };
 
+struct Leaning_pile {
+    float3 color;
+    float3 axis;
+    float alpha;
+    float share;
+
+    // --- [LEAST_SQUARES_FITS]
+
+    static constexpr constant float2 deepening = float2(0.07F, 0.21F);
+
+    MEANING("Light a body of leaning fibers sends back in a direction over its mean. It reaches deeper where their tips face it than on the other side, and loses there what a deeper way absorbs, so "
+            "white stays white") auto
+    shaded(const float3 direction) const -> float3 {
+        const auto shading = [&] {
+            const auto sides = [&](const float3 toward) {
+                const float along = metal::dot(toward, axis);
+                return metal::fma(alpha * alpha - 1.0F, along * along, 1.0F);
+            };
+            const float opened = sides(float3(-direction.xy, direction.z)) / sides(direction);
+            return metal::powr(color, metal::powr(float3(opened), share * metal::fma(color, float3(deepening.y), float3(deepening.x))) - 1.0F);
+        };
+        return share > 0.0F ? shading() : float3(1.0F);
+    }
+};
+
 struct Substance {
     float3 tint;
     float3 buried;
     Inner_flash flash;
+    Leaning_pile pile;
     float3 depth;
     float4 indices;
     Conductor conductor;
@@ -342,7 +368,8 @@ struct Substance {
             const float leaned = Microfacets::leaned(refraction_cosine(rising, 1.0F / index), facets.core.alpha(view));
             return flash.leaving(reached * (1.0F - facets.broad.visible(local).lost) * (1.0F - bends() * Lacquer::trapped_energy(index, alpha, leaned)), flash.tinted(flash.level(local.z)));
         };
-        return metal::any(flash.color > 0.0F) ? shining() : Flashing{};
+        const Flashing seen = metal::any(flash.color > 0.0F) ? shining() : Flashing{};
+        return with<&Flashing::spared>(seen, seen.spared * pile.shaded(view));
     }
 
     // --- [ENERGY]
@@ -663,10 +690,16 @@ struct Base {
         const float3 opaque = surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy()));
         const float flashed = flash(passage.ior);
         const float kept = 1.0F - flashed;
+        const float3 diffuse = opaque + leaf.reflected + body.reflected;
         return {
             .tint = surface.specular.rgb,
             .buried = kept * body.reflected * float(passage.walked),
-            .flash = {.color = flashed * surface.haze.rgb * (opaque + leaf.reflected + body.reflected), .edge = float3(surface.edge), .axis = leaned_axis(surface.haze_lean), .index = surface.ior},
+            .flash = {.color = flashed * surface.haze.rgb * diffuse, .edge = float3(surface.edge), .axis = leaned_axis(surface.haze_lean), .index = surface.ior},
+            .pile =
+                {.color = metal::clamp(diffuse, FLT_MIN, 1.0F),
+                    .axis = leaned_axis(surface.fuzz_lean),
+                    .alpha = metal::max(surface.fuzz_roughness * surface.fuzz_roughness, slimmest_fiber * slimmest_fiber),
+                    .share = metal::any(surface.fuzz_lean != 0.0F) ? surface.fuzz.a * (1.0F - surface.coat.a) : 0.0F},
             .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
             .indices = metal::select(indices, 1.0F / indices, bool4(within)),
             .conductor = {surface.conductor.rgb, float3(surface.edge)},

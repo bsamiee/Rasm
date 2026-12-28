@@ -62,8 +62,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_r
 } imaging_deconvolution_role;
 
 typedef struct SUBJECT(quality) imaging_restoring_filter {
-    uint32_t width PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Columns of the spread. The pixel itself stands on column width / 2");
-    uint32_t height PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Rows of the spread. The pixel itself stands on row height / 2");
+    uint32_t width PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Columns of a spread that is held. The pixel itself stands on column width / 2");
+    uint32_t height PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Rows of a spread that is held. The pixel itself stands on row height / 2");
     float noise PARAMETER(parameter_unit_one, 0.000001F, 1.0F, "Power of the noise against that of the picture. Detail the spread passed more weakly than this stays blurred") USUAL(0.001F, 0.01F);
     float smoothness PARAMETER(
         parameter_unit_one, 0.0F, INFINITY, "Times the noise counts more at one cycle for each pixel, by the square of the frequency, as pictures hold less fine detail than coarse")
@@ -79,6 +79,8 @@ typedef struct SUBJECT(quality) imaging_deconvolution {
         USUAL(3, 5);
     metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
     metal_wrap_mode_code down;
+    packed_float2 shake PARAMETER(parameter_unit_pixel, -254.0F, 254.0F, "Way the picture moved while it was exposed, at an even pace. It draws the spread and gives its size where nobody holds one")
+        USUAL(-32.0F, 32.0F) LANES("across", "down");
 } imaging_deconvolution;
 
 typedef struct imaging_convolution_tiles {
@@ -123,7 +125,7 @@ static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution)
 static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
 static_assert(sizeof(imaging_fourier_lines) == 8U && alignof(imaging_fourier_lines) == 4U);
 static_assert(sizeof(imaging_restoring_filter) == 16U && alignof(imaging_restoring_filter) == 4U);
-static_assert(sizeof(imaging_deconvolution) == 36U && alignof(imaging_deconvolution) == 4U);
+static_assert(sizeof(imaging_deconvolution) == 44U && alignof(imaging_deconvolution) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

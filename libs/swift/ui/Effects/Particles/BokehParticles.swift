@@ -28,9 +28,10 @@ public import SwiftUI
     public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        EffectDraw(
-            layer(at: frame.context.time), members: lights.members(at: \.population.elements),
-            colors: [primaryColor.displayP3(in: frame.context), secondaryColor.displayP3(in: frame.context), .zero], reach: .zero)
+        let layer = layer(at: frame.context.time)
+        return EffectDraw(
+            layer, members: lights.members(at: \.population.elements), colors: [primaryColor.displayP3(in: frame.context), secondaryColor.displayP3(in: frame.context), .zero], reach: .zero,
+            refusal: frame.refusal(of: layer, by: effect_population_layer_fits))
     }
 
     private func layer(at time: Double) -> effect_population_layer {

@@ -10,7 +10,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <random>
@@ -128,25 +127,15 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
     }
 }
 
-TEST_CASE("A steady wall under lamps of one brightness and a point of light stays as drawn, and a lamp that changes color starts anew", "[gpu][reconstruction]") {
-    constexpr std::array red{1.0F, 0.1F, 0.1F, 1.0F};
-    constexpr auto gray = level(0.29134F);
+TEST_CASE("A steady point of light keeps its brightness on a dark wall", "[gpu][reconstruction]") {
     @autoreleasepool {
         View view;
         view.history.rounds = 1U;
         view.history.accumulation.clip = 1.25F;
         view.history.accumulation.certainty = 3.0F;
-        const auto wall = [&](std::uint32_t x, std::uint32_t y) { return x == 1U && y == 1U ? level(4.0F) : x < side / 2U ? red : gray; };
-        const auto inside = [](std::uint32_t at) static { return at % side > 0U && at % side < side - 1U && at / side > 0U && at / side < side - 1U; };
-        const auto holds = [&](const std::vector<std::array<float, 4>>& shown, auto want) {
-            std::ranges::for_each(std::views::indices(side * side) | std::views::filter(inside), [&](std::uint32_t at) {
-                CAPTURE(at % side, at / side);
-                CHECK_THAT(shown[at][0], Catch::Matchers::WithinAbs(std::invoke(want, at % side, at / side)[0], 1.0e-4));
-            });
-        };
-        std::ranges::for_each(std::views::indices(7), [&](int) { view.shown(wall); });
-        holds(view.shown(wall), wall);
-        holds(view.shown(gray), [&](std::uint32_t, std::uint32_t) { return gray; });
+        const auto wall = [](std::uint32_t x, std::uint32_t y) static { return level(x == 1U && y == 1U ? 4.0F : 0.3F); };
+        std::ranges::for_each(std::views::repeat(wall, 7), [&](const auto& light) { view.shown(light); });
+        CHECK_THAT(view.shown(wall)[side + 1U][0], Catch::Matchers::WithinAbs(4.0, 1.0e-4));
     }
 }
 

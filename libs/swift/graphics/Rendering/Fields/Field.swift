@@ -97,7 +97,7 @@ extension Field {
         _ figures: [field_figure], picture: FieldPicture? = nil, at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0
     ) -> Self {
         let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: UInt32(max(0, depth)))
-        let pictures: [FieldMember<field_shape>] = picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
+        let pictures: [FieldMember<field_shape>] = unsafe picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
         return unsafe Self(AuthoredRecord(record, [.rows(figures, at: \.figures)] + pictures))
     }
 

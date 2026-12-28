@@ -12,7 +12,7 @@
 #include <span>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/effects/scene.hpp"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 

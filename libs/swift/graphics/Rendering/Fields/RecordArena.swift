@@ -1,4 +1,4 @@
-public import Foundation
+package import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ public import Foundation
     @unsafe package func list<Element: BitwiseCopyable>(_ elements: [Element]) -> UnsafeMutablePointer<Element>? {
         let first = unsafe elements.isEmpty ? nil : room(elements.count * MemoryLayout<Element>.stride)
         return unsafe first.map { first in
-            unsafe elements.withUnsafeBytes { bytes in unsafe first.copyMemory(from: bytes.baseAddress.unsafelyUnwrapped, byteCount: bytes.count) }
+            elements.withUnsafeBytes { bytes in unsafe first.copyMemory(from: bytes.baseAddress.unsafelyUnwrapped, byteCount: bytes.count) }
             return unsafe first.bindMemory(to: Element.self, capacity: elements.count)
         }
     }

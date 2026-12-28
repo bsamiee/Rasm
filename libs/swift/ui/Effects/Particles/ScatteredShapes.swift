@@ -49,7 +49,7 @@ public import SwiftUI
         let stride = MemoryLayout<metal_step_header>.stride + RecordArena.aligned(MemoryLayout<metal_field_instruction_parameters>.size)
         return EffectDraw(
             layer, members: shapes.members(at: \.population.elements), payload: RecordRows([metal_step_header(stride: UInt32(stride), reserved: (0, 0, 0))]) + RecordRows([outline]),
-            colors: inks.map { ink in ink.displayP3(in: frame.context) }, reach: .zero)
+            colors: inks.map { ink in ink.displayP3(in: frame.context) }, reach: .zero, refusal: frame.refusal(of: layer, by: effect_population_layer_fits))
     }
 }
 

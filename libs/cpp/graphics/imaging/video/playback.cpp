@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
-#include <numbers>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -36,6 +35,7 @@ using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::until_faded;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -235,8 +235,6 @@ auto until_settled(const Video_receiver& receiver, const Video_raster& raster) -
     const auto eased = receiver.vertical_flywheel > 0.0F ? std::log(lines) / std::log1p(1.0 / double{receiver.vertical_flywheel}) : pull_in * lines / std::max(double{receiver.vertical_slip}, 0.0);
     return raster.field_sync > 0U ? std::max({1.0, settled * (1.0 + double{receiver.flywheel}) / raster.lines, eased / fields}) : std::numeric_limits<double>::infinity();
 }
-
-auto until_faded(double share, double bits) -> double { return share < 1.0 ? bits * std::numbers::ln2 / -std::log(share) : std::numeric_limits<double>::infinity(); }
 
 auto until_answered(const Display_response& response, float interval) -> double {
     constexpr auto half_digits = 11.0;

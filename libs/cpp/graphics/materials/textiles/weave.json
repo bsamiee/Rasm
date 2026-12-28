@@ -51,7 +51,11 @@
             "count_spread": 0.2,
             "crimp": 0.5,
             "compression": 0.35
-        }
+        },
+        "seersucker": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2 },
+        "double_cloth_warp": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000223, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000294, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
+        "double_cloth_weft": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000203, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000145, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
+        "darning_wool": { "yarn": { "base": "worsted", "color": [0.27, 0.016, 0.02], "diameter": 0.0006, "looseness": 0.5 }, "pitch": 0.0009, "count_spread": 0.12, "crimp": 0.5, "compression": 0.3 }
     },
     "material_yarn_order": {
         "royal_stewart": {
@@ -169,9 +173,9 @@
         "seersucker": {
             "source": "Cotton of 20 tex in two plies, 12.7 ends and 11.4 picks a cm, puckered stripes of 5 mm beside flat ones of 8 mm, crimps of 8.3, 49.8 and 7.1 percent (Matusiak, Autex Research Journal, 10.2478/aut-2022-0023, read in extract). Peaks 5.4 mm apart along a puckered stripe and a deviation of 0.462 mm by optical profilometer in the same yarns (Matusiak, PMC13566725)",
             "synonyms": ["crinkle stripe", "milk and sugar"],
-            "warp": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2 },
-            "weft": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000877, "crimp": 0.46, "compression": 0.2 },
-            "creel": [{ "name": "slack", "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2, "slack": 0.38, "pucker": 0.0054 }],
+            "warp": "seersucker",
+            "weft": { "base": "seersucker", "pitch": 0.000877, "crimp": 0.46 },
+            "creel": [{ "name": "slack", "base": "seersucker", "slack": 0.38, "pucker": 0.0054 }],
             "ends": {
                 "runs": [
                     { "dye": "blue", "count": 10 },
@@ -433,11 +437,11 @@
         "double_cloth": {
             "source": "Two plain cloths that change places, 34 ends of 17 tex and 69 picks of 14 tex a cm, both in two plies: sample 3c of Badrov and others, Polymers 14, 4561, Table 3. Colors and the size of the squares are authored",
             "synonyms": ["interchanging double weave", "pocket cloth"],
-            "warp": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000223, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000294, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
-            "weft": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000203, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000145, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
+            "warp": "double_cloth_warp",
+            "weft": "double_cloth_weft",
             "creel": [
-                { "name": "back_warp", "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.55, 0.47, 0.35], "diameter": 0.000223, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000294, "crimp": 0.5, "compression": 0.35, "bloom": 0.5, "layer": 1 },
-                { "name": "back_weft", "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.55, 0.47, 0.35], "diameter": 0.000203, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000145, "crimp": 0.5, "compression": 0.35, "bloom": 0.5, "layer": 1 }
+                { "name": "back_warp", "base": "double_cloth_warp", "yarn": { "color": [0.55, 0.47, 0.35] }, "layer": 1 },
+                { "name": "back_weft", "base": "double_cloth_weft", "yarn": { "color": [0.55, 0.47, 0.35] }, "layer": 1 }
             ],
             "ends": { "runs": [{ "count": 1 }, { "yarn": "back_warp", "count": 1 }] },
             "picks": { "runs": [{ "count": 1 }, { "yarn": "back_weft", "count": 1 }] },
@@ -466,6 +470,17 @@
             "distortion": 0.00022,
             "distortion_reach": [0.012, 0.0028],
             "seed": 1
+        },
+        "darning": {
+            "source": "Plain weave run in by needle over a hole, warp first. Its wool, spacing and unevenness are estimates",
+            "synonyms": ["stocking darn", "web darn"],
+            "warp": "darning_wool",
+            "weft": { "base": "darning_wool", "pitch": 0.00085 },
+            "ground": "plain",
+            "hairs": "wool",
+            "distortion": 0.0002,
+            "distortion_reach": [0.006, 0.003],
+            "seed": 4
         }
     }
 }
