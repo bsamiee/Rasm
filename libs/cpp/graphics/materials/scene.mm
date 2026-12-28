@@ -1233,13 +1233,12 @@ auto strand_depths(std::span<const material_strand_point> controls, std::span<co
 
     std::vector<packed_float3x3> depths(volume);
     std::vector<float> through(volume);
-    constexpr auto steps = std::views::iota(-1, 2);
-    auto directions = std::views::cartesian_product(steps, steps, steps) | std::views::filter([](auto step) static {
-        const auto [x, y, z] = step;
-        return x != 0 || y != 0 || z != 0;
-    });
-    std::ranges::for_each(directions, [&](auto step) {
-        const auto [x, y, z] = step;
+    constexpr auto neighbors = 27;
+    auto directions = std::views::iota(0, neighbors) | std::views::filter([](int direction) static { return direction != neighbors / 2; });
+    std::ranges::for_each(directions, [&](int direction) {
+        const auto x = direction % 3 - 1;
+        const auto y = direction / 3 % 3 - 1;
+        const auto z = direction / 9 - 1;
         const auto backward = z != 0 ? z > 0 : y != 0 ? y > 0 : x > 0;
         const simd_float3 offset{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
         const auto distance = simd_length(offset);
