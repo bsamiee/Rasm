@@ -31,7 +31,7 @@ from rasm.records.iterables import grouped
 
 INCH: Final = 0.0254
 SCREEN: Final = 96.0 / INCH
-STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes
+STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes - SUFFIXES
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
