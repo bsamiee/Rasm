@@ -13,7 +13,7 @@ public sealed record SimulationSettings {
     public static SimulationSettings Default { get; } = new();
 
     [Description("How much of the GPU the solvers and their pictures may take")]
-    public GpuPace Pace { get; init; } = GpuPace.Shared;
+    public WorkPace Pace { get; init; } = WorkPace.Shared;
 
     [Description("Compiled shader libraries searched beside the solvers' own")]
     public Seq<string> ShaderLibraries { get; init; }

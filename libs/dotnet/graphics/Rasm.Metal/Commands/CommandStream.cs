@@ -50,14 +50,14 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal PipelineCache Pipelines { get; }
 
-    internal GpuPace Pace { get; }
+    internal WorkPace Pace { get; }
 
     internal CommandPurpose Purpose { get; }
 
     internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
 
     internal CommandStream(
-        IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, GpuPace pace, CommandPurpose purpose, CancellationToken cancellation)
+        IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, WorkPace pace, CommandPurpose purpose, CancellationToken cancellation)
         : base(first) {
         (Resources, Pipelines, Purpose) = (resources, pipelines, purpose);
         (_queue, Pace, _cancellation) = (queue, pace, cancellation);

@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
@@ -107,10 +108,10 @@ public sealed unsafe class MaterialProgram : IDisposable {
         => Native.Retained(address => MetalMaterials.Interface->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));
 
     [Description("Plans a domain and forms nothing yet. Memory is a share of what is free, a quarter where it is 0")]
-    public IO<MaterialRaster> Raster(MaterialDomain domain, float memory = 0f, GpuPace? pace = null) => MaterialRaster.Of(this, domain, memory, pace ?? GpuPace.Shared);
+    public IO<MaterialRaster> Raster(MaterialDomain domain, float memory = 0f, WorkPace? pace = null) => MaterialRaster.Of(this, domain, memory, pace ?? WorkPace.Shared);
 
     [Description("Lays the material on a part of its plane, to be formed at the points a view shows. Memory is in bytes, 256 MiB where it is 0. Less of it prepares coarser relief")]
-    public IO<MaterialSampler> Sampler(MaterialDomain.Tile domain, ulong memory = 0ul, GpuPace? pace = null) => MaterialSampler.Of(this, domain, memory, pace ?? GpuPace.Frame);
+    public IO<MaterialSampler> Sampler(MaterialDomain.Tile domain, ulong memory = 0ul, WorkPace? pace = null) => MaterialSampler.Of(this, domain, memory, pace ?? WorkPace.Frame);
 
     [Description("The regular patterns its design lays, and the tiles on which they close")]
     public IO<MaterialSpacings> Spacings => MaterialSpacings.Of(this);

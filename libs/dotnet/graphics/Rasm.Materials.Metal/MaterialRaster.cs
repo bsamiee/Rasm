@@ -4,6 +4,7 @@ using LanguageExt.UnsafeValueAccess;
 using Metal;
 using Microsoft.VisualStudio.Threading;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -253,7 +254,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
     private MaterialRaster(MaterialSession session, Atom<Option<Unfinished>> unfinished, PixelExtent extent, MapPlacement placement)
         => (_session, _unfinished, Extent, Placement) = (session, unfinished, extent, placement);
 
-    internal static IO<MaterialRaster> Of(MaterialProgram program, MaterialDomain domain, float memory, GpuPace pace)
+    internal static IO<MaterialRaster> Of(MaterialProgram program, MaterialDomain domain, float memory, WorkPace pace)
         => IO.lift(() => {
             material_domain planned = domain.Parameters(program.Domain);
             Atom<Option<Unfinished>> unfinished = Atom(Option<Unfinished>.None);

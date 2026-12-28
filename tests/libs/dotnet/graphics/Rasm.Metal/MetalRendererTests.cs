@@ -234,7 +234,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLCommandBuffer held = Held(gate, pending, input);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         Picture pass = new Picture.Filtered(new Picture.Frame().Exposed(1f), filter).Exposed(1f);
-        GpuPace resting = GpuPace.Validated(NodaTime.Duration.FromNanoseconds(1), 0.5d).ThrowIfFail();
+        WorkPace resting = WorkPace.Validated(NodaTime.Duration.FromNanoseconds(1), 0.5d).ThrowIfFail();
         try {
             Task<Submission> export = TestHost.Renderer.Submit(pass, new FrameTextures(input, output, []) { Pace = resting }).RunAsync(stop.Token).AsTask();
             using Submission frame = await TestHost.Renderer.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, shown, [])).RunAsync(token);
@@ -261,9 +261,9 @@ public sealed class MetalRendererTests(TestHost host) {
             new ColorTransform.Exponent(ExponentStyle.Basic, new(1.25f)));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
 
-        Assert.Equal(Paced(GpuPace.Frame), Paced(GpuPace.Validated(NodaTime.Duration.FromNanoseconds(1), 1d).ThrowIfFail()));
+        Assert.Equal(Paced(WorkPace.Frame), Paced(WorkPace.Validated(NodaTime.Duration.FromNanoseconds(1), 1d).ThrowIfFail()));
 
-        Vector4[] Paced(GpuPace pace) {
+        Vector4[] Paced(WorkPace pace) {
             using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.RGBA32Float, usage);
             _ = TestHost.Drawn(pass, new FrameTextures(input, output, []) { Pace = pace }).Run();
             return TextureSamples.Read(output);
@@ -351,7 +351,7 @@ public sealed class RendererOwnershipTests(TestHost host) {
         using IMTLTexture closing = TextureSamples.Texture(host.Device, s_extent, [Vector4.Zero]);
         using IMTLTexture staying = TextureSamples.Texture(host.Device, s_extent, [Vector4.Zero]);
         using MetalRenderer closed = await MetalRenderer.For(host.Device).RunAsync(token);
-        using MetalRenderer open = await closed.With(pace: GpuPace.Frame).RunAsync(token);
+        using MetalRenderer open = await closed.With(pace: WorkPace.Frame).RunAsync(token);
         using Submission submitted = await closed.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, closing, [])).RunAsync(token);
 
         closed.Dispose();

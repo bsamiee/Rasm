@@ -108,12 +108,12 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     }
 
     internal IO<HashMap<(int Operation, uint Role), IMTLResource>> Run(
-        Seq<PlannedOperation> operations, GpuPace pace, object subject, Option<IProgress<double>> progress = default)
+        Seq<PlannedOperation> operations, WorkPace pace, object subject, Option<IProgress<double>> progress = default)
         => IO.liftAsync(environment => Task.Run(() => Running(operations, pace, subject, progress, environment.Token), CancellationToken.None))
             .Bind(static outcome => IO.lift(outcome));
 
     private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Running(
-        Seq<PlannedOperation> operations, GpuPace pace, object subject, Option<IProgress<double>> progress, CancellationToken token)
+        Seq<PlannedOperation> operations, WorkPace pace, object subject, Option<IProgress<double>> progress, CancellationToken token)
         => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
             using PlannedCall call = new(operations);
             graphics_submission submission = new() { pace = pace.Parameters, cancelled = cancelled, share = share };
