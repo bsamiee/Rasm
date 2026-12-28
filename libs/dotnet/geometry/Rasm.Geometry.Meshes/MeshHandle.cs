@@ -44,6 +44,19 @@ public abstract unsafe class MeshHandle : SafeHandleZeroOrMinusOneIsInvalid {
             mesh_status.failed => Fault.Of(MeshReason.Failed, subject),
         };
 
+    private protected delegate mesh_status Listing<T>(T* rows, nuint capacity, nuint* count) where T : unmanaged;
+
+    private protected static Fin<ReadOnlyMemory<T>> Listed<T>(Listing<T> call, object subject) where T : unmanaged {
+        nuint count = 0;
+        return Checked(call(null, 0, &count), subject).Bind(_ => Filled((int)count));
+
+        Fin<ReadOnlyMemory<T>> Filled(int found) {
+            T[] rows = Rows<T>(found);
+            nuint written = 0;
+            return Checked(call(First(rows), (nuint)found, &written), subject).Map(_ => (ReadOnlyMemory<T>)rows);
+        }
+    }
+
     private protected static Error Absent(Error error)
         => error.HasException<DllNotFoundException>() ? Fault.Of(MeshReason.Missing, typeof(NativeMethods), inner: error) : error;
 
