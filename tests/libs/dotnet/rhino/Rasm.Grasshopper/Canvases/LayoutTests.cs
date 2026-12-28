@@ -74,37 +74,37 @@ public sealed class LayoutTests {
     public Task SnappingAGroupAndOneOfItsMembersMovesEachMemberOnceAndLeavesItsNeighbourAlone()
         => RhinoHost.RunAsync((
             from graph in Arranged([new(-19, 32), new(56, -79), new(127, 163)], [])
-            let group = new GroupObject()
+            let container = new GroupObject()
             from grouped in IO.lift(() => {
-            Assert.True(graph.Document.Objects.Add(group));
-    Assert.All(graph.Relays.Take(2), relay => group.AddContent(relay.InstanceId));
+                Assert.True(graph.Document.Objects.Add(container));
+                Assert.All(graph.Relays.Take(2), relay => container.AddContent(relay.InstanceId));
             })
             from snapped in graph.Document.Edit(("Snap", "Group"), DocumentEdit.Arrange(
-                Seq(group.InstanceId, graph[0].InstanceId), ObjectPlacement.SnapTo(SnapSpace.CreateOrthogonal(0, 0, 20, 30))))
+                Seq(container.InstanceId, graph[0].InstanceId), ObjectPlacement.SnapTo(SnapSpace.CreateOrthogonal(0, 0, 20, 30))))
             from observed in IO.lift(() => {
                 Assert.Equal(2, snapped.ActionCount);
                 Assert.Equal([new PointF(-20, 30), new PointF(60, -90), new PointF(127, 163)], Pivots(graph));
             })
             select unit).Bracket().OnMainThread);
 
-[Fact]
-public Task TidyingSeparatesOverlappingNeighboursWithoutReversingThem()
-    => RhinoHost.RunAsync((
-        from graph in Arranged([new(30, 72), new(30, 73)], [ObjectPlacement.Tidy])
-        from observed in IO.lift(() => {
-            Assert.True(Bounds(graph)[0].Height > 1f);
-            Assert.True(Bounds(graph)[0].Bottom <= Bounds(graph)[1].Top);
-        })
-        select unit).Bracket().OnMainThread);
+    [Fact]
+    public Task TidyingSeparatesOverlappingNeighboursWithoutReversingThem()
+        => RhinoHost.RunAsync((
+            from graph in Arranged([new(30, 72), new(30, 73)], [ObjectPlacement.Tidy])
+            from observed in IO.lift(() => {
+                Assert.True(Bounds(graph)[0].Height > 1f);
+                Assert.True(Bounds(graph)[0].Bottom <= Bounds(graph)[1].Top);
+            })
+            select unit).Bracket().OnMainThread);
 
-[Fact]
-public Task FramingBringsTheWholeBoundsInsideAndLeavesAnInteriorObjectInPlace()
-    => RhinoHost.RunAsync((
-        from frame in IO.pure(new RectangleF(100, 100, 300, 250))
-        from graph in Arranged([new(-100, 0), new(230, 205), new(500, 400)], [ObjectPlacement.Within(frame)])
-        from observed in IO.lift(() => {
-            Assert.All(Bounds(graph), box => Assert.True(frame.Contains(box)));
-            Assert.Equal(new PointF(230, 205), Pivots(graph)[1]);
-        })
-        select unit).Bracket().OnMainThread);
+    [Fact]
+    public Task FramingBringsTheWholeBoundsInsideAndLeavesAnInteriorObjectInPlace()
+        => RhinoHost.RunAsync((
+            from frame in IO.pure(new RectangleF(100, 100, 300, 250))
+            from graph in Arranged([new(-100, 0), new(230, 205), new(500, 400)], [ObjectPlacement.Within(frame)])
+            from observed in IO.lift(() => {
+                Assert.All(Bounds(graph), box => Assert.True(frame.Contains(box)));
+                Assert.Equal(new PointF(230, 205), Pivots(graph)[1]);
+            })
+            select unit).Bracket().OnMainThread);
 }
