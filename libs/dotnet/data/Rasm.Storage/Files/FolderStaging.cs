@@ -30,6 +30,8 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     private static readonly StoreCodec<Map<string, Precondition>> s_claims
         = StoreCodec.Json<Map<string, Precondition>>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
+    private static readonly Schedule s_released = Schedule.spaced(TimeSpan.FromMilliseconds(250)) | Schedule.recurs(40);
+
     private static readonly StoreCodec<FileReceipt> s_receipts = StoreCodec.Json<FileReceipt>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
     protected override StringComparer EntryComparer => StringComparer.OrdinalIgnoreCase;
@@ -310,7 +312,7 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     private IO<T> Held<T>(StageFiles stage, IO<T> body)
         => iff(IO.lift(() => stages.ContainsKey(stage.Lock)),
             body,
-            NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire)
+            NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire.RetryWhile(s_released, StorageReason.Contended.IsCauseOf))
                 .Using(_ => body, static (held, result) => FolderLocks.Released(IO.lift(held.Dispose), result))).As();
 
     private IO<Unit> Unlocked(StageFiles stage)

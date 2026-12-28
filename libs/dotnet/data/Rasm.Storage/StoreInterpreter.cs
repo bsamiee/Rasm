@@ -35,7 +35,6 @@ public enum StoreCapabilities {
     Stages = 1 << 14,
     Search = 1 << 15,
     Cache = 1 << 16,
-    LocalCache = 1 << 17,
     Watch = 1 << 18,
     Follow = 1 << 19,
     Publish = 1 << 20,

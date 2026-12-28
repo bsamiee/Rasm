@@ -59,9 +59,10 @@ public sealed class PublicationRun {
            select receipt;
 
     private IO<Unit> Settled
-        => from recovered in _store.Run(StagedSet.Recover(Stage, NodaTime.Duration.Zero, _condition))
-           from held in _journal.ValueIO
-           from standing in FileReceipt.Standing(_store, recovered.Bind(static stage => stage.Receipts) + held.Receipts)
+        => from held in _journal.ValueIO
+           from pending in held.Pending.Traverse(stage => _store.Run(stage.Recover(_condition))).As()
+           from recovered in _store.Run(StagedSet.Recover(Stage, NodaTime.Duration.Zero, _condition))
+           from standing in FileReceipt.Standing(_store, (pending.Flatten().ToSeq() + recovered).Bind(static stage => stage.Receipts) + held.Receipts)
            from noted in Noted(_ => new PublicationJournal(held.Paths, standing))
            select noted;
 
