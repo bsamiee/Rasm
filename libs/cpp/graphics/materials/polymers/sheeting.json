@@ -150,7 +150,5 @@
         "melamine_overlay": { "source": "Overlay of 14 to 50 g/m2, US7964270, in a resin of twice its weight. Press relief and gloss assumed", "body": "melamine_resin", "thickness": 0.0001, "roughness": 0.35, "flattening": 0.65, "following": 1.0, "matting": 0.4, "pocket": 0.008, "seed": 61 },
         "vinyl_wear_layer": { "source": "20 mil of the 8 to 22 sold. Press relief and gloss assumed", "body": "clear_vinyl", "thickness": 0.0005, "roughness": 0.28, "flattening": 0.2, "following": 1.0, "matting": 0.5, "pocket": 0.008, "seed": 62 },
         "wallcovering_vinyl": { "source": "Layer of 0.3 mm, assumed", "body": "cream_vinyl", "pulls": "linen_emboss", "thickness": 0.0003, "roughness": 0.52, "following": 0.15, "pocket": 0.02, "seed": 63 }
-    },
-    "material_register": { "off_press": { "source": "Drift of an emboss roll against its print, assumed", "offset": [0.0021, -0.0009], "stretch": 0.0015, "skew": 0.002 } },
-    "material_press_plate": { "even": { "share": 1.0, "depth": 1.0 }, "shallow": { "share": 1.0, "depth": 0.4, "keeping": 0.5 } }
+    }
 }

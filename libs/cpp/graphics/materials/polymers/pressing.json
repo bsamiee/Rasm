@@ -1,4 +1,11 @@
 {
+    "material_embossing": {
+        "even": { "share": 1.0, "depth": 1.0, "flattening": 1.0 },
+        "shallow": { "share": 1.0, "depth": 0.4, "flattening": 0.5 },
+        "grained": { "share": 1.0, "depth": 1.0, "flattening": 0.6 },
+        "blind_tooled": { "share": 1.0, "impression": 0.0006, "bite": 0.0002, "flattening": 0.9, "darkening": 0.7, "glazing": 0.4 }
+    },
+    "material_register": { "off_press": { "source": "Drift of an emboss roll against its print, assumed", "offset": [0.0021, -0.0009], "stretch": 0.0015, "skew": 0.002 } },
     "material_granules": {
         "sports_floor": {
             "source": "Granules of 1 to 3.5 mm, US 11946206",
