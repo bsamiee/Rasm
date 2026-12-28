@@ -64,7 +64,7 @@
         "epdm_granules": { "body": "epdm_red", "granules": "sports_floor", "erosion": "vdi_36" },
         "polystyrene_beads": { "body": "polystyrene", "granules": "expanded_beads", "foam": "bead_voids", "erosion": "vdi_24", "dents": "handling" },
         "polyethylene_recycled": {
-            "body": { "base": "polyethylene", "color": [0.66, 0.65, 0.6] },
+            "body": { "base": "polyethylene", "body": { "color": [0.66, 0.65, 0.6] } },
             "granules": "shredded_bottles",
             "erosion": "vdi_18",
             "scuffs": [
@@ -74,7 +74,7 @@
         },
         "polyurethane_foam": { "body": "polyurethane", "foam": "flexible_slab" },
         "polyurethane_reticulated": { "body": "polyurethane_charcoal", "foam": "reticulated" },
-        "silicone_sponge": { "body": { "base": "silicone", "clearness": 0.0 }, "foam": "closed_cell_rubber" },
+        "silicone_sponge": { "body": "silicone", "foam": "closed_cell_rubber" },
         "sponge": { "body": "cellulose", "foam": "cellulose_sponge", "erosion": "vdi_45" }
     }
 }
