@@ -372,8 +372,10 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, tuple[str, ..
     The word nearest the end decides, and the longest one there, before a size, a format or the number of
     a tile. A word all files share and go on from differently belongs to the surface, as `metal` does in
     `rusty_metal_roughness` beside `rusty_metal_albedo`. Letters at the end count only where a color and
-    a normal map are both told, as `wall-n` and `wall-s` can be two sides of a house. A single file whose
-    name tells nothing is the color where no other file is and every other name goes on from its own.
+    a normal map are both told, as `wall-n` and `wall-s` can be two sides of a house. Letters packed into a
+    word count in capitals, `ORM`, and in small ones beside a map told by its word, as `brass_rod` and
+    `iron_arm` can be photographs. A single file whose name tells nothing is the color where no other file
+    is and every other name goes on from its own.
 
     Returns:
         Layout of each file, `None` where its name tells nothing.
@@ -397,18 +399,18 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, tuple[str, ..
         added = {_text(words(word)): kinds[kind] for kind, extra in names.items() for word in extra}
         letters, whole = {letter: file for file, _, ends in kinds.values() for letter in ends}, {word: file for file, spellings, _ in kinds.values() for word in spellings}
 
-        def told(name: tuple[str, ...], stem: str, first: int, count: int, /) -> tuple[TextureFile, bool] | None:
-            """What some words of a name tell, and whether a letter alone does."""
+        def told(name: tuple[str, ...], stem: str, first: int, count: int, /) -> tuple[TextureFile, int] | None:
+            """What some words of a name tell, and how many letters they are where each stands for a channel, 0 for words."""
             text = _text(name[first : first + count])
             alone = re.search(rf"(?<![^\W_]){re.escape(name[first])}(?![^\W_])", stem) is not None
             if len(text) == 1:
                 file = added.get(text, (letters.get(text),))[0] if alone and first + count == len(name) else None
-                return None if file is None else (file, text not in added)
+                return None if file is None else (file, int(text not in added))
             named = added.get(text, (whole.get(text) or (whole.get(text.removesuffix("map")) if len(text) > 4 else None),))[0]
             file = _packed(text, held) if named is None and count == 1 and (alone or name[first].isupper()) else named
-            return None if file is None else (file, False)
+            return None if file is None else (file, 0 if named is not None or name[first].isupper() else len(text))
 
-        def nearest(path: Path, /) -> tuple[TextureFile, bool] | None:
+        def nearest(path: Path, /) -> tuple[TextureFile, int] | None:
             name, stem = spelled[path], stems[path]
             spans = ((first, count) for first in range(len(name)) for count in range(1, len(name) - first + 1))
             found = ((first + count, count, row) for first, count in spans if (row := told(name, stem, first, count)) is not None and not belongs(name, first, count, row[0]))
@@ -416,7 +418,8 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, tuple[str, ..
 
         rows = {path: nearest(path) for path in stems}
         both = all(any(row is not None and row[0].holds(name) for row in rows.values()) for name in ("base_color", "slope"))
-        files = {path: None if row is None or (row[1] and not both) else row[0] for path, row in rows.items()}
+        beside = both or any(row is not None and not row[1] for row in rows.values())
+        files = {path: None if row is None or not (both if row[1] == 1 else beside) else row[0] for path, row in rows.items()}
         colored = any(file is not None and file.holds("base_color") for file in files.values())
         match tuple(path for path, file in files.items() if file is None):
             case (lone,) if not colored and all(_text(name).startswith(_text(spelled[lone])) for name in spelled.values()):
