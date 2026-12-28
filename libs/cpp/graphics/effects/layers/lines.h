@@ -47,10 +47,12 @@ typedef struct SUBJECT(form) effect_layer_line {
     float phase PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a cycle the wave has moved");
     uint32_t first_color MEANING("First of the colors from the rest of the wave to its crest, evenly spaced");
     uint32_t color_count MEANING("Colors read. 0 takes the color of the style that draws the line");
+    float standing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the colors count the turn around the middle in place of the wave, which then moves light over colors that stand still");
+    uint32_t reserved[3];
 } effect_layer_line;
 
 static_assert(sizeof(effect_layer_wave) == 64U && alignof(effect_layer_wave) == 4U);
-static_assert(sizeof(effect_layer_line) == 160U && alignof(effect_layer_line) == 4U);
+static_assert(sizeof(effect_layer_line) == 176U && alignof(effect_layer_line) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -168,9 +170,11 @@ template <typename Ink>
         const auto dashed = [&] { return metal::saturate(dashed_outline(middle, turns, width, line.wave.pulse.hold, line.rounding, pixel) / stroke); };
         const float3 crest = rounded && stroke > 0.0F ? float3(dashed()) : even;
         const float3 level = line_level(line, region, point, crest, span);
-        const float4 color = ink(level.y);
-        const float3 paint = line.wave.split != 0.0F ? float3(ink(level.x).r, color.g, ink(level.z).b) : color.rgb;
-        const float shed = line.glow.z > 0.0F ? line.glow.z * (1.0F - stroke) * tube_glow(away, float2(radius, line.glow.y)) : 0.0F;
+        const float2 local = point - region.rectangle.xy - 0.5F * region.rectangle.zw;
+        const float3 tone = line.standing > 0.0F ? metal::mix(level, float3(metal::fract(metal::precise::atan2(local.y, local.x) / math_tau)), line.standing) : level;
+        const float4 color = ink(tone.y);
+        const float3 paint = line.wave.split != 0.0F ? float3(ink(tone.x).r, color.g, ink(tone.z).b) : color.rgb;
+        const float shed = line.glow.z > 0.0F ? line.glow.z * (1.0F - stroke) * effect_layer_tube_glow(away, float2(radius, line.glow.y)) : 0.0F;
         const float steepness = metal::length(middle.slope);
         const auto bore = [&] { return stroke * safe_div(tube_light(middle.distance, width, pixel * steepness), middle.outlined(width).area(float2(pixel))); };
         const float gathered = line.tube > 0.0F && stroke > 0.0F && steepness > 0.0F ? metal::mix(stroke, bore(), line.tube) : stroke;
@@ -214,6 +218,9 @@ PRESET effect_layer_line effect_layer_line_snap = {.wave = {.drift = 1.0F, SWUNG
 PRESET effect_layer_line effect_layer_line_neon = {
     .wave = {AROUND(1.0F), .drift = -1.0F, .offset = 0.5F, .pulse = {0.17F, 0.1F, 0.17F}}, .width = {1.0F, 1.0F}, .opacity = {0.85F, 1.0F}, .light = {1.0F, 2.0F}, HALO, .tube = 1.0F
     };
+PRESET effect_layer_line effect_layer_line_beam = {
+    .wave = {.turns = {0.0F, 1.0F, 0.0F, 0.0F}, .drift = -1.0F, .pulse = {0.3F, 0.0F, 0.1F}}, PAINTED(0.0F), .glow = {4.0F, 3.0F, 1.0F}, .standing = 1.0F
+};
 PRESET effect_layer_line effect_layer_line_shimmer = {.wave = {AROUND(3.0F), .drift = 1.0F, SWUNG, .bend = 0.45F, .grain = 3.0F}, PAINTED(1.0F)};
 
 #undef PAINTED

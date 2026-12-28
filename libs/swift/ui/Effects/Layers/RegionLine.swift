@@ -60,6 +60,10 @@ extension RegionLine {
         return Self(covering: wave, opacity: opacity, colors: colors, cyclesPerSecond: cyclesPerSecond)
     }
 
+    public static func beam(_ colors: [PerceptualColor] = [], thickness: CGFloat = 1.5, lapsPerSecond: Double = 0.3125) -> Self {
+        Self(.beam, thickness: thickness, side: -1, colors: colors.isEmpty ? nil : ColorGradient(colors: colors + colors.prefix(1)), cyclesPerSecond: lapsPerSecond)
+    }
+
     public static func lit(from angle: Angle, shade: Float = 0, thickness: CGFloat = 1, side: Float = 0) -> Self {
         var line = effect_layer_line.solid
         (line.wave.turns, line.wave.offset) = (SIMD4(1, 0, 0, 0), Float(angle.degrees / 360))
@@ -106,6 +110,7 @@ extension effect_layer_line {
     public static let snap = effect_layer_line_snap
     public static let neon = effect_layer_line_neon
     public static let shimmer = effect_layer_line_shimmer
+    public static let beam = effect_layer_line_beam
 
     public static func ants(dash: CGFloat) -> Self {
         var line = effect_layer_line_ants
