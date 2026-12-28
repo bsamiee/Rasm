@@ -40,7 +40,7 @@ public sealed record Halftone(
 
     public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
 
-    public Option<EffectReach> Reach(EffectContext context) => Printed(new Picture.Frame(), context).ToOption().Bind(static sheet => sheet.Reach);
+    public Option<EffectReach> Reach(EffectContext context) => Printed(new Picture.Frame(), context).ToOption().Bind(sheet => sheet.Reach(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Printed(input, context).Map(sheet => Some<EffectResult>(sheet.Proof.Converted(ColorEncoding.LinearSrgb, context.Encoding)));

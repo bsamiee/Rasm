@@ -61,6 +61,7 @@ internal static class PictureOperations {
             Outlines outlines => Contours.Reach(outlines, whole),
             ImageFilter filter => Stated(filter, new Picture.Frame(), whole, Unread).Bind(operation => operation.Reach(whole, filter.GetType())),
             STMap map => WarpMaps.Reach(map, whole),
+            Printing.Stage { Sheet: var sheet, Wanted: PrintStage.Proof } => Impressions.Reach(sheet, whole),
             PictureGenerator generator => Stated(generator, whole, Unread).Bind(operation => operation.Reach(whole, generator.GetType())),
             QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
             SortOrder order => Sorted(order, new Picture.Frame()).Reach(whole, order.GetType()),

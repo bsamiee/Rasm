@@ -97,7 +97,7 @@ public sealed record InkPrint(
             + new EffectNeeds { Images = Relief.ToSeq() + ScreenPicture.ToSeq() + Bends.ToSeq() + Artwork.ToSeq() + Back.ToSeq() };
 
     public Option<EffectReach> Reach(EffectContext context)
-        => Original.IsNone && Capture.IsNone ? Printed(new Picture.Frame(), context).ToOption().Bind(static sheet => sheet.Reach) : None;
+        => Original.IsNone && Capture.IsNone ? Printed(new Picture.Frame(), context).ToOption().Bind(sheet => sheet.Reach(context)) : None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Printed(input, context).Map(sheet => Some<EffectResult>(

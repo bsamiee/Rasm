@@ -186,9 +186,9 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
 
     private PixelExtent Drawn(PrintStage stage) => stage is PrintStage.Separations ? Pixels : View.Extent;
 
-    [Description("How far a picture of one part has to go past it, none where the whole picture or sheet decides")]
-    internal Option<EffectReach> Reach
-        => Toner.IsSome ? None : Print.Reach(Middle.Length() + 0.5d * Size.Length()).Map(meters => new EffectReach(int.CreateSaturating(double.Ceiling(meters / View.TexelSize)) + 4));
+    [Description("Margin the print needs around a window. A copier reads the entire picture first")]
+    internal Option<EffectReach> Reach(EffectContext context)
+        => Toner.IsSome ? None : context.Reads.Bind(reads => reads(new Printing.Stage(this, PrintStage.Proof)).ToOption());
 
     // --- [PLATES]
 

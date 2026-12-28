@@ -5,6 +5,7 @@ using System.Numerics;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -67,6 +68,10 @@ internal static unsafe class Impressions {
         return [(imaging_print_role.beneath, beneath.Map(static surface => surface.Reflectance)), (imaging_print_role.beneath_relief, beneath.Bind(static surface => surface.Relief)),
             (imaging_print_role.back, sheet.Back.Map(back => back.Behind(sheet.View))), (imaging_print_role.stock, sheet.Formed.Map(static formed => formed.Face)), (imaging_print_role.stock_light, sheet.Formed.Map(static formed => formed.Within))];
     }
+
+    [Description("How far a proof reads around each pixel. Asking for the separations includes the pixels read for trapping")]
+    internal static Fin<EffectReach> Reach(PrintedSheet sheet, PixelExtent whole)
+        => Printed(sheet, Plates(sheet), [imaging_print_role.sheet, imaging_print_role.separations]).Operation.Reach(whole, typeof(PrintedSheet));
 
     // --- [ROWS]
 
