@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Find, design, edit and compare procedural materials made of stages, and read and write their maps as EXR, MaterialX and packed texture sets</Description>
+        <Description>Find, design, compare and form procedural materials made of stages, and read and write their maps as EXR, MaterialX, glTF, USD and packed texture sets</Description>
         <ProcessorLibrary>rasm-materials-processor</ProcessorLibrary>
         <MaterialX>https://raw.githubusercontent.com/AcademySoftwareFoundation/MaterialX/v1.39.6/libraries</MaterialX>
     </PropertyGroup>
@@ -16,6 +16,7 @@
         <PackageReference Include="K4os.Compression.LZ4" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Json" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SharpGLTF.Core" />
         <PackageReference Include="System.IO.Hashing" />
@@ -49,7 +50,7 @@
         <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
         <BindingHeader Include="@(MaterialInterface)" Exclude="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(ProcessorLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(ProcessorLibrary)" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeSources)materials/**/*.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging;Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
+        <BindingHeader Include="$(NativeSources)materials/**/*.h;$(NativeSources)imaging/pixel_format.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging;Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
     </ItemGroup>
 
     <ItemGroup Label="Listing">

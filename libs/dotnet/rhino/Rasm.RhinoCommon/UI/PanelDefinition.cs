@@ -33,7 +33,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     [Description("What each view shows beside the model, drawn again when its camera moves")]
     public Option<Func<WidgetState<TState>, ViewportRef, Widget>> InViewport { get; init; }
 
-    public Option<Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
+    public Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> Drafted { get; init; } = static (_, _) => unitIO;
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
     public Func<TState, Seq<BoundingBox>> Subjects { get; init; } = static _ => [];

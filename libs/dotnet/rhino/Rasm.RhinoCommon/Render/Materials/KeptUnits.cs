@@ -76,7 +76,7 @@ public sealed record KeptUnits(MaterialSeed Seed, Seq<LayoutChoice> Rows) {
     public KeptUnits Release(params Seq<LayoutPlace> places) => this with { Rows = Rows.Filter(row => !places.Exists(place => place == row.Place)).Strict() };
 
     private LayoutChoice At(MaterialPiece unit)
-        => Rows.Find(row => row.Place == unit.Place).IfNone(() => new LayoutChoice(unit.Place) { Drawn = Some(new LayoutDraw(unit.Place, unit.Middle, Seed.To())), Lot = unit.Lot });
+        => Rows.Find(row => row.Place == unit.Place).IfNone(() => new LayoutChoice(unit.Place) { Drawn = Some(new LayoutDraw(unit.Place, Seed.To())), Lot = unit.Lot });
 
     private KeptUnits With(LayoutChoice unit)
         => this with { Rows = (Rows.Exists(row => row.Place == unit.Place) ? Rows.Map(row => row.Place == unit.Place ? unit : row) : Rows.Add(unit)).Strict() };

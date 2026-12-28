@@ -160,14 +160,16 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     public Option<GumballSteps> Steps { get; init; } = Some(new GumballSteps());
     public Option<GumballDirections> Directions { get; init; }
     public Option<Transform> PreTransform { get; init; }
-    public Option<Func<GumballMove, Widget>> Preview { get; init; }
     public Seq<GumballSubject> Subjects { get; init; }
     public Option<ViewportTarget> Viewport { get; init; }
     public Option<Axes> ScaleAxes { get; init; }
     public bool MeasureScale { get; init; } = true;
     public bool GeometryActions { get; init; }
+    private Option<Func<GumballMove, Widget>> Preview { get; init; }
     private uint DerivedScaleAxes { get; init; }
     private Option<Axes> FrameExtension { get; init; }
+
+    public GumballRequest Previewed(Func<GumballMove, Widget> show) => this with { Preview = Some(show) };
 
     public static GumballRequest For(GumballPlacedFrame placement)
         => new(placement.Frame, []) {

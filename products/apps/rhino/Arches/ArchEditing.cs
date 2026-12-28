@@ -134,10 +134,8 @@ internal static class ArchEditing {
                        .Map(static held => new GumballSubject(held.Id) { RuntimeSerial = Some(held.RuntimeSerialNumber) })).As())).As()
                    .Map(static groups => groups.Flatten().Distinct().Strict()))
                from frame in GumballFrames.Resolve(doc, subjects, placement)
-               from moved in Viewports.With(doc, target, row => Prompt.Of(name, GumballRequest.For(frame) with {
-                   Steps = None,
-                   Preview = Some<Func<GumballMove, Widget>>(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)),
-               }).Ask(doc))
+               from moved in Viewports.With(doc, target, row => Prompt.Of(name, GumballRequest.For(frame)
+                   .Previewed(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)) with { Steps = None }).Ask(doc))
                from changed in moved.ObjectTransform.Filter(static transform => !transform.IsIdentity).Traverse(transform =>
                    from accepted in GumballFrames.Resolve(doc, subjects, placement)
                    from placed in WallOpening.Following(doc, name, ObjectEdits.Transform(doc,

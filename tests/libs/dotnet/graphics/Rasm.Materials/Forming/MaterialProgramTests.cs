@@ -1,20 +1,17 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using Metal;
+using CommunityToolkit.HighPerformance;
 using Rasm.Geometry.Curves;
+using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Maps;
-using Rasm.Metal;
-using Rasm.Metal.Commands;
-using Rasm.Metal.Frames;
-using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Materials.Metal.Tests;
+namespace Rasm.Materials.Tests.Forming;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -25,7 +22,7 @@ public sealed class MaterialProgramTests : IDisposable {
 
     private static readonly MaterialDomain.Tile s_panel = Panel(32, 16);
 
-    private readonly MetalMaterials _library = MetalMaterials.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
+    private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
 
     public void Dispose() => _library.Dispose();
 
@@ -50,7 +47,7 @@ public sealed class MaterialProgramTests : IDisposable {
     }
 
     [Fact]
-    public async Task APictureOnTheGpuStaysOnceItsBakeIsDropped() {
+    public async Task PlanesOutliveTheRasterAndTheProgramThatFormedThem() {
         CancellationToken token = TestContext.Current.CancellationToken;
         MaterialProgram program = await _library.Compile(Halved()).RunAsync(token);
         MaterialRaster raster = await program.Raster(s_panel).RunAsync(token);
@@ -59,17 +56,18 @@ public sealed class MaterialProgramTests : IDisposable {
         raster.Dispose();
         program.Dispose();
 
-        TextureLease formed = Assert.Single(planes.Textures).Texture;
-        PixelFrame picture = await Copied(formed).RunAsync(token);
-        Assert.Equal((16, 8), (picture.Extent.Width, picture.Extent.Height));
-        Assert.Equal((0.375f, 0.625f), (picture.View.Span[1, 2].X, picture.View.Span[6, 13].X));
+        SurfaceTexture formed = Assert.Single(planes.Textures).Texture;
+        Assert.Equal((16, 8), (formed.Extent.Width, formed.Extent.Height));
+        Assert.Equal((0.375f, 0.625f), (formed.Texels<float>()[1, 2], formed.Texels<float>()[6, 13]));
         Assert.Equal(1.75f, planes.Measure.Constants.Texel.surface.ior);
     }
+
+    // --- [PLACES]
 
     [Fact]
     public async Task UnitsDrawnAsPathsKeepExactDistancesToTheirEdges() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        using MaterialProgram program = await _library.Compile(MaterialDesign.Empty(_library).ThrowIfFail()).RunAsync(token);
+        using MaterialProgram program = await _library.Compile(MaterialDesign.Of(MaterialEdit.Empty, _library).ThrowIfFail()).RunAsync(token);
         GivenOutline.Drawing slabs = new(Slab(2, -12, 14, -2), Slab(18, -14, 30, -2));
 
         MaterialMaps maps = await program.Bake(s_panel with { Surroundings = new() { Outline = slabs } }, [material_property.edge_distance]).RunAsync(token);
@@ -82,6 +80,35 @@ public sealed class MaterialProgramTests : IDisposable {
             => new(VectorPath.Of(ArcPolygon.Rectangle(left / 1000d, bottom / 1000d, right / 1000d, top / 1000d)));
     }
 
+    [Fact]
+    public async Task AMeshLaidFlatFormsWhereItsChartsLieAndKeepsItsPlacesOnceTheAtlasIsDropped() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        uint[] corners = [0, 1, 2, 0, 2, 3];
+        MeshBody square = new(new Vector3[] { new(0f, 0f, 0f), new(0.1f, 0f, 0f), new(0.1f, 0.1f, 0f), new(0f, 0.1f, 0f) }, corners) {
+            Coordinates = new(new Vector2[] { new(0f, 0f), new(0.5f, 0f), new(0.5f, 1f), new(0f, 1f) }, corners),
+        };
+        using MaterialProgram program = await _library.Compile(Even(s_authored)).RunAsync(token);
+        MaterialAtlas atlas = await MaterialAtlas.Of(_library, square, s_panel.Extent, padding: 0u).RunAsync(token);
+        using MaterialRaster raster = await program.Raster(new MaterialDomain.Object(atlas)).RunAsync(token);
+        atlas.Dispose();
+
+        MaterialMaps maps = await raster.Maps([material_property.geometry_opacity]).RunAsync(token);
+
+        Assert.Equal((1f, 0f), (Opacity(new(4, 8)), Opacity(new(28, 8))));
+
+        float Opacity(System.Drawing.Point texel) => maps.Sample(texel, material_property.geometry_opacity).IfNone(Vector4.Zero).X;
+    }
+
+    [Fact]
+    public async Task ATextureOfAnotherLibraryIsRefusedByItsKind() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using MaterialProgram program = await _library.Compile(Even(s_authored)).RunAsync(token);
+        using MaterialRaster raster = await program.Raster(s_panel).RunAsync(token);
+        using ForeignTexture foreign = new(s_panel.Extent);
+
+        await Expect.FailReasonAsync(raster.Write(new MaterialWindow { Planes = [new(foreign, MaterialPlane.Every(material_property.specular_roughness))] }), MaterialReason.Invalid);
+    }
+
     // --- [STEPS]
 
     [Fact]
@@ -90,8 +117,8 @@ public sealed class MaterialProgramTests : IDisposable {
         MaterialDomain.Tile wall = Panel(4096, 2048);
         using MaterialProgram program = await _library.Compile(Halved()).RunAsync(token);
         using MaterialRaster raster = await program.Raster(wall).RunAsync(token);
-        using TextureLease target = await Target(wall.Extent, lanes: 1).RunAsync(token);
-        MaterialWindow window = new() { Planes = [new(target.Texture, MaterialPlane.Every(material_property.specular_roughness))] };
+        using SurfaceTexture target = await _library.Texture(wall.Extent, lanes: 1).RunAsync(token);
+        MaterialWindow window = new() { Planes = [new(target, MaterialPlane.Every(material_property.specular_roughness))] };
 
         double first = await raster.Advance(1u, window).RunAsync(token);
         double last = first;
@@ -99,8 +126,7 @@ public sealed class MaterialProgramTests : IDisposable {
             last = await raster.Advance(1u, window).RunAsync(token);
 
         Assert.InRange(first, double.Epsilon, double.BitDecrement(1d));
-        PixelFrame written = MaterialProgram.Read(target.Texture, wall.Extent, 1, new PixelContent.Values());
-        Assert.Equal((0.375f, 0.625f), (written.View.Span[3, 2047].X, written.View.Span[2044, 2048].X));
+        Assert.Equal((0.375f, 0.625f), (target.Texels<float>()[3, 2047], target.Texels<float>()[2044, 2048]));
     }
 
     [Fact]
@@ -116,57 +142,31 @@ public sealed class MaterialProgramTests : IDisposable {
         Assert.Equal(edits[2], raster.Design);
     }
 
-    // --- [COMMANDS]
-
-    [Fact]
-    public async Task ABakeInTheCallersCommandBufferIsRefusedUntilTimedAndThenWritesTheSame() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        using MaterialProgram program = await _library.Compile(Even(s_authored)).RunAsync(token);
-        using MaterialRaster raster = await program.Raster(s_panel).RunAsync(token);
-        using TextureLease target = await Target(s_panel.Extent, lanes: 4).RunAsync(token);
-        MaterialWindow window = new() { Planes = [new(target.Texture, MaterialPlane.Every(material_property.conductor))] };
-        Vector4[] cleared = GC.AllocateArray<Vector4>(s_panel.Extent.Width * s_panel.Extent.Height, pinned: true);
-        await Expect.FailReasonAsync(Encoded(raster, window), MaterialReason.Unsupported);
-        await raster.Write(window).RunAsync(token);
-        target.Texture.ReplaceRegion(MTLRegion.Create2D(0, 0, s_panel.Extent.Width, s_panel.Extent.Height), 0,
-            Marshal.UnsafeAddrOfPinnedArrayElement(cleared, 0), (nuint)(s_panel.Extent.Width * Marshal.SizeOf<Vector4>()));
-
-        await Encoded(raster, window).RunAsync(token);
-
-        PixelFrame written = MaterialProgram.Read(target.Texture, s_panel.Extent, 4, new PixelContent.Values());
-        Assert.All(written.View.ToArray().Cast<Vector4>(), static value => Expect.Close(new Vector4(0.5f, 0.25f, 0.125f, 0.375f), value, 1e-5));
-    }
-
-    private IO<Unit> Encoded(MaterialRaster raster, MaterialWindow window)
-        => (from renderer in _library.Renderer
-            from command in use(IO.lift(() => Optional(renderer.Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, nameof(renderer.Queue)))))
-            from encoded in raster.Encode(command, window)
-            from submission in Submission.Of(command)
-            from completed in submission.Completed
-            select completed).Bracket();
-
     // --- [FIXTURES]
+
+    private sealed class ForeignTexture(PixelExtent extent) : SurfaceTexture(extent) {
+        public override Span2D<T> Texels<T>() => default;
+
+        public override Option<SurfaceTexture> Retain() => None;
+
+        internal override Unit Detached() => unit;
+
+        private protected override void Release() { }
+    }
 
     private static MaterialDomain.Tile Panel(int width, int height)
         => new(PixelExtent.Validated(width, height).ThrowIfFail()) { Width = UnitsNet.Length.FromMillimeters(width), Edges = (WrapMode.Clamp, WrapMode.Clamp) };
 
-    private MaterialDesign Even(material_texture record) => MaterialDesign.Of(MaterialSurface.Of(record), _library).ThrowIfFail();
+    private MaterialDesign Even(material_texture record) => MaterialDesign.Of("sheet", record, _library).ThrowIfFail();
 
     private MaterialDesign Halved() {
-        PixelFrame picture = PixelFrame.Row([new Vector4(0.25f), new Vector4(0.75f)], new PixelContent.Values()).ThrowIfFail();
-        MaterialField halves = MaterialField.Of("halves", new field_picture { sampling = field_sampling.nearest },
-            slots: [MaterialSlot.Picture(static (ref field_picture field) => ref field.picture, picture)]);
-        return MaterialDesign.Of(MaterialSurface.Of(s_authored,
-            MaterialSlot.Follow(static (ref material_texture stage) => ref stage.roughness, halves, (0d, 0.25f), (1d, 0.75f))), _library).ThrowIfFail();
+        MaterialDesign sheet = Even(s_authored);
+        return sheet.Edit(
+            MaterialEdit.Field("halves", new field_picture { sampling = field_sampling.nearest }),
+            MaterialEdit.Set($"halves.{nameof(field_picture.picture)}", PixelFrame.Row([new Vector4(0.25f), new Vector4(0.75f)], new PixelContent.Values()).ThrowIfFail()),
+            sheet.Control("sheet", static (ref material_texture stage) => ref stage.roughness).Follow("halves", (0d, 0.25f), (1d, 0.75f))).ThrowIfFail();
     }
 
     private static metal_surface_properties Surface(MaterialMaps maps, System.Drawing.Point texel)
         => maps.Sample(texel).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample))).surface;
-
-    private IO<TextureLease> Target(PixelExtent extent, int lanes) => _library.Renderer.Bind(renderer => IO.lift(() => renderer.Textures.Mapped(MaterialProgram.Shape(extent, lanes))));
-
-    private IO<PixelFrame> Copied(TextureLease formed)
-        => (from renderer in _library.Renderer
-            from mapped in use(renderer.Mapped(formed))
-            select MaterialProgram.Read(mapped.Texture, formed.Shape.Extent, 1, new PixelContent.Values())).Bracket();
 }

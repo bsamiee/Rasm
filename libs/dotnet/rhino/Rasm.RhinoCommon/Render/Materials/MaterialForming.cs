@@ -1,21 +1,12 @@
-using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.Versioning;
-using Metal;
 using Rasm.Imaging.Cameras;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
-using Rasm.Materials.Interchange;
-using Rasm.Materials.Layouts;
-using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
-using Rasm.Metal;
-using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Storage.Digests;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Materials;
@@ -23,8 +14,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
-    private const long HeldTexels = 1L << 24;
-    private static readonly MaterialExr s_kept = new() { Compression = ExrCompression.Uncompressed };
+    private static readonly DesignMaps s_maps = new(static design => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library));
 
     // --- [DESIGNS]
 
@@ -36,61 +26,12 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
 
     // --- [MAPS]
 
-    private static IO<(MetalMaterials Library, UInt128 Design)> Stated(MaterialDesign design)
-        => from library in MetalMaterials.For(design)
-           from assets in design.AssetDigest
-           select (library, new XxHash128().Id(typeof(MetalMaterials).Assembly.ManifestModule.ModuleVersionId).Integer(library.ShaderDigest).Text(design.To()).Integer(assets).GetCurrentHashAsUInt128());
-
-    public IO<FinishMaps> Maps(MaterialFinish finish)
-        => Stated(finish.Design).Map(stated => {
-            UInt128 identity = ContentKeys.Of(nameof(Repeat), hash => hash.Integer(stated.Design).Number(finish.Formed.Meters.ToDouble()));
-            return new FinishMaps(identity, (extent, properties) => (
-                from program in use(stated.Library.Compile(finish.Design))
-                from raster in use(program.Raster(Repeat(finish, extent)))
-                from maps in (long)extent.Width * extent.Height > HeldTexels
-                    ? MaterialBake.Reused(ContentKeys.Of(nameof(FinishMaps), hash => hash.Integer(identity).Integer(extent.Width).Integer(extent.Height)
-                        .Rows(properties, static (rows, property) => rows.Integer((int)property))), stream => raster.Archive(stream, properties, s_kept))
-                    : raster.Maps(properties)
-                select maps).Bracket());
-        });
+    public IO<FinishMaps> Maps(MaterialFinish finish) => s_maps.Maps(finish);
 
     [SupportedOSPlatform("macos")]
-    public IO<FinishMaps> Maps(MaterialFinish finish, LaidObject surface)
-        => Stated(finish.Design).Map(stated => new FinishMaps(
-            ContentKeys.Of(nameof(LaidObject), hash => hash.Integer(stated.Design).Integer(surface.Digest)),
-            (extent, properties) => (from device in IO.lift(stated.Library.Device.ToFin(Fault.Of(RhinoReason.Unavailable, nameof(MetalMaterials.Device))))
-                                     from renderer in use(MetalRenderer.For(device))
-                                     from program in use(stated.Library.Compile(finish.Design))
-                                     from maps in surface.Formed(extent, chart => MaterialBake.Reused(
-                                         ContentKeys.Of(nameof(LaidChart), hash => hash.Integer(stated.Design).Integer(chart.Identity).Rows(properties, static (rows, property) => rows.Integer((int)property))),
-                                         stream => Formed(renderer.Textures, program, surface, extent, chart, properties, stream)))
-                                     select maps).Bracket()));
+    public IO<FinishMaps> Maps(MaterialFinish finish, LaidObject surface) => s_maps.Maps(finish, surface);
 
-    [SupportedOSPlatform("macos")]
-    private static IO<Unit> Formed(TexturePool textures, MaterialProgram program, LaidObject surface, PixelExtent extent, LaidChart chart, Seq<material_property> properties, Stream stream)
-        => (from points in Mapped(textures, chart.Extent, MTLPixelFormat.RGBA32Float)
-            from shape in Mapped(textures, chart.Extent, MTLPixelFormat.RGBA32Float)
-            from supply in Mapped(textures, chart.Extent, MTLPixelFormat.RG32Float)
-            from laid in chart.Write(new ChartRows(points.Texels<Vector4>, shape.Texels<Vector4>, supply.Texels<Vector2>))
-            from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points.Texture, surface.Texel(extent))) {
-                Instance = MaterialInstance.Of(surface.Units.On(new LayoutWall())) with { Strokes = chart.Strokes },
-                Surroundings = new() { Mesh = Some(shape.Texture), Supply = Some(supply.Texture) },
-            }))
-            from written in raster.Archive(stream, properties, s_kept)
-            select written).Bracket();
-
-    private static IO<TextureLease> Mapped(TexturePool textures, PixelExtent extent, MTLPixelFormat format)
-        => use(IO.lift(() => textures.Mapped(new TextureShape(extent, format, MTLTextureUsage.ShaderRead))));
-
-    public IO<Unit> Write(MaterialFinish finish, int texels, Stream stream)
-        => (from library in MetalMaterials.For(finish.Design)
-            from extent in IO.lift(PixelExtent.Validated(texels, texels))
-            from program in use(library.Compile(finish.Design))
-            from raster in use(program.Raster(Repeat(finish, extent)))
-            from written in raster.Archive(stream, placement: Some<MapPlacement>(new MapPlacement.Tile(Some(finish.Width))))
-            select written).Bracket();
-
-    internal static MaterialDomain.Tile Repeat(MaterialFinish finish, PixelExtent extent) => new(extent) { Width = Some(finish.Formed) };
+    public IO<Unit> Write(MaterialFinish finish, int texels, Stream stream) => s_maps.Write(finish, texels, stream);
 
     // --- [PREVIEW]
 

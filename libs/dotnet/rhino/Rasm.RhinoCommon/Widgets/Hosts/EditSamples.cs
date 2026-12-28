@@ -15,8 +15,8 @@ internal sealed class EditSamples(Func<EditSamples.Stage, Seq<(Key Key, Seq<doub
 
     internal ScalarScope Scoped(ScalarScope resting, object? owner = null)
         => resting with {
-            InitialComponent = Some<Func<Bound, int, double>>((bound, index) => At(Owned(owner).Initial, resting, bound, index)),
-            RequestedComponent = Some<Func<Bound, int, double>>((bound, index) => At(Owned(owner).Requested, resting, bound, index)),
+            InitialComponent = (bound, index) => At(Owned(owner).Initial, resting, bound, index),
+            RequestedComponent = (bound, index) => At(Owned(owner).Requested, resting, bound, index),
         };
 
     internal IO<Unit> Started(Seq<WidgetPart> parts, object owner)
@@ -30,8 +30,8 @@ internal sealed class EditSamples(Func<EditSamples.Stage, Seq<(Key Key, Seq<doub
                    ? candidates.Filter(row => !prior.Initial.ContainsKey(row.Key)) : candidates)
            select unit;
 
-    internal Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> Feedback(object owner)
-        => Some<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>>(batch => batch.IsEmpty ? unitIO :
+    internal Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>> Feedback(object owner)
+        => batch => batch.IsEmpty ? unitIO :
             from updates in IO.lift(() => toSeq(batch.Rev().DistinctBy(static row => row.Key)).Rev().Strict())
             from prior in _values.Exchange(held => ReferenceEquals(held.Owner, owner)
                 ? (owner, held.Initial, updates.Filter(row => held.Initial.ContainsKey(row.Key))
@@ -39,7 +39,7 @@ internal sealed class EditSamples(Func<EditSamples.Stage, Seq<(Key Key, Seq<doub
                 : held)
             from published in ReferenceEquals(prior.Owner, owner)
                 ? Send(Stage.Requested, updates.Filter(row => prior.Initial.ContainsKey(row.Key))) : unitIO
-            select unit);
+            select unit;
 
     internal IO<bool> Release(object owner)
         => _values.Exchange(held => ReferenceEquals(held.Owner, owner) ? default : held).Bind(prior => ReferenceEquals(prior.Owner, owner)

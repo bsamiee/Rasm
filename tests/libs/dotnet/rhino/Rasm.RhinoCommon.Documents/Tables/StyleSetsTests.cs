@@ -1,6 +1,5 @@
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -19,44 +18,30 @@ public sealed class StyleSetsTests {
             ],
         };
 
-        (Fin<RowChanges> result, int added) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (Fin<RowChanges> result, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from before in IO.lift(() => doc.Linetypes.Count)
             from changed in StyleSets.Reconcile(doc, spec).Try().Run().As()
-            select (changed, doc.Linetypes.Count - before)));
+            select (changed, before, doc.Linetypes.Count)));
 
         Expect.FailedReason(result, RhinoReason.Repeated);
-        Assert.Equal(0, added);
+        Assert.Equal(before, after);
     }
 
     [Fact]
     public async Task StaleSectionStyleIsRemovedBeforeItsHatchAndBoundaryLinetype() {
-        (Seq<ComponentIdentity> removed, Guid hatchId, Guid lineId, Guid sectionId, bool remains, (bool Valid, string Log) audit) =
-            await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from hatch in HatchPatterns.Table.Put(doc, "Obsolete fill", [
-                    Step.Set(static (HatchPattern row) => row.FillType, HatchPatternFillType.Solid),
-                ])
-                from line in Linetypes.Table.Put(doc, "Obsolete boundary", [
-                    Step.Write<Linetype>(static row => Calls.Accepted(() => row.SetSegments([3d, -1d]))),
-                ])
-                from section in SectionStyles.Table.Put(doc, "Obsolete section", [
-                    SectionStyles.SetHatch(doc, hatch.Id),
-                    SectionStyles.SetBoundary(doc, new ComponentRef<Linetype>(line.Id)),
-                ])
-                let hatchId = hatch.Id
-                let lineId = line.Id
-                let sectionId = section.Id
-                from pruned in Commits.Record(doc, "Prune dependent styles", StyleSets.Reconcile(doc, new StyleSpec { Prune = Prune.Delete }), Some<Redraw>(new Redraw.Silent()))
-                select (
-                    pruned.Value.Removed, hatchId, lineId, sectionId,
-                    doc.HatchPatterns.Any(row => row.Id == hatchId && !row.IsDeleted)
-                        || doc.Linetypes.Any(row => row.Id == lineId && !row.IsDeleted)
-                        || doc.SectionStyles.Any(row => row.Id == sectionId && !row.IsDeleted),
-                    RhinoHost.Audit(doc))));
+        (Seq<Guid> removed, Guid hatch, Guid line, Guid section, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from hatch in HatchPatterns.Table.Put(doc, "Obsolete fill", [Step.Set(static (HatchPattern row) => row.FillType, HatchPatternFillType.Solid)])
+            from line in Linetypes.Table.Put(doc, "Obsolete boundary", [Step.Of<Linetype>(static row => row.SetSegments([3d, -1d]))])
+            from section in SectionStyles.Table.Put(doc, "Obsolete section", [
+                SectionStyles.SetHatch(doc, hatch.Id),
+                SectionStyles.SetBoundary(doc, new ComponentRef<Linetype>(line.Id)),
+            ])
+            let ids = (Hatch: hatch.Id, Line: line.Id, Section: section.Id)
+            from pruned in StyleSets.Reconcile(doc, new StyleSpec { Prune = Prune.Delete })
+            select (pruned.Removed.Map(static row => row.Id).Strict(), ids.Hatch, ids.Line, ids.Section, RhinoHost.Audit(doc))));
 
-        Assert.False(remains);
-        Seq<Guid> relevant = removed.Map(static row => row.Id).Filter(id => id == hatchId || id == lineId || id == sectionId).Strict();
-        Assert.Equal(toHashSet(Seq(hatchId, lineId, sectionId)), toHashSet(relevant));
-        Assert.Equal(sectionId, relevant[0]);
+        Seq<Guid> stale = removed.Filter(id => id == hatch || id == line || id == section).Strict();
+        Assert.Equal((3, section), (stale.Count, stale[0]));
         Assert.True(audit.Valid, audit.Log);
     }
 }

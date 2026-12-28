@@ -160,8 +160,8 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
         return drag.Bindings(carriers).TraverseM(BoundComponents.For).As().Map(codecs => {
             HashMap<Key, Seq<double>> values = toHashMap(codecs.Map(codec => (codec.Bound.Key, Initial(scope, codec))));
             double At(Bound binding, int index) => values.Find(binding.Key).Bind(parts => parts.At(index))
-                .IfNone(() => scope.InitialComponent.IfNone(scope.Component)(binding, index));
-            return (drag, scope with { Component = At, InitialComponent = Some(At) });
+                .IfNone(() => scope.InitialComponent(binding, index));
+            return (drag, scope with { Component = At, InitialComponent = At });
         });
     }
 
@@ -286,7 +286,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
     private Vector2d Axis(ScalarScope scope, Point3d start, Transform placement, Transform inverse, ViewportScreen screen)
         => (from motion in Motions is [var single] && !single.MovesPlane
                 && BoundComponents.For(single.By).ToOption().Exists(static codec => codec.Count is 1) ? Some(single) : None
-            let value = scope.InitialComponent.IfNone(scope.Component)(motion.By, 0)
+            let value = scope.InitialComponent(motion.By, 0)
             where Rhino.RhinoMath.IsValidDouble(value)
             from back in Returned(motion, scope).ToOption()
             from origin in screen.Project(start)
@@ -305,7 +305,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
 
     private Fin<Seq<DragReading>> ScrubAt(ScalarScope scope, Vector2d axis, Vector2d delta, Option<SolvedTheme> theme)
         => (from primary in Motions.Last.ToFin(Fault.Of(RhinoReason.Missing, Motions))
-            let start = scope.InitialComponent.IfNone(scope.Component)(primary.By, 0)
+            let start = scope.InitialComponent(primary.By, 0)
             let travel = new Point3d(start, delta * axis, double.Abs(delta.X * axis.Y - delta.Y * axis.X))
             from value in Scrubbed(travel, theme)
             select (primary.By, value)).Bind(entry => Typed(scope, entry.By, entry.value));
@@ -385,7 +385,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
             .DistinctBy(static binding => binding.Key)).Rev();
 
     private static Seq<double> Initial(ScalarScope scope, BoundComponents codec)
-        => codec.Rows.Map((_, index) => scope.InitialComponent.IfNone(scope.Component)(codec.Bound, index)).Strict();
+        => codec.Rows.Map((_, index) => scope.InitialComponent(codec.Bound, index)).Strict();
 
     private static IO<Unit> Applied(Seq<DragReading> readings, EditPhase phase, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback)
         => from writes in IO.lift(Encoded(readings, (codec, values) => codec.Written(values, phase)))

@@ -159,7 +159,8 @@ public sealed record MaterialMaps {
 
     [Description("Whether these maps say what a property is. A derived one needs the property it shows, and no other source that was found to vary and is not held here. A source nobody states is as an unformed surface has it")]
     public bool States(material_property property)
-        => Holds(property) || (property.Channel.Derived && MaterialTexels.Derivations[property].Inverse.Head.Exists(row => Holds(row.Property)) && property.Sources.ForAll(Settled));
+        => Holds(property) || (property.Channel.Derived && MaterialTexels.Derivations[property].Inverse.Head.Exists(row => Holds(row.Property))
+            && !property.Sources.Exists(source => source.Lanes.Any(Values.Varying.Contains)));
 
     public Option<float> Constant(material_property property, int lane)
         => States(property) || _stated.Contains((int)property + lane) ? Range(property).Constant(lane) : None;
@@ -172,9 +173,6 @@ public sealed record MaterialMaps {
         => property.Channel.Derived ? Plane(property).Map(static plane => plane.Range).IfNone(() => _derived(property)) : LaneRange.Of(property, _least, _most);
 
     private bool Holds(material_property property) => property.Channel.Derived ? Plane(property).IsSome : property.Lanes.All(_stated.Contains);
-
-    private bool Settled(material_property source) => Enumerable.Range(0, source.Channel.Lanes)
-        .All(lane => _stated.Contains((int)source + lane) || Values.Texel.Values(source)[lane] == material_texel.Unformed.Values(source)[lane]);
 
     // --- [SAMPLES]
 
@@ -289,6 +287,7 @@ public sealed record MaterialMaps {
     public XxHash128 Digest(XxHash128 hash)
         => hash.ExtentValue(Extent).Integer(Window.X).Integer(Window.Y).Integer(Window.Width).Integer(Window.Height)
             .Bytes(MemoryMarshal.AsBytes([Values.Texel])).Sequence(toSeq(Values.Lanes.Order()), static (held, lane) => held.Integer(lane))
+            .Sequence(toSeq(Values.Varying.Order()), static (held, lane) => held.Integer(lane))
             .Sequence(toSeq(Planes), static (held, plane) => plane.Digest(held.Integer((int)plane.Channel.Property)));
 
     // --- [PICTURES]

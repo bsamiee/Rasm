@@ -1,5 +1,6 @@
-using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -18,32 +19,29 @@ public sealed class LinetypesTests {
     [Theory]
     [MemberData(nameof(RefusedPatterns), DisableDiscoveryEnumeration = true)]
     public async Task ARefusedCurrentLinetypeLeavesThePreviousPatternSourceAndScaleIntact(LinetypeRef proposed, RhinoReason reason) {
-        (Fin<Unit> outcome, bool unchanged) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from line in use(static () => new Linetype { Name = "Broken line" })
-            from segments in Calls.Accepted(() => line.SetSegments([3d, -1d]))
-            let index = doc.Linetypes.Add(line)
-            from current in Calls.Accepted(() => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true))
-            let source = doc.Linetypes.CurrentLinetypeSource
-            let scale = doc.Linetypes.LinetypeScale
-            from result in Linetypes.WriteTable(doc, new LinetypeTableState(proposed, ObjectLinetypeSource.LinetypeFromObject, scale * 2)).Try().Run().As()
-            select (result, (index, source, scale) == (doc.Linetypes.CurrentLinetypeIndex, doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale))));
+        (Fin<Unit> outcome, (int Pattern, ObjectLinetypeSource Source, double Scale) before, (int Pattern, ObjectLinetypeSource Source, double Scale) after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            IO<(int Pattern, ObjectLinetypeSource Source, double Scale)> held = IO.lift(() => (doc.Linetypes.CurrentLinetypeIndex, doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale));
+            return from broken in Calls.Accepted(() => doc.Linetypes.SetCurrentLinetypeIndex(doc.Linetypes.Add("Broken line", [3d, -1d]), quiet: true))
+                   from before in held
+                   from result in Linetypes.WriteTable(doc, new LinetypeTableState(proposed, ObjectLinetypeSource.LinetypeFromObject, before.Scale * 2d)).Try().Run().As()
+                   from after in held
+                   select (result, before, after);
+        }));
 
         Expect.FailedReason(outcome, reason);
-        Assert.True(unchanged);
+        Assert.Equal(before, after);
     }
 
     [Fact]
-    public async Task RemovingATaperWaistKeepsBothEndpointWidths() {
-        const double Start = 1d;
-        const double End = 0.25d;
+    public async Task ATaperWithoutAWaistReplacesTheOneThatHadIt() {
         Point2d[] points = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from pattern in use(static () => new Linetype { Name = "Tapered boundary" })
-            from segments in Calls.Accepted(() => pattern.SetSegments([5d, -2d]))
-            from tapered in IO.lift(() => pattern.SetTaper(Start, new Point2d(0.5d, 0.75d), End))
-            let index = doc.Linetypes.Add(pattern)
-            from changed in Linetypes.Table.Put(doc, index, [Linetypes.SetTaper([new Point2d(0d, Start), new Point2d(1d, End)])])
-            select Assert.IsType<Linetype>(doc.Linetypes.FindIndex(index)).GetTaperPoints()));
+            from line in Linetypes.Table.Put(doc, "Tapered boundary", [
+                Step.Of<Linetype>(static row => row.SetSegments([5d, -2d])),
+                Linetypes.SetTaper([new Point2d(0d, 1d), new Point2d(0.5d, 0.75d), new Point2d(1d, 0.25d)]),
+            ])
+            from changed in Linetypes.Table.Put(doc, line.Id, [Linetypes.SetTaper([new Point2d(0d, 1d), new Point2d(1d, 0.25d)])])
+            select Assert.IsType<Linetype>(doc.Linetypes.FindIndex(line.Index)).GetTaperPoints()));
 
-        Assert.Equal([new Point2d(0d, Start), new Point2d(1d, End)], points);
+        Assert.Equal([new Point2d(0d, 1d), new Point2d(1d, 0.25d)], points);
     }
 }

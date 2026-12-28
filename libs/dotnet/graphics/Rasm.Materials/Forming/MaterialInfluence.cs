@@ -2,9 +2,8 @@ using System.ComponentModel;
 using System.Drawing;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
-using Rasm.Metal.Textures;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,8 +30,8 @@ public sealed record VisibleStep {
     };
 }
 
-[Description("Where a surface changes. The texture has one channel, the size of the change in steps a person just sees, so 1 and above is visible")]
-public sealed record MaterialInfluence(TextureLease Steps, MapPlacement Placement,
+[Description("Where a surface changes. The texture has one lane of half floats, the size of the change in steps a person just sees, so 1 and above is visible")]
+public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placement,
     [property: Description("Greatest change, in the same steps")] double Greatest,
     [property: Description("Share of the surface that changes visibly")] double Share,
     [property: Description("Texels that hold every visible change. None where nothing changes, as with the grain of a sand whose share is 0")] Option<Rectangle> Bounds) : IDisposable {
@@ -54,7 +53,7 @@ public sealed record MaterialInfluence(TextureLease Steps, MapPlacement Placemen
 
     [Description("Where a control acts, found by moving it a part of its usual range. The place is that of the control, as wall.kiln.heat")]
     public static IO<MaterialInfluence> Of(MaterialRaster raster, string place, VisibleStep? least = null, double part = Part)
-        => from moved in IO.lift(() => ControlMoves.Moved(raster.Design, place, part))
+        => from moved in IO.lift(() => raster.Design.Moved(place, part))
            from influence in Between(raster, moved.Design, least, moved.Times)
            select influence;
 }

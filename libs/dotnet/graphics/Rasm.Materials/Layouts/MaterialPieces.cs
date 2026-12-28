@@ -10,16 +10,15 @@ namespace Rasm.Materials.Layouts;
 
 // --- [WALLS]
 
-[Description("Kind, lot or joint of a layout. A kind is numbered by its place in the design's list, from 1, and a lot or a joint by its name")]
+[Description("Kind, lot or joint of a layout, with the number its name stands for")]
 public sealed record LayoutEntry(uint Number, Option<string> Name);
 
 [Description("Place of a unit: along its course, course from the level line up, and leaf into the wall")]
 public readonly record struct LayoutPlace(int Along, int Course, int Leaf = 0);
 
-[Description("Draw of one unit, which decides its lot, its color and its wear")]
+[Description("Draw of one unit, which decides its lot, its color, its wear and the pack it came out of")]
 public sealed record LayoutDraw(
     [property: Description("Place of that unit on its wall")] LayoutPlace Place,
-    [property: Description("Middle of that unit, as its piece on the front of its wall states it. It tells the pack the unit came out of")] Complex Middle,
     [property: Description("Object it was drawn for")] uint Object);
 
 [Description("Unit a wall keeps, or takes from another place")]
@@ -31,10 +30,8 @@ public sealed record LayoutChoice(LayoutPlace Place) {
     public Option<LayoutEntry> Lot { get; init; }
 
     internal unsafe material_unit_choice Parameters(uint wall) {
-        LayoutDraw drawn = Drawn.IfNone(() => new LayoutDraw(Place, Complex.Zero, wall));
-        material_unit_choice choice = new() {
-            @object = drawn.Object, middle = new((float)drawn.Middle.Real, (float)drawn.Middle.Imaginary), lot = Lot.Map(static lot => lot.Number).IfNone(0u),
-        };
+        LayoutDraw drawn = Drawn.IfNone(() => new LayoutDraw(Place, wall));
+        material_unit_choice choice = new() { @object = drawn.Object, lot = Lot.Map(static lot => lot.Number).IfNone(0u) };
         (choice.address[0], choice.address[1], choice.address[2]) = (Place.Along, Place.Course, Place.Leaf);
         (choice.drawn[0], choice.drawn[1], choice.drawn[2]) = (drawn.Place.Along, drawn.Place.Course, drawn.Place.Leaf);
         return choice;
@@ -153,6 +150,9 @@ public sealed record MaterialPiece {
     public required LayoutPlace Place { get; init; }
     public Option<LayoutEntry> Kind { get; init; }
     public Option<LayoutEntry> Lot { get; init; }
+
+    [Description("Place of the unit within its batch, as from the bottom of a kiln at -0.5 to its top at 0.5")]
+    public double Standing { get; init; }
 
     [Description("Middle of the whole unit it came from")]
     public required Complex Middle { get; init; }
@@ -372,7 +372,7 @@ internal static unsafe class LayoutReading {
         return new() {
             Element = unit.element, Part = (int)unit.piece, Face = (int)unit.region,
             Place = new(unit.address[0], unit.address[1], unit.address[2]),
-            Kind = Entry(kinds, unit.kind), Lot = Entry(lots, unit.lot),
+            Kind = Entry(kinds, unit.kind), Lot = Entry(lots, unit.lot), Standing = unit.standing,
             Middle = middle, Along = along, Size = (unit.size.X, unit.size.Y, unit.depth), Depth = unit.piece_depth, Projection = unit.projection,
             Stock = unit.stock.X > 0f ? Some(((double)unit.stock.X, (double)unit.stock.Y, (double)unit.stock.Z)) : None,
             Outline = traced ? Traced() : ArcPolygon.Rectangle(-unit.size.X / 2d, -unit.size.Y / 2d, unit.size.X / 2d, unit.size.Y / 2d).Placed(middle, along),

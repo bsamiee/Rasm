@@ -13,30 +13,26 @@ namespace Rasm.RhinoCommon.Documents.Tests.Editing;
 
 public sealed class CommitsTests {
     [Fact]
-    public async Task AJoinedCommitLeavesTheCallersRecordOpenAndAllThreeWritesUndoTogether() {
-        (uint serial, Recording joined, string name, uint open, Guid[] present, Guid[] restored) =
-            await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from begun in IO.lift(() => doc.BeginUndoRecord("Outer"))
-                from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-                from middle in Commits.Record(doc, "Inner", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))))
-                let open = doc.CurrentUndoRecordSerialNumber
-                from last in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 0, 0)))
-                from ended in Calls.Accepted(() => doc.EndUndoRecord(begun))
-                let name = Assert.Single(doc.GetUndoRecords()).Description
-                let ids = new[] { first, middle.Value, last }
-                let present = ids.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Id).ToArray()
-                from undone in Calls.Accepted(doc.Undo)
-                select (begun, middle.Recording, name, open, present, ids.Where(id => doc.Objects.FindId(id) is not null).ToArray())));
+    public async Task ACommitInsideTheCallersRecordJoinsItAndOneUndoTakesAllItsWritesBack() {
+        (uint begun, Recording inner, uint open, string name, int placed, int left) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from begun in IO.lift(() => doc.BeginUndoRecord("Outer"))
+            from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from middle in Commits.Record(doc, "Inner", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))))
+            let open = doc.CurrentUndoRecordSerialNumber
+            from last in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 0, 0)))
+            from ended in Calls.Accepted(() => doc.EndUndoRecord(begun))
+            let name = Assert.Single(doc.GetUndoRecords()).Description
+            let placed = doc.Objects.ObjectCount(new ObjectEnumeratorSettings())
+            from undone in Calls.Accepted(doc.Undo)
+            select (begun, middle.Recording, open, name, placed, doc.Objects.ObjectCount(new ObjectEnumeratorSettings()))));
 
-        Assert.Equal((serial, "Outer"), (open, name));
-        Assert.IsType<Recording.Joined>(joined);
-        Assert.Distinct(present);
-        Assert.Empty(restored);
+        Assert.IsType<Recording.Joined>(inner);
+        Assert.Equal((begun, "Outer", 3, 0), (open, name, placed, left));
     }
 
     [Fact]
-    public async Task ARefusedJoinedEditPutsBackItsMaterialLayerAndObjectWritesAndKeepsTheCallersEarlierWrite() {
-        Error refusal = Error.New(nameof(ARefusedJoinedEditPutsBackItsMaterialLayerAndObjectWritesAndKeepsTheCallersEarlierWrite));
+    public async Task ARefusedJoinedEditPutsBackItsLayerAndObjectWritesAndKeepsTheCallersEarlierWrite() {
+        Error refusal = Error.New(nameof(ARefusedJoinedEditPutsBackItsLayerAndObjectWritesAndKeepsTheCallersEarlierWrite));
         (uint record, uint current, Fin<Committed<Unit>> result, Guid kept, Guid[] present, Point3d location, string? stroke, int layer, bool added) =
             await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from record in IO.lift(() => doc.BeginUndoRecord("Survey"))
@@ -108,16 +104,19 @@ public sealed class CommitsTests {
     }
 
     [Fact]
-    public async Task AnEmptyCommitCannotClaimThePreviousUndoRecord() {
-        (Recording empty, uint previous, uint remaining) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from previous in IO.lift(() => doc.BeginUndoRecord("Place datum"))
-            from placed in Calls.Accepted(() => doc.Objects.AddPoint(Point3d.Origin) != Guid.Empty)
-            from ended in Calls.Accepted(() => doc.EndUndoRecord(previous))
-            from empty in Commits.Record(doc, "Nothing", unitIO, new Redraw.Silent())
-            select (empty.Recording, previous, Assert.Single(doc.GetUndoRecords()).SerialNumber)));
+    public async Task ACommitSaysWhetherItLeftARecordOfItsOwn() {
+        (uint serial, Recording[] recordings, int placed) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
+            IO<Guid> datum = IO.lift(() => doc.Objects.AddPoint(Point3d.Origin));
+            return from own in Commits.Record(doc, "Place datum", datum, new Redraw.Silent())
+                   from empty in Commits.Record(doc, "Nothing", unitIO, new Redraw.Silent())
+                   from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
+                   from unrecorded in Commits.Record(doc, "Unseen", datum, new Redraw.Silent())
+                   select (Assert.Single(doc.GetUndoRecords()).SerialNumber, new[] { own.Recording, empty.Recording, unrecorded.Recording },
+                       doc.Objects.ObjectCount(new ObjectEnumeratorSettings()));
+        }));
 
-        Assert.IsType<Recording.Empty>(empty);
-        Assert.Equal(previous, remaining);
+        Assert.Equal([new Recording.Own(serial), new Recording.Empty(), new Recording.Unrecorded()], recordings);
+        Assert.Equal(2, placed);
     }
 
     [Fact]
@@ -136,18 +135,6 @@ public sealed class CommitsTests {
                  Assert.Empty(doc.GetRedoRecords());
              })
              select unit).Bracket()));
-
-    [Fact]
-    public Task CommitInADocumentWithUndoRecordingOffWritesWithoutARecordAndSaysSo()
-        => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
-            from committed in Commits.Record(doc, "Place datum", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
-            from verified in IO.lift(() => {
-                Assert.IsType<Recording.Unrecorded>(committed.Recording);
-                Assert.Equal(committed.Value, Assert.Single(doc.Objects).Id);
-                Assert.Empty(doc.GetUndoRecords());
-            })
-            select unit));
 
     [Theory]
     [InlineData(true)]

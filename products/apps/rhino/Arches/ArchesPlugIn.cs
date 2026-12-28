@@ -51,7 +51,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
                     Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
                     InspectionKey = Some(Eto.Forms.Keys.Control),
-                    Drafted = Some<Func<Option<(Option<HashSet<Key>> Selection, ArchState Value)>, IO<Unit>>>(held => ShowDraft(doc, id, held.Map(static draft => draft.Value))),
+                    Drafted = held => ShowDraft(doc, id, held.Map(static draft => draft.Value)),
                 }))).Map(unit),
         ],
         Toolbars = new RuiFile {

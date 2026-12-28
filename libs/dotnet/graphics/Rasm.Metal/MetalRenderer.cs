@@ -147,6 +147,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("Pace of renders and measurements. A frame states its own")]
     public WorkPace Pace { get; }
 
+    [Description("Compiled pipelines of the graphics library this renderer draws with. State a file a product ships through With, on top of these")]
+    public PipelineFiles Pipelines { get; }
+
     internal MpsKernelCache MpsKernels => _shared.MpsKernels;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
@@ -156,8 +159,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("How far a filter on film reads around a pixel, for drawing it in windows. Refused for one that reads the whole picture, and for any other filter")]
     public static Fin<EffectReach> FilterReach(ImageFilter filter) => Films.Reach(filter);
 
-    private MetalRenderer(IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
-        (Device, Pace, Support, _shared, _denoising) = (device, pace, support with { Denoising = denoising.IsSome }, shared.Value, denoising);
+    private MetalRenderer(
+        IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
+        (Device, Pace, Pipelines, Support, _shared, _denoising) = (device, pace, pipelines, support with { Denoising = denoising.IsSome }, shared.Value, denoising);
         _denoiser = new HeldResource<IDenoiser>(() => denoising.ToFin(Fault.Of(MetalReason.NoDenoiser, nameof(Denoise))).Bind(open => open(device)));
         _owned = new Scoped<Owned>(new Owned(shared, _denoiser));
     }
@@ -169,16 +173,17 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault)))).Bind(For);
 
     [Description("A renderer of the caller's own on this GPU. Renderers on one GPU share its queue, pipelines and textures, which close with the last of them, so hold one for as long as you draw")]
-    public static IO<MetalRenderer> For(IMTLDevice device) => On(device, WorkPace.Shared, None);
+    public static IO<MetalRenderer> For(IMTLDevice device)
+        => On(device, WorkPace.Shared, new PipelineFiles { Folder = Path.Join(PipelineArchive.Folder().FullName, nameof(GraphicsSession)) }, None);
 
-    [Description("Another renderer on the same GPU, with a denoiser of its own that opens at its first use, or with another pace. What is left out is as here")]
-    public IO<MetalRenderer> With(Func<IMTLDevice, Fin<IDenoiser>>? denoiser = null, WorkPace? pace = null)
-        => IO.lift(Held).Using(_ => On(Device, pace ?? Pace, Optional(denoiser) || _denoising), static held => IO.lift(held.Dispose));
+    [Description("Another renderer on the same GPU, with a denoiser of its own that opens at its first use, another pace or other compiled pipelines. What is left out is as here")]
+    public IO<MetalRenderer> With(Func<IMTLDevice, Fin<IDenoiser>>? denoiser = null, WorkPace? pace = null, PipelineFiles? pipelines = null)
+        => IO.lift(Held).Using(_ => On(Device, pace ?? Pace, pipelines ?? Pipelines, Optional(denoiser) || _denoising), static held => IO.lift(held.Dispose));
 
-    private static IO<MetalRenderer> On(IMTLDevice device, WorkPace pace, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising)
+    private static IO<MetalRenderer> On(IMTLDevice device, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising)
         => IO.lift(() => GpuSupport.Of(device).Map(support => {
             lock (s_opening)
-                return new MetalRenderer(device, s_devices.Acquire(device.RegistryId, _ => new SharedDevice(device)), support, pace, denoising);
+                return new MetalRenderer(device, s_devices.Acquire(device.RegistryId, _ => new SharedDevice(device)), support, pace, pipelines, denoising);
         }));
 
     [Description("What a package keeps on this GPU: opened once for each key on the queue its native library is to use, and closed after the last renderer")]

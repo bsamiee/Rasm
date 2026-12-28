@@ -99,13 +99,13 @@ public closed record HandlePaint {
 public sealed record Handle(WidgetPart Grip) {
     public Seq<Graduation> Graduations { get; init; }
     public Func<Primitive.Ruler, Primitive.Ruler> Rule { get; init; } = static ruler => ruler;
-    public Option<Func<Scalar, ScalarPoint>> Baseline { get; init; }
     public HandlePaint Appearance { get; init; } = new HandlePaint.Directed();
     public Readout Follows { get; init; } = new();
     public Seq<WidgetPart> Beside { get; init; }
     public Option<ScalarPoint> Middle { get; init; }
 
     internal Widget Attached { get; init; } = Widget.Empty;
+    internal Option<Func<Scalar, ScalarPoint>> Baseline { get; private init; }
 
     public static implicit operator Widget(Handle handle) => handle.Shown();
 
@@ -115,11 +115,12 @@ public sealed record Handle(WidgetPart Grip) {
 
     public Handle Gripped(Func<WidgetPart, WidgetPart> change) => this with { Grip = change(Grip) };
 
+    public Handle RuledAlong(Func<Scalar, ScalarPoint> line) => this with { Baseline = Some(line) };
+
     public Handle OnSecondary(StateEdit edit) => Gripped(grip => grip with { Secondary = Some(edit) });
 
-    public Handle Gumball<T>(RhinoDoc doc, Bound<T> subject, Func<T, IO<GumballRequest>> request, Func<T, GumballMove, Fin<T>> changed,
-        Option<Func<T, Widget>> preview = default) where T : notnull
-        => subject.Settable && subject.Value.IsSome ? OnSecondary(StateEdit.Gumball(doc, subject, request, changed, preview)) : this;
+    public Handle Gumball<T>(RhinoDoc doc, Bound<T> subject, Func<T, IO<GumballRequest>> request, Func<T, GumballMove, Fin<T>> changed) where T : notnull
+        => subject.Settable && subject.Value.IsSome ? OnSecondary(StateEdit.Gumball(doc, subject, request, changed)) : this;
 
     public Handle While(Scalar shown) => this with {
         Grip = Grip.While(shown),

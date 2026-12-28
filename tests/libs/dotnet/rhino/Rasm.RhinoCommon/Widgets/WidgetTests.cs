@@ -48,7 +48,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
                     Responses = new ObjectResponses<Point3d> {
                         Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
-                        Removed = Some<Func<Guid, IO<Unit>>>(_ => IO.lift(() => ignore(released.TrySetResult()))),
+                        Removed = _ => IO.lift(() => ignore(released.TrySetResult())),
                     },
                 })
             from edited in IO.lift(() => {

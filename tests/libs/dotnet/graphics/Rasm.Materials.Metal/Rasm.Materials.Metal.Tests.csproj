@@ -3,14 +3,14 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Procedural materials baked and sampled on an Apple silicon GPU</Description>
+        <Description>Textures and commands of a GPU a material is formed into, and scenes lit on it, on Apple silicon</Description>
         <TestHost>metal</TestHost>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="NodaTime" />
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
 

@@ -11,7 +11,6 @@ using Rasm.Skia.Text;
 using Rasm.Testing;
 using Rasm.Typography;
 using Rasm.Unicode;
-using Rasm.Unicode;
 using SkiaSharp;
 using Wacton.Unicolour.Datasets;
 using Xunit;

@@ -493,14 +493,14 @@ internal sealed unsafe class WidgetPeer<TState>(
                                              from ran in Ran(edit, captured.Bind(static held => held.Receivers), raised)
                                              select rhino_status.done).Ensuring(RetireAfterCallback),
             rhino_display_event_kind.canceled => Canceled(Hold(raised)).Ensuring(RetireAfterCallback),
-            rhino_display_event_kind.transforming => source.Responses.Transforming.Traverse(send => send(raised.xform)).As().Map(static _ => rhino_status.done),
+            rhino_display_event_kind.transforming => source.Responses.Transforming(raised.xform).Map(static _ => rhino_status.done),
             rhino_display_event_kind.transformed => source.Responses.Transformed.Match(
                 Some: transform => source.Source.Write(new Commit<TState>("Transform", state => transform(state, raised.xform))).Map(static _ => rhino_status.done),
                 None: static () => IO.pure(rhino_status.done)),
-            rhino_display_event_kind.removed => source.Responses.Removed.Traverse(send => send(raised.@object.id)).As()
+            rhino_display_event_kind.removed => source.Responses.Removed(raised.@object.id)
                 .Ensuring(MainLoop.Post(IO.lift(scope.Dispose)))
                 .Map(static _ => rhino_status.done),
-            rhino_display_event_kind.detached => source.Responses.Detached.Traverse(send => send(raised.@object.id)).As()
+            rhino_display_event_kind.detached => source.Responses.Detached(raised.@object.id)
                 .Bind(_ => MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(Detached, nameof(Detached))))))
                 .Map(static _ => rhino_status.done),
         });

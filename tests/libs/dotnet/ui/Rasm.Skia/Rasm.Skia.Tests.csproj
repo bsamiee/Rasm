@@ -26,7 +26,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">

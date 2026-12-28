@@ -37,7 +37,7 @@ public closed record WidgetSource<TState> where TState : notnull {
         public bool Follows { get; init; }
         public Option<Keys> InspectionKey { get; init; }
         public Atom<Option<PanelView>> Panel { get; init; } = Atom(Option<PanelView>.None);
-        public Option<Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
+        public Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> Drafted { get; init; } = static _ => unitIO;
 
         internal Option<Key> Held { get; init; }
         internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;

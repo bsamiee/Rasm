@@ -243,12 +243,9 @@ public sealed record Track {
         => Shape switch {
             TrackShape.Circular { Arc: var arc } => Polar(arc),
             TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.TryGetArc(out Arc arc) => Polar(arc),
-            TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.IsLinear()
-                => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)curve.PointAtStart).Toward(curve.PointAtEnd, Shared(at, closed: false))),
-            TrackShape.Path { Value: { Closed: false, Through: [var from, var to] } }
-                => Some<Func<Scalar, ScalarPoint>>(at => from.Toward(to, Shared(at, closed: false))),
-            TrackShape.Stationed { Stations: [var from, var to] }
-                => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)from.Point).Toward(to.Point, Shared(at, closed: false))),
+            TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.IsLinear() => Straight(curve.PointAtStart, curve.PointAtEnd),
+            TrackShape.Path { Value: { Closed: false, Through: [var from, var to] } } => Straight(from, to),
+            TrackShape.Stationed { Stations: [var from, var to] } => Straight(from.Point, to.Point),
             TrackShape.Geometry or TrackShape.Path or TrackShape.Stationed => None,
         };
 
@@ -260,6 +257,8 @@ public sealed record Track {
             TrackShape.Circular { Arc: var arc } => (arc.StartPoint, arc.EndPoint),
             TrackShape.Stationed { Stations: var stations } => (stations[0].Point, stations[^1].Point),
         };
+
+    private Func<Scalar, ScalarPoint> Straight(ScalarPoint from, ScalarPoint to) => at => from.Toward(to, Shared(at, closed: false));
 
     private Func<Scalar, ScalarPoint> Polar(Arc arc) => at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * Shared(at, arc.IsCircle));
 
