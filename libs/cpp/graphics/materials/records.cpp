@@ -812,7 +812,8 @@ struct Record_decoder {
                 owner.stated = owner.stated || before != listed_names(held, &Record::name);
             });
         };
-        const bool named = decoder.catalog.get().lists.contains(parameter.name) || std::ranges::any_of(part.parameters, is_title);
+        const auto borrowed_title = [](const material_parameter& title) static { return is_title(title) && (title.flags & material_parameter_flags_own) == 0U; };
+        const bool named = decoder.catalog.get().lists.contains(parameter.name) || std::ranges::any_of(part.parameters, borrowed_title);
         const auto name = [&] {
             std::ranges::for_each(held, [&](Record& entry) { entry.name = named && entry.name.empty() && !std::ranges::contains(held, entry.base, &Record::name) ? entry.base : entry.name; });
         };
