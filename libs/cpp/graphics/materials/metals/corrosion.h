@@ -362,10 +362,11 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
             const auto solid = with<&Deposit::depth>(top, top.depth * safe_div(1.0F, 1.0F - open));
             const shading_surface_properties face = shade_deposit(ground, shown, solid);
             const shading_surface_properties surface = open > FLT_EPSILON ? phase_mixed(face, ground, open) : face;
-            const float hidden = share * (1.0F - open) * solid.hiding(shown);
-            const float veiled = hidden + (share - hidden) * film.hiding(inner.matter);
-            const Dual<2> pores = held.pores * (1.0F - veiled) + (veiled - hidden) * inner.matter.porosity + hidden * shown.porosity;
-            const Dual<2> drinking = max(pores - held.pores * (1.0F - share), 0.0F) * safe_div(1.0F, share);
+            const float crusted_share = (1.0F - open) * solid.hiding(shown);
+            const float inner_share = (1.0F - crusted_share) * film.hiding(inner.matter);
+            const float hidden = share * crusted_share;
+            const float veiled = share * (crusted_share + inner_share);
+            const Dual<2> drinking = held.pores * (1.0F - crusted_share - inner_share) + inner_share * inner.matter.porosity + crusted_share * shown.porosity;
             const auto clad = [&](const Surface_state corroded) __attribute__((always_inline)) {
                 const auto each_product = [&](const auto part) { return lanes_of<material_corrosion_products, float>([&](const int row) { return part(outer[row]); }); };
                 const float4 effective_hardness = each_product([](const material_corrosion_product& product) { return product.effective_hardness(); });
@@ -380,10 +381,9 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
             return clad(stained(held, outer[0].matter, halo)
                     .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F), drinking)
                     .raised((film.depth + top.depth + max(made.lifted - worn, 0.0F) - made.loss) * covered)
-                    .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
+                    .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::flakes, &Surface_state::age>(
                         metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),
                         held.deposit + (1.0F - held.deposit) * veiled,
-                        pores,
                         held.flakes.thinned(1.0F - veiled),
                         veiled > 0.5F ? metal::min(held.age, top.age) : held.age));
         };

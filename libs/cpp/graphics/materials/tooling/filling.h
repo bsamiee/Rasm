@@ -69,8 +69,10 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
         const Dual<2> pores = (held.pores - (1.0F - cells) * pored) * (1.0F - cut);
         const Dual<2> rise = risen(held.pore_depth, sinking) * pored + groove;
         const float times = safe_div(2.0F * (held.opened() * held.pore_depth + held.recess * cut).value - rise.value, rise.value);
-        const Dual<2> drinking = max(pores - held.pores * (1.0F - covered), 0.0F) * safe_div(1.0F, covered.value);
-        return held.replaced(filler.surface(held.surface), covered, held.constituent, drinking)
+        const float bare = metal::saturate(safe_div(held.pores.value - pored.value, 1.0F - pored.value));
+        const float drinking = safe_div((filled.value - cut.value) * cells.value + (covered.value - filled.value) * bare, covered.value);
+        return held.with<&Surface_state::pores>(Dual<2>(bare))
+            .replaced(filler.surface(held.surface), covered, held.constituent, drinking)
             .with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_light, &Surface_state::hardness, &Surface_state::recess>(
                 pores, cells * (1.0F - cut), held.pore_light * (1.0F - area * entered(held.pore_depth)), mix(held.hardness, filler.resistance(held.hardness), filled), held.recess - groove)
             .with<&Surface_state::height, &Surface_state::coat>(filled_up(held.height, rise, times), filled_up(held.coat, rise, times));
