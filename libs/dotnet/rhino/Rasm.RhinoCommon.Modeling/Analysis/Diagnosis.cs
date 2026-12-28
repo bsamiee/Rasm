@@ -16,8 +16,6 @@ public sealed partial class DefectKind {
     public static readonly DefectKind NakedEdges = new("naked edges");
     public static readonly DefectKind NonManifoldEdges = new("non-manifold edges");
     public static readonly DefectKind ShortEdges = new("extremely short edges");
-    public static readonly DefectKind LooseEdges = new("edges joined more loosely than the tolerance");
-    public static readonly DefectKind UnroundedEdges = new("edges that did not take their radius");
     public static readonly DefectKind BadNormals = new("bad normals");
     public static readonly DefectKind DuplicateFaces = new("duplicate faces");
     public static readonly DefectKind RandomNormals = new("randomly oriented face normals");
@@ -43,7 +41,6 @@ public sealed record Diagnosis<T>(Option<string> Log, Seq<Defect<T>> Defects) wh
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Diagnosis {
-    private static readonly Seq<DefectKind> s_edges = [DefectKind.NakedEdges, DefectKind.NonManifoldEdges, DefectKind.ShortEdges, DefectKind.LooseEdges];
 
     // --- [FAMILIES]
 
@@ -62,11 +59,7 @@ public static class Diagnosis {
 
     public static IO<Diagnosis<Brep>> Of(Conditions conditions, Brep brep)
         => Repaired(conditions, brep, static kind => kind.SwitchPartially<Seq<GeometryEdit<Brep>>>(
-            @default: static _ => [],
-            invalid: static () => [BrepCleanup.Repair],
-            nakedEdges: static () => [BrepCleanup.JoinNakedEdges],
-            shortEdges: static () => [BrepCleanup.RemoveMicroEdges],
-            inwardSolid: static () => [BrepCleanup.Flip]));
+            @default: static _ => [], invalid: static () => [new BrepEdit.Repair()], nakedEdges: static () => [new BrepEdit.JoinNaked()], inwardSolid: static () => [new BrepEdit.Flip()]));
 
     public static IO<Diagnosis<Curve>> Of(Conditions conditions, Curve curve)
         => Repaired(conditions, curve, static kind => kind.SwitchPartially<Seq<GeometryEdit<Curve>>>(
@@ -79,10 +72,13 @@ public static class Diagnosis {
             from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
             from family in geometry switch {
                 Mesh mesh => MeshManifold.Of(mesh).Bind(manifold => IO.lift(() => Meshed(mesh, manifold))),
-                Brep brep when validity.Valid => IO.lift(() => (Logs: Seq<string>(), Rows: s_edges
-                    .Map(kind => (Kind: kind, At: Components(ComponentIndexType.BrepEdge, Edges(conditions.Tolerances.Absolute, brep, kind).Map(static edge => edge.EdgeIndex))))
-                    .Map(static row => (row.Kind, row.At.Count, row.At))
-                    .Add((DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, [])))),
+                Brep brep when validity.Valid =>
+                    from edges in IO.lift(() => brep.Edges.ToLookup(static edge => edge.Valence, static edge => new ComponentIndex(ComponentIndexType.BrepEdge, edge.EdgeIndex)))
+                    let defects = from row in Seq((Kind: DefectKind.NakedEdges, Valence: EdgeAdjacency.Naked),
+                                      (Kind: DefectKind.NonManifoldEdges, Valence: EdgeAdjacency.NonManifold))
+                                  let at = toSeq(edges[row.Valence]).Strict()
+                                  select (row.Kind, at.Count, At: at)
+                    select (Logs: Seq<string>(), Rows: defects.Add((DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, []))),
                 Curve curve => IO.lift(() => (Logs: Seq<string>(), Rows: Curves(conditions.Tolerances, curve))),
                 _ => IO.pure((Logs: Seq<string>(), Rows: Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)>())),
             }
@@ -130,18 +126,6 @@ public static class Diagnosis {
                 ? (DefectKind.SeamKink, curve.IsContinuous(Continuity.G1_locus_continuous, curve.Domain.T1) ? 0 : 1, [])
                 : (DefectKind.OpenCurve, curve.IsClosable(tolerances.Absolute) ? 1 : 0, []),
         ];
-
-    internal static Seq<Finding> Located(double tolerance, Seq<Brep> breps, params Seq<DefectKind> kinds)
-        => Finding.Locations(kinds.Map(kind =>
-            (kind, breps.Bind(brep => Edges(tolerance, brep, kind)).Map(static edge => edge.PointAt(edge.Domain.Mid)).Strict())).Strict());
-
-    private static Seq<BrepEdge> Edges(double tolerance, Brep brep, DefectKind kind)
-        => toSeq(brep.Edges).Filter(edge => kind.SwitchPartially<(BrepEdge Edge, double Tolerance), bool>((edge, tolerance),
-            @default: static (_, _) => false,
-            nakedEdges: static held => held.Edge.Valence is EdgeAdjacency.Naked,
-            nonManifoldEdges: static held => held.Edge.Valence is EdgeAdjacency.NonManifold,
-            shortEdges: static held => held.Edge.IsShort(held.Tolerance),
-            looseEdges: static held => held.Edge.Tolerance > held.Tolerance)).Strict();
 
     private static Seq<ComponentIndex> Components(ComponentIndexType kind, Seq<int> indices) => indices.Map(index => new ComponentIndex(kind, index)).Strict();
 }
