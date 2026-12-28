@@ -29,7 +29,7 @@
             "repose": 1.0,
             "up": [0.0, 0.0, 1.0],
             "synonyms": ["powder", "new snow"],
-            "source": "studies/evidence/masonry/ground.md [05]: new snow of 110 kg/m3 settling with the 0.3 power of its days (Martinec 1977). Radii 0.033 mm fresh, 0.062 broken, 0.16 rounded, 0.93 after melt and freeze. The 0.4 after two months is an estimate between them"
+            "source": "studies/evidence/masonry/ground.md [05]. New snow of 110 kg/m3 settles with the 0.3 power of its days (Martinec 1977). At 917 kg/m3 for ice, a specific surface area of 60 to 110 m2/kg gives optical radii of 30 to 55 micrometers by r = 3/(density of ice times specific area), doi:10.5194/tc-18-3513-2024. Radii in mm are 0.033 fresh, 0.062 broken, 0.16 rounded and 0.93 after melt and freeze. The 0.4 after two months and grain spacing from projected ice fraction are estimates."
         },
         "settled": { "base": "fresh", "age": 0.03, "swell": { "amplitude": 0.00433 }, "snow": { "mottle": 0.05, "patch": 0.6 }, "source": "studies/evidence/masonry/ground.md [05]: the same snow after 11 days, a quarter of it ice" },
         "drifted": {

@@ -181,7 +181,8 @@ struct Uneven_depth {
     const float lying = metal::mix(landed, soaked * (settled < airtight ? metal::min(landed, older.depth.value) : landed), freezing);
     const auto laid = [&] {
         const Dual<2> depth = max(lying + swell(ground.site, branch(snow.seed, 3U)), finest * lying);
-        const Dual<2> relief = evened ? ground.coat - level : ground.site.footprint() < narrow * fall ? firm : ground.coat - ground.coat.without_unresolved_variance();
+        const float resolved = frequency_clamp(ground.site.footprint() / (narrow * fall));
+        const Dual<2> relief = evened ? ground.coat - level : mix(ground.coat - ground.coat.without_unresolved_variance(), firm, resolved);
         const Dual<2> beneath = relief / depth;
         const float bend = metal::precise::tanh(beneath.value);
         const float rate = 1.0F - bend * bend;
@@ -202,7 +203,10 @@ struct Uneven_depth {
         const Surface_state bare =
             ground.with<&Surface_state::height, &Surface_state::coat, &Surface_state::recess, &Surface_state::moisture, &Surface_state::wear, &Surface_state::pieces, &Surface_state::age>(
                 Dual<2>(), Dual<2>(), older.pressed, Dual<2>(), 0.0F, Surface_pieces{}, age);
-        const Surface_state face = snow.formed(bare).surface();
+        const float crystal = metal::max(0.5F * hoar, grain);
+        const float spacing = 2.0F * crystal * metal::rsqrt(settled);
+        const Dual<2> tips = undulation(ground.site, float3(spacing), branch(snow.seed, 4U)) * (crystal * (1.0F - settled) * (1.0F - snow.moisture));
+        const Surface_state face = snow.formed(bare).surface().raised(tips);
         const Dual<2> standing = left + face.height;
         const Dual<2> seen_on = Uneven_depth::of(thickness, thickness.variance, metal::min(2.0F * seam, thickness.value), around.narrowed).lying(standing);
         const float depth = metal::max(safe_div(standing.value, seen_on.value), 0.0F);
@@ -217,21 +221,21 @@ struct Uneven_depth {
         const auto lit =
             with<&shading_surface_properties::transmission>(recolored(body, pack.over(shading_surface_color(ground.surface), depth) * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
         const auto beneath = with<&shading_surface_properties::roughness, &shading_surface_properties::ior, &shading_surface_properties::haze>(ground.surface, lit.roughness, lit.ior, lit.haze);
-        const float crystal = metal::max(0.5F * hoar, grain);
         const float facets = hoar > 0.0F ? grown : metal::saturate(faceted / grain);
         const float warmed = (1.0F - luminance(shading_surface_color(ground.surface))) * metal::exp(-thickness.value / sunlit);
         const auto seen = phase_mixed(phase_mixed(lit, face.surface, facets), beneath, pack.transmitted(depth).a);
         const auto flakes = graphics::shading::Flakes::of(facets / (M_PI_F * crystal * crystal), metal::mix(0.05F, 0.4F, snow.moisture));
         const Surface_state pored = face.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::moisture, &Surface_state::flakes>(
             1.0F - mass / whole, whole, 0.0F, (older.depth * ground.moisture.field() + thickness * metal::saturate(snow.moisture * (1.0F + warmed))) / whole, flakes);
+        const Dual<2> surface = added(ground.coat, thickness, -1.0F) + face.height;
         const Surface_state skin =
             pored.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat>(seen,
                 with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, (snowed ? around.loose : Dual<2>()) + thickness, float3(snow.body.solved().color)),
                 firm,
                 fallen,
                 host.overburden,
-                firm + face.height,
-                added(ground.coat, thickness, -1.0F) + face.height);
+                surface,
+                surface);
         const auto lain = [&]() __attribute__((always_inline)) {
             return covered(host, skin, seen_on).with<&Surface_state::ice, &Surface_state::lying>(skin.ice, snowed ? metal::max(ground.lying, seen_on.value) : seen_on.value);
         };
