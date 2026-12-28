@@ -46,11 +46,7 @@ template <typename Depth>
     const bool covered = surface_depth(here.distance);
     const float previous = covered ? here.distance + moved.w : here.distance;
     const bool carries = retained && present(moved) && (!covered || surface_depth(previous));
-    const auto rise = [&](const int2 axis) {
-        const float2 sides(distance(axis) - here.distance, here.distance - distance(-axis));
-        return sides.x * sides.y > 0.0F ? metal::min(metal::abs(sides.x), metal::abs(sides.y)) : 0.0F;
-    };
-    const float slope = carries && covered ? rise(int2(1, 0)) + rise(int2(0, 1)) : 0.0F;
+    const float slope = carries && covered ? shading::Surface::rise(distance, here.distance) : 0.0F;
     const auto matches = shading::Surface{previous, here.normal}.matching(slope, settings);
     const auto agreement = [&](const uint2 at) { return matches(shading::Surface::from(surface.read(at).xy)); };
     const shading::History history = shading::accumulated(settings, current, mean, state, id, before, agreement, carries ? moved.z : 0.0F);
@@ -61,6 +57,72 @@ template <typename Depth>
 
 INSTANTIATE_KERNEL("history_accumulate", accumulate_history, metal::texture2d<float, metal::access::read>);
 INSTANTIATE_KERNEL("history_accumulate_depth", accumulate_history, metal::depth2d<float, metal::access::read>);
+
+[[kernel]] void history_filter(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::write> output_state [[texture(1)]],
+    metal::texture2d<float, metal::access::read> mean [[texture(2)]],
+    metal::texture2d<float, metal::access::read> state [[texture(3)]],
+    metal::texture2d<uint, metal::access::read> surface [[texture(4)]],
+    constant History_filter& settings [[buffer(0)]]) {
+    struct Neighbor {
+        float4 level = float4(0.0F);
+        float light = 0.0F;
+        float samples = 0.0F;
+        float share = 0.0F;
+        float error = 0.0F;
+    };
+
+    const uint2 id = grid_position();
+    const uint2 extent = texture_extent(mean);
+    const metal_accumulation accumulation = settings.accumulation;
+    const shading::History held = shading::History::from(mean.read(id), state.read(id).xyz);
+    const shading::Surface here = shading::Surface::from(surface.read(id).xy);
+    const auto distance = [&](const int2 offset) { return shading::Surface::from(clamped(surface, int2(id), offset).xy).distance; };
+    const float slope = surface_depth(here.distance) ? float(settings.stride) * shading::Surface::rise(distance, here.distance) : 0.0F;
+    const auto matches = here.matching(slope, accumulation);
+    const auto measured = [](const float samples) { return metal::smoothstep(1.0F, 4.0F, samples); };
+    const auto neighbor = [&](const uint tap) {
+        const int2 offset = int2(tap % 3U, tap / 3U) - 1;
+        const uint2 at = as_type<uint2>(int2(id) + offset * int(settings.stride));
+        const uint2 tent = 2U - uint2(metal::abs(offset));
+        const auto read = [&] {
+            const shading::History other = shading::History::from(mean.read(at), state.read(at).xyz);
+            const bool lit = other.samples > 0.0F && present(other.mean);
+            const float share = 0.25F * float(tent.x * tent.y) * matches(shading::Surface::from(surface.read(at).xy));
+            return lit ? Neighbor{other.mean, rec709_luma(other.mean.rgb), other.samples, share, measured(other.samples) * other.variance / other.samples} : Neighbor{};
+        };
+        return metal::all(at < extent) ? read() : Neighbor{};
+    };
+    const auto gathered = [&](const auto... tap) { return metal::array<Neighbor, 9>{{neighbor(tap)...}}; };
+    const metal::array<Neighbor, 9> window = gathered(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U);
+    const float3 moments = fold(Steps<9U>(), float3(0.0F), [&](const uint tap, const float3 sum) {
+        const float light = window[tap].light;
+        return sum + window[tap].share * float3(1.0F, light, light * light);
+    });
+    const float light = safe_div(moments.y, moments.x);
+    const float scatter = metal::max(safe_div(moments.z, moments.x) - light * light, 0.0F);
+    const float own = metal::max(held.samples, 1.0F);
+    const float error = metal::mix(scatter, held.variance / own, measured(held.samples));
+    const float borrows = 1.0F - metal::smoothstep(0.5F * settings.settled, settings.settled, held.samples);
+    const bool lit = window[4].samples > 0.0F;
+
+    struct Shared {
+        float4 level = float4(0.0F);
+        float weight = 0.0F;
+        float squared = 0.0F;
+    };
+
+    const Shared shared = fold(Steps<9U>(), Shared{}, [&](const uint tap, const Shared sum) {
+        const Neighbor other = window[tap];
+        const float noise = metal::max(accumulation.certainty * metal::sqrt(error + other.error + FLT_MIN), FLT_MIN);
+        const float alike = lit ? 1.0F - metal::smoothstep(0.5F, 1.0F, metal::abs(other.light - window[4].light) / noise) : 1.0F;
+        const float share = tap == 4U ? 1.0F : borrows * other.share * alike;
+        return Shared{sum.level + (share * other.samples) * other.level, sum.weight + share * other.samples, sum.squared + share * share * other.samples};
+    });
+    const bool found = shared.weight > 0.0F;
+    output.write(found ? shared.level / shared.weight : held.mean, id);
+    output_state.write(found ? float4(shared.weight * shared.weight / shared.squared, held.drift, metal::sqrt(error * own), 0.0F) : held.state(), id);
+}
 
 [[kernel]] void froxels_accumulate(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture3d<float, metal::access::write> output_state [[texture(1)]],

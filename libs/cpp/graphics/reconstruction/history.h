@@ -6,6 +6,12 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct History_filter {
+    metal_accumulation accumulation MEANING("Settings the history was gathered with. Its certainty tells noise from a difference in light");
+    float settled MEANING("Samples after which a pixel keeps its own light") USUAL(8.0F, 64.0F);
+    uint32_t stride MEANING("Texels between the pixel and its neighbors, doubled for each pass");
+} History_filter;
+
 typedef struct History_parameters {
     metal_accumulation accumulation;
     metal_depth_coding depth;
@@ -21,5 +27,6 @@ typedef struct Froxel_history {
     float previous_growth MEANING("Exponent of distance over the previous slices");
 } Froxel_history;
 
-static_assert(sizeof(History_parameters) == 44U && alignof(History_parameters) == 4U);
-static_assert(sizeof(Froxel_history) == 348U && alignof(Froxel_history) == 4U);
+static_assert(sizeof(History_filter) == 40U && alignof(History_filter) == 4U);
+static_assert(sizeof(History_parameters) == 48U && alignof(History_parameters) == 4U);
+static_assert(sizeof(Froxel_history) == 352U && alignof(Froxel_history) == 4U);

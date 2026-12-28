@@ -28,9 +28,10 @@ typedef struct metal_accumulation {
     float certainty MEANING("Standard errors that count as a change of light, infinity to keep history through any");
     float separation MEANING("Share of its distance a surface may be off and still be the same one");
     float turn MEANING("Radians a surface may turn and still be the same one");
+    float exposure MEANING("Exposure of this frame over that of the previous one, 1 for light in scene units");
 } metal_accumulation;
 
-static_assert(sizeof(metal_accumulation) == 28U && alignof(metal_accumulation) == 4U);
+static_assert(sizeof(metal_accumulation) == 32U && alignof(metal_accumulation) == 4U);
 
 #ifdef __METAL_VERSION__
 namespace shading {
@@ -40,6 +41,15 @@ namespace shading {
 struct Surface {
     float distance;
     float4 normal;
+
+    template <typename Distance>
+    static auto rise(const Distance distance, const float here) -> float {
+        const auto along = [&](const int2 axis) {
+            const float2 sides(distance(axis) - here, here - distance(-axis));
+            return sides.x * sides.y > 0.0F ? metal::min(metal::abs(sides.x), metal::abs(sides.y)) : 0.0F;
+        };
+        return along(int2(1, 0)) + along(int2(0, 1));
+    }
 
     static auto from(const uint2 stored) -> Surface { return {as_type<float>(stored.x), metal::unpack_snorm10a2_to_float(stored.y)}; }
 
@@ -70,6 +80,8 @@ struct History {
     static auto from(const float4 mean, const float3 state) -> History { return {mean, state.x, state.y, state.z * state.z}; }
 
     auto state() const -> float4 { return float4(samples, drift, metal::sqrt(variance), 0.0F); }
+
+    auto exposed(const float exposure) const -> History { return {mean * float4(float3(exposure), 1.0F), samples, drift * exposure, variance * exposure * exposure}; }
 };
 
 struct Reprojected_history {
@@ -83,37 +95,54 @@ struct Reprojected_history {
 
 static inline auto history_decay(const float interval, const float half_life) -> float { return half_life > 0.0F ? metal::exp2(-interval / half_life) : 0.0F; }
 
-[[gnu::always_inline]] static inline auto accumulated(const metal_accumulation settings, const thread metal::array<float4, 9>& window, const History prior, const float reference_luminance)
+[[gnu::always_inline]] static inline auto accumulated(const metal_accumulation settings, const thread metal::array<float4, 9>& window, const History previous, const float previous_luminance)
     -> History {
-    const auto weighed = [&](const uint tap) {
-        const bool given = present(window[tap]);
+    const History prior = previous.exposed(settings.exposure);
+    const float reference_luminance = previous_luminance * settings.exposure;
+    const auto share = [&](const uint tap) {
         const uint2 tent = 2U - metal::absdiff(uint2(tap % 3U, tap / 3U), uint2(1U));
-        const float share = given ? float(tent.x * tent.y) : 0.0F;
-        const float4 level = given ? window[tap] : float4(0.0F);
-        return metal::float3x4(level, level * level, float4(1.0F, share, 0.0F, 0.0F)) * share;
+        return present(window[tap]) ? float(tent.x * tent.y) : 0.0F;
     };
-    const auto summed = [&](const auto... tap) { return (... + weighed(tap)); };
-    const metal::float3x4 sums = summed(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U);
-    const float whole = metal::max(sums[2].x, 1.0F);
+    const auto weighed = [&](const uint tap) {
+        const float weight = share(tap);
+        const float4 level = weight > 0.0F ? window[tap] : float4(0.0F);
+        const float light = rec709_luma(level.rgb);
+        return metal::float2x4(level, float4(light * light, 1.0F, weight, 0.0F)) * weight;
+    };
+    const auto summed = [&](const auto term, const auto... tap) { return (... + term(tap)); };
+    const metal::float2x4 sums = summed(weighed, 0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U);
+    const float whole = metal::max(sums[1].y, 1.0F);
     const float4 mean = sums[0] / whole;
     const bool sampled = present(window[4]);
     const auto blended = [&] {
-        const float4 rounding = mean * mean * (float(HALF_EPSILON) * float(HALF_EPSILON));
-        const float4 variance = metal::max(sums[1] / whole - mean * mean, rounding) + prior.variance;
+        constexpr float channels = 3.0F;
+        const float light = rec709_luma(mean.rgb);
+        const float rounding = metal::length_squared(mean) * (float(HALF_EPSILON) * float(HALF_EPSILON));
         const float lag = 1.0F - history_decay(settings.interval, settings.response);
-        const float drift = metal::fma(1.0F - lag, prior.drift, metal::sqrt(lag * (2.0F - lag)) * (rec709_luma(mean.rgb) - reference_luminance));
-        const float error = metal::sqrt(rec709_luma(metal::fma(variance, float4(sums[2].y / (whole * whole)), rounding).rgb) + FLT_MIN);
+        const float drift = metal::fma(1.0F - lag, prior.drift, metal::sqrt(lag * (2.0F - lag)) * (light - reference_luminance));
+        const float scatter = metal::max(sums[1].x / whole - light * light, 0.0F) + prior.variance;
+        const float error = metal::sqrt(metal::fma(scatter, sums[1].z / (whole * whole), rounding) + FLT_MIN);
         const float steady = 1.0F - metal::smoothstep(1.0F, 2.0F, metal::abs(drift) / metal::max(settings.certainty * error, FLT_MIN));
-        const float4 offset = prior.mean - mean;
-        const float kept = 1.0F / metal::max(metal::length(offset / metal::max(settings.clip * metal::sqrt(variance + FLT_MIN), FLT_MIN)), 1.0F);
-        const float4 past = metal::fma(offset, float4(kept), mean);
+        const float4 toward = sampled ? window[4] - mean : float4(0.0F);
+        const float4 anchor = metal::fma(toward, float4(metal::saturate(safe_div(metal::dot(prior.mean - mean, toward), metal::length_squared(toward)))), mean);
+        const float4 offset = prior.mean - anchor;
+        const float distance = metal::length(offset);
+        const float4 direction = offset / metal::max(distance, FLT_MIN);
+        const auto departure = [&](const uint tap) {
+            const float weight = share(tap);
+            const float along = weight > 0.0F ? metal::dot(window[tap] - mean, direction) : 0.0F;
+            return weight * along * along;
+        };
+        const float spread = summed(departure, 0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U) / whole + channels * prior.variance + rounding;
+        const float kept = metal::min(settings.clip * metal::sqrt(spread + FLT_MIN) / metal::max(distance, FLT_MIN), 1.0F);
+        const float4 past = metal::fma(offset, float4(kept), anchor);
         const float held = prior.samples * steady * kept;
         const float fresh = sampled ? metal::max(1.0F / (held + 1.0F), 1.0F - history_decay(settings.interval, settings.half_life)) : 0.0F;
         const float4 change = sampled ? window[4] - past : float4(0.0F);
-        const float level = rec709_luma(change.rgb);
-        return History{metal::fma(change, float4(fresh), past), sampled ? 1.0F / fresh : held, drift * steady, (1.0F - fresh) * metal::fma(fresh, level * level, prior.variance)};
+        const float moved = metal::length_squared(change.rgb) / channels;
+        return History{metal::fma(change, float4(fresh), past), sampled ? 1.0F / fresh : held, drift * steady, (1.0F - fresh) * metal::fma(fresh, moved, prior.variance)};
     };
-    return settings.half_life > 0.0F && prior.samples > 0.0F && present(reference_luminance) ? sums[2].x > 0.0F ? blended() : prior : History{sampled ? window[4] : mean, float(sampled), 0.0F, 0.0F};
+    return settings.half_life > 0.0F && prior.samples > 0.0F && present(reference_luminance) ? sums[1].y > 0.0F ? blended() : prior : History{sampled ? window[4] : mean, float(sampled), 0.0F, 0.0F};
 }
 
 // --- [HISTORY_REPROJECTION]
