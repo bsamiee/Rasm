@@ -17,6 +17,7 @@
 extern "C" {
 #include "graphics/imaging/painting/paint.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/surfaces/substances.h"
 }
 
 namespace imaging {
@@ -63,7 +64,7 @@ struct Stated {
 
 auto studio(float pixel) -> imaging_paint_work {
     return {
-        .palette = imaging_paint_palette_watercolor,
+        .palette = {.pigments = {{.body = pigment_ultramarine, .share = 0.45F, .grain = 4.0F, .density = 2350.0F, .staining = 0.15F}}, .count = 1U, .binder = 1.4F, .roughness = 0.9F},
         .sheet = {.color = {.x = 0.9F, .y = 0.9F, .z = 0.85F}, .pixel = pixel, .relief_size = {0.1F, 0.1F}, .tooth = 1.0F, .sizing = 1.0F},
         .water = {.viscosity = 1.0e-3F, .drying = 600.0F, .rim = 1.0F}
     };
@@ -124,6 +125,15 @@ TEST_CASE("A painting is handed on after its last step, with the ground its last
     CHECK(plan.passes("imaging_paint_lay").size() == 2U);
     CHECK(plan.passes("imaging_paint_glaze").size() == 1U);
     CHECK(plan.passes("imaging_paint_show").empty());
+}
+
+TEST_CASE("Paint a brush lays runs for the time its step states", "[painting]") {
+    const auto passes = [](float seconds) static {
+        const std::array steps{imaging_paint_step{.kind = imaging_paint_step_kind_brush, .drawing = 1U, .seconds = seconds, .brush = {.width = 0.01F, .film = 1.0e-4F, .length = 4.0F}}};
+        return Stated::of(studio(1.0e-4F), steps, {.width = 256U, .height = 256U, .held = std::uint64_t{3} << imaging_paint_role_drawings}).rounds().size();
+    };
+    CHECK(passes(0.0F) == 0U);
+    CHECK(passes(300.0F) >= imaging_paint_limit_rounds);
 }
 
 TEST_CASE("A brush without a drawing needs a picture to paint", "[painting]") {

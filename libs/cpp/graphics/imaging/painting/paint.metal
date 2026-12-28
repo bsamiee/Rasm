@@ -186,19 +186,20 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const float depth = micrometers * wash.water;
     const bool drawn = !metal::is_null_texture(drawing);
     const bool pictured = !drawn && !metal::is_null_texture(picture);
+    const float laying = float(metal::any(float4(wash.water, wash.strength, wash.stirring, wash.blotting) > 0.0F));
     const Paint_film mix = Paint_film::of(planes, [&](const uint plane) { return wash.strength * float4(wash.mix[plane]); });
     const auto asked = [&](const uint2 place) -> Asked {
         const auto followed = [&] {
             const float4 left = drawing.read(place);
-            return Asked{mix * left.x, metal::min(left.y, depth), left.w};
+            return Asked{mix * left.x, metal::min(left.y, depth), left.w * laying};
         };
         const auto matched = [&] {
             const float4 color = unpremultiply(picture.read(place));
             const Paint_film film = paint_matching(mixtures, color.rgb, planes);
-            const float cover = film.total() > wash.bare ? metal::saturate(color.a) : 0.0F;
+            const float cover = film.total() > wash.bare ? metal::saturate(color.a) * laying : 0.0F;
             return Asked{film * (cover * wash.strength), depth * cover, cover};
         };
-        return drawn ? followed() : pictured ? matched() : Asked{mix, depth, 1.0F};
+        return drawn ? followed() : pictured ? matched() : Asked{mix, depth, laying};
     };
     const auto pooled = [&] {
         const float2 point = shading::sample_position(at) * sheet.pixel;
