@@ -61,7 +61,7 @@ public sealed record StarInstrument(
     public int Samples { get; init; } = 16;
 
     [Description("Distance from the middle of the spread to the first dark ring in texels, in light of 550 nanometers")]
-    internal double Airy => 1.21967d * 550e-9d / Aperture.Meters.ToDouble() * Resolution / (2d * Field.Radians.ToDouble());
+    public double Airy => 1.21967d * 550e-9d / Aperture.Meters.ToDouble() * Resolution / (2d * Field.Radians.ToDouble());
 
     internal Fin<Unit> Valid => Fault.Unless(Edges is 0 or >= 3 && Resolution >= 16 && Vanes * VaneWidth.Meters < Aperture.Meters, ImagingReason.Range, (Edges, Resolution, Vanes, VaneWidth, Aperture));
 }

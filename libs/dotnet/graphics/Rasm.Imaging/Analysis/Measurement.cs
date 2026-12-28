@@ -114,7 +114,8 @@ public closed record Measurement {
         [Description("Time since the last frame of a clip, zero to begin again as after a cut, and the time in which a reading covers 63% of a change. The history of the frame keeps what came before")]
         public Option<(NodaTime.Duration Interval, NodaTime.Duration Settling)> Clip { get; init; }
 
-        internal bool Shaped => Within.IsSome || Normals.IsSome || Depth.IsSome;
+        [Description("Whether more is known of the scene than its colors")]
+        public bool Shaped => Within.IsSome || Normals.IsSome || Depth.IsSome;
     }
 
     [Description("Noise of the picture at so many sizes of grain, each twice as coarse as the one before, from the parts of it that are smooth. A small picture holds fewer")]
