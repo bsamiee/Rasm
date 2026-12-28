@@ -112,12 +112,13 @@ auto dispatch_own(const Kernel& kernel, const Bindings& bindings, std::uint32_t 
 // --- [LIBRARIES]
 
 auto kernel_list(const std::filesystem::path& library, const std::string& name) -> std::optional<const Kernel_list&> {
+    const auto file = std::filesystem::absolute(library);
 #ifdef _WIN32
-    const HMODULE held = LoadLibraryW(library.c_str());
+    const HMODULE held = LoadLibraryW(file.c_str());
     const FARPROC found = held != nullptr ? GetProcAddress(held, name.c_str()) : nullptr;
     return data::outcomes::borrowed(reinterpret_cast<const Kernel_list*>(found));
 #else
-    void* const held = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* const held = dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL);
     return data::outcomes::borrowed(static_cast<const Kernel_list*>(held != nullptr ? dlsym(held, name.c_str()) : nullptr));
 #endif
 }

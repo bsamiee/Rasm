@@ -14,8 +14,10 @@
 
 #ifdef _WIN32
 #define EMULATION_EXPORTED [[gnu::dllexport]]
-#else
+#elifdef __APPLE__
 #define EMULATION_EXPORTED [[gnu::visibility("default")]]
+#else
+#define EMULATION_EXPORTED [[gnu::visibility("protected")]]
 #endif
 
 namespace graphics::emulation {
