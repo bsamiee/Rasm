@@ -37,23 +37,25 @@
         },
         "city_grit": { "source": "45 m2 of shadow a kilogram and 700 kg in a cubic meter", "fresh": { "color": [0.16, 0.145, 0.13], "roughness": 1.0 }, "scattering": 31500.0, "porosity": 0.735849, "ior": 1.5 }
     },
+    "material_marks": {
+        "dust_grains": { "source": "Size range from backlit flint glass. Clustering and grain profile estimated", "base": "specks", "clustering": { "reach": [0.005, 0.005, 0.0], "contrast": 2.1 }, "depth": -0.75, "stretch": 0.45, "turn": 1.5708, "raggedness": 0.09, "halvings": 1, "size": 0.00022, "share": 0.35 }
+    },
     "material_dust": {
         "household": {
             "synonyms": ["dusty"],
-            "source": "Lint falls indoors at 1586 to 11130 fibers a day on a square meter by Dris and others 2017, 6360 here. Fibers in house dust are 0.05 to 4 mm long by a review of 2022, PMC9400961. Their width and curl are estimates",
-            "lint": { "length": 0.0012, "length_spread": 1.7, "width": 1.5e-5, "width_spread": 0.6, "depth": 1e-5, "curvature_spread": 1500.0, "orientation_spread": 3.1416, "density": 0.0428, "density_spread": 1.0, "taper": 0.2, "seed": 7 },
+            "source": "Lint falls indoors at 1586 to 11130 fibers a day on a square meter by Dris and others 2017, 6360 here. Fibers in house dust are 0.05 to 4 mm long by a review of 2022, PMC9400961. Gray specks span 0.07 to 0.12 mm on backlit flint glass. Crowding, grain profiles, fiber width and curl are estimates",
+            "lint": { "length": 0.0012, "length_spread": 1.7, "width": 1.5e-5, "width_spread": 0.6, "depth": 1e-5, "curvature_spread": 1500.0, "curl": 2.35, "orientation_spread": 3.1416, "density": 0.0428, "density_spread": 1.0, "taper": 0.2, "seed": 7 },
             "matter": "house_dust",
             "fall": 54.0,
             "years": 0.076,
             "settling": 0.8,
             "preference": { "pit": 1.6, "reach": 0.004, "clustering": 0.7, "cluster": 0.12 },
-            "grain": 0.00022,
-            "specks": 0.35,
+            "specks": "dust_grains",
             "seed": 8
         },
         "city_sill": {
             "synonyms": ["dirty", "grimy", "sooty"],
-            "source": "Lint is an estimate, a sixtieth of what falls indoors",
+            "source": "Lint is estimated at a sixtieth of what falls indoors. Speck clustering is estimated",
             "base": "household",
             "lint": { "density": 0.0007 },
             "matter": "city_grit",
@@ -61,44 +63,40 @@
             "years": 10.0,
             "settling": 0.95,
             "preference": { "reach": 0.008, "clustering": 0.4, "cluster": 0.05 },
-            "grain": 0.0003,
-            "specks": 0.5,
+            "specks": { "size": 0.0003, "share": 0.5 },
             "seed": 9
         },
         "open_ledge": { "synonyms": ["street dust"], "base": "city_sill", "rains": 110.0, "washed": 0.98, "blown": 10.0, "seed": 11 },
         "stove_black": {
             "synonyms": ["soot from a flame", "smoked bottom of a pot", "sooted glass"],
-            "source": "Soot a smoky flame lays on what it licks, alike on every face. Give fall a field that is strongest over the flame. How much is an estimate, a gram to the square meter hiding all but a thousandth of the ground",
+            "source": "Soot a smoky flame lays on what it licks, alike on every face. Give fall a field that is strongest over the flame. Quantity and clustering are estimates, a gram to the square meter hiding all but a thousandth of the ground",
             "matter": "lampblack",
             "fall": 40.0,
             "years": 0.25,
             "settling": 0.0,
             "preference": { "pit": 0.8, "reach": 0.003, "clustering": 0.5, "cluster": 0.02 },
-            "grain": 0.0003,
-            "specks": 0.15,
+            "specks": { "base": "dust_grains", "size": 0.0003, "share": 0.15 },
             "seed": 14
         },
         "road_salt": {
             "synonyms": ["salt stain", "dried brine", "white road", "salt residue"],
-            "source": "National Salt Spreading Research Group: 10 to 20 g to a square meter in one spreading. A kilogram of crystals 50 um across shades 14 square meters. How it gathers is a choice",
+            "source": "National Salt Spreading Research Group: 10 to 20 g to a square meter in one spreading. A kilogram of crystals 50 um across shades 14 square meters. Clustering is estimated",
             "matter": { "base": "salt", "scattering": 11100.0 },
             "fall": 20000.0,
             "years": 0.00274,
             "settling": 0.3,
             "preference": { "pit": 2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.3 },
-            "grain": 0.0003,
-            "specks": 0.4,
+            "specks": { "base": "dust_grains", "size": 0.0003, "share": 0.4 },
             "seed": 12
         },
         "kitchen_grease": {
             "synonyms": ["grease film", "sticky wall", "wall behind a stove"],
-            "source": "Fumes of cooking that settle on every face alike. How much is an estimate",
+            "source": "Fumes of cooking that settle on every face alike. Quantity and clustering are estimates",
             "matter": "kitchen_grease",
             "fall": 100.0,
             "years": 3.0,
             "preference": { "reach": 0.004, "clustering": 0.5, "cluster": 0.15 },
-            "grain": 0.0004,
-            "specks": 0.1,
+            "specks": { "base": "dust_grains", "size": 0.0004, "share": 0.1 },
             "seed": 13
         },
         "attic_beam": { "source": "Fall and lint are estimates for a room nobody lives in", "base": "household", "lint": { "density": 0.001 }, "fall": 10.0, "years": 60.0, "preference": { "clustering": 0.5 }, "seed": 10 }

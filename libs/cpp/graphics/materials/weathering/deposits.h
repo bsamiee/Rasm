@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "fronts.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
@@ -72,6 +73,7 @@ typedef struct SUBJECT(age) material_deposit {
 
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
     material_deposit matter MEANING("Its grains, the air between them and the shadow they cast");
+    material_marks specks MEANING("Grains of dust. Their share is the fraction gathered in specks, the rest too fine to tell apart");
     float fall PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "Dust that settles in a day on a level face: 3 in a clean room, 350 by a works") USUAL(1.0F, 400.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the face was last cleaned") USUAL(0.01F, 10.0F);
     float rains PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days of rain in a year") USUAL(0.0F, 180.0F);
@@ -83,8 +85,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that was up while it settled, out of the face for a piece that lay flat, 0 for the way the object stands");
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Dust clings everywhere alike at 0 and lies on what faces up into open sky at 1");
     material_preference preference MEANING("Where more of it stays, as in hollows, on grease or on a damp face. The mean of rich and poor places keeps to the fall");
-    float grain PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Breadth of the coarsest specks") USUAL(0.0001F, 0.001F);
-    float specks PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dust gathered in specks, the rest too fine to tell apart");
     material_strands lint MEANING("Fibers that fall with it, their density that of a year. Rain and wind take them one by one");
     uint32_t seed SEED("Draw of the dust");
     STAGE
@@ -270,26 +270,23 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const Deposit layer = laid.worn(around.worn);
     const float left = 1.0F - around.bared(laid.depth.value);
     const float shadow = layer.depth.value * matter.scattering;
-    const auto speck = [&](const float clear, const Boolean_element<2>& place) {
-        const auto lying = rotation(math_tau * place.draw.z) * place.local;
-        return clear * (1.0F - shape_coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
-    };
-    const float bare = boolean_fold<2>(Boolean_model{.share = metal::min(specks * shadow / M_LN2_F, buried), .size = grain, .least = 0.0F},
-        held.site,
-        branch(seed, 2U),
-        1.0F,
-        speck,
-        [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(sieve.bare(M_LN2_F), drawn_clear, sieve.seen); });
+    const float gathered = specks.size > 0.0F ? metal::saturate(specks.share) : 0.0F;
+    const float fine = shadow * (1.0F - gathered);
+    const auto grains_fallen = with<&material_marks::share, &material_marks::seed>(specks, metal::min(gathered * shadow, buried), branch(seed, specks.seed));
+    const Impression flecks = grains_fallen.landed(held.site);
+    const float covered = flecks.pressed.value;
     const float doubled = metal::exp2(metal::ceil(metal::log2(elapsed)));
     const float fallen = safe_div(elapsed, doubled) * spared;
     const Strand_sample hairs = with<&material_strands::density>(lint, lint.density * doubled).sampled<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period), Fiber_left{fallen});
     const float lying_there = left * metal::saturate(fallen + safe_div(hairs.texture.tone, hairs.coverage()));
-    const float hidden = 1.0F - metal::exp(-shadow * (1.0F - specks)) * bare * (1.0F - hairs.coverage() * lying_there);
+    const float hidden = 1.0F - metal::exp(-fine) * (1.0F - covered) * (1.0F - hairs.coverage() * lying_there);
     const material_tone shown = matter.tone(layer);
     const shading_surface_properties grains = matter.face(shown);
     const auto lying = [&](const float depth)
                            __attribute__((always_inline)) { return shading::lying_on(held.surface, grains, shading::grain_light(float3(shown.color), shading::grains_behind(-expm1(-depth)))); };
-    const auto backlit = [&]() __attribute__((always_inline)) { return phase_mixed(lying(shadow * (1.0F - specks)), lying(0.5F * grain * matter.scattering), safe_div(1.0F - bare, hidden)); };
+    const auto backlit = [&]() __attribute__((always_inline)) {
+        return phase_mixed(lying(fine), lying(safe_div(metal::abs(flecks.rise.value), covered) * matter.scattering), safe_div(covered, hidden));
+    };
     const Surface_state dusted = held.replaced(held.surface.transmission.a > 0.0F ? backlit() : grains, hidden, held.constituent, matter.porosity).strewn(layer.depth, grains);
     return dusted.with<&Surface_state::coat, &Surface_state::deposit>(dusted.coat + hairs.height * lying_there, held.deposit + (1.0F - held.deposit) * hidden);
 }

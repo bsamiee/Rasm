@@ -110,7 +110,6 @@ typedef struct SUBJECT(age) material_cover {
         USUAL(0.0F, 20.0F);
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground it covers again once its oldest part has fallen, as new leaves take the place of old. 0 where the middle stays bare")
         USUAL(0.0F, 0.95F);
-    uint32_t reserved;
 #ifdef __METAL_VERSION__
     struct Arrival {
         material_lobes::Margin body;

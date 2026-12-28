@@ -33,6 +33,7 @@ typedef struct SUBJECT(pattern) material_strands {
     float depth_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the depths reach, a wide strand being the deep one");
     float curvature PARAMETER(parameter_unit_per_meter, -10000.0F, 10000.0F, "Mean curvature of a strand against its guide") PER_PIECE;
     float curvature_spread PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Farthest a strand's curvature departs from the mean") USUAL(0.0F, 200.0F) PER_PIECE;
+    float curl PARAMETER(parameter_unit_radian, 0.0F, 3.14159F, "Extra turn drawn independently at either end, each half curving through at most half a turn") PER_PIECE;
     float orientation PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Mean angle between a strand and its guide, spiraling about a round one") PER_PIECE;
     float orientation_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Farthest a strand's angle departs from the mean, every direction being equal at half a turn") PER_PIECE;
     float crossing PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between the 2 directions strands alternate between, 0 keeping one") PER_PIECE;
@@ -250,7 +251,8 @@ struct material_strands::Chord {
     Dual<2> across;
     Dual<2> travel MEANING("From -1 at its near end to 1 at its far one");
     float half_length;
-    float bent;
+    Dual<2> offset;
+    Dual<2> stretch;
     float size MEANING("Draw of its width and depth, from -1 to 1");
     uint key;
     Dual<2> breadth MEANING("Width and depth here over those of the whole strand") = 1.0F;
@@ -359,8 +361,19 @@ static inline auto rested_on(const Dual<2> strand, const Dual<2> ground, const f
 [[gnu::always_inline]] inline auto material_strands::chord(
     const Dual<2> path, const Dual<2> beside, const float2 lean, const float half_length, const float bent, const float size, const uint key) const -> Chord {
     const Dual<2> along = path * lean.x + beside * lean.y;
+    const Dual<2> across = beside * lean.x - path * lean.y;
+    const auto curved = [&]() __attribute__((always_inline)) -> Chord {
+        const float draw = unit_draws(key, 8U)[uint(along.value > 0.0F)];
+        const float angle = metal::clamp(bent * half_length + curl * (2.0F * draw - 1.0F), -M_PI_F, M_PI_F);
+        const float rate = safe_div(angle, half_length);
+        const Dual<2> x = 1.0F - rate * across;
+        const Dual<2> y = rate * along;
+        const Dual<2> travel = metal::abs(angle) > FLT_EPSILON ? turn(x, y) * (math_tau / angle) : along / half_length;
+        const Dual<2> offset = (2.0F * across - rate * (squared(along) + squared(across))) / (1.0F + sqrt(squared(x) + squared(y)));
+        return {along, across, travel, half_length, offset, 1.0F, size, key, thinned(travel)};
+    };
     const Dual<2> travel = along / half_length;
-    return {along, beside * lean.x - path * lean.y, travel, half_length, bent, size, key, thinned(travel)};
+    return curl > 0.0F ? curved() : Chord{along, across, travel, half_length, across - 0.5F * bent * squared(along), sqrt(1.0F + squared(bent * along)), size, key, thinned(travel)};
 }
 
 inline auto material_strands::extent() const -> float2 { return float2(length * bounded_moment(length_spread) * filling(), width * bounded_moment(width_spread)); }
@@ -385,8 +398,8 @@ template <typename Finish>
         const float speed = metal::length_squared(travel.slope);
         const Dual<2> closing = speed <= ending * ending ? Dual<2>(ending) : speed > 1.0F ? Dual<2>(1.0F) : sqrt(travel.slope_energy());
         const Dual<2> fullness = 1.0F - metal::abs(travel.value) >= closing.value ? Dual<2>(1.0F) : smoothstep(0.0F, 1.0F, (1.0F - abs(travel)) / closing);
-        const Dual<2> beside = chord.across - 0.5F * chord.bent * squared(chord.along);
-        const Dual<2> stretch = sqrt(1.0F + squared(chord.bent * chord.along));
+        const Dual<2> beside = chord.offset;
+        const Dual<2> stretch = chord.stretch;
         const Dual<2> breadth = half_width * chord.breadth * fullness;
         const Dual<2> radius = max(breadth, half_width * finest) * stretch;
         const float side = metal::copysign(1.0F, beside.value);
@@ -485,8 +498,9 @@ template <typename Finish>
         const float places = pitch > 0.0F ? metal::min(density, 1.0F) : 0.0F;
         const float covering = places > 0.0F ? places * float(ways()) * sides.x * sides.y / (pitch * (longest() + gap)) : density;
         const float alignment = safe_div(metal::sin(orientation_spread), orientation_spread, 1.0F);
-        const float2 heading = bearing(2.0F * orientation) * (alignment * alignment * metal::cos(crossing));
-        const float astray = metal::length(float3(metal::sqrt(1.0F - alignment), metal::sin(metal::abs(orientation) + 0.5F * crossing), 0.2F * curvature_spread * sides.x));
+        const float spread = curl > 0.0F ? safe_div(metal::sin(curl), curl) : 1.0F;
+        const float2 heading = bearing(2.0F * orientation) * (alignment * alignment * metal::cos(crossing) * spread);
+        const float astray = metal::length(float3(metal::sqrt(1.0F - alignment), metal::sin(metal::abs(orientation) + 0.5F * crossing), 0.2F * curvature_spread * sides.x + 0.5F * curl));
         const float one = varied(length_spread) * varied(metal::max(width_spread, depth_spread)) - places;
         const float4 octaves = float4(width_spread, width_spread, -width_spread, width_spread) + depth_spread * float4(0.0F, 1.0F, 2.0F, 2.0F);
         const auto summed = [&](const float rank) { return metal::exp2(octaves * triangular_quantile(rank)); };
@@ -569,7 +583,8 @@ template <typename Finish>
 
 inline auto material_strands::lanes(const bool looped, const uint most) const -> Lanes {
     const float steepest = 0.5F * (metal::abs(curvature) + curvature_spread) * longest();
-    const float close = 0.5F * widest() * metal::length(float2(1.0F, steepest)) + 0.25F * steepest * longest();
+    const float close =
+        curl > 0.0F ? 0.5F * (widest() + longest() * metal::min(1.0F, 0.5F * (steepest + curl))) : 0.5F * widest() * metal::length(float2(1.0F, steepest)) + 0.25F * steepest * longest();
     const auto beside = [&](const float deviation) { return 0.5F * longest() * metal::sin(metal::min(deviation, M_PI_2_F)); };
     const float2 one = extent();
     const float crowding = density * metal::exp2(density_spread) * longest() / (one.x * one.y);
@@ -728,7 +743,7 @@ template <uint Visits, typename Finish>
                 return lengthwise < 0.5F * longest && sideways - 0.5F * bend * reach * reach <= margin;
             };
             const bool wound = !circled || line >= 0.0F;
-            const bool2 distinct = looped ? bool2(wound, wound && sites > 1.0F) : reachable();
+            const bool2 distinct = looped ? bool2(wound, wound && sites > 1.0F) : curl > 0.0F ? bool2(true) : reachable();
             const bool2 homed = tiled ? bool2(kept(0U), kept(1U)) : bool2(true);
             const bool2 hit = distinct && homed && chance < odds && dy < among.reach + 0.5F * pixel;
             const auto candidate = [&](const uint index, const Strand_sample sum) __attribute__((always_inline)) -> Strand_sample {
@@ -764,12 +779,13 @@ template <uint Visits, typename Finish>
                     const Dual<2> path = circled ? angle * guide.across.without_unresolved_variance() : Dual<2>(distance, linear.slope, linear.curvature);
                     const Chord straight = chord(path, radial, way, half_length, bent, size, words.x);
                     const float turning = 2.0F * sites * (circled ? 1.0F : safe_div(1.0F, repeat));
-                    const Dual<2> travel(run, turning * linear.slope, turning * linear.curvature);
+                    const Dual<2> travel(2.0F * shift, turning * linear.slope, turning * linear.curvature);
                     const Weight own = with<&Weight::order>(weight, draws[1].w * weight.seen.value);
-                    return met(wrapped ? with<&Chord::travel, &Chord::breadth>(straight, travel, thinned(travel)) : straight, shape, own, sum, finish);
+                    const bool wrap = looped && metal::abs(travel.value) > metal::abs(straight.travel.value);
+                    return met(wrap ? with<&Chord::travel, &Chord::breadth>(straight, travel, thinned(travel)) : straight, shape, own, sum, finish);
                 };
-                const bool meets = looped ? chance[choice] * longest < odds[choice] * metal::max(2.0F * half_length, circuit / sites) : nearby();
-                return meets && metal::abs(run) < 1.0F ? crossed() : sum;
+                const bool meets = looped ? chance[choice] * longest < odds[choice] * metal::max(2.0F * half_length, circuit / sites) : curl > 0.0F || nearby();
+                return meets && (curl > 0.0F || metal::abs(run) < 1.0F) ? crossed() : sum;
             };
             return {fold(Steps<2U>(uint(hit.x) + uint(hit.y)), laid.sum, candidate), bundle, odds};
         };
