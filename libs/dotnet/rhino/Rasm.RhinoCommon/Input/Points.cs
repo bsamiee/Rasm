@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -47,6 +48,9 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
     internal Option<FaceHit> Landed(Point3d point, double tolerance)
         => Conversions.Present(point).Filter(held => At.DistanceTo(held) <= tolerance)
             .Map(held => this with { Frame = Frame with { Origin = held }, Plane = Plane.Map(plane => plane with { Origin = held }) });
+
+    [Description("Place of the same piece nearest a point, on whichever of its faces that is")]
+    internal Option<FaceHit> Nearest(Point3d near, double tolerance) => Of(Piece, near, tolerance);
 
     internal static Option<FaceHit> Of(ObjRef reference, Point3d near, double tolerance)
         => Optional(reference.Object()).Bind(found => found is InstanceObject block
