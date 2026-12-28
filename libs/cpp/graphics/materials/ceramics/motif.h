@@ -60,7 +60,7 @@ typedef struct SUBJECT(pattern) material_motif {
     float shift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of its place from tile to tile") USUAL(0.0F, 0.002F);
     uint32_t seed SEED("Draw of the hand that made it");
 #ifdef __METAL_VERSION__
-    auto traced(const Surface_state held, const struct Tile_frame tile) const -> struct Motif_trace;
+    auto traced(const Surface_state& held, const struct Tile_frame tile) const -> struct Motif_trace;
 #endif
 } material_motif;
 
@@ -139,7 +139,7 @@ struct Motif_trace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_motif::traced(const Surface_state held, const Tile_frame tile) const -> Motif_trace {
+[[gnu::always_inline]] inline auto material_motif::traced(const Surface_state& held, const Tile_frame tile) const -> Motif_trace {
     return by_reference([&]() __attribute__((always_inline)) -> Motif_trace {
         constexpr float inside = -1.0F;
         const bool single = frame == material_motif_frame_tile;

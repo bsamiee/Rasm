@@ -49,7 +49,7 @@ typedef struct SUBJECT(light) material_glaze {
     auto fired(const uint piece, const float heat, const float years) const -> struct Fired_glaze;
 
     template <typename Overglaze>
-    auto over(const Surface_state bare, const struct Fired_glaze fired, const Film_laying laying, const struct Glaze_mixture glass, const Overglaze overglaze) const -> Surface_state;
+    auto over(const Surface_state& bare, const struct Fired_glaze& fired, const Film_laying& laying, const struct Glaze_mixture& glass, const Overglaze overglaze) const -> Surface_state;
 #endif
 } material_glaze;
 
@@ -93,8 +93,8 @@ typedef struct SUBJECT(pattern) material_decoration {
     material_luster luster MEANING("Shine of a color fixed on the fired glaze");
 #ifdef __METAL_VERSION__
     auto lined() const -> material_decoration;
-    auto laid(const struct Dressed_clay before, const Motif_trace mark, const material_film film) const -> struct Dressed_clay;
-    auto fixed(const Surface_state glazed, const Dual<2> kept, const Motif_trace mark, const float ior, const float reduction) const -> Surface_state;
+    auto laid(const struct Dressed_clay& before, const Motif_trace& mark, const material_film film) const -> struct Dressed_clay;
+    auto fixed(const Surface_state& glazed, const Dual<2> kept, const Motif_trace& mark, const float ior, const float reduction) const -> Surface_state;
 
 private:
     auto loaded(const Motif_trace& mark) const -> float { return 1.0F - metal::saturate(wiped(mark.place).value); }
@@ -190,7 +190,7 @@ struct Dressed_clay {
 }
 
 template <typename Overglaze>
-[[gnu::always_inline]] inline auto material_glaze::over(const Surface_state bare, const Fired_glaze fired, const Film_laying laying, const Glaze_mixture glass, const Overglaze overglaze) const
+[[gnu::always_inline]] inline auto material_glaze::over(const Surface_state& bare, const Fired_glaze& fired, const Film_laying& laying, const Glaze_mixture& glass, const Overglaze overglaze) const
     -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto topped = [&](const Surface_state& set, const Dual<2> kept) __attribute__((always_inline)) {
@@ -217,16 +217,16 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         *this, outline.color, drawn, outline.thickness, 0.5F * outline.width, material_guide{}, material_luster{.roughness = luster.roughness});
 }
 
-[[gnu::always_inline]] inline auto material_decoration::laid(const Dressed_clay before, const Motif_trace mark, const material_film film) const -> Dressed_clay {
+[[gnu::always_inline]] inline auto material_decoration::laid(const Dressed_clay& before, const Motif_trace& mark, const material_film film) const -> Dressed_clay {
     return by_reference([&]() __attribute__((always_inline)) -> Dressed_clay {
-        const Glaze_mixture mixture = before.mixture;
+        const Glaze_mixture& mixture = before.mixture;
         const bool glazed = film.thickness > 0.0F;
         const Dual<2> share = shape_coverage(mark.edge, bleeding);
         const float carried = spreading > 0.0F ? metal::max(share.value, metal::exp(metal::max(mark.edge.value, 0.0F) * (-M_LN2_F / spreading))) : share.value;
         const float depth = loaded(mark) * (step == material_decoration_step_filled && thickness <= 0.0F ? film.total() : thickness);
         const Pigment soaked = color.dissolved(mixture.reduction) * depth;
         const auto painted = [&](const bool dry) __attribute__((always_inline)) {
-            const Surface_state clay = before.clay;
+            const Surface_state& clay = before.clay;
             const Pigment coat = Pigment::dispersed(color.colorants, 1.0F).body * depth;
             const auto surface = recolored(clay.surface, mix(clay.bands(), (dry ? coat + soaked : coat).over(clay.bands()), share.value));
             return with<&Dressed_clay::clay, &Dressed_clay::mixture>(
@@ -258,7 +258,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
     });
 }
 
-[[gnu::always_inline]] inline auto material_decoration::fixed(const Surface_state glazed, const Dual<2> kept, const Motif_trace mark, const float ior, const float reduction) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_decoration::fixed(const Surface_state& glazed, const Dual<2> kept, const Motif_trace& mark, const float ior, const float reduction) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float load = loaded(mark);
         const Dual<2> raised = section(mark.edge) * thickness * kept;
@@ -295,30 +295,32 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         return pieces.holds(held.unit, branch(seed, covering + index));
     });
     const Surface_state piece = held.with<&Surface_state::element, &Surface_state::stock>(frame.key, frame.fired_at(held));
-    const auto decorated = [&](const Surface_state& traced, const bool fired, const auto start, const auto step) __attribute__((always_inline)) {
-        return fold(Steps<field_rows_limit>(decorations.count), start, [&](const uint index, const auto before) __attribute__((always_inline)) {
-            const material_decoration figure = decorations.first[index];
-            const auto drawn = [&]() __attribute__((always_inline)) {
-                const Motif_trace mark = figure.motif.traced(traced, frame);
-                const auto painted = step(before, figure, mark);
-                const Dual<2> width = uneven(traced.stock, figure.motif.reach, figure.outline.swelling, branch(figure.motif.seed, lining)) * figure.outline.width;
-                return figure.outline.width > 0.0F ? step(painted, figure.lined(), Motif_trace{abs(mark.edge) - 0.5F * width, mark.place}) : painted;
-            };
-            return fired == (figure.step == material_decoration_step_over) && figure.motif.pieces.holds(held.unit, figure.motif.seed) ? drawn() : before;
+    const auto decorated = [&](const Surface_state& traced, const bool fired, const auto& start, const auto step) __attribute__((always_inline)) {
+        return by_reference([&]() __attribute__((always_inline)) {
+            return fold(Steps<field_rows_limit>(decorations.count), start, [&](const uint index, const auto& before) __attribute__((always_inline)) {
+                const material_decoration figure = decorations.first[index];
+                const auto drawn = [&]() __attribute__((always_inline)) {
+                    const Motif_trace mark = figure.motif.traced(traced, frame);
+                    const auto painted = step(before, figure, mark);
+                    const Dual<2> width = uneven(traced.stock, figure.motif.reach, figure.outline.swelling, branch(figure.motif.seed, lining)) * figure.outline.width;
+                    return figure.outline.width > 0.0F ? step(painted, figure.lined(), Motif_trace{abs(mark.edge) - 0.5F * width, mark.place}) : painted;
+                };
+                return fired == (figure.step == material_decoration_step_over) && figure.motif.pieces.holds(held.unit, figure.motif.seed) ? drawn() : before;
+            });
         });
     };
     const auto dressed = [&](const Glaze_mixture& mixture, const material_film film) __attribute__((always_inline)) {
-        return decorated(piece, false, Dressed_clay{piece, mixture}, [&](const Dressed_clay before, const material_decoration figure, const Motif_trace mark) __attribute__((always_inline)) {
+        return decorated(piece, false, Dressed_clay{piece, mixture}, [&](const Dressed_clay& before, const material_decoration& figure, const Motif_trace& mark) __attribute__((always_inline)) {
             return figure.laid(before, mark, film);
         });
     };
     const auto enameled = [&](const Surface_state& ground, const Dual<2> kept, const float ior, const float reduction) __attribute__((always_inline)) {
-        return decorated(ground, true, ground, [&](const Surface_state before, const material_decoration figure, const Motif_trace mark) __attribute__((always_inline)) {
+        return decorated(ground, true, ground, [&](const Surface_state& before, const material_decoration& figure, const Motif_trace& mark) __attribute__((always_inline)) {
             return figure.fixed(before, kept, mark, ior, reduction);
         });
     };
-    const auto glazed = [&](const material_piece_glaze own) __attribute__((always_inline)) {
-        const material_glaze glaze = own.glaze;
+    const auto glazed = [&](const material_piece_glaze& own) __attribute__((always_inline)) {
+        const material_glaze& glaze = own.glaze;
         const Fired_glaze fired = glaze.fired(frame.key, held.heat, held.age);
         const material_film film = fired.coat.film;
         const Dressed_clay bare = dressed(fired.mixture, film);
