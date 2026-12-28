@@ -39,6 +39,7 @@
             ],
             "mirrored": 1
         },
+        "flash": { "corners": [{ "height": 0.314, "radius": 0.1 }, { "place": 0.5 }], "mirrored": 1 },
         "scallop": { "corners": [{}, { "place": 0.5, "height": 0.3, "radius": 1.5 }] },
         "low_scallop": { "corners": [{}, { "place": 0.5, "height": 0.16, "radius": 3.0 }] },
         "bar": { "corners": [{ "place": -0.35, "height": 1.0, "radius": 0.25 }, { "radius": 0.2 }] },
@@ -384,7 +385,8 @@
         },
         "flattened": { "source": "The same sheet rolled flat, EMMA 557", "strands": { "ways": [{ "name": "bonds", "section": "rolled_strand", "path": "drawn_strand", "width": 0.004191, "thickness": 0.0021, "pitch": 0.0117221, "wavelength": 0.05334, "advance": 0.5, "sway": 0.9063 }] } }
     },
-    "material_weld": {
+    "material_seam": {
+        "flash": { "source": "Fin where the halves of a sand mold met. Sizes are estimates", "synonyms": ["parting line", "casting seam"], "crown": "flash", "width": 0.0035, "wander": 0.00034, "reach": 0.05 },
         "gas_metal_arc": {
             "crown": "crown",
             "ripple": "scallop",
@@ -392,7 +394,7 @@
             "spatter": { "share": 0.008, "size": 0.0016, "least": 0.2, "depth": -0.3, "spread": 0.4, "easing": 0.6, "seed": 7 },
             "thrown": 0.02,
             "width": 0.008,
-            "origin": 0.05,
+            "center": [0.0, 0.05],
             "pitch": 0.0013,
             "hand": 0.35,
             "bow": 0.7,
@@ -400,7 +402,7 @@
             "swelling": 0.035,
             "reach": 0.06
         },
-        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "growth": { "heat": { "reach": 0.0045 }, "hold": 3.0 } }, "width": 0.005, "shield": 0.0022, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 6e-5, "swelling": 0.015, "reach": 0.05 },
+        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "growth": { "heat": { "reach": 0.0045 }, "hold": 3.0 } }, "width": 0.005, "shield": 0.0022, "center": [0.0, 0.05], "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 6e-5, "swelling": 0.015, "reach": 0.05 },
         "titanium_tube": {
             "source": "A closed run round a thin tube, the gas gone while the metal was still hot. The toe stood at the melting point. Sizes and reach are estimates",
             "synonyms": ["orbital weld", "TIG titanium exhaust weld"],
@@ -418,7 +420,7 @@
             "spatter": { "share": 0.02, "size": 0.0026, "least": 0.15, "depth": -0.325, "spread": 0.4, "easing": 0.6, "seed": 7 },
             "thrown": 0.03,
             "width": 0.011,
-            "origin": 0.05,
+            "center": [0.0, 0.05],
             "pitch": 0.0024,
             "hand": 0.8,
             "bow": 1.0,
@@ -428,8 +430,19 @@
             "stop": 0.18
         },
         "weaved": { "source": "A stick run swung from side to side to fill a wide joint. Sizes are estimates", "base": "stick", "width": 0.012, "hand": 0.6, "weave": 0.0035, "beat": 0.0065, "stop": 0.12, "seed": 4 },
-        "machine": { "source": "Submerged arc: a smooth broad bead with no drops. Sizes are estimates", "crown": "flat_crown", "ripple": "low_scallop", "tint": "steel_weld", "width": 0.018, "origin": 0.05, "pitch": 0.002, "hand": 0.03, "bow": 1.3, "wander": 5e-5, "swelling": 0.006, "reach": 0.3, "seed": 5 },
-        "soft_solder": { "source": "Lead and tin run into a seam with an iron and wiped, smooth and low. Sizes are estimates", "synonyms": ["soldered seam"], "crown": "flat_crown", "filler": { "metal": "conductor_lead" }, "width": 0.006, "origin": 0.05, "wander": 0.0004, "swelling": 0.18, "reach": 0.03, "seed": 6 },
+        "machine": { "source": "Submerged arc: a smooth broad bead with no drops. Sizes are estimates", "crown": "flat_crown", "ripple": "low_scallop", "tint": "steel_weld", "width": 0.018, "center": [0.0, 0.05], "pitch": 0.002, "hand": 0.03, "bow": 1.3, "wander": 5e-5, "swelling": 0.006, "reach": 0.3, "seed": 5 },
+        "soft_solder": {
+            "source": "Lead and tin run into a seam with an iron and wiped, smooth and low. Sizes are estimates",
+            "synonyms": ["soldered seam"],
+            "crown": "flat_crown",
+            "filler": { "metal": "conductor_lead" },
+            "width": 0.006,
+            "center": [0.0, 0.05],
+            "wander": 0.0004,
+            "swelling": 0.18,
+            "reach": 0.03,
+            "seed": 6
+        },
         "hard_solder": { "source": "A narrow line of silver solder, filed nearly flush. Sizes are estimates", "synonyms": ["brazed seam", "silver solder"], "base": "soft_solder", "filler": { "metal": "conductor_silver" }, "width": 0.0012, "wander": 0.0001, "swelling": 0.3, "reach": 0.012, "seed": 7 }
     },
     "material_marks": { "battered": { "share": 0.6, "size": 0.03, "least": 0.3, "depth": 0.006, "spread": 0.8, "seed": 3, "easing": 2.0 } }

@@ -258,12 +258,12 @@
             ]
         },
         "worn_blued_steel": { "synonyms": ["worn gun blue", "blued receiver worn at its edges"], "width": 0.1, "stages": [{ "chain": "blued_steel" }, { "stage": "material_abrasion", "base": "carried" }, { "chain": "handling_marks" }] },
-        "weld_tinted_stainless": { "synonyms": ["heat-affected stainless", "TIG welded stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_weld", "base": "gas_tungsten_arc" }] },
+        "weld_tinted_stainless": { "synonyms": ["heat-affected stainless", "TIG welded stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_seam", "base": "gas_tungsten_arc" }] },
         "weld_tinted_titanium": {
             "synonyms": ["titanium exhaust weld", "rainbow titanium pipe", "blued titanium weld"],
             "source": "The colors follow the measured law of material_tarnish/titanium. The run lies across a tube of 50 mm unrolled, with a finish of 180 grit",
             "width": 0.16,
-            "stages": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "satin_finish" }, { "stage": "material_weld", "base": "titanium_tube" }, { "stage": "material_fingerprints", "base": "carried" }]
+            "stages": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "satin_finish" }, { "stage": "material_seam", "base": "titanium_tube" }, { "stage": "material_fingerprints", "base": "carried" }]
         },
         "ground_hot_rolled_steel": { "synonyms": ["ground mill scale"], "width": 0.2, "stages": [{ "chain": "hot_rolled_steel" }, { "stage": "material_metal_finish", "base": "belt_80", "tool": { "removal": 1.4e-5 }, "seed": 1071 }] },
         "engraved_black_aluminum": { "synonyms": ["engraved anodized aluminum"], "width": 0.2, "stages": [{ "chain": "black_anodized_aluminum" }, { "stage": "material_metal_finish", "base": "engraving" }] },
@@ -319,9 +319,9 @@
             "width": 0.3,
             "stages": [
                 { "stage": "material_alloy", "base": "iron" },
-                { "stage": "material_parting_line", "waver": { "amplitude": 0.0012, "wavelength": 0.05, "stretch": 1.0 }, "width": 0.0035, "height": 0.0011, "pitch": 0.24, "center": [-0.0195, 0.0461], "direction": 0.4, "seed": 34 },
+                { "stage": "material_seam", "base": "flash", "spacing": 0.24, "center": [-0.0195, 0.0461], "direction": 0.4, "seed": 34 },
                 { "chain": "sand_cast_skin" },
-                { "stage": "material_metal_finish", "base": "belt_80", "tool": { "lay": { "direction": 1.1 }, "removal": 0.00108, "bridging": 0.05 }, "name": "grind" }
+                { "stage": "material_metal_finish", "base": "belt_80", "tool": { "lay": { "direction": 1.1 }, "removal": 2e-5, "bridging": 0.05 }, "name": "grind" }
             ]
         },
         "pitted_cast_iron": { "synonyms": ["blown casting"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "iron" }, { "chain": "pitted_cast_skin" }] },
@@ -627,7 +627,7 @@
                 { "stage": "material_metal_finish", "base": "roll_ground" }
             ]
         },
-        "welded_tread_floor": { "synonyms": ["checker plate", "five-bar tread plate"], "width": 1.0, "stages": [{ "stage": "material_stamping", "base": "five_bar" }, { "chain": "mild_steel" }, { "stage": "material_weld", "base": "gas_metal_arc" }] },
+        "welded_tread_floor": { "synonyms": ["checker plate", "five-bar tread plate"], "width": 1.0, "stages": [{ "stage": "material_stamping", "base": "five_bar" }, { "chain": "mild_steel" }, { "stage": "material_seam", "base": "gas_metal_arc" }] },
         "hand_rubbed_aluminum": {
             "synonyms": ["hand sanded aluminum", "sanded sheet"],
             "width": 0.3,
@@ -784,7 +784,7 @@
                 { "stage": "material_metal_finish", "base": "buff" }
             ]
         },
-        "soldered_copper": { "synonyms": ["soldered copper vessel"], "width": 0.2, "stages": [{ "chain": "hammered_copper" }, { "stage": "material_weld", "base": "soft_solder" }] },
+        "soldered_copper": { "synonyms": ["soldered copper vessel"], "width": 0.2, "stages": [{ "chain": "hammered_copper" }, { "stage": "material_seam", "base": "soft_solder" }] },
         "rolled_copper": {
             "synonyms": ["mill finish copper", "copper sheet"],
             "width": 0.5,
