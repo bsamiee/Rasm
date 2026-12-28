@@ -14,8 +14,7 @@ from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.nodes.expressions.values import combine_xyz, Expr
 from rasm.nodes.expressions.zones import Closure
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import group_input, node_group, NodeGroup
 from rasm.nodes.groups.graphs import Graph, Node
 from rasm.nodes.interfaces.controls import decode_controls
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems

@@ -91,4 +91,4 @@ def test_a_raster_counts_rows_down_and_units_up() -> None:
     """The first pixel lies at the top left, and the slope of a plane is exact in units of the raster."""
     raster = Raster(bounds=Rectangle(left=-1.0, bottom=2.0, right=5.0, top=6.0), shape=(9, 11))
     numpy.testing.assert_allclose(raster.centers[0, 0], [-1.0 + 3 / 11, 6.0 - 2 / 9], atol=1e-12)
-    numpy.testing.assert_allclose(slope(raster.centers @ [2.5, -1.25], raster)[1:-1, 1:-1], numpy.broadcast_to([2.5, -1.25], (7, 9, 2)), atol=1e-12)
+    numpy.testing.assert_allclose(slope(raster.centers @ [2.5, -1.25], raster.step), numpy.broadcast_to([2.5, 1.25], (9, 11, 2)), atol=1e-12)

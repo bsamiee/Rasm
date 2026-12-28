@@ -10,7 +10,6 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.emission import Emission, Incandescence, OptionalEmission, SpectrumKind
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
-from rasm.compositing.operations.shapes import turned
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.textures import MapRange, Noise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
@@ -76,7 +75,7 @@ class FractalNoise(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Gives off light and takes it away by the density of the texture, with the smoke's coverage as alpha."""
         time = self.clock.time()
-        axis = turned(inputs.space, self.center, self.angle)
+        axis = inputs.space.about(self.center, self.angle)
         reach = math("MAXIMUM", 1.0 - vector_math("LENGTH", vector_math("DIVIDE", axis, self.falloff.size)), 0.0)
         point = switch(self.vortex.use, axis, self.vortex.wound(axis, time)) - vector_math("SCALE", self.drift, time)
         lost = switch(self.falloff.use, 0.0, 1.0 - reach * reach)

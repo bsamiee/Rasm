@@ -40,7 +40,7 @@ def test_a_declination_and_hour_angle_stand_the_sun_where_an_observer_sees_it(la
 @pytest.mark.parametrize("latitude, hourly", [(math.pi / 2.0, 15.0), (-math.pi / 2.0, -15.0)])
 def test_the_sun_circles_a_pole_at_an_even_pace(latitude: float, hourly: float) -> None:
     """Azimuth runs on past a half turn, so a keyed sun never spins back."""
-    seconds = datetime.datetime(2024, 6, 21, tzinfo=datetime.UTC).timestamp() + 3600.0 * numpy.arange(48)
+    seconds = datetime.datetime(2024, 6, 21, tzinfo=datetime.UTC).timestamp() + 3600.0 * numpy.arange(48, dtype=numpy.float64)
     assert numpy.degrees(numpy.diff(SunPosition.at(Site(latitude=latitude), seconds).azimuth)) == pytest.approx(hourly, abs=0.01)
 
 

@@ -10,9 +10,8 @@ import bpy
 from expression import Option, option
 import msgspec
 
-from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.nodes.expressions.conditions import compare, switch, where
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -70,14 +69,6 @@ class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [ROTATION]
-
-
-def turned(frame: FrameSpace, origin: Input, angle: Input[float]) -> Expr:
-    """Returns the frame position about an origin in frame fractions, turned back through angle."""
-    return vector_rotate(frame.point - vector_math("MULTIPLY", origin, frame.extent), angle, inverted=True)
-
-
 # --- [REGIONS]
 
 
@@ -98,8 +89,30 @@ def stroke(point: Expr, start: Expr, end: Expr, first: Input[float], last: Input
     return Bounded(distance=vector_math("LENGTH", point - (start + vector_math("SCALE", chord, fraction))) - radius, width=radius * 2.0)
 
 
-def ellipse(point: Expr, width: Input[float], height: Input[float], exponent: Input[float]) -> Bounded:
-    """Superellipse inside full sides, a diamond at exponent 1 and an ellipse at 2."""
+def ellipse(point: Expr, width: Input[float], height: Input[float]) -> Bounded:
+    """Ellipse inside full sides, measured to the nearest point of its outline.
+
+    Returns:
+        The region, whose distance is within a thousandth of the feathers a mask takes. Each step
+        turns toward the pixel about the center of the circle that fits the outline there.
+    """
+    half, place = combine_xyz(width, height) * 0.5, vector_math("MAXIMUM", abs(point), (1e-6, 1e-6, 0.0))
+    squares = half * half
+    spread = combine_xyz(squares["X"] - squares["Y"], squares["Y"] - squares["X"]) / half
+
+    def closer(turn: Expr, _step: int) -> Expr:
+        center = spread * turn * turn * turn
+        toward = place - center
+        reached = center + vector_math("SCALE", toward, vector_math("LENGTH", half * turn - center) / vector_math("LENGTH", toward))
+        return vector_math("NORMALIZE", vector_math("MINIMUM", vector_math("MAXIMUM", reached / half, (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0)))
+
+    start = closer(combine_xyz(0.5**0.5, 0.5**0.5), 0)
+    distance = vector_math("LENGTH", place - half * functools.reduce(closer, range(1, 3), start))
+    return Bounded(distance=where(vector_math("LENGTH", place / half) > 1.0, distance, -distance), width=math("MINIMUM", width, height))
+
+
+def superellipse(point: Expr, width: Input[float], height: Input[float], exponent: Input[float]) -> Bounded:
+    """Superellipse inside full sides, a diamond at exponent 1 and an ellipse at 2, its distance estimated by the slope of its field."""
     half = combine_xyz(width, height) * 0.5
     normalized = abs(point / half)
     powers = normalized**exponent
@@ -244,6 +257,6 @@ __all__ = [
     "radial",
     "rectangular",
     "stroke",
+    "superellipse",
     "triangle",
-    "turned",
 ]

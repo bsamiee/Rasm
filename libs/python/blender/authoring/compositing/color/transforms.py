@@ -14,8 +14,7 @@ import PyOpenColorIO
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
-from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, transform_direction
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_matrix, combine_transform, combine_xyz, Component, Expr, Input, invert_matrix, math, mix, set_alpha, transform_direction, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
@@ -257,7 +256,7 @@ def color_balance(image: Input, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *
     return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def cdl(color: Expr, slope: Input, offset: Input, power: Input, saturation: Input) -> Expr:
+def slope_offset_power(color: Expr, slope: Input, offset: Input, power: Input, saturation: Input) -> Expr:
     """ASC CDL in OCIO's `CDL_NO_CLAMP` style, negative slopes passing power unchanged, saturation about OCIO's CDL luma."""
     sloped = vector_math("MULTIPLY_ADD", color, slope, offset)
     return saturated(vector_math("POWER", vector_math("MAXIMUM", sloped, 0.0), power) + vector_math("MINIMUM", sloped, 0.0), saturation)
@@ -272,7 +271,7 @@ def saturated(color: Expr, saturation: Input) -> Expr:
 # --- [GAMUT]
 
 
-def gamut_compression(color: Expr, *, limits: tuple[Input, Input, Input], thresholds: tuple[Input, Input, Input], power: Input) -> Expr:
+def gamut_compressed(color: Expr, *, limits: tuple[Input, Input, Input], thresholds: tuple[Input, Input, Input], power: Input) -> Expr:
     """`FixedFunctionTransform` `FIXED_FUNCTION_ACES_GAMUT_COMP_13` with bounded powers and a defined zero-achromatic case."""
     channels = (color["Red"], color["Green"], color["Blue"])
     achromatic = math("MAXIMUM", math("MAXIMUM", channels[0], channels[1]), channels[2])
@@ -363,4 +362,19 @@ def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["cdl", "color_balance", "convert_to_display", "converted_color", "eetf", "extreme", "from_ycc", "gamut_compression", "hsy", "logarithmic", "matrixed", "st2084", "straight", "ycc"]
+__all__ = [
+    "color_balance",
+    "convert_to_display",
+    "converted_color",
+    "eetf",
+    "extreme",
+    "from_ycc",
+    "gamut_compressed",
+    "hsy",
+    "logarithmic",
+    "matrixed",
+    "slope_offset_power",
+    "st2084",
+    "straight",
+    "ycc",
+]

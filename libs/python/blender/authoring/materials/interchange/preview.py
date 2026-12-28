@@ -314,7 +314,7 @@ class Reduction(Struct, frozen=True, eq=False):
             try:
                 return value(node.getActiveInput(name) or node.getNodeDef().getActiveInput(name))
             except (ArithmeticError, MaterialXError) as cause:
-                self.causes[". ".join(map(str, cause.args))] = None
+                self.causes[str(cause)] = None
                 return numpy.full(1, numpy.nan)
 
         with numpy.errstate(all="ignore"):
@@ -465,7 +465,7 @@ def author_preview(prim: object, document: Document, meshes: BoundMeshes, /) -> 
         try:
             appearance = appear(node)
         except MaterialXError as cause:
-            losses.extend(Fault.of(TextureReason.OMITTED, name, ". ".join(map(str, cause.args)), member=f"its {output}"))
+            losses.extend(Fault.of(TextureReason.OMITTED, name, str(cause), member=f"its {output}"))
             continue
         held = Reduction(prim, plain, appearance, meshes, pictures, {})
         shown, rendered = held.inputs()

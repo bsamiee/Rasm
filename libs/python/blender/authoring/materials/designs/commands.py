@@ -1,6 +1,7 @@
 """Commands that build a design step by step, join shared ones, connect controls to fields, and open and save design files."""
 
 from contextlib import ExitStack
+from functools import partial
 from typing import Annotated, Final, override
 
 import bpy
@@ -35,16 +36,9 @@ _SUFFIX: Final = ".json"
 
 
 class StageChoice(bpy.types.PropertyGroup):
-    """Stage or design to lay as a step, and the step it follows."""
+    """What to add as a step: a stage, one of its presets, or a design of this file or the library, and the step it follows."""
 
-    stage: Annotated[str, bpy.props.StringProperty(name="Stage", options={"SKIP_SAVE"}, search=lambda _owner, _context, _text: _offered(surfaces=True))]
-    after: Annotated[str, bpy.props.StringProperty(name="After", options={"HIDDEN", "SKIP_SAVE"})]
-
-
-class DesignChoice(bpy.types.PropertyGroup):
-    """Design to lay as one step, one of this file or one the library ships, and the step it follows."""
-
-    design: Annotated[str, bpy.props.StringProperty(name="Design", options={"SKIP_SAVE"}, search=lambda _owner, context, _text: _layable(context))]
+    step: Annotated[str, bpy.props.StringProperty(name="Step", options={"SKIP_SAVE"}, search=lambda _owner, context, _text: (*_layable(context), *_offered(surfaces=True)))]
     after: Annotated[str, bpy.props.StringProperty(name="After", options={"HIDDEN", "SKIP_SAVE"})]
 
 
@@ -119,11 +113,6 @@ def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | 
     return MaterialDesign.active(call.context).bind(lambda design: design.required).bind(lambda tree: tree.editable).bind(found)
 
 
-def _after(tree: DesignTree, name: str, /) -> StageNode | GroupNode | None:
-    node = tree.nodes.get(name)
-    return node if isinstance(node, StageNode | GroupNode) else None
-
-
 def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
     """Finds the design of the active material, or gives the active object a new material with an empty one."""
 
@@ -148,34 +137,29 @@ def _known(name: str, /) -> Outcome[str]:
 
 
 @Operator.of(StageChoice, condition=ACTIVE_OBJECT & Offered(), invoke=Popup.dialog(), icon="ADD")
-def add_design_stage(call: Call[StageChoice]) -> Outcome[OperatorResult]:
-    """Adds a stage to the active material's design, or starts a new material from it."""
+def add_design_step(call: Call[StageChoice]) -> Outcome[OperatorResult]:
+    """Adds a stage or another design as a step of the active material's design, or starts a new material from it. The named fields of a design stay open to change here."""
     form = call.properties
-    name, _, base = form.stage.partition(".")
-    grown = _known(name).bind(lambda _: _grown(call.context, label(name)))
-    return grown.map(lambda tree: tree.add(name, base, after=_after(tree, form.after))).map(lambda _: Finished())
-
-
-@Operator.of(DesignChoice, condition=ACTIVE_OBJECT & Offered(), invoke=Popup.dialog(), icon="NODETREE")
-def lay_material_design(call: Call[DesignChoice]) -> Outcome[OperatorResult]:
-    """Lays another design as one step of the active material's design, with its named fields open to change here."""
-    form = call.properties
-    held = next((tree for tree in design_trees() if tree.name == form.design), None)
+    name, _, base = form.step.partition(".")
+    shared = next((tree for tree in design_trees() if tree.name == form.step), None)
 
     def opened(library: MaterialLibrary, /) -> Outcome[DesignTree]:
-        chain = library.listing.chains.get(form.design)
-        if chain is None:
-            return Error(Fault.of(Reason.ABSENT, "library", member=form.design))
+        chain = library.listing.chains[form.step]
         held = {"formed": chain} if isinstance(chain, list) else {"formed": stated(chain, "stages"), "fields": stated(chain, "fields") or {}}
         with ExitStack() as scope:
-            made = DesignTree.new(form.design, scene_unit(call.context), scope)
+            made = DesignTree.new(form.step, scene_unit(call.context), scope)
             return commit(Design.read(library, held).bind(lambda read: made.bind(lambda tree: tree.place(read).map(lambda _: tree))), scope)
 
-    def laid(tree: DesignTree, shared: DesignTree, /) -> Outcome[GroupNode]:
-        return Error(Fault.of(Reason.INVALID, tree, f"{shared.name} lays it already")) if shared.lays(tree) else Ok(tree.lay(shared, after=_after(tree, form.after)))
+    def added(laid: DesignTree | None, tree: DesignTree, /) -> Outcome[OperatorResult]:
+        after = tree.nodes.get(form.after)
+        behind = after if isinstance(after, StageNode | GroupNode) else None
+        if laid is not None and laid.lays(tree):
+            return Error(Fault.of(Reason.INVALID, tree, f"{laid.name} lays it already"))
+        return Ok(tree.add(name, base, after=behind) if laid is None else tree.lay(laid, after=behind)).map(lambda _: Finished())
 
-    found = Ok(held) if held is not None else LIBRARY[call.addon]().bind(opened)
-    return found.bind(lambda shared: _grown(call.context, shared.name).bind(lambda tree: laid(tree, shared))).map(lambda _: Finished())
+    shipped = offered_listing().map(lambda listing: form.step in listing.chains).default_value(value=False)
+    step = Ok(shared) if shared is not None else LIBRARY[call.addon]().bind(opened) if shipped else _known(name).map(lambda _: None)
+    return step.bind(lambda laid: _grown(call.context, label(name) if laid is None else laid.name).bind(partial(added, laid)))
 
 
 @Operator.of(condition=ACTIVE_OBJECT & Offered(), icon="DUPLICATE")

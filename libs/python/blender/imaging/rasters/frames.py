@@ -1,4 +1,4 @@
-"""Rectangles, pixel rasters, and quads from the bottom left, projective homographies, ST maps, filtered warps, and displacement through smoothed, sloped, and tapped fields."""
+"""Rectangles, pixel rasters, and quads from the bottom left, projective homographies, ST maps, filtered warps, displacement, and slopes and samples of a field."""
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
@@ -10,7 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from scipy.ndimage import gaussian_filter, map_coordinates, sobel
+from scipy.ndimage import map_coordinates
 
 from rasm.rasters.files.buffers import checked, pixels
 from rasm.records.faults import Fault, Outcome, Reason
@@ -240,16 +240,33 @@ def _projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) 
     return numpy.concatenate((numpy.where(covered, planar, 0.0), numpy.where(covered, samples[..., 2:], 0.0)), axis=-1)
 
 
-def softened(plane: NDArray[numpy.float64], raster: Raster, radius: float, *, periodic: bool = False) -> NDArray[numpy.float64]:
-    """Returns `plane` over `raster` blurred by a Gaussian of `radius` global units, with optional periodic neighbors."""
-    return gaussian_filter(plane, radius / raster.step[::-1], axes=(0, 1), mode="wrap" if periodic else "nearest")
+def slope[P: (numpy.float32, numpy.float64)](
+    plane: NDArray[P], step: "tuple[float, float] | NDArray[numpy.float64]", /, *, covered: NDArray[numpy.bool] | None = None, periodic: tuple[bool, bool] = (False, False)
+) -> NDArray[P]:
+    """Finds how far a field rises for each unit to the right and down, from the covered pixels beside each one.
 
+    Args:
+        plane: Rows and columns of values, the top row first.
+        step: Width and height of a pixel, as `Raster.step` has them.
+        covered: Pixels that hold a value, every one by default.
+        periodic: Whether the rows, and the columns, go on at the opposite side.
 
-def slope(plane: NDArray[numpy.float64], raster: Raster, *, periodic: bool = False) -> NDArray[numpy.float64]:
-    """Returns the XY Sobel gradient of a scalar plane per global unit, with optional periodic neighbors."""
-    dx, dy = raster.step
-    mode = "wrap" if periodic else "nearest"
-    return numpy.stack((sobel(plane, axis=1, mode=mode) / (8.0 * dx), -sobel(plane, axis=0, mode=mode) / (8.0 * dy)), axis=-1)
+    Returns:
+        Both slopes of each pixel, 0 along a way where no neighbor is covered.
+    """
+    held = numpy.ones(plane.shape, dtype=numpy.bool) if covered is None else covered
+
+    def risen(axis: int, /) -> NDArray[P]:
+        places, size = numpy.arange(plane.shape[axis]), plane.shape[axis]
+
+        def beside(way: int, /) -> tuple[NDArray[P], NDArray[numpy.bool]]:
+            inside = numpy.expand_dims((places + way == (places + way) % size) | periodic[axis], 1 - axis)
+            return way * (numpy.take(plane, places + way, axis=axis, mode="wrap") - plane), numpy.take(held, places + way, axis=axis, mode="wrap") & inside
+
+        (ahead, reached), (behind, left) = beside(1), beside(-1)
+        return (ahead * reached + behind * left) / (float(step[1 - axis]) * numpy.maximum(1.0, reached.astype(plane.dtype) + left))
+
+    return numpy.stack((risen(1), risen(0)), axis=-1, dtype=plane.dtype)
 
 
 def tapped(plane: NDArray[numpy.float64], raster: Raster, points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
@@ -287,4 +304,4 @@ def displaced(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "displaced", "resampled", "slope", "softened", "tapped"]
+__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "displaced", "resampled", "slope", "tapped"]

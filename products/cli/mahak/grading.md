@@ -385,7 +385,7 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 [COMMANDS]:
 - `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes
 - `mahak draw SUBJECT --width 0.02 0.3 --light raking` draws a design or map set for its maker, and `--view sheet hand loupe` as a study shows it
-- `mahak capture SETTINGS` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
+- `mahak capture SHOOT` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
 - `mahak` alone lists the latest grade of each subject and what the scale of each judge is worth
 
 ### [06.1]-[ROUNDS]
@@ -602,7 +602,6 @@ Eleven measures of `appearance` together agree with a blind eye ranking in 72 pe
 What each tool gives today:
 - `scene.py`: values not finite, outside limits, black or flat, mean color at 0.25, 1 and 4 mm a texel (limit 0.03) and flicker (limit 0.01)
 - `analysis/texture.py` of `rasm-rasters`: twelve measures, each over what tells two crops of the reference apart
-- `close/measure.py`: sharpness, tone, hue spread and roughness spread of the sets, in `close/measured.json`
 
 What is missing: macro photographs with a known width for `loupe` and `microscope`.
 

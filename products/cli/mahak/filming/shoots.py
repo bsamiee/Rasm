@@ -158,7 +158,7 @@ class Reached(Stated, frozen=True, kw_only=True):
     within: Positive = msgspec.field(name="within_s", default=30.0)
 
 
-class Grade(Stated, frozen=True, kw_only=True):
+class ColorDecision(Stated, frozen=True, kw_only=True):
     """What a colorist or a scanner did to finished light with its white at 1, in the numbers of an ASC color decision list. A power below 1 flattens and an offset lifts black."""
 
     slope: tuple[NonNegative, NonNegative, NonNegative] = (1.0, 1.0, 1.0)
@@ -201,7 +201,7 @@ class Take(Stated, frozen=True, kw_only=True):
     begins: NonNegative | Reached = 0.0
     slowdown: Positive = 1.0
     transfer: Transfer = Transfer.LIGHT
-    grade: Grade | None = None
+    grade: ColorDecision | None = None
     inset: tuple[Whole, Whole] = msgspec.field(name="inset_px", default=(0, 0))
     foot: Whole = msgspec.field(name="foot_px", default=0)
     stills: tuple[NonNegative, ...] = msgspec.field(name="stills_s", default=())
@@ -229,7 +229,7 @@ class Take(Stated, frozen=True, kw_only=True):
         return {name: ground if isinstance(ground, int | float | str | Footage) else ground[(piece - 1) % len(ground)] for name, ground in held.items()}
 
 
-class Setting(Stated, frozen=True, kw_only=True):
+class Shoot(Stated, frozen=True, kw_only=True):
     """A scene and every clip taken of it.
 
     `scene` holds the solvers and layers of a scene document. What a take decides stands in it as `{"take": "camera"}`,

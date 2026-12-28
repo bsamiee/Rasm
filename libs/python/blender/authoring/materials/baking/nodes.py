@@ -25,15 +25,14 @@ from rasm.materials.surfaces.closures import closure_lanes, closure_openpbr, clo
 from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import geometry_normal
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, vector_math
-from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.groups.definitions import group_input
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.geometry.fields import named_attribute
+from rasm.nodes.groups.definitions import group_input, node_group
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import emptied, new_group_node, new_node, remove_item, tree_of
 from rasm.nodes.trees.links import interface_of, links_of, new_link
-from rasm.rasters.analysis.texture import height_slope
+from rasm.rasters.frames import slope
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.transactions import unwrap
 from rasm.textures.errors import TextureReason
@@ -179,7 +178,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         planes[name][down[part], across[part]] = lanes
         if "height" not in planes:
             return planes
-        rise = height_slope(planes["height"][..., 0], covered, pitch) if pitch > 0.0 else numpy.zeros((1, 1, 2), numpy.float32)
+        rise = slope(planes["height"][..., 0], (pitch, pitch), covered=covered) if pitch > 0.0 else numpy.zeros((1, 1, 2), numpy.float32)
         return planes | {name: planes[name] + rise if name in planes else rise for name in ("slope", "coat_slope")} | {"coat_height": planes["height"]}
 
 
@@ -327,10 +326,14 @@ def _lit(scope: ExitStack, uv_map: str, flat: bpy.types.ShaderNodeTree, /) -> Ou
         color = inlet(light, "Color")
         unwrap(write(color, {"default_value": (0.0, 0.0, 0.0, 1.0)}))
         unwrap(new_link(flat, outlet(light), inlet(leaving, 0)))
-        fields = unwrap(field_tree(scope, shown, tuple(socket for socket, _ in wires.values())).bind(partial(new_group_node, flat))) if shown else None
-        for name, (_, wire) in wires.items() if fields is not None else ():
-            unwrap(new_link(flat, wire, inlet(fields, name)))
-        passes = () if fields is None else tuple(outlet(fields, index) for index in range(len(shown)))
+
+        def fed() -> tuple[bpy.types.NodeSocket, ...]:
+            fields = unwrap(field_tree(scope, shown, tuple(socket for socket, _ in wires.values())).bind(partial(new_group_node, flat)))
+            for name, (_, wire) in wires.items():
+                unwrap(new_link(flat, wire, inlet(fields, name)))
+            return tuple(outlet(fields, index) for index in range(len(shown)))
+
+        passes = fed() if shown else ()
 
         def worn(material: bpy.types.Material, /) -> Outcome[_Worn]:
             tree = unwrap(tree_of(material))

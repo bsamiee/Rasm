@@ -135,8 +135,14 @@ class CustomProperty(msgspec.Struct, frozen=True):
 
     @staticmethod
     def equal(held: Value | BpyStruct, desired: object, /) -> bool:
-        """Compares exactly, a data-block with the name a record keeps of it."""
-        return (IdName.of(held) if isinstance(held, bpy.types.ID) and isinstance(desired, IdName) else held) == desired
+        """Compares exactly, a data-block with the name a record keeps of it, and bytes with their base64."""
+        match held, desired:
+            case bpy.types.ID() as block, IdName():
+                return IdName.of(block) == desired
+            case str(), bytes() as raw:
+                return held == b64encode(raw).decode("ascii")
+            case _:
+                return held == desired
 
     def write(self, holder: RnaOwner, value: Assignable, /) -> Outcome[Option[Value | BpyStruct]]:
         """Writes a number in the type the property has, and has what a driver reads from it evaluated again."""
@@ -352,10 +358,10 @@ def traced(owner: RnaOwner, values: Mapping[str, Held], /) -> tuple[WriteReport,
     return report, own | {(root, path): held for path, held in beside.items() if path not in paths and not within(path, paths) and (path not in after or after[path] != held)}
 
 
-def replaced(owner: RnaOwner, values: Mapping[str, Held], /) -> dict[Address, Held]:
-    """Reads what a write replaces, by data-block and path, a collection with all that its items hold."""
+def replaced(owner: RnaOwner, paths: Iterable[str], /) -> dict[Address, Held]:
+    """Reads what a write to the paths replaces, by data-block and path, a collection with all that its items hold."""
     root, prefix = anchor(owner)
-    found = {path: held for path, _ in flattened(values) for held in held_at(owner, path).to_list()}
+    found = {path: held for path in paths for held in held_at(owner, path).to_list()}
     whole = tuple(path for path, held in found.items() if isinstance(held, Items))
     return {(root, joined(prefix, path)): held for path, held in found.items() if not within(path, whole)}
 

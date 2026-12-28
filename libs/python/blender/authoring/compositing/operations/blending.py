@@ -16,8 +16,7 @@ from rasm.compositing.operations.masks import Mask, MaskSource
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import group_input, node_group, NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItems
 from rasm.nodes.interfaces.panels import Interface

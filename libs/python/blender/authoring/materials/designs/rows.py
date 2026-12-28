@@ -22,11 +22,10 @@ from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.baking import bake_material_design, bake_shader_nodes, export_material_atlas, export_material_textures, import_material_atlas, receiving_maps
 from rasm.materials.designs.commands import (
-    add_design_stage,
+    add_design_step,
     edit_material_design,
     enter_design_group,
     follow_design_field,
-    lay_material_design,
     measure_design_relief,
     move_design_stage,
     open_material_design,
@@ -61,8 +60,7 @@ class DesignRows(msgspec.Struct, frozen=True):
     def declarations(self, addon: Addon, /) -> Declarations:
         """Registers the classes designs are saved with, the menus that add nodes, and every command the rows press."""
         commands = (
-            add_design_stage,
-            lay_material_design,
+            add_design_step,
             vary_material_design,
             move_design_stage,
             remove_design_stage,
@@ -130,7 +128,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
             return
         if place is not None:
             actions = body.row(align=True)
-            press(actions, add_design_stage, "Add After", after=node.name)
+            press(actions, add_design_step, "Add After", after=node.name)
             press(actions, measure_design_relief, "Measure Relief Here", node=node.name)
         if isinstance(node, StageNode):
             node.draw_controls(context, body, partial(connect, node))
@@ -147,7 +145,8 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
         relief = next((link.from_node for link in tree.links if isinstance(link.to_node, OutputNode) and link.to_socket is not None and link.to_socket.identifier == "relief"), None)
         for run in tree.runs:
             for at, node in enumerate(run):
-                step(node, (at, len(run)), measured=node == relief)
+                if isinstance(node, StageNode | GroupNode):
+                    step(node, (at, len(run)), measured=node == relief)
         fields = tuple(node for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
         if fields:
             layout.label(text="Fields")
@@ -158,8 +157,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     if design is not None:
         layout.template_ID(design, "tree", text="Design")
     row = layout.row(align=True)
-    press(row, add_design_stage, "Add Stage")
-    press(row, lay_material_design, "Lay Design")
+    press(row, add_design_step, "Add Step")
     if tree is not None:
         press(row, edit_material_design, "Edit Nodes")
         if tree.library is not None or tree.users > 1:

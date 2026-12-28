@@ -34,7 +34,7 @@ class Kuwahara(CompositorRecord, frozen=True, kw_only=True):
     """Painterly smoothing measured over the frame, so strokes keep their size at every resolution."""
 
     type: Annotated[Input[str], NodeInput(node=bpy.types.CompositorNodeKuwahara, input="Type")] = "Anisotropic"
-    size: Annotated[Input[NonNegative], msgspec.Meta(description="Stroke radius over greater frame side", extra={"usual": (0.001, 0.02)})] = 1 / 320
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Stroke radius over greater frame side", extra={"usual": (0.001, 0.02)})] = 1 / 320
     anisotropic: Anisotropic = Anisotropic()
     classic: Classic = Classic()
 
@@ -43,7 +43,7 @@ class Kuwahara(CompositorRecord, frozen=True, kw_only=True):
         """Places the Kuwahara node with its lengths converted to pixels."""
         controls = (
             ("Type", self.type),
-            ("Size", inputs.space.pixels(self.size)),
+            ("Size", inputs.space.pixels(self.radius)),
             ("Uniformity", math("ROUND", inputs.space.pixels(self.anisotropic.uniformity))),
             ("Sharpness", self.anisotropic.sharpness),
             ("Eccentricity", self.anisotropic.eccentricity),
@@ -55,7 +55,7 @@ class Kuwahara(CompositorRecord, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 kuwahara: Final = CompositorEffect(
-    Kuwahara, category="Filter", main=(Kuwahara.size,), mix=Mix.RESULT, synonyms=("paint", "painterly", "oil paint", "watercolor", "brush", "smooth", "simplify", "illustration")
+    Kuwahara, category="Filter", main=(Kuwahara.radius,), mix=Mix.RESULT, synonyms=("paint", "painterly", "oil paint", "watercolor", "brush", "smooth", "simplify", "illustration")
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

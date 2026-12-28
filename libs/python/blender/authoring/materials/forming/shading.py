@@ -12,7 +12,7 @@ from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.normals import Orientation
 from rasm.nodes.expressions.textures import AmbientOcclusion, Bevel, Raycast, WhiteNoise
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

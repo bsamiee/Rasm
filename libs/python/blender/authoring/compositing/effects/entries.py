@@ -319,10 +319,8 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
         owner = self.owner
         if enables is None or not isinstance(owner, bpy.types.SceneCompositorEffect):
             return Ok(False)
-        before = Enabled.read(owner)
         with ExitStack() as rollback:
-            rollback.callback(lambda: unwrap(Enabled.write(owner, before)))
-            return commit(Enabled.write(owner, enables), rollback, scope)
+            return commit(Enabled.write(owner, enables, scope=rollback), rollback, scope)
 
     # --- [SCENE]
 

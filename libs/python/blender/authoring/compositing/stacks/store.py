@@ -32,7 +32,7 @@ from rasm.nodes.trees.editing import group_tree, new_group, new_node, set_group_
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.records.transactions import commit, remove_on_exit, unwrap
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import add_effect, duplicate_effect, Enabled, move_effect, remove_effect
 from rasm.render.files.nodes import output_ports, OutputPorts, render_layers
 from rasm.render.view_layers.passes import enable_passes, PassFlags, PassRequest
@@ -309,9 +309,15 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
             made = OWNERSHIP.acquire(self.effects.namespace, partial(new_group, bpy.types.CompositorNodeTree, name), source=self.effects.scene, scope=rollback)
             return commit(made.bind(lambda tree: placed(tree, rollback)), rollback, scope)
 
-    def write(self, stack: LayerStack, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
-        """Gives these layers to the stack that runs, or to a new one where the scene has none, answering whether anything changed."""
-        return self.find().map(lambda held: held.write(stack, scope=scope)).default_with(lambda _: self.add(stack, scope=scope).map(lambda _: True))
+    def write(self, stack: LayerStack, /, *, enables: frozenset[Enabled] | None = None, files: bool = True, scope: ExitStack | None = None) -> Outcome[bool]:
+        """Gives these layers to the stack that runs, or to a new one where the scene has none, answering whether anything changed.
+
+        The stack runs in the evaluations given, or in those it did. `files` is whether a new one writes its layers to a file.
+        """
+        with ExitStack() as rollback:
+            wrote = self.find().map(lambda held: held.write(stack, scope=rollback)).default_with(lambda _: self.add(stack, files=files, scope=rollback).map(lambda _: True))
+            flagged = wrote if enables is None else combined(wrote, wrote.bind(lambda _: self.find())).bind(lambda changed, held: Enabled.write(held.owner, enables, scope=rollback).map(lambda ran: changed or ran))
+            return commit(flagged, rollback, scope)
 
     def switch(self, name: str, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Runs a stack in place of the one that runs now, answering whether another one did."""
@@ -325,14 +331,10 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
         return combined(self.find(name), self.find()).bind(switched)
 
     def _run(self, held: PlacedStack, enables: frozenset[Enabled], rollback: ExitStack, /) -> Outcome[None]:
-        def flagged(stack: PlacedStack) -> Outcome[bool]:
-            before = Enabled.read(stack.owner)
-            rollback.callback(lambda: unwrap(Enabled.write(stack.owner, before)))
-            return Enabled.write(stack.owner, enables if stack.owner == held.owner else frozenset())
-
         effects = self.effects.scene.compositor_effects
         rollback.callback(move_effect, self.effects.scene, held.owner, effects.find(held.owner.name))
-        return accumulated(map(flagged, self.entries())).bind(lambda _: move_effect(self.effects.scene, held.owner, 0)).bind(lambda _: write(effects, {"active": held.owner})).map(lambda _: None)
+        flagged = (Enabled.write(stack.owner, enables if stack.owner == held.owner else frozenset(), scope=rollback) for stack in self.entries())
+        return accumulated(flagged).bind(lambda _: move_effect(self.effects.scene, held.owner, 0)).bind(lambda _: write(effects, {"active": held.owner})).map(lambda _: None)
 
     def duplicate(self, name: str, /, *, scope: ExitStack | None = None) -> Outcome[PlacedStack]:
         """Adds a copy of a stack, with its values, keyframes and every node in it, that runs in place of it."""

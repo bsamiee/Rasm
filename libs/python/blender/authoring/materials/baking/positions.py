@@ -272,7 +272,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 _placed=_split(matrix, Vector(), unit)[1],
                 _mesh=body,
                 _paint=_Paint.of(receiver, mesh, rows, groups),
-                _sheltered=None if reach is None else (Openness(reach=reach, error=error), _surroundings(((body, placed), *around))),
+                _sheltered=None if reach is None else (Openness(toward=(0.0, 0.0, 1.0), reach=reach, error=error), _surroundings(((body, placed), *around))),
             )
 
             def joined(shape: MeshShape, scene: MeshScene, /) -> Outcome[Self]:
@@ -356,11 +356,11 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         part = (window.left, window.top, window.width, window.height)
 
         def formed(asked: Openness, /) -> Outcome[Plane]:
-            measures = combined(atlas.curvature((finest * atlas.pitch,), part), atlas.openness(self._scene, asked, part))
-            return measures.map(lambda curved, sky: numpy.concatenate((curved[0], sky[0][..., 3:]), axis=-1))
+            texels = atlas.texels(part, scene=self._scene)
+            return combined(texels.curvature((finest * atlas.pitch,)), texels.openness(asked)).map(lambda curved, sky: numpy.concatenate((curved[0], sky[0][..., 3:]), axis=-1))
 
         def placed(sites: NDArray[numpy.void], charts: NDArray[numpy.uint32], /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32], Plane, Plane | None]]:
-            points = self._scene.positions(sites[sites["coverage"] != 0.0], space=self._space)
+            points = self._scene.at(sites[sites["coverage"] != 0.0]).positions(space=self._space)
             return combined(points, Ok(None) if self._sheltered is None else formed(self._sheltered[0])).map(lambda places, form: (sites, charts, places, form))
 
         return atlas.sites(part).bind(lambda found: placed(*found))

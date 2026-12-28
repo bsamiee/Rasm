@@ -18,7 +18,7 @@ from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.conditions import menu_switches
 from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.expressions.zones import combine_bundle, separate_bundle
-from rasm.nodes.groups.functions import GroupFunction, node_group
+from rasm.nodes.groups.definitions import GroupFunction, node_group
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 
 # --- [TYPES] ----------------------------------------------------------------------------

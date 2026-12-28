@@ -11,10 +11,9 @@ from rasm.compositing.operations.coordinates import FrameSpace, uv_mapped, WarpS
 from rasm.compositing.operations.filters import statistic
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import compare, switch
-from rasm.nodes.expressions.matrices import invert_matrix, project_point
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, positive, set_alpha, vector_math, vector_rotate
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, invert_matrix, math, positive, project_point, set_alpha, vector_math, vector_rotate
 from rasm.nodes.expressions.zones import repeat_zone
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.rasters.arithmetic import Namespace
 from rasm.rasters.camera.panoramas import ImagePoint

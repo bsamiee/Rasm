@@ -50,8 +50,8 @@ from rasm.compositing.operations.optics import Iris
 from rasm.datablocks.animation.curves import sample
 from rasm.datablocks.ids.references import IdName
 from rasm.image_data.color import display_view
-from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.geometry.fields import named_attribute
 from rasm.nodes.settings.curves import CurvePoints
 from rasm.rasters.color.film import Film
 from rasm.rasters.files.formats import Storage

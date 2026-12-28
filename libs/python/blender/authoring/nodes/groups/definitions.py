@@ -1,23 +1,30 @@
-"""Group definitions: an interface, a graph and the tree they are installed as."""
+"""Group definitions, from expressions or from a function: an interface, a graph and the tree they are installed as."""
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from functools import partial
-from types import MappingProxyType
-from typing import overload
+from enum import Enum
+from functools import cached_property, partial
+import inspect
+from itertools import starmap
+from pkgutil import resolve_name
+from types import FunctionType, MappingProxyType
+from typing import get_type_hints, overload, Protocol, TypeIs
 
 import bpy
-import msgspec.structs
+from expression import Error, Ok
+import msgspec
 
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.groups.graphs import Graph, GroupDefinition, INPUTS, Node, OUTPUTS
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.expressions.values import Expr, Input, socket_type_of
+from rasm.nodes.groups.graphs import digest, Graph, GroupDefinition, INPUTS, Node, OUTPUTS, RESULT
+from rasm.nodes.interfaces.controls import item_key, Part, parts
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.panels import Interface, shown
 from rasm.nodes.interfaces.socket_types import StructureType
-from rasm.nodes.interfaces.sockets import NodeInput, Socket
-from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.interfaces.sockets import NodeInput, Socket, takes_expression
+from rasm.nodes.settings.contents import EditorSettings, NodeContent
 from rasm.nodes.trees.editing import new_group_node
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.layout import LOCATION
@@ -172,6 +179,96 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         return in_edit(namespace, lambda edit: edit.place(self, node), scope)
 
 
+class Body[**P](Protocol):
+    """Named function that builds the outputs of a group, read by its name and declaring module."""
+
+    __name__: str
+    __module__: str
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Input | Mapping[Identifier, Input]:
+        """Builds the group outputs over its input expressions."""
+
+
+class GroupFunction[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+    """Node group `node_group` declares from a function, placed by calling it like the function.
+
+    A parameter given a record, or a tuple of records, is a panel holding a socket for each
+    control. The body receives the same record with every control reading its socket, and
+    records of other classes, order or fixed values get a definition of their own.
+    """
+
+    body: Body[P]
+    kind: type[bpy.types.NodeTree]
+    key: Identifier
+    name: str
+    members: Mapping[str, Value]
+    __signature__: inspect.Signature
+    definitions: dict[str, NodeGroup] = msgspec.field(default_factory=dict[str, NodeGroup])
+    """Definitions lowered so far, one under an empty name and one for every hash of values that build another graph."""
+
+    @property
+    def group(self) -> NodeGroup:
+        """Definition over the parameters' defaults."""
+        return self._defined(self.parameters)
+
+    @cached_property
+    def parameters(self) -> tuple[Part, ...]:
+        """Parameters at their defaults, an input socket for each that takes an expression or holds a value."""
+        hints = get_type_hints(self.body, include_extras=True)
+
+        def declared(held: inspect.Parameter, /) -> Part:
+            hint, default = hints.get(held.name, float), None if held.default is inspect.Parameter.empty else held.default
+            part = Part.of(held.name, default, hint)
+            linked = part.socket is None and takes_expression(hint)
+            return msgspec.structs.replace(part, socket=Socket(key=held.name, kind=bpy.types.NodeSocketFloat, default_value=default)) if linked else part
+
+        return tuple(map(declared, self.__signature__.parameters.values()))
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Expr:
+        """Places the group node over arguments bound like the body, read at its first output."""
+        return self._placed(None, self.__signature__.bind(*args, **kwargs).arguments)
+
+    def output(self, key: Identifier, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
+        """Places the group node over arguments bound like the body, read at the output of `key`."""
+        return self._placed(key, self.__signature__.bind(*args, **kwargs).arguments)
+
+    def _placed(self, key: Identifier | None, arguments: Mapping[str, object], /) -> Expr:
+        given = {part.name: msgspec.structs.replace(part, value=arguments[part.name]) for part in self.parameters if part.name in arguments}
+        fixed = (part for part in self.parameters if part.name in given and (part.socket is None or isinstance(given[part.name].value, NodeContent)))
+        forms = {part.name: form for part in fixed if (form := shaped(given[part.name])) != shaped(part)}
+        variant = f"_{digest(GroupFunction, forms).hex()[:16]}" if forms else ""
+        group = self._defined(tuple(given[part.name] if part.name in forms else part for part in self.parameters), variant)
+        inputs = {name: operand(control) for part in given.values() for name, control in part.controls() if control.value is not None and not isinstance(control.value, NodeContent)}
+        return group.node(inputs, next(group.interface.socket_items("OUTPUT")).key if key is None else key)
+
+    def _defined(self, parameters: tuple[Part, ...], variant: str = "", /) -> NodeGroup:
+        """Lowers the body over parameters, once for each variant."""
+
+        def mapped(result: Input | Mapping[Identifier, Input]) -> TypeIs[Mapping[Identifier, Input]]:
+            return isinstance(result, Mapping)
+
+        if variant in self.definitions:
+            return self.definitions[variant]
+        entered = shown(parameters)
+        read = {socket.key: group_input(socket) for socket in entered.input_sockets()}
+        given = inspect.BoundArguments(self.__signature__, {part.name: part.replaced(read) for part in parameters})
+        result = self.body(*given.args, **given.kwargs)
+        outputs = result if mapped(result) else {RESULT: result}
+        hint = None if outputs is result else get_type_hints(self.body, include_extras=True).get("return")
+
+        def exposed(item: Identifier, term: Input) -> Socket:
+            shape = socket_type_of(term)
+            port = Socket.of(item, shape if hint is None else hint).default_with(lambda: Socket(key=item, kind=shape))
+            return msgspec.structs.replace(port, structure_type=term.structure_type) if isinstance(term, Expr) and term.structure_type != "AUTO" else port
+
+        interface = msgspec.structs.replace(entered, outputs=tuple(starmap(exposed, outputs.items())))
+        match NodeGroup.of(f"{self.key}{variant}", interface, outputs, self.kind, name=self.name, members=self.members):
+            case Ok(group):
+                return self.definitions.setdefault(variant, group)
+            case Error(faults):
+                raise LookupError(self.key, faults)
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -181,6 +278,55 @@ def group_input(key: Identifier | Socket, socket_type: type[bpy.types.NodeSocket
     return Expr(kind=bpy.types.NodeGroupInput, socket=item, socket_type=shape, structure_type=structure, key=INPUTS)
 
 
+def shaped(part: Part, /) -> object:
+    """What of a part shapes the graph: a value no socket holds, and the content or absence of one no placement can pass."""
+    match part.value:
+        case NodeContent() as content:
+            return part.name, content.digest_form
+        case value if part.socket is not None:
+            return part.name, value is None
+        case Expr():
+            raise TypeError(f"{part.name} takes an expression and states no socket class")
+        case msgspec.Struct() | tuple() as held if not isinstance(held, IdName):
+            return part.name, type(held).__qualname__, tuple(map(shaped, parts(held, part.annotation)))
+        case FunctionType(__module__=module, __qualname__=title) as function if resolve_name(f"{module}:{title}") is function:
+            return part.name, title
+        case Enum(name=name) as member:
+            return part.name, type(member).__qualname__, name
+        case value:
+            return part.name, value
+
+
+def operand(control: Part, /) -> Input:
+    """Input a placement gives a control's socket."""
+
+    def literal(value: object) -> TypeIs[Value]:
+        return all(isinstance(lane, bool | int | float | str | IdName) for lane in (value if isinstance(value, tuple) else (value,)))
+
+    match control.value:
+        case Enum() as choice:
+            return MenuItem.of(choice).name
+        case Expr() as term:
+            return term
+        case value if literal(value):
+            return value
+        case value:
+            raise TypeError(f"{control.name} takes a value or an expression, not {value!r}")
+
+
+def node_group[**P](
+    kind: type[bpy.types.NodeTree], /, *, key: Identifier | None = None, name: str | None = None, members: Mapping[str, Value] = MappingProxyType({})
+) -> Callable[[Body[P]], GroupFunction[P]]:
+    """Declares a node group from a function, each record among its parameters a panel."""
+
+    def group(body: Body[P]) -> GroupFunction[P]:
+        title = body.__name__.lstrip("_")
+        own = item_key(body.__module__.rpartition(".")[2].lstrip("_"), title) if key is None else key
+        return GroupFunction(body=body, kind=kind, key=own, name=name or bpy.path.display_name(key or title), members=members, __signature__=inspect.signature(body))
+
+    return group
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["NodeGroup", "group_input"]
+__all__ = ["GroupFunction", "NodeGroup", "group_input", "node_group"]

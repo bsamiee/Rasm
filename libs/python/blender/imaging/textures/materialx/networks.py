@@ -26,12 +26,13 @@ class Network(msgspec.Struct, frozen=True):
 
     graph: GraphElement
 
-    def node(self, category: str, kind: str, /, name: str = "", **inputs: Operand) -> Node:
-        """Adds a node of a standard category returning `kind`, its overload chosen by what it reads."""
-        definition = self.definition(category, kind, inputs)
+    def node(self, category: str, kind: str, /, name: str = "", **inputs: Operand | None) -> Node:
+        """Adds a node of a standard category returning `kind`, its overload chosen by what it reads. An input given `None` keeps its default."""
+        stated = {port: value for port, value in inputs.items() if value is not None}
+        definition = self.definition(category, kind, stated)
         node = self.graph.addNode(category, self.graph.createValidChildName(name or category), kind)
         for port in definition.getActiveInputs():
-            if (value := inputs.get(port.getName())) is not None:
+            if (value := stated.get(port.getName())) is not None:
                 self.connect(node, port, value)
         return node
 

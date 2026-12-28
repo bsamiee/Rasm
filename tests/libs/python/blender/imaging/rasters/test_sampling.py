@@ -9,7 +9,7 @@ import pytest
 
 from rasm.rasters.camera.lenses import Aperture, Pupil
 from rasm.rasters.frames import Raster, Rectangle
-from rasm.rasters.sampling.integration import footprint, Population, Precision, Splats
+from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision, Splats
 from rasm.rasters.sampling.noise import Specks, uniforms
 from rasm.testing.outcomes import settled
 
@@ -21,7 +21,8 @@ from rasm.testing.outcomes import settled
 def test_the_mean_of_a_plane_over_a_pixel_is_its_value_at_the_center() -> None:
     """Samples fill the whole square of each pixel evenly."""
     raster = Raster(bounds=Rectangle(right=4.0, top=2.0), shape=(2, 4))
-    means = settled(footprint(lambda points: Ok((points @ [1.5, -0.5])[:, None]), raster, Precision(power=7, seed=11)))
+    precision = Precision(power=7, seed=11)
+    means = settled(Estimate.gathered(footprints(lambda points: Ok((points @ [1.5, -0.5])[:, None]), raster, precision), precision))
     numpy.testing.assert_allclose(means.value[..., 0], raster.centers @ [1.5, -0.5], atol=1e-2)
 
 
@@ -35,7 +36,8 @@ def test_population_coverage_matches_a_disc_split_by_an_offset_pixel_boundary() 
     disc = next(item for item in discs if item.cell in {(0, 0), (0, 1), (1, 0), (1, 1)} and all(item is other or math.dist(item.center, other.center) > 4 * item.radius for other in discs))
     (x, y), radius = disc.center, disc.radius
     image = Raster(bounds=Rectangle(left=x - 1.5 * radius, right=x + 2.5 * radius, bottom=y - radius, top=y + radius), shape=(2, 2))
-    estimate = settled(population.integrated(image, precision=Precision(power=11, seed=5), stream=3, paint=lambda tone: 0.2 + tone))
+    precision = Precision(power=11, seed=5)
+    estimate = settled(Estimate.gathered(population.sampled(image, precision=precision, stream=3, paint=lambda tone: 0.2 + tone), precision))
     cap = math.pi / 3 - math.sqrt(3) / 4
     expected = numpy.array([[(math.pi - cap) / 4, cap / 4]] * 2)
     numpy.testing.assert_allclose(estimate.value[..., 0], expected, atol=4e-3, rtol=0)

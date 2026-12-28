@@ -11,7 +11,6 @@ from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 from threading import current_thread, main_thread
-from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
@@ -33,7 +32,7 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
-from rasm.render.capture.frames import CompletedRender, FrameCapture, picture_hash, source_file
+from rasm.render.capture.frames import CompletedRender, FrameCapture, picture_hash, RenderOrigin, source_file
 from rasm.render.capture.slots import active_slot, save_lossless, save_render, selected, shown_slot, slot_picture, slots_of
 from rasm.render.execution.render import private_scenes, rendering
 from rasm.render.files.written import frame_files, Written
@@ -135,10 +134,10 @@ class Renders:
     # --- [SLOTS]
 
     @property
-    def held(self) -> Mapping[int, FrameCapture]:
+    def held(self) -> Mapping[int, RenderOrigin]:
         """What made each captured render some slot still holds, by its number."""
         self._live()
-        return MappingProxyType(self._captures)
+        return {number: capture.origin for number, capture in self._captures.items()}
 
     def number(self, slot: bpy.types.RenderSlot, /) -> int | None:
         """Returns the number of the captured render a slot holds, `None` for a picture nobody captured."""

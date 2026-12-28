@@ -56,7 +56,7 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         return " ".join((str(self.file), *(f"({fault})" for fault in self.faults)))
 
 
-class Sheet(msgspec.Struct, frozen=True, kw_only=True):
+class Piece(msgspec.Struct, frozen=True, kw_only=True):
     """A subject ready to draw, or one sheet of a print."""
 
     subject: str
@@ -83,18 +83,11 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
         nothing = Evidence(frames=(), identity=self.drawing.name, provenance=self.drawing.provenance)
         evidence = await renderer.drawn(self.drawing, windows) if windows else Ok(nothing)
 
-        def filed(held: Evidence, /) -> Outcome[tuple[Outcome[Picture], ...]]:
+        def kept(held: Evidence, /) -> Outcome[tuple[Outcome[Picture], ...]]:
             written = completed(read_bytes(path).bind(partial(atomic_write, files[frame.match])) for frame, path in held.frames)
             return written.map(lambda _: tuple(self._picture(frame, files[frame.match], held) for frame in frames))
 
-        def kept() -> Outcome[tuple[Outcome[Picture], ...]]:
-            return evidence.bind(filed)
-
-        match await to_thread.run_sync(kept):
-            case Ok(pictures):
-                return pictures
-            case Error() as refused:
-                return (refused,)
+        return (await to_thread.run_sync(lambda: evidence.bind(kept))).default_with(lambda faults: (Error(faults),))
 
     def _picture(self, frame: Frame, file: Path, held: Evidence, /) -> Outcome[Picture]:
         whole = frame.view.shot.whole if frame.view is not None else 0
@@ -162,26 +155,26 @@ async def draw(
     looked, drawing = sources or Sources(), machines or Machines()
     catalog = looked.catalog(folders.cache)
 
-    def ready() -> tuple[Outcome[Sheet], ...]:
+    def ready() -> tuple[Outcome[Piece], ...]:
         with looked.snapshot() as library:
             read = tuple(named.bind(partial(prepared, library)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
-        return tuple(sheet for outcome in read for sheet in (tuple(map(Ok, outcome.ok)) if isinstance(outcome, Ok) else (outcome,)))
+        return tuple(piece for outcome in read for piece in (tuple(map(Ok, outcome.ok)) if isinstance(outcome, Ok) else (outcome,)))
 
     match await drawing.opened(folders.cache):
         case Error(faults):
             yield Error(faults)
             return
         case Ok(renderer):
-            sheets = await to_thread.run_sync(ready)
+            pieces = await to_thread.run_sync(ready)
 
-    async def pictured(sheet: Outcome[Sheet], /) -> tuple[Outcome[Picture], ...]:
-        match sheet:
+    async def pictured(piece: Outcome[Piece], /) -> tuple[Outcome[Picture], ...]:
+        match piece:
             case Ok(held):
                 return await held.drawn(renderer, frames, output, chosen.seed)
             case Error() as refused:
                 return (refused,)
 
-    for group in batched(sheets, drawing.workers, strict=False):
+    for group in batched(pieces, drawing.workers, strict=False):
         for outcome in chain.from_iterable(await gathered(*map(pictured, group))):
             yield outcome
 
@@ -204,14 +197,14 @@ def framed(across: float, light: Light, /, *, pixels: int, thickness: float | No
     )
 
 
-def prepared(library: Outcome[Shaders], subject: Subject, /) -> Outcome[tuple[Sheet, ...]]:
+def prepared(library: Outcome[Shaders], subject: Subject, /) -> Outcome[tuple[Piece, ...]]:
     """Forms the surfaces of a subject, one for each sheet of a print, or refuses pictures, which need no drawing."""
 
-    def sheets(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[Sheet, ...]]:
+    def pieces(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[Piece, ...]]:
         match held:
             case Evidence():
                 return Error(Fault.of(Reason.OUTSIDE, "draw", subject.word, member="a design or a map set"))
-            case pieces:
-                return Ok(tuple(Sheet(subject="-".join(filter(None, (subject.name, piece))), drawing=drawing) for piece, drawing in pieces.items()))
+            case drawings:
+                return Ok(tuple(Piece(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))
 
-    return subject.source.shown(subject.name, library.map(lambda source: partial(formed, source))).bind(sheets)
+    return subject.source.shown(subject.name, library.map(lambda source: partial(formed, source))).bind(pieces)

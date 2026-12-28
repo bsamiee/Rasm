@@ -18,7 +18,7 @@ import PyOpenColorIO
 
 from rasm.bindings.library import Progress
 from rasm.bindings.metal import Queue, Texture, Volume
-from rasm.mahak.filming.settings import Camera, filled, Footage, Ground, Reached, Setting, Take, Transfer
+from rasm.mahak.filming.shoots import Camera, filled, Footage, Ground, Reached, Shoot, Take, Transfer
 from rasm.mahak.subjects.captures import Capture, Captures, MANIFEST
 from rasm.mahak.subjects.sources import Provenance, Route
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
@@ -53,7 +53,7 @@ class Clips(msgspec.Struct, frozen=True, kw_only=True):
         return f"{self.manifest} ({self.subject} {self.take}, {self.clips} clips of {self.pictures} pictures)"
 
 
-class Stage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class Libraries(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """The device of this Mac with the library that draws and the one that solves, on one queue. A scene without solvers needs the first alone. `progress` stops both from any thread."""
 
     queue: Queue
@@ -62,7 +62,7 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     progress: Progress = msgspec.field(default_factory=Progress)
 
     @classmethod
-    def open(cls) -> "Outcome[Stage]":
+    def open(cls) -> "Outcome[Libraries]":
         """Opens both libraries without a window."""
         return Queue.open().bind(lambda queue: EffectLibrary.open(queue).map(lambda effects: cls(queue=queue, effects=effects, solvers=SolverLibrary.open(queue))))
 
@@ -81,7 +81,7 @@ class Run(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [SCENES]
 
 
-def staged(stage: Stage, setting: Setting, take: Take, folder: Path, piece: int, /) -> Outcome[Run]:
+def run_of(libraries: Libraries, shoot: Shoot, take: Take, folder: Path, piece: int, /) -> Outcome[Run]:
     """States one run of a take: its layers once for each camera and ground, as a scene draws alike layers once."""
     stems = {".".join(filter(None, (name, key, str(piece)))): (camera, key, ground) for name, camera in take.cameras.items() for key, ground in take.behind(camera, piece).items()}
     grounds = {msgspec.json.encode(ground).decode(): ground for _, _, ground in stems.values()}
@@ -102,22 +102,22 @@ def staged(stage: Stage, setting: Setting, take: Take, folder: Path, piece: int,
         return accumulated(starmap(placed, enumerate(layers)))
 
     def shown(stem: str, camera: Camera, key: str, last: Layer, /) -> tuple[Capture, str]:
-        width, distance, specimen = camera.width, camera.distance(take.size[0]), f"{setting.name}, piece {piece}"
+        width, distance, specimen = camera.width, camera.distance(take.size[0]), f"{shoot.name}, piece {piece}"
         return Capture(file=f"{stem}.mkv", view=take.view, setting=key, specimen=specimen, rate=take.rate, slowdown=take.slowdown, width=width, distance=distance), f"{last.name}.{last.outputs[0]}"
 
     def read(scene: dict[str, object], solvers: dict[str, object], clips: tuple[tuple[Layer, ...], ...], solving: SolverLibrary | None, /) -> Outcome[Run]:
         document = {"history": 0, **scene, "solvers": solvers, "layers": tuple(chain.from_iterable(clips)), "size": take.size, "rate": take.rate * take.slowdown}
         endings = tuple(shown(stem, camera, key, layers[-1]) for (stem, (camera, key, _)), layers in zip(stems.items(), clips, strict=True))
-        made = Scene.read(document, stage.effects.catalog, None if solving is None else solving.native.records, folder=folder)
+        made = Scene.read(document, libraries.effects.catalog, None if solving is None else solving.native.records, folder=folder)
         return made.map(lambda scene: Run(scene=scene, solvers=solving, grounds=grounds, clips=endings))
 
     def played(scene: dict[str, object], /) -> Outcome[Run]:
         solvers = converted_value(dict[str, object], "solvers", scene.get("solvers", {})).bind(lambda solvers: filled(solvers, supplies, "solvers"))
         layers = converted_value(Annotated[tuple[Layer, ...], msgspec.Meta(min_length=1)], "layers", scene.get("layers", ()))
         clips = layers.bind(lambda layers: accumulated(clip(layers, stem, camera, ground) for stem, (camera, _, ground) in stems.items()))
-        return combined(solvers, clips, stage.solvers if scene.get("solvers") else Ok(None)).bind(partial(read, scene))
+        return combined(solvers, clips, libraries.solvers if scene.get("solvers") else Ok(None)).bind(partial(read, scene))
 
-    return changed(setting.scene, take.changes).bind(played) if lacking is None else Error(Fault.of(Reason.ABSENT, lacking.parent, member=lacking.name))
+    return changed(shoot.scene, take.changes).bind(played) if lacking is None else Error(Fault.of(Reason.ABSENT, lacking.parent, member=lacking.name))
 
 
 def began(playback: Playback, take: Take, progress: Progress, /) -> Outcome[float]:
@@ -154,7 +154,7 @@ def light_of(path: Path, /) -> Outcome[Plane]:
     return read_file(path, config).bind(lambda image: space_processor(config, image.colorspace, REC709_SCENE).map(lambda convert: image.transformed(convert, REC709_SCENE).rgba()))
 
 
-def grounded(stage: Stage, take: Take, folder: Path, grounds: Mapping[str, Ground], /) -> Outcome[Grounds]:
+def grounded(libraries: Libraries, take: Take, folder: Path, grounds: Mapping[str, Ground], /) -> Outcome[Grounds]:
     """Uploads what stands behind a scene with its white at the luminance of the take, footage as each picture asks for it and all else once."""
     (columns, rows), shine = take.size, numpy.array([take.white, take.white, take.white, 1.0], numpy.float32)
 
@@ -166,7 +166,7 @@ def grounded(stage: Stage, take: Take, folder: Path, grounds: Mapping[str, Groun
 
     def uploaded(ground: float | str, /) -> Outcome[Texture]:
         level = Ok(numpy.full((rows, columns, 4), (ground, ground, ground, 1.0), numpy.float32)) if not isinstance(ground, str) else light_of(folder / ground).bind(covering)
-        return level.bind(lambda plane: stage.queue.upload(plane * shine))
+        return level.bind(lambda plane: libraries.queue.upload(plane * shine))
 
     footage = {name: ground for name, ground in grounds.items() if isinstance(ground, Footage)}
     still = keyed((name, uploaded(ground)) for name, ground in grounds.items() if not isinstance(ground, Footage))
@@ -193,7 +193,7 @@ def coding(take: Take, /) -> Callable[[Plane], NDArray[numpy.uint8]]:
     return coded
 
 
-def recorded(stage: Stage, take: Take, source: Path, folder: Path, run: Run, /) -> Outcome[tuple[Capture, ...]]:
+def recorded(libraries: Libraries, take: Take, source: Path, folder: Path, run: Run, /) -> Outcome[tuple[Capture, ...]]:
     """Plays one run and writes its clips side by side, with the stills the take keeps in linear light."""
     paths = tuple(folder / capture.file for capture, _ in run.clips)
     kept, code = frozenset(round(seconds * take.rate) for seconds in take.stills), coding(take)
@@ -210,17 +210,17 @@ def recorded(stage: Stage, take: Take, source: Path, folder: Path, run: Run, /) 
     def pictured(playback: Playback, grounds: Grounds, start: float, index: int, /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
         if index % math.ceil(take.rate) == 0:
             sys.stderr.write(f"{run.clips[0][0].specimen}: {index} of {take.count} pictures\n")
-        return grounds(index).bind(lambda supplied: playback.at(start + index * take.step, supplied=supplied, progress=stage.progress)).bind(partial(finished, index))
+        return grounds(index).bind(lambda supplied: playback.at(start + index * take.step, supplied=supplied, progress=libraries.progress)).bind(partial(finished, index))
 
     def written(playback: Playback, grounds: Grounds, /) -> Outcome[tuple[Path, ...]]:
-        started = began(playback, take, stage.progress).map(lambda start: map(partial(pictured, playback, grounds, start), range(take.count)))
+        started = began(playback, take, libraries.progress).map(lambda start: map(partial(pictured, playback, grounds, start), range(take.count)))
         return started.bind(lambda pictures: write_clips(paths, take.size, take.rate, pictures, pixel_shape=take.pixel_shape))
 
-    prepared = combined(run.scene.play(stage.effects, run.solvers, light_of), grounded(stage, take, source, run.grounds))
+    prepared = combined(run.scene.play(libraries.effects, run.solvers, light_of), grounded(libraries, take, source, run.grounds))
     return prepared.bind(written).map(lambda _: tuple(capture for capture, _ in run.clips))
 
 
-def taken(stage: Stage, source: Path, setting: Setting, named: str, take: Take, output: Path, revision: str, /) -> Outcome[Clips]:
+def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Take, output: Path, revision: str, /) -> Outcome[Clips]:
     """Captures one take whole, or leaves what stood there before. Every run is read before the first is drawn."""
     folder = output.resolve() / named
 
@@ -230,64 +230,63 @@ def taken(stage: Stage, source: Path, setting: Setting, named: str, take: Take, 
             route=Route.GPU,
             producer=", ".join(dict.fromkeys((*(str(solver.get("kind")) for solver in run.scene.document.solvers.values()), *(layer.operation for layer in run.scene.document.layers)))),
             revision=revision or identity,
-            specimen=", ".join((setting.name, *dict.fromkeys(f"{capture.width:g} m wide" for capture, _ in run.clips if capture.width is not None))),
+            specimen=", ".join((shoot.name, *dict.fromkeys(f"{capture.width:g} m wide" for capture, _ in run.clips if capture.width is not None))),
             input=f"{source.name} {digest.hex()[:24]}",
-            renderer=f"{stage.queue.name}, macOS {platform.mac_ver()[0]}",
+            renderer=f"{libraries.queue.name}, macOS {platform.mac_ver()[0]}",
             output_transform=light if take.transfer is Transfer.LIGHT else "none, the codes of a signal",
             settings={"libraries": identity, "white": f"{take.white:g} cd/m2", "tone mapping": "none", "dither": "none"},
         )
         reference = (source.parent / take.reference).resolve().relative_to(folder, walk_up=True).as_posix() if take.reference else ""
-        return Captures(name=setting.name, medium=setting.medium, provenance=origin, reference=reference)
+        return Captures(name=shoot.name, medium=shoot.medium, provenance=origin, reference=reference)
 
     def written(digest: bytes, runs: tuple[Run, ...], /) -> Outcome[Clips]:
         def whole(held: Path, /) -> Outcome[Path]:
             held.mkdir()
             ledger = RecordFile(path=held / MANIFEST, decoder=msgspec.json.Decoder(Captures))
-            pieces = completed(map(partial(recorded, stage, take, source.parent, held), runs))
+            pieces = completed(map(partial(recorded, libraries, take, source.parent, held), runs))
             return combined(identity, pieces).bind(lambda identity, pieces: ledger.write(msgspec.structs.replace(told(identity, digest, runs[0]), captures=tuple(chain.from_iterable(pieces)))))
 
-        libraries = filter(None, (stage.effects, runs[0].solvers))
-        identity = accumulated(library.native.identity for library in libraries).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
-        return atomic_write(folder, whole).map(lambda path: Clips(subject=setting.name, take=named, manifest=path / MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
+        used = filter(None, (libraries.effects, runs[0].solvers))
+        identity = accumulated(library.native.identity for library in used).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
+        return atomic_write(folder, whole).map(lambda path: Clips(subject=shoot.name, take=named, manifest=path / MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
 
     runs = (
-        Ok(setting)
-        .filter_with(lambda setting: not setting.waits, lambda setting: Fault.of(Reason.UNMET, setting.name, member=setting.waits))
+        Ok(shoot)
+        .filter_with(lambda shoot: not shoot.waits, lambda shoot: Fault.of(Reason.UNMET, shoot.name, member=shoot.waits))
         .filter_with(
-            lambda setting: take.pieces == 1 or setting.varied(take),
-            lambda setting: Fault.of(Reason.UNMET, f"{take.pieces} pieces of {setting.name}", member="a place that takes the number of the piece"),
+            lambda shoot: take.pieces == 1 or shoot.varied(take), lambda shoot: Fault.of(Reason.UNMET, f"{take.pieces} pieces of {shoot.name}", member="a place that takes the number of the piece")
         )
-        .bind(lambda setting: accumulated(staged(stage, setting, take, source.parent, piece) for piece in range(1, take.pieces + 1)))
+        .bind(lambda shoot: accumulated(run_of(libraries, shoot, take, source.parent, piece) for piece in range(1, take.pieces + 1)))
     )
     return combined(file_hash(source), runs).bind(written)
 
 
-async def capture(*settings: Path, take: tuple[str, ...] = (), output: Path | None = None, revision: str = "") -> AsyncGenerator[Outcome[Clips]]:
+async def capture(*shoots: Path, take: tuple[str, ...] = (), output: Path | None = None, revision: str = "") -> AsyncGenerator[Outcome[Clips]]:
     """Solve and draw stated scenes on this Mac, and write a clip by each camera over each ground with the manifest of the take.
 
     Args:
-        settings: Settings files, each stating one scene and its takes.
+        shoots: Files that each state one scene and its takes.
         take: Takes to capture, every one of a file without them.
-        output: Folder the takes go to, the one of each settings file by default. A take fills a folder of its name.
+        output: Folder the takes go to, the one of each shoot by default. A take fills a folder of its name.
         revision: Revision the libraries were built from. The manifest holds a hash of them either way.
 
     Yields:
         Each take once its clips are whole, or the faults that left it undone.
     """
-    match await to_thread.run_sync(Stage.open):
+    match await to_thread.run_sync(Libraries.open):
         case Error(faults):
             yield Error(faults)
             return
-        case Ok(stage):
+        case Ok(libraries):
             pass
     try:
-        for source in settings:
-            match RecordFile(path=source, decoder=msgspec.json.Decoder(Setting)).read():
+        for source in shoots:
+            match RecordFile(path=source, decoder=msgspec.json.Decoder(Shoot)).read():
                 case Error(faults):
                     yield Error(faults)
-                case Ok(setting):
-                    for named, stated in setting.takes.items():
+                case Ok(shoot):
+                    for named, stated in shoot.takes.items():
                         if not take or named in take:
-                            yield await to_thread.run_sync(taken, stage, source, setting, named, stated, output or source.parent, revision)
+                            yield await to_thread.run_sync(taken, libraries, source, shoot, named, stated, output or source.parent, revision)
     finally:
-        stage.progress.cancel()
+        libraries.progress.cancel()

@@ -30,7 +30,7 @@ from rasm.records.iterables import grouped
 
 
 class Clip(msgspec.Struct, frozen=True, kw_only=True):
-    """First video stream of a file, one entry per presented picture in `times`, `durations` and `hashes`.
+    """First video stream of a file, one entry per presented picture in `times` and `durations`.
 
     Pictures stand upright with square pixels, `size` in columns and rows, and an interlaced stream
     presents one for each field. Times are seconds from the first picture and ascend, also where a file
@@ -47,11 +47,10 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     camera: Camera
     times: tuple[float, ...]
     durations: tuple[float, ...]
-    hashes: tuple[ContentHash, ...]
 
     @classmethod
     def read(cls, path: pathlib.Path, /) -> Outcome[Self]:
-        """Decodes every picture once, keeping none.
+        """Decodes every picture once for its times, converting and keeping none.
 
         Returns:
             Clip, `ABSENT` fault for a file without video or pictures, or `UNREADABLE`.
@@ -65,26 +64,22 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
                 make, model = (next(filter(None, (container.metadata.get(name, "") for name in (f"com.apple.quicktime.{key}", f"com.android.{key}", key))), "") for key in ("make", "model"))
                 fields, pictures = _presented(container)
                 rate = float(fields * stream.average_rate) or None
-                rows = tuple(
-                    (frame.time or 0.0, float((frame.duration or 0) * frame.time_base), codes.shape, _cicp(frame), content_hash(cls, codes.shape, memoryview(codes)))
-                    for frame in pictures
-                    for codes in (_displayed(frame, float(stream.sample_aspect_ratio)),)
-                )
+                shape = float(stream.sample_aspect_ratio)
+                rows = tuple((frame.time or 0.0, float((frame.duration or 0) * frame.time_base), _extent(frame, shape), round(frame.rotation / 90) % 2, _cicp(frame)) for frame in pictures)
             if not rows:
                 return Error(Fault.of(Reason.ABSENT, path, member="video pictures"))
-            (_, _, (height, width, _), cicp, _), stamps = rows[0], sorted(time for time, *_ in rows)
+            (_, _, (across, down), turned, cicp), stamps = rows[0], sorted(time for time, *_ in rows)
             times = tuple(time - stamps[0] for time in stamps)
             last = rows[-1][1] or (0.0 if rate is None else 1.0 / rate)
             return Ok(
                 cls(
                     path=path,
-                    size=(width, height),
+                    size=(down, across) if turned else (across, down),
                     rate=rate,
                     cicp=cicp,
                     camera=Camera(make=make.strip(), model=model.strip()),
                     times=times,
                     durations=(*(after - before for before, after in pairwise(times)), last),
-                    hashes=tuple(row[-1] for row in rows),
                 )
             )
 
@@ -111,6 +106,10 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
                 )
 
         return _decoded(self.path, answered)
+
+    def hashes(self) -> Outcome[tuple[ContentHash, ...]]:
+        """Hashes every picture as `frames` shows it."""
+        return self.frames(range(len(self.times)), lambda _, codes: Ok(content_hash(type(self), codes.shape, memoryview(codes))))
 
 
 class Part(msgspec.Struct, frozen=True, kw_only=True):
@@ -250,10 +249,15 @@ def _cicp(frame: av.VideoFrame, /) -> CicpCode:
     return int(frame.color_primaries), int(frame.color_trc), int(frame.colorspace), int(frame.color_range == ColorRange.JPEG)
 
 
-def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uint8]:
-    """Converts a picture to an sRGB display by its color tags, the matrix of BT.709 standing in from 720 rows and BT.601 below, upright, its pixels of width over height `pixel_shape` made square, 0 for one that states none."""
+def _extent(frame: av.VideoFrame, pixel_shape: float, /) -> tuple[int, int]:
+    """Columns and rows of a stored picture once its pixels of width over height `pixel_shape` are square, 0 for one that states none."""
     shape = pixel_shape or 1.0
-    width, height = round(frame.width * max(shape, 1.0)), round(frame.height / min(shape, 1.0))
+    return round(frame.width * max(shape, 1.0)), round(frame.height / min(shape, 1.0))
+
+
+def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uint8]:
+    """Converts a picture to an sRGB display by its color tags, the matrix of BT.709 standing in from 720 rows and BT.601 below, upright and with square pixels."""
+    width, height = _extent(frame, pixel_shape)
     stated = frame.colorspace if frame.colorspace in Colorspace else Colorspace.ITU709 if frame.height >= 720 else Colorspace.ITU601
     smooth = Interpolation.BICUBIC | Interpolation.ACCURATE_RND | Interpolation.FULL_CHR_H_INT
     match cicp_to_srgb(_cicp(frame)):

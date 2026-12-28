@@ -1,7 +1,6 @@
-"""Exposure of a picture: in stops, by levels, evened out across it, and flickering with time."""
+"""Exposure of a picture: in stops, evened out across it, and flickering with time."""
 
 from collections.abc import Callable, Iterable
-from functools import partial
 from typing import Annotated, Final, override
 
 import bpy
@@ -9,7 +8,6 @@ from expression import Error, Ok, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
-import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, Entry, Mix
@@ -19,7 +17,6 @@ from rasm.compositing.operations.blending import Blend
 from rasm.compositing.operations.filters import bilateral
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, random_offset
-from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.animation.curves import Keyframes, numeric_value, sample
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -31,7 +28,6 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY, Stops
-from rasm.rasters.files.images import ImageFile
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, NonNegative, Unit
@@ -71,18 +67,6 @@ class Flicker(CompositorRecord, frozen=True, kw_only=True):
         phase = self.clock.time() + random_offset(self.seed, float(stream(Flicker)))["X"]
         wave = Noise(noise_dimensions="1D", scale=1.0).node((0.0, 0.0, 0.0), phase)
         return Ok(exposed(inputs.color, math("MULTIPLY_ADD", wave, 2.0, -1.0) * self.amplitude))
-
-
-class Levels(CompositorRecord, frozen=True, kw_only=True):
-    """Stretches scene light so that a dark value turns black and a bright one turns white."""
-
-    black: Annotated[Input[float], msgspec.Meta(description="Scene light that turns to 0")] = 0.0
-    white: Annotated[Input[Stops], msgspec.Meta(description="Stops above the black point that turn to 1", extra={"usual": (-1.0, 3.0)})] = 0.0
-
-    @override
-    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Takes the black point off covered light, then exposes by the white point."""
-        return Ok(exposed(inputs.color - inputs.color["Alpha"] * self.black, math("MULTIPLY", self.white, -1.0)))
 
 
 class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
@@ -168,20 +152,6 @@ def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.REN
         )
 
 
-def auto_levels(placed: PlacedEffect[Levels], file: ImageFile, /) -> Outcome[bool]:
-    """Set the levels to the darkest and brightest light in the picture."""
-    return (
-        Samples
-        .of(PyOpenColorIO.GetCurrentConfig(), file.rgba(), working=file.colorspace)
-        .bind(
-            lambda samples: (
-                samples.extent().filter(lambda extent: extent.white > extent.low).to_result_with(partial(Fault.of, Reason.OUTSIDE, "Levels", member="a picture with both darker and brighter light"))
-            )
-        )
-        .bind(lambda extent: placed.change(lambda _: Ok(Levels(black=extent.low, white=float(numpy.log2(extent.white - extent.low))))))
-    )
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 UNDER_EXPOSURE: Final = DerivedInputs(sockets=(LATER,), keyframes=later)
@@ -189,12 +159,6 @@ UNDER_EXPOSURE: Final = DerivedInputs(sockets=(LATER,), keyframes=later)
 
 exposure: Final = CompositorEffect(Exposure, pointwise=True, synonyms=("exposure", "stops", "ev", "brightness", "brighten", "darken", "gain", "exposure compensation"), main=(Exposure.stops,))
 flicker: Final = CompositorEffect(Flicker, pointwise=True, synonyms=("flicker", "lamp flicker", "strobe", "pulse", "unstable light", "light variation", "candle"), main=(Flicker.amplitude,))
-levels: Final = READ.measuring(
-    CompositorEffect(Levels, pointwise=True, synonyms=("levels", "auto levels", "black point", "white point", "input levels", "stretch", "range"), main=(Levels.white,)),
-    auto_levels,
-    icon="SEQ_HISTOGRAM",
-)
-
 local_exposure: Final = CompositorEffect(
     LocalExposure,
     mix=Mix.STRAIGHT,
@@ -205,4 +169,4 @@ local_exposure: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LATER", "UNDER_EXPOSURE", "Exposure", "Flicker", "Levels", "LocalExposure", "exposed", "exposure", "flicker", "gain", "levels", "local_exposure"]
+__all__ = ["LATER", "UNDER_EXPOSURE", "Exposure", "Flicker", "LocalExposure", "exposed", "exposure", "flicker", "gain", "local_exposure"]

@@ -14,7 +14,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.emission import Emission, Gradient, SpectrumKind, Tint
-from rasm.compositing.operations.filters import blurred, glare, Highlights, statistic
+from rasm.compositing.operations.filters import add_light, blurred, glare, Highlights, statistic
 from rasm.compositing.operations.motion import Clock, random_values
 from rasm.compositing.operations.optics import Iris, ProjectedPoint
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
@@ -94,7 +94,7 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
         light = vector_math("SCALE", self.highlights.isolated(source), 1.0 - occluded)
         size = frame.pixels(self.length) / vector_math("LENGTH", dimensions(source))
         rays = glare(light, "Sun Beams", inputs={"Sun Position": frame.sampled(position), "Size": size, "Jitter": self.jitter})
-        return Ok(mix(1.0, source, vector_math("SCALE", vector_math("MULTIPLY", rays, self.color), ahead), blend="ADD"))
+        return Ok(add_light(source, rays, color=self.color, strength=ahead))
 
     requested = PassRequest(passes=frozenset({"use_pass_z"}))
 
@@ -106,7 +106,7 @@ class Hotspot(msgspec.Struct, frozen=True, kw_only=True):
     """The light itself, as a bright disc."""
 
     use: PanelToggle = True
-    softness: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the disc's soft edge over greater frame side")] = 0.01
+    feather: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the disc's soft edge over greater frame side")] = 0.01
     light: Annotated[Emission, msgspec.Meta(description="Light from the middle of the disc to its rim")] = Emission(
         kind=SpectrumKind.TINT, tint=Tint(start=(1.0, 0.9, 0.8, 1.0), end=(1.0, 0.9, 0.8, 1.0)), intensity=3.0
     )
@@ -132,7 +132,7 @@ class AnamorphicStreak(msgspec.Struct, frozen=True, kw_only=True):
     use: PanelToggle = False
     length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of each half over greater frame side")] = 0.6
     thickness: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the line over greater frame side")] = 0.004
-    angle: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn from horizontal", extra={"unit": "rad"})] = 0.0
+    rotation: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn from horizontal", extra={"unit": "rad"})] = 0.0
     light: Annotated[Emission, msgspec.Meta(description="Light from the middle of the line to its ends")] = Emission(
         kind=SpectrumKind.TINT, tint=Tint(start=(0.04, 0.34, 1.0, 1.0), end=(0.04, 0.34, 1.0, 1.0)), intensity=0.0
     )
@@ -145,7 +145,7 @@ class Halo(msgspec.Struct, frozen=True, kw_only=True):
     magnification: Annotated[Input[float], msgspec.Meta(description="Place on the line from the light through the frame center, the light at 1 and the center at 0")] = -0.4
     radius: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the ring over greater frame side")] = 0.2
     width: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the ring over greater frame side")] = 0.02
-    softness: Annotated[Input[NonNegative], msgspec.Meta(description="Width of its soft edges over greater frame side")] = 0.02
+    feather: Annotated[Input[NonNegative], msgspec.Meta(description="Width of its soft edges over greater frame side")] = 0.02
     light: Annotated[Emission, msgspec.Meta(description="Light from the inner edge of the ring to the outer")] = Emission(
         kind=SpectrumKind.TINT, tint=Tint(start=(0.124, 0.009, 0.194, 1.0), end=(0.124, 0.009, 0.194, 1.0)), intensity=0.0
     )
@@ -211,7 +211,7 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
 class LensFlare(CompositorRecord, frozen=True, kw_only=True):
     """Flare of one light in a lens, drawn from its parts: the light, streaks, an anamorphic line, a ring and ghosts."""
 
-    size: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the light over greater frame side", extra={"usual": (0.005, 0.03)})] = 0.01
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the light over greater frame side", extra={"usual": (0.005, 0.03)})] = 0.01
     source: LightSource = LightSource()
     hotspot: Hotspot = Hotspot()
     starburst: Starburst = Starburst()
@@ -234,28 +234,28 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             left = math("MAXIMUM", math("SUBTRACT", length, reach), 0.0) / length
             return math("MINIMUM", math("DIVIDE", reach, length), 1.0), left * left
 
-        edge, diameter = distance - self.size, Some(math("MULTIPLY", self.size, 2.0))
+        edge, diameter = distance - self.radius, Some(math("MULTIPLY", self.radius, 2.0))
         disc = coverage(edge, diameter, 0.0, pixel)
         visible = ahead * (1.0 - statistic(disc * occluded, "Mean") / statistic(disc, "Mean"))
 
         around = vector_math("SCALE", vector_math("NORMALIZE", offset), math("DIVIDE", burst.streaks, tau))
         streak, _ = burst.texture.sampled(around, burst.clock.time(), self.seed, stream=stream(Starburst))
         burst_tone, burst_left = fading(distance, burst.length)
-        turned = vector_rotate(offset, line.angle, inverted=True)
+        turned = vector_rotate(offset, line.rotation, inverted=True)
         line_tone, line_left = fading(abs(turned["X"]), line.length)
         across = vector_math("LENGTH", offset + vector_math("SCALE", axis, math("SUBTRACT", 1.0, ring.magnification))) - ring.radius
         drawn = (
-            (self.hotspot, coverage(edge, diameter, self.hotspot.softness, pixel), fading(distance, self.size)[0]),
+            (self.hotspot, coverage(edge, diameter, self.hotspot.feather, pixel), fading(distance, self.radius)[0]),
             (burst, math("MAXIMUM", math("MULTIPLY_ADD", streak, 2.0, -1.0), 0.0) ** burst.sharpness * burst_left, burst_tone),
             (line, coverage(math("MULTIPLY_ADD", line.thickness, -0.5, abs(turned["Y"])), Some(line.thickness), 0.0, pixel) * line_left, line_tone),
-            (ring, coverage(math("MULTIPLY_ADD", ring.width, -0.5, abs(across)), Some(ring.width), ring.softness, pixel), math("ADD", across / ring.width, 0.5, clamp=True)),
+            (ring, coverage(math("MULTIPLY_ADD", ring.width, -0.5, abs(across)), Some(ring.width), ring.feather, pixel), math("ADD", across / ring.width, 0.5, clamp=True)),
         )
 
         def summed(emitters: tuple[Callable[[Expr], Expr], ...]) -> Expr:
             *emits, ghost = emitters
             first, *rest = (switch(part.use, (0.0, 0.0, 0.0), vector_math("SCALE", emit(tone), weight)) for (part, weight, tone), emit in zip(drawn, emits, strict=True))
-            ghosts = switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.point - center, self.seed, ghost))
-            return mix(1.0, inputs.color, vector_math("SCALE", sum(rest, first) + ghosts, visible), blend="ADD")
+            ghosts = switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.about(), self.seed, ghost))
+            return add_light(inputs.color, sum(rest, first) + ghosts, strength=visible)
 
         return accumulated(part.light.emitter(inputs.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)
 

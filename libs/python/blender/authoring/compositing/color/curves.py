@@ -13,6 +13,7 @@ from rasm.nodes.expressions.values import clamp, combine_color, elementwise, Exp
 from rasm.nodes.expressions.zones import Closure
 from rasm.nodes.settings.curves import ColorRamp, CurvePoints, Handle
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
+from rasm.rasters.arithmetic import smoothstep
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 
@@ -56,8 +57,7 @@ def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
     mean = (start + end) * 0.5
 
     def near(distance: Expr) -> Expr:
-        share = clamp(1.0 - distance / SEAM)
-        return share * share * (3.0 - share * 2.0)
+        return smoothstep(clamp(1.0 - distance / SEAM))
 
     return curve(shape, turn) + (mean - start) * near(turn) + (mean - end) * near(math("SUBTRACT", 1.0, turn))
 

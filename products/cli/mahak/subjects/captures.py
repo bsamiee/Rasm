@@ -30,7 +30,7 @@ from rasm.rasters.files.images import write_codes
 from rasm.rasters.files.photos import develop, distinct, SUFFIXES
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.fields import Finite, Name, Positive, Unit
-from rasm.records.hashes import content_hash, file_hash
+from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.records.iterables import grouped
 from rasm.records.names import counted
 
@@ -290,8 +290,14 @@ def metered(readings: tuple[Reading, ...], /) -> tuple[tuple[Reading, ...], tupl
 
 @cache
 def clip_of(path: Path, /) -> Outcome[Clip]:
-    """Reads the size, times, hashes and camera of a clip once a run."""
+    """Reads the size, times and camera of a clip once a run."""
     return Clip.read(path)
+
+
+@cache
+def hashes_of(path: Path, /) -> Outcome[tuple[ContentHash, ...]]:
+    """Hashes the pictures of a clip once a run."""
+    return clip_of(path).bind(Clip.hashes)
 
 
 def read(capture: Capture, cache: Path, route: Route = Route.PICTURE, /) -> Outcome[Reading]:
@@ -320,15 +326,15 @@ def read(capture: Capture, cache: Path, route: Route = Route.PICTURE, /) -> Outc
         tags = "untagged, shown as sRGB" if {primaries, transfer} == {2} else f"color tags {primaries}-{transfer}-{matrix}"
         origin = Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera, output_transform=tags)
 
-        def shown(shares: tuple[float, ...], /) -> Reading:
-            moments = enumerate(zip(clip.times, clip.hashes, shares, strict=True))
+        def shown(hashes: tuple[ContentHash, ...], shares: tuple[float, ...], /) -> Reading:
+            moments = enumerate(zip(clip.times, hashes, shares, strict=True))
             frames = tuple(
                 copy.replace(one, content=digest.hex(), index=index, time=(held.time or 0.0) + time, rate=clip.rate or held.rate, width=None if held.width is None else held.width * share)
                 for index, (time, digest, share) in moments
             )
-            return Reading(capture=held, frames=frames if len(frames) > 1 else (copy.replace(one, content=clip.hashes[0].hex()),), origin=origin)
+            return Reading(capture=held, frames=frames if len(frames) > 1 else (copy.replace(one, content=hashes[0].hex()),), origin=origin)
 
-        return closing(clip, held).map(shown)
+        return combined(hashes_of(file), closing(clip, held)).map(shown)
 
     def still(photo: Photograph, /) -> Outcome[Reading]:
         camera, scanned = photo.camera.name, photo.scanned

@@ -59,7 +59,7 @@ class CDL(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return Ok(transforms.cdl(inputs.color, self.slope, self.offset, self.power, self.saturation))
+        return Ok(transforms.slope_offset_power(inputs.color, self.slope, self.offset, self.power, self.saturation))
 
 
 class Imported(EffectForm):

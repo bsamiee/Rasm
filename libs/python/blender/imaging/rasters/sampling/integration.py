@@ -1,13 +1,13 @@
-"""Scrambled Sobol integration with streaming Welford replicate error, pixel footprint integrals, and soft discs and moving shapes drawn into rasters."""
+"""Scrambled Sobol samples with the error of independent replicates, pixel footprint integrals, and soft discs and moving shapes drawn into rasters."""
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import partial, reduce
-from itertools import chain, groupby, pairwise
+from itertools import chain, pairwise
 import math
 import sys
 from typing import Annotated
 
-from expression import Ok
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -20,7 +20,7 @@ from scipy.stats import qmc
 from rasm.rasters.arithmetic import Arithmetic, smoothstep
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.rasters.sampling.noise import rng, Seed, stream, uniforms
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
 from rasm.records.structs import ArrayRecord
@@ -45,7 +45,7 @@ class Precision(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Estimate[T](msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Estimated value with replicate standard error of the mean accumulated via streaming Welford."""
+    """Estimated value with the standard error of the mean over its independent replicates."""
 
     value: T
     standard_error: NDArray[numpy.float64]
@@ -53,14 +53,24 @@ class Estimate[T](msgspec.Struct, frozen=True, kw_only=True, eq=False):
     replicates: NDArray[numpy.float64] | None = None
 
     @staticmethod
-    def streamed(observations: Iterable[NDArray[numpy.float64]], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
-        """Update the mean and standard error across replicates using Welford's algorithm."""
-        return _estimate(reduce(_updated, observations, None), precision)
+    def of(replicates: NDArray[numpy.float32 | numpy.float64], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
+        """Returns the mean over a stack of independent replicates, which it keeps, and the standard error of that mean."""
+        value, spread = replicates.mean(axis=0, dtype=numpy.float64), replicates.std(axis=0, dtype=numpy.float64, ddof=1)
+        return Estimate(value=numpy.asarray(value), standard_error=numpy.asarray(spread / math.sqrt(len(replicates))), precision=precision, replicates=replicates.astype(numpy.float64, copy=False))
 
     @staticmethod
-    def of(replicates: NDArray[numpy.float64], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
-        """Returns replicate mean and standard error of the mean over an existing replicate stack."""
-        return msgspec.structs.replace(Estimate.streamed(replicates, precision), replicates=replicates)
+    def gathered(replicates: Iterable[Outcome[NDArray[numpy.float64]]], precision: Precision) -> "Outcome[Estimate[NDArray[numpy.float64]]]":
+        """Reduces replicates one at a time by Welford's algorithm and keeps none, or every fault among them."""
+
+        def estimated(moments: _Moments | None) -> Outcome[Estimate[NDArray[numpy.float64]]]:
+            match moments:
+                case (count, origin, mean, squared) if count > 1:
+                    return Ok(Estimate(value=origin + mean, standard_error=numpy.sqrt(squared / ((count - 1) * count)), precision=precision))
+                case _:
+                    return Error(Fault.of(Reason.INVALID, precision, member="two replicates or more"))
+
+        empty: Outcome[_Moments | None] = Ok(None)
+        return reduce(lambda held, seen: combined(held, seen).map(_updated), replicates, empty).bind(estimated)
 
     def holding[U](self, value: U) -> "Estimate[U]":
         """Returns same statistics over another value."""
@@ -113,45 +123,31 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
             for cell, center, radius, gain, tone in zip(cells.tolist(), centers.tolist(), radii.tolist(), gains.tolist(), values[:, 3].tolist())
         )
 
-    def integrated(self, raster: Raster, *, precision: Precision, stream: int = 0, paint: Callable[[float], float] = float) -> Outcome[Estimate[NDArray[numpy.float64]]]:
-        """Estimates disc coverage and covered paint per pixel using streaming Welford accumulation.
-
-        Returns:
-            `(rows, columns, 2)` coverage and covered paint, or `FAILED` fault.
-        """
-        return self.sampled(raster, partial(Estimate.streamed, precision=precision), precision=precision, stream=stream, paint=paint)
-
-    def sampled[T](self, raster: Raster, collect: Callable[[Iterable[NDArray[numpy.float64]]], T], *, precision: Precision, stream: int = 0, paint: Callable[[float], float] = float) -> Outcome[T]:
-        """Reduces rasterized disc coverage and painted tone one independent replicate at a time."""
+    def sampled(self, raster: Raster, *, precision: Precision, stream: int = 0, paint: Callable[[float], float] = float) -> Iterator[Outcome[NDArray[numpy.float64]]]:
+        """Draws the discs once for each independent replicate, as `(rows, columns, 2)` coverage and covered paint, `FAILED` fault past what a float holds."""
+        cells, values = self.occupied(self.covering(raster.bounds), stream)
+        centers, radii, gains = self._placements(cells, values)
+        paints = numpy.fromiter(map(paint, values[:, 3].tolist()), dtype=numpy.float64, count=len(values))
+        step, (height, width) = raster.step, raster.shape
+        origin, area = (raster.bounds.left, raster.bounds.bottom), math.pi * radii**2 * gains / numpy.prod(step)
 
         @catch(exception=FloatingPointError)
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
-        def computed() -> T:
-            cells, values = self.occupied(self.covering(raster.bounds), stream)
-            centers, radii, gains = self._placements(cells, values)
-            paints = numpy.fromiter(map(paint, values[:, 3].tolist()), dtype=numpy.float64, count=len(values))
-            step, (height, width) = raster.step, raster.shape
-            origin = (raster.bounds.left, raster.bounds.bottom)
-            pixel_area = numpy.prod(step)
-            area = math.pi * radii**2 * gains
+        def replicated(replicate: int) -> NDArray[numpy.float64]:
+            rotation = uniforms(numpy.column_stack((cells, numpy.full((len(cells), 2), (precision.seed, replicate)))), stream, 2)
+            net = (precision.points(2, replicate) + rotation[:, None]) % 1.0
+            radial, angle = numpy.sqrt(net[..., 0]), math.tau * net[..., 1]
+            offsets = (radii[:, None] * radial)[..., None] * numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=-1)
+            columns, bottom_rows = numpy.moveaxis(numpy.floor((centers[:, None] + offsets - origin) / step).astype(numpy.intp), -1, 0)
+            inside = numpy.nonzero((columns >= 0) & (columns < width) & (bottom_rows >= 0) & (bottom_rows < height))
+            bins = (height - 1 - bottom_rows[inside]) * width + columns[inside]
+            mass = area[inside[0]] / net.shape[1]
+            if self.softness:
+                mass = mass * smoothstep(numpy.minimum((1.0 - radial[inside]) / self.softness, 1.0))
+            channels = (numpy.bincount(bins, weights=weights, minlength=height * width) for weights in (mass, mass * paints[inside[0]]))
+            return numpy.stack(tuple(channels), axis=-1, dtype=numpy.float64).reshape(height, width, 2)
 
-            def replicated(replicate: int) -> NDArray[numpy.float64]:
-                rotation = uniforms(numpy.column_stack((cells, numpy.full((len(cells), 2), (precision.seed, replicate)))), stream, 2)
-                net = (precision.points(2, replicate) + rotation[:, None]) % 1.0
-                radial, angle = numpy.sqrt(net[..., 0]), math.tau * net[..., 1]
-                offsets = (radii[:, None] * radial)[..., None] * numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=-1)
-                columns, bottom_rows = numpy.moveaxis(numpy.floor((centers[:, None] + offsets - origin) / step).astype(numpy.intp), -1, 0)
-                inside = numpy.nonzero((columns >= 0) & (columns < width) & (bottom_rows >= 0) & (bottom_rows < height))
-                bins = (height - 1 - bottom_rows[inside]) * width + columns[inside]
-                mass = area[inside[0]] / (pixel_area * net.shape[1])
-                if self.softness:
-                    mass = mass * smoothstep(numpy.minimum((1.0 - radial[inside]) / self.softness, 1.0))
-                channels = (numpy.bincount(bins, weights=weights, minlength=height * width) for weights in (mass, mass * paints[inside[0]]))
-                return numpy.stack(tuple(channels), axis=-1, dtype=numpy.float64).reshape(height, width, 2)
-
-            return collect(map(replicated, range(precision.replicates)))
-
-        return computed().map_error(partial(Fault.of, Reason.FAILED, self))
+        return (replicated(replicate).map_error(partial(Fault.of, Reason.FAILED, self)) for replicate in range(precision.replicates))
 
     def _placements(self, cells: NDArray[numpy.int64], values: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:
         """Returns `(discs, 2)` centers, radii, and peak gains of occupied cells and their uniforms at the population's own spacing."""
@@ -284,24 +280,6 @@ def _updated(state: _Moments | None, sample: NDArray[numpy.float64]) -> _Moments
     return count + 1, origin, mean + change, squared + (delta * (count / (count + 1))) * delta
 
 
-def _estimate(state: _Moments | None, precision: Precision) -> Estimate[NDArray[numpy.float64]]:
-    match state:
-        case (count, origin, mean, squared) if count > 1:
-            return Estimate(value=numpy.asarray(origin + mean), standard_error=numpy.asarray(numpy.sqrt(squared / ((count - 1) * count))), precision=precision)
-        case _:
-            raise ValueError("at least two observations required")
-
-
-def stream_outcomes(observations: Iterable[Outcome[NDArray[numpy.float64]]], precision: Precision) -> Outcome[Estimate[NDArray[numpy.float64]]]:
-    groups = groupby(observations, lambda outcome: isinstance(outcome, Ok))
-    succeeded, leading = next(groups, (True, ()))
-    moments = reduce(_updated, (result.ok for result in leading if isinstance(result, Ok)), None) if succeeded else None
-    tail = groups if succeeded else chain(((succeeded, leading),), groups)
-    return accumulated(result for accepted, group in tail if not accepted for result in group).bind(
-        lambda _: catch(_estimate, exception=ValueError)(moments, precision).map_error(partial(Fault.of, Reason.FAILED, precision))
-    )
-
-
 def placement[V: Arithmetic](
     cell: tuple[CanAdd[float, V], CanAdd[float, V]],
     draws: Sequence[V],
@@ -319,39 +297,15 @@ def placement[V: Arithmetic](
     return (column + 0.25 + across * 0.5) * spacing, (row + 0.25 + up * 0.5) * spacing, (1.0 - size * variation) * scale * (diameter * 0.5), exp2(gain * spread * -1.0)
 
 
-def integrated(
-    request: msgspec.Struct, field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], bounds: tuple[tuple[float, ...], tuple[float, ...]], *, precision: Precision
-) -> Outcome[Estimate[NDArray[numpy.float64]]]:
-    """Estimates a positive rectangular field integral with streaming Welford replicate standard error."""
-    lower, upper = numpy.asarray(bounds, dtype=numpy.float64)
-    width = upper - lower
-    volume = numpy.prod(width)
+def footprints(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], raster: Raster, precision: Precision) -> Iterator[Outcome[NDArray[numpy.float64]]]:
+    """Averages a field over the square footprint of each pixel, once for each independent replicate.
 
-    @catch(exception=FloatingPointError)
-    @numpy.errstate(over="raise", divide="raise", invalid="raise")
-    def averaged(values: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        return numpy.asarray(numpy.mean(values, axis=0) * volume)
-
-    return stream_outcomes(
-        (
-            field(lower + width * precision.points(len(lower), replicate)).bind(lambda values: averaged(values).map_error(partial(Fault.of, Reason.FAILED, request)))
-            for replicate in range(precision.replicates)
-        ),
-        precision,
-    )
-
-
-def footprint(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], raster: Raster, precision: Precision) -> Outcome[Estimate[NDArray[numpy.float64]]]:
-    """Estimates the mean of `field`, read at `(points, 2)` global positions as `(points, channels)`, over each pixel's square footprint via streaming Welford.
+    `field` reads `(points, 2)` global positions as `(points, channels)`. Replicates carry their spread through
+    whatever follows, and `Estimate.gathered` reduces them.
 
     Returns:
-        `(rows, columns, channels)` footprint means with replicate error, or the field's faults.
+        `(rows, columns, channels)` means of each replicate, or the faults of `field`.
     """
-    return stream_outcomes(footprints(field, raster, precision), precision)
-
-
-def footprints(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], raster: Raster, precision: Precision) -> Iterator[Outcome[NDArray[numpy.float64]]]:
-    """Yields each independently sampled pixel footprint for joint propagation through nonlinear operations."""
     x, y = raster.axes(0.0, 1.0)
     step = raster.step
 
@@ -364,11 +318,6 @@ def footprints(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.f
     return (replicated(precision.points(2, replicate) * step) for replicate in range(precision.replicates))
 
 
-def transmitted(gains: NDArray[numpy.float64], coverage: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-    """Returns light passing every nearer disc, the product over `(discs, points)` coverage of one less each disc's gain-weighted coverage."""
-    return numpy.asarray(numpy.prod(1.0 - gains[:, None] * coverage, axis=0), dtype=numpy.float64)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Disc", "Estimate", "Population", "Precision", "Splats", "footprint", "footprints", "integrated", "placement", "transmitted"]
+__all__ = ["Disc", "Estimate", "Population", "Precision", "Splats", "footprints", "placement"]

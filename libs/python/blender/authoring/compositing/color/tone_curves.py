@@ -12,9 +12,8 @@ from numpy.typing import NDArray
 
 from rasm.compositing.color.transforms import AXES, extreme, nonnegative, preserved, spanned
 from rasm.nodes.expressions.conditions import where
-from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, transform_direction
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.expressions.values import combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, vector_rotate
+from rasm.nodes.groups.definitions import node_group
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.records.fields import Unit
 

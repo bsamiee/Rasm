@@ -19,7 +19,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.pixels import read_pixels
 from rasm.nodes.expressions.values import Expr, Input, vector_math
-from rasm.nodes.geometry.attributes import POSITION
+from rasm.nodes.geometry.fields import POSITION
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import End, Graph, Link, Node
 from rasm.nodes.interfaces.panels import Interface

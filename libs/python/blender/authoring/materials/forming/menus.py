@@ -26,7 +26,7 @@ from rasm.datablocks.rna.values import length_scale
 from rasm.materials.forming.placement import displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
 from rasm.materials.forming.processes import Process, summary
 from rasm.materials.forming.recipes import PROCESSES, RECIPES
-from rasm.nodes.groups.functions import GroupFunction
+from rasm.nodes.groups.definitions import GroupFunction
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label

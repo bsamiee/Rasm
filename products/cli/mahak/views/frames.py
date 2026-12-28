@@ -216,8 +216,8 @@ class Frame(Conditions, frozen=True, kw_only=True):
         )
 
 
-class Condition(msgspec.Struct, frozen=True):
-    """One thing that decides how a picture looks: its name, the attributes it holds back, what a picture that leaves it open is said to lack, when one does in a medium beside another, and when two agree in it at any scale or crop."""
+class Factor(msgspec.Struct, frozen=True):
+    """One thing that decides how a picture looks, as an experiment holds it still: its name, the attributes it holds back, what a picture that leaves it open is said to lack, when one does in a medium beside another, and when two agree in it at any scale or crop."""
 
     name: str
     holds: tuple[Attribute, ...] = ()
@@ -244,67 +244,63 @@ class Condition(msgspec.Struct, frozen=True):
 
 _SHAPE: Final = (Attribute.RELIEF, Attribute.SHINE)
 
-CONDITIONS: Final = (
-    Condition(
+FACTORS: Final = (
+    Factor(
         "scale",
         (Attribute.RELIEF, Attribute.VARIETY, Attribute.DETAIL),
         "no measured width, as `#80cm` behind a name states one",
         lambda frame, medium, _: medium.scaled and (frame.scale is not Scale.STATED if frame.width is not None else not frame.shot.whole),
-        Condition.near(lambda frame: frame.extent if frame.pitch is None else None, share=0.02),
+        Factor.near(lambda frame: frame.extent if frame.pitch is None else None, share=0.02),
     ),
-    Condition("form", agrees=lambda own, other: None in {own.form, other.form} or own.form is other.form),
-    Condition(
+    Factor("form", agrees=lambda own, other: None in {own.form, other.form} or own.form is other.form),
+    Factor(
         "exposure",
         (Attribute.COLOR,),
         "no `card` in a captures.json that settles exposure",
         lambda frame, medium, _: frame.white is None and _lights(frame, medium) > 0,
-        Condition.near(lambda frame: frame.white, share=0.07),
+        Factor.near(lambda frame: frame.white, share=0.07),
     ),
-    Condition(
+    Factor(
         "light",
         (*_SHAPE, Attribute.LIGHT_WITHIN),
         "no light named, as `#raking` behind a name does",
         lambda frame, medium, _: frame.light is None and frame.rig is None and _lights(frame, medium) > 1,
         lambda own, other: own.rig is None or other.rig is None or own.rig.alike(other.rig),
     ),
-    Condition("lamps", _SHAPE, "no angles of the lamps, which a `rig` in a captures.json states", lambda frame, *_: frame.light in {Light.SUN, Light.STUDIO, Light.RAKING} and frame.rig is None),
-    Condition("path", (Attribute.MOTION,), "no angles of the lamps its turn starts from", lambda frame, *_: frame.moving and frame.shot.turn > 0.0 and frame.rig is None),
-    Condition(
+    Factor("lamps", _SHAPE, "no angles of the lamps, which a `rig` in a captures.json states", lambda frame, *_: frame.light in {Light.SUN, Light.STUDIO, Light.RAKING} and frame.rig is None),
+    Factor("path", (Attribute.MOTION,), "no angles of the lamps its turn starts from", lambda frame, *_: frame.moving and frame.shot.turn > 0.0 and frame.rig is None),
+    Factor(
         "elevation",
         _SHAPE,
         "no view named or elevation of the camera stated, as `#hand` tells of one that looks straight down",
         lambda frame, medium, _: frame.elevation is None and _lights(frame, medium) > 0,
-        Condition.near(lambda frame: (frame.elevation,), within=2.0),
+        Factor.near(lambda frame: (frame.elevation,), within=2.0),
     ),
-    Condition("distance", _SHAPE, "no distance of the camera", lambda frame, *_: frame.slanted and frame.distance is None, Condition.near(lambda frame: (frame.distance,), share=0.25)),
-    Condition(
+    Factor("distance", _SHAPE, "no distance of the camera", lambda frame, *_: frame.slanted and frame.distance is None, Factor.near(lambda frame: (frame.distance,), share=0.25)),
+    Factor(
         "thickness",
         (Attribute.LIGHT_WITHIN,),
         "no thickness the light crosses, as `--thickness` states one",
         lambda frame, *_: frame.light is Light.TRANSMITTED and frame.form is not Form.OBJECT and frame.thickness is None,
-        Condition.near(lambda frame: (frame.thickness,), share=0.05),
+        Factor.near(lambda frame: (frame.thickness,), share=0.05),
     ),
-    Condition("backdrop", agrees=Condition.near(lambda frame: (frame.backdrop or 0.0,), share=0.05)),
-    Condition("size", (Attribute.DETAIL,), f"fewer than {CROP} pixels a side", lambda frame, medium, _: medium.lit and min(frame.native[2:]) < CROP),
-    Condition(
+    Factor("backdrop", agrees=Factor.near(lambda frame: (frame.backdrop or 0.0,), share=0.05)),
+    Factor("size", (Attribute.DETAIL,), f"fewer than {CROP} pixels a side", lambda frame, medium, _: medium.lit and min(frame.native[2:]) < CROP),
+    Factor(
         "density",
         (Attribute.DETAIL,),
         "fewer pixels than the reference",
         lambda frame, _, beside: frame.side is Side.CANDIDATE and beside.native[2] > 1.01 * beside.columns and max(beside.columns, beside.rows) < frame.shot.pixels[0],
     ),
-    Condition(
+    Factor(
         "cadence",
         (Attribute.MOTION,),
         "no cadence, as `--rate` states one",
         lambda frame, *_: frame.moving and None in {frame.rate, frame.time},
         lambda own, other: own.rate is None or other.rate is None or abs(math.remainder(max(own.rate, other.rate), min(own.rate, other.rate))) <= 0.02 * max(own.rate, other.rate),
     ),
-    Condition(
-        "pace", (Attribute.MOTION,), "fewer pictures a second than the reference", lambda frame, _, beside: frame.side is Side.CANDIDATE and (frame.rate or math.inf) < 0.98 * (beside.rate or 0.0)
-    ),
-    Condition(
-        "speed", (Attribute.MOTION,), "no word on how far motion is slowed", lambda frame, *_: frame.moving and frame.slowdown is None, Condition.near(lambda frame: (frame.slowdown,), share=0.05)
-    ),
+    Factor("pace", (Attribute.MOTION,), "fewer pictures a second than the reference", lambda frame, _, beside: frame.side is Side.CANDIDATE and (frame.rate or math.inf) < 0.98 * (beside.rate or 0.0)),
+    Factor("speed", (Attribute.MOTION,), "no word on how far motion is slowed", lambda frame, *_: frame.moving and frame.slowdown is None, Factor.near(lambda frame: (frame.slowdown,), share=0.05)),
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -315,9 +311,15 @@ def _lights(frame: Frame, medium: Medium, /) -> int:
     return len(frame.shot.lights) if frame.view is not None or frame.channel is not None else len(Light) if medium.lit else int(frame.light is not None)
 
 
+def spanned(frames: Iterable[Frame], /) -> str:
+    """Says the meters some pictures span, from the narrowest to the widest, and nothing where none states them."""
+    widths = sorted(frame.width for frame in frames if frame.width is not None)
+    return f"{' to '.join(dict.fromkeys(f'{width:.3g}' for width in (widths[0], widths[-1])))} m across" if widths else ""
+
+
 def differences(own: Frame, other: Frame, /) -> tuple[str, ...]:
     """Names what keeps two pictures from standing beside each other at any scale or crop, leaving to coverage what one side states nothing of."""
-    return tuple(condition.name for condition in CONDITIONS if not condition.agrees(own, other))
+    return tuple(factor.name for factor in FACTORS if not factor.agrees(own, other))
 
 
 def requested(side: Side, views: Iterable[View], /, *, thickness: float | None = None, pixels: int | None = None) -> Iterator[Frame]:

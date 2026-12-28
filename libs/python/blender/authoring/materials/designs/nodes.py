@@ -642,7 +642,7 @@ class StageNode(DesignNode, bpy.types.Node):
 
     @override
     def draw_label(self) -> str:
-        return label(self.stage) or self.bl_label
+        return (self.listed.title if self.listed is not None else "") or label(self.stage) or self.bl_label
 
     @override
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:

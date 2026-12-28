@@ -169,7 +169,8 @@ def test_join_bridge_leaves_a_dot_inside_the_band_apart(stepped: Callable[[Face,
 
 def test_scale_sets_the_alef_height_within_the_line_and_leaves_other_scripts_their_size(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """An alef half an em tall is drawn at 0.7 em while a Latin letter keeps its size, and stays at half an em where a mark over it already fills the greatest line."""
-    data = draw_ttf({"uni0627": (300, ((100, 0, 200, 500),)), "A": (500, ((50, 0, 450, 600),)), "uni064E": (0, ((-50, 1200, 50, 1500),))})
+    glyphs = {"uni0627": (300, ((100, 0, 200, 500),)), "A": (500, ((50, 0, 450, 600),)), "uni064E": (0, ((-50, 1200, 50, 1500),))}
+    data = draw_ttf(glyphs, features="markClass uni064E <anchor 0 1200> @TOP; feature mark { pos base uni0627 <anchor 150 1200> mark @TOP; } mark;")
     free, capped = (
         stepped(copy.replace(NASKH, proportions=Proportions(alef_height=0.70, line_height=(1.0, 1.5)), coverage=Coverage(texts=Corpus(marked=marked))), data, Step.SCALE)
         for marked in ((), ("\u0627\u064e",))

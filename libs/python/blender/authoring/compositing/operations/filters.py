@@ -73,6 +73,11 @@ def glare(
     return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple(merged.items()), socket=output, socket_type=bpy.types.NodeSocketColor)
 
 
+def add_light(picture: Expr, light: Expr, /, *, color: Input | None = None, strength: Input[float] = 1.0) -> Expr:
+    """Adds light to a picture, multiplied by a color and a strength."""
+    return mix(1.0, picture, vector_math("SCALE", light if color is None else vector_math("MULTIPLY", light, color), strength), blend="ADD")
+
+
 def bloomed(image: Expr, width: Input[float]) -> Expr:
     """Averages an image over every octave of blur from one pixel to a width in pixels.
 
@@ -158,7 +163,7 @@ def antialiased(image: Expr, /) -> Expr:
     return Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", image),), socket="Image", socket_type=socket_type_of(image))
 
 
-def gradient(height: Expr, frame: FrameSpace, span: Input[float], /) -> Expr:
+def slope(height: Expr, frame: FrameSpace, span: Input[float], /) -> Expr:
     """Slope of a height image across and up, per greater frame side, measured over a span each way."""
 
     def read(point: Expr) -> Expr:
@@ -337,6 +342,7 @@ def block_mean(frame: FrameSpace, source: Expr, length: Input[float]) -> Expr:
 
 __all__ = [
     "Highlights",
+    "add_light",
     "antialiased",
     "bilateral",
     "block_mean",
@@ -346,11 +352,10 @@ __all__ = [
     "convolved",
     "denoised",
     "filtered",
-    "glare",
-    "gradient",
     "iris_convolved",
     "percentile",
     "ranked",
+    "slope",
     "statistic",
     "streaked",
     "tiled",

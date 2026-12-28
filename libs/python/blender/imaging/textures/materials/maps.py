@@ -18,10 +18,10 @@ from numpy.typing import NDArray
 from scipy.ndimage import distance_transform_edt
 from typing_extensions import TypeForm
 
-from rasm.rasters.analysis.texture import height_slope
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import BandFile
 from rasm.rasters.files.multilayer import Layer, Multilayer, Pass, PassRole
+from rasm.rasters.frames import slope
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Listing, packaged_listing, Plane
@@ -569,12 +569,11 @@ def _slope(layer: str, maps: MaterialMaps, /) -> Plane:
     if height is None or height.shape[:2] == (1, 1) or pitch <= 0.0:
         return numpy.zeros((1, 1, 2), numpy.float32)
     covered = numpy.broadcast_to(maps[COVERAGE][..., 0] > 0.0, height.shape[:2])
-    return height_slope(height[..., 0], covered, pitch, periodic=maps.repeats if maps.uv_map is None else (False, False))
+    return slope(height[..., 0], (pitch, pitch), covered=covered, periodic=maps.repeats if maps.uv_map is None else (False, False))
 
 
 def _normal(layer: str, maps: MaterialMaps, /) -> Plane:
-    slope = _slope(layer, maps)
-    facing = beside(slope * numpy.array((-1.0, 1.0), numpy.float32), numpy.ones((1, 1, 1), numpy.float32))
+    facing = beside(_slope(layer, maps) * numpy.array((-1.0, 1.0), numpy.float32), numpy.ones((1, 1, 1), numpy.float32))
     return facing / numpy.linalg.norm(facing, axis=-1, keepdims=True)
 
 

@@ -12,15 +12,14 @@ from rasm.compositing.effects.color.exposure import LATER, UNDER_EXPOSURE
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, LightTermEffect, ResultOverBase
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
-from rasm.compositing.operations.filters import blurred, denoised, gradient, ranked
+from rasm.compositing.operations.filters import blurred, denoised, ranked, slope
 from rasm.compositing.operations.masks import LUMINANCE, luminance
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined, TermFilter
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group, NodeGroup
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.records.faults import Outcome
@@ -144,7 +143,7 @@ class Sharpen(CompositorRecord, frozen=True, kw_only=True):
         source, frame = inputs.color, inputs.space
 
         def sharpened(level: Expr) -> Expr:
-            step = vector_math("LENGTH", gradient(level, frame, self.radius)) * self.radius
+            step = vector_math("LENGTH", slope(level, frame, self.radius)) * self.radius
             held = math("SUBTRACT", 1.0, inputs.input(LATER) * step * 0.5, clamp=True)
             return vector_math("MULTIPLY_ADD", source - blurred(source, frame.pixel_size(self.radius)), held * self.sharpness, source)
 

@@ -19,7 +19,7 @@ from rasm.materials.forming.shading import blend_surfaces, surface_properties, s
 from rasm.materials.forming.stone import Attitude, Banded, Beds, Crystals, Mineral, Shells, Veined
 from rasm.materials.weathering.deposits import Dust, Erosion, Growth, Leaks, Preference
 from rasm.materials.weathering.storms import Water
-from rasm.nodes.groups.functions import GroupFunction
+from rasm.nodes.groups.definitions import GroupFunction
 from rasm.nodes.interfaces.controls import item_key
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
