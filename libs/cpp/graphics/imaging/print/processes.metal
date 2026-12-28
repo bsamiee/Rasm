@@ -197,8 +197,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     const Separation press{job, inks, paper, paper.color(), process.stock.spread, settings.gain_compensation};
     const float limit = metal::max(settings.ink_limit, 0.0F);
 
-    metal::array<uint, imaging_plate_limit_count> leads;
-    each(Steps<imaging_plate_limit_count>(count), [&](const uint index) { leads[index] = plates[index].tones == imaging_plate_source_color ? job.lead(index) : index; });
+    const auto leads = collected<imaging_plate_limit_count>([&](const uint index) { return index < count && plates[index].tones == imaging_plate_source_color ? job.lead(index) : index; });
 
     const auto kept_within = [&](const auto tones) {
         const float2 totals = fold(Steps<imaging_plate_limit_count>(count), float2(0.0F), [&](const uint index, const float2 held) {
