@@ -115,7 +115,7 @@ extension Warp {
 
 extension Warp {
     @MemberwiseInit(.public) public struct Waves: WarpStep {
-        public static let counts: ClosedRange<UInt32> = 1...UInt32(warp_most_rows)
+        public static let counts: ClosedRange<UInt32> = 1...UInt32(warp_most_waves)
 
         public var center: UnitPoint = .center
         public var share: Varying = 1
