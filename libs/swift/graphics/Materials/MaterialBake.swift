@@ -185,8 +185,6 @@ public enum MaterialLanes: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension MaterialLanes: Equatable {
     public static func == (one: Self, other: Self) -> Bool {
         switch (one, other) {
@@ -203,16 +201,18 @@ extension MaterialBake.Instance: Equatable {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension AsyncLock where Key == Never {
     @safe func advance(
         reporting progress: (@Sendable (Double) async -> Void)?, _ step: (UInt32, UnsafePointer<UInt32>, UnsafeMutablePointer<Double>) throws(RenderingError) -> Void
     ) async throws(RenderingError) {
-        func next() async throws(RenderingError) -> Double? {
+        func next() async throws(RenderingError) -> Double {
             var share = 0.0
             try await AtomicCell.stopping { signal throws(RenderingError) in try unsafe step(progress == nil ? 0 : 1, signal, &share) }
             await progress?(share)
-            return share < 1 ? share : nil
+            return share
         }
-        try await withLock { () async throws(RenderingError) in while (try await next()) != nil {} }
+        try await withLock { () async throws(RenderingError) in while case let share = try await next(), share < 1 {} }
     }
 }
