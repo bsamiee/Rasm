@@ -200,7 +200,7 @@ auto Record_bytes::linked() -> void {
 }
 
 auto Record_bytes::list_at(const Address& place) const -> std::size_t {
-    const auto found = std::ranges::find_if(links, [&](const List_link& held) { return held.block == place.list && held.offset == place.offset; });
+    const auto found = std::ranges::find_if(links, [&](const List_link& link) { return link.block == place.list && link.offset == place.offset; });
     return found != links.end() ? found->target : 0U;
 }
 
