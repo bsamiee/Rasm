@@ -796,6 +796,14 @@ struct No_pictures {
     }
 };
 
+MEANING("Share of a pixel that lies inside a shape, by its distance at sixteen places spread over that pixel, in widths of the pixel") template <typename Read>
+static inline auto tapped_share(const Read read) -> float {
+    constexpr uint side = 4U;
+    return fold(Steps<side * side>(), 0.0F, [&](const uint index, const float held) {
+        return held + metal::saturate(0.5F - float(side) * read((float2(index % side, index / side) + 0.5F) / float(side) - 0.5F));
+    }) / float(side * side);
+}
+
 MEANING("Distance to the figure a step reads from a picture, laid about the middle over twice its half size. Past one texel a pixel takes it from its ink, as the mean loses thin limbs, and past the "
         "picture it is the way to the nearest place of the outline") template <typename Texture>
 [[gnu::always_inline]] static inline auto picture_distance(const Texture picture, const metal_field_instruction_parameters step, const Dual<2>& across, const Dual<2>& up) -> Dual<2> {
@@ -823,16 +831,11 @@ MEANING("Distance to the figure a step reads from a picture, laid about the midd
         };
         const Dual<2> measured = metal::all(point == inside) || mean.value <= 0.0F ? mean : beyond();
         const auto inked = [&] {
-            constexpr uint side = 4U;
             constexpr float least = 0x1p-9F;
             const Texture_level<Texture> finer{picture, uint(metal::clamp(metal::ceil(metal::log2(widest)) - 3.0F, 0.0F, float(picture.get_num_mip_levels() - 1U)))};
             const float2 whole = float2(texture_extent(finer));
-            const float band = reach / float(side);
-            const float ink = fold(Steps<side * side>(), 0.0F, [&](const uint index, const float held) {
-                const float2 tap = (float2(index % side, index / side) + 0.5F) / float(side) - 0.5F;
-                return held + metal::saturate(0.5F - unit * (bilinear(finer, laid(point + sides * tap) * whole).x - outline) / band);
-            }) / float(side * side);
-            const float variance = measured.variance + band * band;
+            const float ink = tapped_share([&](const float2 tap) { return unit * (bilinear(finer, laid(point + sides * tap) * whole).x - outline) / reach; });
+            const float variance = measured.variance + 0.0625F * reach * reach;
             const float level = -metal::sqrt(metal::length_squared(measured.slope) / 12.0F + variance) * normal_quantile(metal::clamp(ink, least, 1.0F - least));
             const float distance = ink <= least ? metal::max(level, measured.value) : ink >= 1.0F - least ? metal::min(level, measured.value) : level;
             return with<&Dual<2>::value, &Dual<2>::variance>(measured, distance, variance);

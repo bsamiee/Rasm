@@ -90,7 +90,7 @@ inline auto material_sheet_contact::kind(const uint index, const uint seed) cons
     const Sheet_rest rest = contact.met(held, held.site, seed);
     const float laid = thickness > 0.0F ? thickness : second.surface.thickness;
     const auto cut = [&] {
-        const Dual<2> line = -outline(held.site);
+        const Dual<2> line = -outline.edge(held.site);
         return raggedness > 0.0F ? line + rough(held.site, 2.0F * raggedness, brownian, branch(seed, 1U)) * raggedness : line;
     };
     const bool shaped = outline.field != 0U;

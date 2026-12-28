@@ -155,7 +155,7 @@ struct Motif_trace {
     const Surface_location at = single ? tile.on_tile(held) : tile.on_panel(held);
     const Surface_location place = unfolded(at.shifted(-float3(placed, 0.0F)) * float3(fit, 1.0F), symmetry);
     const Dual<2> strayed = wander > 0.0F ? rough(at, reach, hurst, branch(seed, tile.key)) * wander : Dual<2>();
-    return {shape.field > 0U ? shape(place) * metal::rsqrt(fit.x * fit.y) + strayed : Dual<2>(inside), place};
+    return {shape.field > 0U ? shape.edge(place) * metal::rsqrt(fit.x * fit.y) + strayed : Dual<2>(inside), place};
 }
 
 #endif
