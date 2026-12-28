@@ -10,12 +10,11 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Transfer;
 using NodaTime;
-using Rasm.S3.Transfers;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 
-namespace Rasm.S3.Objects;
+namespace Rasm.S3;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
