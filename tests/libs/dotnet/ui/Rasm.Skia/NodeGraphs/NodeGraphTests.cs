@@ -54,7 +54,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         Graph graph = new([Stage(s_clay), Stage(s_kiln), new GraphNode(s_glaze, "glaze") { Inputs = [new Port(s_in, s_number), many, text] }], [Link(s_clay, s_glaze), kept]);
         Atom<Seq<Edit<Graph>>> edits = Atom(Seq<Edit<Graph>>());
         Seq<View> drawn = Drawn(graph, edits);
-        DataTransfer lifted = Seq(Seq(s_kiln, s_out));
+        DataTransfer lifted = new CarriedItems([[s_kiln, s_out]]);
 
         Fin<Graph> Dropped(Key port) {
             Drop drop = Assert.Single(drawn.Filter(view => view.Key == Some(new PortKey(s_glaze, port).Identity)).Bind(static view => view.Behavior.Drop.ToSeq()));
@@ -96,6 +96,6 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         Key end = new PortKey(s_kiln, s_in).Identity;
         Lift lift = Assert.Single(drawn.Filter(view => view is View.Layers layers && layers.Views.Exists(child => child.Key == Some(end))).Bind(static view => view.Behavior.Lift.ToSeq()));
 
-        Assert.Equal([[s_kiln, s_in, Link(s_clay, s_kiln).Identity]], Assert.IsType<Seq<Seq<Key>>>(lift.Payload([end]).Run().Value));
+        Assert.Equal([[s_kiln, s_in, Link(s_clay, s_kiln).Identity]], Assert.IsType<CarriedItems>(lift.Payload([end]).Run().Value).Paths);
     }
 }

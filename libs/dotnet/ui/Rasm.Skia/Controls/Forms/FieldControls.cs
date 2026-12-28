@@ -128,6 +128,20 @@ internal sealed record FieldControls {
                 : None;
     }
 
+    [Description("An item that is of a kind, holds a value of it under a key, or fills an optional value of it")]
+    private sealed record Fitting<T>(object Item) : IShapeReader<Option<T>> where T : notnull {
+        public Option<T> Read<TInner>() where TInner : notnull
+            => (Item switch {
+                TInner held => Some(held),
+                Entry<TInner> { Value: var held } => Some(held),
+                _ => None,
+            }).Bind(static held => (held, Some(held)) switch {
+                (T whole, _) => Some(whole),
+                (_, T optional) => Some(optional),
+                _ => None,
+            });
+    }
+
     private sealed record Many<T>(FieldControls Controls, Bound<T> Values, Option<ControlKind> Kind, Option<Arrangement> Arrangement)
         : IShapeReader<View> where T : notnull {
         public View Read<TItem>() where TItem : notnull
@@ -183,18 +197,23 @@ internal sealed record FieldControls {
         }));
     }
 
-    [Description("Takes an item it offers by the key of that item, a value of its own kind, or text it can read")]
+    [Description("Takes an item it offers by the key of that item, any other of its own kind within its limits, a color, or text it can read")]
     private static Fin<IO<Unit>> Dropped<T>(Bound<T> bound, DataTransfer transfer) where T : notnull {
         Func<T, Key> identity = Item.Identifier<T>().IfNone(static () => static item => Item.KeyOf(item));
         Seq<T> offered = Choices<T>.Offered(bound);
         return transfer switch {
-            Seq<Seq<Key>> paths => Held(paths.Head.Bind(static path => path.Last).Bind(key => offered.Find(item => identity(item) == key) || Own(key).Filter(_ => offered.IsEmpty))),
+            CarriedItems { Paths: var paths, Values: var values } => Held(paths.Head.Bind(static path => path.Last).Bind(key => offered.Find(item => identity(item) == key)
+                || values.Head.Bind(Own).Filter(value => bound.Domain.Admitted(value).IsSucc) || Own(key).Filter(_ => offered.IsEmpty))),
             string text => Read(text.Trim()),
             Unicolour color => Held(Own(color)),
             null or Seq<FileSystemInfo> or SKData => Fault.Of(SkiaReason.Unfit, transfer),
         };
 
-        static Option<T> Own<TValue>(TValue value) where TValue : notnull => value is T held ? Some(held) : None;
+        static Option<T> Own(object value)
+            => value is T held ? Some(held) : (StateShape.Of<T>() switch {
+                StateShape.Maybe { Inner: var inner } => inner,
+                var whole => whole,
+            }).Read(new Fitting<T>(value));
 
         Fin<IO<Unit>> Held(Option<T> found) => found.Map(value => bound.Write(EditPhase.Commit, value)).ToFin(Fault.Of(SkiaReason.Unfit, transfer));
 

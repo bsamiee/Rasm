@@ -12,8 +12,14 @@ namespace Rasm.Skia.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a drag or the clipboard carries: items, each by the keys that lead to it, files, text, a color, or a picture as the bytes of a PNG file")]
-public readonly union DataTransfer(Seq<Seq<Key>>, Seq<FileSystemInfo>, string, Unicolour, SKData) {
+[Description("Items of a list or a graph, each by the keys that lead to it")]
+public sealed record CarriedItems(Seq<Seq<Key>> Paths) {
+    [Description("The items themselves in the same order, for a setting that holds one of their kind. None where a source gives its keys alone")]
+    public Seq<object> Values { get; init; }
+}
+
+[Description("What a drag or the clipboard carries: items, files, text, a color, or a picture as the bytes of a PNG file")]
+public readonly union DataTransfer(CarriedItems, Seq<FileSystemInfo>, string, Unicolour, SKData) {
     private static readonly Atom<(Option<(string Token, DataTransfer Held)> Dragged, Option<(string Token, DataTransfer Held)> Copied)> s_lent =
         Atom((Option<(string Token, DataTransfer Held)>.None, Option<(string Token, DataTransfer Held)>.None));
 
@@ -23,7 +29,7 @@ public readonly union DataTransfer(Seq<Seq<Key>>, Seq<FileSystemInfo>, string, U
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Value}");
 
     [Description("Text to write under Format, where no other format holds the value whole. It stands for the value until the next drag or the next copy")]
-    public Option<string> Lend(bool copied = false) => this is Seq<Seq<Key>> or Unicolour ? Some(Lent(this, copied)) : None;
+    public Option<string> Lend(bool copied = false) => this is CarriedItems or Unicolour ? Some(Lent(this, copied)) : None;
 
     [Description("The value a text read under Format stands for, while this process holds it")]
     public static Option<DataTransfer> Read(Option<string> token)

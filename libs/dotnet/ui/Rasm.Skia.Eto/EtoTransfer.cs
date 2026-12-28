@@ -96,7 +96,7 @@ public static class EtoTransfer {
     private static Unit Write(IDataObject target, DataTransfer transfer, Option<string> token) {
         token.Iter(identity => target.SetString(identity, DataTransfer.Format));
         return transfer switch {
-            null or Seq<Seq<Key>> => unit,
+            null or CarriedItems => unit,
             string text => ignore(target.Text = text),
             Seq<FileSystemInfo> files => ignore(target.Uris = [.. files.Map(static entry => new Uri(entry.FullName))]),
             Unicolour color => Colored(color),

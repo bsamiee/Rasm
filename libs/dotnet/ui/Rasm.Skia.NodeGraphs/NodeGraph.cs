@@ -181,7 +181,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                        }) { Align = UnitPoint.Bottom }).Grown()).ToSeq())) {
                 Behavior = Behavior.None with {
                     Drop = Editor.Rewires ? Some(new Drop((transfer, _, _) => transfer switch {
-                        Seq<Seq<Key>> paths => Detached(paths),
+                        CarriedItems items => Detached(items),
                         _ => Editor.Pasted.ToFin(Fault.Of(SkiaReason.Unfit, transfer)).Bind(paste => paste(transfer, Lead)),
                     })) : None,
                     Lift = Editor.Copied.Map(copy => new Lift(keys => copy(ChosenNodes.IsEmpty ? keys.Filter(key => Graph.FindNode(key).IsSome).Strict() : ChosenNodes))),
@@ -214,7 +214,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             Style = new(StyleRole.Card) { States = node.States },
             Behavior = Behavior.None with {
                 Menu = NodeCommands(node, collapsed),
-                Drop = Editor.Rewires ? Some(Drop.Of<Seq<Seq<Key>>>((paths, _, _) => Lifted(paths).Bind<IO<Unit>>(lifted => (Fitting(node, lifted), Selecting.IsSome) switch {
+                Drop = Editor.Rewires ? Some(Drop.Of<CarriedItems>((items, _, _) => Lifted(items).Bind<IO<Unit>>(lifted => (Fitting(node, lifted), Selecting.IsSome) switch {
                     ([], _) => Fault.Of(GraphReason.Mismatch, node.Title),
                     ([_, _, ..], true) => Chose(lifted.Wire.IfNone(lifted.Port.Identity), node.Key),
                     ([var (port, receives), ..], _) => Join(node.Key, port, receives, lifted).Run,
@@ -328,7 +328,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                         .Map<Command<Unit>>(static join => Row.Run<Unit>(join.Name, _ => join.Run)).ToSeq(),
                     .. attached.Bind(wire => (Editor.Chosen.IsSome ? Seq<Command<Unit>>(Row.Run<Unit>(Say("Graph.Choose", Ends(wire)), _ => Chose(wire.Identity))) : []) + Disconnecting(wire).ToSeq()),
                 ],
-                Drop = !Editor.Rewires ? None : Some(Drop.Of<Seq<Seq<Key>>>((paths, _, _) => Lifted(paths).Map(lifted => lifted.Port == port.Key ? unitIO : Join(port.Key.Node, port.Port, port.Receives, lifted).Run))),
+                Drop = !Editor.Rewires ? None : Some(Drop.Of<CarriedItems>((items, _, _) => Lifted(items).Map(lifted => lifted.Port == port.Key ? unitIO : Join(port.Key.Node, port.Port, port.Receives, lifted).Run))),
             },
             Accessibility = Told(key) with {
                 Role = AccessibilityRole.Handle,
@@ -341,7 +341,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 Interaction = new Interaction.Choose([key], chosen.IsSome ? None : Selecting) {
                     Hovered = Editor.Hovered.Map<Func<Option<Key>, IO<Unit>>>(hovered => over => hovered.Write(EditPhase.Preview, over.Map(_ => port.Key))),
                 },
-                Lift = !Editor.Rewires ? None : Some(Lift.Of(_ => Seq(Seq(port.Key.Node, port.Key.Port) + carried.ToSeq())) with {
+                Lift = !Editor.Rewires ? None : Some(Lift.Of(_ => new CarriedItems([Seq(port.Key.Node, port.Key.Port) + carried.ToSeq()])) with {
                     Preview = Some<Func<Vector2, View>>(pointer => Preview(port, carried, pointer)),
                 }),
             },
@@ -361,8 +361,8 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
         return (name, change, Committed(Graph.FindPort(to).IsSome ? to.Identity : node, name, change));
     }
 
-    private Fin<IO<Unit>> Detached(Seq<Seq<Key>> paths)
-        => Lifted(paths).Map(lifted => lifted.Wire.Bind(Graph.FindWire).Filter(Graph.IsLoose).Map(Disconnected).IfNone(unitIO));
+    private Fin<IO<Unit>> Detached(CarriedItems items)
+        => Lifted(items).Map(lifted => lifted.Wire.Bind(Graph.FindWire).Filter(Graph.IsLoose).Map(Disconnected).IfNone(unitIO));
 
     // --- [JOINING]
 
@@ -398,11 +398,11 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             return section.Key.Match(Some: title => Seq<Row<Graph>>(new Group<Graph>(held) { Name = title }), None: () => held);
         });
 
-    private static Fin<(PortKey Port, Option<Key> Wire)> Lifted(Seq<Seq<Key>> paths)
-        => paths switch {
+    private static Fin<(PortKey Port, Option<Key> Wire)> Lifted(CarriedItems items)
+        => items.Paths switch {
             [[var node, var port], ..] => (new PortKey(node, port), Option<Key>.None),
             [[var node, var port, var wire], ..] => (new PortKey(node, port), Some(wire)),
-            _ => Fault.Of(SkiaReason.Unfit, (DataTransfer)paths),
+            _ => Fault.Of(SkiaReason.Unfit, (DataTransfer)items),
         };
 
     private View Preview(PlacedPort source, Option<Key> carried, Vector2 pointer) {

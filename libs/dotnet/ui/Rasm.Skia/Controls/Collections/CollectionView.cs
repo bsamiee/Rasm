@@ -298,7 +298,9 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     internal Behavior Transfers(CollectionRows<T> rows) {
         return Behavior.None with {
             Lift = Receives || Lifted.IsSome || Carried.IsSome
-                ? Some(Lift.Of(moving => Lifted.Map(lift => lift(Held(moving, static row => row.Above.Add(row.Item).Map(static held => held.Item)))).IfNone(() => Held(moving, static row => row.Path))) with {
+                ? Some(Lift.Of(moving => Lifted.Map(lift => lift(Held(moving, static row => row.Above.Add(row.Item).Map(static held => held.Item)))).IfNone(() => new CarriedItems(Held(moving, static row => row.Path)) {
+                    Values = Held(moving, static object (row) => row.Item.Item),
+                })) with {
                     Outside = Carried.Map<Func<Seq<Key>, Func<EditPhase, IO<bool>>>>(carry => moving => carry(Held(moving, static row => row.Item.Item))),
                 }) : None,
             Drop = Dropped,
@@ -309,8 +311,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     [Description("Takes rows of this list dropped beside or inside one of them")]
     internal Option<Drop> Receiving(CollectionRows<T> rows, Key target)
-        => Moved.Filter(_ => Receives).Map(moved => Drop.Of<Seq<Seq<Key>>>((paths, _, position) => moved(
-            paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, ScopeDescendants)).Strict(), target, position)) with {
+        => Moved.Filter(_ => Receives).Map(moved => Drop.Of<CarriedItems>((items, _, position) => moved(
+            items.Paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, ScopeDescendants)).Strict(), target, position)) with {
             Nests = Hierarchical,
             Own = Some<Func<Seq<Key>, DropPosition, Option<Fin<IO<Unit>>>>>((keys, position) => Some(keys.Filter(rows.ByKey.ContainsKey).Strict())
                 .Filter(static own => !own.IsEmpty).Map(own => moved(own, target, position))),

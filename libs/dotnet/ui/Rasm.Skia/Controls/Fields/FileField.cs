@@ -38,7 +38,7 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
                     Seq<FileSystemInfo> and [var entry, ..] => Admitted(entry.FullName),
                     string text => Admitted(text.Trim()),
                     null or Seq<FileSystemInfo> => Fault.Of(SkiaReason.Missing, transfer),
-                    Seq<Seq<Key>> or Unicolour or SKData => Fault.Of(SkiaReason.Unfit, transfer),
+                    CarriedItems or Unicolour or SKData => Fault.Of(SkiaReason.Unfit, transfer),
                 }).Map(Write))) : None,
             },
         };

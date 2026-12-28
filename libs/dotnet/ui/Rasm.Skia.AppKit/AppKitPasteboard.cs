@@ -67,7 +67,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
         => context switch {
             NSDraggingContext.WithinApplication => NSDragOperation.Copy | NSDragOperation.Move,
             NSDraggingContext.OutsideApplication => DataTransfer.Read(Optional(session.DraggingPasteboard.GetStringForType(DataTransfer.Format)))
-                .Exists(static transfer => transfer is Seq<Seq<Key>>) ? NSDragOperation.None : NSDragOperation.Copy,
+                .Exists(static transfer => transfer is CarriedItems) ? NSDragOperation.None : NSDragOperation.Copy,
         };
 
     [Export("draggingSession:movedToPoint:")]
@@ -167,7 +167,7 @@ public static class AppKitPasteboard {
         return Try.lift(Fin<Unit> () => transfer switch {
             null or Seq<FileSystemInfo> { IsEmpty: true } => Fault.Of(SkiaReason.Missing, transfer),
             Seq<FileSystemInfo> files => Consumed(files.Map(static entry => NSUrl.FromFilename(entry.FullName)).Strict()),
-            Seq<Seq<Key>> => Item(static _ => true),
+            CarriedItems => Item(static _ => true),
             string text => Item(item => item.SetStringForType(text, TextType)),
             Unicolour color => Item(item => Colored(item, color)),
             SKData picture => Item(item => Pictured(item, picture)),

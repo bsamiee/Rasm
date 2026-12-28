@@ -101,7 +101,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         };
         Lift Lifted(CollectionView<Key> view) => Assert.Single(Flattened(view, ui.Context).Choose(static drawn => drawn.Behavior.Lift));
 
-        Assert.Equal<Seq<Key>>([[wall, brick]], Assert.IsType<Seq<Seq<Key>>>(Lifted(parts).Payload([brick]).Run().Value));
+        Assert.Equal<Seq<Key>>([[wall, brick]], Assert.IsType<CarriedItems>(Lifted(parts).Payload([brick]).Run().Value).Paths);
         Assert.Equal("wall/brick", Lifted(named).Payload([brick]).Run().Value);
         Assert.True(Assert.Single(Lifted(named).Outside.ToSeq())([brick])(EditPhase.Commit).Run());
         Assert.Equal<Key>([brick], carried.Value);
