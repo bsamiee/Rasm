@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using Rasm.Geometry.Meshes;
 using Rasm.Materials;
 using Rasm.Materials.Meshes;
@@ -29,7 +28,6 @@ public sealed record MeasuredObject(
     public void Dispose() => Mesh.Dispose();
 }
 
-[SupportedOSPlatform("macos")]
 public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures Measures) {
     private sealed record Wall(BoundedObject Body, Seq<ComponentIndex> Faces, double Texel, UInt128 Alone, UInt128 Among);
 
@@ -190,6 +188,9 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     private static Point3d Middle(Mesh mesh) => mesh.GetBoundingBox(accurate: false).Center;
 
+    [Description("Leaves out the faces that have no place in the maps of a mesh")]
+    internal static int DropUnplaced(Mesh mesh) => mesh.Faces.DeleteFaces([.. Enumerable.Range(0, mesh.Faces.Count).Where(face => mesh.TextureCoordinates[mesh.Faces[face].A].X < 0f)]);
+
     internal static MeshBody Body(Mesh mesh, Transform stretch, double meters) {
         Point3d middle = Middle(mesh);
         uint[] triangles = MemoryMarshal.Cast<int, uint>(mesh.Faces.ToIntArray(asTriangles: true)).ToArray();
@@ -236,8 +237,7 @@ public static class MeasuredColors {
                     .ToFin(Fault.Of(RhinoReason.Missing, (property, lane, radius), index)).Map(values => new MeasuredTexture(values, colors))).Traverse(identity).As())
                 let fitted = colors.Fitted(plain.Choose(static texture => texture.Domain).Strict())
                 from figures in walls.Zip(plain).Strict().MapM(row =>
-                    from mesh in Scopes.Acquired(Calls.Copied(row.First.Mesh, static copy => ignore(copy.Faces.DeleteFaces(
-                        [.. Enumerable.Range(0, copy.Faces.Count).Where(face => copy.TextureCoordinates[copy.Faces[face].A].X < 0f)]))))
+                    from mesh in Scopes.Acquired(Calls.Copied(row.First.Mesh, static copy => ignore(SurfaceMeasurement.DropUnplaced(copy))))
                     from shaded in (row.Second with { Colors = fitted }).On(mesh)
                     select (Figure)new Figure.Held(new DrawState { ModelTransform = row.First.Placement }, [shaded]))
                 select (fitted, (Figure)new Figure.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, figures)));
