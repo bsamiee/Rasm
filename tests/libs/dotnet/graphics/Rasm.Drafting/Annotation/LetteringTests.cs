@@ -5,7 +5,7 @@ using UnitsNet;
 using UnitsNet.Units;
 using Xunit;
 
-namespace Rasm.Drafting.Tests;
+namespace Rasm.Drafting.Tests.Annotation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

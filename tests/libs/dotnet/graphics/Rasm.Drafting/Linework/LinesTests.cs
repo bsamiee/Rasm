@@ -4,7 +4,7 @@ using Rasm.Drafting.Sheets;
 using UnitsNet;
 using Xunit;
 
-namespace Rasm.Drafting.Tests;
+namespace Rasm.Drafting.Tests.Linework;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

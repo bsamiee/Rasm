@@ -6,7 +6,7 @@ using Rasm.Testing;
 using UnitsNet;
 using Xunit;
 
-namespace Rasm.Drafting.Tests;
+namespace Rasm.Drafting.Tests.Materials;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
