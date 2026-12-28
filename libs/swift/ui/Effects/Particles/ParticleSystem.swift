@@ -142,7 +142,8 @@ extension ParticleSystem {
     }
 
     public var drivers: EffectDriver {
-        let asked = EffectDriver(sources.map(\.record.drivers) + forces.map(\.record.drivers) + looks.map(\.drivers))
+        let parts: [[EffectDriver]] = [sources.map(\.record.drivers), forces.map(\.record.drivers), looks.map(\.drivers)]
+        let asked = EffectDriver(parts.joined())
         let touched: EffectDriver = pointer == nil ? [] : [.hover, .drag]
         return animation?.isEmpty == true ? [] : asked.union(touched).union(.clock)
     }
@@ -160,7 +161,8 @@ extension ParticleSystem {
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let time = context.looped(context.time)
         let windows = animationWindows(in: EffectFrame(size: .zero, budget: budget))
-        let isShown = windows.map { windows in windows.contains { window in window.contains(time) || window.contains(time + (context.loop ?? 0)) } } ?? true
+        let next = time + (context.loop ?? 0)
+        let isShown = windows.map { windows in windows.contains { window in window.contains(time) || window.contains(next) } } ?? true
         return isShown ? [.drawn(by: self)] : []
     }
 

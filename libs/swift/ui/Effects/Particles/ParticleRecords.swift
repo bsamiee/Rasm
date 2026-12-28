@@ -53,7 +53,11 @@ internal enum ParticleOrigin {
     internal func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
         colors.map { ramps in
             let strength = record.stated(as: simulation_particle_look.self).opacity
-            let inks = (ramps.isEmpty ? [[]] : ramps).map { ramp in (ramp.isEmpty ? [.theme(\.primaryInk)] : ramp).map { color in context.light(color, in: space) * strength } }
+            let stated: [[EffectColor]] = ramps.isEmpty ? [[]] : ramps
+            let inks = stated.map { ramp -> [SIMD4<Float>] in
+                let drawn: [EffectColor] = ramp.isEmpty ? [.theme(\.primaryInk)] : ramp
+                return drawn.map { color in context.light(color, in: space) * strength }
+            }
             let paint = Self.fade(Self.families(of: inks.map(Self.ramp)), from: Float(fadeStart))
             let lit = record.driven(by: FieldControl(\simulation_particle_look.light, following: Following(paint, lane: .each)))
             return covers ? lit.driven(by: FieldControl(\simulation_particle_look.opacity, following: Following(paint, lane: .w))) : lit.setting(\simulation_particle_look.opacity, to: 0)
@@ -94,7 +98,8 @@ extension SimulationRow where Row == simulation_particle_origin {
 
     internal func cells(over bounds: SIMD2<Float>) -> Double {
         let grid = laid(over: bounds).record.stated(as: simulation_particle_grid_source.self)
-        return [grid.shape.extent.x, grid.shape.extent.y].map { half in max(1, Double(2 * half / grid.width).rounded()) }.reduce(1, *)
+        func cells(across half: Float) -> Double { max(1, Double(2 * half / grid.width).rounded()) }
+        return cells(across: grid.shape.extent.x) * cells(across: grid.shape.extent.y)
     }
 
     internal func begun(after lead: Double, in context: EffectContext) -> Self {

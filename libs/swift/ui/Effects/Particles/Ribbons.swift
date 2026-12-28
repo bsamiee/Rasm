@@ -70,7 +70,8 @@ internal import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let box = box(over: frame.bounds.size.extent)
         let limit = min(Int(UInt32.max), graph.commandQueue.device.maxBufferLength / MemoryLayout<effect_ribbon_station>.stride)
-        try RenderingError.require(stations > 1 && count > 0 && box.side > 0 && box.size.z >= 0 && (life.map { life in life.lowerBound > 0 } ?? true), .parameters)
+        let lasts: Bool = life.map { life in life.lowerBound > 0 } ?? true
+        try RenderingError.require(stations > 1 && count > 0 && box.side > 0 && box.size.z >= 0 && lasts, .parameters)
         try RenderingError.require(count <= limit / stations, .capacity(count, limit: limit / stations))
         let space = frame.context.working(for: textures.destination)
         try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Ribbons", into: &graph) { light, picture, graph throws(RenderingError) in
