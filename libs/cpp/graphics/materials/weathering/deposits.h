@@ -262,7 +262,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const float3 above = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) : held.upright()[1];
     const float facing = metal::saturate(metal::dot(slope_normal(held.shape(preference.reach).slope), above));
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
-    const float kept = preference(held).value * sizes.rate(held).value * uneven(sizes.field(held.site, seed), sizes.contrast).value;
+    const float kept = preference(held).value * sizes.rate(held, seed).value * uneven(sizes.field(held.site, seed), sizes.contrast).value;
     const float elapsed = metal::min(years, held.age);
     const float spared = exprel(-(rains * (1.0F - metal::pow(1.0F - washed, rain_left(held))) + blown) * elapsed);
     const float load = fall * kilograms_a_year * elapsed * spared * settled * kept;

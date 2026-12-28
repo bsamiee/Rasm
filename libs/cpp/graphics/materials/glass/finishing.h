@@ -72,7 +72,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_glass_coating {
     float film_reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between thick places and thin ones") USUAL(0.005F, 0.3F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glass in front of the body over the thickness of the pane, 0 on the near face and 1 on the far one");
     uint32_t side PARAMETER(parameter_unit_one, 0, 1, "Side in view: the body through the glass at 0, the paint behind it at 1");
-    uint32_t seed MEANING("Draw of the film");
+    uint32_t seed SEED("Draw of the film");
     STAGE
 } material_glass_coating;
 

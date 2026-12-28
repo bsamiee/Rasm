@@ -60,7 +60,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
 
         const Surface_state stretched = held.with<&Surface_state::edge>(leaf.edge);
         const auto cracked = [&] {
-            const auto openings = with<&material_fracture_network::share>(tears, tears.share * loss.fronts.preference(stretched).value * loss.fronts.sites.sizes.rate(stretched).value);
+            const auto openings = with<&material_fracture_network::share>(tears, tears.share * loss.fronts.preference(stretched).value * loss.fronts.sites.sizes.rate(stretched, loss.fronts.seed).value);
             const Fractured crack = fractures(material_fractures{.network = openings}, stock);
             return crack.presence.value > 0.0F ? crack.within(crack.opening) : Dual<2>();
         };

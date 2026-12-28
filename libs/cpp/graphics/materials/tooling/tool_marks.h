@@ -1041,7 +1041,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
         constexpr float phase = 1.6156e7F;
         constexpr float run = 6.0F;
         const auto wear = [&] {
-            const Dual<2> load_here = sizes.rate(held);
+            const Dual<2> load_here = sizes.rate(held, seed);
             const Dual<2> places = sizes.field(held.site, seed);
             return share > 0.0F ? patches(places, saturate(share * load_here)) : load_here * uneven(places, sizes.contrast);
         };

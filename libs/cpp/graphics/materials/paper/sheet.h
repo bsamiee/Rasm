@@ -59,7 +59,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_paper {
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff by loose fibers") USUAL(0.2F, 0.8F);
     float brightener PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet the sheet takes in that a brightener gives back as blue light") USUAL(0.0F, 0.6F);
     float missing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet cut or eaten away. A picture or shape draws the hole");
-    uint32_t seed MEANING("Draw of the vat");
+    uint32_t seed SEED("Draw of the vat");
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{mold.wires.ways.count > 0U ? mold.wires.step() : mold.ribs.step()}}; }
 #endif

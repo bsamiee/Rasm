@@ -372,7 +372,7 @@ template <typename Body>
         const auto chalk = [&] {
             const auto sizes = pigments.weather;
             return metal::saturate(
-                pigments.chalking * ground.surroundings.visibility.value * ground.local_visibility * sizes.rate(ground).value * uneven(sizes.field(ground.site, seed), sizes.contrast).value);
+                pigments.chalking * ground.surroundings.visibility.value * ground.local_visibility * sizes.rate(ground, seed).value * uneven(sizes.field(ground.site, seed), sizes.contrast).value);
         };
         const float chalked = pigments.chalking > 0.0F ? chalk() : 0.0F;
 

@@ -76,7 +76,7 @@ static inline auto incident_daylight(const Surface_state& held, const float sun,
     constexpr float absorption_tail = 0.05F;
     const float duration = metal::min(years, held.age);
     const float light = duration * brightness * (1.0F - hidden) * metal::mix(incident_daylight(held, sun, lean, heading), 1.0F, even)
-                        * (sizes.rate(held) * uneven(sizes.field(held.stock, seed, patch_wavelength), unevenness)).value;
+                        * (sizes.rate(held, seed) * uneven(sizes.field(held.stock, seed, patch_wavelength), unevenness)).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const auto kept = [&](const float lasting) __attribute__((always_inline)) {
         const float dose = lasting > 0.0F ? light * daylight_year * noticed / material_fading_dose(lasting, filtered) : 0.0F;

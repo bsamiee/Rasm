@@ -49,7 +49,7 @@ typedef struct SUBJECT(relief) material_grain_pattern {
     float patching PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of depth between those patches, finer nets fading first where the skin lies tight") USUAL(0.0F, 0.8F);
     float strain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far milling or bending opened the skin along these creases");
     material_regions regions MEANING("Depth of the creases on the belly and the neck");
-    uint32_t seed MEANING("Draw of the cells");
+    uint32_t seed SEED("Draw of the cells");
 #ifdef __METAL_VERSION__
     auto formed() const -> bool { return sets > 0U && metal::min(steepness, width) > 0.0F && rows.laid(); }
 #endif
@@ -92,7 +92,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(relief) material_hide {
     float uptake PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Porosity of open creases and follicles above that of the domes");
     float matting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss creases and follicles lose against the domes");
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the body's falloff, as open fiber turns light back") USUAL(0.2F, 1.0F);
-    uint32_t seed MEANING("Draw of the hide");
+    uint32_t seed SEED("Draw of the hide");
     STAGE
 } material_hide;
 

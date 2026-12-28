@@ -109,7 +109,7 @@ typedef struct ROLE(join, 0.1F) SUBJECT(relief) material_pressing {
     float stretch PARAMETER(parameter_unit_one, -0.2F, 0.2F, "Further distance between the ribs of the second sheet over that of the first") USUAL(-0.03F, 0.03F);
     float stray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance the second sheet shifts from place to place, which waters the cloth") USUAL(0.0002F, 0.004F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance over which it shifts") USUAL(0.02F, 0.2F);
-    uint32_t seed MEANING("Draw of that shift");
+    uint32_t seed SEED("Draw of that shift");
     JOIN
 } material_pressing;
 
@@ -229,7 +229,7 @@ inline auto material_shapes::operator()(const Surface_state& held) const -> Dual
         const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
         const auto trodden = [&]() __attribute__((always_inline)) {
-            return (gauge - saturate(traffic.rate(held) * (traffic.field(Strand_guide{shape.place[0], shape.place[1], false}.location(), branch(shapes.rows.seed, 1U)) * 0.5F + 0.5F)) * worn)
+            return (gauge - saturate(traffic.rate(held, branch(shapes.rows.seed, 1U)) * (traffic.field(Strand_guide{shape.place[0], shape.place[1], false}.location(), branch(shapes.rows.seed, 1U)) * 0.5F + 0.5F)) * worn)
                    * visible;
         };
         const Dual<2> crest = worn * traffic.most > 0.0F ? trodden() : Dual<2>(INFINITY);

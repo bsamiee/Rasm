@@ -11,7 +11,7 @@
 
 typedef struct shading_random_seed {
     int32_t seed;
-    uint32_t draw MEANING("Number of the draw. Held for a clip it keeps every place, and another number draws them again");
+    uint32_t draw SEED("Number of the draw. Held for a clip it keeps every place, and another number draws them again");
     uint32_t stream MEANING("Use the draw serves, apart from every other use of one seed");
 } shading_random_seed;
 

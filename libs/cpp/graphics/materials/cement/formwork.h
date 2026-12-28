@@ -220,7 +220,7 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
             const auto near = [&](const Dual<2> distance) __attribute__((always_inline)) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
             const Dual<2> beside = divided ? near(-lining.edge) : Dual<2>();
             const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
-            const Dual<2> parted = divided && opened > 0.0F ? patches(leaks.field(held.site, branch(seed, openings)), saturate(opened * leaks.rate(held))) : Dual<2>();
+            const Dual<2> parted = divided && opened > 0.0F ? patches(leaks.field(held.site, branch(seed, openings)), saturate(opened * leaks.rate(held, branch(seed, openings)))) : Dual<2>();
             const Dual<2> lost = max(parted * beside, bored);
             const Dual<2> drunk = lining.pores * (thirst * lognormal(variety, standard) / metal::max(uses, 1.0F));
 

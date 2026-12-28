@@ -84,6 +84,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_greying {
     float patch PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Width of a place the weather reached more or less") USUAL(0.02F, 1.0F);
     float patch_length PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Length of such a place along the stem over its width") USUAL(1.0F, 10.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the weather between those places, soft wood taking more of it");
+    uint32_t seed SEED("Draw of the places reached by the weather");
 #ifdef __METAL_VERSION__
     auto met(const Surface_state& held) const -> struct Weathered_wood;
 #endif
@@ -266,7 +267,7 @@ constexpr constant float3 charring_temperatures(293.0F, 573.0F, 873.0F);
         constexpr float standing = 0.8F;
         constexpr float lateness = 4.0F;
         const auto& around = held.surroundings;
-        const uint field = branch(held.element, 3U);
+        const uint field = branch(seed ^ held.element, 3U);
         const Wood_sample wood = Wood_sample::met(held);
         const Dual<2> soft = wood.softness();
         const Dual<2> cloud = unevenness > 0.0F ? undulation(held.stock, float3(patch_length, 1.0F, 1.0F) * patch, branch(field, 1U)) * unevenness : Dual<2>();
