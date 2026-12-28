@@ -45,7 +45,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
         return Try.lift(Fin<Unit> () => AppKitPasteboard.WithWriters(request.Transfer, token, writers =>
                 AppKitPasteboard.Owned(toSeq(writers.Index()).Map(held => new Func<NSDraggingItem>(() => Item(held.Item, preview.Filter(_ => held.Index is 0), request.At))),
                     items => Optional(source.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(SkiaReason.Refused, request.Pane))
-                        .Map(session => { _carried = _carried.Add(session.DraggingSequenceNumber, (token, request.Outside)); }))))
+                        .Map(session => ignore(_carried = _carried.Add(session.DraggingSequenceNumber, (token, request.Outside)))))))
             .Run().MapFail(error => token.Iter(LocalTransfer.Released).Return(error));
     }
 
@@ -81,7 +81,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
         _carried = _carried.Remove(sequence);
         ended.Bind(static held => held.Token).Iter(LocalTransfer.Released);
         ended.Bind(static held => held.Outside).Iter(outside =>
-            Followed(outside, operation is NSDragOperation.None && NSEvent.CurrentPressedMouseButtons is 0u ? EditPhase.Commit : EditPhase.Cancel));
+            ignore(Followed(outside, operation is NSDragOperation.None && NSEvent.CurrentPressedMouseButtons is 0u ? EditPhase.Commit : EditPhase.Cancel)));
         _read = _read.Filter(held => held.Sequence != sequence);
     }
 
