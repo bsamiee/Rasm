@@ -166,15 +166,11 @@ public static class MaterialEditor {
             => Row.Choose<MaterialDesign, (MaterialRecord Record, Option<MaterialPreset> Preset)>(name,
                 held => held.Library.Map(static library => library.Listing.Records).IfFail([]).Filter(record => record.Role.Exists(fits))
                     .Bind(static record => record.Presets.IsEmpty ? Seq((record, Option<MaterialPreset>.None)) : record.Presets.Map(preset => (record, Some(preset)))),
-                (held, choice) => held.Edit(added(Unused(held, choice.Record.Title), choice.Record, choice.Preset))) with {
+                (held, choice) => held.Edit(added(held.Unused(choice.Record.Title), choice.Record, choice.Preset))) with {
                 Face = static (_, choice) => new Item<(MaterialRecord Record, Option<MaterialPreset> Preset)>(choice.Preset.Map(static preset => preset.Title).IfNone(choice.Record.Title)) {
                     Section = choice.Record.Title, Note = choice.Record.Meaning, Terms = choice.Record.Synonyms + choice.Preset.Map(static preset => preset.Synonyms).IfNone([]),
                 },
             };
-
-        private static string Unused(MaterialDesign design, string name)
-            => toSeq(Range(1, design.Steps.Count + design.Fields.Count + 1)).Map(number => number is 1 ? name : string.Create(CultureInfo.InvariantCulture, $"{name} {number}"))
-                .Find(wanted => design.Step(wanted).IsNone).IfNone(name);
 
         // --- [STAGES]
 

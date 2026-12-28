@@ -148,7 +148,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     }
 
     [Description("Starts from one stage and one of its presets, which the design keeps")]
-    public static Fin<MaterialDesign> Of<TStage>(string name, MaterialPreset<TStage> preset, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, preset), library);
+    public static Fin<MaterialDesign> Of(string name, MaterialPreset preset, MaterialLibrary? library = null) => Of(MaterialEdit.Add(name, preset), library);
 
     public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, record), library);
 

@@ -47,7 +47,7 @@ public sealed record LampMask(Vector3 Center, [property: Description("Half its w
 public closed record SceneSurroundings {
     [Description("Sky, glow along the horizon and an upright strip of light, each a radiance in linear Rec.709 and W/(m² sr). As a photographer lights a sample until stated otherwise")]
     public sealed record Backdrop : SceneSurroundings {
-        private static readonly metal_studio s_usual = MaterialListing.Current.Presets<material_light_rig>().Head.Map(static preset => preset.Value.backdrop).IfNone(default(metal_studio));
+        private static readonly metal_studio s_usual = MaterialListing.Current.Presets<material_light_rig>().Head.Bind(static preset => preset.Value<material_light_rig>()).Map(static rig => rig.backdrop).IfNone(default(metal_studio));
 
         private readonly metal_studio _held;
 
@@ -86,7 +86,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
 
     [Description("Lightings that state lamps and surroundings together, the usual one first. The lamps of any go with the surroundings of any other")]
     public static Seq<Preset<SceneLighting>> Presets { get; } = MaterialListing.Current.Presets<material_light_rig>()
-        .Map(static preset => new Preset<SceneLighting>(preset.Name, preset.Title, Of(preset.Value)) { Source = preset.Source, Synonyms = preset.Synonyms }).Strict();
+        .Choose(static preset => preset.Value<material_light_rig>().Map(rig => new Preset<SceneLighting>(preset.Name, preset.Title, Of(rig)) { Source = preset.Source, Synonyms = preset.Synonyms })).Strict();
 
     [Description("Key and fill as a photographer sets them around a sample of any size")]
     public static SceneLighting Photographic => Presets[0].Value;

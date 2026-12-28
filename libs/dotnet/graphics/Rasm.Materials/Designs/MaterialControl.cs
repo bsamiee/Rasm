@@ -130,11 +130,14 @@ public sealed class MaterialControl<T> where T : unmanaged {
                     None: () => design.Edit(Read(design).Filter(_ => _value.IsNone).Match(Some: held => Between(held, value), None: () => Set(value))))),
         };
 
+    [Description("What a part can start from, the usual one first. Empty for a number")]
+    public Seq<MaterialPreset> Presets => _listing.Presets<T>();
+
     [Description("The presets a part can start from, and the one it stands on")]
-    public Field<MaterialDesign, MaterialPreset<T>> Preset
-        => Row.Of<MaterialDesign, MaterialPreset<T>>("Preset", Base, (design, preset) => design.Edit(Set(preset)), _ => new Domain<MaterialPreset<T>>.Offered(_listing.Presets<T>()),
+    public Field<MaterialDesign, MaterialPreset> Preset
+        => Row.Of<MaterialDesign, MaterialPreset>("Preset", Base, (design, preset) => design.Edit(Set(preset)), _ => new Domain<MaterialPreset>.Offered(Presets),
             MaterialPath.KeyOf(Step, MaterialPath.Joined(_path.IfFail(""), "base"))) with {
-            Face = static (_, preset) => new Item<MaterialPreset<T>>(preset.Title) { Section = preset.Family, Note = preset.Source, Terms = preset.Synonyms },
+            Face = static (_, preset) => new Item<MaterialPreset>(preset.Title) { Section = preset.Family, Note = preset.Source, Terms = preset.Synonyms },
         };
 
     internal MaterialControl(MaterialListing listing, string step, Fin<string> path, Option<string> name = default, Option<MaterialValue<T>> value = default)
@@ -157,8 +160,8 @@ public sealed class MaterialControl<T> where T : unmanaged {
     public Option<MaterialOrigin> Origin(MaterialDesign design) => Held(design).Bind(static held => held.Step.Origin(held.Path));
 
     [Description("Preset a part stands on")]
-    public Option<MaterialPreset<T>> Base(MaterialDesign design)
-        => Held(design).Bind(static held => held.Step.Entry(held.Path)).Bind(static entry => entry.Base).Map(name => new MaterialPreset<T>(name, _listing));
+    public Option<MaterialPreset> Base(MaterialDesign design)
+        => Held(design).Bind(static held => held.Step.Entry(held.Path)).Bind(static entry => entry.Base).Map(name => _listing.Preset(typeof(T).Name, name));
 
     [Description("Where a part came from, as the file of a drawing a path follows")]
     public Option<string> Source(MaterialDesign design) => Held(design).Bind(static held => held.Step.Entry(held.Path)).Bind(static entry => entry.Source);
@@ -198,8 +201,8 @@ public sealed class MaterialControl<T> where T : unmanaged {
     [Description("Sets the number, the field and which of the two it uses")]
     public MaterialEdit Set(Driven<T> value) => Driving((place, held) => held.Set(place, value));
 
-    [Description("Starts a part from a preset, which the design keeps")]
-    public MaterialEdit Set(MaterialPreset<T> preset) => At(place => MaterialEdit.Preset(place, preset.Name));
+    [Description("Starts a part from one of its presets, which the design keeps")]
+    public MaterialEdit Set(MaterialPreset preset) => MaterialEdit.At(Place.Bind(place => preset.Fits(typeof(T).Name, place)), place => MaterialEdit.Preset(place, preset.Name));
 
     [Description("Sets what it names: a case, an entry of a list, a surface, a field, a word, or the file of a picture")]
     public MaterialEdit Set(string name) => At(place => MaterialEdit.Set(place, name));
@@ -256,6 +259,9 @@ public sealed class MaterialRows {
 
     // --- [ENTRIES]
 
+    [Description("What an entry can start from, the usual one first")]
+    public Seq<MaterialPreset> Presets => _record.Map(static record => record.Presets).IfFail([]);
+
     public Seq<(Option<string> Name, TRow Row)> In<TRow>(MaterialDesign design) where TRow : unmanaged
         => (from path in _path.ToOption() from step in design.Step(Step) select step.Names(path).Map((name, index) => (Name: name, Row: step.Record<TRow>($"{path}[{index}]"))))
             .ToSeq().Flatten().Choose(static entry => entry.Row.Map(row => (entry.Name, Row: row))).Strict();
@@ -272,7 +278,9 @@ public sealed class MaterialRows {
 
     public MaterialEdit Add<TRow>(string name, TRow row) where TRow : unmanaged => MaterialEdit.At(Place, place => StageStart.Of(row).Entered($"{place}[]", name));
 
-    public MaterialEdit Add<TRow>(string name, MaterialPreset<TRow> preset) where TRow : unmanaged => MaterialEdit.At(Place, place => StageStart.Of(preset).Entered($"{place}[]", name));
+    [Description("Adds an entry that starts from one of its presets, which the design keeps")]
+    public MaterialEdit Add(string name, MaterialPreset preset)
+        => MaterialEdit.At(from place in Place from record in _record from held in preset.Fits(record.Name, place) select held, place => StageStart.Of(preset).Entered($"{place}[]", name));
 
     private MaterialEdit Filled<TRow>(Seq<(Option<string> Name, TRow Row)> rows) where TRow : unmanaged
         => MaterialEdit.At(Place, place => rows.Fold(MaterialEdit.Json(place, static () => new JsonArray()), (held, row) => held + StageStart.Of(row.Row).Entered($"{place}[]", row.Name)));

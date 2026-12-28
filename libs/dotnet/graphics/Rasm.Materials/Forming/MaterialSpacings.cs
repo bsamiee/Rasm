@@ -23,6 +23,13 @@ public sealed record SpacingValue(string Place, double Value, [property: Descrip
     public MaterialEdit Edit => MaterialEdit.Set(Place, Value);
 }
 
+[Description("What a tile does to a pattern")]
+public sealed record SpacingFit(
+    [property: Description("Share the distances between its lines change by to close the tile, across and along them, below 0 for closer")] (double Across, double Along) Spacing,
+    [property: Description("How far those lines turn")] (Angle Across, Angle Along) Turn,
+    [property: Description("Both as the one share a stretch is compared with, under 0.0001 where the pattern closes as designed")] double Change,
+    [property: Description("Sides where the tile cuts it, as no change within the stretch brings it round there")] (bool Across, bool Down) Cuts);
+
 [Description("Regular pattern a stage lays, as the courses of a wall or the threads of a cloth")]
 public sealed unsafe class MaterialSpacing {
     private readonly MaterialSpacings _all;
@@ -46,8 +53,11 @@ public sealed unsafe class MaterialSpacing {
             new SpacingControl(MaterialLibrary.Text(control.place)) { IsAngle = control.unit is parameter_unit.radian, Number = control.number }).Strict();
     }
 
-    [Description("What a tile does to the pattern")]
-    public material_spacing_fit Fit(MaterialDomain.Tile tile) => _all.Library.Table->spacing_fit_read(Steps, _all.Sides(tile));
+    public SpacingFit Fit(MaterialDomain.Tile tile) {
+        material_spacing_fit fit = _all.Library.Table->spacing_fit_read(Steps, _all.Sides(tile));
+        return new((fit.spacing.X, fit.spacing.Y), (Angle.FromRadians(fit.lean.X), Angle.FromRadians(fit.lean.Y)), fit.change,
+            (fit.cuts.HasFlag(pattern_side_flags.across), fit.cuts.HasFlag(pattern_side_flags.down)));
+    }
 
     [Description("For each control, the value nearest its own that leaves this pattern the least to change")]
     public Seq<SpacingValue> Closing(MaterialDomain.Tile tile)

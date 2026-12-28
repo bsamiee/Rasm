@@ -13,7 +13,7 @@ public sealed class MaterialListingTests {
             new material_texture {
                 color = Vector128.Create(0.02f, 0.02f, 0.02f, 1f), roughness = 0.02f, ior = 1f, film = 0.42f, film_ior = 1.33f, specular = Vector128<float>.One, occlusion = 1f,
             },
-            MaterialPresets.material_texture_soap_film.Value);
+            MaterialPresets.material_texture_soap_film.Value<material_texture>());
 
     [Fact]
     public void AListingReadsWithWhatALaterVersionAddsPassedOver() {

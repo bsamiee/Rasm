@@ -223,6 +223,37 @@ public closed record GivenOutline {
         };
 }
 
+[Description("Matter that water carries down the relief, as rust or dirt. Fields and stages read it as what washed over a place")]
+public sealed record MaterialWash(
+    [property: Description("What it carries off, as oxide or deposit")] MaterialProperty Property, ReliefMeasure.Downhill Way,
+    [property: Description("Path covered where the way has length 1, below 0 to carry uphill")] UnitsNet.Length Distance) {
+    private const float Unlimited = 1e6f;
+
+    [Description("Which number of the property, from 0")]
+    public int Lane { get; init; }
+
+    [Description("Turn from the way. A quarter turn follows the contours")]
+    public UnitsNet.Angle Turn { get; init; }
+
+    [Description("Distance over which the load falls to 1/e. Omit for one that loses nothing")]
+    public Option<UnitsNet.Length> Decay { get; init; }
+
+    [Description("Samples along the path. Omit for the usual count")]
+    public Option<int> Steps { get; init; }
+
+    [Description("Takes the highest value on the path, or the lowest. Omit for the mean")]
+    public Option<bool> Highest { get; init; }
+
+    internal material_wash Parameters => new() {
+        property = Property, lane = (uint)Lane,
+        slope = new() { drift = Way.Surface, radius = (float)Way.Radius.Meters, steepness = Way.Steepness },
+        path = new() {
+            angle = (float)Turn.Radians, distance = (float)Distance.Meters, decay = Decay.Map(static held => (float)held.Meters).IfNone(Unlimited), steps = (uint)Steps.IfNone(0),
+            carried = Highest.Map(static highest => highest ? Transport_code.highest : Transport_code.lowest).IfNone(Transport_code.average),
+        },
+    };
+}
+
 [Description("What is known of a surface before it forms, what weathers it, and how the rest is measured. Every map spans the domain, at a size of its own")]
 public sealed record MaterialSurroundings {
     [Description("At most 32")]
@@ -234,7 +265,7 @@ public sealed record MaterialSurroundings {
     public Option<Relief_erosion> Erosion { get; init; }
 
     [Description("Matter that water carries down the relief")]
-    public Option<material_wash> Wash { get; init; }
+    public Option<MaterialWash> Wash { get; init; }
 
     // --- [MEASURES]
 
@@ -265,7 +296,7 @@ public sealed record MaterialSurroundings {
                 relaxation = Pinned(Relaxation),
                 exposure = Pinned(SkyView),
                 weathering = Pinned(Erosion),
-                wash = Pinned(Wash),
+                wash = Pinned(Wash.Map(static wash => wash.Parameters)),
                 grouping = Pinned(Grouping.Map(static held => new material_grouping {
                     property = held.Property, lane = (uint)held.Rule.Channel, low = held.Rule.Levels.Low, high = held.Rule.Levels.High, step = float.IsFinite(held.Rule.Step) ? held.Rule.Step : 0f,
                     diagonal = held.Rule.Diagonal ? 1u : 0u, capacity = (uint)held.Rule.Capacity.IfNone(0),

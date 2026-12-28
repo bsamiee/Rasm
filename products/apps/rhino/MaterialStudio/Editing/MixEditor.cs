@@ -172,13 +172,13 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     // --- [CLAYS]
 
-    private Command<StudioState>.Choose<MaterialPreset<material_clay>> Clay(MaterialRows fired, MaterialRows clays)
-        => Row.Choose<StudioState, MaterialPreset<material_clay>>("Add a clay", static _ => MaterialListing.Current.Presets<material_clay>(), (state, clay) => Added(state, clay, fired, clays)) with {
-            Face = static (_, preset) => new Item<MaterialPreset<material_clay>>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
+    private Command<StudioState>.Choose<MaterialPreset> Clay(MaterialRows fired, MaterialRows clays)
+        => Row.Choose<StudioState, MaterialPreset>("Add a clay", _ => clays.Presets, (state, clay) => Added(state, clay, fired, clays)) with {
+            Face = static (_, preset) => new Item<MaterialPreset>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
             Help = "The new lot starts at a tenth of the mix. Add a clay again for another firing of it, and give that lot its own heat.",
         };
 
-    private Fin<StudioState> Added(StudioState state, MaterialPreset<material_clay> clay, MaterialRows fired, MaterialRows clays)
+    private Fin<StudioState> Added(StudioState state, MaterialPreset clay, MaterialRows fired, MaterialRows clays)
         => from finish in state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
            from held in Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step))
            from shares in held.Added(Started)

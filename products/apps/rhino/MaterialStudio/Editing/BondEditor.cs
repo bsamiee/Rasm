@@ -33,7 +33,6 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     private const float Weight = 1f / 96f;
 
     private static readonly SKColor s_ink = new(0x80, 0x80, 0x80);
-    private static readonly Seq<MaterialPreset<material_bond>> s_bonds = toSeq(MaterialListing.Current.Presets<material_bond>().OrderBy(Interlocks)).Strict();
 
     private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref material_units units) => ref units.bond);
 
@@ -95,12 +94,13 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     internal Seq<Field<MaterialDesign, double>> Sizes => [Length, Height, Beside, Above];
 
-    internal Field<MaterialDesign, MaterialPreset<material_bond>> Pattern {
+    internal Field<MaterialDesign, MaterialPreset> Pattern {
         get {
             (double Length, double Height, double Beside, double Above) numbers = Numbers;
-            Field<MaterialDesign, MaterialPreset<material_bond>> preset = _bond.Preset;
+            Field<MaterialDesign, MaterialPreset> preset = _bond.Preset;
+            Seq<MaterialPreset> bonds = toSeq(_bond.Presets.OrderBy(Interlocks)).Strict();
             return (preset with {
-                Member = preset.Member with { Domain = static _ => new Domain<MaterialPreset<material_bond>>.Offered(s_bonds) },
+                Member = preset.Member with { Domain = _ => new Domain<MaterialPreset>.Offered(bonds) },
                 Name = "Pattern",
                 Face = (design, bond) => (preset.Face(design, bond) with { Section = Interlocks(bond) ? "Patterns" : "Bonds" })
                     .Styled(picture: Some<ItemPicture>(new ItemPicture.Live((bond.Name, numbers), size => Drawn(bond, size)))),
@@ -109,9 +109,9 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
         }
     }
 
-    private static bool Interlocks(MaterialPreset<material_bond> bond) => bond.Value.divisions.count is 0u;
+    private static bool Interlocks(MaterialPreset bond) => bond.Read(static (ref material_bond held) => ref held.divisions).Exists(static divisions => divisions.count is 0u);
 
-    private IO<SKImage> Drawn(MaterialPreset<material_bond> bond, SKSizeI size)
+    private IO<SKImage> Drawn(MaterialPreset bond, SKSizeI size)
         => (from held in IO.lift(Units.Read(Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
             let unit = held.size.X + held.joint.X
             let scale = size.Width / (Lengths * unit)

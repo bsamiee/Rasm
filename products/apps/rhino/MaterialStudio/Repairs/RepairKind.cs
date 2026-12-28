@@ -34,7 +34,7 @@ internal sealed partial class RepairKind {
     public static readonly RepairKind Dirt = new("Dirt", "Soot and dust that gather from that year on. Press harder for more.", takesMaterial: false, takesBricks: false, static step => step.Record<material_dust>().IsSome,
         static plan => MaterialEdit.Add(plan.Name, MaterialPresets.material_dust_city_sill, StageList.Weathered)
             + plan.Design.Control(plan.Name, static (ref material_dust dust) => ref dust.years).Follow(plan.Named(RepairPlan.Since))
-            + plan.Covered(static (ref material_dust dust) => ref dust.fall, MaterialPresets.material_dust_city_sill.Value.fall));
+            + plan.Covered(static (ref material_dust dust) => ref dust.fall, MaterialPresets.material_dust_city_sill));
 
     internal string Title { get; }
     internal string Help { get; }
@@ -98,13 +98,13 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
             FieldLane.X, course.IsSome ? FieldReach.Piece : FieldReach.Texel);
     }
 
-    internal MaterialEdit Covered<TStage>(MaterialMember<TStage, float> amount, float most) where TStage : unmanaged
+    internal MaterialEdit Covered<TStage>(MaterialMember<TStage, float> amount, MaterialPreset usual) where TStage : unmanaged
         => MaterialEdit.Field(Named(Bare), new field_combination { operation = field_operation.above, softness = Feather, share = 1f })
             + MaterialEdit.Set($"{Named(Bare)}.{nameof(field_combination.first)}", Named(Strokes))
             + MaterialEdit.Field(Named(Cover), new field_combination { operation = field_operation.over, first_lane = FieldLane.Z, share = 1f })
             + MaterialEdit.Set($"{Named(Cover)}.{nameof(field_combination.first)}", Named(Strokes))
             + MaterialEdit.Set($"{Named(Cover)}.{nameof(field_combination.mask)}", Named(Bare))
-            + Design.Control(Name, amount).Follow(Named(Cover), (0d, 0f), (1d, most));
+            + usual.Read(amount).Map(most => Design.Control(Name, amount).Follow(Named(Cover), (0d, 0f), (1d, most))).IfNone(MaterialEdit.Empty);
 
     // --- [SURFACES]
 
