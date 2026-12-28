@@ -12,7 +12,7 @@ internal enum ShaderFunction {
     HistoryFilter, ImageFirstChannel, ImageSum, ImagingAirlight, ImagingColorMoves, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDisplayHalo,
     ImagingDisplayRespond, ImagingDisplayWear, ImagingDistanceColumns, ImagingDistanceRows, ImagingDistanceSites, ImagingExtremum, ImagingExtremumRuns,
     ImagingFilmClouds, ImagingFilmDevelopment, ImagingFilmDyes, ImagingFilmExposure, ImagingFilmFinish, ImagingFilmGrain, ImagingFilmHalation,
-    ImagingFilmInhibition, ImagingFilmPrinting, ImagingFilmProjection, ImagingFilmReduction, ImagingFilmSpread, ImagingFilmTable, ImagingFilmTransmission,
+    ImagingFilmInhibition, ImagingFilmPrinting, ImagingFilmProjection, ImagingFilmReduction, ImagingFilmSpread, ImagingFilmTransmission,
     ImagingFlickerRemoved, ImagingFlowAgreement, ImagingFlowCut, ImagingFlowMatch, ImagingForegroundEstimate, ImagingForegroundMatted, ImagingFringesRemoved,
     ImagingGamutFit, ImagingGlitch, ImagingGrainOrder, ImagingGrainRows, ImagingGuided, ImagingGuidedAverage, ImagingGuidedMoments, ImagingHatching,
     ImagingImpressions, ImagingInkTable, ImagingJpeg, ImagingLampTable, ImagingLayer, ImagingLocalTone, ImagingMotionChoices, ImagingMotionExtremes,

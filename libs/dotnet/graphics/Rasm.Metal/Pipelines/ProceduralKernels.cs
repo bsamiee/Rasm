@@ -78,7 +78,7 @@ internal static class ProceduralKernels {
                 vane_angle = (float)pupil.VaneAngle.Radians, field = (float)pupil.Field.Radians, samples = (uint)pupil.Samples,
             }).Called(ShaderFunction.StarInstrumentSpread)),
             ProceduralField.InstrumentReach reach => new Work.Kernel(new KernelRecord(ShaderFunction.StarInstrumentReach), [reach.Instrument]),
-            ProceduralField.FilmTable film => Films.Table(film),
+            ProceduralField.FilmTable film => Films.Table(film, generated.Extent),
             ProceduralField.FlickerStops lamp => Dispatch(new Flicker_stops {
                 depth = lamp.Depth, position = lamp.Position, octaves = lamp.Flutter.Parameters(), seed = lamp.Seed.Parameters(),
             }, []),

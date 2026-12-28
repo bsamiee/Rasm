@@ -1,12 +1,15 @@
 using System.Drawing;
 using System.Numerics;
+using Metal;
 using MetalPerformanceShaders;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
@@ -20,8 +23,11 @@ internal static class Films {
 
     // --- [RECORDS]
 
-    internal static Fin<Work> Table(ProceduralField.FilmTable table)
-        => Tables(table.Process, table.Working.Parameters()).Map<Work>(static settings => new Work.Kernel(KernelRecord.Of(settings).Called(ShaderFunction.ImagingFilmTable), []));
+    internal static unsafe Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent)
+        => Tables(table.Process, table.Working.Parameters()).Map(process => Work.Draw((table, extent), new TensorImage(extent), (scope, _, destination) =>
+            scope.Record([new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_film_table_plan)),
+                pins => (nint)pins.Of<Film_chemistry>(new[] { new Film_chemistry { process = process } }), extent,
+                [new((uint)film_role.table, Some<IMTLResource>(destination.Texture), Filled: false)])], table).Map(static _ => unit)));
 
     private static Fin<Film_tables> Tables(FilmProcess process, metal_working_gamut working)
         => from scene in Spectrum(process.SceneSpectrum)

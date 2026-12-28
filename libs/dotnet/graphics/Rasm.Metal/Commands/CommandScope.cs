@@ -157,6 +157,9 @@ internal sealed class CommandScope {
             .Bind(frame => frame.Step(key, _ => create()))
             .Map(found => (State: Stream.Resources.Hold(found.State).Value, found.Continues)));
 
+    internal IO<HashMap<(int Operation, uint Role), IMTLResource>> Record(Seq<PlannedOperation> operations, object subject)
+        => IO.lift(() => GraphicsSession.Of(Renderer).Bind(session => session.Record(Stream, operations, subject)));
+
     private Unit Ended(bool completed) => Optional(Interlocked.Exchange(ref _temporal, value: null)).Iter(frame => frame.Ended(completed));
 
     internal Unit Drained() => _publishing.IsSome ? unit : ReleaseImages();
