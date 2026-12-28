@@ -1,5 +1,6 @@
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -298,6 +299,14 @@ public static class Handles {
     internal static WidgetStyle Engaged { get; } = new() { Reveal = WidgetReveal.Engaged };
 
     internal static WidgetStyle Held { get; } = new() { Reveal = WidgetReveal.Held };
+
+    // --- [COMMANDS]
+
+    public static CommandDefinition Editing<TState>(string name, string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source,
+        Func<CommandRun, StateSource<TState>, Seq<Command<TState>>> commands) where TState : notnull
+        => new(name, run => source(run).Bind(held => run.Edit(
+                prompt, held, state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(), commands(run, held))),
+            CommandProperties.Of(Option<TState>.None, handles.Map(static handle => handle.Value)));
 
     // --- [MOTIONS]
 

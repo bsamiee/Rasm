@@ -131,29 +131,27 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                     .Read(curve, curve.Domain, heights.Map(static row => row.Parameter)))
                 let stations = heights.Zip(parameters, static (height, parameter) =>
                     new rhino_height { parameter = parameter.Coordinate, distance = height.Value }).Strict()
+                let limit = controlPoints.IfNone((nuint)(path.Points.Count + int.Clamp(path.SpanCount * 32, 256, 8192)))
                 from token in cancelToken
-                from made in IO.lift(() => Native.Cancelable(cancellation => {
+                from made in Scopes.Transfer(IO.lift(() => Native.Cancelable(cancellation => {
                     rhino_curve_offset_report report = default;
                     return Native.Geometry<Curve>(this, result => {
+                        rhino_curve_offset_report measured = default;
                         fixed (rhino_height* first = stations.AsSpan()) {
-                            void* spine = (void*)Interop.NativeGeometryConstPointer(path);
                             rhino_curve_offset offset = new() {
-                                surface = (void*)Interop.NativeGeometryConstPointer(surface), heights = first, height_count = (nuint)stations.Count, tolerance = tolerance,
+                                surface = (void*)Interop.NativeGeometryConstPointer(surface), heights = first, height_count = (nuint)stations.Count,
+                                tolerance = tolerance, max_control_points = limit, max_refinements = refinements, cancellation = cancellation,
                             };
-                            rhino_curve_offset_report measured = default;
-                            rhino_curve_offset_options options = new() {
-                                max_refinements = refinements, max_control_points = controlPoints.IfNone(0), cancellation = cancellation,
-                            };
-                            rhino_status status = controlPoints.IsSome
-                                ? ModelingNative.rhino_curve_offset_normal_solve(spine, &offset, &options, &measured, (void**)result)
-                                : ModelingNative.rhino_curve_offset_normal(spine, &offset, refinements, cancellation, (void**)result);
+                            rhino_status status = ModelingNative.rhino_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(path), &offset, &measured, (void**)result);
                             report = measured;
                             return status;
                         }
                     }, surface, path).Map(offset => new OffsetCurves(offset) {
-                        Report = controlPoints.Map(_ => ((OffsetStop)report.stop, report.sampled_deviation, report.spine_control_points, report.refinements)),
+                        Report = Some(((OffsetStop)report.stop, report.sampled_deviation, report.spine_control_points, report.refinements)),
                     });
-                }, token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error))
+                }, token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error)),
+                    offset => IO.lift(Fault.Unless(controlPoints.IsSome || offset.Report.Exists(static report => report.Stop is OffsetStop.Converged),
+                        RhinoReason.Declined, offset.Report).Map(_ => offset)))
                 select made).Bracket();
 
         return Calls.OnGeometry(sources, this switch {
@@ -193,7 +191,7 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                 select tangent,
             OffSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying, MaxRefinements: var maxRefinements, MaxControlPoints: var maxControlPoints } =>
                 IO.lift(Fault.Unless(maxRefinements.ForAll(value => value > 0 || (value is 0 && maxControlPoints.IsSome)), RhinoReason.OutOfRange, maxRefinements))
-                    .Bind(_ => Refined(surface, varying, (uint)maxRefinements.IfNone(0), maxControlPoints)),
+                    .Bind(_ => Refined(surface, varying, (uint)maxRefinements.IfNone(10), maxControlPoints)),
             OffSurface { Reach: double distance } off => Raised(off, distance),
             OffSurface { Surface: var surface, Reach: Point3d point } off =>
                 Calls.Accepted(() => (surface.ClosestPoint(point, out double u, out double v), (U: u, V: v)))

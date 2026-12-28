@@ -131,14 +131,14 @@ typedef struct rhino_surface_crossing {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_loft_section* sections, size_t count, void* geometries);
+[[gnu::nothrow]] rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_loft_section* _Nullable sections, size_t count, void* geometries, int32_t* refused);
 
 [[gnu::nothrow]] rhino_status rhino_multi_blend_create(const void* boundaries, const rhino_multi_blend* blend, void* surfaces);
 
 [[gnu::nothrow]] rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind kind, double tolerance, void* _Nullable* _Nonnull fit);
 
-[[gnu::nothrow]] rhino_status rhino_unroll_read(
-    const void* source, const void* _Nullable const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_owned_rows results);
+[[gnu::nothrow]] rhino_status rhino_unroll_create(
+    const void* source, const void* _Nonnull const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_owned_rows results, int32_t* refused);
 
 [[gnu::nothrow]] rhino_status rhino_surface_crossings_read(const void* first, const void* second, const rhino_surface_intersection* options, rhino_rows crossings, void* curves);
 

@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Interfaces;
 using Rhino;
 using Rhino.Collections;
@@ -240,37 +239,6 @@ public closed record CommandInput {
     }
 
     public Option<CommandProperties> Properties { get; init; }
-
-    public static CommandInput Editing<TState>(PanelDefinition<TState> view) where TState : notnull {
-        Seq<Property<TState>> properties = Property.Derived<TState>();
-        HostView.Panel panel = view.Panel;
-        return new Document(run => run.Mode switch {
-            RunMode.Scripted => panel.Floated(run.Document, None)
-                >> IO.lift(() => view.State(run.Document)).Bind(source => Edited(run, panel.Presentation.Text, _ => properties, source)),
-            RunMode.Interactive => view.Show(run.Document, expand: true).Map(unit),
-        }) { Properties = CommandProperties.Of(Option<TState>.None, properties) };
-    }
-
-    public static CommandInput Editing<TState>(
-        string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source,
-            Func<CommandRun, StateSource<TState>, Seq<Command<TState>>> commands) where TState : notnull
-        => new Document(run => source(run).Bind(held => Edited(
-            run, prompt, state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(), held, commands(run, held)))) {
-            Properties = CommandProperties.Of(Option<TState>.None, handles.Map(static handle => handle.Value)),
-        };
-
-    private static IO<Unit> Edited<TState>(CommandRun run, string prompt, Func<TState, Seq<Property<TState>>> properties,
-        StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
-        IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
-        IO<StageStep<TState, Unit>> resume = read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false });
-        return read.Bind(first => IO.lift(() => CommandProperties.Of(Some(first), properties(first))
-            .ValidateWith(commands.Choose(static command => command.Name).Strict())) >> (Stages.Edit(first, prompt, static _ => unit) with {
-                PropertiesAt = Some(properties),
-                Commands = commands,
-                Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name) >> resume,
-                Executed = _ => resume,
-            }).Ask(run.Document));
-    }
 }
 
 public readonly union SelectionAnswer(bool, IterableNE<ComponentIndex>);
@@ -284,6 +252,19 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
             from committed in Commits.Commit(Document, name, edit, Some<Redraw>(new Redraw.AllViews(Deferred: true)))
             from named in when(Document.UndoRecordingIsActive, UndoRecords.Describe(Document, name)).As()
             select committed).OnMainThread;
+
+    public IO<Unit> Edit<TState>(string prompt, StateSource<TState> source, Func<TState, Seq<Property<TState>>> properties, Seq<Command<TState>> commands = default)
+        where TState : notnull {
+        IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
+        IO<StageStep<TState, Unit>> resume = read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false });
+        return read.Bind(first => IO.lift(() => CommandProperties.Of(Some(first), properties(first))
+            .ValidateWith(commands.Choose(static command => command.Name).Strict())) >> (Stages.Edit(first, prompt, static _ => unit) with {
+                PropertiesAt = Some(properties),
+                Commands = commands,
+                Changed = (_, commit) => Commit(commit.Name, source.Write(commit)) >> Tell(commit.Name) >> resume,
+                Executed = _ => resume,
+            }).Ask(Document));
+    }
 
     public static IO<Unit> Tell(string said) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(said).Local)).OnMainThread;
 }

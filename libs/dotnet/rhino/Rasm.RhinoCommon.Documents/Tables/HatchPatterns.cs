@@ -39,7 +39,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.HatchPatterns.PurgeUnused());
 
-    protected override Func<HatchPattern, bool> InUse(RhinoDoc doc) {
+    protected internal override Func<HatchPattern, bool> InUse(RhinoDoc doc) {
         Func<HatchPattern, bool> styled = SectionStyles.Uses<HatchPattern>(doc, static style => style.HatchIndex);
         return row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || styled(row);
     }

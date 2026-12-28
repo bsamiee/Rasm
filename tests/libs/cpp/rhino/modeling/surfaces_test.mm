@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <numbers>
 #include <ranges>
 #include <utility>
+#include <vector>
 
 #include "geometry.hpp"
 #include "rhino/modeling/surfaces.h"
@@ -37,11 +40,11 @@ struct Frustum {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const Frustum& frustum) -> std::expected<test::Geometry_batch<ON_Geometry>, rhino_status> {
+auto request_of(rhino_loft_kind kind, rhino_loft_simplification simplification) -> rhino_loft {
     constexpr rhino_loft_end natural{
         .point = {}, .condition = rhino_loft_condition_natural, .direction = rhino_tangent_direction_automatic, .has_point = false, .matches_tangent = false, .reserved = {}
     };
-    const rhino_loft request{
+    return {
         .start = natural,
         .end = natural,
         .tolerance = tolerance,
@@ -55,15 +58,21 @@ auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const 
         .splits_at_tangents = true,
         .reserved = 0
     };
-    const auto section = [](const ON_ArcCurve& curve) static {
-        return rhino_loft_section{.curve = &curve, .brep = nullptr, .plane = {}, .seam = ON_UNSET_VALUE, .trim = 0, .reversed = false, .planar = false, .reserved = {}};
-    };
+}
+
+auto section(const ON_ArcCurve& curve [[clang::lifetimebound]], double seam = ON_UNSET_VALUE) -> rhino_loft_section {
+    return {.curve = &curve, .brep = nullptr, .plane = {}, .seam = seam, .trim = 0, .reversed = false, .planar = false, .reserved = {}};
+}
+
+auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const Frustum& frustum) -> std::expected<test::Geometry_batch<ON_Geometry>, rhino_status> {
+    const auto request = request_of(kind, simplification);
     const ON_ArcCurve lower{ON_Circle{ON_Plane::World_xy, frustum.radius}};
     const ON_ArcCurve upper{ON_Circle{ON_Plane{ON_3dPoint{0.0, 0.0, frustum.height}, ON_3dVector::ZAxis}, frustum.top}};
     const std::array sections{section(lower), section(upper)};
     @autoreleasepool {
         test::Geometry_batch<ON_Geometry> result;
-        const auto status = rhino_loft_create(&request, sections.data(), sections.size(), &result.pieces);
+        std::int32_t refused{};
+        const auto status = rhino_loft_create(&request, sections.data(), sections.size(), &result.pieces, &refused);
         return status == rhino_status_done ? std::expected<test::Geometry_batch<ON_Geometry>, rhino_status>{std::move(result)} : std::unexpected{status};
     }
 }
@@ -135,4 +144,23 @@ TEST_CASE("A refitted solid loft requested away from the main thread with no act
     REQUIRE(RhinoApp().ActiveDoc() == nullptr);
     const auto made = test::off_main_thread(loft, kind, rhino_loft_simplification_refit, frustum);
     CHECK_THAT(enclosed(made), Catch::Matchers::WithinAbs(frustum.volume(), frustum.area() * tolerance));
+}
+
+TEST_CASE("A loft names the section whose seam lies off its curve and hands over nothing", "[modeling][loft]") {
+    const auto request = request_of(rhino_loft_kind_normal, rhino_loft_simplification_none);
+    const std::array circles{
+        ON_ArcCurve{ON_Circle{ON_Plane::World_xy, 1.0}},
+        ON_ArcCurve{ON_Circle{ON_Plane{ON_3dPoint{0.0, 0.0, 1.0}, ON_3dVector::ZAxis}, 2.0}},
+        ON_ArcCurve{ON_Circle{ON_Plane{ON_3dPoint{0.0, 0.0, 2.0}, ON_3dVector::ZAxis}, 1.0}}
+    };
+    const auto off = GENERATE(0UZ, 1UZ, 2UZ);
+    const auto sections = std::views::indices(circles.size())
+                          | std::views::transform([&](std::size_t index) { return section(circles[index], index == off ? circles[index].Domain().Max() + 1.0 : ON_UNSET_VALUE); })
+                          | std::ranges::to<std::vector>();
+    CAPTURE(off);
+    test::Geometry_batch<ON_Geometry> result;
+    std::int32_t refused{};
+    CHECK(rhino_loft_create(&request, sections.data(), sections.size(), &result.pieces, &refused) == rhino_status_out_of_range);
+    CHECK(std::cmp_equal(refused, off));
+    CHECK(result.pieces.Count() == 0);
 }

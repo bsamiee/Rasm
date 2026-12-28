@@ -47,14 +47,14 @@ internal static class ArchEditing {
 
     private static readonly Domain<ArchType>.Offered s_profiles = new(toSeq(ArchType.Items));
 
-    public static CommandDefinition Edit { get; } = new("ArchEdit", CommandInput.Editing(
-        "Value to change", ArchParts.All.Map(static handle =>
+    public static CommandDefinition Edit { get; } = Handles.Editing(
+        "ArchEdit", "Value to change", ArchParts.All.Map(static handle =>
             handle is Handle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict(),
         static run => from ids in s_arches.Ask(run.Document)
                       from selected in Selected(run.Document, ids)
                       select ArchState.Selected(run.Document, ids.Head),
         static (run, source) => RowOptions(run.Document, source, commit =>
-            run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name)))) {
+            run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name))) with {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
 

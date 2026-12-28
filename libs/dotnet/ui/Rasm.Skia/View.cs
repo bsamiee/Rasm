@@ -70,6 +70,7 @@ public closed record View {
         public StyleLength Gap { get; init; } = Styling.Gap.Row;
         public bool Flips { get; init; } = true;
         public Option<IO<Unit>> Dismissed { get; init; }
+        public Option<Func<string, Option<View>>> Matching { get; init; }
 
         public Opening(View owner, Func<View> opened) : this(owner, new Lazy<View>(opened)) { }
     }

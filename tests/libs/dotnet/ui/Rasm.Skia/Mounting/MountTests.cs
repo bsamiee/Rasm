@@ -177,6 +177,59 @@ public sealed class MountTests(RasterFixture raster) {
         Assert.Equal(atOwner.Focused, dismissed.Focused);
     }
 
+    private static readonly Key s_entry = new Key.Named("tree");
+    private static readonly Key s_matches = new Key.Named("matches").Under(Pane);
+
+    private Mount Completing(Atom<Seq<Edit<string>>> edits) {
+        View Listed(Seq<string> names) => new View.Flex(PhysicalAxis.Vertical, names.Map<View>(name =>
+            Button(new Key.Named(name), edits.SwapIO(held => held.Add(Edit.To(EditPhase.Commit, name))).Map(static _ => unit)))) {
+            Spoken = Accessible.Derived with { Role = AccessRole.Menu },
+        };
+        View entry = new View.Text("") {
+            Key = s_entry,
+            BoxSizing = new(Fixed(80f), Fixed(30f)),
+            Behavior = Behavior.None with { Part = new Part.Enter(new Bound<string>(s_entry, "Tree", Some(""), Observe(edits)) { Settable = true }, new TextRules()) },
+        };
+        Seq<string> trees = ["oak", "olive", "ash"];
+        return raster.Open(new View.Layers(new View.Opening(entry, () => Listed(trees)) {
+            Key = new Key.Named("matches"),
+            Matching = Some<Func<string, Option<View>>>(typed => Some(trees.Filter(name => name.StartsWith(typed, StringComparison.Ordinal)))
+                .Filter(static names => !names.IsEmpty).Map(Listed)),
+        }), new SKSize(360f, 240f)).Focus(Some(s_entry.Under(s_matches)), NodaTime.Duration.Zero).Next;
+    }
+
+    private static Seq<string> Offered(Mount mount)
+        => mount.Spoken.Find(s_matches).ToSeq().Bind(static tree => tree.Flattened).Filter(static node => node.Role == AccessRole.Button)
+            .Choose(static node => node.Key is Key.Path { Segments: var path } ? path.Last.Map(static key => key.Identifier) : None);
+
+    [Fact]
+    public void AListOpenedByTypingFollowsTheTextAndEscapeClosesItBeforeTheText() {
+        Mount one = Dispatch(Completing(Atom(Seq<Edit<string>>())), (new InputEvent.Inserted("o"), 10, None));
+        Assert.Equal(["oak", "olive"], Offered(one), StringComparer.Ordinal);
+        Assert.Equal(Some(s_entry.Under(s_matches)), one.Focused);
+
+        Mount closed = Dispatch(one, (new InputEvent.Pressed(ConsoleKey.Escape), 20, None));
+        Assert.Empty(Offered(closed));
+        Assert.Equal(Some(s_entry.Under(s_matches)), closed.Focused);
+
+        Assert.Equal(["oak"], Offered(Dispatch(closed, (new InputEvent.Inserted("a"), 30, None))), StringComparer.Ordinal);
+        Assert.Empty(Offered(Dispatch(one, (new InputEvent.Inserted("x"), 30, None))));
+    }
+
+    [Fact]
+    public void ChoosingFromAListOpenedByTypingDropsTheTypedTextBeforeItsOwnEditAndReturnsToTheText() {
+        Atom<Seq<Edit<string>>> edits = Atom(Seq<Edit<string>>());
+        Mount entered = Dispatch(Completing(edits), (new InputEvent.Inserted("o"), 10, None), (new InputEvent.Pressed(ConsoleKey.DownArrow), 20, None));
+        Assert.Equal(Some(new Key.Named("oak").Under(s_matches)), entered.Focused);
+        Assert.Equal(["oak", "olive"], Offered(entered), StringComparer.Ordinal);
+
+        Mount chosen = Dispatch(entered, (new InputEvent.Pressed(ConsoleKey.Enter), 30, None));
+
+        Assert.Equal<EditPhase>([EditPhase.Preview, EditPhase.Cancel, EditPhase.Commit], edits.Value.Map(static edit => edit.Phase));
+        Assert.Empty(Offered(chosen));
+        Assert.Equal(Some(s_entry.Under(s_matches)), chosen.Focused);
+    }
+
     [Fact]
     public async Task ASpokenShortcutWinsOverTheSameKeysDefaultNavigation() {
         Atom<int> actions = Atom(0);

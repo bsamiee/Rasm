@@ -3,6 +3,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,8 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "geometry.hpp"
@@ -18,6 +21,21 @@
 #include "rhino/values/buffers.h"
 #include "rhino_host/library_session.hpp"
 #include "testing/string_makers.hpp"
+
+namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto component_of(const auto& component) -> rhino_subd_component {
+    const auto index = std::bit_cast<rhino_component_index>(component.ComponentIndex());
+    return {.type = index.type, .id = index.index, .reversed = false, .reserved = {}};
+}
+
+auto split_at_middle(const rhino_subd_component& edge [[clang::lifetimebound]]) -> rhino_subd_edit {
+    return {.kind = rhino_subd_edit_kind_split_edge, .reserved = 0U, .parameters = {.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint)}, .components = &edge, .count = 1U};
+}
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -68,18 +86,18 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
             REQUIRE(face->SavedSubdivisionPoint().IsValid());
         });
         selected.SetMark();
-        const auto edge = ON_SubDComponentPtr::Create(subd.FirstEdge());
-        const auto midpoint = edge.ControlNetCenterPoint();
-        const auto index = std::bit_cast<rhino_component_index>(edge.ComponentIndex());
-        const rhino_subd_component subject{.type = index.type, .id = index.index, .reversed = false, .reserved = {}};
-        const rhino_subd_edit edit{
-            .kind = rhino_subd_edit_kind_split_edge, .reserved = 0U, .parameters = {.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint)}, .components = &subject, .count = 1U
-        };
+        const auto midpoint = ON_SubDComponentPtr::Create(subd.FirstEdge()).ControlNetCenterPoint();
+        const auto subject = component_of(*subd.FirstEdge());
+        const auto edit = split_at_middle(subject);
         const auto vertices = subd.VertexCount();
         const auto edges = subd.EdgeCount();
-        std::vector<ON_COMPONENT_INDEX> added;
-        constexpr auto component = [](rhino_component_index row) static noexcept { return std::bit_cast<ON_COMPONENT_INDEX>(row); };
-        REQUIRE(rhino_subd_edit_apply(&subd, &edit, test::collecting_rows<rhino_component_index, component>(added)) == rhino_status_done);
+        std::vector<rhino_subd_change> changes;
+        std::int32_t refused{};
+        REQUIRE(rhino_subd_edit_apply(&subd, &edit, nullptr, test::collecting_rows<rhino_subd_change>(changes), nullptr, &refused) == rhino_status_done);
+        CHECK(refused == -1);
+        const auto added = changes | std::views::filter(&rhino_subd_change::added) | std::views::transform([](const rhino_subd_change& change) static {
+            return std::bit_cast<ON_COMPONENT_INDEX>(change.target);
+        }) | std::ranges::to<std::vector>();
         CHECK(std::ranges::all_of(faces, [](const auto& face) static { return face && !face->SavedSubdivisionPoint().IsValid(); }));
         REQUIRE(added.size() == 2U);
         CHECK(std::ranges::none_of(added, [&](ON_COMPONENT_INDEX id) { return std::ranges::contains(original, id); }));
@@ -92,5 +110,54 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         REQUIRE(vertex != added.end());
         CHECK_THAT(subd.VertexFromComponentIndex(*vertex)->ControlNetPoint().DistanceTo(midpoint), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
         CHECK(std::ranges::count_if(added, [&](ON_COMPONENT_INDEX id) { return subd.EdgeFromComponentIndex(id) != nullptr; }) == 1);
+    }
+    SECTION("Copies split from one shared box on several threads match the copy split alone") {
+        const auto subject = component_of(*subd.FirstEdge());
+        const auto edit = split_at_middle(subject);
+        const auto split = [&] {
+            std::unique_ptr<ON_Geometry> copy;
+            std::int32_t refused{};
+            const auto status = rhino_subd_edit_apply(&subd, &edit, nullptr, {}, std::out_ptr(copy), &refused);
+            return status == rhino_status_done ? std::move(copy) : nullptr;
+        };
+        const auto vertices = subd.VertexCount();
+        const auto edges = subd.EdgeCount();
+        std::array<std::unique_ptr<ON_Geometry>, 8> copies;
+        {
+            const auto workers =
+                copies | std::views::transform([&split](std::unique_ptr<ON_Geometry>& copy) { return std::jthread{[&split, &out = copy] { out = split(); }}; }) | std::ranges::to<std::vector>();
+        }
+        const auto alone = split();
+        REQUIRE(alone != nullptr);
+        std::ranges::for_each(copies, [&alone](const std::unique_ptr<ON_Geometry>& copy) {
+            const auto* const made = ON_SubD::Cast(copy.get());
+            REQUIRE(made != nullptr);
+            CHECK(made->GeometryHash() == ON_SubD::Cast(alone.get())->GeometryHash());
+        });
+        CHECK(subd.VertexCount() == vertices);
+        CHECK(subd.EdgeCount() == edges);
+    }
+    SECTION("A patch names the first edge that bounds two faces and leaves the shared box as it was") {
+        ON_SubD open{subd};
+        const auto& lid = *open.FirstFace();
+        const auto& corner = *lid.Vertex(0U);
+        const auto edges = std::views::indices(corner.EdgeCount()) | std::views::transform([&corner](unsigned index) { return corner.Edge(index); });
+        const auto upright = std::ranges::find(edges, ON_UNSET_UINT_INDEX, [&lid](const ON_SubDEdge* edge) { return edge->FaceArrayIndex(&lid); });
+        REQUIRE(upright != edges.end());
+        const std::array rows{component_of(*lid.Edge(0U)), component_of(*lid.Edge(1U)), component_of(**upright), component_of(*lid.Edge(2U))};
+        const auto doomed = ON_SubDComponentPtr::Create(&lid);
+        REQUIRE(open.DeleteComponents(&doomed, 1U, false));
+        const rhino_subd_edit edit{
+            .kind = rhino_subd_edit_kind_patch,
+            .reserved = 0U,
+            .parameters = {.patch = {.style = static_cast<std::uint8_t>(ON_SubD::PatchStyle::Automatic), .edge_tag = static_cast<std::uint8_t>(ON_SubDEdgeTag::Crease)}},
+            .components = rows.data(),
+            .count = rows.size()
+        };
+        const auto faces = open.FaceCount();
+        std::int32_t refused{};
+        test::expect_geometry_refusal(rhino_status_invalid, [&](void*& output) { return rhino_subd_edit_apply(&open, &edit, nullptr, {}, &output, &refused); });
+        CHECK(refused == 2);
+        CHECK(open.FaceCount() == faces);
     }
 }

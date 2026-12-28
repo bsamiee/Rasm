@@ -49,7 +49,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
     }
 
     public sealed record Spline(Seq<SurfaceNode> Nodes, params Seq<double> Refinements) : FaceCurve {
-        private delegate rhino_status SolveEntry(rhino_rows* solved, rhino_rows* anchors, void** curve);
+        private delegate rhino_status SolveEntry(rhino_rows samples, void** curve);
 
         public bool Periodic { get; init; }
         public bool CoveringSpace { get; init; }
@@ -61,19 +61,22 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
 
         public unsafe IO<SurfaceSolution> Solve(Surface surface, Option<double> fittingTolerance = default)
             => Prepared(surface, fittingTolerance.IfNone(0d), solve => {
-                Fin<(byte Value, Seq<SurfaceNode> Rows, Seq<(int Input, int Sample)> Extra)> Read(void** curve)
-                    => Native.Rows<byte, rhino_surface_node, SurfaceNode, rhino_surface_anchor, (int, int)>(this,
-                        static row => new SurfaceNode(new Point2d(row.uv.X, row.uv.Y), row.parameter, row.@fixed),
-                        static row => (row.input_index, row.sample_index),
-                        (_, nodes, anchors) => solve(&nodes, &anchors, curve), surface);
+                static SurfaceSolution Solution(Seq<(SurfaceNode Node, Option<int> Input)> samples, params Seq<NurbsCurve> fitted)
+                    => new(samples.Map(static sample => sample.Node).Strict(),
+                        samples.Map(static (sample, index) => sample.Input.Map(input => (input, index))).Somes().Strict(), fitted);
+
+                Fin<Seq<(SurfaceNode Node, Option<int> Input)>> Read(void** curve)
+                    => Native.Rows<rhino_surface_sample, (SurfaceNode, Option<int>)>(this,
+                        static row => (new SurfaceNode(new Point2d(row.uv.X, row.uv.Y), row.parameter, row.node >= 0), Conversions.Present(row.node)),
+                        samples => solve(*samples, curve), surface);
 
                 return fittingTolerance.IsSome
-                    ? Shapes<NurbsCurve>.Reported(Read).Map(static result => new SurfaceSolution(result.Report.Rows, result.Report.Extra, result.Value))
-                    : IO.lift(() => Read(curve: null).Map(static result => new SurfaceSolution(result.Rows, result.Extra)));
+                    ? Shapes<NurbsCurve>.Reported(Read).Map(static result => Solution(result.Report, result.Value))
+                    : IO.lift(() => Read(curve: null).Map(static samples => Solution(samples)));
             });
 
         internal unsafe IO<Curve> Created(Surface surface, double tolerance)
-            => Prepared(surface, tolerance, solve => IO.lift(() => Native.Geometry<Curve>(this, made => solve(solved: null, anchors: null, (void**)made), surface)));
+            => Prepared(surface, tolerance, solve => IO.lift(() => Native.Geometry<Curve>(this, made => solve(default, (void**)made), surface)));
 
         private unsafe IO<T> Prepared<T>(Surface surface, double tolerance, Func<SolveEntry, IO<T>> use)
             => Calls.OnGeometry([surface],
@@ -81,13 +84,13 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                     RhinoReason.Mismatched, (Refinements.Count, Levels)).Map(_ => Levels.IfNone(int.Max(1, Refinements.Count))))
                 from nodes in IO.lift(() => Calls.Each(Nodes, (node, index) => surface.Within(node.UV, index, CoveringSpace)
                     .Map(uv => new rhino_surface_node { uv = new Vector2d(uv.X, uv.Y), parameter = node.Parameter, @fixed = node.Fixed })))
-                from result in use((solved, anchors, curve) => {
+                from result in use((samples, curve) => {
                     fixed (rhino_surface_node* first = nodes.AsSpan())
                     fixed (double* tolerances = Refinements.AsSpan()) {
                         rhino_surface_curve_options options = new() {
                             tolerances = tolerances, levels = levels, max_samples = MaxSamples, periodic = Periodic, fitting_tolerance = tolerance,
                         };
-                        return ModelingNative.rhino_surface_curve_solve_with_anchors((void*)Interop.NativeGeometryConstPointer(surface), first, (nuint)nodes.Count, &options, solved, anchors, curve);
+                        return ModelingNative.rhino_surface_curve_solve((void*)Interop.NativeGeometryConstPointer(surface), first, (nuint)nodes.Count, &options, samples, curve);
                     }
                 })
                 select result);

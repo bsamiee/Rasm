@@ -298,8 +298,8 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                 Some: plane => Conversions.Required(Conversions.Present(seen.TryGetInverse(out Transform inverse), inverse), subject: seen)
                     .Map(undo => Transform.PlanarProjection(plane) * undo),
                 None: static () => Transform.Identity))
-            let offset = camera.IsParallelProjection ? Some(0) : Native.Available ? Some(ModelingNative.rhino_hidden_line_perspective_clip_count()) : Option<int>.None
-            let clip = fun((int index) => offset.Bind(first => Conversions.Present(index - first)).Filter(at => at < clips.Count).Map(at => clips[at]))
+            let offset = camera.IsParallelProjection ? 0 : ModelingNative.rhino_hidden_line_perspective_clip_count
+            let clip = fun((int index) => Conversions.Present(index - offset).Filter(at => at < clips.Count).Map(at => clips[at]))
             from points in IO.lift(() => Calls.Each(toSeq(drawing.Points).Filter(point => (SectionCuts || point.ClippingPlaneIndex < 0)
                     && (Onto.IsNone || point.PointVisibility is HiddenLineDrawingPoint.Visibility.Visible or HiddenLineDrawingPoint.Visibility.Hidden)),
                 (point, index) => Subject(point.SourceObject, index).Map(subject =>

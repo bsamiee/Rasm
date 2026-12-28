@@ -55,7 +55,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.Linetypes.PurgeUnused());
 
-    protected override Func<Linetype, bool> InUse(RhinoDoc doc) {
+    protected internal override Func<Linetype, bool> InUse(RhinoDoc doc) {
         Func<Linetype, bool> styled = SectionStyles.Uses<Linetype>(doc, static style => style.BoundaryLinetypeIndex);
         return row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || styled(row);
     }

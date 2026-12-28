@@ -134,7 +134,7 @@ public sealed record Mount {
         Mount measured = ReferenceEquals(listed.Laid, revealed.Laid) ? listed : Reveal(listed);
         Mount sampled = measured with { Laid = measured.Laid.Sampled(now) };
         Mount layered = (sampled with { Keys = sampled.Keys.Pruned(sampled.Laid.Map, Laid.Map) }).Layering(this);
-        (Keyboard keys, Seq<IO<Unit>> effects) = layered.Keys.Committed(layered.Laid.Map);
+        (Keyboard keys, Seq<IO<Unit>> effects) = layered.Keys.Committed(layered.Laid.Map, layered.Laid.Openings);
         Mount owned = layered.Routed(layered.Pointers.Pruned(layered.Laid.Map, keys.Entering));
         Pointers pointers = owned.Pointers.Hovering(owned.Laid, Laid, Pointers).Nearing(owned.Laid, Laid, Pointers, keys.Focused);
         Seq<IO<Unit>> discarded = Keys.Entering.Filter(old => !keys.Entering.Exists(next => next.Field == old.Field))
@@ -174,8 +174,9 @@ public sealed record Mount {
         HashMap<Seq<Key>, Option<SKPoint>> kept = Laid.Openings.Open.Filter((path, _) => triggered.Exists(held => held.Anchor == path
             && (held.Delay.IsNone || !Laid.Openings.Hovered.Contains(path) || Laid.Openings.Over(map, held, Pointers.Pointer)
                 || (!held.Acts.IsEmpty && Keys.Focused.Exists(focus => held.Holds(focus) || focus.StartsWith(held.Anchor))))));
-        Mount opened = this with { Laid = Laid with { Openings = Laid.Openings.Kept(kept) } };
-        return (kept != prior.Laid.Openings.Open
+        Openings openings = Laid.Openings.Kept(kept).Typing(map, Keys.Typing(map, Laid.Openings), prior.Laid.Openings, prior.Keys.Entering);
+        Mount opened = this with { Laid = Laid with { Openings = openings } };
+        return (openings.Open != prior.Laid.Openings.Open || !ViewComparison.SameReference(openings.Completing, prior.Laid.Openings.Completing)
                 || Pointers.Help.Map(static help => help.Node) != prior.Pointers.Help.Map(static help => help.Node)
                 || Pointers.Rejected(map) != prior.Pointers.Rejected(was)
                 || opened.Laid.Openings.Layers(map).Exists(held => map.Staged(held.Anchor) != was.Staged(held.Anchor))
@@ -197,12 +198,13 @@ public sealed record Mount {
         Seq<OpenedView> opened = layers.Filter(held => !Laid.Openings.Hovered.Contains(held.Anchor)
             && (!was.Contains(held.Anchor) || prior.Laid.Openings.Hovered.Contains(held.Anchor)));
         Seq<Seq<Key>> closed = toSeq(was).Filter(path => !now.Contains(path));
-        Option<OpenedView> opening = opened.Filter(held => !Keys.Focused.Exists(held.Holds)).Last;
+        bool Completes(OpenedView held) => Laid.Openings.Completing.Exists(completion => completion.Anchor == held.Anchor);
+        Option<OpenedView> opening = opened.Filter(held => !Completes(held) && !Keys.Focused.Exists(held.Holds)).Last;
         Option<Focus> entered = opening.Bind(Laid.Order.Entered).Map(static path => new Focus(path));
         Option<Focus> returned = Keys.Focused.Match(
             Some: static _ => Option<Focus>.None,
             None: () => closed.Choose(Laid.Openings.Returns.Find).Filter(focus => map.Speaks(focus.Node)).Head);
-        Seq<OpenedView> left = layers.Filter(held => held.Dismisses && was.Contains(held.Anchor) && held.Opening.Tier != Tier.Modal
+        Seq<OpenedView> left = layers.Filter(held => held.Dismisses && !Completes(held) && was.Contains(held.Anchor) && held.Opening.Tier != Tier.Modal
             && prior.Keys.Focused.Exists(held.Holds) && Keys.Focused.Exists(focus => !held.Holds(focus)));
         Mount layered = (this with {
             Laid = Laid with {

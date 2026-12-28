@@ -62,11 +62,12 @@ internal sealed record Keyboard {
             }).IfNone(owner.Part)
             : owner.Part;
 
-    internal (Keyboard Next, Seq<IO<Unit>> Effects) Committed(HitMap map) {
-        Keyboard settled = this with {
-            Entering = Entering.Filter(session => !map.Inert(session.Pane) && Focused.Bind(map.Owner)
-                .Exists(owner => owner.Part is Part.Enter && session.Field == new Key.Path(owner.Path))),
-        };
+    internal Option<TextSession> Typing(HitMap map, Openings openings)
+        => Entering.Filter(session => !map.Inert(session.Pane) && Focused.Exists(focus => openings.Completing.Exists(completion => completion.Holds(focus))
+            || map.Owner(focus).Exists(owner => owner.Part is Part.Enter && session.Field == new Key.Path(owner.Path))));
+
+    internal (Keyboard Next, Seq<IO<Unit>> Effects) Committed(HitMap map, Openings openings) {
+        Keyboard settled = this with { Entering = Typing(map, openings) };
         Keyboard next = settled with { Pastes = Pastes.Filter(held => held.Revision.IsNone || settled.Revision(map, held.Path).IsSome).Strict() };
         return Recording.Filter(recording => !Focused.Exists(focus => focus.StartsWith(recording.Field)))
             .Map(recording => (Next: next with { Recording = None }, Effects: recording.Track.Released(new Gesture.Perform(Act.Confirm))))
@@ -197,6 +198,7 @@ internal static class KeyboardRouting {
                 bool editing = owner.Part is Part.Enter && resting.Keys.Entering.Exists(session => session.Field == new Key.Path(owner.Path));
                 bool multilineSubmit = editing && owner.Part is Part.Enter { Text.Settable: true, Rules.Lines: > 1 };
                 return (key, modifiers, editing) switch {
+                    (ConsoleKey.DownArrow, KeyModifiers.None, _) when owner.Part is Part.Enter { Rules.Lines: <= 1 } && Listed() is { IsSome: true } listed => listed,
                     (char or ConsoleKey, _, false) when owner.Part is not Part.Select => None,
                     (ConsoleKey.Backspace, _, true) => Edit(convention.DeleteFor(modifiers, forward: false)),
                     (ConsoleKey.Delete, _, true) => Edit(convention.DeleteFor(modifiers, forward: true)),
@@ -211,6 +213,9 @@ internal static class KeyboardRouting {
                     (char or ConsoleKey or null, _, _) => None,
                 };
 
+                Option<Mount> Listed()
+                    => map.Triggers.Find(view => view.Opening.Trigger is Trigger.Press && focus.StartsWith(view.Anchor))
+                        .Map(view => resting.Laid.Openings.Open.ContainsKey(view.Anchor) ? resting.Entered(view) : resting.Toggled(map, view, None));
                 Option<Mount> Edit(TextEditCommand command) => resting.Performed(map, owner, focus, new Gesture.EditText(command) { Modifiers = modifiers });
                 Option<Mount> Perform(Act act) => resting.Performed(map, owner, focus, new Gesture.Perform(act) { Modifiers = modifiers });
             }
@@ -262,9 +267,9 @@ internal static class KeyboardRouting {
 
         internal Mount Typed(InputEvent.TextInput input) {
             HitMap map = mount.Laid.Map;
-            return (from focus in mount.Keys.Focused
-                    from typed in mount.Edited(map, focus, new Gesture.Text(input))
-                    select typed with { Laid = typed.Laid with { Openings = typed.Laid.Openings.Typed(map, focus) } }).IfNone(mount);
+            Mount held = mount.Keys.Entering.Filter(_ => mount.Laid.Openings.Completing.Exists(completion => mount.Keys.Focused.Exists(completion.Holds)))
+                .Bind(session => mount.Laid.Resolved(session.Field)).Map(field => mount.Refocused(Some(field))).IfNone(mount);
+            return held.Keys.Focused.Bind(focus => held.Edited(map, focus, new Gesture.Text(input))).IfNone(mount);
         }
     }
 }

@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -26,6 +27,31 @@ constexpr double tolerance = 1.0e-6;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+auto offset_from(const ON_Surface& surface, std::span<const rhino_height> heights, std::uint32_t max_refinements) -> rhino_curve_offset {
+    return {
+        .surface = &surface,
+        .heights = heights.data(),
+        .height_count = heights.size(),
+        .tolerance = tolerance,
+        .max_control_points = 0U,
+        .max_refinements = max_refinements,
+        .reserved = 0U,
+        .cancellation = {}
+    };
+}
+
+auto arched_sheet() -> ON_NurbsSurface {
+    ON_NurbsSurface surface{3, false, 3, 2, 3, 2};
+    REQUIRE(surface.MakeClampedUniformKnotVector(0, 1.0));
+    REQUIRE(surface.MakeClampedUniformKnotVector(1, 1.0));
+    std::ranges::for_each(std::views::enumerate(std::array{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{2.0, 0.0, 2.0}, ON_3dPoint{4.0, 0.0, 0.0}}), [&surface](const auto& indexed) {
+        const auto& [index, point] = indexed;
+        REQUIRE(surface.SetCV(static_cast<int>(index), 0, point));
+        REQUIRE(surface.SetCV(static_cast<int>(index), 1, point + ON_3dVector{0.0, 10.0, 0.0}));
+    });
+    return surface;
+}
+
 struct Offset_path {
     ON_PlaneSurface surface;
     ON_NurbsCurve path;
@@ -38,11 +64,7 @@ struct Offset_path {
         REQUIRE(ON_LineCurve{line, 0.0, 1.0}.GetNurbForm(path) != 0);
     }
 
-    auto offset(std::span<const rhino_height> heights) const -> rhino_curve_edit {
-        return {
-            .kind = rhino_curve_edit_kind_offset_normal, .reserved = 0U, .data = {.offset = {.surface = &surface, .heights = heights.data(), .height_count = heights.size(), .tolerance = tolerance}}
-        };
-    }
+    auto offset(std::span<const rhino_height> heights) const -> rhino_curve_offset { return offset_from(surface, heights, 10U); }
 };
 
 template <std::size_t Count, std::size_t Anchors>
@@ -53,6 +75,10 @@ auto surface_nodes(const std::array<ON_2dPoint, Count>& coordinates, std::array<
         return rhino_surface_node{.uv = {.x = point.x, .y = point.y}, .parameter = static_cast<double>(index), .fixed = std::ranges::contains(fixed, index), .reserved = {}};
     });
     return nodes;
+}
+
+constexpr auto curve_options(const double* tolerances, int levels) -> rhino_surface_curve_options {
+    return {.tolerances = tolerances, .max_samples = 0U, .fitting_tolerance = 0.0, .levels = levels, .periodic = false, .reserved = {}};
 }
 
 }
@@ -83,9 +109,12 @@ TEST_CASE("A signed height ramp follows the surface normal and has the hypotenus
     const auto from = fixture.path.PointAtStart();
     const auto to = fixture.path.PointAtEnd();
     const std::array heights{rhino_height{.parameter = domain.Min(), .distance = first}, rhino_height{.parameter = domain.Max(), .distance = last}};
-    const auto edit = fixture.offset(heights);
+    const auto offset = fixture.offset(heights);
+    rhino_curve_offset_report report{};
     std::unique_ptr<ON_Geometry> result;
-    REQUIRE(rhino_curve_edit_apply(&fixture.path, &edit, std::out_ptr(result)) == rhino_status_done);
+    REQUIRE(rhino_curve_offset_normal(&fixture.path, &offset, &report, std::out_ptr(result)) == rhino_status_done);
+    CHECK(report.stop == rhino_curve_offset_stop_converged);
+    CHECK(report.sampled_deviation <= tolerance);
     const auto* lifted = ON_Curve::Cast(result.get());
     REQUIRE(lifted != nullptr);
     double length{};
@@ -103,30 +132,50 @@ TEST_CASE("A height table that is empty, unordered, unset, or past the path ends
             {std::vector{rhino_height{.parameter = 0.0, .distance = 1.0}, rhino_height{.parameter = 1.5, .distance = 2.0}}, rhino_status_mismatched}}));
     CAPTURE(stations.size(), reason);
     const Offset_path fixture{ON_Plane::World_xy};
-    const auto edit = fixture.offset(stations);
-    test::expect_geometry_refusal(reason, [&](void*& output) { return rhino_curve_edit_apply(&fixture.path, &edit, &output); });
+    const auto offset = fixture.offset(stations);
+    rhino_curve_offset_report report{};
+    test::expect_geometry_refusal(reason, [&](void*& output) { return rhino_curve_offset_normal(&fixture.path, &offset, &report, &output); });
+    CHECK(report.stop == rhino_curve_offset_stop_unavailable);
 }
 
-TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in world space and traversal order", "[modeling][curve]") {
+TEST_CASE("An offset out of refinements hands over its nearest curve and says it missed the tolerance, and a cancelled one hands over nothing", "[modeling][curve]") {
+    const auto surface = arched_sheet();
+    const std::unique_ptr<ON_Curve> section{surface.IsoCurve(0, surface.Domain(1).Mid())};
+    ON_NurbsCurve path;
+    REQUIRE((section && section->GetNurbForm(path) != 0));
+    const std::array heights{rhino_height{.parameter = path.Domain().Min(), .distance = 1.0}};
+    auto offset = offset_from(surface, heights, 0U);
+    rhino_curve_offset_report report{};
+    SECTION("Without a refinement") {
+        std::unique_ptr<ON_Geometry> result;
+        REQUIRE(rhino_curve_offset_normal(&path, &offset, &report, std::out_ptr(result)) == rhino_status_done);
+        CHECK(ON_Curve::Cast(result.get()) != nullptr);
+        CHECK(report.stop == rhino_curve_offset_stop_refinement_limit);
+        CHECK(report.refinements == 0U);
+        CHECK(report.sampled_deviation > tolerance);
+    }
+    SECTION("Cancelled before it starts") {
+        offset.cancellation.requested = [](void*) static noexcept { return true; };
+        test::expect_geometry_refusal(rhino_status_declined, [&](void*& output) { return rhino_curve_offset_normal(&path, &offset, &report, &output); });
+        CHECK(report.stop == rhino_curve_offset_stop_cancelled);
+    }
+}
+
+TEST_CASE("Refining a path on a curved surface samples every fixed node in place and names it", "[modeling][curve]") {
     const auto [levels, refined] = GENERATE(table<int, std::size_t>({{1, 5UZ}, {2, 9UZ}, {3, 17UZ}}));
-    ON_NurbsSurface surface{3, false, 3, 2, 3, 2};
-    REQUIRE(surface.MakeClampedUniformKnotVector(0, 1.0));
-    REQUIRE(surface.MakeClampedUniformKnotVector(1, 1.0));
-    const auto section = std::array{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{2.0, 0.0, 2.0}, ON_3dPoint{4.0, 0.0, 0.0}};
-    std::ranges::for_each(std::views::zip(std::views::iota(0), section), [&surface](const auto& indexed) {
-        const auto& [index, point] = indexed;
-        REQUIRE(surface.SetCV(index, 0, point));
-        REQUIRE(surface.SetCV(index, 1, point + ON_3dVector{0.0, 10.0, 0.0}));
-    });
+    const auto surface = arched_sheet();
     const auto nodes = surface_nodes(std::array{ON_2dPoint{0.1, 0.1}, ON_2dPoint{0.3, 0.45}, ON_2dPoint{0.5, 0.8}, ON_2dPoint{0.7, 0.5}, ON_2dPoint{0.9, 0.2}}, std::array{0UZ, 2UZ, 4UZ});
-    std::vector<rhino_surface_node> path;
+    const auto options = curve_options(nullptr, levels);
+    std::vector<rhino_surface_sample> path;
     path.reserve(refined);
-    REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), nullptr, levels, false, test::collecting_rows<rhino_surface_node>(path)) == rhino_status_done);
+    REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), &options, test::collecting_rows<rhino_surface_sample>(path), nullptr) == rhino_status_done);
     CHECK(path.size() == refined);
-    CHECK(std::ranges::adjacent_find(path, [](double lower, double upper) static { return !(lower < upper); }, &rhino_surface_node::parameter) == path.end());
-    auto fixed = path | std::views::filter(&rhino_surface_node::fixed);
-    CHECK(std::ranges::equal(fixed, nodes | std::views::filter(&rhino_surface_node::fixed), [&](const auto& actual, const auto& given) {
-        return surface.PointAt(actual.uv.x, actual.uv.y).DistanceTo(surface.PointAt(given.uv.x, given.uv.y)) <= ON_ZERO_TOLERANCE;
+    CHECK(std::ranges::adjacent_find(path, [](double lower, double upper) static { return !(lower < upper); }, &rhino_surface_sample::parameter) == path.end());
+    auto fixed = path | std::views::filter([](const rhino_surface_sample& sample) static { return sample.node >= 0; });
+    CHECK(std::ranges::equal(fixed, std::array{0, 2, 4}, {}, &rhino_surface_sample::node));
+    CHECK(std::ranges::all_of(fixed, [&](const rhino_surface_sample& sample) {
+        const auto& given = nodes.at(static_cast<std::size_t>(sample.node));
+        return surface.PointAt(sample.uv.x, sample.uv.y).DistanceTo(surface.PointAt(given.uv.x, given.uv.y)) <= ON_ZERO_TOLERANCE;
     }));
 }
 
@@ -144,6 +193,7 @@ TEST_CASE("A surface solve refuses an unordered parameter, an unset tolerance, a
     nodes[nodes.size() / 2U].parameter = middle;
     unsigned publications{};
     const std::array<double, std::numeric_limits<int>::digits> tolerances{accuracy};
-    CHECK(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), tolerances.data(), levels, false, test::counting_rows(publications)) == reason);
+    const auto options = curve_options(tolerances.data(), levels);
+    CHECK(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), &options, test::counting_rows(publications), nullptr) == reason);
     CHECK(publications == 0U);
 }
