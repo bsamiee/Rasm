@@ -7,6 +7,11 @@ import PackageDescription
 let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
 
+let products = [
+    "ChartsLayout", "Color", "Effects", "EffectsLayout", "Fixtures", "Imaging", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout",
+    "Viewport", "ViewportLayout"
+]
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let package = Package(
@@ -24,15 +29,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "MetalBenchmarks",
-            dependencies: [
-                .product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport"), .product(name: "ChartsLayout", package: workspaceIdentity),
-                .product(name: "Color", package: workspaceIdentity),
-                .product(name: "Effects", package: workspaceIdentity), .product(name: "EffectsLayout", package: workspaceIdentity), .product(name: "Fixtures", package: workspaceIdentity),
-                .product(name: "Imaging", package: workspaceIdentity), .product(name: "ImagingLayout", package: workspaceIdentity), .product(name: "ReconstructionLayout", package: workspaceIdentity),
-                .product(name: "Rendering", package: workspaceIdentity), .product(name: "ShadingLayout", package: workspaceIdentity), .product(name: "SimulationLayout", package: workspaceIdentity), .product(name: "Vector", package: workspaceIdentity),
-                .product(name: "VectorLayout", package: workspaceIdentity), .product(name: "Viewport", package: workspaceIdentity),
-                .product(name: "ViewportLayout", package: workspaceIdentity)
-            ], path: "Benchmarks/MetalBenchmarks",
+            dependencies: [.product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport")]
+                + products.map { product in .product(name: product, package: workspaceIdentity) }, path: "Benchmarks/MetalBenchmarks",
             swiftSettings: [
                 .defaults,
                 .unsafeFlags([
