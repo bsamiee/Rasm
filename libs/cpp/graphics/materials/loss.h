@@ -68,6 +68,7 @@ typedef struct Material_reading {
     uint32_t top MEANING("Entry of the height this surface left");
     uint32_t loss MEANING("Entry of the depth its reader takes, counted from 1, 0 where the reader takes none");
     uint32_t flags MEANING("material_reading_second where its reader lays it on another surface, material_reading_fresh where no forming shows the loss yet");
+    uint32_t node MEANING("Stage that made this surface, whose depth the first forming may already take");
 } Material_reading;
 
 typedef struct Sampled_depth {
@@ -77,7 +78,7 @@ typedef struct Sampled_depth {
 
 static_assert(sizeof(Sampled_depth) == 8U && sizeof(Stored_loss) == 28U && alignof(Stored_loss) == 4U);
 static_assert(sizeof(Material_history) == 88U && alignof(Material_history) == 8U);
-static_assert(sizeof(Material_reading) == 16U && alignof(Material_reading) == 4U);
+static_assert(sizeof(Material_reading) == 20U && alignof(Material_reading) == 4U);
 
 #ifdef __METAL_VERSION__
 
