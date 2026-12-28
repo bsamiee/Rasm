@@ -143,9 +143,11 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private IO<Unit> Followed(Wanted wanted)
         => Scopes.Clear(_finer) >> wanted.Subject.Match(
-            Some: subject => +(Painted(subject, wanted.Views) | @catch(static error => !error.Is(Errors.Cancelled),
-                error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> _shading.Set([]))),
+            Some: subject => Reported(Painted(subject, wanted.Views)),
             None: () => Forgotten(HashMap<Guid, ulong>()) >> Scopes.Clear(_former));
+
+    private IO<Unit> Reported(IO<Unit> work)
+        => +(work | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> Clear));
 
     private IO<Unit> Forgotten(HashMap<Guid, ulong> kept)
         => toSeq(_looks.Value.Keys).Filter(view => !kept.ContainsKey(view)).Strict().IterM(view => Scopes.Clear(_looks, view))
@@ -157,7 +159,7 @@ public sealed class MaterialPainter : ISurfacePainter {
            from lit in IO.lift(subject.Design.Library).Bind(Lit)
            from first in toSeq(views.AsIterable()).Filter(row => !_shown.Value.Find(row.Key).Exists(held => held.Generation == row.Value && held.Subject == subject)).Strict()
                .IterM(row => Present(Opened(former, row.Key, row.Value).Bind(look => Passed(former, subject, look))))
-           from finer in Scopes.Replace(_finer, Scopes.Forked(Refined(former, subject, toSeq(views.Keys).Strict())))
+           from finer in Scopes.Replace(_finer, Scopes.Forked(Reported(Refined(former, subject, toSeq(views.Keys).Strict()))))
            select unit;
 
     private IO<Unit> Refined(Former former, Subject subject, Seq<Guid> views)
