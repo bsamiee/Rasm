@@ -206,9 +206,9 @@ internal static class ViewportHandles {
                         View = held.View with {
                             Spot = at,
                             Tool = Some<PictureTool>(new PictureTool.Stops(from signal in held.View.Scope.Signal
-                                                                          from levels in held.Picture.Levels
-                                                                          from cell in ToneScope.WaveformAt(levels, signal, cells => cells.At(at, signal.Key))
-                                                                          select cell with { FromPicture = true })),
+                                                                           from levels in held.Picture.Levels
+                                                                           from cell in ToneScope.WaveformAt(levels, signal, cells => cells.At(at, signal.Key))
+                                                                           select cell with { FromPicture = true })),
                         },
                     });
     }
