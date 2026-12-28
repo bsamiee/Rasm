@@ -19,6 +19,9 @@
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="Vortice.Direct3D12" />
+        <PackageReference Include="Vortice.DirectX" />
+        <PackageReference Include="Vortice.DXGI" />
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 

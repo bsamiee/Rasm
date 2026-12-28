@@ -33,14 +33,17 @@ public sealed class RasterSurface : IDisposable {
         }).Run());
 
     public Fin<Unit> Drawn(Graphics graphics, RectangleF destination, float scale, Action<SKCanvas> paint, Option<RectangleF> clip = default)
+        => Drawn(graphics, destination, scale, (target, stale) => Paint(target, stale, scale, canvas => {
+            canvas.Clear(SKColors.Transparent);
+            paint(canvas);
+        }).Map(static _ => false), clip);
+
+    internal Fin<Unit> Drawn(Graphics graphics, RectangleF destination, float scale, Func<Bitmap, SKRectI, Fin<bool>> paint, Option<RectangleF> clip)
         => destination.Width <= 0f || destination.Height <= 0f ? unit : Updated(Size.Ceiling(destination.Size * scale), (target, fresh) => {
             SKRectI whole = SKRectI.Create(target.Width, target.Height);
             SKRectI stale = clip.Filter(_ => !fresh).Map(area => SKRectI.Intersect(whole,
                 SKRectI.Ceiling(SKRect.Create(area.X * scale, area.Y * scale, area.Width * scale, area.Height * scale), outwards: true))).IfNone(whole);
-            return stale.IsEmpty ? false : Paint(target, stale, scale, canvas => {
-                canvas.Clear(SKColors.Transparent);
-                paint(canvas);
-            }).Map(static _ => false);
+            return stale.IsEmpty ? false : paint(target, stale);
         }).Bind(_ => {
             ImageInterpolation prior = graphics.ImageInterpolation;
             try {

@@ -886,6 +886,9 @@
         <PackageVersion Include="Svg.Model"                                               Version="6.0.0" />                             <!-- Converts an SVG document into drawing commands -->
         <PackageVersion Include="Svg.SceneGraph"                                          Version="6.0.0" />                             <!-- Compiles an SVG document into positioned drawing commands without native Skia -->
         <PackageVersion Include="Svg.Skia"                                                Version="6.0.0" />                             <!-- Renders SVG files on a Skia canvas -->
+        <PackageVersion Include="Vortice.Direct3D12"                                      Version="4.0.0-beta" />
+        <PackageVersion Include="Vortice.DirectX"                                         Version="4.0.0-beta" />
+        <PackageVersion Include="Vortice.DXGI"                                            Version="4.0.0-beta" />
     </ItemGroup>
 
     <ItemGroup Label="View Models">

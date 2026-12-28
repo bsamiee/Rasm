@@ -56,7 +56,7 @@ public sealed class EtoPaneHost : OverlayHost {
 
         public PresentedPane Pane { get; private set; }
 
-        public Option<PaneRenderer> Renderer => _host._renderer;
+        public Option<PaneRenderer> Renderer => _host._direct.Map(static device => device.Renderer).IfNone(_host._renderer);
 
         internal SKPoint Local => Seat.Form.IsSome ? SKPoint.Empty : Pane.Frame.Location + _host._placed.Shift;
 
@@ -98,13 +98,13 @@ public sealed class EtoPaneHost : OverlayHost {
             if (!_live) Invalidate();
         }
 
-        internal void Draw(SKCanvas canvas) {
+        internal Option<ResourceLease> Draw(SKCanvas canvas, PaneRenderer renderer, PaintDevice device) {
             using SKAutoCanvasRestore restored = new(canvas);
             bool floated = Seat.Form.IsSome;
             canvas.Translate(Local);
             canvas.ClipRect(floated ? SKRect.Create(Pane.Frame.Size) : Pane.LocalClip);
-            _ = _host.Observed(_host._renderer.Render(canvas, Pane.Painting, new PaneBackdrop { Native = _live, Behind = _live ? None : _host.Behind(Pane, new PaintDevice.Raster()) },
-                opacity: floated ? 1f : Pane.Opacity).Map(static lease => fun(lease.Dispose)()).RunSafe());
+            PaneBackdrop backdrop = new() { Native = _live, Behind = _live ? None : _host.Behind(Pane, device) };
+            return HostFaults.Observed(renderer.Render(canvas, Pane.Painting, backdrop, opacity: floated ? 1f : Pane.Opacity).RunSafe(), nameof(Draw), _host.Faulted).ToOption();
         }
 
         // --- [CONTROLS]
@@ -160,7 +160,11 @@ public sealed class EtoPaneHost : OverlayHost {
     }
 
     private readonly TimeProvider _clock;
+    private readonly SKSurfaceProperties _properties = new(SKPixelGeometry.Unknown);
+    private readonly SKImageInfo _format;
+    private readonly PaintDevice.Raster _raster = new();
     private readonly PaneRenderer _renderer;
+    private Option<DirectDrawing> _direct;
     private readonly Seat _docked;
     private readonly EventHandler _rendered;
     private readonly IDisposable _appearing;
@@ -188,9 +192,11 @@ public sealed class EtoPaneHost : OverlayHost {
         _clock = clock;
         using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
         using (BitmapData data = probe.Lock())
-            _renderer = new PaneRenderer(new PaintDevice.Raster(), RasterSurface.Format(data), new SKSurfaceProperties(SKPixelGeometry.Unknown));
+            _format = RasterSurface.Format(data);
+        _renderer = new PaneRenderer(_raster, _format, _properties);
         _rendered = (_, _) => Ticked();
         _docked = Seated(None, None);
+        _direct = Accelerated();
         Docked.LoadComplete += (_, _) => Attached(Optional(Docked.ParentWindow));
         Docked.UnLoad += (_, _) => Attached(None);
         Docked.Shown += (_, _) => Attached(_window);
@@ -456,12 +462,32 @@ public sealed class EtoPaneHost : OverlayHost {
         });
     }
 
+    private Option<DirectDrawing> Accelerated()
+        => OperatingSystem.IsWindows() ? HostFaults.Observed(DirectDrawing.Opened(_format, _properties), nameof(Accelerated), Faulted).ToOption() : None;
+
     private void Paint(Seat seat, PaintEventArgs args) {
         if (Disposed) return;
         Seq<PaneView> panes = Shown.Panes.Choose(pane => Viewed(pane.Key)).Filter(held => ReferenceEquals(held.Seat, seat)).Strict();
-        Optional(seat.Surface.ParentWindow).Iter(window => ignore(Observed(seat.Backing.Drawn(args.Graphics, new RectangleF(PointF.Empty, seat.Surface.Size), window.LogicalPixelSize,
-            canvas => panes.Iter(held => held.Draw(canvas)), args.ClipRectangle), nameof(Paint))));
+        Optional(seat.Surface.ParentWindow).Iter(window => ignore(Observed(Drawn(window.LogicalPixelSize), nameof(Paint))));
         if (seat.Form.IsNone && !EtoAppearance.Wpf(seat.Surface)) TickAfterPaint();
+
+        Fin<Unit> Drawn(float scale) {
+            RectangleF bounds = new(PointF.Empty, seat.Surface.Size);
+            Fin<Unit> Raster() => seat.Backing.Drawn(args.Graphics, bounds, scale,
+                canvas => panes.Iter(held => held.Draw(canvas, _renderer, _raster).Iter(static lease => lease.Dispose())), args.ClipRectangle);
+            return _direct.Match(Some: device => {
+                Fin<Unit> result = seat.Backing.Drawn(args.Graphics, bounds, scale, (target, area) => device.Paint(target, area, scale,
+                    canvas => panes.Choose(held => held.Draw(canvas, device.Renderer, device.Device)).Strict()), args.ClipRectangle);
+                if (result.IsSucc && !device.Lost) return result;
+                _ = Observed(result, nameof(DirectDrawing));
+                bool lost = device.Lost;
+                _direct = None;
+                device.Dispose();
+                if (lost) _direct = Accelerated();
+                seat.Backing.Dispose();
+                return Raster();
+            }, None: Raster);
+        }
     }
 
     // --- [REQUESTS]
@@ -629,6 +655,8 @@ public sealed class EtoPaneHost : OverlayHost {
             IO.lift(() => Keyboard.ModifiersChanged -= ModifiersChanged),
             IO.lift(Uncover),
             IO.lift(_appearing.Dispose),
+            IO.lift(() => _direct.Iter(static device => device.Dispose())),
             IO.lift(_renderer.Dispose),
+            IO.lift(_properties.Dispose),
             _docked.Released);
 }
