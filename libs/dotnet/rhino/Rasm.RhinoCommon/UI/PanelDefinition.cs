@@ -42,7 +42,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public required TimeProvider Clock { get; init; }
 
     public CommandPresentation Presentation {
-        get => field ?? new(Named) { Caption = Interface.Messages.Write(LocalText.Culture, Named) };
+        get => field ?? new(Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name));
         init;
     }
 
@@ -74,8 +74,6 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
         => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,
             HeadlessSources.None);
-
-    private string Named => Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name);
 
     internal Preference<SessionLayout> Layout
         => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(Identity.FullName ?? Identity.Name)));

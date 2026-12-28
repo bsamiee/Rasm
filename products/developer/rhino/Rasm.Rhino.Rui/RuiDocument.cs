@@ -6,6 +6,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -44,8 +45,8 @@ internal sealed record RuiElement(XElement Element, HostPlatforms Scope, Seq<Rui
 internal sealed class RuiDocument(Guid plugInId, Assembly source) {
     private sealed record Layout(int Index, HostPlatforms Scope, Seq<RuiTab> Tabs);
 
-    private static readonly int s_english = CultureInfo.GetCultureInfo("en-US", predefinedOnly: true).LCID;
-    private static readonly XName s_source = Locale(s_english);
+    private static readonly CultureInfo s_english = CultureInfo.GetCultureInfo("en-US", predefinedOnly: true);
+    private static readonly XName s_source = Locale(s_english.LCID);
     private static readonly Seq<string> s_ignored = ["mac", "win", "linux"];
 
     private static readonly XmlWriterSettings s_settings =
@@ -61,7 +62,7 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
         from culture in Try.lift(() => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
             ? CultureInfo.GetCultureInfo(id) : CultureInfo.GetCultureInfo(segment, predefinedOnly: true)).Run().ToOption().ToSeq()
         let lcid = culture.LCID
-        where lcid != CultureInfo.InvariantCulture.LCID && lcid != s_english
+        where lcid != CultureInfo.InvariantCulture.LCID && lcid != s_english.LCID
         let locale = Locale(lcid)
         from stream in Optional(source.GetManifestResourceStream(name)).ToSeq()
         from row in SuperEnumerable.Using(() => stream, static owned => XDocument.Load(owned).Descendants("RMASTRING"))
@@ -81,11 +82,20 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
     private static XName Locale(int lcid) => string.Create(CultureInfo.InvariantCulture, $"locale_{lcid}");
 
     internal XElement Text(string element, string english)
-        => new(element, new XElement(s_source, english), _localized[english].Select(static row => new XElement(row.Locale, row.Text)));
+        => new(element, new XElement(s_source, English(english)), Localized(english).Map(static row => new XElement(row.Locale, row.Text)));
+
+    private string English(string text) => Messages.Of(source).Localized(s_english, text);
+
+    private Seq<(XName Locale, string Text)> Localized(string english)
+        => toSeq((from language in Messages.Languages(source)
+                  let locale = Locale(CultureInfo.CreateSpecificCulture(language.Name).LCID)
+                  where locale != s_source
+                  from text in Messages.Of(source).Pattern(language, english).ToSeq()
+                  select (Locale: locale, Text: text)).Concat(toSeq(_localized[english])).DistinctBy(static row => row.Locale)).Strict();
 
     private Seq<XElement> Tooltip(CommandPresentation presentation) {
-        Seq<XElement> texts = Seq(s_source).Concat(toSeq((presentation.Help.ToSeq() + presentation.Notes).Bind(sentence => toSeq(_localized[sentence])).Map(static row => row.Locale).Distinct()))
-            .Choose(locale => presentation.Tooltip(english => toSeq(_localized[english]).Find(row => row.Locale == locale).Map(static row => row.Text).IfNone(english))
+        Seq<XElement> texts = Seq(s_source).Concat(toSeq((presentation.Help.ToSeq() + presentation.Notes).Bind(Localized).Map(static row => row.Locale).Distinct()))
+            .Choose(locale => presentation.Tooltip(english => Localized(english).Find(row => row.Locale == locale).Map(static row => row.Text).IfNone(() => English(english)))
                 .Map(text => new XElement(locale, text))).Strict();
         return texts.IsEmpty ? [] : [new XElement("tooltip", texts), new XElement("help_text", texts)];
     }

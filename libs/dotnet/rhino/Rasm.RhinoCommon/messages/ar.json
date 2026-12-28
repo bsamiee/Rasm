@@ -1,0 +1,20 @@
+{
+    "Press Enter when done": "اضغط Enter عند الانتهاء",
+    "Do not show again": "عدم الإظهار مرة أخرى",
+    "Undo": "تراجع",
+    "Redo": "إعادة",
+    "Clear": "مسح",
+    "Move": "نقل",
+    "Limit": "الحد",
+    "  all {0}": "  الكل {0}",
+    "  {0} of {1} reach it": "  {0} من {1} تصل إليه",
+    "Previous rows": "الصفوف السابقة",
+    "Next rows": "الصفوف التالية",
+    "Loading": "جارٍ التحميل",
+    "Unavailable": "غير متاح",
+    "Starting": "جارٍ البدء",
+    "Loading {0}": "تحميل \u2068{0}\u2069",
+    "Loading plug-ins": "تحميل الإضافات",
+    "Preparing viewports": "تجهيز نوافذ العرض",
+    "Rhino Templates": "قوالب Rhino"
+}
