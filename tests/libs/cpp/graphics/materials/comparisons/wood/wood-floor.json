@@ -4,12 +4,62 @@
         "reference": "Basketweave Oak Wood Flooring, Natural Oak_14073_Poliigon",
         "width": 0.58,
         "formed": [
-            { "stage": "material_units", "base": "basket", "edge": { "width": 0.00045, "depth": 0.00015 }, "joint": [0.00012, 0.00012] },
-            { "stage": "material_sawing", "base": "plain_shorts", "distance": 0.145, "face_scatter": 0.054 },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0036 }, "stem": { "years": { "vigor": 0.28 } }, "grain": { "fibers": { "variety": 0.12, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.29 } } },
-            { "stage": "material_tooling", "base": "sanded", "proud": 0.00025 },
-            { "stage": "material_oiling", "base": "brown", "tint": [1, 0.962, 0.81], "roughness": 0.56, "uptake": 0.48 },
-            { "stage": "material_pointing", "base": "floor_dirt" }
+            {
+                "stage": "material_units",
+                "base": "basket",
+                "edge": {
+                    "width": 0.00045,
+                    "depth": 0.00015
+                },
+                "joint": [
+                    0.00012,
+                    0.00012
+                ]
+            },
+            {
+                "stage": "material_sawing",
+                "base": "mixed_sawn"
+            },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": {
+                    "ring": 0.00218
+                },
+                "stem": {
+                    "years": {
+                        "vigor": 0.28
+                    }
+                },
+                "grain": {
+                    "fibers": {
+                        "variety": 0.12,
+                        "clouding": 0.068,
+                        "bundle": 0.00073,
+                        "contrast": 0.29
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "sanded",
+                "proud": 0.00025
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    1,
+                    0.962,
+                    0.81
+                ],
+                "roughness": 0.56,
+                "uptake": 0.48
+            },
+            {
+                "stage": "material_pointing",
+                "base": "floor_dirt"
+            }
         ]
     },
     {
@@ -56,12 +106,61 @@
         "reference": "Staggered Oak Wood Plank Flooring, Natural_13837_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "plank_floor", "size": [1.35, 0.164], "edge": { "width": 0.0007, "depth": 0.00016 } },
-            { "stage": "material_sawing", "base": "plain_shorts", "distance": 0.145, "face_scatter": 0.054 },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0036 }, "stem": { "years": { "vigor": 0.28 } }, "grain": { "fibers": { "variety": 0.165, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.29 } } },
-            { "stage": "material_tooling", "base": "brushed", "proud": 0.00025 },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.719, 0.566, 0.383], "roughness": 0.56 },
-            { "stage": "material_pointing", "base": "floor_dirt" }
+            {
+                "stage": "material_units",
+                "base": "plank_floor",
+                "size": [
+                    1.35,
+                    0.164
+                ],
+                "edge": {
+                    "width": 0.0007,
+                    "depth": 0.00016
+                }
+            },
+            {
+                "stage": "material_sawing",
+                "base": "mixed_sawn"
+            },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": {
+                    "ring": 0.00218
+                },
+                "stem": {
+                    "years": {
+                        "vigor": 0.28
+                    }
+                },
+                "grain": {
+                    "fibers": {
+                        "variety": 0.165,
+                        "clouding": 0.068,
+                        "bundle": 0.00073,
+                        "contrast": 0.29
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "brushed",
+                "proud": 0.00025
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.719,
+                    0.566,
+                    0.383
+                ],
+                "roughness": 0.56
+            },
+            {
+                "stage": "material_pointing",
+                "base": "floor_dirt"
+            }
         ]
     },
     {
@@ -82,13 +181,63 @@
         "reference": "Wood Floor_Poly Haven",
         "width": 1.7,
         "formed": [
-            { "stage": "material_units", "base": "plank_floor", "angle": 1.5707963, "size": [1.19, 0.188] },
-            { "stage": "material_sawing", "base": "plain_shorts", "distance": 0.145, "face_scatter": 0.054 },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0036 }, "stem": { "years": { "vigor": 0.28 }, "base": "limby" }, "grain": { "fibers": { "variety": 0.24, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.29 } } },
-            { "stage": "material_tooling", "base": "brushed", "proud": 0.00025 },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.61, 0.49, 0.414], "roughness": 0.56 },
-            { "stage": "material_pointing", "base": "floor_dirt" },
-            { "stage": "material_abrasion", "base": "trodden" }
+            {
+                "stage": "material_units",
+                "base": "plank_floor",
+                "angle": 1.5707963,
+                "size": [
+                    1.19,
+                    0.188
+                ]
+            },
+            {
+                "stage": "material_sawing",
+                "base": "mixed_sawn"
+            },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": {
+                    "ring": 0.00218
+                },
+                "stem": {
+                    "years": {
+                        "vigor": 0.28
+                    },
+                    "base": "limby"
+                },
+                "grain": {
+                    "fibers": {
+                        "variety": 0.24,
+                        "clouding": 0.068,
+                        "bundle": 0.00073,
+                        "contrast": 0.29
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "brushed",
+                "proud": 0.00025
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.61,
+                    0.49,
+                    0.414
+                ],
+                "roughness": 0.56
+            },
+            {
+                "stage": "material_pointing",
+                "base": "floor_dirt"
+            },
+            {
+                "stage": "material_abrasion",
+                "base": "trodden"
+            }
         ]
     },
     {

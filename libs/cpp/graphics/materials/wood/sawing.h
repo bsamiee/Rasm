@@ -28,6 +28,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Side of the pith the piece comes from, before its scatter, counted as the sides limbs leave on");
     float angle PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Turn of the face away from the rings, 0 flat, 0.79 rift, 1.57 quarter");
     float angle_scatter PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Range of that turn between logs, as a sawyer keeps boards near the quarter") USUAL(0.0F, 0.5F);
+    float rift_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of flitches sawn across the rings at 45 to 90 degrees, the rest at the stated face angle");
     float direction PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Direction the grain runs in from the length of the board");
     float dip PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between the face and the stem, 0 along it and 1.57 for end grain");
     float dip_scatter PARAMETER(
@@ -185,9 +186,10 @@ struct Wood_cut {
             return travel + depth * along.mapped(outward[axis], curve * onward[axis], -curve * curve * outward[axis]);
         });
 
-        const float2 stray = unit_draws(int4(as_type<int>(lot), 1, 0, 0), seed).xy - 0.5F;
+        const float4 sawing = unit_draws(int4(as_type<int>(lot), 1, 0, 0), seed);
+        const float2 stray = sawing.xy - 0.5F;
         const float2 lean = bearing(dip + dip_scatter * stray.y + M_PI_2_F * float(draw.x < crossing));
-        const float opened = angle + angle_scatter * stray.x;
+        const float opened = sawing.z < rift_share ? M_PI_2_F * (0.5F + 0.5F * sawing.w) : angle + angle_scatter * stray.x;
         const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
         const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, place.z));
         const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};

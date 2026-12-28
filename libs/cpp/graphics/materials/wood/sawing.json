@@ -1,6 +1,7 @@
 {
     "material_sawing": {
         "plain": { "distance": 0.12, "stem_scatter": 3.0, "face_scatter": 0.16, "pith_scatter": 0.16, "turn_scatter": 6.2832, "dip_scatter": 0.02, "seed": 3 },
+        "mixed_sawn": { "base": "plain", "source": "USDA Wood Handbook, chapter 3, edge grain at 45 degrees or more. Assorted boards from a mill run, proportions estimated", "distance": 0.069, "face_scatter": 0.084, "pith_scatter": 0.076, "dip_scatter": 0.045, "rift_share": 0.5 },
         "plain_shorts": { "base": "plain", "source": "Pieces under half a meter, 2 to 3 degrees off the trunk as eight slices of white oak 111 mm long in Hough, The American Woods", "dip_scatter": 0.1 },
         "rift": { "distance": 0.19, "angle": 0.785, "angle_scatter": 0.35, "stem_scatter": 3.0, "face_scatter": 0.06, "pith_scatter": 0.1, "turn_scatter": 6.2832, "seed": 3 },
         "quarter": { "distance": 0.14, "angle": 1.4, "angle_scatter": 0.34, "stem_scatter": 3.0, "face_scatter": 0.02, "pith_scatter": 0.06, "turn_scatter": 6.2832, "seed": 3 },

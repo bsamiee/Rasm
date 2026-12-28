@@ -1,1 +1,41 @@
-[{ "name": "polyhaven-laminate-floor-02", "reference": "Laminate Floor 02_Poly Haven", "width": 1.6999999284744263, "formed": [{ "chain": "honey_oak_floor" }, { "stage": "material_sheeting", "base": "melamine_overlay" }] }]
+[
+    {
+        "name": "polyhaven-laminate-floor-02",
+        "reference": "Laminate Floor 02_Poly Haven",
+        "width": 1.6999999284744263,
+        "formed": [
+            {
+                "stage": "material_units",
+                "base": "plank_floor"
+            },
+            {
+                "stage": "material_sawing",
+                "base": "mixed_sawn"
+            },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": {
+                    "ring": 0.0022
+                },
+                "drying": 0.04
+            },
+            {
+                "stage": "material_tooling",
+                "base": "brushed"
+            },
+            {
+                "stage": "material_oiling",
+                "base": "honey"
+            },
+            {
+                "stage": "material_pointing",
+                "base": "floor_dirt"
+            },
+            {
+                "stage": "material_sheeting",
+                "base": "melamine_overlay"
+            }
+        ]
+    }
+]

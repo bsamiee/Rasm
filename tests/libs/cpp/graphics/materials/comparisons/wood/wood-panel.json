@@ -19,15 +19,61 @@
         "reference": "Plywood_Poly Haven",
         "width": 0.5,
         "formed": [
-            { "stage": "material_sawing", "base": "plain", "angle": 0.87, "dip": 0.026, "distance": 0.079, "face_scatter": 0.03, "pith_scatter": 0.017 },
+            {
+                "stage": "material_sawing",
+                "base": "plain",
+                "angle": 1.12,
+                "dip": 0.009,
+                "distance": 0.064,
+                "face_scatter": 0.084,
+                "pith_scatter": 0.065,
+                "dip_scatter": 0.029,
+                "rift_share": 0.49
+            },
             {
                 "stage": "material_log",
                 "base": "meranti",
-                "grain": { "fibers": { "clouding": 0.094, "cloud": 0.049, "cloud_length": 1.45, "bundle": 0.00038, "contrast": 0.38, "length": 0.0042, "fray": 0.00034, "roughness": 0.68 } },
-                "wood": { "ring": 0.0023, "heartwood": [0.251, 0.151, 0.082], "earlywood_density": 0.49, "latewood_density": 0.54, "sapwood": [0.285, 0.177, 0.106], "living_variety": 0.032, "earlywood_vessels": { "plugged": 0.42 } },
-                "stem": { "radius": 0.491 }
+                "grain": {
+                    "fibers": {
+                        "clouding": 0.094,
+                        "cloud": 0.049,
+                        "cloud_length": 1.45,
+                        "bundle": 0.00038,
+                        "contrast": 0.38,
+                        "length": 0.0042,
+                        "fray": 0.00034,
+                        "roughness": 0.68
+                    }
+                },
+                "wood": {
+                    "ring": 0.0021,
+                    "heartwood": [
+                        0.251,
+                        0.151,
+                        0.082
+                    ],
+                    "earlywood_density": 0.49,
+                    "latewood_density": 0.54,
+                    "sapwood": [
+                        0.285,
+                        0.177,
+                        0.106
+                    ],
+                    "living_variety": 0.032,
+                    "earlywood_vessels": {
+                        "plugged": 0.42
+                    }
+                },
+                "stem": {
+                    "radius": 0.491,
+                    "sweep": 0.0038
+                }
             },
-            { "stage": "material_tooling", "base": "brushed", "proud": 0.00042 }
+            {
+                "stage": "material_tooling",
+                "base": "brushed",
+                "proud": 0.00042
+            }
         ]
     }
 ]
