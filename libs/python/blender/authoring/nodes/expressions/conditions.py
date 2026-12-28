@@ -1,7 +1,6 @@
 """Compare, Switch, Menu Switch and Enable Output nodes, and choice per pixel."""
 
 from collections.abc import Mapping
-from enum import Enum
 from functools import reduce
 from typing import Literal, TYPE_CHECKING
 
@@ -9,7 +8,7 @@ import bpy
 from expression import NOTHING, Option, Some
 
 from rasm.nodes.expressions.values import broadcast, combine_color, elementwise, Expr, Input, math, socket_type_of
-from rasm.nodes.interfaces.menus import Choice, MenuItem, MenuItems
+from rasm.nodes.interfaces.menus import Choice, is_choice, MenuItem, MenuItems
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 
 if TYPE_CHECKING:
@@ -43,11 +42,11 @@ def enable_output(enable: Input, value: Input, /, *, socket_type: Option[type[bp
 def menu_switch[C: MenuItem | Choice](selector: Input | C, cases: Mapping[C, Input], /, *, socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
     """Builds Menu Switch over items, enum members or case classes in case order, a selector given as one of them fixing the choice."""
     kind = socket_type.map(base_socket).default_with(lambda: socket_type_of(*cases.values()))
-    chosen = MenuItem.of(selector) if isinstance(selector, MenuItem | Enum | type) else None
+    chosen, given = (MenuItem.of(selector), ()) if is_choice(selector) else (None, () if selector is None else (("Menu", selector),))
     cased = enumerate((broadcast(value, kind) for value in cases.values()), 1)
     return Expr(
         kind=bpy.types.GeometryNodeMenuSwitch,
-        inputs=(*(() if selector is None or chosen is not None else (("Menu", selector),)), *cased),
+        inputs=(*given, *cased),
         members={"data_type": DATA_TYPES[kind]},
         content=Some(MenuItems(items=tuple(map(MenuItem.of, cases)), selected=chosen)),
         socket="Output",

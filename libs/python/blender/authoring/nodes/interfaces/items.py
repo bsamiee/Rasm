@@ -66,7 +66,7 @@ class Item(msgspec.Struct, frozen=True):
 class Binding(msgspec.Struct, frozen=True, array_like=True):
     """Address a native item serves, with the name it asked for and the name Blender gave it. No address marks an item to prune."""
 
-    property_identifier: str
+    identifier: str
     address: str | None = None
     request: str = ""
     name: str = ""

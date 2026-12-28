@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import cache, cached_property, partial
 from itertools import chain, starmap
 from types import MappingProxyType
-from typing import Final, TYPE_CHECKING
+from typing import Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -22,10 +22,10 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, sequenced, written
 from rasm.nodes.errors import NodeReason
 from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.graphs import Graph, Link, Node, ZonePair
+from rasm.nodes.groups.graphs import Graph, GroupDefinition, Link, Node, ZonePair
 from rasm.nodes.interfaces.items import DeclaredItems, is_zone, matched_items
 from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.settings.contents import NodeSettings
+from rasm.nodes.settings.contents import NodeContent, NodeSettings
 from rasm.nodes.trees.editing import group_tree, new_group, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.interfaces import edited_interface
 from rasm.nodes.trees.keys import KeyedTree, NodeSockets
@@ -40,9 +40,6 @@ from rasm.records.fields import Identifier
 from rasm.records.mappings import grouped
 from rasm.records.transactions import remove_on_exit
 from rasm.records.traversal import reachable
-
-if TYPE_CHECKING:
-    from rasm.nodes.groups.definitions import NodeGroup
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -156,7 +153,7 @@ class Reconciliation:
         self.resources = resources
         self.links = links
         self.rollback = rollback
-        self.updated: dict[bpy.types.NodeTree, NodeGroup] = {}
+        self.updated: dict[bpy.types.NodeTree, GroupDefinition] = {}
         self.watched: set[bpy.types.NodeTree] = set()
         self.retired: list[Callable[[], object]] = []
         self.detached: set[bpy.types.NodeTree] = set()
@@ -174,7 +171,7 @@ class Reconciliation:
 
     # --- [DEFINITIONS]
 
-    def define(self, group: "NodeGroup", tree: bpy.types.NodeTree, adopt: Mapping[Identifier, bpy.types.Node] = MappingProxyType({}), /) -> Outcome[bool]:
+    def define(self, group: GroupDefinition, tree: bpy.types.NodeTree, adopt: Mapping[Identifier, bpy.types.Node] = MappingProxyType({}), /) -> Outcome[bool]:
         """Brings a tree to a definition, once for every group node that uses it."""
         match self.updated.get(tree):
             case None:
@@ -185,7 +182,7 @@ class Reconciliation:
             case _:
                 return Error(Fault.of(Reason.INVALID, tree, group.key, member="shared group definition"))
 
-    def make(self, group: "NodeGroup", /, *, of: Option[bpy.types.ID] = NOTHING, name: str | None = None) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+    def make(self, group: GroupDefinition, /, *, of: Option[bpy.types.ID] = NOTHING, name: str | None = None) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
         """Finds the shared tree of a definition and brings it up to date, one of a version staying as it stands, or makes one."""
         canonical = self.groups.get((group.graph.kind, OwnershipTag(key=group.key, source=of))) if group.single else None
         return (
@@ -194,7 +191,7 @@ class Reconciliation:
             else new_group(group.graph.kind, name or group.name).bind(lambda tree: self._new(group, tree, of)).map(lambda tree: (tree, True))
         )
 
-    def _new(self, group: "NodeGroup", tree: bpy.types.NodeTree, of: Option[bpy.types.ID], /) -> Outcome[bpy.types.NodeTree]:
+    def _new(self, group: GroupDefinition, tree: bpy.types.NodeTree, of: Option[bpy.types.ID], /) -> Outcome[bpy.types.NodeTree]:
         slot = NOTHING if group.single else Some(tree.session_uid)
 
         def fill(live: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
@@ -203,7 +200,7 @@ class Reconciliation:
 
         return group.ownership.adopt(self.namespace, tree, source=of, slot=slot, scope=Some(self.resources)).bind(fill)
 
-    def place(self, group: "NodeGroup", node: bpy.types.Node, /) -> Outcome[bool]:
+    def place(self, group: GroupDefinition, node: bpy.types.Node, /) -> Outcome[bool]:
         """Gives a group node its definition, leaving one a person attached."""
         attached = group_tree(node).to_optional()
         origin = OwnershipTag.read(self.namespace, attached).to_optional() if attached is not None else None
@@ -308,7 +305,7 @@ class Reconciliation:
                     yield parent.bind(lambda frame: written_member(self.rollback, partial(Ok, node), ("parent",), frame))
             for key, content in contents.items():
                 node = selected[key]
-                filled = content.fill(node, self)
+                filled = self._filled(node, content)
                 yield filled
                 if isinstance(content, DeclaredItems) and filled.default_value(value=False):
                     self.retired.extend(native.prune for native, _ in content.collections(node, self.namespace).default_value(()))
@@ -328,6 +325,16 @@ class Reconciliation:
             if getattr(node, active[0], False):
                 self.rollback.callback(written, node, active, value=True)
         return applied_changes(changes())
+
+    def _filled(self, node: bpy.types.Node, content: NodeContent, /) -> Outcome[bool]:
+        """Gives a node what it is declared to hold."""
+        match content:
+            case GroupDefinition():
+                return self.place(content, node)
+            case NodeSettings():
+                return content.reconcile(node, self.namespace, scope=Some(self.resources), rollback=self.rollback)
+            case _:
+                return Error(Fault.of(Reason.INVALID, node, type(content), member="node content"))
 
     def _marked(self, node: bpy.types.Node, mark: OwnershipTag, /) -> Outcome[bool]:
         """Puts a live node under another mark, which a rollback takes back."""
@@ -492,7 +499,7 @@ class Reconciliation:
 
 
 def reconcile_tree(
-    desired: "Graph | NodeGroup | Expr | tuple[Expr, ...]",
+    desired: Graph | GroupDefinition | Expr | tuple[Expr, ...],
     holder: bpy.types.ID,
     namespace: str,
     /,
@@ -516,12 +523,12 @@ def reconcile_tree(
     def edited(tree: bpy.types.NodeTree, /) -> Outcome[bool]:
         def run(edit: Reconciliation, /) -> Outcome[bool]:
             match desired:
+                case GroupDefinition():
+                    return edit.define(desired, tree, adopt)
                 case Graph():
                     return edit.graph(desired, tree, adopt=adopt)
-                case Expr() | tuple():
-                    return Graph.of(type(tree), *((desired,) if isinstance(desired, Expr) else desired)).bind(lambda graph: edit.graph(graph, tree, adopt=adopt))
                 case _:
-                    return edit.define(desired, tree, adopt)
+                    return Graph.of(type(tree), *((desired,) if isinstance(desired, Expr) else desired)).bind(lambda graph: edit.graph(graph, tree, adopt=adopt))
 
         return in_edit(namespace, run, scope)
 

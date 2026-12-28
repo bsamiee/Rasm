@@ -4,41 +4,28 @@ from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
 from types import MappingProxyType
-from typing import overload, override
+from typing import overload
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
-import msgspec
+from expression import NOTHING, Option, Some
 
-from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.groups.graphs import encode, Graph, INPUTS, Node, OUTPUTS
+from rasm.nodes.groups.graphs import Graph, GroupDefinition, INPUTS, Node, OUTPUTS
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
-from rasm.nodes.settings.contents import Members, NodeContent
-from rasm.nodes.trees.editing import group_tree
+from rasm.nodes.settings.contents import Members
 from rasm.nodes.trees.reconciliation import in_edit, Reconciliation
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
-from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class NodeGroup(NodeContent, frozen=True, kw_only=True):
+class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
     """Definition of a node group, shared by every node that uses it or made anew for each."""
-
-    key: Identifier
-    name: str
-    graph: Graph
-    interface: Interface = Interface()
-    saved: Persistence = Persistence.USED
-    single: bool = True
-    reuse_imports: bool = False
-    versioned: bool = False
 
     @staticmethod
     def of(
@@ -70,53 +57,7 @@ class NodeGroup(NodeContent, frozen=True, kw_only=True):
 
         return interface.resolved().bind(lambda resolved: Graph.of(kind, output).bind(partial(assemble, resolved)))
 
-    @property
-    def ownership(self) -> Ownership[bpy.types.NodeTree]:
-        """Native ownership of the generated definition."""
-        return Ownership(kind=self.graph.kind, key=self.key, persistence=self.saved, single=self.single)
-
-    @property
-    @override
-    def digest_form(self) -> object:
-        return (self.key, self.saved, self.single, self.graph.digest_form, self.interface)
-
-    @property
-    @override
-    def node_form(self) -> object:
-        return (self.key, self.graph.kind.__name__, self.single)
-
-    def imported_ownership(self) -> tuple[Ownership[bpy.types.NodeTree], ...]:
-        """Returns this definition and descendant ownership rows that opt into import reuse."""
-        own = (self.ownership,) if self.reuse_imports else ()
-        return tuple(dict.fromkeys((*own, *(row for group in self.graph.contents.values() if isinstance(group, NodeGroup) for row in group.imported_ownership()))))
-
-    def version(self) -> "NodeGroup":
-        """The definition under a key that ends in a hash of its content, down to the groups inside it, whose tree no later edit touches."""
-        if self.versioned:
-            return self
-
-        def kept(node: Node, /) -> Node:
-            return msgspec.structs.replace(node, content=node.content.map(lambda content: content.version() if isinstance(content, NodeGroup) else content))
-
-        nodes = MappingProxyType({key: kept(node) for key, node in self.graph.nodes.items()})
-        held = msgspec.structs.replace(self, graph=msgspec.structs.replace(self.graph, nodes=nodes), versioned=True)
-        return msgspec.structs.replace(held, key=f"{self.key}_{content_hash(NodeGroup, encode(held.digest_form)).hex()[:16]}")
-
     # --- [NODES]
-
-    @property
-    @override
-    def outputs(self) -> Mapping[str | int, tuple[type[bpy.types.NodeSocket], StructureType]]:
-        ports = enumerate(self.interface.socket_items("OUTPUT"))
-        return {address: (port.refined, port.structure_type or "AUTO") for index, port in ports for address in (index, port.key)}
-
-    @override
-    def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        return Ok(group_tree(live).bind(lambda tree: self.ownership.tag(namespace, tree)).is_some())
-
-    @override
-    def fill(self, live: bpy.types.Node, edit: Reconciliation, /) -> Outcome[bool]:
-        return edit.place(self, live)
 
     def node(self, inputs: Mapping[Identifier, Input], output: Identifier, /) -> Expr:
         """Builds a group node over values by input key, read at one output key."""

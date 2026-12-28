@@ -26,8 +26,6 @@ from rasm.records.trees import Node, Tree
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-    from rasm.nodes.trees.reconciliation import Reconciliation
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -78,10 +76,6 @@ class NodeContent(msgspec.Struct, frozen=True, kw_only=True):
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         """Whether the live node holds this content."""
 
-    @abstractmethod
-    def fill(self, live: bpy.types.Node, edit: "Reconciliation", /) -> Outcome[bool]:
-        """Gives a live node this content within an edit of its tree, answering whether it changed."""
-
 
 class NodeSettings(NodeContent, frozen=True, kw_only=True):
     """Node state written directly and restored if a later edit fails."""
@@ -99,10 +93,6 @@ class NodeSettings(NodeContent, frozen=True, kw_only=True):
             return self.apply(live, namespace, scope, rollback).map(lambda _: True)
 
         return self.holds(live, namespace).bind(lambda held: Ok(False) if held else change())
-
-    @override
-    def fill(self, live: bpy.types.Node, edit: "Reconciliation", /) -> Outcome[bool]:
-        return self.reconcile(live, edit.namespace, scope=Some(edit.resources), rollback=edit.rollback)
 
 
 class ItemSettings(NodeSettings, frozen=True, kw_only=True):

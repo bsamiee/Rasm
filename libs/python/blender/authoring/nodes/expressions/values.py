@@ -3,7 +3,7 @@
 from collections.abc import Hashable, Mapping
 from functools import cached_property, partialmethod
 from types import MappingProxyType
-from typing import Annotated, Final, Literal, TYPE_CHECKING
+from typing import Annotated, Final, Literal, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import NOTHING, Option, option, Some
@@ -28,9 +28,7 @@ OUTPUTS: Final[Mapping[str | int, type[bpy.types.NodeSocket]]] = MappingProxyTyp
 ROTATION_AXES: Final[Mapping[object, str]] = MappingProxyType({None: "EULER_XYZ", (1.0, 0.0, 0.0): "X_AXIS", (0.0, 1.0, 0.0): "Y_AXIS", (0.0, 0.0, 1.0): "Z_AXIS"})
 SCALAR_OPERANDS: Final[Mapping[object, int]] = MappingProxyType({"REFRACT": 2, "SCALE": 1})
 SCALAR_SOCKETS: Final = (bpy.types.NodeSocketBool, bpy.types.NodeSocketInt, bpy.types.NodeSocketFloat)
-VECTOR_OPERATIONS: Final[frozenset["rna_enums.NodeVecMathItems"]] = frozenset(
-    item.identifier for item in Descriptor.of(bpy.types.ShaderNodeVectorMath, ("operation",), bpy.types.EnumProperty).prop.enum_items
-)
+_VECTOR_OPERATIONS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.ShaderNodeVectorMath, ("operation",), bpy.types.EnumProperty).prop.enum_items)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -164,10 +162,15 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [ARITHMETIC]
 
 
+def is_vector_operation(operation: object, /) -> TypeIs["rna_enums.NodeVecMathItems"]:
+    """Whether Vector Math has an operation of this identifier."""
+    return operation in _VECTOR_OPERATIONS
+
+
 def elementwise(operation: "rna_enums.NodeMathItems", /, *operands: Input) -> Expr:
     """Computes an operation on every component of the shape its operands take, by Math, Vector Math or Mix, colors compared by luminance."""
     match socket_type_of(*operands):
-        case bpy.types.NodeSocketVector if operation in VECTOR_OPERATIONS:
+        case bpy.types.NodeSocketVector if is_vector_operation(operation):
             return vector_math(operation, *operands)
         case bpy.types.NodeSocketColor if (blend := BLENDS.get(operation)) is not None:
             return mix(1.0, *operands, blend=blend)
@@ -328,7 +331,6 @@ def broadcast(term: Input, socket_type: type[bpy.types.NodeSocket]) -> Input:
 
 __all__ = [
     "ROTATION_AXES",
-    "VECTOR_OPERATIONS",
     "Component",
     "Expr",
     "Input",
@@ -340,6 +342,7 @@ __all__ = [
     "elementwise",
     "float_to_integer",
     "integer_math",
+    "is_vector_operation",
     "math",
     "mix",
     "positive",

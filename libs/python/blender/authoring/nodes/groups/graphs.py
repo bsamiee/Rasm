@@ -7,19 +7,22 @@ from graphlib import TopologicalSorter
 from itertools import chain, count, starmap
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final
+from typing import Final, override, Self
 
 import bpy
-from expression import Error, NOTHING, Nothing, Option, Some
+from expression import Error, NOTHING, Nothing, Ok, Option, Some
 import msgspec
 import numpy
 
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.simplification import CHANNELS, fitted, input_shape, Inputs, shorter
 from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.nodes.settings.contents import Membered, Members, NodeContent
-from rasm.nodes.trees.editing import node_class
+from rasm.nodes.trees.editing import group_tree, node_class
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
@@ -140,6 +143,61 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
             for key, node in sorted(self.nodes.items())
         )
         return content_hash(Graph, encode((self.kind.__name__, ordered_members(self.paths), declarations, self.links, self.zones)))
+
+
+class GroupDefinition(NodeContent, frozen=True, kw_only=True):
+    """What a node group is made from, and the tree it is stored as."""
+
+    key: Identifier
+    name: str
+    graph: Graph
+    interface: Interface = Interface()
+    saved: Persistence = Persistence.USED
+    single: bool = True
+    reuse_imports: bool = False
+    versioned: bool = False
+
+    @property
+    def ownership(self) -> Ownership[bpy.types.NodeTree]:
+        """Native ownership of the generated definition."""
+        return Ownership(kind=self.graph.kind, key=self.key, persistence=self.saved, single=self.single)
+
+    @property
+    @override
+    def digest_form(self) -> object:
+        return (self.key, self.saved, self.single, self.graph.digest_form, self.interface)
+
+    @property
+    @override
+    def node_form(self) -> object:
+        return (self.key, self.graph.kind.__name__, self.single)
+
+    def imported_ownership(self) -> tuple[Ownership[bpy.types.NodeTree], ...]:
+        """Returns this definition and descendant ownership rows that opt into import reuse."""
+        own = (self.ownership,) if self.reuse_imports else ()
+        return tuple(dict.fromkeys((*own, *(row for group in self.graph.contents.values() if isinstance(group, GroupDefinition) for row in group.imported_ownership()))))
+
+    def version(self) -> Self:
+        """The definition under a key that ends in a hash of its content, down to the groups inside it, whose tree no later edit touches."""
+        if self.versioned:
+            return self
+
+        def kept(node: Node, /) -> Node:
+            return msgspec.structs.replace(node, content=node.content.map(lambda content: content.version() if isinstance(content, GroupDefinition) else content))
+
+        nodes = MappingProxyType({key: kept(node) for key, node in self.graph.nodes.items()})
+        held = msgspec.structs.replace(self, graph=msgspec.structs.replace(self.graph, nodes=nodes), versioned=True)
+        return msgspec.structs.replace(held, key=f"{self.key}_{content_hash(GroupDefinition, encode(held.digest_form)).hex()[:16]}")
+
+    @property
+    @override
+    def outputs(self) -> Mapping[str | int, tuple[type[bpy.types.NodeSocket], StructureType]]:
+        ports = enumerate(self.interface.socket_items("OUTPUT"))
+        return {address: (port.refined, port.structure_type or "AUTO") for index, port in ports for address in (index, port.key)}
+
+    @override
+    def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
+        return Ok(group_tree(live).bind(lambda tree: self.ownership.tag(namespace, tree)).is_some())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

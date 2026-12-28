@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final, TYPE_CHECKING
 
-from rasm.nodes.expressions.values import VECTOR_OPERATIONS
+from rasm.nodes.expressions.values import is_vector_operation
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -26,7 +26,7 @@ SCALAR_OPERATIONS: Final[Mapping[str, "rna_enums.NodeMathItems"]] = MappingProxy
     "modulo": "FLOORED_MODULO",
 })
 VECTOR_OPERATIONS: Final[Mapping[str, "rna_enums.NodeVecMathItems"]] = MappingProxyType({
-    **{name: mode for name, mode in SCALAR_OPERATIONS.items() if mode in VECTOR_OPERATIONS},
+    **{name: mode for name, mode in SCALAR_OPERATIONS.items() if is_vector_operation(mode)},
     "normalize": "NORMALIZE",
     "distance": "DISTANCE",
     "dotproduct": "DOT_PRODUCT",

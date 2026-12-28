@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from enum import Enum
 from functools import partial
 import inspect
-from typing import get_args, override, Self, TypeAliasType
+from typing import get_args, override, Self, TypeAliasType, TypeIs
 
 import bpy
 from expression import Option, option
@@ -115,6 +115,14 @@ class MenuItems(DeclaredItems, frozen=True, kw_only=True):
             return written_member(rollback, partial(socket_at, live.inputs, "Menu"), ("default_value",), choice[1])
 
         return super().apply(live, namespace, scope, rollback).bind(lambda _: self._choice(live, namespace)).bind(chosen).map(lambda _: None)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def is_choice(value: object, /) -> TypeIs[MenuItem | Choice]:
+    """Whether a value names one menu item, as an item, an enum member or a case class."""
+    return isinstance(value, MenuItem | Enum) or (isinstance(value, type) and issubclass(value, msgspec.Struct))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

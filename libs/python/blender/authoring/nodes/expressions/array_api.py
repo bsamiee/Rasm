@@ -6,54 +6,54 @@ Pass the module where a formula takes its array namespace, as numpy is passed fo
 from math import e
 
 from rasm.nodes.expressions import conditions
-from rasm.nodes.expressions.values import clamp, combine_xyz, elementwise, Expr, vector_math
+from rasm.nodes.expressions.values import clamp, combine_xyz, elementwise, Expr, Input, vector_math
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [ROUNDING]
 
 
-def abs(x: Expr, /) -> Expr:  # ruff: ignore[builtin-variable-shadowing]
+def abs(x: Input[float], /) -> Expr:  # ruff: ignore[builtin-variable-shadowing]
     """Magnitude."""
     return elementwise("ABSOLUTE", x)
 
 
-def ceil(x: Expr, /) -> Expr:
+def ceil(x: Input[float], /) -> Expr:
     """Least integer at or above."""
     return elementwise("CEIL", x)
 
 
-def clip(x: Expr, low: Expr | float = 0.0, high: Expr | float = 1.0, /) -> Expr:
+def clip(x: Input[float], low: Input[float] = 0.0, high: Input[float] = 1.0, /) -> Expr:
     """Holds a value between two limits."""
     return clamp(x, low, high)
 
 
-def floor(x: Expr, /) -> Expr:
+def floor(x: Input[float], /) -> Expr:
     """Greatest integer at or below."""
     return elementwise("FLOOR", x)
 
 
-def maximum(x1: Expr, x2: Expr | float, /) -> Expr:
+def maximum(x1: Input[float], x2: Input[float], /) -> Expr:
     """Greater value."""
     return elementwise("MAXIMUM", x1, x2)
 
 
-def minimum(x1: Expr, x2: Expr | float, /) -> Expr:
+def minimum(x1: Input[float], x2: Input[float], /) -> Expr:
     """Lesser value."""
     return elementwise("MINIMUM", x1, x2)
 
 
-def negative(x: Expr, /) -> Expr:
+def negative(x: Input[float], /) -> Expr:
     """Negation."""
-    return -x
+    return elementwise("MULTIPLY", x, -1.0)
 
 
-def sign(x: Expr, /) -> Expr:
+def sign(x: Input[float], /) -> Expr:
     """1 above zero, -1 below it and 0 at it."""
     return elementwise("SIGN", x)
 
 
-def trunc(x: Expr, /) -> Expr:
+def trunc(x: Input[float], /) -> Expr:
     """Integer part, toward zero."""
     return elementwise("TRUNC", x)
 
@@ -61,80 +61,80 @@ def trunc(x: Expr, /) -> Expr:
 # --- [POWERS]
 
 
-def exp(x: Expr, /) -> Expr:
+def exp(x: Input[float], /) -> Expr:
     """Natural exponential."""
     return elementwise("EXPONENT", x)
 
 
-def exp2(x: Expr, /) -> Expr:
+def exp2(x: Input[float], /) -> Expr:
     """Two raised to the power."""
     return elementwise("POWER", 2.0, x)
 
 
-def hypot(x1: Expr, x2: Expr, /) -> Expr:
+def hypot(x1: Input[float], x2: Input[float], /) -> Expr:
     """Length of the vector of `x1` and `x2`."""
     return vector_math("LENGTH", combine_xyz(x1, x2))
 
 
-def log(x: Expr, /) -> Expr:
+def log(x: Input[float], /) -> Expr:
     """Natural logarithm."""
     return elementwise("LOGARITHM", x, e)
 
 
-def log2(x: Expr, /) -> Expr:
+def log2(x: Input[float], /) -> Expr:
     """Logarithm to base two."""
     return elementwise("LOGARITHM", x, 2.0)
 
 
-def sqrt(x: Expr, /) -> Expr:
+def sqrt(x: Input[float], /) -> Expr:
     """Square root."""
     return elementwise("SQRT", x)
 
 
-def square(x: Expr, /) -> Expr:
+def square(x: Input[float], /) -> Expr:
     """Product with itself."""
-    return x * x
+    return elementwise("MULTIPLY", x, x)
 
 
 # --- [TRIGONOMETRY]
 
 
-def acos(x: Expr, /) -> Expr:
+def acos(x: Input[float], /) -> Expr:
     """Inverse cosine in radians."""
     return elementwise("ARCCOSINE", x)
 
 
-def asin(x: Expr, /) -> Expr:
+def asin(x: Input[float], /) -> Expr:
     """Inverse sine in radians."""
     return elementwise("ARCSINE", x)
 
 
-def atan(x: Expr, /) -> Expr:
+def atan(x: Input[float], /) -> Expr:
     """Inverse tangent in radians."""
     return elementwise("ARCTANGENT", x)
 
 
-def atan2(x1: Expr, x2: Expr, /) -> Expr:
+def atan2(x1: Input[float], x2: Input[float], /) -> Expr:
     """Quadrant-aware inverse tangent of `x1 / x2`."""
     return elementwise("ARCTAN2", x1, x2)
 
 
-def cos(x: Expr, /) -> Expr:
+def cos(x: Input[float], /) -> Expr:
     """Cosine of radians."""
     return elementwise("COSINE", x)
 
 
-def sin(x: Expr, /) -> Expr:
+def sin(x: Input[float], /) -> Expr:
     """Sine of radians."""
     return elementwise("SINE", x)
 
 
-def tan(x: Expr, /) -> Expr:
+def tan(x: Input[float], /) -> Expr:
     """Tangent of radians."""
     return elementwise("TANGENT", x)
 
 
-def tanh(x: Expr, /) -> Expr:
+def tanh(x: Input[float], /) -> Expr:
     """Hyperbolic tangent."""
     return elementwise("TANH", x)
 
@@ -142,42 +142,42 @@ def tanh(x: Expr, /) -> Expr:
 # --- [CONDITIONS]
 
 
-def greater(x1: Expr, x2: Expr | float, /) -> Expr:
+def greater(x1: Input[float], x2: Input[float], /) -> Expr:
     """1 where `x1` lies above `x2`."""
-    return x1 > x2
+    return elementwise("GREATER_THAN", x1, x2)
 
 
-def greater_equal(x1: Expr, x2: Expr | float, /) -> Expr:
+def greater_equal(x1: Input[float], x2: Input[float], /) -> Expr:
     """1 where `x1` lies at or above `x2`."""
-    return x1 >= x2
+    return logical_not(less(x1, x2))
 
 
-def less(x1: Expr, x2: Expr | float, /) -> Expr:
+def less(x1: Input[float], x2: Input[float], /) -> Expr:
     """1 where `x1` lies below `x2`."""
-    return x1 < x2
+    return elementwise("LESS_THAN", x1, x2)
 
 
-def less_equal(x1: Expr, x2: Expr | float, /) -> Expr:
+def less_equal(x1: Input[float], x2: Input[float], /) -> Expr:
     """1 where `x1` lies at or below `x2`."""
-    return x1 <= x2
+    return logical_not(greater(x1, x2))
 
 
-def logical_and(x1: Expr, x2: Expr, /) -> Expr:
+def logical_and(x1: Input[float], x2: Input[float], /) -> Expr:
     """1 where both conditions hold."""
-    return x1 * x2
+    return elementwise("MULTIPLY", x1, x2)
 
 
-def logical_not(x: Expr, /) -> Expr:
+def logical_not(x: Input[float], /) -> Expr:
     """1 where a condition does not hold."""
-    return 1.0 - x
+    return elementwise("SUBTRACT", 1.0, x)
 
 
-def logical_or(x1: Expr, x2: Expr, /) -> Expr:
+def logical_or(x1: Input[float], x2: Input[float], /) -> Expr:
     """1 where either condition holds."""
     return elementwise("MAXIMUM", x1, x2)
 
 
-def where(condition: Expr, x1: Expr | float, x2: Expr | float, /) -> Expr:
+def where(condition: Input[float], x1: Input[float], x2: Input[float], /) -> Expr:
     """`x1` where a condition holds, else `x2`."""
     return conditions.where(condition, x1, x2)
 
