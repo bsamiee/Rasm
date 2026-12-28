@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
@@ -9,24 +10,18 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
+using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Reply(Uri Server, string Path, HttpStatusCode Status, bool Accepted, byte[] Body, Option<string> Timing) {
-    internal Option<Error> Lost { get; init; }
-
-    internal bool AskedElsewhere
-        => Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.UnsupportedMediaType
-            or HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
-
-    internal bool Begun => Status is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout;
-
     internal Fin<JsonElement> Json => Body.Length is 0 ? Fault.Of(RhinoReason.Unfinished, (Server, Path)) : ComputeJson.Parsed(Body);
 
     internal Error Refusal
-        => Lost.IfNone(() => Fault.Of(
+        => Fault.Of(
             Status switch {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => RhinoReason.Declined,
                 HttpStatusCode.NotFound => RhinoReason.Missing,
@@ -37,7 +32,7 @@ internal sealed record Reply(Uri Server, string Path, HttpStatusCode Status, boo
                 _ => RhinoReason.Failed,
             },
             (Server, Path, Status),
-            inner: Conversions.Present(Encoding.UTF8.GetString(Body).Trim()).Map(static detail => Error.New(detail))));
+            inner: Conversions.Present(Encoding.UTF8.GetString(Body).Trim()).Map(static detail => Error.New(detail)));
 
     internal Fin<T> Answer<T>() where T : notnull => Accepted ? Json.Bind(static json => ComputeJson.Read<T>(json)) : Refusal;
 }
@@ -74,8 +69,12 @@ public sealed record ComputeRequirements {
     public Seq<string> GrasshopperPlugIns { get; init; }
 }
 
-[Description("A Rhino.Compute server and what it can do. Each fact is read from the server when it is run")]
+[Description("A Rhino.Compute server, what it can do and the calls it runs. Each fact is read from the server when it is run")]
 public sealed class ComputeServer(Uri endpoint) {
+    private sealed record Answer(JsonElement Json, Option<string> Timing);
+
+    private sealed record Post(int Index, Request Asked, byte[] Json, int Rhino, Option<string> Label);
+
     private const string Gzip = "gzip";
 
     private static readonly HttpClient s_client = new(new SocketsHttpHandler {
@@ -101,6 +100,100 @@ public sealed class ComputeServer(Uri endpoint) {
 
     [Description("Requests sent at once in a batch. Unless stated, as many as the server has Rhino processes ready when the batch starts")]
     public Option<int> Requests { get; init; }
+
+    // --- [RUNNING]
+
+    public IO<T> Run<T>(ComputeCall<T> call) where T : notnull => Run(Seq(call)).Bind(static answers => IO.lift(answers[0]));
+
+    [Description("Answers in the order of the calls, each with its own failure. It fails as a whole only when a delivery fails or the run is stopped")]
+    public IO<Seq<Fin<T>>> Run<T>(
+        Seq<ComputeCall<T>> calls,
+        [Description("Calls of one function sent together. The server refuses a request as a whole, so a refused one is divided until the call at fault stands alone")] int callsPerRequest = 1,
+        [Description("Runs once for each call as soon as it is answered, for several calls at once")] Func<int, Fin<T>, IO<Unit>>? answered = null) where T : notnull {
+        Seq<ComputeCall<T>> asked = calls.Strict();
+        return from valid in IO.lift(Fault.Unless(callsPerRequest > 0, RhinoReason.OutOfRange, callsPerRequest))
+               let units = toSeq(asked.Map(static (call, index) => (Index: index, call.Asked))
+                   .GroupBy(static row => (row.Asked.Address(several: false), row.Asked.RhinoVersion, row.Asked.Needs, row.Asked.Metadata))
+                   .SelectMany(alike => alike.Chunk(alike.First().Asked.Joins ? callsPerRequest : 1))).Map(static unit => toSeq(unit)).Strict()
+               from room in Requests.Match(
+                   Some: static count => IO.pure(count),
+                   None: () => units.Count > 1 ? ActiveChildren | @catch(static error => !error.IsCancellation, static _ => IO.pure(1)) : IO.pure(1))
+               from met in atomIO(Seq<ComputeRequirements>())
+               from rows in units.MapM(int.Max(room, 1), unit => Settled(unit, met).Bind(answers => answers.MapM(row => Delivered(row.Index, row.Held)).Uninterrupted))
+               select toSeq(rows.Flatten().OrderBy(static row => row.Index)).Map(static row => row.Read).Strict();
+
+        IO<(int Index, Fin<T> Read)> Delivered(int index, Fin<Answer> held) {
+            Fin<T> read = held.Bind(answer => asked[index].Read(answer.Json, answer.Timing));
+            return Optional(answered).Map(deliver => deliver(index, read)).IfNone(unitIO).Map(_ => (index, read));
+        }
+    }
+
+    private IO<Seq<(int Index, Fin<Answer> Held)>> Settled(Seq<(int Index, Request Asked)> unit, Atom<Seq<ComputeRequirements>> met)
+        => from posts in IO.lift(() => unit.Map(static row => (row.Index, Post: Posted(row.Index, row.Asked))).Strict())
+           let ready = posts.Choose(static row => row.Post.ToOption()).Strict()
+           let refused = posts.Choose(static row => row.Post.Match(Succ: static _ => Option<Fin<Answer>>.None, Fail: static error => Some<Fin<Answer>>(error)).Map(held => (row.Index, Held: held)))
+           from held in ready.IsEmpty ? IO.pure(Seq<(int Index, Fin<Answer> Held)>()) : Sent(ready, met)
+           select refused + held;
+
+    private static Fin<Post> Posted(int index, Request asked)
+        => from known in Fault.Unless(asked.RhinoVersion >= SerializationOptions.MinRhinoVersion, RhinoReason.OutOfRange, asked.RhinoVersion)
+           from label in Labelled(asked.Metadata)
+           from body in asked.Encode(asked.RhinoVersion, !asked.Shortens)
+           select new Post(index, asked, body.Json, body.Rhino, label);
+
+    private static Fin<Option<string>> Labelled(Map<string, object> metadata) {
+        const int MostNames = 16;
+        const int LongestName = 40;
+        const int LongestText = 500;
+        const int LongestHeader = 4096;
+        return metadata.IsEmpty
+            ? Option<string>.None
+            : from known in Fault.Unless(
+                  metadata.Count <= MostNames
+                      && metadata.Pairs.All(static held => held.Key.Length is > 0 and <= LongestName && held.Value is string { Length: <= LongestText } or bool or int or long or double),
+                  RhinoReason.Unsupported, metadata)
+              from json in ComputeJson.Written(metadata.Pairs.ToDictionary(static held => held.Key, static held => held.Value, StringComparer.Ordinal), ComputeJson.ServerVersion)
+              from fits in Fault.Unless(json.Length <= LongestHeader, RhinoReason.OutOfRange, (json.Length, LongestHeader))
+              select Some(Encoding.UTF8.GetString(json));
+    }
+
+    private IO<Seq<(int Index, Fin<Answer> Held)>> Sent(Seq<Post> posts, Atom<Seq<ComputeRequirements>> met) {
+        Request asked = posts[0].Asked;
+        ComputeRequirements wanted = asked.Wanted(posts.Max(static post => post.Rhino));
+        string address = asked.Address(posts.Count > 1);
+        byte[] json = posts is [var only] ? only.Json : Joined(posts);
+        return (from held in met.ValueIO
+                from fit in held.Exists(known => known == wanted) ? unitIO : Meets(wanted).Bind(_ => met.SwapIO(known => known.Add(wanted))).Map(static _ => unit)
+                from reply in Exchanged(HttpMethod.Post, address, json, posts[0].Label)
+                from whole in asked.Shortens && reply.Status is HttpStatusCode.BadRequest
+                    ? IO.lift(() => asked.Encode(asked.RhinoVersion, true)).Bind(full => Exchanged(HttpMethod.Post, address, full.Json, posts[0].Label))
+                    : IO.pure(reply)
+                from answers in Divided(posts, whole, met)
+                select answers)
+            | @catch(static error => !error.IsCancellation, error => IO.pure(posts.Map(post => (post.Index, Fin.Fail<Answer>(error))).Strict()));
+    }
+
+    private IO<Seq<(int Index, Fin<Answer> Held)>> Divided(Seq<Post> posts, Reply reply, Atom<Seq<ComputeRequirements>> met)
+        => (reply.Accepted ? reply.Json : reply.Refusal, posts) switch {
+            (var answer, [var only]) => IO.pure(Seq((only.Index, answer.Map(json => new Answer(json, reply.Timing)).MapFail(error => only.Asked.Explained(reply).IfNone(error))))),
+            (Fin<JsonElement>.Succ({ ValueKind: JsonValueKind.Array } answers), _) when answers.GetArrayLength() == posts.Count =>
+                IO.pure(posts.Zip(toSeq(answers.EnumerateArray()), static (post, json) => (post.Index, (Fin<Answer>)new Answer(json, None))).Strict()),
+            (Fin<JsonElement>.Fail(var refusal), _) when !reply.Accepted && !refusal.Only(RhinoReason.Invalid, RhinoReason.Failed) => IO.fail<Seq<(int Index, Fin<Answer> Held)>>(refusal),
+            _ => from first in Sent(posts.Take(posts.Count / 2).Strict(), met)
+                 from rest in Sent(posts.Skip(posts.Count / 2).Strict(), met)
+                 select first + rest,
+        };
+
+    private static byte[] Joined(Seq<Post> posts) {
+        ArrayBufferWriter<byte> body = new();
+        using (Utf8JsonWriter writer = new(body)) {
+            writer.WriteStartArray();
+            _ = posts.Iter(post => writer.WriteRawValue(post.Json, skipInputValidation: true));
+            writer.WriteEndArray();
+        }
+
+        return body.WrittenSpan.ToArray();
+    }
 
     // --- [FACTS]
 

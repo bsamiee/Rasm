@@ -15,7 +15,7 @@ public sealed partial class ScriptLanguage {
     public static readonly ScriptLanguage Python2 = new("python2");
     public static readonly ScriptLanguage CSharp = new("csharp");
 
-    [Description("Plain statements that find each input as a variable and assign each output. A script is sent once, as nobody can tell whether a lost one has run")]
+    [Description("Plain statements that find each input as a variable and assign each output.")]
     public ComputeCall<ScriptResult> Call(string script, Map<string, object> inputs = default, Seq<string> outputs = default)
         => new(
             new Request("script/evaluate", (version, _) => ComputeJson.Written(new {
@@ -25,12 +25,13 @@ public sealed partial class ScriptLanguage {
                 Outputs = outputs.ToArray(),
                 DataVersion = version,
             }, version).Map(json => (json, toSeq(inputs.Values).Fold(0, static (release, value) => int.Max(release, ComputeJson.Release(value)))))) {
-                Language = this,
-                Explained = static reply => reply.Json.Bind(static json => ComputeJson.Read<Dictionary<string, string?>>(json)).ToOption()
-                    .Filter(static said => said.GetValueOrDefault("error") is "ScriptError")
-                    .Map<Error>(static said => Fault.Of(RhinoReason.Raised, new ScriptFailure(
+                Explained = reply => reply.Json.Bind(static json => ComputeJson.Read<Dictionary<string, string?>>(json)).ToOption().Bind(said => said.GetValueOrDefault("error") switch {
+                    "ScriptError" => Some<Error>(Fault.Of(RhinoReason.Raised, new ScriptFailure(
                         Conversions.Present(said.GetValueOrDefault("type")), Conversions.Present(said.GetValueOrDefault("message")), Conversions.Present(said.GetValueOrDefault("traceback")),
                         Conversions.Present(said.GetValueOrDefault("stdout")), Conversions.Present(said.GetValueOrDefault("stderr"))))),
+                    "ScriptingDisabled" => Some<Error>(Fault.Of(RhinoReason.Unsupported, Key, inner: Conversions.Present(said.GetValueOrDefault("message")).Map(static text => Error.New(text)))),
+                    _ => None,
+                }),
             },
             static (answer, _) => ComputeJson.Read<ScriptReply>(answer).Map(static held => new ScriptResult(
                 toMap((held.Outputs ?? []).Select(static output => (output.Key, output.Value))),
