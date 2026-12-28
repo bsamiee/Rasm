@@ -167,7 +167,8 @@ static inline auto traveled(const Grid_cells before, const Grid grid, const int3
     ground[slot] = inside ? stored() : Reaction_ground{half4(even_links), half4(0.0H, 0.0H, 0.0H, half(bare))};
     amounts[slot] = held.xy;
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const bool open = inside && ground[slot].open();
+    const Reaction_ground own = ground[slot];
+    const bool open = inside && own.open();
     const uint last = fold(Steps<rings>(leg.steps), 0U, [&](const uint step, const uint) {
         const threadgroup float2* const from = amounts + (step % 2U) * padded_cells;
         const bool known = open && metal::all(lane > step) && metal::all(lane + step + 1U < padded);
