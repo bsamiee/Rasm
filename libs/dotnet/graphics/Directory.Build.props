@@ -22,7 +22,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
-        <_RecordInput Include="$(NativeSources)vector/hands.json;$(NativeSources)vector/scrolls.json" />
+        <RecordPreset Include="$(NativeSources)vector/hands.json" />
         <RecordHeader Include="$(NativeSources)vector/drawings.h;$(NativeSources)vector/media.h;$(NativeSources)vector/outlines.h;$(NativeSources)vector/paths.h;$(NativeSources)vector/scrolls.h" Namespace="Rasm.Imaging" />
         <RecordHeader Include="$(NativeSources)imaging/color/dither.h;$(NativeSources)shading/color/spaces.h;$(NativeSources)shading/color/transfers.h" Namespace="Rasm.Imaging.Color" />
         <RecordHeader Include="$(NativeSources)imaging/color/grading.h;$(NativeSources)imaging/color/matching.h;$(NativeSources)imaging/color/tone.h" Namespace="Rasm.Imaging.Color.Grading" />
