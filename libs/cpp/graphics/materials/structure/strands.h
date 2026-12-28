@@ -313,12 +313,20 @@ static inline auto hidden(const metal::float2x2 slopes) -> Dual<2> { return {0.0
 static inline auto widened(const metal_surface_properties surface, const Dual<2> relief, const Surface_location at) -> metal_surface_properties {
     const Dual<2> lost = metric_relief(at, relief);
     const auto slopes = lost.slope_covariance;
-    const packed_float2 leaning(slopes[0].x - slopes[1].y, slopes[0].y + slopes[1].x);
-    const auto resolved = [&](const float roughness, const float2 moment) { return material_highlight_resolved(material_highlight{roughness, packed_float2(moment)}, lost.slope_variance(), leaning); };
-    const material_highlight core = resolved(surface.roughness, surface.anisotropy);
-    const material_highlight broad = resolved(surface.haze_roughness, surface.haze_anisotropy);
-    return with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy>(
-        surface, core.roughness, float2(core.moment), broad.roughness, float2(broad.moment));
+    const float2 leaning(slopes[0].x - slopes[1].y, slopes[0].y + slopes[1].x);
+    const auto resolved = [&](const float roughness, const float2 moment, const float met) {
+        return material_highlight_resolved(material_highlight{roughness, packed_float2(moment)}, met * lost.slope_variance(), packed_float2(met * leaning));
+    };
+    const float bare = 1.0F - surface.coat.a;
+    const material_highlight core = resolved(surface.roughness, surface.anisotropy, bare);
+    const material_highlight broad = resolved(surface.haze_roughness, surface.haze_anisotropy, bare);
+    const material_highlight coat = resolved(surface.coat_roughness, surface.coat_anisotropy, 1.0F);
+    return with<&metal_surface_properties::roughness,
+        &metal_surface_properties::anisotropy,
+        &metal_surface_properties::haze_roughness,
+        &metal_surface_properties::haze_anisotropy,
+        &metal_surface_properties::coat_roughness,
+        &metal_surface_properties::coat_anisotropy>(surface, core.roughness, float2(core.moment), broad.roughness, float2(broad.moment), coat.roughness, float2(coat.moment));
 }
 
 static inline auto hidden(const float3 spread) -> Dual<2> { return hidden(metal::float2x2(spread.x, spread.z, spread.z, spread.y)); }
