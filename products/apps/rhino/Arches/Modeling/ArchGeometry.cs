@@ -48,18 +48,17 @@ internal static class ArchGeometry {
                 None: () => (from near in Scopes.Acquired(new CurveForm.Placed(struck.Half) { Scale = span }.Single(conditions, frame))
                              from opposite in IO.lift(struck.Half.Mirrored(Complex.Zero, Complex.ImaginaryOne))
                              from far in Scopes.Acquired(new CurveForm.Placed(opposite.Reversed()) { Scale = span }.Single(conditions, frame))
-                             from crown in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(near.PointAtEnd, far.PointAtStart)))
-                             from joined in new CurveCombination.Joined { PreserveDirection = true }.Single(conditions, [near, crown, far])
+                             from joined in new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, [near, far])
                              select joined).Bracket()),
             ProfileLine.Level => Calls.Of<Curve>(() => new LineCurve(At(ArchProfile.Foot), At(-ArchProfile.Foot))),
             ProfileLine.Camber { Rise: var rise } => IO.lift(RationalQuadratic.Validated(
                     new(ArchProfile.Foot.Real * span, 0d, 0d), new(0d, 2d * rise / (1d - 4d * rise * rise) * span, 0d), new(-ArchProfile.Foot.Real * span, 0d, 0d),
                     (1d - 4d * rise * rise) / (1d + 4d * rise * rise)))
                 .Bind(segment => new CurveForm.Placed(segment).Single(conditions, frame)),
-            ProfileLine.Catenary { Rise: var rise } => new CurveFit.Catenary(frame.YAxis, new CatenaryShape.Through(At(new(0d, rise))))
-                .Single(conditions, [At(ArchProfile.Foot), At(-ArchProfile.Foot)]),
+            ProfileLine.Catenary { Rise: var rise } => new Catenary(frame.YAxis, new CatenaryShape.Through(At(new(0d, rise))))
+                .Single(conditions, (At(ArchProfile.Foot), At(-ArchProfile.Foot))),
             ProfileLine.Parabola { Rise: var rise } => new CurveFit.Primitive(CurvePrimitive.ParabolaFromVertex)
-                .Single(conditions, [At(ArchProfile.Foot), At(new(0d, rise)), At(-ArchProfile.Foot)]),
+                .Run(conditions, [At(ArchProfile.Foot), At(new(0d, rise)), At(-ArchProfile.Foot)]),
             ProfileLine.Ellipse { Rise: var rise } => new CurveForm.EllipticArc(ArchProfile.Foot.Real * span, rise * span, new Interval(0d, double.Pi)).Single(conditions, frame),
         };
     }
