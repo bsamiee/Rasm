@@ -412,15 +412,11 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         joined: Outcome[EffectLibrary] = Ok(effects) if solvers is None else effects.joined(solvers)
         return joined.bind(opened)
 
-    def state(self, solver: str, time: float, reached: float, read: Callable[[tuple[str, ...]], Outcome[Mapping[str, Input]]], /) -> Outcome[SolverState]:
-        """States what makes sprites of a solver at a time from a state it reached then or first after, whose buffers `read` gives by name."""
-        records, sight = self.solvers.get(solver, {}), {"domain": _box(self.solvers, solver), "interval": self.document.step, "ahead": max(reached - time, 0.0)}
-
-        def stated(maker: tuple[str, tuple[str, ...]], /) -> Outcome[SolverState]:
-            operation, buffers = maker
-            return read(buffers).map(lambda held: SolverState(operation=operation, buffers=held, capacity=records.get("capacity"), time=reached, sight=sight))
-
-        return present(solver, "sprites", _maker(self.catalog, self.solving, str(records.get("kind")))).bind(stated)
+    def state(self, solver: str, time: float, reached: float, buffers: Mapping[str, Input], /) -> Outcome[SolverState]:
+        """States what makes sprites of a solver at a time from the buffers of a state it reached then or first after, by the operation whose roles bear their names."""
+        makers = (name for name in self.catalog.operations if "store" in buffers and {*buffers, "sprites"} <= self.catalog.roles(name).keys())
+        sight = {"domain": _box(self.solvers, solver), "interval": self.document.step, "ahead": max(reached - time, 0.0)}
+        return present(solver, "sprites", next(makers, None)).map(lambda maker: SolverState(operation=maker, buffers=buffers, capacity=self.solvers[solver].get("capacity"), time=reached, sight=sight))
 
 
 class _Drawn(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -531,12 +527,8 @@ class Playback:
         timeline = self._timeline
         if frame is None or timeline is None:
             return Error(Fault.of(Reason.ABSENT, "scene", member=solver))
-
-        def buffers(_names: tuple[str, ...], /) -> Outcome[Mapping[str, Input]]:
-            read = named("solvers", solver, timeline.solvers).bind(lambda held: frame.read(held, "buffers"))
-            return read.map(lambda held: {name: value for name, value in held.items() if isinstance(value, Buffer)})
-
-        return self.scene.state(solver, time, frame.time, buffers)
+        read = named("solvers", solver, timeline.solvers).bind(lambda held: frame.read(held, "buffers"))
+        return read.bind(lambda held: self.scene.state(solver, time, frame.time, {name: value for name, value in held.items() if isinstance(value, Buffer)}))
 
     def _frame(self, stage: Stage, moment: float, pace: Mapping[str, float] | None, progress: Progress | None, /) -> Outcome[Frame | None]:
         """Brings the solvers a stage reads to its moment. Particles are drawn from the first state at or after it, which holds all that flew in the exposure before it."""
@@ -718,9 +710,6 @@ def _checked(scene: Scene, /) -> Outcome[object]:
             case _:
                 return _Blank()
 
-    def unread(names: tuple[str, ...], /) -> Outcome[Mapping[str, Input]]:
-        return Ok(dict.fromkeys(names, _UNREAD))
-
     def offered(layer: Layer, output: str, /) -> Outcome[object]:
         """Finds an output among those of a layer's operation, whose own check tells of one that does not exist."""
         roles = scene.catalog.roles(layer.operation)
@@ -752,7 +741,10 @@ def _checked(scene: Scene, /) -> Outcome[object]:
         sprites = tuple(held for held in layer.references if isinstance(held, SolverSprites))
         if sprites and "view" not in layer.record:
             yield Error(Fault.of(Reason.UNMET, place, member=f"view, through which the particles of {sprites[0].solver} are seen"))
-        match keyed((held.solver, referred(held, place, earlier).bind(lambda _, held=held: scene.state(held.solver, 0.0, 0.0, unread))) for held in sprites):
+        match keyed(
+            (held.solver, referred(held, place, earlier).bind(lambda _, held=held: scene.state(held.solver, 0.0, 0.0, _blanks(solving, str(scene.solvers[held.solver].get("kind"))))))
+            for held in sprites
+        ):
             case Ok(states):
                 stated = (layer.at(time, scene.document.size, blank, lambda _: _UNREAD, states) for time in _times((layer.record, layer.inputs)))
                 yield from (scene.catalog.planned(held, place) for operation in stated for held in (*(source.operation for source in operation.sources), operation))
@@ -792,13 +784,12 @@ def _quantities(solving: Records | None, kind: str, /) -> Mapping[str, int]:
     return next((cases[argument.type] for argument in signature.parameters if argument.type in cases), {})
 
 
-def _maker(catalog: Catalog, solving: Records | None, kind: str, /) -> tuple[str, tuple[str, ...]] | None:
-    """Finds the operation that makes sprites of a kind of solver, with the buffers of a state it reads, by the names they share. `store` opens with the count."""
+def _blanks(solving: Records | None, kind: str, /) -> Mapping[str, Input]:
+    """Names the buffers a state of a solver hands over, with nothing in them."""
     if solving is None or (read := solving.listing.interface.functions.get(f"simulation_{kind}_buffers_read")) is None:
-        return None
+        return {}
     layouts = solving.listing.interface.records
-    buffers = tuple(member.name for given in read.parameters if given.type in layouts for member in layouts[given.type].members.values() if member.record is not None)
-    return next(((name, buffers) for name in catalog.operations if "store" in buffers and {*buffers, "sprites"} <= catalog.roles(name).keys()), None)
+    return {member.name: _UNREAD for given in read.parameters if given.type in layouts for member in layouts[given.type].members.values() if member.record is not None}
 
 
 def _box(solvers: Mapping[str, Mapping[str, object]], solver: str, /) -> object:
