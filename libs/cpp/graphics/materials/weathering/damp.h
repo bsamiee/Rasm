@@ -92,7 +92,7 @@ MEANING("Height water stands at after that time, for a wet year above 0 and a dr
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct material_rising_damp::Risen {
-    const material_rising_damp& damp;
+    const material_rising_damp* damp;
     bool wet MEANING("False where no year reached");
     float falling MEANING("Share of its height the line loses from midwinter to midsummer");
     Dual<2> above MEANING("Meters over the foot");
@@ -104,15 +104,15 @@ struct material_rising_damp::Risen {
     auto beneath(const float height, const float2 own = 0.0F) const -> Dual<2> {
         constexpr float alike = 0.95F;
         const Dual<2> stray = draws[0] * alike + draws[1] * own.x + draws[2] * own.y;
-        return max(1.0F + stray * damp.unevenness, 0.0F) * height - above;
+        return max(1.0F + stray * damp->unevenness, 0.0F) * height - above;
     }
 
     auto reached(const Dual<2>& depth, const float edge) const -> Dual<2> { return smootherstep(saturate(depth * (1.0F / edge) + 1.0F)); }
 
-    auto saturated(const float elapsed) const -> float { return metal::min(damp.salinity / damp.solubility * (1.0F + 0.5F * material_capillary_drying(damp.wall, 0.0F) * elapsed), 1.0F); }
+    auto saturated(const float elapsed) const -> float { return metal::min(damp->salinity / damp->solubility * (1.0F + 0.5F * material_capillary_drying(damp->wall, 0.0F) * elapsed), 1.0F); }
 
     auto deposited(const Dual<2>& depth, const float height, const float strong, const float edge) const -> Dual<2> {
-        const float band = height * falling + strong + damp.fringe;
+        const float band = height * falling + strong + damp->fringe;
         const float turning = 0.5F * (strong + edge);
         const float blunt = metal::sqrt(turning / band);
         const Dual<2> below = max(depth, 0.0F);
@@ -133,7 +133,7 @@ struct material_rising_damp::Risen {
         const float salted = salinity * wall.evaporation.x * wall.open.x / Risen::crystal_density;
         const auto strayed = [&](const uint lane) __attribute__((always_inline)) { return rough(at, patch_wavelength * reach, brownian, branch(seed, 8U + lane)).without_unresolved_variance(); };
         return {
-            .damp = *this,
+            .damp = this,
             .wet = wet,
             .falling = 1.0F - safe_div(material_capillary_height(wall, years, 0.0F, -1.0F), material_capillary_height(wall, years, 0.0F, 1.0F), 1.0F),
             .above = above,
