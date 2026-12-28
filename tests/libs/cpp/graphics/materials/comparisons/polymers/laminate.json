@@ -6,8 +6,15 @@
         "width": 1.6999999284744263,
         "formed": [
             { "stage": "material_units", "base": "plank_floor" },
-            { "stage": "material_sawing", "base": "mixed_sawn" },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0022 }, "drying": 0.04 },
+            { "stage": "material_sawing", "base": "mixed_sawn", "angle": 0.14, "angle_scatter": 0.27, "distance": 0.102, "pith_scatter": 0.036, "face_scatter": 0.025, "rift_share": 0.41, "dip_scatter": 0.021, "dip": 0.014 },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": { "ring": 0.0022, "extractive_share": 0.143, "extractive": [0.321, 0.186, 0.098], "heartwood": [0.516, 0.33, 0.159], "living": 0.014, "earlywood_vessels": { "plugged": 0.22 } },
+                "drying": 0.04,
+                "grain": { "fibers": { "variety": 0.139, "contrast": 0.271, "clouding": 0.17, "bundle": 0.00069, "length": 0.032, "cloud": 0.027, "cloud_length": 3.71 } },
+                "stem": { "years": { "vigor": 0.153 }, "sweep": 0.006 }
+            },
             { "stage": "material_tooling", "base": "brushed" },
             { "stage": "material_oiling", "base": "honey" },
             { "stage": "material_pointing", "base": "floor_dirt" },

@@ -5,9 +5,15 @@
         "reference": "Bamboo 001A_ambientCG#procedural",
         "width": 0.91,
         "formed": [
-            { "stage": "material_units", "base": "culms" },
-            { "stage": "material_sawing", "base": "culm", "bow": 0.23, "bow_length": 0.92, "stem_scatter": 7 },
-            { "stage": "material_culm", "base": "green", "skin": [0.33, 0.346, 0.049], "nodes": { "stray": 0.39, "spacing": 0.247 } }
+            { "stage": "material_units", "base": "culms", "tolerance": { "size": [0, 0] } },
+            { "stage": "material_sawing", "base": "culm", "bow": 0.033, "bow_length": 0.92, "stem_scatter": 7 },
+            {
+                "stage": "material_culm",
+                "base": "green",
+                "skin": [0.341, 0.371, 0.061],
+                "nodes": { "stray": 0.39, "spacing": 0.247, "dusting": 0.11, "bloom": [0.22, 0.251, 0.054], "width": 0.0084, "lip": 0.00069, "color": [0.119, 0.13, 0.029], "buds": 0.52 },
+                "fibers": { "clouding": 0.178, "variety": 0.095, "contrast": 0.28, "cloud": 0.016, "cloud_length": 4.1 }
+            }
         ]
     },
     {

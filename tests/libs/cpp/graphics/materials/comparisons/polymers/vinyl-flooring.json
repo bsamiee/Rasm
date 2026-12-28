@@ -14,6 +14,7 @@
         "width": 1.99,
         "source": "Ochre linoleum printed with octagons and worn through the main traffic lanes.",
         "formed": [
+            { "stage": "material_units", "base": "panel", "size": [0.1675, 0.1675], "bond": "stack", "angle": 0, "depth": 0, "turns": 1 },
             {
                 "stage": "material_mix",
                 "base": "ochre_linoleum",
@@ -80,6 +81,20 @@
                         [-0.004, 0.28],
                         [-0.002, 0.25],
                         [0.0007, 0]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_adjustment",
+                "property": "base",
+                "operation": "product",
+                "value": [1.58, 1.62, 1.69, 1],
+                "share": {
+                    "field": { "stage": "material_identity", "source": "element" },
+                    "knots": [
+                        [0, 0.015],
+                        [1, 0.79]
                     ],
                     "blend": "linear"
                 }

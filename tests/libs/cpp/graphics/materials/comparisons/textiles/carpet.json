@@ -26,16 +26,32 @@
         "reference": "Thick Carpet A - Plain Color_Textures",
         "width": 0.156,
         "formed": [
+            { "stage": "material_weave", "base": "canvas", "grain": 0.785398, "warp": { "yarn": { "color": [0.263, 0.187, 0.119] } }, "weft": { "yarn": { "color": [0.29, 0.24, 0.167] } } },
             {
-                "stage": "material_weave",
-                "base": "canvas",
-                "warp": { "yarn": { "base": "aran", "color": [0.55, 0.454, 0.324], "diameter": 0.0046, "plies": 0, "twist": 31, "shade": 0.165, "unevenness": 0.128 }, "pitch": 0.007, "crimp": 0.13, "compression": 0.66, "bloom": 0.18 },
-                "weft": { "yarn": { "base": "aran", "color": [0.447, 0.36, 0.237], "diameter": 0.0046, "plies": 0, "twist": 31, "shade": 0.155, "unevenness": 0.128 }, "pitch": 0.0071, "crimp": 0.13, "compression": 0.65, "bloom": 0.13 },
-                "hairs": { "base": "wool", "strands": { "density": 0.065 } },
-                "distortion": 0.00045,
-                "distortion_reach": [0.02, 0.02],
-                "rise": 0.072,
-                "grain": 0.785398
+                "stage": "material_pile",
+                "base": "sheared_fur",
+                "yarn": { "color": [0.335, 0.237, 0.162], "diameter": 0.000196, "shade": 0.086 },
+                "dyes": [{ "color": [0.574, 0.478, 0.344] }],
+                "rows": { "runs": [{ "dye": 1, "count": 1 }] },
+                "carving": {
+                    "length": 1,
+                    "looped": 0,
+                    "inlaid": 1,
+                    "groove": 0.00404,
+                    "depth": 0.318,
+                    "figure": {
+                        "field": {
+                            "stage": "field_shape",
+                            "depth": 2,
+                            "figures": [
+                                { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.009, 0], "[1]": [0.0045, 0.0056], "[2]": [0, 0] } }, "second": [2, 1, 1, 0] } },
+                                { "base": "oval", "shape": { "first": [0.00351, 0.00455, 1.23, 0] } }
+                            ]
+                        }
+                    }
+                },
+                "nap": { "length": 0.00221, "lean": 0.064, "disorder": 0.097, "hollow": 0.1 },
+                "tufts": { "pitch": [0.000145, 0.000145], "strands": 16, "disorder": 0.065, "unevenness": 0.018, "height_spread": 0.009, "level": 1, "spread": [1.38, 1.38], "reach": 0.76, "turn": 0.53, "crimp": 0.05, "scatter": 0.41, "droop": 0.23, "gathering": 0.34, "bunched": 0.16 }
             }
         ]
     },

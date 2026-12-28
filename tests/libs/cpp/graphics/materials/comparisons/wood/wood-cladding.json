@@ -5,11 +5,11 @@
         "reference": "Old Weathered Vertical Wood Fence_11821_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "fence", "size": [2.4, 0.18], "joint": [0.004, 0.015], "depth": 0.0068, "edge": { "depth": 0.0017, "width": 0.004 } },
+            { "stage": "material_units", "base": "fence", "size": [2.65, 0.177], "joint": [0.004, 0.052], "depth": 0.0105, "edge": { "depth": 0.0017, "width": 0.004 }, "breadth": 0.0095 },
             { "stage": "material_sawing", "base": "plain" },
             { "stage": "material_log", "base": "larch", "grain": { "fibers": { "clouding": 0.065, "contrast": 0.415, "bundle": 0.0012 } } },
             { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00031 },
-            { "stage": "material_greying", "base": "silver", "years": 6.8, "patch": 0.032, "patch_length": 11, "unevenness": 0.21, "checks": { "length": 0.128, "depth": 0.0011, "aperture": 0.001, "spacing": 0.027 } }
+            { "stage": "material_greying", "base": "silver", "years": 4.15, "patch": 0.049, "patch_length": 11, "unevenness": 0.292, "checks": { "length": 0.128, "depth": 0.0011, "aperture": 0.001, "spacing": 0.027 }, "wet": 0.11, "mildew_share": 0.06 }
         ]
     },
     {

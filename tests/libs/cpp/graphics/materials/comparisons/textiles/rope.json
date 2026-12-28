@@ -11,9 +11,21 @@
                 "base": "manila_rope",
                 "cords": {
                     "rope": {
-                        "strand": { "color": [0.23, 0.17, 0.093], "melange": { "blend": { "color": [0.29, 0.22, 0.13] } }, "diameter": 0.01915, "plies": 0, "ply_twist": 0, "twist": 3.8, "looseness": 0.008, "shade": 0.068, "fiber": { "diameter": 0.000093, "relief": 0.069, "disorder": 0.09 }, "unevenness": 0.016 },
+                        "strand": {
+                            "color": [0.23, 0.17, 0.093],
+                            "melange": { "blend": { "color": [0.29, 0.22, 0.13] } },
+                            "diameter": 0.01753,
+                            "plies": 24,
+                            "ply_twist": -1.67,
+                            "twist": 16,
+                            "looseness": 0.05,
+                            "shade": 0.068,
+                            "fiber": { "diameter": 0.000135, "relief": 0.136, "disorder": 0.09 },
+                            "unevenness": 0.018,
+                            "ply_press": 0.94
+                        },
                         "strands": 1,
-                        "compression": 0.38,
+                        "compression": 0.561,
                         "turn": 0
                     }
                 },
@@ -33,10 +45,22 @@
                 "base": "manila_rope",
                 "cords": {
                     "rope": {
-                        "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.032, "ply_twist": 0, "twist": 1.45, "plies": 0, "looseness": 0.012, "shade": 0.068, "fiber": { "diameter": 0.000093, "relief": 0.12, "disorder": 0.09 }, "unevenness": 0.016 },
+                        "strand": {
+                            "color": [0.335, 0.32, 0.289],
+                            "melange": { "blend": { "color": [0.36, 0.34, 0.3] } },
+                            "diameter": 0.0313,
+                            "ply_twist": -2.31,
+                            "twist": 19,
+                            "plies": 24,
+                            "looseness": 0.069,
+                            "shade": 0.088,
+                            "fiber": { "diameter": 0.000292, "relief": 0.192, "disorder": 0.09 },
+                            "unevenness": 0.037,
+                            "ply_press": 0.94
+                        },
                         "turn": 0,
                         "strands": 1,
-                        "compression": 0.55
+                        "compression": 0.505
                     }
                 },
                 "lines": { "pitch": [0.039, 0], "direction": [-0.711, 0] },

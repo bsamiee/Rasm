@@ -24,7 +24,31 @@
             { "chain": "handling_marks" }
         ]
     },
-    { "name": "cast-pitted", "seed": 230, "reference": "Pitted Cast Copper Metal_13325_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "fresh", "thickness": 0.009, "spread": 0.046, "size": 0.013, "rubbed": 0.00005 }] },
+    {
+        "name": "cast-pitted",
+        "seed": 230,
+        "reference": "Pitted Cast Copper Metal_13325_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "copper" },
+            { "chain": "sand_cast_skin" },
+            {
+                "stage": "material_tarnish",
+                "base": "fresh",
+                "thickness": 0.141,
+                "spread": 0.046,
+                "size": 0.016,
+                "rubbed": 0.00037,
+                "age": 0,
+                "matter": { "fresh": { "color": [0.413, 0.311, 0.282], "roughness": 0.48 }, "ior": 1.86, "scattering": 330000 },
+                "stretch": 1.13,
+                "direction": 0.51,
+                "streak": 0.00062,
+                "hurst": 0.08,
+                "streaking": 0.124
+            }
+        ]
+    },
     { "name": "polished", "seed": 231, "reference": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "fresh" }, { "chain": "handling_marks" }] },
     {
         "name": "patina-panels",
@@ -61,7 +85,21 @@
             { "stage": "material_alloy", "base": "copper" },
             { "stage": "material_metal_finish", "base": "buff", "roughness": 0.078, "lane": 0.00056, "loss": 0.08, "mottle": 0.15 },
             { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.009 } },
-            { "stage": "material_tarnish", "base": "handled", "age": 13, "thickness": 1.09, "spread": 0.38, "size": 0.063, "rubbed": 0 }
+            {
+                "stage": "material_tarnish",
+                "base": "handled",
+                "age": 6.1,
+                "thickness": 0.61,
+                "spread": 0.083,
+                "size": 0.118,
+                "rubbed": 0,
+                "stretch": 1.47,
+                "direction": 1.37,
+                "streak": 0.00062,
+                "hurst": 0.28,
+                "streaking": 0.203,
+                "matter": { "base": "cuprite", "fresh": { "color": [0.148, 0.042, 0.013] }, "aged": { "color": [0.074, 0.018, 0.009] } }
+            }
         ]
     }
 ]

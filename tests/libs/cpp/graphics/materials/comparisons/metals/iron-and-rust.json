@@ -331,8 +331,8 @@
                         "seed": 48
                     }
                 ],
-                "loss": { "age": 6.8, "torn": { "share": 0.57, "hurst": 0.93, "border": 0.0038, "direction": 0.27, "stretch": 1.34, "sizes": { "least": 0.048, "most": 0.259, "exponent": 0.57, "reach": 0.49, "contrast": 0.22, "bare": 0.052 }, "seed": 72 }, "lift": 0.00027, "crazing": 0.0035, "seed": 105 },
-                "roll": { "spacing": 0.171, "radius": 37, "length": 740, "bias": 0, "sizes": { "least": 0.06, "most": 0.143, "exponent": 0.23, "reach": 0.32, "contrast": 0.39, "bare": 0.14 } }
+                "loss": { "age": 6.8, "torn": { "share": 0.66, "hurst": 0.89, "border": 0.0029, "direction": 0.27, "stretch": 1.34, "sizes": { "least": 0.034, "most": 0.217, "exponent": 0.59, "reach": 0.49, "contrast": 0.22, "bare": 0.052 }, "seed": 72 }, "lift": 0.00027, "crazing": 0.0035, "seed": 105 },
+                "roll": { "spacing": 0.158, "radius": 41, "length": 740, "bias": 0, "sizes": { "least": 0.06, "most": 0.161, "exponent": 0.23, "reach": 0.32, "contrast": 0.39, "bare": 0.14 } }
             }
         ]
     },
@@ -491,15 +491,15 @@
         "reference": "Corten Weathering Steel Panel, Rust Orange_12544_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "sheets", "size": [1.242, 2.49], "joint": [0.008, 0.01], "depth": 0.006 },
+            { "stage": "material_units", "base": "sheets", "size": [1.242, 2.49], "joint": [0.008, 0.01], "depth": 0.00297 },
             { "stage": "material_profile", "base": "flat_plate", "pitch": 1.25 },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
             {
                 "stage": "material_corrosion",
                 "base": "weathering_steel_10_years",
-                "system": { "crust": { "relief": 0.12, "crumble": 0.14, "crystal": 0.002 }, "outer": { "young_patina": { "matter": { "aged": { "color": [0.32, 0.105, 0.031] } } }, "nanogoethite": { "matter": { "aged": { "color": [0.25, 0.09, 0.034] } } } } },
-                "age": 6
+                "system": { "crust": { "relief": 0.12, "crumble": 0.14, "crystal": 0.002, "variation": 0.26 }, "outer": { "young_patina": { "matter": { "aged": { "color": [0.192, 0.052, 0.021] } } }, "nanogoethite": { "matter": { "aged": { "color": [0.123, 0.046, 0.021] } } } } },
+                "age": 10
             }
         ]
     },
@@ -517,8 +517,15 @@
                 "age": 12,
                 "system": {
                     "shedding": { "age": 0 },
-                    "outer": { "goethite": { "matter": { "aged": { "color": [0.137, 0.111, 0.088] }, "dried": { "color": [0.092, 0.076, 0.067] }, "sealing": 80 } }, "black_rust": { "matter": { "aged": { "color": [0.068, 0.063, 0.06] } } }, "lepidocrocite": { "lasting": 6 } },
-                    "crust": { "relief": 0.044, "crumble": 0.09, "crystal": 0.0016 }
+                    "outer": { "goethite": { "matter": { "aged": { "color": [0.152, 0.104, 0.078] }, "dried": { "color": [0.091, 0.074, 0.056] }, "sealing": 80, "separation": 0.93 } }, "black_rust": { "matter": { "aged": { "color": [0.073, 0.049, 0.033] }, "separation": 0.97 } }, "lepidocrocite": { "lasting": 4.2 } },
+                    "crust": {
+                        "relief": 0.153,
+                        "crumble": 0.083,
+                        "crystal": 0.00156,
+                        "gathering": 1.72,
+                        "sites": { "sizes": { "least": 0.0065, "most": 0.095, "exponent": 1.2, "reach": 0.157, "contrast": 0.18, "bare": 0.011 } },
+                        "aging": { "least": 0.00037, "most": 0.029, "exponent": 1.86, "reach": 0.098, "contrast": 0.3, "bare": 0.03 }
+                    }
                 }
             }
         ]
@@ -536,9 +543,9 @@
                 "base": "layered_rust",
                 "age": 40,
                 "system": {
-                    "crust": { "crystal": 0.0011, "crumble": 0.032, "relief": 0.07, "variation": 0.16, "aging": { "least": 0.00007031, "most": 0.009, "exponent": 1.8, "reach": 0.027, "contrast": 0.45, "bare": 0.1 } },
+                    "crust": { "crystal": 0.0011, "crumble": 0.022, "relief": 0.029, "variation": 0.16, "aging": { "least": 0.00007031, "most": 0.009, "exponent": 1.8, "reach": 0.027, "contrast": 0.45, "bare": 0.1 } },
                     "shedding": { "age": 0 },
-                    "outer": { "goethite": { "matter": { "sealing": 30, "aged": { "color": [0.109, 0.061, 0.044] } } }, "black_rust": { "share": 0.65, "matter": { "aged": { "color": [0.047, 0.026, 0.017] } } } }
+                    "outer": { "goethite": { "matter": { "sealing": 30, "aged": { "color": [0.109, 0.061, 0.044] }, "separation": 0.91 } }, "black_rust": { "share": 0.65, "matter": { "aged": { "color": [0.047, 0.026, 0.017] }, "separation": 1.19 } }, "lepidocrocite": { "lasting": 1.9 } }
                 }
             }
         ]
@@ -602,18 +609,22 @@
             { "stage": "material_corrosion", "base": "layered_rust", "age": 6, "system": { "attack": { "sites": { "sizes": { "least": 0.00007813, "most": 0.01, "exponent": 1.36, "reach": 0.03, "contrast": 0.72, "bare": 0.2 } } }, "shedding": { "age": 0 }, "crust": { "variation": 0.7 } } },
             {
                 "stage": "material_tarnish",
-                "matter": { "base": "magnetite", "fresh": { "color": [0.405, 0.151, 0.041], "roughness": 0.69 } },
+                "matter": { "base": "magnetite", "fresh": { "color": [0.471, 0.186, 0.042], "roughness": 0.69 } },
                 "thickness": {
                     "field": { "stage": "material_reading", "property": "height" },
                     "knots": [
-                        [-0.0005, 0.6],
-                        [0.00037, 0.76],
+                        [-0.0005, 0.49],
+                        [0.00037, 0.54],
                         [0.0026, 0.051]
                     ],
                     "blend": "smooth"
                 },
                 "size": 0.0045,
-                "spread": 0.29
+                "spread": 0.29,
+                "streaking": 0.081,
+                "streak": 0.00024,
+                "hurst": 0.3,
+                "stretch": 1.25
             }
         ]
     },
@@ -631,24 +642,24 @@
                 "paint": {
                     "coats": {
                         "color": {
-                            "pigments": { "colorants": [{ "name": "green", "pigment": { "color": [0.047, 0.077, 0.03], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                            "pigments": { "colorants": [{ "name": "green", "pigment": { "color": [0.031, 0.054, 0.024], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
                             "blisters": { "share": 0.002, "rise": 0.00045, "sizes": { "least": 0.00001172, "most": 0.0015, "exponent": 1.12, "reach": 0.0045, "contrast": 0.49, "bare": 0.08 } }
                         }
                     },
                     "loss": {
-                        "age": 3.8,
-                        "holding": 2,
+                        "age": 3.42,
+                        "holding": 1.8,
                         "crazing": 0,
                         "fronts": {
-                            "sites": { "speed": 0.0025, "delay": 19, "speed_spread": 0.77, "sizes": { "least": 0.0003984, "most": 0.051, "exponent": 1.47, "reach": 0.153, "contrast": 0.18, "bare": 0.2 } },
+                            "sites": { "speed": 0.0011, "delay": 127, "speed_spread": 0.38, "sizes": { "least": 0.0003984, "most": 0.049, "exponent": 0.724, "reach": 0.14, "contrast": 0.115, "bare": 0.31 } },
                             "preference": { "seam": 3, "reach": 0.009, "pit": 1.3, "runoff": 1.1 },
-                            "scoring": 0.53,
-                            "drift": [0, 0.00245]
+                            "scoring": 0.932,
+                            "drift": [0, 0.0074]
                         },
-                        "crumbling": 0.0031
+                        "crumbling": 0.0012
                     }
                 },
-                "leaks": { "thickness": 0.000009, "retention": 0.0025 },
+                "leaks": { "thickness": 0.000007, "retention": 0.0025, "run": { "length": 0.28, "spreading": 0.008, "gathering": 0.8 } },
                 "system": { "bleed": 0.0008 }
             }
         ]

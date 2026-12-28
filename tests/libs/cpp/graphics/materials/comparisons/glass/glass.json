@@ -22,7 +22,7 @@
                 "stage": "material_glass",
                 "base": "reeded",
                 "roller": {
-                    "figure": { "pitch": [0.006818181818181818, 0], "depth": 0.00084, "fillet": 0.00019, "corners": [{}, { "place": 0.096, "height": 1, "radius": 0.028 }, { "place": 0.904, "height": 1, "radius": 0.028 }] },
+                    "figure": { "pitch": [0.006818181818181818, 0], "depth": 0.00131, "fillet": 0.00019, "corners": [{}, { "place": 0.096, "height": 1, "radius": 0.028 }, { "place": 0.904, "height": 1, "radius": 0.028 }] },
                     "sway": {
                         "field": "bend",
                         "knots": [
@@ -87,19 +87,19 @@
         "thickness": 0.006,
         "formed": [
             { "stage": "material_glass", "base": "float" },
-            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.0032, "width": 0.000016, "depth": -0.000002 }, "filling": 0.028 },
-            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.004, "depth": -0.000032, "width": 0.000113 }, "filling": 0.086 }
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.049, "width": 0.000092, "depth": -0.000003, "length": 0.086 }, "filling": 0.35 },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.021, "depth": -0.000057, "width": 0.000213, "length": 0.064 }, "filling": 0.49, "splinters": [0.98, 0.982, 0.98] }
         ]
     },
     {
         "name": "fingerprint",
         "seed": 85,
         "reference": "Fingerprint Glass_13236_Poliigon",
-        "width": 0.3,
+        "width": 0.073,
         "thickness": 0.006,
         "formed": [
             { "stage": "material_glass", "base": "float" },
-            { "stage": "material_fingerprints", "base": "hand", "spacing": 0.028, "share": 0.96, "slide": 0.15, "disorder": 1.2, "unevenness": 0.26, "thickness": 0.0000023 },
+            { "stage": "material_fingerprints", "base": "hand", "spacing": 0.016, "share": 0.96, "slide": 0.23, "disorder": 2.17, "unevenness": 0.19, "thickness": 0.0000048, "extent": [0.017, 0.023], "ridge": 0.000514, "strain": 0.000083, "margin": 0.62 },
             { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.05 } }
         ]
     },
@@ -118,7 +118,7 @@
         "width": 0.3,
         "thickness": 0.006,
         "source": "Width estimated in the reference study",
-        "formed": [{ "stage": "material_glass", "base": "prismatic", "roller": { "base": "pyramid", "figure": { "pitch": [0.013258, 0.013258], "turn": 0.785398, "crossing": 2, "depth": 0.00095, "fillet": 0.00038 } }, "sheet": { "matrix": "low_iron_glass" } }]
+        "formed": [{ "stage": "material_glass", "base": "prismatic", "roller": { "base": "pyramid", "figure": { "pitch": [0.01326, 0.0089], "turn": 0.785398, "crossing": 2, "depth": 0.000193, "fillet": 0.00038 } }, "sheet": { "matrix": "low_iron_glass" } }]
     },
     {
         "name": "teardrop",
@@ -132,9 +132,9 @@
             {
                 "stage": "material_stamping",
                 "base": "teardrop",
-                "shapes": { "rows": { "spacing": [0.01875, 0.009375], "angle": 1.5708, "stagger": 0.5 }, "extent": [0.0165, 0.008], "turn": 0, "alternate": [0, 0] },
+                "shapes": { "rows": { "spacing": [0.01875, 0.009375], "angle": 1.5708, "stagger": 0.5 }, "extent": [0.0187, 0.00924], "turn": 0, "alternate": [0, 0] },
                 "section": "dome",
-                "gauge": 0.00073,
+                "gauge": 0.00026,
                 "worn": 0,
                 "traffic": { "least": 0, "most": 0, "exponent": 1.45, "reach": 0, "contrast": 0.52, "bare": 0.14 }
             }
