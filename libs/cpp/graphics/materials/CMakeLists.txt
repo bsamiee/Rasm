@@ -2,7 +2,7 @@ project(rasm-materials VERSION 0.1.0 DESCRIPTION "Form procedural materials from
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
+include(metallib)
 include(GNUInstallDirs)
 include(listing.cmake)
 
