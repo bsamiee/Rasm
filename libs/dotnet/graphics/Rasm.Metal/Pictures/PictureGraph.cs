@@ -259,7 +259,7 @@ internal sealed class PictureGraph {
             }).As();
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashBound((XxHash128 Digest, Seq<UInt128> Edges) held, BoundRecord record)
-        => record.Handles.FoldM((held.Digest.Bytes(record.Bytes.Span).Integer(record.Handles.Count), held.Edges), (written, handle) => handle.Source is Picture or KernelVolume
+        => record.Handles.FoldM((Digest: held.Digest.Bytes(record.Bytes.Span).Integer(record.Handles.Count), held.Edges), (written, handle) => handle.Source is Picture or KernelVolume
             ? HashRead((written.Digest.Integer(handle.Offset), written.Edges), handle.Source) : Fault.Of(ImagingReason.Unsupported, handle.Source.GetType())).As();
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRead((XxHash128 Digest, Seq<UInt128> Edges) held, KernelResource read)
