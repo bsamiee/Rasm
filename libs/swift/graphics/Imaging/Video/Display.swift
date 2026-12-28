@@ -93,17 +93,23 @@ public enum ImageDisplay: Sendable {
     }
 
     private func supply(of tube: Display_tube, from reduced: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass)? {
-        guard tube.swelling > 0 || tube.loosening > 0 else { return nil }
-        let (columns, rows) = pictureCount
-        let load = try ImageGPU.surface(reduced, width: columns, height: reduced.height, format: .rgba16Float)
-        let grid = Pass.Grid.threadgroups(MTLSize(width: columns, height: rows, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(display_supply_lanes), height: 1, depth: 1))
-        return (load, ImageGPU.kernel("imaging_tube_supply", into: load, reading: [reduced], buffers: [.value(tube)], grid: grid))
+        switch tube.swelling > 0 || tube.loosening > 0 {
+        case false: return nil
+        case true:
+            let (columns, rows) = pictureCount
+            let load = try ImageGPU.surface(reduced, width: columns, height: reduced.height, format: .rgba16Float)
+            let grid = Pass.Grid.threadgroups(MTLSize(width: columns, height: rows, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(display_supply_lanes), height: 1, depth: 1))
+            return (load, ImageGPU.kernel("imaging_tube_supply", into: load, reading: [reduced], buffers: [.value(tube)], grid: grid))
+        }
     }
 
     private func zones(of panel: Display_panel, from reduced: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass)? {
-        guard panel.backlight.columns > 0 && panel.backlight.rows > 0 else { return nil }
-        let zones = try ImageGPU.surface(reduced, width: Int(panel.backlight.columns), height: Int(panel.backlight.rows), format: .r16Float)
-        return (zones, ImageGPU.kernel("imaging_panel_zones", into: zones, reading: [reduced]))
+        switch (Int(panel.backlight.columns), Int(panel.backlight.rows)) {
+        case (0, _), (_, 0): return nil
+        case (let columns, let rows):
+            let zones = try ImageGPU.surface(reduced, width: columns, height: rows, format: .r16Float)
+            return (zones, ImageGPU.kernel("imaging_panel_zones", into: zones, reading: [reduced]))
+        }
     }
 
     private func halo(around picture: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, reduced: any MTLTexture, passes: [Pass]) {
