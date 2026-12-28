@@ -330,7 +330,10 @@ internal static class Upscaling {
                 response = (float)pass.Settings.Response.TotalSeconds, clip = pass.Settings.Clip, certainty = pass.Settings.Certainty,
                 separation = pass.Settings.Separation, turn = (float)pass.Settings.Turn.Radians, exposure = pass.Exposure,
             }
-            let kernel = Parameters.Of(new History_parameters { accumulation = settings, depth = ShaderTypes.Metered }).Called("history_accumulate", 56L)
+            let kernel = Parameters.Of(new History_parameters {
+                accumulation = settings, depth = ShaderTypes.Metered,
+                motion = new motion_field { across = Vector2.UnitX, down = Vector2.UnitY, span = -1f, confident = 1u },
+            }).Called("history_accumulate", 56L)
             from accumulated in kernel.Encode(scope.Stream, frames.Next[0],
                 [.. frames.Next.Tail.Map(Some), Some(source), Some(motion), Some(depth), normal, .. frames.Prior.Map(Some)])
             from recorded in IO.lift(() => held.Value.Recorded(scope.Stream.RootCommandBuffer))

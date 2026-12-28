@@ -1,8 +1,9 @@
 #pragma once
 
 #include "accumulation.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/motion.h"
+#include "graphics/shading/parameter.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,6 +16,7 @@ typedef struct History_filter {
 typedef struct History_parameters {
     metal_accumulation accumulation;
     metal_depth_coding depth;
+    motion_field motion MEANING("How the motion picture is stored. Vectors that lead back end at the previous frame, and a velocity is followed over the interval");
 } History_parameters;
 
 typedef struct Froxel_history {
@@ -28,5 +30,5 @@ typedef struct Froxel_history {
 } Froxel_history;
 
 static_assert(sizeof(History_filter) == 40U && alignof(History_filter) == 4U);
-static_assert(sizeof(History_parameters) == 48U && alignof(History_parameters) == 4U);
+static_assert(sizeof(History_parameters) == 80U && alignof(History_parameters) == 4U);
 static_assert(sizeof(Froxel_history) == 352U && alignof(Froxel_history) == 4U);

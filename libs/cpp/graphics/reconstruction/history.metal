@@ -1,62 +1,44 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/light/transport.h"
 #include "history.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constant bool motion_vectors_only [[function_constant(0)]];
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto stored_depth(const metal::texture2d<float, metal::access::read> depth, const int2 at, const int2 offset) -> float { return clamped(depth, at, offset).r; }
-
-static inline auto stored_depth(const metal::depth2d<float, metal::access::read> depth, const int2 at, const int2 offset) -> float { return depth.read(edge_texels, at, offset); }
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Depth>
-[[kernel]] void accumulate_history(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void history_accumulate(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> output_state [[texture(1)]],
     metal::texture2d<uint, metal::access::write> output_surface [[texture(2)]],
     metal::texture2d<float, metal::access::read> current [[texture(3)]],
-    metal::texture2d<float, metal::access::read> motion [[texture(4)]],
-    Depth depth [[texture(5)]],
+    metal::texture2d<float> motion [[texture(4)]],
+    metal::texture2d<float, metal::access::read> depth [[texture(5)]],
     metal::texture2d<float, metal::access::read> normal [[texture(6)]],
     metal::texture2d<float> mean [[texture(7)]],
     metal::texture2d<float> state [[texture(8)]],
     metal::texture2d<uint> surface [[texture(9)]],
     constant History_parameters& parameters [[buffer(0)]]) {
     const uint2 id = grid_position();
+    const float2 at = shading::sample_position(id);
     const metal_accumulation settings = parameters.accumulation;
     const metal_depth_coding meters = parameters.depth;
-    const auto distance = [&](const int2 offset) { return meters(stored_depth(depth, int2(id), offset)); };
+    const motion_field field = parameters.motion;
+    const auto distance = [&](const int2 offset) { return meters(clamped(depth, int2(id), offset).r); };
     const shading::Surface here{distance(int2(0)), metal::is_null_texture(normal) ? float4(0.0F) : normal.read(id)};
     const auto compatible = [&](const auto image) { return !metal::is_null_texture(image) && metal::all(texture_extent(image) == texture_extent(current)); };
     const bool retained = settings.half_life > 0.0F && compatible(mean) && compatible(surface) && (metal::is_null_texture(state) || compatible(state));
-    const auto movement = [&] {
-        const float4 value = motion.read(id);
-        const bool vectors = is_function_constant_defined(motion_vectors_only) && motion_vectors_only;
-        return vectors ? float4(value.xy, 1.0F, 0.0F) : value;
-    };
-    const float4 moved = retained && !metal::is_null_texture(motion) ? movement() : float4(0.0F, 0.0F, 1.0F, 0.0F);
-    const float2 before = shading::sample_position(id) + moved.xy;
+    const auto movement = [&] { return shading::Motion_reader::over(motion, field, float2(texture_extent(current)))(at, field.span < 0.0F ? field.span : -settings.interval); };
+    const auto [offset, confidence, recession] = retained ? movement() : shading::Motion{float2(0.0F), 0.0F, 0.0F};
     const bool covered = surface_depth(here.distance);
-    const float previous = covered ? here.distance + moved.w : here.distance;
-    const bool carries = retained && present(moved) && (!covered || surface_depth(previous));
+    const float previous = covered ? here.distance + recession : here.distance;
+    const bool carries = confidence > 0.0F && (!covered || surface_depth(previous));
     const float slope = carries && covered ? shading::Surface::rise(distance, here.distance) : 0.0F;
     const auto matches = shading::Surface{previous, here.normal}.matching(slope, settings);
-    const auto agreement = [&](const uint2 at) { return matches(shading::Surface::from(surface.read(at).xy)); };
-    const shading::History history = shading::accumulated(settings, current, mean, state, id, before, agreement, carries ? moved.z : 0.0F);
+    const auto agreement = [&](const uint2 texel) { return matches(shading::Surface::from(surface.read(texel).xy)); };
+    const shading::History history = shading::accumulated(settings, current, mean, state, id, at + offset, agreement, carries ? confidence : 0.0F);
     output.write(history.mean, id);
     output_state.write(history.state(), id);
     output_surface.write(uint4(here.stored(), 0U, 0U), id);
 }
-
-INSTANTIATE_KERNEL("history_accumulate", accumulate_history, metal::texture2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("history_accumulate_depth", accumulate_history, metal::depth2d<float, metal::access::read>);
 
 [[kernel]] void history_filter(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> output_state [[texture(1)]],

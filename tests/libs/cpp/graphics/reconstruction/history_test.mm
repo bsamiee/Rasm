@@ -9,12 +9,15 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <ranges>
+#include <span>
 #include <vector>
 
 #include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/reconstruction/history.h"
+#include "graphics/reconstruction/motion.h"
 }
 
 namespace imaging {
@@ -44,6 +47,12 @@ struct Frame {
     }
 };
 
+struct Movement {
+    std::array<float, 4> stored{0, 0, 1, 0};
+    motion_field field{frame_motion_field};
+    MTLPixelFormat depth{MTLPixelFormatR32Float};
+};
+
 struct History {
     std::array<id<MTLTexture>, 3> held;
     std::vector<Step> steps{};
@@ -53,8 +62,13 @@ auto blank(const Image& image, MTLPixelFormat format) -> id<MTLTexture> {
     return checked(image.gpu.texture(MTLSizeMake(side, side, 1), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
 }
 
-auto gathered(const Image& image, metal_accumulation settings, const std::vector<Frame>& frames) -> History {
-    const auto motion = image.solid({0, 0, 1, 0}, side, side);
+auto depth_picture(const Image& image, const Frame& frame, MTLPixelFormat format) -> id<MTLTexture> {
+    const auto meters = std::views::indices(side * side) | std::views::transform([&](NSUInteger at) { return frame.depth(at % side); }) | std::ranges::to<std::vector<float>>();
+    return checked(image.gpu.texture(MTLSizeMake(side, side, 1), format, MTLTextureUsageShaderRead, std::as_bytes(std::span{meters})));
+}
+
+auto gathered(const Image& image, metal_accumulation settings, const std::vector<Frame>& frames, const Movement& movement = {}) -> History {
+    const auto motion = image.solid(movement.stored, side, side);
     const auto normal = image.solid({0, 0, 1, 0}, side, side);
     History history{.held = {image.solid({}, side, side), image.solid({}, side, side), blank(image, MTLPixelFormatRG32Uint)}};
     std::ranges::for_each(frames, [&](const Frame& frame) {
@@ -63,14 +77,15 @@ auto gathered(const Image& image, metal_accumulation settings, const std::vector
         history.steps.emplace_back(test::metal::Dispatch{
             .entry = "history_accumulate",
             .grid = MTLSizeMake(side, side, 1),
-            .buffers = {{.index = 0, .buffer = image.uniform(History_parameters{.accumulation = settings, .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}})}},
+            .buffers =
+                {{.index = 0, .buffer = image.uniform(History_parameters{.accumulation = settings, .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}, .motion = movement.field})}},
             .textures = {
                 {.index = 0, .texture = next[0]},
                 {.index = 1, .texture = next[1]},
                 {.index = 2, .texture = next[2]},
                 {.index = 3, .texture = image.plane(side, side, frame.color)},
                 {.index = 4, .texture = motion},
-                {.index = 5, .texture = image.plane(side, side, [&](NSUInteger x, NSUInteger) { return std::array<float, 4>{frame.depth(x), 0, 0, 1}; })},
+                {.index = 5, .texture = depth_picture(image, frame, movement.depth)},
                 {.index = 6, .texture = normal},
                 {.index = 7, .texture = history.held[0]},
                 {.index = 8, .texture = history.held[1]},
@@ -82,8 +97,8 @@ auto gathered(const Image& image, metal_accumulation settings, const std::vector
     return history;
 }
 
-auto accumulated(const Image& image, metal_accumulation settings, const std::vector<Frame>& frames) -> std::vector<std::array<float, 4>> {
-    const auto history = gathered(image, settings, frames);
+auto accumulated(const Image& image, metal_accumulation settings, const std::vector<Frame>& frames, const Movement& movement = {}) -> std::vector<std::array<float, 4>> {
+    const auto history = gathered(image, settings, frames, movement);
     return image.read(history.held[0], history.steps);
 }
 
@@ -135,11 +150,13 @@ TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[
     });
 }
 
-TEST_CASE("A surface that comes into view starts from its own light", "[gpu][reconstruction]") {
-    with_image(side, side, [](const Image& image) static {
-        std::vector<Frame> frames(20UZ, Frame::even({1, 1, 1, 1}));
-        frames.push_back(Frame::even({0.25F, 0.5F, 0.75F, 1}, 5));
-        const auto actual = accumulated(image, unlimited, frames);
+TEST_CASE("A surface that comes into view starts from its own light, whether its depth is a picture or a depth buffer", "[gpu][reconstruction]") {
+    const auto format = GENERATE(MTLPixelFormatR32Float, MTLPixelFormatDepth32Float);
+    CAPTURE(format);
+    with_image(side, side, [format](const Image& image) {
+        std::vector<Frame> frames(20UZ, Frame::even({1, 1, 1, 1}, 0.25F));
+        frames.push_back(Frame::even({0.25F, 0.5F, 0.75F, 1}, 0.5F));
+        const auto actual = accumulated(image, unlimited, frames, {.depth = format});
         CHECK_THAT(actual.front()[0], Catch::Matchers::WithinAbs(0.25, 1e-5));
         CHECK_THAT(actual.front()[2], Catch::Matchers::WithinAbs(0.75, 1e-5));
     });
@@ -153,6 +170,26 @@ TEST_CASE("A steady point of light keeps its brightness in a bounded history", "
         const auto actual = accumulated(image, settings, std::vector(8UZ, lit));
         CHECK_THAT(actual[4U * side + 4U][0], Catch::Matchers::WithinAbs(4, 1e-4));
         CHECK_THAT(actual[4U * side + 5U][0], Catch::Matchers::WithinAbs(0.1, 1e-4));
+    });
+}
+
+TEST_CASE("History follows a moving picture by the vectors to its last frame or by its velocity", "[gpu][reconstruction]") {
+    constexpr float interval = 0.25F;
+    const auto velocity = GENERATE(false, true);
+    CAPTURE(velocity);
+    with_image(side, side, [velocity](const Image& image) {
+        auto settings = unlimited;
+        settings.interval = interval;
+        const auto shown = [](NSUInteger moved) static {
+            return Frame{.color = [moved](NSUInteger x, NSUInteger) {
+                const auto light = static_cast<float>((x + side - moved) % side);
+                return std::array<float, 4>{light, light, light, 1};
+            }};
+        };
+        auto field = frame_motion_field;
+        field.span = velocity ? 1.0F : field.span;
+        const auto actual = accumulated(image, settings, {shown(0), shown(1), shown(2)}, {.stored = {velocity ? 1.0F / interval : -1.0F, 0, 1, 0}, .field = field});
+        CHECK_THAT(actual[4U * side + 6U][0], Catch::Matchers::WithinAbs(4, 1e-4));
     });
 }
 
