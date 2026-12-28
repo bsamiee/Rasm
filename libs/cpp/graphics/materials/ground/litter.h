@@ -195,7 +195,7 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const float dryness = 1.0F - fallen.moisture;
         const Shape rest = rested(piece, piece.along(at), piece.across(at), dryness);
         const float low = damp / (damp + metal::max(rest.lying.rise.value, 0.0F));
-        const float hurried = guided(pace, at.point.xy, at.footprint(), 1.0F);
+        const float hurried = guided(pace, at.point, at.footprint(), 1.0F);
         const float exposed = hurried * fallen.years(heap, piece) * lognormal(variety, normal_quantile(piece.drawn(2U).x)) * (1.0F + low);
         const auto veins = with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, piece.name));
         const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::beneath>(leaf, rest.form, veins, uint(rest.under));
