@@ -1,7 +1,7 @@
-public import Foundation
+internal import Foundation
 public import MaterialsLayout
 public import OrderedCollections
-public import Rendering
+internal import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -173,7 +173,7 @@ public struct TextureNames: Sendable {
 // --- [LISTING] -------------------------------------------------------------------------
 
 extension TextureNames {
-    fileprivate struct Row: Decodable {
+    struct Row: Decodable {
         let names: [String]
         let final_letters: [String]?
         let channels: [String]
@@ -181,52 +181,36 @@ extension TextureNames {
         let assumed: [String]?
     }
 
-    init(in listings: [TextureProfile.Listing], naming channels: OrderedDictionary<String, MaterialLibrary.Channel>) throws(RenderingError) {
-        let rows = listings.lazy.compactMap(\.file_names).first ?? [:]
-        let named = try rows.sorted { one, other in one.key < other.key }.map { _, row throws(RenderingError) in
-            let lanes = try row.channels.map { address throws(RenderingError) in try TextureProfile.Lane(address, naming: channels) }
-            let kind = Kind(file: TextureProfile.File(row.names[0], lanes, isColor: row.color ?? false), isFacingAssumed: row.assumed?.isEmpty == false)
-            return (row.names + (row.final_letters ?? [])).map { name in (name.replacing("_", with: "").lowercased(), kind) }
-        }
-        let packed = try (listings.lazy.compactMap(\.packed_letters).first ?? [:]).map { letter, address throws(RenderingError) in
-            (spelled: letter, lane: try TextureProfile.Lane(address, naming: channels))
+    init(
+        _ files: OrderedDictionary<String, Row>, letters packed: OrderedDictionary<String, String>, naming channels: OrderedDictionary<String, MaterialLibrary.Channel>
+    ) throws(RenderingError) {
+        let named = try files.values.map { row throws(RenderingError) -> [(String, Kind)] in
+            let file = try TextureProfile.Row(suffix: row.names[0], channels: row.channels, color: row.color, depth: nil).file(naming: channels)
+            return (row.names + (row.final_letters ?? [])).map { name in (Self.spelled(name), Kind(file: file, isFacingAssumed: row.assumed?.isEmpty == false)) }
         }
         let exchanged = channels.values.map { channel in
             let lanes = (0..<min(channel.lanes, 3)).map { lane in TextureProfile.Lane(channel.property, index: lane) }
-            return (channel.exchange.replacing("_", with: "").lowercased(), Kind(file: TextureProfile.File(channel.exchange, lanes, isColor: channel.isColor)))
+            return (Self.spelled(channel.exchange), Kind(file: TextureProfile.File(channel.exchange, lanes, isColor: channel.isColor)))
         }
-        (kinds, letters) = (Dictionary(named.flatMap(\.self) + exchanged) { first, _ in first }, packed.sorted { one, other in one.spelled.count > other.spelled.count })
+        kinds = Dictionary(named.flatMap(\.self) + exchanged) { first, _ in first }
+        letters = try packed.map { letter, address throws(RenderingError) in (spelled: letter, lane: try TextureProfile.Lane(address, naming: channels)) }.sorted { one, other in
+            one.spelled.count > other.spelled.count
+        }
     }
+
+    private static func spelled(_ name: String) -> String { name.replacing("_", with: "").lowercased() }
 }
 
 extension TextureProfile {
-    fileprivate struct Row: Decodable {
+    struct Row: Decodable {
         let suffix: String
         let channels: [String]
         let color: Bool?
         let depth: File.Depth?
-    }
 
-    struct Listing: Decodable {
-        fileprivate let profiles: [String: [Row]]?
-        fileprivate let file_names: [String: TextureNames.Row]?
-        fileprivate let packed_letters: [String: String]?
-    }
-
-    static func stated(_ text: String, naming channels: OrderedDictionary<String, MaterialLibrary.Channel>) throws(RenderingError) -> File {
-        let row = try RenderingError.bridging(as: { _ in .unreadable(nil, as: "a texture layout") }) { try JSONDecoder().decode(Row.self, from: Data(text.utf8)) }
-        return File(row.suffix, try row.channels.map { address throws(RenderingError) in try Lane(address, naming: channels) }, isColor: row.color ?? false, depth: row.depth ?? .eight)
-    }
-
-    static func listed(in listings: [Listing], naming channels: OrderedDictionary<String, MaterialLibrary.Channel>) throws(RenderingError) -> OrderedDictionary<String, Self> {
-        let stated = listings.lazy.compactMap(\.profiles).first ?? [:]
-        let profiles = try stated.sorted { one, other in one.key < other.key }.map { name, rows throws(RenderingError) in
-            let files = try rows.map { row throws(RenderingError) in
-                File(row.suffix, try row.channels.map { address throws(RenderingError) in try Lane(address, naming: channels) }, isColor: row.color ?? false, depth: row.depth ?? .eight)
-            }
-            return (name, Self(name, files))
+        func file(naming listed: OrderedDictionary<String, MaterialLibrary.Channel>) throws(RenderingError) -> File {
+            File(suffix, try channels.map { address throws(RenderingError) in try Lane(address, naming: listed) }, isColor: color ?? false, depth: depth ?? .eight)
         }
-        return OrderedDictionary(uniqueKeysWithValues: profiles)
     }
 }
 
@@ -250,11 +234,10 @@ extension MaterialLibrary {
         let seen: [material_property: material_property] = [
             .specular_roughness: .resolved_roughness, .coat_roughness: .coat_resolved_roughness, .haze_roughness: .haze_resolved_roughness, .slope: .geometry_normal, .coat_slope: .geometry_coat_normal
         ]
-        let listed = Dictionary(uniqueKeysWithValues: channels.values.map { channel in (channel.property, channel) })
         let files = (deliveries["open_pbr"]?.properties ?? []).filter { property in !taken.contains(property) }.flatMap { property -> [TextureProfile.File] in
             let shown = seen[property] ?? property
-            let name = listed[property == .slope || property == .coat_slope ? shown : property]?.exchange ?? ""
-            return listed[shown].map { channel in files(of: channel, named: name) } ?? []
+            let name = properties[property == .slope || property == .coat_slope ? shown : property]?.exchange ?? ""
+            return properties[shown].map { channel in files(of: channel, named: name) } ?? []
         }
         return TextureProfile("OpenPBR", OrderedDictionary(files.map { file in (file.suffix, file) }) { first, _ in first }.values.elements)
     }

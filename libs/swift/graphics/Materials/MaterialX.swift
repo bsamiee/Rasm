@@ -378,7 +378,7 @@ extension MaterialBake {
             let peak = file.lanes.indices.prefix(3).map { lane in bounds.most[lane] }.max() ?? 0
             let least = file.lanes.count > 1 && bounds.least.min() >= 0 ? 0 : bounds.least.x
             let range = file.isColor ? 0...max(1, peak) : found.limits(of: file.lanes[0], isColor: false) ?? least...max(least, peak)
-            return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: found.channels[file.lanes[0].stored]?.unit == parameter_unit_meter))
+            return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: library.properties[file.lanes[0].stored]?.unit == parameter_unit_meter))
         }
         let written = OpenPbrGraph(
             OrderedDictionary(uniqueKeysWithValues: maps), over: domain, named: stem, isSplit: isSplit, isSized: isSized, stating: found.statement(for: library.deliveries["open_pbr"], over: domain))

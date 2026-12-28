@@ -21,11 +21,6 @@ struct TextureSet {
         var order: (Int, Int, Int, Int) { (isStated ? 0 : 1, kind.file.lanes.contains(where: \.isInverted) ? 1 : 0, -resolution, name.lowercased().hasSuffix("jpg") ? 1 : 0) }
     }
 
-    private static let previewed = [
-        "base_color": "diffuseColor", "specular_color": "specularColor", "specular_roughness": "roughness", "geometry_opacity": "opacity", "emission_color": "emissiveColor", "coat_weight": "clearcoat",
-        "coat_roughness": "clearcoatRoughness", "geometry_normal": "normal"
-    ]
-
     let library: MaterialLibrary
     let pictures: PictureFolder
     let width: Float
@@ -35,7 +30,9 @@ struct TextureSet {
 
     func surfaces(of names: [String]) async -> [SurfaceGraph] {
         let texts = names.map { name in (try? name.fileType == "png" ? pictures.data(name) : nil).map { data in PNG.text(in: data) } ?? [:] }
-        let stated = texts.map { text in text["material:texture"].flatMap { layout in try? TextureProfile.stated(layout, naming: library.channels) }.map { file in TextureNames.Kind(file: file) } }
+        let stated = texts.map { text in
+            text["material:texture"].flatMap { layout in try? JSONDecoder().decode(TextureProfile.Row.self, from: Data(layout.utf8)).file(naming: library.channels) }.map { file in TextureNames.Kind(file: file) }
+        }
         let found = library.textureNames.found(names.map { name in URL(filePath: name).deletingPathExtension().lastPathComponent }, stated: stated)
         let read = names.indices.map { index -> (name: String, match: Match?) in
             let (name, known) = (names[index], found[index])
@@ -83,8 +80,9 @@ struct TextureSet {
                 "transmission_color": named["base_color"] ?? .color(.one)
             ]
         let known = isDivided ? [:] : constants(of: graph)
-        let told = isDivided ? OrderedDictionary(uniqueKeysWithValues: named.map { port, value in (Self.previewed[port] ?? port, value) }) : named
-        graph.surface = graph.add("surface", (isDivided ? SurfaceModel.preview : .openPbr).rawValue, "surfaceshader", usual.merging(known) { _, own in own }.merging(told) { _, own in own })
+        let model = isDivided ? SurfaceModel.preview : .openPbr
+        let told = OrderedDictionary(uniqueKeysWithValues: named.map { port, value in (library.models[model.rawValue]?[port] ?? port, value) })
+        graph.surface = graph.add("surface", model.rawValue, "surfaceshader", usual.merging(known) { _, own in own }.merging(told) { _, own in own })
         let spare = Set(group.map(\.name)).subtracting(kept.map(\.name)).sorted()
         graph.unread = strange + spare + inputs.filter { row in row.port == nil }.map { row in row.source }
         return graph
@@ -111,7 +109,7 @@ struct TextureSet {
     }
 
     private func port(of lane: TextureProfile.Lane) -> String? {
-        let channel = library.channels.values.first { channel in channel.property == lane.stored }
+        let channel = library.properties[lane.stored]
         return switch (lane.stored, lane.index) {
         case (.color, 0...2), (.base, 0...2): "base_color"
         case (.color, _): "geometry_opacity"
@@ -133,8 +131,7 @@ struct TextureSet {
                 "vaddressmode": .text(match.text["material:vaddressmode"] ?? "periodic")
             ])
         func range(_ lane: TextureProfile.Lane) -> (low: Float, high: Float)? {
-            let exchange = library.channels.values.first { channel in channel.property == lane.property }?.exchange ?? ""
-            let ends = match.text["material:\(exchange).\(lane.index)"]?.split { letter in "[], ".contains(letter) }.compactMap { part in Float(part) } ?? []
+            let ends = match.text["material:\(library.properties[lane.property]?.exchange ?? "").\(lane.index)"]?.split { letter in "[], ".contains(letter) }.compactMap { part in Float(part) } ?? []
             return ends.count == 2 ? (ends[0], ends[1]) : nil
         }
         return file.lanes.enumerated().compactMap { place, lane -> (port: String?, value: SurfaceGraph.Value, source: String)? in
