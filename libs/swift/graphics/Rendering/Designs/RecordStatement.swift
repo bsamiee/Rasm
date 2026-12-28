@@ -26,7 +26,8 @@ internal struct RecordStatement {
 
     init(_ parts: [Part], over plain: Data) {
         var bytes = plain
-        bytes.withUnsafeMutableBytes { record in parts.flatMap(\.numbers).forEach { number, value in unsafe number.store(value, in: record) } }
+        let numbers = parts.flatMap(\.numbers)
+        unsafe bytes.withUnsafeMutableBytes { record in numbers.forEach { number, value in unsafe number.store(value, in: record) } }
         (self.bytes, members, controls, refusals) = (bytes, parts.flatMap(\.members), parts.flatMap(\.controls), parts.flatMap(\.refusals))
     }
 
@@ -43,7 +44,7 @@ internal struct RecordStatement {
 // --- [NUMBERS]
 
 extension JSONValue {
-    internal static func stated(_ number: Double) -> Self {
+    package static func stated(_ number: Double) -> Self {
         switch (number.isFinite, Int64(exactly: number)) {
         case (false, _): .string(number.description)
         case (true, let whole?): .integer(Int128(whole))
@@ -51,32 +52,32 @@ extension JSONValue {
         }
     }
 
-    internal static func stated(_ number: Float) -> Self { stated(Double(number.description) ?? Double(number)) }
+    package static func stated(_ number: Float) -> Self { stated(Double(number.description) ?? Double(number)) }
 
     internal static func stated(_ lanes: [Self]) -> Self { lanes.count == 1 ? lanes[0] : .array(lanes) }
 
-    internal var stated: Double? {
+    package var stated: Double? {
         switch self {
         case .string(let text): Double(text)
         case .null, .bool, .integer, .unsignedInteger, .number, .array, .object: double
         }
     }
 
-    internal var entries: [String: Self]? {
+    package var entries: [String: Self]? {
         switch self {
         case .object(let entries): entries
         case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: nil
         }
     }
 
-    internal var list: [Self]? {
+    package var list: [Self]? {
         switch self {
         case .array(let list): list
         case .null, .bool, .integer, .unsignedInteger, .number, .string, .object: nil
         }
     }
 
-    internal var text: String {
+    package var text: String {
         switch self {
         case .string(let text): text
         case .null, .bool, .integer, .unsignedInteger, .number, .array, .object: (try? JSONEncoder().encode(self)).map { data in String(decoding: data, as: UTF8.self) } ?? "null"
@@ -86,11 +87,12 @@ extension JSONValue {
 
 extension RecordLayout.Field {
     fileprivate var isFigure: Bool { number != nil && parameter?.kind != .picture }
+    fileprivate var isNamed: Bool { number?.isReal == false && (parameter?.cases ?? []).isEmpty && parameter?.kind != .word }
 
     fileprivate func stated(in bytes: Data) -> JSONValue {
-        let value = number.map { number in bytes.withUnsafeBytes { record in unsafe number.shown(number.value(in: record)) } } ?? 0
-        let cases = parameter?.cases ?? []
-        return cases.isEmpty ? .stated(value) : cases.stated(Int64(value))
+        let held: Double? = number.map { number in unsafe bytes.withUnsafeBytes { record in unsafe number.shown(number.value(in: record)) } }
+        let (value, cases) = (held ?? 0, parameter?.cases ?? [])
+        return cases.isEmpty ? JSONValue.stated(value) : cases.stated(Int64(value))
     }
 
     fileprivate func value(of stated: JSONValue) -> Double? {
@@ -110,13 +112,17 @@ extension RecordLayout {
     }
 
     internal func stated(in bytes: Data, beside plain: Data? = nil, following answers: [RecordStatement.Answer] = [], with parts: [(name: String, value: JSONValue)] = []) -> JSONValue {
-        let figures = figures
-        let answers = Dictionary(grouping: answers, by: \.name)
-        let changed = Set(figures.filter { name, lanes in answers[name] != nil || lanes.contains { lane in Self.differs(bytes, plain, at: lane.place) } }.keys)
-        let lists = Set(changed.compactMap(Self.list))
-        let shown = figures.filter { name, _ in changed.contains(name) || Self.list(of: name).map(lists.contains) == true }
-        let numbers = shown.map { name, lanes in (name: name, value: Self.stated(lanes.map { lane in lane.stated(in: bytes) }, following: answers[name] ?? [])) }
-        return JSONValue((numbers + parts).map { name, value in (DesignPlace(name).steps[...], value) })
+        let answers: [String: [RecordStatement.Answer]] = Dictionary(grouping: answers, by: \.name)
+        let groups: [(name: String, lanes: [Field])] = figures.map { name, lanes in (name: name, lanes: lanes) }
+        let changed: [String] = groups.filter { group in answers[group.name] != nil || group.lanes.contains { lane in Self.differs(bytes, plain, at: lane.place) } }.map(\.name)
+        let (names, lists) = (Set(changed), Set(changed.compactMap { name in Self.list(of: name) }))
+        let shown: [(name: String, lanes: [Field])] = groups.filter { group in names.contains(group.name) || Self.list(of: group.name).map { list in lists.contains(list) } == true }
+        let numbers: [(name: String, value: JSONValue)] = shown.map { group in
+            let lanes: [JSONValue] = group.lanes.map { lane in lane.stated(in: bytes) }
+            return (name: group.name, value: Self.stated(lanes, following: answers[group.name] ?? []))
+        }
+        let all: [(name: String, value: JSONValue)] = numbers + parts
+        return JSONValue(all.map { part in (steps: DesignPlace(part.name).steps[...], value: part.value) })
     }
 
     private static func list(of name: String) -> Substring? { name.firstIndex(of: "[").map { end in name[..<end] } }
@@ -128,7 +134,12 @@ extension RecordLayout {
         return switch answers.first {
         case nil: .stated(numbers)
         case let whole? where whole.lanes == numbers.indices: answered(whole)
-        case .some: .array(numbers.indices.map { lane in answers.first { answer in answer.lanes.contains(lane) }.map(answered) ?? numbers[lane] })
+        case .some:
+            .array(
+                numbers.indices.map { lane -> JSONValue in
+                    let answer: RecordStatement.Answer? = answers.first { answer in answer.lanes.contains(lane) }
+                    return answer.map { answer in answered(answer) } ?? numbers[lane]
+                })
         }
     }
 }
@@ -193,7 +204,7 @@ extension RecordLayout {
     private func part(_ value: JSONValue, at path: String, of record: String, by parts: DesignParts) throws(RenderingError) -> RecordStatement.Part {
         let lanes = fields.filter { field in field.name == path }
         let place = path.isEmpty ? record : "\(record).\(path)"
-        let isNumbered = lanes.count == 1 && lanes[0].number?.isReal == false && lanes[0].parameter?.cases.isEmpty != false && lanes[0].parameter?.kind != .word
+        let isNumbered: Bool = lanes.count == 1 && lanes[0].isNamed
         switch (lanes.first, value) {
         case (_, .null): return .init()
         case (nil, _): throw .refused(.init(.unknown, at: place, stating: "\(record) has nothing named \(path)"))
@@ -213,7 +224,7 @@ extension RecordLayout {
         let read = try list.enumerated().map { index, row throws(RenderingError) in try layout.read(row, as: "\(place)[\(index)]", by: parts) }
         let held = read.enumerated().map { index, row in
             var bytes = row.bytes
-            let refusals = bytes.withUnsafeMutableBytes { row in unsafe layout.hold(in: row, at: "\(place)[\(index)]") }
+            let refusals = unsafe bytes.withUnsafeMutableBytes { row in unsafe layout.hold(in: row, at: "\(place)[\(index)]") }
             return (bytes: bytes, refusals: refusals)
         }
         let controls = read.enumerated().flatMap { index, row in row.controls.map { control in control.placed(in: FieldControl.Row(list: field.offset, index: index)) } }
@@ -225,7 +236,8 @@ extension RecordLayout {
         let answer = value.entries.flatMap { entries in entries["field"] == nil ? nil : entries }
         let stated = answer == nil ? value : answer?["value"] ?? .integer(0)
         let isEach = lanes.first?.parameter?.cases.isEmpty != false && stated.list?.count == lanes.count
-        let numbers = try zip(lanes, isEach ? stated.list ?? [] : lanes.map { _ in stated }).map { lane, stated throws(RenderingError) in
+        let each: [JSONValue] = isEach ? stated.list ?? [] : lanes.map { _ in stated }
+        let numbers: [(number: Number, value: Double)] = try zip(lanes, each).map { lane, stated throws(RenderingError) in
             switch (lane.number, lane.value(of: stated)) {
             case (let number?, let value?): return (number: number, value: value)
             case (_, _): throw .refused(.init(.unfit, at: place, stating: "\(place) takes \(Self.taken(by: lanes)), and \(stated.text) is none"))
@@ -258,7 +270,7 @@ extension AuthoredRecord: Codable {
         let (name, layout) = (String(describing: record), record.layout)
         let read = try layout.read(.object(stated), as: name, by: parts)
         var bytes = read.bytes
-        let refusals = bytes.withUnsafeMutableBytes { record in unsafe layout.hold(in: record, at: name) }
+        let refusals = unsafe bytes.withUnsafeMutableBytes { record in unsafe layout.hold(in: record, at: name) }
         self.init(name: name, layout: layout, bytes: bytes, members: read.members, controls: read.controls, refusals: refusals + read.refusals + read.members.flatMap(\.content.refusals) + read.controls.flatMap(\.following.field.refusals))
     }
 }

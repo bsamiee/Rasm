@@ -15,9 +15,11 @@ internal struct DesignPlace {
     let steps: [Step]
 
     init(_ text: String) {
-        steps = text.split(separator: ".").flatMap { part in
-            let pieces = part.split(separator: "[", omittingEmptySubsequences: false)
-            return (pieces[0].isEmpty ? [] : [.name(String(pieces[0]))]) + pieces.dropFirst().map { piece in Int(piece.dropLast()).map(Step.entry) ?? .next }
+        steps = text.split(separator: ".").flatMap { part -> [Step] in
+            let pieces: [Substring] = part.split(separator: "[", omittingEmptySubsequences: false)
+            let name: [Step] = pieces[0].isEmpty ? [] : [.name(String(pieces[0]))]
+            let entries: [Step] = pieces.dropFirst().map { piece in Int(piece.dropLast()).map { index in .entry(index) } ?? .next }
+            return name + entries
         }
     }
 
@@ -28,21 +30,19 @@ internal struct DesignPlace {
 
 extension JSONValue {
     internal init(_ rows: [(steps: ArraySlice<DesignPlace.Step>, value: Self)]) {
-        let groups = OrderedDictionary(grouping: rows) { row in row.steps.first }
-        let inner = groups.mapValues { rows in rows.map { row in (steps: row.steps.dropFirst(), value: row.value) } }
+        let groups: OrderedDictionary<DesignPlace.Step?, [(steps: ArraySlice<DesignPlace.Step>, value: Self)]> = OrderedDictionary(grouping: rows) { row in row.steps.first }
+        let inner: [(step: DesignPlace.Step?, value: Self)] = groups.map { step, rows in (step: step, value: step == nil ? rows[0].value : Self(rows.map { row in (steps: row.steps.dropFirst(), value: row.value) })) }
+        let named: [(String, Self)] = inner.compactMap { row in
+            switch row.step {
+            case .name(let name)?: (name, row.value)
+            case .entry?, .next?, nil: nil
+            }
+        }
         self =
-            switch rows.first?.steps.first {
-            case nil: rows.last?.value ?? .object([:])
-            case .name?:
-                .object(
-                    Dictionary(
-                        uniqueKeysWithValues: inner.compactMap { step, rows in
-                            switch step {
-                            case .name(let name)?: (name, Self(rows))
-                            case .entry?, .next?, nil: nil
-                            }
-                        }))
-            case .entry?, .next?: .array(inner.values.map { rows in Self(rows) })
+            switch inner.first?.step {
+            case .name?: .object(Dictionary(uniqueKeysWithValues: named))
+            case .entry?, .next?: .array(inner.map(\.value))
+            case nil: inner.first?.value ?? .object([:])
             }
     }
 
@@ -94,31 +94,41 @@ extension JSONValue {
         switch (earlier, self) {
         case _ where earlier == self: [:]
         case (.object(let old), .object(let new)) where old.keys.allSatisfy { name in new[name] != nil }:
-            new.map { name, value in
-                let inner = DesignPlace.inner(name, of: place)
-                return old[name].map { old in value.changes(from: old, at: inner) } ?? [inner: value]
-            }.reduce([:]) { held, changes in held.merging(changes) { _, change in change } }
+            Self.joined(
+                new.map { name, value -> [String: Self] in
+                    let inner = DesignPlace.inner(name, of: place)
+                    return old[name].map { old in value.changes(from: old, at: inner) } ?? [inner: value]
+                })
         case (.array(let old), .array(let new)) where old.count == new.count:
-            zip(old, new).enumerated().map { index, pair in pair.1.changes(from: pair.0, at: "\(place)[\(index)]") }.reduce([:]) { held, changes in held.merging(changes) { _, change in change } }
+            Self.joined(new.indices.map { index in new[index].changes(from: old[index], at: "\(place)[\(index)]") })
         case (_, _): [place: self]
         }
     }
 
+    private static func joined(_ changes: [[String: Self]]) -> [String: Self] { changes.reduce([:]) { held, changes in held.merging(changes) { _, change in change } } }
+
     internal func keeping(_ held: Self, readAs read: Self) -> Self {
         switch (held, read, self) {
         case _ where read == self: held
-        case (.object(let held), .object(let read), .object(let made)):
-            .object(
-                held.filter { name, _ in read[name] == nil && made[name] == nil }.merging(
-                    made.mapKeyedValues { name, value in held[name].flatMap { held in read[name].map { read in value.keeping(held, readAs: read) } } ?? value }
-                ) { _, made in made })
+        case (.object(let held), .object(let read), .object(let made)) where ["effect", "stage", "source", "kind"].allSatisfy { tag in held[tag] == made[tag] }: .object(Self.kept(held, read, made))
         case (.array(let held), .array(let read), .array(let made)) where held.count == read.count:
             .array(
-                made.enumerated().map { index, value in
-                    let isInPlace = made.count == held.count
-                    return read.firstIndex(of: value).map { same in held[same] } ?? (isInPlace ? value.keeping(held[index], readAs: read[index]) : value)
+                made.indices.map { index -> Self in
+                    let same: Self? = read.firstIndex(of: made[index]).map { same in held[same] }
+                    return same ?? (made.count == held.count ? made[index].keeping(held[index], readAs: read[index]) : made[index])
                 })
         case (_, _, _): self
         }
+    }
+
+    private static func kept(_ held: [String: Self], _ read: [String: Self], _ made: [String: Self]) -> [String: Self] {
+        let unread: [String: Self] = held.filter { name, _ in read[name] == nil && made[name] == nil }
+        let stated: [String: Self] = made.mapKeyedValues { name, value -> Self in
+            switch (held[name], read[name]) {
+            case (let held?, let read?): value.keeping(held, readAs: read)
+            case (_, _): value
+            }
+        }
+        return unread.merging(stated) { _, stated in stated }
     }
 }
