@@ -22,7 +22,7 @@ from rasm.records.faults import combined, Fault, Outcome, present, Reason
 
 _MASK: Final = Shader(fragment="void main() { fragColor = vec4(to_framebuffer(ink.rgb), 1.0) * (ink.a * texture(image, uv).r); }", uniforms={"ink": "VEC4"}, textures=("image",))
 _IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, "ui_type", bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
-_RENDER_VIEWER: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceImageEditor, "is_render_viewer", bpy.types.BooleanProperty), accepted=(True,))
+_RENDER_VIEWER: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceImageEditor, "is_render_viewer", bpy.types.BoolProperty), accepted=(True,))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
