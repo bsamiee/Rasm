@@ -176,7 +176,7 @@ def material_document(name: str, live: LiveTree, frame: Frame, lost: Callable[[F
         try:
             made = shader(terminal, held)
         except InexpressibleError as cause:
-            lost(Fault.of(TextureReason.OMITTED, name, ". ".join(map(str, cause.args)), member=f"its {terminal.lower()}"))
+            lost(Fault.of(TextureReason.OMITTED, name, str(cause), member=f"its {terminal.lower()}"))
         else:
             owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
             owner.setConnectedNode(f"{terminal.lower()}shader", made)
@@ -322,7 +322,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
     """
     losses: list[Fault] = []
     receiving = scene(lost=losses.extend)
-    read = value_reader(document, receiving, partial(read_closure, receiving))
+    read = value_reader(document, receiving, read_closure)
     filling = document.getNode(f"{material.getName()}_volume")
 
     def terminal(name: str, owner: Node, /) -> Input:
@@ -332,7 +332,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
         try:
             return read(port).term
         except MaterialXError as cause:
-            losses.extend(Fault.of(TextureReason.OMITTED, material.getNamePath(), ". ".join(map(str, cause.args)), member=f"its {name.removesuffix('shader')}"))
+            losses.extend(Fault.of(TextureReason.OMITTED, material.getNamePath(), str(cause), member=f"its {name.removesuffix('shader')}"))
             return None
 
     front, back = (terminal(f"{side}surfaceshader", material) for side in ("", "back"))
