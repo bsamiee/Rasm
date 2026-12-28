@@ -35,9 +35,7 @@ public closed record LitRelief {
             Raised(var height) { Softness: var softness } => Turned(new Picture.Filtered(
                 Even(CoverageSource.ProjectedLevel(light, Gamut.StandardRgb.Luminance, [new ColorTransform.Affine(Matrix4x4.CreateScale(pixel * height))]), pixel * softness),
                 new ReliefMap(s_texels, new ReliefMeasure.Normals())), Matrix4x4.Identity),
-            Scene => from normals in context.Guide(PlaneRole.Normal)
-                     from camera in context.Camera
-                     select Turned(normals, Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation))),
+            Scene => context.Guide(PlaneRole.Normal).Bind(normals => context.Camera.Map(Picture (camera) => Turned(normals, Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation))))),
         };
 
     private static Picture Even(Picture heights, float deviation) => deviation > 0f ? new Picture.Filtered(heights, new ImageFilter.Gaussian(deviation, WrapMode.Clamp)) : heights;

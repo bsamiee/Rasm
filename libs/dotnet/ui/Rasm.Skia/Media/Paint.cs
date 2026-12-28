@@ -133,14 +133,8 @@ public closed record Paint {
         internal override Option<SKShader> Shader(PaintTarget target) {
             Func<float, float, int, float, SKSizeI, SKShader> create = Turbulent ? SKShader.CreatePerlinNoiseTurbulence : SKShader.CreatePerlinNoiseFractalNoise;
             SKMatrix shift = SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top);
-            SKShader? noise = create(Frequency, VerticalFrequency.IfNone(Frequency), Octaves, Seed, Tile.IfNone(SKSizeI.Empty));
-            try {
-                Option<SKShader> result = Optional(shift.IsIdentity ? noise : noise?.WithLocalMatrix(shift));
-                if (shift.IsIdentity) noise = null;
-                return result;
-            } finally {
-                noise?.Dispose();
-            }
+            using SKShader noise = create(Frequency, VerticalFrequency.IfNone(Frequency), Octaves, Seed, Tile.IfNone(SKSizeI.Empty));
+            return Optional(noise.WithLocalMatrix(shift));
         }
     }
 

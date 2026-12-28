@@ -330,7 +330,7 @@ public closed record CoverageSource {
             .. transforms,
         ])).Opaque;
 
-    private static Picture.Masked KeyedSky(Picture input, EffectContext context) {
+    private static Picture KeyedSky(Picture input, EffectContext context) {
         Picture linear = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         Picture profile = new Picture.Generated(s_skyProfile, new SkyKeyProfile(linear));
         return context.Generated(new SkyKey(linear, profile));

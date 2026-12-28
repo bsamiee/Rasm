@@ -121,7 +121,7 @@ public class Field {
 
     private static RecordField<field_picture> Pictured(field_picture laid, WrapMode sides, Option<Picture> picture, Option<Sampling> sampling)
         => Of(laid with {
-            sides = [sides, sides, sides],
+            sides = (WrapMode[])[sides, sides, sides],
             sampling = sampling.Map(static held => held switch {
                 Sampling.Nearest => field_sampling.nearest,
                 Sampling.Linear => field_sampling.linear,

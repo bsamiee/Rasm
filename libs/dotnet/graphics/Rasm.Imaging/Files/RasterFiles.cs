@@ -213,8 +213,8 @@ internal static class RasterFiles {
                ConvertColorTo = converts ? ColorProfile.Srgb : basis.ConvertColorTo,
            }
            from rows in use(() => new Rows(() => RasterDecoder.Open(PictureFile.Reader(source.Bytes), source.Context, options)))
-           let content = reading.Values ? new PixelContent.Values()
-               : Colored(source.Declared.IfNone(rows.Layout.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), stated.IfNone(ColorEncoding.Srgb), source.Metadata)
+           from content in IO.pure<PixelContent>(reading.Values ? new PixelContent.Values()
+               : Colored(source.Declared.IfNone(rows.Layout.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), stated.IfNone(ColorEncoding.Srgb), source.Metadata))
            let limited = !reading.Values && source.Metadata.CodePoints is { FullRange: false, MatrixCoefficients: 0 } ? Some(Expanding.Of(rows.Layout.BitsPerChannel)) : None
            select PixelReader.Decoded(extent, content, source.Path, reading.Partial, (region, canvas, token) => {
                ImmutableArray<PixelDamage> damage = rows.Read(region, canvas, token);

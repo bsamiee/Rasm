@@ -245,16 +245,11 @@ public closed record PictureFile {
 
     private static IO<OpenedImage> Image(Input input)
         => (input.Family, input.File.Page) switch {
-            (ImageFamily.Pdf, var page) when OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || OperatingSystem.IsBrowser()
-                || OperatingSystem.IsAndroidVersionAtLeast(31) || OperatingSystem.IsIOSVersionAtLeast(17, 4) || OperatingSystem.IsMacCatalystVersionAtLeast(17, 4) => IO.lift(() => {
-                    using Stream document = Reader(input.Bytes);
-                    using MemoryStream picture = new();
-                    int pages = Conversion.GetPageCount(document, leaveOpen: true);
-                    document.Position = 0;
-                    Conversion.SavePng(picture, document, page, leaveOpen: true);
-                    return (Pixels: new ReadOnlyMemory<byte>(picture.ToArray()), Pages: pages);
-                }).Bind(sheet => RasterFiles.Image(sheet.Pixels, input.File.Name).Map(image => image with { Pages = IO.pure(sheet.Pages) })),
-            (ImageFamily.Pdf, _) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.Unsupported, input.Family)),
+            (ImageFamily.Pdf, var page) => IO.lift(() => OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || OperatingSystem.IsBrowser()
+                || OperatingSystem.IsAndroidVersionAtLeast(31) || OperatingSystem.IsIOSVersionAtLeast(17, 4) || OperatingSystem.IsMacCatalystVersionAtLeast(17, 4)
+                    ? Sheet(input.Bytes, page)
+                    : Fin.Fail<(ReadOnlyMemory<byte> Pixels, int Pages)>(Fault.Of(ImagingReason.Unsupported, input.Family)))
+                .Bind(sheet => RasterFiles.Image(sheet.Pixels, input.File.Name).Map(image => image with { Pages = IO.pure(sheet.Pages) })),
             (ImageFamily.Tiff, var page) => TiffFiles.Image(input.Bytes, input.File.Name, page),
             (_, not 0) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.NoSamples, input.File)),
             (ImageFamily.Exr, _) => ExrSource.Opened(input.Bytes, input.File.Name, partial: false).Map(static source => source.Image),
@@ -264,6 +259,22 @@ public closed record PictureFile {
         };
 
     [Description("A picture for ImageIO, which develops what a camera recorded and knows more formats, where the system has it")]
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
+    [SupportedOSPlatform("windows")]
+    [SupportedOSPlatform("browser")]
+    [SupportedOSPlatform("android31.0")]
+    [SupportedOSPlatform("ios17.4")]
+    [SupportedOSPlatform("maccatalyst17.4")]
+    private static (ReadOnlyMemory<byte> Pixels, int Pages) Sheet(ImageBytes bytes, int page) {
+        using Stream document = Reader(bytes);
+        using MemoryStream picture = new();
+        int pages = Conversion.GetPageCount(document, leaveOpen: true);
+        document.Position = 0;
+        Conversion.SavePng(picture, document, page, leaveOpen: true);
+        return (picture.ToArray(), pages);
+    }
+
     internal static IO<OpenedImage> Camera(ImageBytes bytes, string name, IO<OpenedImage> elsewhere) => HasImageIO ? AppleFiles.Image(bytes, name) : elsewhere;
 
     public static IO<Seq<FilePath>> Extract(FilePath source, FolderPath root) {
