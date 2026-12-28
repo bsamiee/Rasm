@@ -111,7 +111,7 @@ static inline auto drawn(const thread effect_grade& record, const Site at) -> fl
 static inline auto drawn(const Gain_decode record, const Site at) -> float4 {
     const auto boosted = [&] {
         const shading_color_encoding light{at.encoding.primaries, shading_color_transfer_linear};
-        const float4 lit = gain_decoded(convert_display_encoding(at.color, at.encoding, light), at.image.sample(linear, at.uv()), record);
+        const float4 lit = gain_decoded(convert_display_encoding(at.color, at.encoding, light), at.image.sample(at.uv()), record);
         return convert_display_encoding(lit, light, at.encoding);
     };
     return record.weight > 0.0F ? boosted() : at.color;
