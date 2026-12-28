@@ -6,6 +6,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Volumes;
 
@@ -86,6 +87,21 @@ public sealed partial record CloudDeck : IDomains<CloudDeck> {
 
     internal bool Moves
         => Grid.IsSome || WindX != UnitsNet.Speed.Zero || WindZ != UnitsNet.Speed.Zero || Edge.Boiling > UnitsNet.Speed.Zero || Life.Growing > NodaTime.Duration.Zero || Life.Lasting > NodaTime.Duration.Zero;
+}
+
+[Description("How a deck varies over the ground. Each number left out comes from the deck")]
+public sealed record CloudFields {
+    [Description("Read longitude and latitude from 0 to 1 east and south across the globe. Otherwise read x and z in meters, even under a world map")]
+    public bool Geographic { get; init; }
+
+    [Description("Samples along each side of the field, closest together near the eye")]
+    [Range(16, 4096)] public int Cells { get; init; } = 512;
+
+    [Description("Height of the cloud base in meters")] public Option<Field> BaseHeight { get; init; }
+    [Description("Height above the base in meters")] public Option<Field> Depth { get; init; }
+    [Description("Share of the sky covered, before the world map")] public Option<Field> Coverage { get; init; }
+    [Description("Water and ice in kilograms per cubic meter")] public Option<Field> Water { get; init; }
+    [Description("Share of fine detail in the edges")] public Option<Field> Refinement { get; init; }
 }
 
 // --- [SKY]
@@ -244,6 +260,8 @@ public sealed record SkyView(Sky Settings, CloudDrawing Drawing, Camera Camera, 
     [Description("Share of their energy there, in red")] public Option<Picture> Energy { get; init; }
     public Seq<(string Path, Picture Map)> CloudMaps { get; init; }
     public Seq<VolumeGrid> CloudGrids { get; init; }
+    [Description("Fields in deck order. Later decks without a row use their own numbers")]
+    public Seq<CloudFields> Fields { get; init; }
 }
 
 [Description("Share of the strongest sun or moon that reaches each surface, open water or ground. Alpha holds rainfall in millimeters an hour")]

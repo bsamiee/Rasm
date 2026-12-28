@@ -26,6 +26,7 @@ namespace Rasm.Metal.Pipelines;
 internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<byte> Bytes, Seq<Picture> Pictures) {
     [Description("Farthest any of its fields reads what lies under a drawing, 0 where none does")]
     internal float Reach { get; init; }
+    internal bool Moving { get; init; }
 
     [Description("The record with the chain and the handles of its pictures behind it. A word of the record at the offset states how far on the chain begins")]
     internal BoundRecord Behind(Seq<(int Offset, KernelResource Source)> handles, Option<int> offset = default) {
@@ -92,7 +93,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
         field_lowered lowered = sized.refusal is field_refusal.none ? NativeMethods.field_graph_lower(&graph, &room) : sized;
         GC.KeepAlive(held);
         return Fault.Unless(lowered.refusal is field_refusal.none, MetalReason.Invalid, (lowered.refusal, lowered.field, lowered.reason, lowered.entry, lowered.part))
-            .Map(_ => new FieldChain(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()) { Reach = lowered.reach });
+            .Map(_ => new FieldChain(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()) { Reach = lowered.reach, Moving = lowered.moving is not 0u });
 
         uint Number(Field field) => (uint)fields.IndexOf(field.Source) + 1u;
 

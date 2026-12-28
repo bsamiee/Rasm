@@ -467,6 +467,7 @@ internal sealed class PictureGraph {
             CameraVelocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
             SurfacePicture { Work: ModelLayers layers } drawn => Models.Layered(drawn, layers, generated.Extent),
             SkyView sky => Atmospheres.Encode(sky, generated.Extent),
+            Sunlight light => Atmospheres.Encode(light, generated.Extent),
             FogLayer fog => Atmospheres.Encode(fog, generated.Extent),
             TableSlice slice => Atmospheres.Encode(slice, generated.Extent),
             DrawnIsolines lines => Surfaces.Encode(lines, generated.Extent),
