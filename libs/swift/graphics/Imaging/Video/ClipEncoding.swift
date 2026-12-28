@@ -6,7 +6,7 @@ internal import CoreMedia
 @unsafe @preconcurrency internal import CoreVideo
 internal import Foundation
 internal import MemberwiseInit
-public import Rendering
+internal import Rendering
 public import ShadingLayout
 public import UniformTypeIdentifiers
 internal import VideoToolbox
