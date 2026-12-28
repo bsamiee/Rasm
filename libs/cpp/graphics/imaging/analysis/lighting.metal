@@ -1,3 +1,4 @@
+#include "graphics/imaging/relighting.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
