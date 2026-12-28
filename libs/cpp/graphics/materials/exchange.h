@@ -96,13 +96,27 @@ static inline float material_exchange_density(const float passed, const float cl
     return share * -__builtin_logf(__builtin_fmaxf(passed, __FLT_MIN__));
 }
 
-MEANING("Surface as a file holds it that knows one body, one metal, one highlight and one coat, as glTF and USD Preview Surface do") static inline material_exchange material_exchanged(
-    const material_texel texel) {
+MEANING("Share of the light that crosses a clear body on its way straight on, 1 where nothing turns it aside or no thickness is known") static inline float material_exchange_straight(
+    const metal_surface_properties surface) {
+    const float turned = (material_exchange_density(surface.transmission.x, surface.scattering.x) + material_exchange_density(surface.transmission.y, surface.scattering.y)
+                             + material_exchange_density(surface.transmission.z, surface.scattering.z))
+                         / 3.0F;
+    const float depths = surface.transmission_depth > 0.0F && surface.thin_wall < 1.0F ? surface.thickness / surface.transmission_depth : 0.0F;
+    return __builtin_expf((surface.scattering.w - 1.0F) * turned * depths);
+}
+
+static inline float material_exchange_absorbed(const float passed, const float cloudiness) {
+    return __builtin_powf(__builtin_fmaxf(passed, __FLT_MIN__), 1.0F - __builtin_fminf(__builtin_fmaxf(cloudiness, 0.0F), 1.0F));
+}
+
+MEANING("Surface as a file holds it that knows one body, one metal, one highlight and one coat, as glTF and USD Preview Surface do. Light a clear body turns aside is that of the body, as such a file "
+        "scatters none") static inline material_exchange
+material_exchanged(const material_texel texel) {
     const metal_surface_properties surface = texel.surface;
     const packed_float3 returned = material_exchange_returned(surface);
     const material_exchange_share share = {
         .metalness = surface.conductor.w,
-        .transmission = surface.transmission.w,
+        .transmission = surface.transmission.w * material_exchange_straight(surface),
         .subsurface = surface.subsurface.w,
         .passed = surface_sheet_pass(surface.thin_wall, surface.subsurface.w, surface.subsurface_radius.w),
         .coat = surface.coat.w,
@@ -136,7 +150,10 @@ MEANING("Surface as a file holds it that knows one body, one metal, one highligh
                 __builtin_fminf(surface.specular.y * facing, 1.0F) * green.veil,
                 __builtin_fminf(surface.specular.z * facing, 1.0F) * blue.veil},
         .opacity = surface.opacity,
-        .attenuation = {surface.transmission.x, surface.transmission.y, surface.transmission.z},
+        .attenuation =
+            {material_exchange_absorbed(surface.transmission.x, surface.scattering.x),
+                material_exchange_absorbed(surface.transmission.y, surface.scattering.y),
+                material_exchange_absorbed(surface.transmission.z, surface.scattering.z)},
         .transmission = share.transmission,
         .passing = {surface.subsurface.x * filter.x, surface.subsurface.y * filter.y, surface.subsurface.z * filter.z},
         .passed = share.passed,

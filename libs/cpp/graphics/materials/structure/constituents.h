@@ -465,7 +465,7 @@ template <typename Below>
     const float3 lost = float3(body.absorption) + scattered;
     const float mean = shading::channel_mean(lost);
     const float reach = safe_div(1.0F, mean);
-    const float straight = thickness > 0.0F ? body.transmitted(thickness).a : float(metal::all(scattered <= 0.0F));
+    const float clear = shading::Medium{float3(body.absorption), scattered}.clearness(asymmetry, thickness);
     return with<&metal_surface_properties::base,
         &metal_surface_properties::conductor,
         &metal_surface_properties::transmission,
@@ -479,7 +479,7 @@ template <typename Below>
         &metal_surface_properties::thickness>(host,
         float4(float3(body.color), 1.0F),
         float4(float3(body.color), metalness),
-        float4(metal::exp(-lost * reach), straight),
+        float4(metal::exp(-lost * reach), clear),
         float4(safe_div(scattered, lost), asymmetry),
         reach,
         float4(float3(body.color), 1.0F - metal::min(mean / densest, 1.0F)),
