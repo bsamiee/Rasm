@@ -15,7 +15,7 @@ struct Vector3 {
 
     static auto of(simd_double2 point, double depth) -> Vector3 { return {point.x, point.y, depth}; }
 
-    static auto of(packed_float3 point) -> Vector3 { return {point.x, point.y, point.z}; }
+    static auto of(packed_float3 point) -> Vector3 { return {double{point.x}, double{point.y}, double{point.z}}; }
 
     auto xy() const -> simd_double2 { return {x, y}; }
 
