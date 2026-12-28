@@ -212,62 +212,42 @@ def _cryptomatte_rank(name: str) -> bool:
     return any(name.startswith(kind.pass_name) and name.removeprefix(kind.pass_name).isdigit() for kind in CryptomatteKind)
 
 
-def node_paths(path: OutputPath, layer: str, output: Output, passes: tuple[str, ...], /, *, layered: bool) -> Outcome[tuple[str, tuple[str, ...]]]:
-    """Returns the file name and the item names of a File Output node: layers of one file, or no name and the path of a file for each pass."""
-    if layered:
-        return path.template(layer, output).map(lambda text: (text, passes if TextKey.LAYER in path.name.keys else tuple(f"{layer}.{name}" for name in passes)))
-    return accumulated(path.template(layer, output, name) for name in passes).map(lambda texts: ("", texts))
-
-
-def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], split: FileSplit, *, key: Identifier, nuke: bool) -> Outcome[tuple[Expr, ...]]:
+def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], files: PassFiles, *, key: Identifier) -> Outcome[tuple[Expr, ...]]:
     """Routes layer sockets into native File Output nodes with independent lossless data storage."""
-    layered = split is not FileSplit.PASSES
-    classes = (Output.BEAUTY,) if split is FileSplit.ONE else tuple(member for member in Output if member is not Output.PREVIEW)
+    layered = files.split is not FileSplit.PASSES
+    groups = ((Output.BEAUTY, found),) if files.split is FileSplit.ONE else tuple((output, tuple(source for source in found if source.output is output)) for output in Output)
 
-    def node(output: Output, sources: tuple[FileSocket, ...], paths: tuple[str, tuple[str, ...]], chosen: OutputFormat, data: OutputFormat) -> Expr:
-        file_name, names = paths
-
-        def item(source: FileSocket, name: str) -> FileItem:
-            override = not layered and source.socket_type is not bpy.types.NodeSocketColor
-            return FileItem(
-                name=name,
-                label=source.name,
-                socket_type=DATA_TYPES[source.socket_type],
-                vector_socket_dimensions=source.dimensions,
-                override_node_format=override if not layered else msgspec.UNSET,
-                save_as_render=False if override else msgspec.UNSET,
-                format=data if override else msgspec.UNSET,
+    def node(output: Output, selected: tuple[FileSocket, ...]) -> Outcome[Expr]:
+        names = tuple(NUKE_LAYERS.get(source.name, source.name) if files.nuke else source.name for source in selected)
+        plain = output is not Output.BEAUTY or all(source.output is Output.BEAUTY and source.socket_type is bpy.types.NodeSocketColor and not _cryptomatte_rank(source.name) for source in selected)
+        storage = OutputFormat.exr(output if plain or not layered else Output.DATA, layered=layered)
+        if layered:
+            named = names if TextKey.LAYER in path.name.keys else tuple(f"{layer}.{name}" for name in names)
+            return combined(path.template(layer, output), storage).map(
+                lambda text, chosen: written(output, chosen, text, {source.key: item(source, name) for source, name in zip(selected, named, strict=True)}, selected)
             )
+        return combined(accumulated(path.template(layer, output, name) for name in names), storage, OutputFormat.exr(Output.DATA, layered=False)).map(
+            lambda texts, chosen, data: written(output, chosen, "", {source.key: item(source, name, data) for source, name in zip(selected, texts, strict=True)}, selected)
+        )
 
-        members: dict[str, Value] = {"directory": path.root, "file_name": file_name, **chosen.members("format")}
+    def item(source: FileSocket, name: str, data: OutputFormat | None = None) -> FileItem:
+        """States a layer of a file, or with the format of data a file of its own, which data takes in place of the node's."""
+        shared = FileItem(name=name, label=source.name, socket_type=DATA_TYPES[source.socket_type], vector_socket_dimensions=source.dimensions)
+        if data is None:
+            return shared
+        color = source.socket_type is bpy.types.NodeSocketColor
+        return msgspec.structs.replace(shared, override_node_format=not color, **({} if color else {"save_as_render": False, "format": data}))
+
+    def written(output: Output, chosen: OutputFormat, file_name: str, items: dict[str, FileItem], selected: tuple[FileSocket, ...]) -> Expr:
         return Expr(
             kind=bpy.types.CompositorNodeOutputFile,
-            inputs=tuple((source.key, source.term) for source in sources),
-            members=members,
-            content=FileItems(
-                items={source.key: item(source, name) for source, name in zip(sources, names, strict=True)}, labels=FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if nuke else {})
-            ),
+            inputs=tuple((source.key, source.term) for source in selected),
+            members={"directory": path.root, "file_name": file_name, **chosen.members("format")},
+            content=FileItems(items=items, labels=FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if files.nuke else {})),
             key=f"{key}_{output.name.lower()}_{'layered' if layered else 'exr'}",
         )
 
-    data = OutputFormat.exr(Output.DATA, layered=False)
-    return accumulated(
-        combined(
-            node_paths(path, layer, output, tuple(NUKE_LAYERS.get(source.name, source.name) if nuke else source.name for source in selected), layered=layered),
-            OutputFormat.exr(storage, layered=layered),
-            data,
-        ).map(partial(node, output, selected))
-        for output in classes
-        for selected in (found if split is FileSplit.ONE else tuple(source for source in found if source.output is output),)
-        if selected
-        for storage in (
-            Output.DATA
-            if layered
-            and output is Output.BEAUTY
-            and any(source.output is not Output.BEAUTY or source.socket_type is not bpy.types.NodeSocketColor or _cryptomatte_rank(source.name) for source in selected)
-            else output,
-        )
-    )
+    return accumulated(node(output, selected) for output, selected in groups if selected)
 
 
 def _pass_group(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Outcome[OutputPath], tree: bpy.types.NodeTree | None, namespace: str, flags: PassFlags, /) -> Outcome[NodeGroup]:
@@ -281,7 +261,7 @@ def _pass_group(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Ou
         colored: dict[str, Value] = {} if chosen.color is None else {"use_custom_color": True, "color": chosen.color}
 
         def placed(found: tuple[FileSocket, ...]) -> Outcome[tuple[Expr, ...]]:
-            return path.bind(lambda at: file_nodes(at, layer.name, found, chosen.split, key=prefix, nuke=chosen.nuke)) if found else Ok(())
+            return path.bind(lambda at: file_nodes(at, layer.name, found, chosen, key=prefix)) if found else Ok(())
 
         def framed(graph: Graph) -> Graph:
             border = Node(kind=bpy.types.NodeFrame, members={"label": layer.name, **colored})

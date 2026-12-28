@@ -140,18 +140,10 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
                 with ExitStack() as scope:
                     noisy = _keep_noisy(scope, scene) if self.tile is not None else Ok(None)
                     bounds = None if self.tile is None and not scene.render.use_border else pixel_region(region.rendered, Framing.of(scene.render).size)
-                    captured = partial(
-                        capture_passes,
-                        scene,
-                        sample,
-                        directory / "tile.exr",
-                        PyOpenColorIO.GetCurrentConfig(),
-                        passes=frozenset({"use_pass_vector"}) if scene.name in self.vectors else frozenset(),
-                        region=bounds,
-                    )
+                    vectors = frozenset({"use_pass_vector"}) if scene.name in self.vectors else frozenset[str]()
                     return (
                         noisy
-                        .bind(lambda _: captured())
+                        .bind(lambda _: capture_passes(scene, sample, directory / "tile.exr", PyOpenColorIO.GetCurrentConfig(), passes=vectors, region=bounds))
                         .bind(lambda made: whole(made).bind(lambda _: file_hash(made)).bind(lambda digest: _replaced(made, folder / f"{stem}-{digest.hex()}.exr")))
                         .bind(Multilayer.read)
                     )
@@ -212,7 +204,8 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
             pictures = tuple(stored_layers((layer.name,), (file,))[layer.name] for file in files)
 
             def decoded(names: Collection[str]) -> Iterable[Outcome[Tile]]:
-                noisy = (tile.map(_as_noisy) for tile in (held.tiles({COLOR_PASS.name}) if NOISY_PASS.name in names else ()))
+                named = held.tiles({COLOR_PASS.name}) if NOISY_PASS.name in names else ()
+                noisy = (tile.map(lambda color: msgspec.structs.replace(color, planes=tuple((NOISY_PASS, plane) for _, plane in color.planes))) for tile in named)
                 return chain(chain.from_iterable(picture.tiles({COLOR_PASS.name} & set(names)) for picture in pictures), noisy, held.tiles(set(names) - {COLOR_PASS.name}))
 
             return layer.name, LayerPasses(passes=(COLOR_PASS, *((NOISY_PASS,) if stores else ()), *kept), metadata=held.metadata, tiles=decoded)
@@ -220,10 +213,6 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
         return accumulated(map(cleaned, views)).map(replaced)
 
     return accumulated(map(finished, rendered_layers(scene))).map(dict[str, LayerPasses])
-
-
-def _as_noisy(tile: Tile, /) -> Tile:
-    return msgspec.structs.replace(tile, planes=tuple((NOISY_PASS, plane) for _, plane in tile.planes))
 
 
 def _staged[T](folder: Path, made: Callable[[Path], Outcome[T]], /) -> Outcome[T]:

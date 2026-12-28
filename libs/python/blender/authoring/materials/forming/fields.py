@@ -1,17 +1,30 @@
 """Quantities a process states, and what swells, varies, covers, fills, marks and cracks a face, in meters."""
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from functools import reduce
 from itertools import accumulate
 from math import e, pi, sqrt
-from typing import Annotated
+from typing import Annotated, Final
 
 import bpy
 import msgspec
 
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.interfaces.controls import controls, replace_controls
 from rasm.nodes.interfaces.sockets import Fixed
+from rasm.records.fields import Identifier
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+LENGTHS: Final = frozenset({bpy.types.NodeSocketFloatDistance, bpy.types.NodeSocketVectorTranslation})
+"""Sockets that hold a length, which Blender shows and reads in units of the scene."""
+
+
+def usual(low: float, high: float, /) -> msgspec.Meta:
+    """States the range a control usually takes, inside the limits its type sets."""
+    return msgspec.Meta(extra={"usual": (low, high)})
+
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -37,7 +50,7 @@ class Relief(msgspec.Struct, frozen=True, kw_only=True):
 
     height: Annotated[Length, msgspec.Meta(description="Standard deviation from even")] = 0.0
     wavelength: Annotated[Length, msgspec.Meta(description="Longest distance between two rises")] = 0.01
-    raggedness: Annotated[Share, msgspec.Meta(description="Height each halving of that distance keeps", extra={"usual": (0.2, 0.7)})] = 0.55
+    raggedness: Annotated[Share, msgspec.Meta(description="Height each halving of that distance keeps"), usual(0.2, 0.7)] = 0.55
 
     def at(self, place: Expr, seed: Input[float], /, *, octaves: float = 5.0) -> Expr:
         """Departure of a place in meters."""
@@ -47,9 +60,9 @@ class Relief(msgspec.Struct, frozen=True, kw_only=True):
 class Variation(msgspec.Struct, frozen=True, kw_only=True):
     """Random change of a tone, a gloss, a depth or a rate from place to place."""
 
-    amount: Annotated[Amount, msgspec.Meta(description="Standard deviation of its logarithm, about the share it changes by", extra={"usual": (0.0, 1.0)})] = 0.0
+    amount: Annotated[Amount, msgspec.Meta(description="Standard deviation of its logarithm, about the share it changes by"), usual(0.0, 1.0)] = 0.0
     wavelength: Annotated[Length, msgspec.Meta(description="Longest distance between two places alike")] = 0.03
-    raggedness: Annotated[Share, msgspec.Meta(description="Change each halving of that distance keeps", extra={"usual": (0.4, 0.85)})] = 0.6
+    raggedness: Annotated[Share, msgspec.Meta(description="Change each halving of that distance keeps"), usual(0.4, 0.85)] = 0.6
 
     def at(self, place: Expr, seed: Input[float], /, *, octaves: float = 5.0) -> Expr:
         """Departure of a place, 0 on the mean."""
@@ -65,9 +78,9 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
 
     share: Annotated[Share, msgspec.Meta(description="Share of the face it takes. A picture or a painted attribute linked here places it")] = 1.0
     size: Annotated[Length, msgspec.Meta(description="Longest distance between two patches")] = 0.3
-    raggedness: Annotated[Share, msgspec.Meta(description="Departure each halving of the border keeps", extra={"usual": (0.4, 0.7)})] = 0.55
-    stretch: Annotated[Stretch, msgspec.Meta(description="Height of a patch over its width", extra={"usual": (0.3, 3.0)})] = 1.0
-    border: Annotated[Amount, msgspec.Meta(description="Width over which it thins out, a wash above 1", extra={"usual": (0.05, 3.0)})] = 0.4
+    raggedness: Annotated[Share, msgspec.Meta(description="Departure each halving of the border keeps"), usual(0.4, 0.7)] = 0.55
+    stretch: Annotated[Stretch, msgspec.Meta(description="Height of a patch over its width"), usual(0.3, 3.0)] = 1.0
+    border: Annotated[Amount, msgspec.Meta(description="Width over which it thins out, a wash above 1"), usual(0.05, 3.0)] = 0.4
 
     def over(self, place: Expr, seed: Input[float], /, *, shift: Input[float] = 0.0) -> Expr:
         """Share of a place it covers, none at all where its own share is 0. A shift in standard deviations favors a place."""
@@ -105,10 +118,10 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
     """Bodies strewn through stock in sizes that halve, each size taking an equal share."""
 
     size: Annotated[Length, msgspec.Meta(description="Diameter of the largest")] = 0.003
-    share: Annotated[Share, msgspec.Meta(description="Area all of them take, up to about a tenth for each size", extra={"usual": (0.0, 0.3)})] = 0.08
-    raggedness: Annotated[Share, msgspec.Meta(description="Departure of an outline over the radius", extra={"usual": (0.0, 0.4)})] = 0.2
-    gathering: Annotated[Amount, msgspec.Meta(description="How far they crowd in some places and leave others clear, 0 for an even spread", extra={"usual": (0.0, 2.0)})] = 0.0
-    cluster: Annotated[Length, msgspec.Meta(description="Distance between crowded places", extra={"usual": (0.01, 1.0)})] = 0.12
+    share: Annotated[Share, msgspec.Meta(description="Area all of them take, up to about a tenth for each size"), usual(0.0, 0.3)] = 0.08
+    raggedness: Annotated[Share, msgspec.Meta(description="Departure of an outline over the radius"), usual(0.0, 0.4)] = 0.2
+    gathering: Annotated[Amount, msgspec.Meta(description="How far they crowd in some places and leave others clear, 0 for an even spread"), usual(0.0, 2.0)] = 0.0
+    cluster: Annotated[Length, msgspec.Meta(description="Distance between crowded places"), usual(0.01, 1.0)] = 0.12
     halvings: Annotated[int, Fixed] = 2
 
     def strewn(self, place: Expr, seed: Input[float], /) -> Iterator[Body]:
@@ -132,14 +145,8 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Share of a sample of a width in meters they take, their rise in meters above their outlines, and the shade each keeps.
         """
-
-        def under(state: tuple[Expr, Expr, Expr], body: Body, /) -> tuple[Expr, Expr, Expr]:
-            cover, rise, mark = state
-            taken = body.cover(width) * (1.0 - cover)
-            return cover + taken, rise + taken * body.dome * body.radius, mix(taken, mark, body.shade)
-
-        none = math("ADD", 0.0, 0.0)
-        return reduce(under, self.strewn(place, seed), (none, none, none + 0.5))
+        cover, rise, shade = stacked(((body.cover(width), body.dome * body.radius, body.shade) for body in self.strewn(place, seed)), (0.0, 0.5))
+        return cover, rise, shade
 
 
 class _Site(msgspec.Struct, frozen=True, kw_only=True):
@@ -157,9 +164,9 @@ class _Site(msgspec.Struct, frozen=True, kw_only=True):
 class Fronts(msgspec.Struct, frozen=True, kw_only=True):
     """Growth that starts at strewn places and spreads from them."""
 
-    spacing: Annotated[Length, msgspec.Meta(description="Distance between the first places", extra={"usual": (0.005, 0.5)})] = 0.12
+    spacing: Annotated[Length, msgspec.Meta(description="Distance between the first places"), usual(0.005, 0.5)] = 0.12
     delay: Annotated[Years, msgspec.Meta(description="Mean wait before a place starts")] = 8.0
-    speed: Annotated[Length, msgspec.Meta(description="Distance a front covers in a year", extra={"usual": (0.0002, 0.3)})] = 0.0012
+    speed: Annotated[Length, msgspec.Meta(description="Distance a front covers in a year"), usual(0.0002, 0.3)] = 0.0012
     variety: Annotated[Share, msgspec.Meta(description="Doublings and halvings of the speed between places")] = 1.0
     raggedness: Annotated[Share, msgspec.Meta(description="Departure of a front from a smooth outline")] = 0.6
 
@@ -200,9 +207,9 @@ class Strokes(msgspec.Struct, frozen=True, kw_only=True):
     """Marks a wire, a die, a trowel or a grit drew along a face."""
 
     share: Annotated[Share, msgspec.Meta(description="Share of the face under them")] = 0.18
-    length: Annotated[Length, msgspec.Meta(description="Length of the longest", extra={"usual": (0.005, 0.5)})] = 0.035
-    width: Annotated[Length, msgspec.Meta(description="Breadth of the widest", extra={"usual": (0.00002, 0.004)})] = 0.0012
-    depth: Annotated[Length, msgspec.Meta(description="Depth of the deepest", extra={"usual": (0.0, 0.001)})] = 0.00025
+    length: Annotated[Length, msgspec.Meta(description="Length of the longest"), usual(0.005, 0.5)] = 0.035
+    width: Annotated[Length, msgspec.Meta(description="Breadth of the widest"), usual(0.00002, 0.004)] = 0.0012
+    depth: Annotated[Length, msgspec.Meta(description="Depth of the deepest"), usual(0.0, 0.001)] = 0.00025
     stray: Annotated[Length, msgspec.Meta(description="Distance one bends from its line")] = 0.002
     halvings: Annotated[int, Fixed] = 1
 
@@ -263,6 +270,18 @@ class Fragment(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+
+def inputs(record: msgspec.Struct, /) -> dict[Identifier, Input]:
+    """Value or expression in every control of a record, by the key of its socket."""
+    return {key: part.value for key, part in controls(record) if isinstance(part.value, Expr | float | tuple)}
+
+
+def in_meters[R: msgspec.Struct](record: R, meters_per_unit: Input[float], /) -> R:
+    """The same record with the lengths its sockets hold taken from units of the scene to meters."""
+    held = ((key, part.value) for key, part in controls(record) if part.socket is not None and part.socket.refined in LENGTHS)
+    return replace_controls(record, {key: value * meters_per_unit for key, value in held if isinstance(value, Expr)})
+
+
 # --- [NOISE]
 
 
@@ -289,9 +308,10 @@ def likened(rank: Expr, around: Expr, likeness: Input[float], /) -> Expr:
     return 1.0 / (1.0 + math("EXPONENT", (around * likeness + deviate(rank) * apart) * -1.702))
 
 
-def allotted(rank: Expr, weights: Iterable[Input[float]], /) -> Callable[[Iterable[Input]], Expr]:
-    """Gives each member of a set the share of ranks from 0 to 1 its weight earns, and returns what reads a value of the member at the rank."""
-    ends = tuple(accumulate(weights, lambda total, weight: total + weight, initial=math("ADD", 0.0, 0.0)))
+def allotted[R: msgspec.Struct](rank: Expr, members: tuple[R, ...], /) -> tuple[R, Expr]:
+    """Gives each member of a set the share of ranks from 0 to 1 its `weight` earns, and returns the one at a rank, every control of it read there, with its place in the set."""
+    rows = tuple(map(inputs, members))
+    ends = tuple(accumulate((row["weight"] for row in rows), lambda total, weight: total + weight, initial=math("ADD", 0.0, 0.0)))
     place = rank * ends[-1]
     reached = tuple(place > end for end in ends[1:-1])
 
@@ -299,7 +319,7 @@ def allotted(rank: Expr, weights: Iterable[Input[float]], /) -> Callable[[Iterab
         first, *rest = values
         return reduce(lambda held, entry: mix(entry[0], held, entry[1]), zip(reached, rest, strict=True), mix(0.0, first, first))
 
-    return read
+    return replace_controls(members[0], {key: read(row[key] for row in rows) for key in rows[0]}), read(map(float, range(len(members))))
 
 
 # --- [BODIES]
@@ -326,6 +346,17 @@ def packed(position: Expr, size: Input[float], volume: Input[float], /, *, film:
         wall = msgspec.structs.replace(cells, feature="DISTANCE_TO_EDGE").node(sample, socket="Distance") - film / pitch * 0.5
         rounded = mix(roundness, 1.1, 0.56) - vector_math("LENGTH", offset)
         yield Body(shade=marks["Red"], offset=offset * pitch, radius=pitch * 0.45, inside=mix(marks["Green"] < held, -1.0, math("SMOOTH_MIN", wall, rounded, 0.08)) * pitch)
+
+
+def stacked(bodies: Iterable[tuple[Expr, ...]], ground: tuple[float, ...], /) -> tuple[Expr, ...]:
+    """Joins the bodies a point meets, the first hiding the later ones: rows of a cover and what comes with it, over what the ground has in its place."""
+
+    def under(held: tuple[Expr, ...], body: tuple[Expr, ...], /) -> tuple[Expr, ...]:
+        taken = body[0] * (1.0 - held[0])
+        return held[0] + taken, *(mix(taken, below, value) for below, value in zip(held[1:], body[1:], strict=True))
+
+    none = math("ADD", 0.0, 0.0)
+    return reduce(under, bodies, (none, *(none + value for value in ground)))
 
 
 def draws(address: Expr, stream: Input[float], /) -> Expr:
@@ -384,9 +415,9 @@ def cracked(
 
 
 def profile(value: Input[float], transition: tuple[Input[float], Input[float]], /) -> Expr:
-    """Remaps a range to zero to one with zero slope at either end."""
+    """Remaps a range to zero to one with zero slope at either end, a range of no width being a step, where Map Range answers 0 on both sides."""
     lower, upper = transition
-    return MapRange(interpolation_type="SMOOTHERSTEP", from_min=lower, from_max=upper).node(value)
+    return MapRange(interpolation_type="SMOOTHERSTEP", from_min=lower, from_max=math("MAXIMUM", upper, math("ADD", lower, 1e-6))).node(value)
 
 
 def resolved(footprint_m: Input[float], pitch_m: Input[float], /) -> Expr:
@@ -394,9 +425,14 @@ def resolved(footprint_m: Input[float], pitch_m: Input[float], /) -> Expr:
     return 1.0 - profile(footprint_m, (pitch_m * 0.35, pitch_m))
 
 
-def fading(distance: Input[float], reach: Input[float], /) -> Expr:
-    """What is left of 1 after a distance or a time, a third of it at the reach, all of it before the start and none past a reach of 0."""
-    return math("EXPONENT", positive(distance) / math("MAXIMUM", reach, 1e-9) * -1.0)
+def fading(distance: Input[float], reach: Input[float], /, *, power: float = 1.0) -> Expr:
+    """What is left of 1 after a distance or a time, a third of it at the reach, all of it before the start and none past a reach of 0. A power above 1 holds on longer and then falls faster."""
+    return math("EXPONENT", (positive(distance) / math("MAXIMUM", reach, 1e-9)) ** power * -1.0)
+
+
+def notch(distance: Input[float], width: Input[float], /) -> Expr:
+    """Depth of a V of a width at a distance from its middle, 1 there and 0 from its sides outward, and nothing at a width of 0."""
+    return positive(1.0 - distance * 2.0 / math("MAXIMUM", width, 1e-9))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -426,4 +462,5 @@ __all__ = [
     "packed",
     "profile",
     "ruggedness",
+    "usual",
 ]

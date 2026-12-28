@@ -25,10 +25,9 @@ SMALLEST: Final = 64
 
 
 class Camera(msgspec.Struct, frozen=True, kw_only=True):
-    """A camera by its columns and rows, the meters its columns span where it looks, its height in radians and that place from the middle of the window.
+    """A camera by its columns and rows, the meters those columns span at its `target` from the middle of the window, its height in radians and the meters `away` it stands.
 
-    It stands `away` meters from there. `nearness` is one over those meters, by which things grow toward it, and 0 for
-    rays without perspective.
+    `nearness` is one over those meters, by which things grow toward it, and 0 for rays without perspective.
     """
 
     size: tuple[int, int]
@@ -40,7 +39,7 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, frame: Frame, window: Window, /) -> Self:
-        """Takes the camera of a picture, without perspective where it states no distance."""
+        """Takes the camera of a picture, one without perspective where it states no distance."""
         (wide, high), (right, down) = window.across, window.target
         return cls(
             size=(frame.columns, frame.rows),
@@ -53,7 +52,7 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def direction(self) -> tuple[float, float, float]:
-        """Unit vector from the place it looks at toward the camera."""
+        """Unit vector from its target toward the camera."""
         return 0.0, -math.cos(self.elevation), math.sin(self.elevation)
 
     def placed(self, scene: bpy.types.Scene, /) -> None:
@@ -69,27 +68,24 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
     # --- [PARTS]
 
     def seen(self, points: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
-        """Pixels from the left and from the top at which points of the scene appear."""
+        """Pixels from the left and the top at which points appear."""
         across, along, up = points[..., 0] - self.target[0], points[..., 1] - self.target[1], points[..., 2]
         sine, cosine = math.sin(self.elevation), math.cos(self.elevation)
         scale = self.size[0] / self.width / (1.0 - self.nearness * (up * sine - along * cosine))
         return 0.5 * self.size[0] + across * scale, 0.5 * self.size[1] - (along * sine + up * cosine) * scale
 
     def faced(self, points: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
-        """Tells the cells of a grid that lie open to the camera, before relief tilts them, from those turned away or folded into a corner of a body."""
+        """Tells the cells that lie open to the camera, before relief tilts them, from those turned away or folded into a corner."""
         normal = numpy.cross(points[1:, 1:] - points[:-1, :-1], points[:-1, 1:] - points[1:, :-1])
         sight = numpy.add(self.direction, self.nearness * numpy.subtract((*self.target, 0.0), points[1:, 1:]))
         size = numpy.linalg.vector_norm(normal, axis=-1)
         return numpy.asarray(((normal * sight).sum(-1) > 0.0) & (size > 0.02 * size.max()), numpy.bool)
 
     def parts(self, faced: NDArray[numpy.bool], points: NDArray[numpy.float64], most: float, margin: tuple[int, int], /) -> Iterator[tuple[Box, Box]]:
-        """Divides the picture until each part sees at most half of `most` cells of the window, or is `SMALLEST` pixels wide and high.
-
-        Each part comes with the cells laid at full texels for it: those `faced` that its pixels see at `points`, and
-        around them up to a `margin` across and down, which light and relief reach over, as far as `most` allows.
+        """Divides the picture until each part sees at most half of `most` cells, or is `SMALLEST` pixels wide and high.
 
         Yields:
-            Columns and rows of a part in pixels, and of its cells.
+            Columns and rows of a part in pixels, and of the cells it takes at full texels: those `faced` it sees at `points`, and as many of a `margin` around them as `most` allows.
         """
         corners = numpy.stack(self.seen(points))
         around = numpy.stack((corners[:, :-1, :-1], corners[:, 1:, :-1], corners[:, :-1, 1:], corners[:, 1:, 1:]))

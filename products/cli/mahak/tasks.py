@@ -12,9 +12,8 @@ from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStre
 
 async def gathered[T](*steps: Coroutine[object, object, T]) -> tuple[T, ...]:
     """Runs steps side by side and returns their results in order."""
-    tasks: list[anyio.TaskHandle[T]] = []
     async with anyio.create_task_group() as group:
-        tasks.extend(group.create_task(step) for step in steps)
+        tasks = tuple(group.create_task(step) for step in steps)
     return tuple(task.return_value for task in tasks)
 
 

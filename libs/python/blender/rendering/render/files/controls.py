@@ -218,11 +218,6 @@ class FileOutputs(msgspec.Struct, frozen=True):
         """Registers the commands and presets, and reconciles the files after a load, a save and every change of what they are built from."""
         forms = accumulated(attachment.bound(addon).map(lambda held: held.form) for attachment in (ROUTING, ScenePaths.attachment, LAYER_TAG))
         with addon.scheduler.deferred(lambda: self.refresh(addon).map(lambda _: NOTHING)) as schedule:
-
-            def queued() -> Outcome[None]:
-                schedule()
-                return Ok(None)
-
             yield combined(forms, self.presets(addon), lobe_group()).map(
                 lambda groups, presets, lobe: (
                     self.ownership,
@@ -231,7 +226,7 @@ class FileOutputs(msgspec.Struct, frozen=True):
                     presets,
                     *(Handler(handlers, lambda: self.refresh(addon)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.save_post)),
                     *(
-                        Subscription(owner, (prop.identifier,), queued)
+                        Subscription(owner, (prop.identifier,), lambda: Ok(schedule()))
                         for owner, prop in (
                             *((owner, flag.prop) for owner, flag in PassFlags.of().every),
                             *WATCHED,

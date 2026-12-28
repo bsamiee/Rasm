@@ -6,7 +6,7 @@ from typing import Annotated
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Direction, Length, Place, profile, Share, Signed
+from rasm.materials.forming.fields import Amount, Direction, fading, Length, profile, Share, Signed
 from rasm.materials.forming.processes import Formed, Layer, number, Substance, SurfaceState
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.normals import Orientation
@@ -78,7 +78,7 @@ def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Le
     dry = reduce(lambda lower, layer: layer.substance.over(lower, layer.opacity), held.layers, held.body)
     filled, uncovered = held.pores * held.moisture, held.bare
     color = soaked(dry.color, filled, dry.ior)
-    coat, coated, wet, face = filmed(held, liquid_roughness, texture)
+    coat, coated, wet, face = filmed(held, liquid_roughness, texture * held.meters_per_unit)
     strokes = vector_math("NORMALIZE", held.along * held.lay["X"] + held.upward * held.lay["Y"])
     reach = math("MAXIMUM", held.free_path["X"], math("MAXIMUM", held.free_path["Y"], held.free_path["Z"]))
     fields = SurfaceFields(
@@ -88,7 +88,7 @@ def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Le
         specular_color=dry.edge_tint,
         specular_roughness=dry.roughness,
         specular_ior=dry.ior,
-        geometry_normal=Bevel(samples=8, radius=arris / held.meters_per_unit).node(),
+        geometry_normal=Bevel(samples=8, radius=arris).node(),
         subsurface_weight=held.scattering * uncovered,
         subsurface_color=color,
         subsurface_radius=reach,
@@ -120,30 +120,27 @@ def surface_properties(surface: Formed = None, /, *, reach: Length = 0.02, seed:
 
     Draw is three uniform numbers a piece keeps, Center picks one value of a picture for a whole piece,
     and Cavity and Convexity look at the mesh within Reach. Both are 0 while Cycles moves the mesh, so
-    they steer color and gloss and never height.
+    they steer color and gloss and never height. Places, heights and distances are in units of the
+    scene, as the controls they lead to.
 
     Returns:
         One output for each property.
     """
     held = SurfaceState.entered(surface)
-    distance = reach / held.meters_per_unit
-    marks = held.draw(held.object + seed, 97.0)
-    shown = held.visible
+    marks, shown = held.draw(held.object + seed, 97.0), held.visible
+    lengths = {name: value / held.meters_per_unit for name, value in {"site": held.site, "stock": held.stock, "center": held.center, "height": held.coat_height, "hollow": held.hollow}.items()}
     return {
-        "site": held.site,
-        "stock": held.stock,
-        "center": held.center,
+        **lengths,
         "draw": combine_xyz(marks["Red"], marks["Green"], marks["Blue"]),
         "part": held.part,
         "lot": held.lot,
-        "height": held.coat_height,
-        "hollow": held.hollow,
         "facing": held.facing,
-        "cavity": 1.0 - AmbientOcclusion(samples=8, distance=distance).node(),
-        "convexity": 1.0 - AmbientOcclusion(samples=8, inside=True, distance=distance).node(),
+        "cavity": 1.0 - AmbientOcclusion(samples=8, distance=reach).node(),
+        "convexity": 1.0 - AmbientOcclusion(samples=8, inside=True, distance=reach).node(),
         "color": shown.color,
         "roughness": shown.roughness,
         **held.condition,
+        "edge_distance": held.edge_distance / held.meters_per_unit,
     }
 
 
@@ -164,7 +161,7 @@ def blend_surfaces(
         One surface, each place keeping the pieces, relief and layers of the state it shows.
     """
     first, other = SurfaceState.entered(surface), SurfaceState.entered(second)
-    leaning = first.sunk(depth) * hollows
+    leaning = first.sunk(depth * first.meters_per_unit) * hollows
     margin = math("MULTIPLY_ADD", softness, 0.5, 0.001)
     reach = math("ABSOLUTE", hollows) + margin + 1.0
     share = profile(leaning + mix(amount, reach * -1.0, reach), (margin * -1.0, margin))
@@ -175,7 +172,7 @@ def blend_surfaces(
 def surroundings(
     *,
     reach: Annotated[Length, msgspec.Meta(description="Farthest eave or sill that shelters a place")] = 3.0,
-    wind: Annotated[Place, msgspec.Meta(description="Meters rain drifts sideways for each meter it falls, in the world")] = (0.0, 0.0, 0.0),
+    wind: Annotated[Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Meters rain drifts sideways for each meter it falls, in the world")] = (0.0, 0.0, 0.0),
     splash: Annotated[Length, msgspec.Meta(description="Height above the ground that splash reaches")] = 0.35,
     up: Direction = (0.0, 0.0, 1.0),
     meters_per_unit: Annotated[Amount, msgspec.Meta(description="Meters in one unit of the scene")] = 1.0,
@@ -188,24 +185,23 @@ def surroundings(
     place, so a lead flashing and a stone sill can stain it differently. EEVEE reads that as 0.
 
     Returns:
-        Shares of open rain and of splash that arrive, whether an eave stands above and how high in
-        meters, the height above the ground, and the attribute of the eave.
+        Shares of open rain and of splash that arrive, whether an eave stands above and how high, the
+        height above the ground, both in units of the scene, and the attribute of the eave.
     """
     vectors = bpy.types.NodeSocketVector
     geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=vectors)
     normal = geometry.at("True Normal", vectors)
     start, upward = geometry + normal * (0.0005 / meters_per_unit), vector_math("NORMALIZE", up)
-    length = reach / meters_per_unit
-    eave, above = Raycast(length=length).sampled({attribute: bpy.types.NodeSocketFloat}, start, upward)
+    eave, above = Raycast(length=reach).sampled({attribute: bpy.types.NodeSocketFloat}, start, upward)
     toward = vector_math("NORMALIZE", upward - wind)
-    ceiling, ground = Raycast(length=length).node(start, toward), Raycast(length=length).node(start, upward * -1.0)
+    ceiling, ground = Raycast(length=reach).node(start, toward), Raycast(length=reach).node(start, upward * -1.0)
     covered, landed = (ray.at("Is Hit", bpy.types.NodeSocketFloat) for ray in (eave, ground))
-    height = ground.at("Hit Distance", bpy.types.NodeSocketFloat) * meters_per_unit
+    height = ground.at("Hit Distance", bpy.types.NodeSocketFloat)
     return {
         "rain": (1.0 - ceiling.at("Is Hit", bpy.types.NodeSocketFloat)) * positive(vector_math("DOT_PRODUCT", normal, toward) + 0.12) / 1.12,
-        "splash": landed * math("EXPONENT", (height / splash) ** 2.0 * -1.0),
+        "splash": landed * fading(height, splash, power=2.0),
         "sheltered": covered,
-        "eave_height": eave.at("Hit Distance", bpy.types.NodeSocketFloat) * meters_per_unit * covered,
+        "eave_height": eave.at("Hit Distance", bpy.types.NodeSocketFloat) * covered,
         "ground_height": mix(landed, reach, height),
         "above": above[attribute] * covered,
     }

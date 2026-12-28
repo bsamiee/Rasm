@@ -30,7 +30,6 @@ from rasm.render.files.written import Written
 # --- [VALUES] ---------------------------------------------------------------------------
 
 COMBINED: Final = "Combined"
-
 COMPOSITE: Final = "Composite"
 
 # --- [TYPES] ----------------------------------------------------------------------------
