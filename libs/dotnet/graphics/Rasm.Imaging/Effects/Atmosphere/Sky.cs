@@ -7,9 +7,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Tone;
 using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Atmosphere;
@@ -114,16 +116,33 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
 
     public EffectNeeds Needs => new EffectNeeds { Guides = [GuideRole.Depth] } + (Clouds.Exists(static cover => cover.Wind != Vector2.Zero) ? Clock.Needs : EffectNeeds.None);
 
+    private Fin<Unit> Valid
+        => Fault.Unless(
+            Sun.LengthSquared() > 0f && float.IsFinite(Radiance) && Haze is >= 0f and <= 20f && Limb is >= 0f and <= 1f && Samples is >= 1 and <= 256 && SolarRadius > Angle.Zero
+                && Clouds.ForAll(static cover => cover.Samples is >= 1 and <= 128 && cover.Scatterings is >= 0 and <= 5 && cover.Cells is >= 8 and <= 256),
+            ImagingReason.Range, this);
+
+    [Description("Light from every direction, clouds included, for lighting a scene. Equirectangular, with the world's first axis in the middle and the second to its left")]
+    public Fin<Picture> Panorama(PixelExtent extent, Option<NodaTime.Duration> time = default)
+        => from valid in Valid
+           from shape in Fault.Unless(extent.Width == 2 * extent.Height, ImagingReason.Range, extent)
+           from unbounded in Picture.Table([new Vector4(float.PositiveInfinity)])
+           let context = new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Time = time }
+           let camera = new Camera(new Matrix4x4(0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f), new Projection.Equirectangular(extent), None)
+           let air = Air(0f)
+           let clear = context.Field(new ProceduralField.ClearSky(air, camera, Limb)).Opaque
+           select Clouds.Map(clouds => Decked(clear, Layer(clouds, Clock.At(context).Time.TotalSeconds, Vector3.Zero), air, camera, unbounded, clouds.Cells, context)).IfNone(clear);
+
+    private static Picture Decked(Picture behind, metal_cloud_layer deck, shader_sky_air air, Camera camera, Picture depth, int cells, EffectContext context)
+        => BlendingMode.Normal.Layered(behind, context.Field(new ProceduralField.CloudDeck(deck, air, camera, depth, cells)), 1f, []);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from valid in Fault.Unless(
-               Sun.LengthSquared() > 0f && float.IsFinite(Radiance) && Haze is >= 0f and <= 20f && Limb is >= 0f and <= 1f && Samples is >= 1 and <= 256 && SolarRadius > Angle.Zero
-                   && Clouds.ForAll(static cover => cover.Samples is >= 1 and <= 128 && cover.Scatterings is >= 0 and <= 5 && cover.Cells is >= 8 and <= 256),
-               ImagingReason.Range, this)
+        => from valid in Valid
            from camera in context.View
            from depth in context.Required(GuideRole.Depth)
            let upright = camera with { ViewToWorld = camera.ViewToWorld * s_upright }
            let air = Air(float.Max(camera.ViewToWorld.Translation.Z, 0f))
-           let cover = Clouds.Map(clouds => Layer(clouds, Clock.At(context).Time.TotalSeconds, camera.ViewToWorld.Translation))
+           let cover = Clouds.Map(clouds => Layer(clouds, Clock.At(context).Time.TotalSeconds, camera.ViewToWorld.Translation, context.Stream))
            let cells = Clouds.Map(static clouds => clouds.Cells).IfNone(0)
            from open in Coverage.Sky.Masks(input, context)
            from solid in new Coverage(new CoverageLayer(CoverageSource.Sky.Default) { Inverted = true }).Masks(input, context)
@@ -134,8 +153,7 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
                    BlendingMode.Multiply.Mixed(behind, new Picture.Generated(context.Extent, new ProceduralField.Slice(layers, 1)).Opaque, 1f, solid).IfNone(behind),
                    new Picture.Generated(context.Extent, new ProceduralField.Slice(layers, 0)).Opaque, 1f, solid, AlphaComposition.Light)
                : behind
-           let lit = cover.Map(clouds => BlendingMode.Normal.Layered(far, context.Field(new ProceduralField.CloudDeck(clouds, air, upright, depth, cells)), 1f, [])).IfNone(far)
-           select Some<EffectResult>(lit);
+           select Some<EffectResult>(cover.Map(deck => Decked(far, deck, air, upright, depth, cells, context)).IfNone(far));
 
     private static readonly Matrix4x4 s_upright = new(1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f);
 
@@ -150,10 +168,10 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
             altitude = (float)Altitude.Meters + height, solar_radius = (float)SolarRadius.Radians, samples = (uint)Samples,
         };
 
-    private static metal_cloud_layer Layer(CloudCover cover, double seconds, Vector3 eye)
+    private static metal_cloud_layer Layer(CloudCover cover, double seconds, Vector3 eye, uint stream)
         => new() {
             cloud = cover.Form, march = new metal_march_parameters { samples = (uint)cover.Samples, octaves = (uint)cover.Scatterings, growth = 1.5f, cutoff = 0.005f },
             travel = new Vector2((float)(cover.Wind.X * seconds) - eye.X, eye.Y - (float)(cover.Wind.Y * seconds)), diameter = (float)cover.Drop.Meters, reach = (float)cover.Reach.Meters,
-            shadow_steps = 24u, near_steps = 4u, shadow_growth = 2f, seed = new metal_seed_parameters { seed = cover.Seed, stream = HashSeed.Of<CloudCover>(cover.Seed).Stream },
+            shadow_steps = 24u, near_steps = 4u, shadow_growth = 2f, seed = new metal_seed_parameters { seed = cover.Seed, stream = stream },
         };
 }

@@ -94,6 +94,23 @@ public sealed class LightTests {
         Assert.InRange(reference.Zip(averaged, static (a, b) => double.Abs(a.Y - b.Y)).Sum() / energy, 0d, 0.15d);
     }
 
+    [Fact]
+    public void APanoramaHoldsTheSunWhereMaterialsLookForItAndDimsUnderACloudDeck() {
+        PixelExtent extent = PixelExtent.Validated(256, 128).ThrowIfFail();
+        Vector3 sun = Vector3.Normalize(new Vector3(0.3f, 0.8f, 0.5f));
+        Sky clear = Sky.Default with { Sun = sun };
+        Vector4[] Light(Sky sky) => [.. TestHost.Renderer.Rendered(sky.Panorama(extent).ThrowIfFail(), extent).Run().View.Span];
+        double Upward(Vector4[] light) => light.Take(extent.Width * extent.Height / 2)
+            .Select((pixel, at) => (double)pixel.Y * double.CosPi(0.5d - (at / extent.Width + 0.5d) / extent.Height)).Sum();
+
+        Vector4[] open = Light(clear);
+        (int row, int column) = int.DivRem(Enumerable.Range(0, open.Length).MaxBy(at => open[at].Y), extent.Width);
+
+        Assert.InRange(column + 0.5d, extent.Width * (0.5d - double.Atan2Pi(sun.Y, sun.X) / 2d) - 1d, extent.Width * (0.5d - double.Atan2Pi(sun.Y, sun.X) / 2d) + 1d);
+        Assert.InRange(row + 0.5d, extent.Height * (0.5d - double.AsinPi(sun.Z)) - 1d, extent.Height * (0.5d - double.AsinPi(sun.Z)) + 1d);
+        Assert.True(Upward(Light(clear with { Clouds = Sky.Overcast.Clouds })) < Upward(open));
+    }
+
     // --- [EMISSION]
 
     [Fact]

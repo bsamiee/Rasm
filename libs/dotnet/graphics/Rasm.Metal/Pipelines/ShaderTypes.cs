@@ -175,7 +175,7 @@ public static partial class ShaderTypes {
             (Projection.Fitted shape, var header) => Windowed(
                 header with { kind = metal_projection_code.fitted, alpha = shape.Alpha }, shape.Distorted.Window, shape.Distorted.Distortion),
             (Projection.Orthographic shape, var header) => Windowed(header with { kind = metal_projection_code.orthographic }, shape.Window, None),
-            (Projection.Equirectangular, var header) => header with { kind = metal_projection_code.equirectangular },
+            (Projection.Equirectangular, var header) => header with { kind = metal_projection_code.equirectangular, size = new Vector2(float.Tau, float.Pi) },
             (Projection.Cylindrical shape, var header) => Windowed(header with { kind = metal_projection_code.cylindrical }, shape.Window, None),
             (Projection.Equidistant shape, var header) => header with { kind = metal_projection_code.equidistant, sweep = (float)shape.Sweep.Radians },
             (Projection.Equisolid shape, var header) => header with {
@@ -219,6 +219,7 @@ public static partial class ShaderTypes {
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
 
+    [MapProperty(nameof(HashSeed.Draw), nameof(metal_seed_parameters.period))]
     public static partial metal_seed_parameters Parameters(this HashSeed source);
 
     [MapNestedProperties(nameof(Octaves.Slope))]
