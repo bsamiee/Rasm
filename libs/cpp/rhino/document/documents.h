@@ -3,7 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/buffers.h"
 #include "rhino/errors.h"
+#include "rhino/identities.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,6 +20,42 @@ typedef struct rhino_documents {
     uint32_t target;
 } rhino_documents;
 
+typedef enum __attribute__((flag_enum)) rhino_write_flags : uint32_t {
+    rhino_write_flags_none = 0U,
+    rhino_write_flags_textures = 1U << 0U,
+    rhino_write_flags_temporary_file = 1U << 1U,
+    rhino_write_flags_autosave = 1U << 2U,
+    rhino_write_flags_compression = 1U << 3U,
+    rhino_write_flags_notes = 1U << 4U,
+    rhino_write_flags_reference_models = 1U << 5U,
+    rhino_write_flags_selected_subobjects = 1U << 6U,
+    rhino_write_flags_batch_mode = 1U << 7U,
+    rhino_write_flags_allow_headless_ui = 1U << 8U
+} rhino_write_flags;
+
+typedef enum rhino_write_destination : uint32_t {
+    rhino_write_destination_document,
+    rhino_write_destination_export,
+    rhino_write_destination_template,
+    rhino_write_destination_clipboard
+} rhino_write_destination;
+
+typedef enum rhino_write_state : uint32_t { rhino_write_state_idle, rhino_write_state_writing, rhino_write_state_succeeded, rhino_write_state_failed, rhino_write_state_canceled } rhino_write_state;
+
+typedef struct rhino_file_write {
+    rhino_uuid file_type;
+    rhino_text path;
+    rhino_text reason;
+    rhino_write_destination destination;
+    rhino_write_state state;
+    uint32_t file_type_index;
+    uint32_t failure;
+    bool autosave;
+    bool selected;
+    bool batch;
+    uint8_t reserved[5];
+} rhino_file_write;
+
 typedef struct rhino_undo_records {
     uint64_t bytes;
     uint32_t count;
@@ -31,6 +69,12 @@ typedef struct rhino_undo_records {
 [[gnu::nothrow]] rhino_status rhino_document_close(uint32_t document);
 
 [[gnu::nothrow]] rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count);
+
+// --- [FILES]
+
+[[gnu::nothrow]] rhino_status rhino_document_file_write(uint32_t document, const void* options, rhino_text path, rhino_write_flags stated, rhino_write_flags values, rhino_rows write);
+
+[[gnu::nothrow]] rhino_status rhino_document_file_write_read(uint32_t document, rhino_rows write);
 
 // --- [UNDO]
 

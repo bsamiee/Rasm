@@ -13,6 +13,7 @@ public enum WriteState {
     Writing = (int)rhino_write_state.writing,
     Succeeded = (int)rhino_write_state.succeeded,
     Failed = (int)rhino_write_state.failed,
+    Canceled = (int)rhino_write_state.canceled,
 }
 
 public enum SaveDestination {
@@ -41,8 +42,8 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
 
     public static unsafe Option<DocumentSave> Of(DocumentSaveEventArgs args)
         => Optional(args.Document).Map(doc => Native.Available
-            ? Native.Rows<rhino_document_write, Fin<DocumentSave>>(
-                    args, row => Fact(args.DocumentSerialNumber, row), rows => DocumentNative.rhino_document_write_read(args.DocumentSerialNumber, *rows))
+            ? Native.Rows<rhino_file_write, Fin<DocumentSave>>(
+                    args, row => Fact(args.DocumentSerialNumber, row), rows => DocumentNative.rhino_document_file_write_read(args.DocumentSerialNumber, *rows))
                 .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, args.DocumentSerialNumber)))
                 .Bind(static fact => fact)
                 .IfFail(_ => Reported(doc, args))
@@ -57,7 +58,7 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
         };
     }
 
-    private static Fin<DocumentSave> Fact(uint document, rhino_document_write row)
+    private static Fin<DocumentSave> Fact(uint document, rhino_file_write row)
         => (Conversions.Known(row.destination), Conversions.Known(row.state))
             .Apply((destination, state) => new DocumentSave(document, FilePath.From(Native.Text(row.path)).ToOption()) {
                 Destination = Some((SaveDestination)destination),
@@ -94,19 +95,11 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
     private static unsafe Fin<DocumentSave> Sent(RhinoDoc doc, FilePath path, FileWriteOptions options, (rhino_write_flags Stated, rhino_write_flags Values) flags)
         => Native.Sent(path, text => Native.Rows<rhino_file_write, Fin<DocumentSave>>(
                 path,
-                row => Fact(doc.RuntimeSerialNumber, row.facts).Bind(save => row.facts.canceled
+                row => Fact(doc.RuntimeSerialNumber, row).Bind(save => row.state is rhino_write_state.canceled
                     ? Errors.Cancelled
-                    : Fault.Unless(row.accepted && save.State != Some(WriteState.Failed) && save.Failure.IsNone, RhinoReason.Unwritable, save).Map(_ => save)),
-                rows => {
-                    rhino_write_request request = new() {
-                        options = (void*)Interop.FileWriteOptionsConstPointer(options),
-                        target = text,
-                        stated = flags.Stated,
-                        values = flags.Values,
-                        document = doc.RuntimeSerialNumber,
-                    };
-                    return DocumentNative.rhino_document_file_write(&request, *rows);
-                },
+                    : Fault.Unless(row.state is rhino_write_state.succeeded, RhinoReason.Unwritable, save).Map(_ => save)),
+                rows => DocumentNative.rhino_document_file_write(
+                    doc.RuntimeSerialNumber, (void*)Interop.FileWriteOptionsConstPointer(options), text, flags.Stated, flags.Values, *rows),
                 options)
             .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, path)))
             .Bind(static written => written));
