@@ -27,7 +27,7 @@ public sealed partial class SurfaceDirection {
 
 public readonly union SurfaceAddress(Point2d, Point3d, (Point3d To, double Within));
 
-public sealed record SurfacePoint(Point2d Parameter, Point3d Point, Vector3d Normal, Seq<Vector3d> Derivatives) {
+public sealed record SurfaceEvaluation(Point2d Parameter, Point3d Point, Vector3d Normal, Seq<Vector3d> Derivatives) {
     public Option<Vector3d> Partial(int du, int dv)
         => (du, dv, (long)du + dv) switch {
             ( >= 0, >= 0, > 0 and var degree) when degree <= Derivatives.Count && degree * (degree + 1) / 2 - 1 + dv is var index && index < Derivatives.Count
@@ -95,14 +95,14 @@ public static class SurfaceReading {
                 .Bind(_ => Fault.Unless(surface.PointAt(u, v).DistanceTo(to) <= within, RhinoReason.OutOfRange, (to, within), index))
                 .Map(_ => new Point2d(u, v));
 
-        public Fin<SurfacePoint> At(SurfaceAddress at, int order = 2)
+        public Fin<SurfaceEvaluation> At(SurfaceAddress at, int order = 2)
             => from held in surface.Parameter(at)
                from valid in Fault.Unless(order >= 0 && (order + 1L) * (order + 2L) / 2 <= System.Array.MaxLength / 3, RhinoReason.OutOfRange, order)
                from evaluated in Fault.Unless(surface.Evaluate(held.X, held.Y, order, out Point3d point, out Vector3d[] partials), RhinoReason.Declined, held)
                    .Map(_ => (Point: point, Partials: partials))
                let normal = surface.OrientedNormalAt(held.X, held.Y)
                from regular in Fault.Unless(normal.IsValid && !normal.IsZero, RhinoReason.Invalid, normal)
-               select new SurfacePoint(held, evaluated.Point, normal, toSeq(evaluated.Partials ?? []));
+               select new SurfaceEvaluation(held, evaluated.Point, normal, toSeq(evaluated.Partials ?? []));
 
         internal Vector3d OrientedNormalAt(double u, double v) {
             Vector3d normal = surface.NormalAt(u, v);

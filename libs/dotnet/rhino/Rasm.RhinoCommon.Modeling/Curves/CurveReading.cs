@@ -72,7 +72,7 @@ public sealed partial class CurveMeasure {
 
 public readonly union CurveAddress(double, (CurveMeasure Measure, double Value), (int Segment, double Parameter), Point3d, (Point3d To, double Within));
 
-public sealed record CurvePoint(
+public sealed record CurveEvaluation(
     double Parameter, Point3d Point, CurveEvaluationSide Side, Seq<Vector3d> Derivatives,
     Option<Vector3d> Tangent = default, Option<Vector3d> Curvature = default, Option<double> Torsion = default,
     Option<Vector3d> Jerk = default, Option<Vector3d> Yank = default);
@@ -112,13 +112,13 @@ public static class CurveReading {
 
         public Fin<double> LengthAt(CurveAddress at) => curve.Parameter(at).Bind(t => Spacing.Measured(curve, curve.Domain.T0, t));
 
-        public Fin<CurvePoint> At(CurveAddress at, int order = 2, CurveEvaluationSide side = CurveEvaluationSide.Default)
+        public Fin<CurveEvaluation> At(CurveAddress at, int order = 2, CurveEvaluationSide side = CurveEvaluationSide.Default)
             => from t in curve.Parameter(at)
                from supported in Fault.Unless(order >= 0 && order < System.Array.MaxLength, RhinoReason.OutOfRange, order)
                from direction in Conversions.Known(side)
                from jet in Conversions.Required(curve.DerivativeAt(t, order, direction))
                from complete in Fault.Unless(jet.Length - 1 == order, RhinoReason.Mismatched, (order, jet.Length))
-               let sample = new CurvePoint(t, new Point3d(jet[0]), direction, toSeq(jet).Tail.Strict())
+               let sample = new CurveEvaluation(t, new Point3d(jet[0]), direction, toSeq(jet).Tail.Strict())
                from station in order is 0 ? sample : Evaluated(curve, sample)
                select station;
 
@@ -179,7 +179,7 @@ public static class CurveReading {
         }
     }
 
-    private static Fin<CurvePoint> Evaluated(Curve curve, CurvePoint sample) {
+    private static Fin<CurveEvaluation> Evaluated(Curve curve, CurveEvaluation sample) {
         double t = sample.Parameter;
         Interval domain = curve.Domain;
         Seq<Vector3d> jet = sample.Derivatives;
@@ -189,7 +189,7 @@ public static class CurveReading {
             : Conversions.Required(curve.Trim(sample.Side is CurveEvaluationSide.Below ? new Interval(domain.T0, t) : new Interval(t, domain.T1)))
                 .Map(piece => { using (piece) return Read(piece); });
 
-        CurvePoint Read(Curve source) => sample with {
+        CurveEvaluation Read(Curve source) => sample with {
             Tangent = Some(tangent),
             Curvature = jet.Count >= 2 ? Conversions.Present(source.CurvatureAt(t)) : None,
             Torsion = jet.Count >= 3 && !Vector3d.CrossProduct(jet[0], jet[1]).IsZero ? Conversions.Present(source.TorsionAt(t)) : None,
