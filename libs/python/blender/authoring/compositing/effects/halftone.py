@@ -5,10 +5,10 @@ from functools import reduce
 from math import pi, prod, radians
 from typing import Annotated, Final, override
 
-import bpy
 from expression import Ok
 import msgspec
 
+from rasm.compositing.color.working_space import DisplayColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import shorter, uv_mapped
@@ -46,14 +46,14 @@ class HalftonePlate(DescribedEnum):
 class Mono(msgspec.Struct, frozen=True, kw_only=True):
     """The one ink."""
 
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Ink display color")] = (0.0, 0.0, 0.0, 1.0)
+    color: Annotated[Input[DisplayColor], msgspec.Meta(description="Ink display color")] = (0.0, 0.0, 0.0, 1.0)
     dot_gain: Annotated[Input[float], msgspec.Meta(ge=-0.25, le=0.25, description="Growth of the dots on the paper at half tone")] = 0.0
 
 
 class ProcessInk(msgspec.Struct, frozen=True, kw_only=True):
     """One process ink and its plate."""
 
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Ink display color")] = (0.0, 0.0, 0.0, 1.0)
+    color: Annotated[Input[DisplayColor], msgspec.Meta(description="Ink display color")] = (0.0, 0.0, 0.0, 1.0)
     angle: Annotated[Input[float], msgspec.Meta(description="Turn of this screen from the screen angle", extra={"unit": "rad"})] = 0.0
     dot_gain: Annotated[Input[float], msgspec.Meta(ge=-0.25, le=0.25, description="Growth of the dots on the paper at half tone")] = 0.0
     registration: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Shift of the plate on the print in millimeters")] = (0.0, 0.0)
@@ -81,7 +81,7 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
     angle: Annotated[Input[float], msgspec.Meta(description="Turn of the screen", extra={"unit": "rad"})] = pi / 4.0
     dot: Input[Dot] = Dot.ROUND
     inks: Input[HalftoneInks] = HalftoneInks.MONO
-    paper: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
+    paper: Annotated[Input[DisplayColor], msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
     ink_lift: Annotated[Input[Unit], msgspec.Meta(description="Share of the paper's color that shows through solid ink")] = 0.0
     irregularity: Annotated[Input[Unit], msgspec.Meta(description="Random shift of each dot from its place")] = 0.0
     seed: Input[Seed] = 0

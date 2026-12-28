@@ -1,17 +1,43 @@
-"""Emitter discovery through active material output and nested shader trees."""
+"""What gives light in a scene, found through its shader trees, and lamps and panels written from their place in a rig."""
 
 from collections.abc import Iterable, Mapping
+from contextlib import ExitStack
 from enum import auto, StrEnum
 from functools import cache
+import math
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
+from expression import Ok
+from mathutils import Matrix
+import numpy
 
+from rasm.addons.settings.definitions import redeclared
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.ownership import Ownership
+from rasm.datablocks.objects.geometry import write_mesh
+from rasm.datablocks.objects.state import ObjectState
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
+from rasm.lighting_design.rigs.emitters import Area, Light, Point, Spot, Sun
+from rasm.lighting_design.rigs.placement import PlacedLight
+from rasm.nodes.expressions.values import Expr, Input, mix
+from rasm.nodes.trees.editing import emptied, tree_of
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.nodes.trees.traversal import SocketOccurrence, upstream
+from rasm.records.faults import Outcome, typed
 from rasm.records.iterables import reachable
 
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
+
 # --- [VALUES] ---------------------------------------------------------------------------
+
+LIGHT_TYPE: Final = Descriptor.of(bpy.types.Light, "type", bpy.types.EnumProperty)
+TEMPERATURE: Final = redeclared(Descriptor.of(bpy.types.Light, "temperature", bpy.types.FloatProperty).prop)
 
 EMISSION_INPUTS: Final[Mapping[type[bpy.types.Node], tuple[tuple[str, str], ...]]] = MappingProxyType({
     bpy.types.ShaderNodeEmission: (("Strength", "Color"),),
@@ -43,6 +69,8 @@ class Lobe(StrEnum):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [LOOKUPS]
 
 
 def strengths(material: bpy.types.Material, /, *, target: Literal["ALL", "EEVEE", "CYCLES"] = "CYCLES") -> tuple[tuple[bpy.types.NodeSocketFloat, bool], ...]:
@@ -97,6 +125,117 @@ def light_group(name: str, /) -> str:
     return name.replace(".", "_")
 
 
+# --- [LAMPS]
+
+
+def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
+    """Makes a Blender light the placed lamp, whatever kind it was, its stops as the light's exposure.
+
+    Args:
+        light: Light to write.
+        placement: Lamp with its meters from the target and the light it brings there.
+        namespace: Name the nodes that shape its beam are stored under.
+        scope: Takes the node changes back when it closes.
+
+    Returns:
+        Nothing, or what Blender refused.
+    """
+    lamp, (kind, values) = placement.light, _light_values(placement.light, placement.light.width(placement.distance))
+
+    def set_power(power: float) -> Outcome[None]:
+        return (
+            LIGHT_TYPE
+            .write(light, kind)
+            .bind(lambda _: write(light.type_recast(), {**values, "energy": power}))
+            .bind(lambda _: write(light.type_recast(), {} if lamp.normalize else {"energy": power / light.area(matrix_world=Matrix.Identity(4))}))
+            .bind(lambda _: _shape_beam(light, lamp, namespace, scope))
+        )
+
+    return placement.power.bind(set_power)
+
+
+def _light_values(light: Light, width: float, /) -> tuple["rna_enums.LightTypeItems", dict[str, Value]]:
+    temperature: dict[str, Value] = {"temperature": light.temperature} if light.temperature is not None else {}
+    shared: dict[str, Value] = {"exposure": light.stops, "normalize": light.normalize, "color": light.color, "use_temperature": light.temperature is not None, **temperature}
+    bulb: dict[str, Value] = {"shadow_soft_size": width / 2.0, "use_soft_falloff": True, **shared}
+    match light.emitter:
+        case Point():
+            return "POINT", bulb
+        case Spot(beam=beam, blend=blend):
+            return "SPOT", {"spot_size": beam, "spot_blend": blend, **bulb}
+        case Area(shape=shape, aspect=aspect, spread=spread):
+            return "AREA", {"shape": shape, "size": width, "size_y": width / aspect, "spread": spread, **shared}
+        case Sun():
+            return "SUN", {"angle": light.size, **shared}
+
+
+def _shape_beam(data: bpy.types.Light, light: Light, namespace: str, scope: ExitStack | None, /) -> Outcome[None]:
+    """Gives a Blender light the beam of a fixture's IES file and the uneven face of a panel, which Cycles renders, or an even one again. Nodes someone else made stay as they are."""
+    face = _face_strength(light.emitter) if isinstance(light.emitter, Area) and (light.emitter.edge, light.emitter.fade) != (1.0, 1.0) else None
+    profile = light.ies_profile
+    beam: Input = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac") if profile is not None else 1.0
+    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", beam if face is None else face * beam)), socket="Emission")
+    output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
+
+    def shape(tree: bpy.types.ShaderNodeTree) -> Outcome[bool]:
+        shaped = profile is not None or face is not None or bool(KeyedTree.of(tree, namespace).nodes)
+        return reconcile_tree(output, data, namespace, scope=scope) if shaped else Ok(False)
+
+    return tree_of(data).bind(shape).map(lambda _: None)
+
+
+def _face_strength(panel: Area, /) -> Expr:
+    """Returns the light at each place of a panel over its mean."""
+    place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Parametric", socket_type=bpy.types.NodeSocketVector)
+    x, y = (2.0 * place[axis] - 1.0 for axis in ("X", "Y"))
+    rim = x * x + y * y - (0.5 * (x * y) ** 2.0 if panel.shape == "RECTANGLE" else 0.0)
+    along = place["Y"] if panel.aspect <= 1.0 else place["X"]
+    return 2.0 ** (rim * math.log2(panel.edge) + along * math.log2(panel.fade) - math.log2(panel.mean))
+
+
+# --- [PANELS]
+
+
+def write_panel(
+    item: bpy.types.Object, width: float, aspect: float, surface: Input, ownership: Ownership[bpy.types.Material], namespace: str, /, *, scope: ExitStack | None = None
+) -> Outcome[bpy.types.Material]:
+    """Makes a mesh object a flat rectangle that faces -Z, as Blender's lights do, and shows one surface: a flag, a bounce or a light made of a mesh.
+
+    Args:
+        item: Mesh object to write.
+        width: Width in the object's own units.
+        aspect: Width over height.
+        surface: Shader its material ends in.
+        ownership: Purpose the material is found by again.
+        namespace: Name the material and its nodes are stored under.
+        scope: Takes the material back when it closes.
+
+    Returns:
+        Material the object now shows.
+    """
+    half = width / 2.0
+    corners = numpy.array((half, half / aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0))
+    output = Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})
+
+    def shade(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
+        return reconcile_tree(output, material, namespace, scope=scope).map(lambda _: material)
+
+    return (
+        typed(bpy.types.Mesh, f"{item!r}.data", item.data)
+        .bind(lambda mesh: write_mesh(mesh, corners, (range(len(corners)),)))
+        .bind(lambda _: ownership.acquire(namespace, lambda: bpy_call(item, bpy.data.materials.new, item.name).bind(emptied), source=item, fill=shade, scope=scope))
+        .bind(lambda material: ObjectState(material_slots=({"material": material},)).apply(item).map(lambda _: material))
+    )
+
+
+def tinted(color: Input, temperature: Input | None, /) -> Input:
+    """Returns a color in the light of a blackbody, or the color alone at no temperature."""
+    if temperature is None:
+        return color
+    blackbody = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    return mix(1.0, blackbody, color, blend="MULTIPLY")
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["emitters"]
+__all__ = ["emitters", "write_light"]

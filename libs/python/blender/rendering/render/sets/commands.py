@@ -267,7 +267,7 @@ def propagated(members: Members, edited: Owner) -> Outcome[Option[str]]:
 
     def wrote(others: tuple[Owner, ...]) -> Outcome[Option[str]]:
         return accumulated(
-            Snapshot.capture(edited, Some(selected)).bind(lambda source: accumulated((applied_edit := source.apply(other)).outcome.map(lambda _: applied_edit) for other in others if other != edited))
+            Snapshot.capture(edited, selected).bind(lambda source: accumulated((applied_edit := source.apply(other)).outcome.map(lambda _: applied_edit) for other in others if other != edited))
             for category, selected in members.categories.items()
             if isinstance(edited, category.root)
         ).map(lambda outcomes: Some("Edit Across Render Sets") if any(applied_edit.written for group in outcomes for applied_edit in group) else NOTHING)
@@ -339,20 +339,4 @@ def render_set_lock(members: Members, call: Call) -> Outcome[OperatorResult]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "Converting",
-    "camera_sets",
-    "render_set_add",
-    "render_set_adopt",
-    "render_set_cameras",
-    "render_set_convert",
-    "render_set_lock",
-    "render_set_remove",
-    "render_set_restore",
-    "render_set_share_contents",
-    "render_set_sync",
-    "render_set_unsync",
-    "share_contents",
-    "transferred_layer",
-    "transferred_scene",
-]
+__all__ = ["camera_sets", "share_contents"]

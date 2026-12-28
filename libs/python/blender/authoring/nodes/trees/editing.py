@@ -8,11 +8,12 @@ from typing import Final, overload
 
 import bpy
 from expression import Error, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import embedded_ids
-from rasm.datablocks.rna.structs import rna_definition, struct_at
+from rasm.datablocks.rna.structs import owning_id, rna_definition, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 from rasm.records.transactions import commit, remove_on_exit
@@ -35,9 +36,20 @@ NATIVE_NODES: Final[Mapping[type[bpy.types.NodeTree], Mapping[type[bpy.types.Nod
     }),
 })
 
+TREES: Final[Mapping[type[bpy.types.Node], type[bpy.types.NodeTree]]] = MappingProxyType({
+    bpy.types.CompositorNode: bpy.types.CompositorNodeTree,
+    bpy.types.ShaderNode: bpy.types.ShaderNodeTree,
+    bpy.types.TextureNode: bpy.types.TextureNodeTree,
+})
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [NODES]
+
+
+def tree_class(kind: type[bpy.types.Node]) -> type[bpy.types.NodeTree]:
+    """Returns a tree class that takes a node class, geometry trees taking function nodes and those of no tree of their own."""
+    return next((tree for base, tree in TREES.items() if issubclass(kind, base)), bpy.types.GeometryNodeTree)
 
 
 def node_class(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcome[type[bpy.types.Node]]:
@@ -109,6 +121,25 @@ def active_output(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeGroupOutput
     )
 
 
+def select_node(node: bpy.types.Node, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Node]:
+    """Selects a node alone and makes it the active one, as adding it by hand does."""
+
+    def chosen(tree: bpy.types.NodeTree, /) -> bpy.types.Node:
+        prior, active = tuple((other, other.select) for other in tree.nodes), tree.nodes.active
+
+        def restore() -> None:
+            seq.iter(lambda row: setattr(row[0], "select", row[1]))(prior)
+            tree.nodes.active = active
+
+        if scope is not None:
+            scope.callback(restore)
+        seq.iter(lambda row: setattr(row[0], "select", row[0] == node))(prior)
+        tree.nodes.active = node
+        return node
+
+    return owning_id(node, bpy.types.NodeTree).map(chosen).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
+
+
 # --- [TREES]
 
 
@@ -140,4 +171,4 @@ def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["active_output", "emptied", "group_tree", "new_group", "new_group_node", "new_node", "remove_item", "set_group_tree", "tree_of"]
+__all__ = ["active_output", "emptied", "group_tree", "new_group", "new_group_node", "new_node", "remove_item", "select_node", "set_group_tree", "tree_of"]

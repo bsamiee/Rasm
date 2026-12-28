@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
+from enum import StrEnum
 from functools import cache, cached_property, partial
 from itertools import chain, starmap
 from types import MappingProxyType
@@ -19,9 +20,8 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import owning_id
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
-from rasm.nodes.errors import NodeReason
 from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.graphs import digest, Graph, GroupDefinition, Link, Node, ZonePair
+from rasm.nodes.groups.graphs import digest, Graph, GroupDefinition, Link, Node
 from rasm.nodes.interfaces.items import DeclaredItems, is_zone, matched_items
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.settings.contents import NodeContent, NodeSettings
@@ -47,6 +47,12 @@ PAIRED: Final = "paired"
 PLACEMENT: Final = frozenset({"location", "location_absolute"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class NodeReason(StrEnum):
+    """Failures of an edit that has already been committed."""
+
+    RETIREMENT_FAILED = "{subject} remains after a committed node tree edit"
 
 
 class Wires(msgspec.Struct, frozen=True, kw_only=True):
@@ -347,7 +353,7 @@ class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         self.placed.update({key: self.original[steps[key]] for key in graph.nodes if key in steps})
         yield from (self._add(key) for key in graph.nodes if key not in self.placed)
-        yield from (_pair(pair, self._sockets(edited), rollback) for pair in graph.zones)
+        yield from (_pair(self._sockets(edited), rollback, *pair) for pair in graph.zones.items())
         yield from starmap(self._members, graph.nodes.items())
         yield from (edit.fill(self.placed[key], content) for key, content in graph.contents.items())
 
@@ -482,7 +488,7 @@ class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Live key of every declared node that has one: its own, else that of the node standing where it stands. A zone is followed from its output to its input like a link."""
         graph, original, namespace = self.graph, self.original, self.edit.namespace
         keyed, feeding = KeyedTree.of(self.tree, namespace), grouped((link.target.node, link) for link in graph.links)
-        entries = grouped((pair.output_key, pair.input_key) for pair in graph.zones)
+        entries = grouped((output, entry) for entry, output in graph.zones.items())
         zones = ((self.wires.keys.get(node.paired_output), (PAIRED, key)) for key, node in original.items() if is_zone(node) and node.paired_output is not None)
         fed = grouped(chain(((target, (inlet, source)) for source, _, target, inlet in self.wires.rows), ((key, entry) for key, entry in zones if key is not None)))
 
@@ -643,7 +649,7 @@ def _drop_loose(tree: bpy.types.NodeTree, reroutes: frozenset[bpy.types.NodeRero
         tree.nodes.remove(node)
 
 
-def _pair(pair: ZonePair, keyed: NodeSockets, rollback: ExitStack, /) -> Outcome[bool]:
+def _pair(keyed: NodeSockets, rollback: ExitStack, entry: Identifier, output: Identifier, /) -> Outcome[bool]:
     def connect(source: bpy.types.Node, target: bpy.types.Node) -> Outcome[bool]:
         if not is_zone(source) or not isinstance(target, bpy.types.NodeInternal):
             return Error(Fault.of(Reason.INVALID, source.name, target.name, member="zone endpoints"))
@@ -652,10 +658,10 @@ def _pair(pair: ZonePair, keyed: NodeSockets, rollback: ExitStack, /) -> Outcome
             return Ok(False)
         if isinstance(prior, bpy.types.NodeInternal):
             rollback.callback(source.pair_with_output, prior)
-        refused = partial(Fault.of, BlenderReason.REFUSED, pair)
-        return catch(source.pair_with_output, exception=RuntimeError)(target).map_error(refused).filter_with(bool, lambda _: Fault.of(Reason.INVALID, pair, member="paired output"))
+        refused = partial(Fault.of, BlenderReason.REFUSED, source.name)
+        return catch(source.pair_with_output, exception=RuntimeError)(target).map_error(refused).filter_with(bool, lambda _: Fault.of(Reason.INVALID, source.name, target.name, member="paired output"))
 
-    return combined(keyed.node(pair.input_key), keyed.node(pair.output_key)).bind(connect)
+    return combined(keyed.node(entry), keyed.node(output)).bind(connect)
 
 
 # --- [MATCHING]
@@ -746,4 +752,4 @@ def same_steps[D: Hashable, L: Hashable](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["reconcile_tree"]
+__all__ = ["NodeReason", "reconcile_tree"]

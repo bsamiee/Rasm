@@ -33,7 +33,6 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.trees.editing import emptied, group_tree, new_node, set_group_tree, tree_of
-from rasm.nodes.trees.insertion import insert_group
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import interface_sockets, links_of, new_link, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
@@ -153,7 +152,7 @@ class _Placement(msgspec.Struct, frozen=True):
         def recorded(group: NodeGroup, /) -> Outcome[bpy.types.Node]:
             scaled = isinstance(item, GroupFunction) and any(socket.key == "meters_per_unit" for socket in group.interface.socket_items("INPUT"))
             given = {**values, **seeded, **({"meters_per_unit": self.meters_per_unit} if scaled else {})}
-            added = insert_group(self.tree, group, NAMESPACE, given, after=beside, location=corner, gap=GAP, versioned=True, scope=self.rollback)
+            added = group.insert(self.tree, NAMESPACE, given, after=beside, location=corner, gap=GAP, versioned=True, scope=self.rollback)
             return added.bind(lambda node: placed.write(node).map(lambda _: _titled(node, group.name)))
 
         return _definition(term).bind(recorded)
@@ -376,7 +375,7 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
         def fed(group: NodeGroup, shared: Value, /) -> Outcome[bpy.types.Node]:
             """Puts the reading node in front of the control, with the value or the link the control had."""
             corner = (node.location_absolute.x - 180.0 - GAP, node.location_absolute.y - 24.0 * tuple(node.inputs).index(control))
-            added = insert_group(tree, group, NAMESPACE, {key: shared}, location=corner, versioned=True, scope=rollback)
+            added = group.insert(tree, NAMESPACE, {key: shared}, location=corner, versioned=True, scope=rollback)
             return added.bind(lambda reader: reading.write(reader).bind(lambda _: joined(reader)).map(lambda _: reader))
 
         def joined(reader: bpy.types.Node, /) -> Outcome[bpy.types.NodeLink]:

@@ -4,7 +4,7 @@ from abc import abstractmethod
 from typing import Final, override, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Ok, option
 import msgspec
 
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -22,7 +22,7 @@ class Condition(msgspec.Struct, frozen=True, kw_only=True):
     """Requirement holding over context and an optional item, composed by `&`, `|` and `~`, its message the phrase an unmet fault states."""
 
     @abstractmethod
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         """Whether requirement holds over context, item supplying the owner first."""
 
     @property
@@ -35,9 +35,9 @@ class Condition(msgspec.Struct, frozen=True, kw_only=True):
         """Phrase of the negated requirement."""
         return f"opposite of {self.message}"
 
-    def check(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> Outcome[None]:
+    def check(self, context: bpy.types.Context, item: BpyStruct | None = None) -> Outcome[None]:
         """Returns unmet fault holding the requirement phrase."""
-        return Ok(None).filter_with(lambda _: self.holds(context, item), lambda _: Fault.of(Reason.UNMET, item.default_value(context), member=self.message))
+        return Ok(None).filter_with(lambda _: self.holds(context, item), lambda _: Fault.of(Reason.UNMET, context if item is None else item, member=self.message))
 
     def __and__(self, other: "Condition") -> "AllOf":
         """Conjunction of this and other requirement."""
@@ -59,7 +59,7 @@ class Equals[P: bpy.types.Property = bpy.types.Property](Condition, frozen=True,
     accepted: tuple[Value, ...] = (True,)
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return self.descriptor.owner_of(context, item).map(self.descriptor.read).filter(lambda held: any(self.descriptor.equal(held, value) for value in self.accepted)).is_some()
 
     @property
@@ -84,7 +84,7 @@ class Present(Condition, frozen=True, kw_only=True):
     descriptor: Descriptor[bpy.types.PointerProperty]
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return self.descriptor.owner_of(context, item).bind(lambda owner: option.of_optional(getattr(owner, self.descriptor.prop.identifier))).is_some()
 
     @property
@@ -104,7 +104,7 @@ class Not(Condition, frozen=True, kw_only=True):
     condition: Condition
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return not self.condition.holds(context, item)
 
     @property
@@ -118,27 +118,22 @@ class Count(Condition, frozen=True, kw_only=True):
 
     collection: Descriptor
     least: int = 1
-    most: Option[int] = NOTHING
-    where: Option[Condition] = NOTHING
+    most: int | None = None
+    where: Condition | None = None
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         def bounded(owner: RnaOwner, /) -> bool:
-            values = getattr(owner, self.collection.prop.identifier)
-            match self.where:
-                case Some(condition):
-                    size = sum(condition.holds(context, Some(value)) for value in values)
-                case _:
-                    size = sum(1 for _ in values)
-            return self.least <= size <= self.most.default_value(size)
+            size = sum(self.where is None or self.where.holds(context, value) for value in getattr(owner, self.collection.prop.identifier))
+            return self.least <= size <= (size if self.most is None else self.most)
 
         return self.collection.owner_of(context, item).map(bounded).default_value(value=False)
 
     @property
     @override
     def message(self) -> str:
-        items = self.where.map(lambda where: f"{self.collection.prop.name} ({where.message})").default_value(self.collection.prop.name)
-        return self.most.map(lambda most: f"{self.least} to {most} {items}").default_value(f"at least {self.least} {items}")
+        items = self.collection.prop.name if self.where is None else f"{self.collection.prop.name} ({self.where.message})"
+        return f"at least {self.least} {items}" if self.most is None else f"{self.least} to {self.most} {items}"
 
 
 class JobRunning(Condition, frozen=True, kw_only=True):
@@ -147,7 +142,7 @@ class JobRunning(Condition, frozen=True, kw_only=True):
     kind: "WmJobTypeItems"
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return bpy.app.is_job_running(self.kind)
 
     @property
@@ -167,7 +162,7 @@ class AddonEnabled(Condition, frozen=True, kw_only=True):
     module: str
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return context_member(context, bpy.types.Preferences).to_option().map(lambda preferences: self.module in preferences.addons).default_value(value=False)
 
     @property
@@ -182,7 +177,7 @@ class AnyOf(Condition, frozen=True, kw_only=True):
     conditions: tuple[Condition, ...]
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return any(member.holds(context, item) for member in self.conditions)
 
     @property
@@ -201,7 +196,7 @@ class AllOf(Condition, frozen=True, kw_only=True):
     conditions: tuple[Condition, ...]
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return all(member.holds(context, item) for member in self.conditions)
 
     @property
@@ -210,20 +205,12 @@ class AllOf(Condition, frozen=True, kw_only=True):
         return " and ".join(member.message for member in self.conditions)
 
     @override
-    def check(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> Outcome[None]:
+    def check(self, context: bpy.types.Context, item: BpyStruct | None = None) -> Outcome[None]:
         return accumulated(member.check(context, item) for member in self.conditions).map(lambda _: None)
 
     @override
     def __and__(self, other: Condition) -> "AllOf":
         return AllOf(conditions=(*self.conditions, other))
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def satisfied(condition: Option[Condition], context: bpy.types.Context, item: Option[BpyStruct] = NOTHING, /) -> bool:
-    """Whether a stated condition holds over the context and item, every context passing while none is stated."""
-    return condition.map(lambda required: required.holds(context, item)).default_value(value=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -232,4 +219,4 @@ ACTIVE_OBJECT: Final = Present(descriptor=Descriptor.of(bpy.types.ViewLayer, "ob
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ACTIVE_OBJECT", "AddonEnabled", "AllOf", "AnyOf", "Condition", "Count", "Equals", "JobRunning", "Not", "Present", "satisfied"]
+__all__ = ["ACTIVE_OBJECT", "AddonEnabled", "Condition", "Count", "Equals", "JobRunning", "Present"]

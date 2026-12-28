@@ -4,6 +4,7 @@ lazy import copy
 lazy from functools import reduce
 lazy import unicodedata
 
+lazy from expression import Ok
 lazy from expression.collections import Map
 
 lazy from rasm.fonts.drawing import measures
@@ -11,11 +12,12 @@ lazy from rasm.fonts.faces import OrnamentFace
 lazy from rasm.fonts.sources.glyphs import Glyph, Role, Source
 lazy from rasm.fonts.sources.names import GlyphName
 lazy from rasm.fonts.sources.outlines import Box, Outline
+lazy from rasm.records.faults import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def encoded(source: Source, face: OrnamentFace, /) -> Source:
+def encoded(source: Source, face: OrnamentFace, /) -> Outcome[Source]:
     """Keeps each ornament on its own Private Use code points or the next free one from the face's first, tiles at their drawn advance and the rest at even bearings, with the word space set."""
     categories = {code: unicodedata.category(chr(code)) for code in source.encoded}
     held = frozenset(name for code, name in source.encoded.items() if categories[code] == "Co")
@@ -60,7 +62,7 @@ def encoded(source: Source, face: OrnamentFace, /) -> Source:
         for name, values in spaces.items()
     )
     rest = tuple(glyph for glyph in source.glyphs if glyph.role is not Role.ORNAMENT and glyph.name.text not in spaces)
-    return copy.replace(source, glyphs=(*rest, *words, *kept), metrics=copy.replace(source.metrics, x_height=0, cap_height=0), lookups=())
+    return Ok(copy.replace(source, glyphs=(*rest, *words, *kept), metrics=copy.replace(source.metrics, x_height=0, cap_height=0), lookups=()))
 
 
 def _advance(copies: tuple[tuple[Glyph, Box, Outline], ...], spare: float, /) -> float:

@@ -7,9 +7,8 @@ import bpy
 from expression import Ok
 
 from rasm.compositing.effects.declaration import CompositorEffect, Entry, StagedEffect
-from rasm.compositing.stacks.layers import StackLayer
+from rasm.compositing.stacks.layers import effects_key, StackLayer
 from rasm.compositing.stacks.store import PlacedStack
-from rasm.compositing.stacks.values import effects_key
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier

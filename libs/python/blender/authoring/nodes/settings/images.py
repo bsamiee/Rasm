@@ -151,4 +151,4 @@ def framed_holder(live: bpy.types.Node) -> Outcome[bpy.types.ImageUser | bpy.typ
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FileImage", "GeneratedImageSettings", "ImageFrames", "framed_holder", "image_texture"]
+__all__ = ["FileImage", "GeneratedImageSettings", "ImageFrames", "image_texture"]

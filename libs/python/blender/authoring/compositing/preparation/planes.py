@@ -1,4 +1,4 @@
-"""Computed image planes kept under a size limit while a file is open."""
+"""Computed image planes, kept while they are read again."""
 
 from collections.abc import Callable
 from typing import Final
@@ -9,33 +9,27 @@ from expression.extra.result import catch
 import numpy
 from numpy.typing import NDArray
 
-from rasm.addons.addon import Addon
-from rasm.addons.lifecycle.resources import bounded_cache, Resource
 from rasm.records.faults import Outcome
 from rasm.records.hashes import ContentHash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-PLANES: Final[Resource[LRUCache[ContentHash, NDArray[numpy.float64]]]] = bounded_cache(256 * 1024**2, lambda plane: plane.nbytes)
+_PLANES: Final = LRUCache[ContentHash, NDArray[numpy.float64]](256 * 1024**2, getsizeof=lambda plane: plane.nbytes)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def sampled_plane(addon: Addon, address: Callable[[], ContentHash], build: Callable[[], Outcome[NDArray[numpy.float64]]], /) -> Outcome[NDArray[numpy.float64]]:
-    """Returns the read-only plane held at an address, building and keeping it on a miss. A plane larger than the whole limit is returned without being kept."""
+def sampled_plane(address: Callable[[], ContentHash], build: Callable[[], Outcome[NDArray[numpy.float64]]], /) -> Outcome[NDArray[numpy.float64]]:
+    """Returns the read-only plane held at an address, building and keeping it on a miss. Past 256 MiB the plane read longest ago goes, and one larger than that is not kept."""
+    key = address()
 
-    def cached(cache: LRUCache[ContentHash, NDArray[numpy.float64]]) -> Outcome[NDArray[numpy.float64]]:
-        key = address()
+    def stored(plane: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        plane.setflags(write=False)
+        return catch(_PLANES.setdefault, exception=ValueError)(key, plane).default_value(plane)
 
-        def stored(plane: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-            plane.setflags(write=False)
-            return catch(cache.setdefault, exception=ValueError)(key, plane).default_value(plane)
-
-        return option.of_optional(cache.get(key)).map(Ok).default_with(lambda: build().map(stored))
-
-    return PLANES.get(addon).map(cached).default_with(build)
+    return option.of_optional(_PLANES.get(key)).map(Ok).default_with(lambda: build().map(stored))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PLANES", "sampled_plane"]
+__all__ = ()

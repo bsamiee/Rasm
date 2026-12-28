@@ -119,4 +119,4 @@ def _measured(maps: MaterialMaps, /) -> Report:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RepeatingTile", "make_repeating_material"]
+__all__ = ["make_repeating_material"]

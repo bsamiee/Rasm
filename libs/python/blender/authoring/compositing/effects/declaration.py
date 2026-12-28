@@ -14,7 +14,6 @@ import msgspec
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
 from rasm.addons.layout.items import Content
 from rasm.addons.registration.declarations import Declaration
 from rasm.compositing.effects.scene_settings import Holds
@@ -81,10 +80,10 @@ class ResultOverBase(msgspec.Struct, frozen=True, kw_only=True):
 class Stage(msgspec.Struct, frozen=True, kw_only=True):
     """Captured scene-linear picture, camera geometry and evaluated inputs of an effect in one view.
 
-    `name` is the name of its scene effect, with the key of the effect after it in a layer stack.
+    `name` is the name of its scene effect, with the key of the effect after it in a layer stack, and `namespace` the owner of its groups.
     """
 
-    addon: Addon
+    namespace: str
     name: str
     values: Mapping[Identifier, Value | EditorSettings]
     config: PyOpenColorIO.Config
@@ -336,18 +335,4 @@ def needs_preparation(record: CompositorRecord, /) -> TypeGuard[StagedEffect]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "CompositorEffect",
-    "CompositorRecord",
-    "DerivedInputs",
-    "EffectScale",
-    "Entry",
-    "FromFile",
-    "Mix",
-    "PassThrough",
-    "Prepared",
-    "ResultOverBase",
-    "Stage",
-    "StagedEffect",
-    "needs_preparation",
-]
+__all__ = ["CompositorEffect", "CompositorRecord", "DerivedInputs", "EffectScale", "Entry", "FromFile", "Mix", "PassThrough", "Prepared", "ResultOverBase", "Stage", "StagedEffect"]

@@ -1,5 +1,6 @@
 """Builds of a declared face: an original imported, redrawn step by step to the face, and compiled to a UFO and a font whose metrics are measured on its own text."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import auto, StrEnum
 lazy from collections.abc import Collection
@@ -9,6 +10,7 @@ lazy from functools import partial, reduce
 lazy from io import BytesIO
 
 lazy from expression import Error, Ok
+lazy from expression.collections import seq
 lazy from fontTools import unicodedata
 lazy from fontTools.feaLib.error import FeatureLibError
 lazy from fontTools.otlLib.builder import buildStatTable
@@ -23,23 +25,20 @@ lazy from ufo2ft.constants import OPENTYPE_CATEGORIES_KEY, OPENTYPE_META_KEY, TR
 lazy import ufoLib2.objects
 lazy from ufoLib2.objects.info import GaspBehavior, GaspRangeRecord
 
-lazy from rasm.fonts.compiled import CompiledFont
-lazy from rasm.fonts.corpora import Corpus
-lazy from rasm.fonts.drawing import metrics
-lazy from rasm.fonts.drawing.anchors import anchored
-lazy from rasm.fonts.drawing.characters import completed, penned, worded
-lazy from rasm.fonts.drawing.cleanup import cleaned
-lazy from rasm.fonts.drawing.joins import joined, shortened
-lazy from rasm.fonts.drawing.marks import annotated, marked
-lazy from rasm.fonts.drawing.metrics import scaled
-lazy from rasm.fonts.drawing.ornaments import encoded
-lazy from rasm.fonts.drawing.spacing import spaced
-lazy from rasm.fonts.faces import Face, OrnamentFace
-lazy from rasm.fonts.metrics import VerticalMetrics
+from rasm.fonts.drawing.anchors import anchored
+from rasm.fonts.drawing.characters import completed, penned, worded
+from rasm.fonts.drawing.cleanup import cleaned
+from rasm.fonts.drawing.joins import joined, shortened
+from rasm.fonts.drawing.marks import annotated, marked
+from rasm.fonts.drawing.metrics import heights, measured, scaled
+from rasm.fonts.drawing.ornaments import encoded
+from rasm.fonts.drawing.spacing import spaced
+from rasm.fonts.faces import Face, OrnamentFace
+from rasm.fonts.sources.glyphs import Glyph, Role, Source
+from rasm.records.faults import Fault, Faults, Outcome, Reason
+lazy from rasm.fonts.opentype import INFO_NAMES, OpenTypeFont, VerticalMetrics
 lazy from rasm.fonts.sources.features import FeatureWriter
-lazy from rasm.fonts.sources.glyphs import Glyph, Role, Source
 lazy from rasm.fonts.sources.importing import imported
-lazy from rasm.records.faults import Fault, Faults, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,108 +65,97 @@ class Build:
     """Built face as the UFO holding its drawings and feature code, and the TrueType font compiled from it."""
 
     ufo: ufoLib2.Font
-    font: CompiledFont
+    font: OpenTypeFont
 
-    def remetered(self, metrics: VerticalMetrics, /) -> Build:
+    @staticmethod
+    def of(source: Source, /) -> Outcome[Build]:
+        """Compiles a source as it stands and measures its line on the face's texts, equal sources giving equal bytes.
+
+        Returns:
+            Ok(build), `FAILED` for an outline skia-pathops refuses, feature code fontTools refuses, a layout table past its offsets, or a font ttfautohint refuses.
+        """
+        try:
+            return Ok(_compiled(copy.replace(source, metrics=heights(source, source.face))))
+        except (PathOpsError, FeatureLibError, OTLOffsetOverflowError, TAError) as error:
+            return Error(Fault.of(Reason.FAILED, source.face.postscript, error))
+
+    def with_metrics(self, metrics: VerticalMetrics, /) -> Build:
         """Returns the build at other line and Windows metrics, as a face takes the line of its family (`VerticalMetrics.aligned`)."""
         ufo = copy.copy(self.ufo)
         ufo.info = copy.copy(self.ufo.info)
         with BytesIO() as buffer, TTFont(BytesIO(self.font.data), lazy=True, recalcBBoxes=False, recalcTimestamp=False) as tables:
-            metrics.write(tables, ufo.info)
+            _metered(metrics, tables, ufo.info)
             tables.save(buffer)
-            return Build(ufo=ufo, font=CompiledFont(data=buffer.getvalue()))
+            return Build(ufo=ufo, font=OpenTypeFont(data=buffer.getvalue()))
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_TEXT = frozendict[Step, Callable[[Source, Face], Outcome[Source]]]({
+    Step.CHARACTERS: completed,
+    Step.DIGITS: penned,
+    Step.TAILS: shortened,
+    Step.CLEANUP: cleaned,
+    Step.MARKS: marked,
+    Step.QURANIC_MARKS: annotated,
+    Step.JOINS: joined,
+    Step.SCALE: scaled,
+    Step.ANCHORS: anchored,
+    Step.SPACING: spaced,
+    Step.WORD_LIGATURES: worded,
+})
+_ORNAMENTS = frozendict[Step, Callable[[Source, OrnamentFace], Outcome[Source]]]({Step.ORNAMENTS: encoded, Step.CLEANUP: cleaned})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def built(original: CompiledFont, face: Face | OrnamentFace, /, *, corpus: Corpus | None = None) -> Outcome[Build]:
+def built(original: OpenTypeFont, face: Face | OrnamentFace, /, *, steps: Collection[Step] = tuple(Step)) -> Outcome[Build]:
     """Imports a font as a source of a face, draws it to the face, and compiles it.
 
     Args:
         original: Font whose drawings the face is built from.
         face: Face to build.
-        corpus: Texts the drawing and the metrics are measured on, the ones of the face's languages where none are given.
+        steps: Steps to draw, the others leaving what the original holds.
 
     Returns:
         Ok(build), or the faults of the import, of the first step that refuses, or of the compile.
     """
-    return imported(original, face).bind(partial(drawn, original=original, corpus=corpus)).bind(partial(compiled, corpus=corpus))
+    return imported(original, face).bind(partial(drawn, steps=steps)).bind(Build.of)
 
 
-def drawn(source: Source, /, original: CompiledFont, *, corpus: Corpus | None = None, steps: Collection[Step] = tuple(Step)) -> Outcome[Source]:
-    """Draws a source to its face.
+def drawn(source: Source, /, *, steps: Collection[Step] = tuple(Step)) -> Outcome[Source]:
+    """Draws a source, imported or edited, to its face.
 
     Args:
-        source: Glyphs to redraw, imported or edited.
-        original: Font the source was imported from, whose shaped text sets its clearances and spaces.
-        corpus: Texts the steps measure, the ones of the face's languages where none are given.
-        steps: Steps to run, every one by default, always in `Step` order.
+        source: Glyphs to redraw. Its original's shaped text sets the clearances and spaces.
+        steps: Steps to run, always in `Step` order.
 
     Returns:
         Ok(source), or the faults of the first step that refuses: `ABSENT` for a glyph it measures that the source lacks, `FAILED` for an outline skia-pathops refuses.
     """
-    texts = source.face.coverage.corpus if corpus is None else corpus
     start: Outcome[Source] = Ok(source)
-    return reduce(lambda held, step: held.bind(lambda source: _stepped(step, source, original, texts).map_error(partial(_named, step))), (step for step in Step if step in steps), start)
+    return reduce(lambda held, step: held.bind(partial(_stepped, step)), (step for step in Step if step in steps), start)
 
 
-def _stepped(step: Step, source: Source, original: CompiledFont, corpus: Corpus, /) -> Outcome[Source]:
+def _stepped(step: Step, source: Source, /) -> Outcome[Source]:
     try:
-        match step, source.face:
-            case Step.CLEANUP, face:
-                return Ok(cleaned(source, face))
-            case Step.ORNAMENTS, OrnamentFace() as face:
-                return Ok(encoded(source, face))
-            case Step.CHARACTERS, Face() as face:
-                return Ok(completed(source, face))
-            case Step.DIGITS, Face() as face:
-                return Ok(penned(source, face))
-            case Step.TAILS, Face() as face:
-                return Ok(shortened(source, face))
-            case Step.MARKS, Face() as face:
-                return marked(source, face)
-            case Step.QURANIC_MARKS, Face() as face:
-                return annotated(source, face, original)
-            case Step.JOINS, Face() as face:
-                return joined(source, face)
-            case Step.SCALE, Face() as face:
-                return scaled(source, face, original, corpus)
-            case Step.ANCHORS, Face() as face:
-                return anchored(source, face, original, corpus)
-            case Step.SPACING, Face() as face:
-                return spaced(source, face, original, corpus)
-            case Step.WORD_LIGATURES, Face() as face:
-                return worded(source, face, original)
-            case _:
-                return Ok(source)
+        match source.face:
+            case Face() as face:
+                held = _TEXT[step](source, face) if step in _TEXT else Ok(source)
+            case OrnamentFace() as face:
+                held = _ORNAMENTS[step](source, face) if step in _ORNAMENTS else Ok(source)
     except PathOpsError as error:
-        return Error(Fault.of(Reason.FAILED, source.face.postscript, error))
+        return Error(Fault.of(Reason.FAILED, f"{source.face.postscript} {step}", error))
+    return held.map_error(partial(_named, step))
 
 
 def _named(step: Step, faults: Faults, /) -> Faults:
     """Names the step that refused in each fault."""
-    head, *rest = (copy.replace(fault, member=step.value if fault.member is None else f"{fault.member} ({step})") for fault in faults)
+    head, *rest = (copy.replace(fault, member=f"{fault.member} ({step})") for fault in faults)
     return (head, *rest)
 
 
-def compiled(source: Source, /, *, corpus: Corpus | None = None) -> Outcome[Build]:
-    """Compiles a source as it stands, equal sources giving equal bytes.
-
-    Args:
-        source: Glyphs, anchors and lookups to compile.
-        corpus: Texts the vertical metrics are measured on, the ones of the face's languages where none are given.
-
-    Returns:
-        Ok(build), `FAILED` for feature code fontTools refuses, a layout table past its offsets, or a font ttfautohint refuses.
-    """
-    try:
-        return Ok(_compiled(copy.replace(source, metrics=metrics.heights(source, source.face)), source.face.coverage.corpus if corpus is None else corpus))
-    except (PathOpsError, FeatureLibError, OTLOffsetOverflowError, TAError) as error:
-        return Error(Fault.of(Reason.FAILED, source.face.postscript, error))
-
-
-def _compiled(source: Source, corpus: Corpus, /) -> Build:
+def _compiled(source: Source, /) -> Build:
     """Writes a source's UFO, its style map and `STAT` values read from its weight class and slant, compiles it, and measures its vertical metrics on the result."""
     face, regular, bold = source.face, 400, 700
     weight, italic = face.weight if isinstance(face, Face) else regular, source.metrics.italic_angle != 0
@@ -184,8 +172,6 @@ def _compiled(source: Source, corpus: Corpus, /) -> Build:
             styleMapStyleName=" ".join((*(("bold",) if weight == bold else ()), *(("italic",) if italic else ()))) or "regular",
             versionMajor=source.info.version[0],
             versionMinor=source.info.version[1],
-            copyright=source.info.copyright,
-            openTypeNameDesigner=source.info.designer,
             openTypeOS2VendorID=source.info.vendor,
             unitsPerEm=source.upem,
             ascender=source.metrics.ascender,
@@ -200,13 +186,14 @@ def _compiled(source: Source, corpus: Corpus, /) -> Build:
             openTypeOS2WeightClass=weight,
             openTypeOS2WidthClass=face.width if isinstance(face, Face) else None,
             openTypeOS2Selection=[7, 8],
-            openTypeOS2Type=[2],
+            openTypeOS2Type=list(source.info.embedding),
             openTypeHeadCreated=f"{source.info.created.astimezone(UTC):%Y/%m/%d %H:%M:%S}",
             openTypeHeadFlags=[0, 1],
             openTypeHeadLowestRecPPEM=source.metrics.lowest_ppem,
             openTypeGaspRangeRecords=[GaspRangeRecord(rangeMaxPPEM=0xFFFF, rangeGaspBehavior=list(GaspBehavior))],
         ),
     )
+    seq.iter(lambda row: setattr(ufo.info, INFO_NAMES[row[0]], row[1]))(source.info.names.items())
     languages = {"slng": list(source.scripts), **({"dlng": [face.script.code]} if isinstance(face, Face) else {})}
     ufo.lib.update({
         **({OPENTYPE_CATEGORIES_KEY: {glyph.name.text: glyph.role.category for glyph in source.glyphs}} if any(glyph.role in {Role.MARK, Role.LIGATURE} for glyph in source.glyphs) else {}),
@@ -215,7 +202,7 @@ def _compiled(source: Source, corpus: Corpus, /) -> Build:
     })
     ufo.glyphOrder = list(ufo.keys())
     tables = compileTTF(ufo, featureWriters=[writer], removeOverlaps=True, overlapsBackend="pathops", reverseDirection=True, useProductionNames=False, ftConfig={COMPRESSION_LEVEL: 9})
-    metrics.measured(source, face, CompiledFont.of_tables(tables), corpus).write(tables, ufo.info)
+    _metered(measured(source, face, OpenTypeFont.of_tables(tables)), tables, ufo.info)
     buildStatTable(
         tables,
         [
@@ -227,7 +214,16 @@ def _compiled(source: Source, corpus: Corpus, /) -> Build:
     tables["head"].modified, tables.recalcTimestamp = tables["head"].created, False
     with BytesIO() as buffer:
         tables.save(buffer)
-        return Build(ufo=ufo, font=CompiledFont(data=_hinted(source, buffer.getvalue())))
+        return Build(ufo=ufo, font=OpenTypeFont(data=_hinted(source, buffer.getvalue())))
+
+
+def _metered(metrics: VerticalMetrics, tables: TTFont, info: ufoLib2.objects.Info, /) -> None:
+    """Writes line and Windows metrics into a font's `hhea` and `OS/2` tables and the UFO info beside it, so the two agree."""
+    hhea, os2 = tables["hhea"], tables["OS/2"]
+    info.ascender = hhea.ascent = metrics.ascender
+    info.descender = hhea.descent = metrics.descender
+    info.openTypeOS2WinAscent, info.openTypeOS2WinDescent = metrics.win_ascent, metrics.win_descent
+    vars(os2).update(sTypoAscender=metrics.ascender, sTypoDescender=metrics.descender, usWinAscent=metrics.win_ascent, usWinDescent=metrics.win_descent)
 
 
 def _native(glyph: Glyph, /) -> ufoLib2.objects.Glyph:
@@ -246,4 +242,4 @@ def _hinted(source: Source, data: bytes, /) -> bytes:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Build", "Step", "built", "compiled", "drawn"]
+__all__ = ["Build", "Step", "built", "drawn"]

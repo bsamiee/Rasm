@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, shorter, uv_mapped
 from rasm.image_data.generated import GeneratedImage
 from rasm.nodes.expressions.conditions import switch, where
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, float_to_integer, Input, integer_math, math, mix, positive, socket_type_of, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, positive, socket_type_of, vector_math
 from rasm.nodes.expressions.zones import repeat_zone
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.nodes.settings.images import image_texture
@@ -304,7 +304,8 @@ def block_mean(frame: FrameSpace, source: Expr, length: Input[float]) -> Expr:
 
     def pass_1d(image: Expr, axis: Literal["X", "Y"]) -> Expr:
         max_count = math("MAXIMUM", math("MINIMUM", math("CEIL", span[axis]), sides[axis]), 1.0)
-        iterations = integer_math("ADD", float_to_integer(math("LOGARITHM", max_count + 1.5, 2.0), rounding_mode="FLOOR"), 1)
+        levels = Expr.of(bpy.types.FunctionNodeFloatToInt, math("LOGARITHM", max_count + 1.5, 2.0), rounding_mode="FLOOR")
+        iterations = Expr.of(bpy.types.FunctionNodeIntegerMath, levels, 1, operation="ADD")
 
         def lifted(_iteration: Expr, held: Lifting) -> Lifting:
             left = math("FLOOR", held.remaining * 0.5)

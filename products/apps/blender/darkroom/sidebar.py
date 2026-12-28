@@ -8,7 +8,7 @@ from bl_ui.space_image import IMAGE_HT_header
 from bl_ui.space_node import NODE_HT_header
 from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -29,7 +29,7 @@ from rasm.compositing.effects.declaration import Entry
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
-from rasm.lights.panels.sun import SceneSun
+from rasm.lights.panels.world import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.slots import RenderSlots
@@ -69,7 +69,7 @@ class HoldsModel(Condition, frozen=True, kw_only=True):
     """Holds in an Image Editor whose area was a 3D View before."""
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return any(isinstance(space, bpy.types.SpaceView3D) for area in context_member(context, bpy.types.Area).to_option().to_list() for space in area.spaces)
 
     @property
@@ -84,7 +84,7 @@ class OwnsLight(Condition, frozen=True, kw_only=True, eq=False):
     addon: Addon
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return queue.sets.bound(self.addon).bind(lambda members: members.source(context)).to_option().filter(lambda source: source == context.scene).is_some()
 
     @property

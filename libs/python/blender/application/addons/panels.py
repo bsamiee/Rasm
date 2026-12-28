@@ -274,7 +274,7 @@ class _PanelDraws:
     # --- [LAYOUT]
 
     def folding(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
-        if self.panel.condition is None or self.panel.condition.holds(context, Some(data)):
+        if self.panel.condition is None or self.panel.condition.holds(context, data):
             self._each(self._folding, layout, context, data, addon, absent=True)
 
     def _each(self, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon, *, absent: bool) -> None:
@@ -320,7 +320,7 @@ class _PanelDraws:
             self.header(layout.row(align=True), context, data, addon)
 
     def _available(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, /) -> bool:
-        return bool(layout.active) and (self.panel.active is None or self.panel.active.holds(context, Some(data)))
+        return bool(layout.active) and (self.panel.active is None or self.panel.active.holds(context, data))
 
     def _switched(self, context: bpy.types.Context, data: BpyStruct, /) -> Option[Place]:
         return NOTHING if self.switch is None else self.switch.at(context, data)

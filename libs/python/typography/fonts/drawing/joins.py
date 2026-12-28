@@ -51,6 +51,7 @@ def _bridged(source: Source, face: Face, foot: float, thickness: float, /) -> So
     order = TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in named.items()}).static_order()
     placed = measures.mapped(source, {name: translated(name) for name in order})
 
+    @measures.naming
     def bridged(glyph: Glyph, /) -> Glyph:
         bridges = tuple(
             Box(xmin=min(inner, edge) - reach, ymin=0.0, xmax=max(inner, edge) + reach, ymax=thickness).outline
@@ -69,14 +70,14 @@ def _bridged(source: Source, face: Face, foot: float, thickness: float, /) -> So
     )
 
 
-def shortened(source: Source, face: Face, /) -> Source:
+def shortened(source: Source, face: Face, /) -> Outcome[Source]:
     """Shortens each final and isolated letter of a tailed joining group past the tail length, none where the face sets no length."""
     stem, length = source.bounds(source.key(face.script.stem)), face.proportions.tail_length
     if stem is None or length is None:
-        return source
-    shorten = partial(_shortened, face.proportions, source.upem, measures.nuqta(source, face.dotted).area, length * stem.height)
+        return Ok(source)
+    shorten = measures.naming(partial(_shortened, face.proportions, source.upem, measures.nuqta(source, face.dotted).area, length * stem.height))
     letters = (glyph for glyph in source.by_role(Role.LETTER) if not glyph.name.form.left and joining_group(glyph.name.codes[0]) in face.script.tails)
-    return source.replaced(*(shorten(source.drawn(glyph.name.text)) or glyph for glyph in letters))
+    return Ok(source.replaced(*(shorten(source.drawn(glyph.name.text)) or glyph for glyph in letters)))
 
 
 def _shortened(proportions: Proportions, em: float, nuqta: float, length: float, glyph: Glyph, /) -> Glyph | None:

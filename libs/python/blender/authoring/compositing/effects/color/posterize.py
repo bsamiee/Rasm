@@ -3,11 +3,14 @@
 from enum import auto
 from typing import Annotated, Final, override
 
+import bpy
 from expression import Ok
 import msgspec
 import PyOpenColorIO
 
+from rasm.compositing.color.curves import ramp
 from rasm.compositing.color.transforms import hsy
+from rasm.compositing.color.working_space import Unmanaged
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import PixelGrid
@@ -79,12 +82,12 @@ class Posterize(CompositorRecord, frozen=True, kw_only=True):
 class GradientMap(CompositorRecord, frozen=True, kw_only=True):
     """Replaces every color by the one its lightness finds on a color ramp."""
 
-    gradient: Annotated[ColorRamp, msgspec.Meta(description="Colors from black to white")] = ColorRamp()
+    gradient: Annotated[Input[ColorRamp], bpy.types.NodeSocketClosure, Unmanaged, msgspec.Meta(description="Colors from black to white")] = ColorRamp()
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Reads the ramp at the luma of straight display color."""
-        return Ok(self.gradient.node(grayscale(inputs.color)))
+        return Ok(ramp(self.gradient, grayscale(inputs.color)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

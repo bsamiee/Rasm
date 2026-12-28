@@ -65,16 +65,16 @@ class Volume(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         record = self.native
         stored = self.texture.read().astype(numpy.float32, copy=False)
-        held = stored[..., record.first : record.first + record.lanes]
+        held = stored[..., record.first : record.first + (record.lanes or stored.shape[-1])]
         weight = stored[..., record.weight - 1, None] if record.weight else None
         carried = held if weight is None else numpy.divide(held, weight, out=numpy.zeros_like(held), where=weight > 0)
-        values = carried * record.scale + record.offset
-        return values[..., 0] if record.lanes == 1 else values
+        values = carried * record.scale + record.offset if record.scale or record.offset else carried
+        return values[..., 0] if held.shape[-1] == 1 else values
 
     def numbered(self, slot: int, /) -> Self:
         """Returns the volume under the number a drawn record names it by, counted from 1."""
         record = type(self.native).from_buffer_copy(self.native)
-        record.volume.slot = slot
+        record.picture.slot = slot
         return msgspec.structs.replace(self, native=record)
 
 

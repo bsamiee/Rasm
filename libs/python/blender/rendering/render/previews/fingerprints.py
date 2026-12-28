@@ -2,32 +2,29 @@
 
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import nullcontext
-from functools import cache, partial
+from functools import cache
 from itertools import chain, count, product, takewhile
 import math
 from typing import Final, overload
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.lifecycle.resources import Resource
-from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, RnaOwner, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
-from rasm.datablocks.snapshots.records import Capture, Snapshot
+from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import working_space
 from rasm.image_data.pixels import read_pixels
 from rasm.nodes.trees.keys import runtime_properties
 from rasm.nodes.trees.links import endpoints, interface_sockets
 from rasm.nodes.trees.traversal import predecessors
-from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable
 
@@ -163,14 +160,14 @@ def content_fingerprint(
 
         return dict.fromkeys(block for path, value in values.items() for block in blocks(path, value))
 
-    def capture(struct: RnaOwner, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
+    def capture(struct: RnaOwner, selection: tuple[Descriptor, ...] | None = None) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
         return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, references(struct, snapshot.values)))
 
     capture_node = cache(capture)
 
     @cache
     def tree_members(tree: bpy.types.NodeTree) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
-        return capture(tree, Some(Descriptor.saved(tree, lambda prop: not isinstance(prop, bpy.types.CollectionProperty))))
+        return capture(tree, Descriptor.saved(tree, lambda prop: not isinstance(prop, bpy.types.CollectionProperty)))
 
     def buffers[T](members: Iterable[bpy.types.Property], *collections: Elements[T]) -> Iterator[NDArray[numpy.bool | numpy.int32 | numpy.float32]]:
         fields = tuple((member.identifier, math.prod(Descriptor.dimensions(member)), DTYPES[type(member)]) for member in members if type(member) in DTYPES)
@@ -198,15 +195,13 @@ def content_fingerprint(
                 members = Descriptor.saved(block, lambda prop: prop != bpy.types.Image.bl_rna.properties["pixels"])
                 settings = msgspec.msgpack.encode((block.type, block.is_float))
                 packed = tuple(numpy.frombuffer(file.data, numpy.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
-                return combined(read_pixels(block), Snapshot.capture(block, Some(members))).map(
-                    lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed)))
-                )
+                return combined(read_pixels(block), Snapshot.capture(block, members)).map(lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed))))
 
     @cache
     def linked(link: bpy.types.NodeLink) -> Outcome[tuple[ContentHash, tuple[()]]]:
         source, outlet, target, inlet = endpoints(link)
         connection = msgspec.msgpack.encode((source.name, outlet.identifier, target.name, inlet.identifier, link.multi_input_sort_id))
-        return Snapshot.capture(link, Some(Descriptor.saved(link, lambda prop: not prop.is_readonly))).map(lambda snapshot: (content_hash(bpy.types.NodeLink, connection, snapshot), ()))
+        return Snapshot.capture(link, Descriptor.saved(link, lambda prop: not prop.is_readonly)).map(lambda snapshot: (content_hash(bpy.types.NodeLink, connection, snapshot), ()))
 
     def graph(owner: bpy.types.NodeTree | bpy.types.Node, tree: bpy.types.NodeTree, nodes: Iterable[bpy.types.Node]) -> Outcome[Option[ContentHash]]:
         ordered = sorted(nodes, key=lambda node: node.name)
@@ -279,7 +274,7 @@ def content_fingerprint(
         return sealed(
             block,
             (
-                capture(struct, Some(Descriptor.saved(struct, lambda prop: not (isinstance(prop, bpy.types.CollectionProperty) or (isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly)))))
+                capture(struct, Descriptor.saved(struct, lambda prop: not (isinstance(prop, bpy.types.CollectionProperty) or (isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly))))
                 for struct in (block, *shapes, *keys, *structs)
             ),
             (named,),
@@ -296,28 +291,22 @@ def content_fingerprint(
         )
 
     def members(block: bpy.types.ID) -> Outcome[Option[ContentHash]]:
-        def valued(descriptor: Descriptor) -> bool:
-            match descriptor.prop:
-                case bpy.types.CollectionProperty(fixed_type=fixed) | bpy.types.PointerProperty(fixed_type=fixed):
+        def linked(prop: bpy.types.Property) -> bool:
+            match prop:
+                case bpy.types.CollectionProperty(fixed_type=fixed) | bpy.types.PointerProperty(fixed_type=fixed, is_readonly=True):
                     return fixed is not None and (fixed.identifier == bpy.types.ID.__name__ or bpy_type(bpy.types.ID, fixed.identifier).is_ok())
                 case _:
-                    return True
+                    return False
 
-        native = Capture[Value | tuple[IdName | None, ...]](
-            block,
-            lambda descriptor, struct, _compound: Some(
-                tuple(option.of_optional(held).map(IdName.of).to_optional() for held in getattr(struct, descriptor.prop.identifier))
+        def named(descriptor: Descriptor) -> Value | tuple[IdName | None, ...]:
+            return (
+                tuple(option.of_optional(held).map(IdName.of).to_optional() for held in getattr(block, descriptor.prop.identifier))
                 if isinstance(descriptor.prop, bpy.types.CollectionProperty)
-                else descriptor.read(struct)
-            ),
-            valued=valued,
-            inactive=True,
-        )
-        captured = (
-            catch(native.tree, exception=ReferenceError)()
-            .map_error(partial(Fault.of, BlenderReason.REFUSED, block))
-            .map(lambda tree: (tree, references(block, {joined(owner, name): value for owner, held in tree.rows for name, value in held.rows})))
-        )
+                else descriptor.read(block)
+            )
+
+        blocks = {descriptor.path: named(descriptor) for descriptor in Descriptor.saved(block, linked, inactive=True)}
+        captured = Snapshot.capture(block, inactive=True).map(lambda snapshot: ((snapshot, blocks), references(block, {**snapshot.values, **blocks})))
         bones = (
             (msgspec.msgpack.encode(tuple((bone.path_from_id(), option.of_optional(bone.parent).map(lambda parent: parent.path_from_id()).to_optional()) for bone in block.bones)),)
             if isinstance(block, bpy.types.Armature)
@@ -331,10 +320,7 @@ def content_fingerprint(
         selection = Descriptor.saved(block, lambda prop: prop != bpy.types.Object.bl_rna.properties["modifiers"])
         return sealed(
             block,
-            (
-                captured.map(lambda part: (part[0], tuple(held for held in part[1] if held not in data)))
-                for captured in (capture(block, Some(selection)), *map(capture, block.modifiers[: len(earlier) + 1]))
-            ),
+            (captured.map(lambda part: (part[0], tuple(held for held in part[1] if held not in data))) for captured in (capture(block, selection), *map(capture, block.modifiers[: len(earlier) + 1]))),
             (msgspec.msgpack.encode(tuple(group.name for group in block.vertex_groups)),),
             needs=((held,) if block.vertex_groups else held for held in data),
         )

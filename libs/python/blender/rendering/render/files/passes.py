@@ -30,13 +30,13 @@ from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import FileItem, FileItems, FileLabels, render_layer, render_layers
 from rasm.render.formats import OutputFormat
 from rasm.render.paths.templates import OutputPath
-from rasm.render.view_layers.passes import add_used_passes, CryptomatteKind, DEPTH, Derived, enable_passes, Family, lobe_group, lobed, named_entities, PassFlags
+from rasm.render.view_layers.passes import add_used_passes, CryptomatteKind, Derived, enable_passes, Family, named_entities, PassFlags
 from rasm.render_jobs.outputs import Output, TextKey
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-NUKE_LAYERS: Final = MappingProxyType({"Image": "rgba", "Position": "Pworld", DEPTH.prop.name: "z"})
-NUKE_CHANNELS: Final = MappingProxyType({DEPTH.prop.name: "Z"})
+NUKE_LAYERS: Final = MappingProxyType({"Image": "rgba", "Position": "Pworld", PassFlags.depth.prop.name: "z"})
+NUKE_CHANNELS: Final = MappingProxyType({PassFlags.depth.prop.name: "Z"})
 PASS_FILES: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="passes", persistence=Persistence.USED)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -128,9 +128,8 @@ def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], camera: Option[bpy.types
     return rotated if axes == (1, 2, 3) else combine_xyz(*(-rotated[names[-axis]] if axis < 0 else rotated[names[axis]] for axis in axes))
 
 
-def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, live: bpy.types.Node, files: PassFiles, group: NodeGroup, flags: PassFlags) -> Outcome[tuple[FileSocket, ...]]:
+def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, live: bpy.types.Node, files: PassFiles, flags: PassFlags) -> Outcome[tuple[FileSocket, ...]]:
     """Returns sources layer files write in socket order, derived layers and ID images after, those left out by name missing."""
-    families = flags.families
     offered = {socket.name: socket for socket in live.outputs if socket.enabled and socket.name != "Alpha" and base_socket(type(socket)) in DATA_TYPES}
     outputs = {name: rendered.at(socket.identifier, type(socket)) for name, socket in offered.items()}
     spaces = {**dict.fromkeys(("Position", *files.world_vectors), VectorSpace.WORLD), "Normal": files.normals}
@@ -172,8 +171,9 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
 
     def totaled(family: Family) -> Outcome[FileSocket]:
         return (
-            lobed(families[family], outputs, group)
-            .to_result_with(lambda: missing(family.total))
+            flags
+            .lobed(family, outputs)
+            .bind(lambda found: found.to_result_with(lambda: missing(family.total)))
             .map(lambda summed: sourced(summed, key(type(family), family.name), family.total, bpy.types.NodeSocketColor, Output.BEAUTY))
         )
 
@@ -182,15 +182,18 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
             case Derived.DEPTH_MAP | Derived.INVERSE_DEPTH:
                 return (
                     option
-                    .of_optional(outputs.get(DEPTH.prop.name))
-                    .to_result_with(functools.partial(missing, DEPTH.prop.name))
+                    .of_optional(outputs.get(flags.depth.prop.name))
+                    .to_result_with(functools.partial(missing, flags.depth.prop.name))
                     .map(lambda read: Expr(kind=bpy.types.CompositorNodeNormalize, inputs=(("Value", read),)) if kind is Derived.DEPTH_MAP else 1.0 / read)
                     .map(lambda term: sourced(term, key(Derived, kind.name), kind.label, bpy.types.NodeSocketFloat, Output.DATA))
                 )
             case _:
                 lighting = kind.lighting
-                lit = tuple(found for family in families.values() for found in lobed(family, outputs, group, lighting=lighting).to_list())
-                return Ok(sourced(sum(lit[1:], lit[0]), key(Derived, kind.name), kind.label, bpy.types.NodeSocketColor, Output.BEAUTY) if lit else None)
+                return (
+                    accumulated(flags.lobed(family, outputs, lighting=lighting) for family in Family)
+                    .map(lambda found: tuple(light for held in found for light in held.to_list()))
+                    .map(lambda lit: sourced(sum(lit[1:], lit[0]), key(Derived, kind.name), kind.label, bpy.types.NodeSocketColor, Output.BEAUTY) if lit else None)
+                )
 
     def identified(entity: CryptomatteKind, name: str) -> Outcome[FileSocket | None]:
         source = f"{layer.name}.{entity.pass_name}"
@@ -285,9 +288,7 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
     )
 
 
-def _pass_group(
-    scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Outcome[OutputPath], tree: bpy.types.NodeTree | None, namespace: str, flags: PassFlags, lobe: NodeGroup, /
-) -> Outcome[NodeGroup]:
+def _pass_group(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Outcome[OutputPath], tree: bpy.types.NodeTree | None, namespace: str, flags: PassFlags, /) -> Outcome[NodeGroup]:
     """Declares the group that reads each layer and holds its File Output nodes, and passes the picture on."""
     held = () if tree is None else KeyedTree.of(tree, namespace).nodes.values()
     keys = {layer.name: f"layer_{index}" for index, layer in enumerate(layer for layer in scene.view_layers if layer.name in files)}
@@ -304,7 +305,7 @@ def _pass_group(
             border = Node(kind=bpy.types.NodeFrame, members={"label": layer.name, **colored})
             return msgspec.structs.replace(graph, nodes={prefix: border, **{name: msgspec.structs.replace(node, parent=prefix) for name, node in graph.nodes.items()}})
 
-        return sources(scene, layer, rendered, source, chosen, lobe, flags).bind(placed).bind(lambda outputs: Graph.of(bpy.types.CompositorNodeTree, rendered, *outputs)).map(framed)
+        return sources(scene, layer, rendered, source, chosen, flags).bind(placed).bind(lambda outputs: Graph.of(bpy.types.CompositorNodeTree, rendered, *outputs)).map(framed)
 
     def grouped(frames: dict[str, Graph]) -> Outcome[NodeGroup]:
         passed = NodeGroup.of(PASS_FILES.key, Interface(outputs=(COLOR_RESULT,), inputs=(COLOR_INPUT,)), {COLOR_RESULT.key: group_input(COLOR_INPUT)}, bpy.types.CompositorNodeTree)
@@ -337,8 +338,7 @@ def reconcile_passes(scene: bpy.types.Scene, files: Mapping[str, PassFiles], pat
             unknown
             .bind(lambda _: enable_passes(scene, requests, scope=rollback))
             .bind(lambda _: add_used_passes(scene, layers=layers, scope=rollback))
-            .bind(lambda _: lobe_group())
-            .bind(lambda lobe: _pass_group(scene, files, path, tree, namespace, flags, lobe))
+            .bind(lambda _: _pass_group(scene, files, path, tree, namespace, flags))
             .bind(installed),
             rollback,
             scope,

@@ -408,7 +408,7 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
     body, metal, (least, most) = maps.reach("base_color"), maps.reach("conductor")[:, :3], maps.reach("base_metalness")
     parted = least[0] < 1.0 and most[0] > 0.0 and not numpy.array_equal(body[:, :3] * body[:, 3:], metal)
     share, bands = surface.haze[..., :3], maps.reach("haze")
-    terms = surface.terms | ({"base_color": maps["base_color"][..., :3] * maps["base_color"][..., 3:], "conductor_color": maps["conductor"][..., :3]} if parted else {})
+    terms = surface.terms | ({"base_color": maps.returned, "conductor_color": maps["conductor"][..., :3]} if parted else {})
     return {
         **{term: converted(plane) if plane.shape[-1] == 3 and term not in _SIGNED else plane for term, plane in terms.items()},
         **{name: maps[name] for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs and name != "coat_height"},

@@ -120,4 +120,4 @@ def field_numeric(annotation: object, /) -> Option[Callable[[float], Value]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FieldInfo", "FilePath", "field_cases", "holds_file"]
+__all__ = ["FilePath"]

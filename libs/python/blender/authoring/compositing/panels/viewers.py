@@ -25,7 +25,7 @@ from rasm.addons.screens.image_editor import shown_image
 from rasm.addons.screens.quads import PickPoint, rectangle_picker
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
-from rasm.compositing.effects.entries import EXECUTING, PlacedEffect, VIEWER
+from rasm.compositing.effects.entries import PlacedEffect, VIEWER
 from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.compositing.preparation.graph import captured_input
 from rasm.datablocks.ids.ownership import OwnershipTag
@@ -44,7 +44,6 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.capture.color_origins import entering_space
-from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
 if TYPE_CHECKING:
@@ -126,7 +125,9 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
                 entering_space(config, entry, source.identifier)
                 .to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="encoding colorspace"))
                 .bind(lambda space: (Ok(NOTHING) if native else captured_scene_source(config, space)).map(lambda encoding: (space, encoding)))
-                .bind(lambda found: connected_viewer(addon, entry, keyed_nodes, source).bind(lambda _: captured_input(addon, scene, entry, found[0])).map(partial(queued, found[1])))
+                .bind(
+                    lambda found: connected_viewer(addon, entry, keyed_nodes, source).bind(lambda _: captured_input(scene, entry, found[0], namespace=addon.manifest.id)).map(partial(queued, found[1]))
+                )
             )
 
         return combined(
@@ -197,8 +198,8 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         return viewed.map(lambda _: Finished())
 
     def declarations(self, _addon: Addon) -> Declarations:
-        """Acquires pending deliveries and native prefix isolation resources."""
-        return self._pending, RENDERS, EXECUTING
+        """Acquires the pending deliveries."""
+        return (self._pending,)
 
 
 class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -343,4 +344,4 @@ READ: Final = ViewerRead()
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["READ", "Measure", "ViewTarget", "ViewerRead", "Viewers", "viewer_image"]
+__all__ = ["READ", "Measure"]

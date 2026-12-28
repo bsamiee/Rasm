@@ -275,4 +275,4 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FRAME_READS", "CameraFrame", "GraphInputs", "GroupContext", "effect_group"]
+__all__ = ["GraphInputs"]

@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from typing import Annotated, override
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, NOTHING, Ok, option
 
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
@@ -63,7 +63,7 @@ class InDesignEditor(Condition, frozen=True, kw_only=True):
     """Whether the editor shows the nodes of a design with a shared design active."""
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         match context.space_data:
             case bpy.types.SpaceNodeEditor(tree_type=kind, edit_tree=bpy.types.NodeTree() as tree) if kind == TREE:
                 return isinstance(tree.nodes.active, GroupNode) or len(context.space_data.path) > 1

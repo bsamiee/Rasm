@@ -1,4 +1,4 @@
-"""Rig radiometry, metering, angles, matching to a picture, color grading and the rig catalog."""
+"""Rig radiometry, metering, angles, measured fixtures, matching to a picture, color grading and the rig catalog."""
 
 import math
 
@@ -8,9 +8,8 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.lighting_design.errors import LightingReason
 from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Emitter, Light, LightRole, Point, Spot, Sun
-from rasm.lighting_design.rigs.placement import LUMENS_PER_WATT, PlacedLight, Rig
+from rasm.lighting_design.rigs.placement import Fixture, LUMENS_PER_WATT, PlacedLight, Rig
 from rasm.lighting_design.rigs.presets import daylight, Matched, RIGS
 from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.records.faults import Reason
@@ -66,7 +65,7 @@ def test_lamp_power_follows_the_solid_angle_its_shape_spans(emitter: Emitter, fl
     """A disk spanning 60 degrees reaches its tangent and a ball its sine, a panel emits over a half sphere and a bulb over a whole one."""
     placed = PlacedLight(light=Light(emitter=emitter, size=math.pi / 3.0), distance=3.5, irradiance=7.0)
     assert settled(placed.power) == pytest.approx(7.0 if flux is None else 7.0 * 3.5**2 * flux, rel=1e-12)
-    assert placed.width == pytest.approx(2.0 * 3.5 * half, rel=1e-12)
+    assert placed.light.width(3.5) == pytest.approx(2.0 * 3.5 * half, rel=1e-12)
 
 
 @pytest.mark.parametrize("aspect", [1.0, 4.0])
@@ -88,7 +87,29 @@ def test_grid_concentrates_a_panel_by_its_normalized_falloff() -> None:
 @pytest.mark.parametrize("light, distance", [(Light(emitter=Point()), 1e200), (Light(size=0.0), 1.0)])
 def test_power_no_lamp_can_have_is_a_fault(light: Light, distance: float) -> None:
     """A distance past float64 and a panel without area each refuse."""
-    refused(PlacedLight(light=light, distance=distance, irradiance=1e200).power, LightingReason.OVERFLOW)
+    refused(PlacedLight(light=light, distance=distance, irradiance=1e200).power, Reason.OUTSIDE)
+
+
+# --- [FIXTURES]
+
+
+@pytest.mark.parametrize("offset, location, radius, watts_per_pi", [((3.0, -4.0, 12.0), (3.0, 12.0, 4.0), 3.0, 890.0), ((3.0, -4.0, 0.0), (3.0, 0.0, 4.0), 12.0, 845.0)])
+def test_fixture_places_a_measured_disk_at_its_actual_offset_and_power(offset: tuple[float, float, float], location: tuple[float, float, float], radius: float, watts_per_pi: float) -> None:
+    """Both disks deliver five watts per square meter, including one with radius exceeding its axial distance."""
+    watts = watts_per_pi * math.pi
+    light = settled(Fixture(role=LightRole.FILL, offset=offset, width=2.0 * radius, power=watts, temperature=4800.0).placed())
+    assert light.light.location(light.distance) == pytest.approx(location)
+    assert light.light.width(light.distance) == pytest.approx(2.0 * radius)
+    assert light.irradiance == pytest.approx(5.0)
+    assert settled(light.power) == pytest.approx(watts)
+
+
+def test_measured_rig_states_the_key_in_lux_and_the_rest_in_stops_against_it() -> None:
+    """The same lamp at twice the distance falls close to two stops, as its disk spans little of the view."""
+    key = Fixture(role=LightRole.KEY, offset=(0.0, -10.0, 0.0), power=101.0 * math.pi, width=2.0)
+    rig = settled(Rig.measured(key, Fixture(role=LightRole.FILL, offset=(-20.0, 0.0, 0.0), power=101.0 * math.pi, width=2.0)))
+    assert rig.illuminance == pytest.approx(LUMENS_PER_WATT)
+    assert [light.stops for light in rig.lights] == pytest.approx([0.0, math.log2(101.0 / 401.0)])
 
 
 # --- [ANGLES]
@@ -170,8 +191,8 @@ def test_shares_of_a_stated_lux_add_up_on_a_card_facing_up(ocio_config: PyOpenCo
 def test_flag_stands_between_the_lamps_and_the_target(ocio_config: PyOpenColorIO.Config) -> None:
     """A flag spanning 60 degrees two radii from a 0.1 m target is 0.231 m wide."""
     (card,) = settled(Rig(cards=(Card(elevation=math.radians(30.0), size=math.radians(60.0)),)).place(0.1, ocio_config)).cards
-    assert (card.distance, card.width) == pytest.approx((0.2, 0.4 / math.sqrt(3.0)))
-    assert card.location == pytest.approx((0.0, 0.1, 0.1 * math.sqrt(3.0)))
+    assert (card.distance, card.card.width(card.distance)) == pytest.approx((0.2, 0.4 / math.sqrt(3.0)))
+    assert card.card.location(card.distance) == pytest.approx((0.0, 0.1, 0.1 * math.sqrt(3.0)))
 
 
 # --- [MATCHING]
@@ -188,33 +209,37 @@ def test_shadowless_picture_gives_a_sky_alone(hardness: float) -> None:
 def test_matched_fill_keeps_the_contrast_of_the_picture_or_the_stops_given() -> None:
     """The fill stands across the camera axis at minus the picture's contrast unless stops are stated."""
     reading = _reading(contrast=2.75, direction=(0.6, 0.2))
-    followed, stated = (settled(Matched(count=2, fill=fill, rim=None, ambient=None).arrange(reading)).lights for fill in (None, -0.5))
+    followed, stated = (settled(Matched(count=2, fill=fill).arrange(reading)).lights for fill in (None, -0.5))
     assert followed[1].azimuth == pytest.approx(-followed[0].azimuth, abs=1e-12)
     assert (followed[1].stops, stated[1].stops) == pytest.approx((-2.75, -0.5), abs=1e-12)
 
 
-def test_matched_lamps_span_the_angle_the_rig_states_whatever_the_picture() -> None:
-    """A contrasty picture and a flat one give the key its stated size, and the rim and the accents theirs."""
-    palette = tuple(PaletteEntry(color=numpy.array([0.4, 0.4, 0.4]), position=(0.5, 0.5), share=0.5) for _ in range(2))
-    matched = Matched(count=4, size=math.radians(30.0), rim_size=math.radians(12.0), ambient=None)
-    for contrast, hardness in ((3.0, 0.5), (0.0, 4.0)):
-        key, _, rim, accent = settled(matched.arrange(_reading(contrast=contrast, hardness=hardness, rim=Some((0.9, 0.6, 0.3)), backlight=Some(0.0), palette=palette))).lights
-        assert [math.degrees(light.size) for light in (key, rim, accent)] == pytest.approx([30.0, 12.0, 12.0])
+def test_matched_lamps_keep_what_the_rig_stands_in_each_role() -> None:
+    """A picture moves, tints and dims a gridded strip and leaves its shape, a top light stays where the rig has it, and a flag and a bounce follow the key."""
+    strip = Area(shape="RECTANGLE", aspect=0.25, spread=math.radians(40.0))
+    lamps = tuple(Light(role=role, emitter=strip, size=math.radians(30.0), azimuth=0.1, elevation=1.2) for role in (LightRole.KEY, LightRole.TOP, LightRole.RIM))
+    rig = Rig(lights=lamps, cards=(Card(azimuth=0.5), Card(azimuth=0.1 + math.pi, color=(0.9, 0.9, 0.9))))
+    key, top, rim = settled(Matched(rig=rig).arrange(_reading(rim=Some((0.9, 0.6, 0.3)), backlight=Some(-0.25)))).lights
+    assert all((lamp.emitter, lamp.size) == (strip, math.radians(30.0)) for lamp in (key, top, rim))
+    assert (top.azimuth, top.elevation, top.stops) == (0.1, 1.2, 0.0)
+    flag, bounce = settled(Matched(rig=rig).arrange(_reading())).cards
+    assert flag.azimuth - key.azimuth == pytest.approx(0.4)
+    assert abs(bounce.azimuth - key.azimuth) == pytest.approx(math.pi)
 
 
 def test_rim_stands_opposite_the_key_with_both_stops() -> None:
     """The rim adds its offset to the picture's backlight."""
-    (key, _, rim) = settled(Matched(rim=0.5, ambient=None).arrange(_reading(rim=Some((0.9, 0.6, 0.3)), backlight=Some(-0.25)))).lights
+    matched = Matched(rig=Rig(lights=(Light(), Light(role=LightRole.RIM, stops=0.5))))
+    key, rim = settled(matched.arrange(_reading(rim=Some((0.9, 0.6, 0.3)), backlight=Some(-0.25)))).lights
     assert rim.role is LightRole.RIM
     assert (rim.direction[0], rim.direction[2]) == pytest.approx((-key.direction[0], -key.direction[2]), abs=1e-12)
     assert rim.stops == pytest.approx(0.25, abs=1e-12)
 
 
-@pytest.mark.parametrize("rim_offset, reading_rim, reading_backlight", [(None, Some((0.9, 0.6, 0.3)), Some(-0.25)), (0.5, NOTHING, Some(-0.25)), (0.5, Some((0.9, 0.6, 0.3)), NOTHING)])
-def test_rim_is_left_out_when_any_of_its_inputs_is_absent(rim_offset: float | None, reading_rim: Option[tuple[float, float, float]], reading_backlight: Option[float]) -> None:
-    """No offset, no rim color or no backlight alone removes it."""
-    rig = settled(Matched(count=4, rim=rim_offset, ambient=None).arrange(_reading(rim=reading_rim, backlight=reading_backlight)))
-    assert not any(light.role is LightRole.RIM for light in rig.lights)
+@pytest.mark.parametrize("rim, backlight", [(NOTHING, Some(-0.25)), (Some((0.9, 0.6, 0.3)), NOTHING)])
+def test_rim_is_left_out_where_the_picture_shows_none(rim: Option[tuple[float, float, float]], backlight: Option[float]) -> None:
+    """No rim color or no backlight alone removes it."""
+    assert not any(light.role is LightRole.RIM for light in settled(Matched(count=4).arrange(_reading(rim=rim, backlight=backlight))).lights)
 
 
 def test_accents_follow_the_palette_past_the_key_up_to_the_lamp_count() -> None:
@@ -225,7 +250,7 @@ def test_accents_follow_the_palette_past_the_key_up_to_the_lamp_count() -> None:
         PaletteEntry(color=numpy.array([0.1, 0.1, 0.2]), position=(0.0, 1.0), share=0.2),
     )
     reading = _reading(rim=Some((0.8, 0.8, 0.8)), backlight=Some(0.0), palette=palette)
-    full, cut = (settled(Matched(count=count, ambient=None).arrange(reading)).lights for count in (5, 3))
+    full, cut = (settled(Matched(count=count).arrange(reading)).lights for count in (5, 3))
     assert tuple(light.role for light in full) == (LightRole.KEY, LightRole.FILL, LightRole.RIM, LightRole.ACCENT, LightRole.ACCENT)
     assert cut == full[:3]
     assert [(accent.azimuth, accent.elevation, accent.stops) for accent in full[3:]] == [
@@ -240,9 +265,10 @@ def test_picture_lit_from_one_side_places_a_rig_two_stops_apart(ocio_config: PyO
     plane[:, 12:] = 0.5
     (reading,) = settled(Lighting().read(ocio_config, plane)).to_list()
     assert reading.contrast == pytest.approx(2.0)
-    matched = Matched(rig=Rig(illuminance=8.0 * LUMENS_PER_WATT, distance=3.0), count=2, fill=-1.0, rim=None, ambient=2.0)
+    lamps = (Light(), Light(role=LightRole.FILL))
+    matched = Matched(rig=Rig(illuminance=8.0 * LUMENS_PER_WATT, distance=3.0, lights=lamps, ambient=AmbientLight(stops=2.0)), fill=-1.0)
     placed = settled(settled(matched.arrange(reading)).place(2.0, ocio_config))
-    assert [math.hypot(*light.location) for light in placed.lights] == pytest.approx([6.0, 6.0])
+    assert [light.distance for light in placed.lights] == pytest.approx([6.0, 6.0])
     assert [light.irradiance for light in placed.lights] == pytest.approx([8.0, 4.0])
     assert placed.background is not None
     assert (placed.background.strength, *placed.background.color) == pytest.approx((8.0 / math.pi, 1.0, 1.0, 1.0), abs=1e-6)
@@ -274,12 +300,20 @@ def test_color_strength_and_saturation_transform_light_colors(ocio_config: PyOpe
     assert boosted[0] > source[0]
 
 
+def test_a_gel_covers_every_lamp_and_the_sky(ocio_config: PyOpenColorIO.Config) -> None:
+    """Each primary of the graded colors is multiplied by its own number."""
+    rig = Rig(color_strength=1.0, lights=(Light(color=(0.8, 0.3, 0.1)),), ambient=AmbientLight(color=(0.2, 0.4, 0.8)))
+    placed = settled(rig.place(1.0, ocio_config, gel=(0.5, 1.0, 0.0)))
+    assert placed.background is not None
+    assert (*placed.lights[0].light.color, *placed.background.color) == pytest.approx((0.4, 0.3, 0.0, 0.1, 0.4, 0.0), abs=1e-6)
+
+
 @pytest.mark.parametrize(
     "rig, radius", [(Rig(illuminance=1e200, lights=(Light(stops=800.0),)), 1.0), (Rig(distance=1e200), 1e200), (Rig(illuminance=1e200, lights=(), ambient=AmbientLight(stops=800.0)), 1.0)]
 )
 def test_light_past_float64_is_a_fault(ocio_config: PyOpenColorIO.Config, rig: Rig, radius: float) -> None:
     """A lamp, a distance and a sky past float64 each refuse."""
-    refused(rig.place(radius, ocio_config), LightingReason.OVERFLOW)
+    refused(rig.place(radius, ocio_config), Reason.OUTSIDE)
 
 
 # --- [CATALOG]

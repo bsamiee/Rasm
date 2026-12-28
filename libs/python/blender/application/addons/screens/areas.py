@@ -21,7 +21,7 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.theme import Metrics
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator, OperatorFunction, OperatorValue
-from rasm.datablocks.rna.conditions import Condition, satisfied
+from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
@@ -223,7 +223,7 @@ class AreaQuery(msgspec.Struct, frozen=True, kw_only=True):
     def matches(self, area: bpy.types.Area) -> bool:
         """Returns whether an area's active editor meets the query in the current context."""
         active = area.spaces.active
-        return isinstance(active, self.space) and self.ui_type in {None, area.ui_type} and satisfied(option.of_optional(self.shows), bpy.context, Some(active))
+        return isinstance(active, self.space) and self.ui_type in {None, area.ui_type} and (self.shows is None or self.shows.holds(bpy.context, active))
 
     def areas(self, windows: Iterable[bpy.types.Window] | None = None) -> tuple[EditorArea, ...]:
         """Returns matching areas of the windows, every open one by default, largest first."""

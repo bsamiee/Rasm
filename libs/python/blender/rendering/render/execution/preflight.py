@@ -5,7 +5,7 @@ from math import prod
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import gpu
 import msgspec
@@ -54,11 +54,11 @@ class ShaderChoice(bpy.types.PropertyGroup):
 class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Audit operators and dispatch condition."""
 
-    condition: ClassVar[conditions.AllOf] = (
+    condition: ClassVar[conditions.Condition] = (
         SAVED_FILE
         & conditions.Count(
             collection=Descriptor(root=bpy.types.Scene, prop=bpy.types.Scene.bl_rna.properties["view_layers"]),
-            where=Some(conditions.Equals(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"]))),
+            where=conditions.Equals(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"])),
         )
         & ~conditions.JobRunning(kind="RENDER")
     )

@@ -36,8 +36,9 @@ from rasm.records.files import RecordFile, Update
 from rasm.records.hashes import content_hash
 from rasm.records.names import label
 from rasm.records.transactions import commit
+from rasm.render.capture.results import RENDERS
 from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
-from rasm.render.execution.renderers import NativeRenderer, Renderer
+from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.jobs import prepared
@@ -77,7 +78,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     """
 
     sets: RenderSet[C]
-    render: Renderer = NativeRenderer()
+    render: Renderer = NATIVE_RENDERER
     temporal: FollowUp | None = None
     planning: Callable[[Addon, Plan], Outcome[Plan]] | None = None
     preparing: Callable[[Addon, Plan], Outcome[Plan]] | None = None
@@ -233,7 +234,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers queue state, render sets, framing, output routing, and the renderer."""
-        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *FileOutputs.prerequisites, *self.render.prerequisites)
+        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *FileOutputs.prerequisites, RENDERS)
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Registers commands and the queue observation started after each registration and file load."""

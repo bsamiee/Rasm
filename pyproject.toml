@@ -400,7 +400,10 @@ environments          = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
 ]
-override-dependencies = ["honeybee-openstudio; sys_platform != 'win32'"]                                                                     # `lbt-honeybee` requires it on every system, and its `openstudio` pin has no Windows wheel, which held Windows at old Ladybug Tools releases
+override-dependencies = [
+    "honeybee-openstudio; sys_platform != 'win32'",                                                                                          # `lbt-honeybee` requires it on every system, and its `openstudio` pin has no Windows wheel, which held Windows at old Ladybug Tools releases
+    "tenacity>=9.2",                                                                                                                         # `luigi`, which `queenbee-local` brings, asks for one below 9, and `rasm-records` names an argument of 9.2
+]
 prerelease            = "allow"
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
@@ -604,10 +607,10 @@ skip-magic-trailing-comma = true
 # --- [TARGET_VERSIONS]
 
 [tool.ruff.per-file-target-version]
-"tests/libs/python/graphics/imaging-stubs/*.py"                                                                                                                       = "py313"
-"{libs/python/{data,graphics/{bindings,imaging-stubs,solvers,visual_effects},observability,terminal},products/developer/refurb,tests/support/python/testing}/**/*.py" = "py313" # Distributions both uv roots install
-"products/cli/mahak/**/*.py"                                                                                                                                          = "py313" # Member of the Blender uv root, whose libraries it measures with
-"{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py"                                                                                               = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
+"tests/libs/python/graphics/imaging-stubs/*.py"                                                                       = "py313"
+"{libs/python/{data,graphics,observability,terminal},products/developer/refurb,tests/support/python/testing}/**/*.py" = "py313" # Distributions both uv roots install
+"products/cli/mahak/**/*.py"                                                                                          = "py313" # Member of the Blender uv root, whose libraries it measures with
+"{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py"                                               = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 # --- [LINT]
 

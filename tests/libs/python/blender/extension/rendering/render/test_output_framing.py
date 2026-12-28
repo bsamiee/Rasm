@@ -1,12 +1,14 @@
-"""Render overscan, output paths, format settings, and proxy pixels."""
+"""Render overscan, camera framing, output paths, format settings, and proxy pixels."""
 
 from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
 import bpy
+from bpy_extras.object_utils import world_to_camera_view
 from expression import Error, NOTHING, Ok, Some
 import gpu
+from mathutils import Vector
 import numpy
 import PyOpenColorIO
 import pytest
@@ -21,6 +23,7 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
+from rasm.render.cameras.framing import framed, widened
 from rasm.render.errors import RenderReason
 from rasm.render.execution.preflight import preflight
 from rasm.render.files.passes import node_paths
@@ -103,6 +106,46 @@ def test_framing_bounds_overscan_grown_and_recovery(camera_scene: bpy.types.Scen
     refused(too_small.rendered(), Reason.OUTSIDE)
     too_large = Framing(resolution_x=65536, resolution_y=65536, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=Whole(overscan=0.5))
     refused(too_large.rendered(), Reason.OUTSIDE)
+
+
+def test_cameras_widened_and_framed(scene: bpy.types.Scene) -> None:
+    """`widened` preserves center on PERSP/ORTHO and returns `NOTHING` on PANO; `framed` fits clip planes."""
+    persp = bpy.data.cameras.new("PerspCam")
+    persp.sensor_width = 36.0
+    persp.shift_x = 0.2
+    persp.shift_y = -0.1
+    snap_p = widened(persp, 2.0)
+    assert snap_p.is_some()
+    settled(snap_p.value.apply(persp).outcome)
+    assert persp.sensor_width == pytest.approx(72.0)
+    assert persp.shift_x == pytest.approx(0.1)
+    assert persp.shift_y == pytest.approx(-0.05)
+
+    ortho = bpy.data.cameras.new("OrthoCam")
+    ortho.type = "ORTHO"
+    ortho.ortho_scale = 5.0
+    snap_o = widened(ortho, 1.5)
+    assert snap_o.is_some()
+    settled(snap_o.value.apply(ortho).outcome)
+    assert ortho.ortho_scale == pytest.approx(7.5)
+
+    pano = bpy.data.cameras.new("PanoCam")
+    pano.type = "PANO"
+    assert widened(pano, 1.2) == NOTHING
+
+    cam_obj = bpy.data.objects.new("FitCam", persp)
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    pts = numpy.array([[-1.0, 0.0, -1.0], [1.0, 0.0, 1.0], [0.0, 2.0, 0.0]], dtype=numpy.float32)
+    settled(framed(cam_obj, pts, depsgraph))
+    evaluated = cam_obj.evaluated_get(depsgraph)
+    depths = tuple(world_to_camera_view(scene, evaluated, Vector(point.tolist())).z for point in pts)
+    assert persp.clip_start <= min(depths) < max(depths) <= persp.clip_end
+    assert (persp.clip_start, persp.clip_end) == pytest.approx((min(depths), max(depths)), abs=1e-5)
+    refused(framed(cam_obj, numpy.array([[0.0, 0.0, 0.0]], dtype=numpy.float32), depsgraph), Reason.OUTSIDE)
+    refused(framed(cam_obj, numpy.array([[numpy.nan, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=numpy.float32), depsgraph), Reason.OUTSIDE)
 
 
 @pytest.mark.parametrize("device", ["GPU", "CPU"])

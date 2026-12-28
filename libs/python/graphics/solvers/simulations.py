@@ -58,17 +58,17 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Texture with the record that places it in the scene and states its unit, or a fault for a quantity the solver does not have.
         """
         function, records = f"simulation_{solver.kind}_field_read", self.library.records
-        record = records.types.structure("field_volume")()
+        record = records.types.structure("field_picture")()
 
         def read(argument: Parameter, /) -> Outcome[object]:
             match argument:
-                case Parameter(type="field_volume"):
+                case Parameter(type="field_picture"):
                     return Ok(record)
                 case _:
                     return self._argument(argument, solver, quantity)
 
         def placed(_: None, /) -> Outcome[Volume]:
-            address = record.volume.texture
+            address = record.picture.texture
             if address is None:
                 return Error(Fault.of(Reason.ABSENT, solver.kind, member=quantity))
             return self.queue.texture(address, keeper=self).map(lambda texture: Volume(texture=texture, native=record))

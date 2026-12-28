@@ -2,9 +2,9 @@
 
 from typing import Annotated, Final, override
 
-import bpy
 import msgspec
 
+from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.emission import Emission, Incandescence, OptionalEmission, SpectrumKind
@@ -28,7 +28,7 @@ class Smoke(msgspec.Struct, frozen=True, kw_only=True):
 
     use: PanelToggle = False
     density: Annotated[Input[NonNegative], msgspec.Meta(description="Thickness where the texture is densest, 1 letting about a third of the light through", extra={"usual": (0.0, 5.0)})] = 2.0
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear light the smoke scatters")] = (0.04, 0.04, 0.04, 1.0)
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear light the smoke scatters")] = (0.04, 0.04, 0.04, 1.0)
 
 
 class EllipticFalloff(msgspec.Struct, frozen=True, kw_only=True):

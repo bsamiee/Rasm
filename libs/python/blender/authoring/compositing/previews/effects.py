@@ -36,6 +36,7 @@ from rasm.records.faults import accumulated, combined, Faults, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume
 from rasm.render.capture.results import RENDERS, ResultRead
+from rasm.render.execution.render import private_scenes
 from rasm.render.previews.compositor import RoutedEntry
 from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
 from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
@@ -160,7 +161,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             )
 
         def invalidated(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
-            seq.iter(lambda state: state.invalidated())(option.of_optional(self.states[addon].get(IdReference.of(scene))).filter(lambda _: scene.session_uid not in RENDERS[addon].private).to_list())
+            seq.iter(lambda state: state.invalidated())(option.of_optional(self.states[addon].get(IdReference.of(scene))).filter(lambda _: scene.session_uid not in private_scenes()).to_list())
             return Ok(None)
 
         return (

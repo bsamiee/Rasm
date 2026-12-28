@@ -36,10 +36,10 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension:
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceImageEditor)
     shown = window.native
-    readings = extension.module("rasm.review.readings")
-    overlay = extension.vendored(Overlay)(area=readings.IMAGE_AREA, read=lambda metrics: readings.loupe_read(addon, metrics), draw=readings.LoupeState.drawn)
-    _, draw = overlay.acquired(addon, region="WINDOW")
+    readings, scopes = extension.module("rasm.review.readings"), extension.module("review.image_editor").scopes
     switches = settled(readings.SETTINGS.bound(addon)).struct(shown.screen)
+    overlay = extension.vendored(Overlay)(area=readings.IMAGE_AREA, read=lambda _metrics: scopes.magnified(addon, switches), draw=readings.LoupeState.drawn)
+    _, draw = overlay.acquired(addon, region="WINDOW")
 
     width, height = 3840, 2160
     colors = ((0.125, 0.25, 0.5), (0.75, 0.375, 0.125))

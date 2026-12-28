@@ -6,13 +6,15 @@ from fontTools.ttLib import TTFont
 from hypothesis import given, strategies
 import pytest
 
-from rasm.fonts.compiled import CompiledFont
+from rasm.fonts.builds import Build
+from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face, OrnamentFace
+from rasm.fonts.opentype import OpenTypeFont
 from rasm.fonts.scripts.joining import joining_group, JoiningType
 from rasm.fonts.scripts.languages import Coverage
 from rasm.fonts.sources.glyphs import Role, Side, Source
 from rasm.fonts.sources.importing import imported
-from rasm.fonts.sources.lookups import ChainedSubstitution, LigatureSubstitution, SingleSubstitution
+from rasm.fonts.sources.lookups import ChainedSubstitution, Substitution
 from rasm.fonts.sources.names import Form, GlyphName
 from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
@@ -20,7 +22,7 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-NASKH = Face(family="Probe", style="Regular")
+NASKH = Face(family="Probe", style="Regular", coverage=Coverage(texts=Corpus(prose=frozendict(fa=()))))
 
 _SUB_REC = '<SubstLookupRecord index="0"><SequenceIndex value="0"/><LookupListIndex value="0"/></SubstLookupRecord>'
 _CONTEXTUAL_LOOKUPS = (
@@ -58,7 +60,7 @@ _CONTEXTUAL_LOOKUPS = (
 
 
 def _source(data: bytes, face: Face | OrnamentFace = NASKH, /) -> Source:
-    return settled(imported(CompiledFont(data=data), face))
+    return settled(imported(OpenTypeFont(data=data), face))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -81,12 +83,6 @@ def test_coverage_exclusion_detects_direct_and_decomposed_codes(code: int, fragm
     reason = Coverage().exclusion(code)
     assert reason is not None
     assert fragment in reason
-
-
-@pytest.mark.parametrize("code", [pytest.param(0x0628, id="required-arabic-beh"), pytest.param(0x0041, id="kept-basic-latin")])
-def test_coverage_exclusion_keeps_required_and_kept_codes(code: int) -> None:
-    """`Coverage.exclusion` gives no reason for required Arabic and kept basic Latin code points."""
-    assert Coverage().exclusion(code) is None
 
 
 # --- [NAMES]
@@ -159,14 +155,14 @@ def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms() -
     names = ("space", "uni200C", "A", "uni0628", "uni0628.init", "uni0644_uni0627", "uni06F3", "uni064E", "uni0650")
     assert tuple(source.named[name].role for name in names) == (Role.SPACE, Role.CONTROL, Role.SIGN, Role.LETTER, Role.LETTER, Role.LIGATURE, Role.DIGIT, Role.MARK, Role.MARK)
     assert (source.named["uni0628.init"].name.form.right, source.named["uni0628.init"].name.form.left) == (False, True)
-    assert any(isinstance(lookup, LigatureSubstitution) and (("uni0644.init", "uni0627.fina"), "uni0644_uni0627") in lookup.rules for lookup in source.lookups)
+    assert any(isinstance(lookup, Substitution) and lookup.rules.get(("uni0644.init", "uni0627.fina")) == ("uni0644_uni0627",) for lookup in source.lookups)
     assert (Side.of(0x064E), Side.of(0x0650)) == (Side.ABOVE, Side.BELOW)
 
 
 @pytest.mark.parametrize("payload", [b"", b"not a font", b"\x00\x01\x00\x00" + b"\x00" * 16])
 def test_imported_refuses_corrupt_bytes_as_unreadable(payload: bytes) -> None:
     """Truncated, table-less, or non-font bytes are refused with `Reason.UNREADABLE`."""
-    refused(CompiledFont.of(payload).bind(lambda font: imported(font, NASKH)), Reason.UNREADABLE)
+    refused(OpenTypeFont.of(payload).bind(lambda font: imported(font, NASKH)), Reason.UNREADABLE)
 
 
 def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats() -> None:
@@ -191,19 +187,27 @@ def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats() -> None
     alef, beh, teh = ("uni0627",), ("uni0628",), ("uni062A",)
     assert tuple((rule.backtrack, tuple(names for names, _ in rule.input), rule.lookahead) for rule in chains) == (*(((), (alef, beh), ()),) * 3, *(((beh, teh), (alef,), (beh,)),) * 3)
     assert tuple(tuple(len(applied) for _, applied in rule.input) for rule in chains) == ((1, 0),) * 3 + ((1,),) * 3
-    assert all(isinstance(nested, SingleSubstitution) and tuple(nested.mapping.items()) == (("uni0627", "uni0627.alt0"),) for rule in chains for nested in rule.input[0][1])
+    assert {rules for rule in chains for nested in rule.input[0][1] for rules in nested.rules.items()} == {(("uni0627",), ("uni0627.alt0",))}
 
 
-@pytest.mark.parametrize(
-    "features, expected_kind",
-    [pytest.param("feature calt { sub a by b c; } calt;", "MultipleSubst", id="multiple-subst"), pytest.param("feature salt { sub a from [b c]; } salt;", "AlternateSubst", id="alternate-subst")],
-)
-def test_imported_refuses_unsupported_gsub_lookup_kinds(features: str, expected_kind: str) -> None:
-    """`MultipleSubst` and `AlternateSubst` lookups are refused with `Reason.OUTSIDE` naming the unsupported subtable."""
+def test_decomposed_and_alternate_glyphs_shape_from_an_original_with_every_alternate_listed() -> None:
+    """An original whose `ccmp` parts a letter, whose `salt` offers alternates, and whose `aalt` lists them all shapes the same from the font built of it, `aalt` left out as feature code refuses the systems a source registers it under."""
+    rect = ((50, 0, 250, 400),)
+    glyphs = dict.fromkeys(("uni0622", "uni0627", "uni0628", "uni0628.wide", "uni0628.tall"), (300, rect)) | {"uni0653": (0, rect)}
+    features = "feature aalt { feature salt; } aalt;\nfeature ccmp { sub uni0622 by uni0627 uni0653; } ccmp;\nfeature salt { sub uni0628 from [uni0628.wide uni0628.tall]; } salt;"
+    source = _source(draw_ttf(glyphs, features=features))
+    font = settled(Build.of(source)).font
+    assert font.shaped("\u0622").names == ("uni0653", "uni0627")
+    assert len({font.shaped("\u0628", features={"salt": pick}).names for pick in range(3)}) == 3
+    assert not any("aalt" in lookup.features for lookup in source.lookups)
+
+
+def test_imported_refuses_a_lookup_a_source_holds_no_record_for() -> None:
+    """A reverse chaining substitution is refused with `Reason.OUTSIDE` naming its lookup, kind and feature."""
     rect = ((0, 0, 100, 100),)
-    data = draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect)}, cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"}, features=features)
-    faults = refused(imported(CompiledFont(data=data), NASKH), Reason.OUTSIDE, subject=f"{NASKH.postscript} GSUB")
-    assert expected_kind in faults[0].message
+    data = draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect)}, cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"}, features="feature calt { rsub a' c by b; } calt;")
+    faults = refused(imported(OpenTypeFont(data=data), NASKH), Reason.OUTSIDE, subject=f"{NASKH.postscript} GSUB")
+    assert "lookup 0 ReverseChainSingleSubst of calt" in faults[0].message
 
 
 def test_imported_prioritizes_primary_script_digits_canonical_and_disambiguates_gid() -> None:

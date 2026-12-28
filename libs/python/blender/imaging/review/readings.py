@@ -1,9 +1,9 @@
 """Readings over the picture an Image Editor shows: scopes, clipping, exposure contours, pixel values, and a loupe on the pixels under the cursor."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from enum import IntEnum
-from functools import partial
-from typing import Annotated, Final
+from functools import cached_property, partial
+from typing import Annotated, Final, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
@@ -29,14 +29,17 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import draw_masks, image_editors, image_shown, shown_image
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
-from rasm.addons.theme import CLEAR, Color, display_color, Metrics, Spacing
+from rasm.addons.theme import CLEAR, Color, display_color, Spacing
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, combined, Outcome
-from rasm.render.previews.queue import PreviewQueue
-from rasm.review.frames import Frame, IMAGE_AREA, READ, shown_frame
-from rasm.review.scopes import ScopeKind, ScopeOverlay, ScopeSample
+from rasm.rasters.analysis.scopes import Clipping
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.files.buffers import rgba
+from rasm.records.faults import accumulated, Outcome
+from rasm.render.previews.feeds import PictureFeed
+from rasm.review.frames import Frame, Frames, FrameSource, IMAGE_AREA, Place, Plane
+from rasm.review.scopes import ScopeKind, ScopeOverlay
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -95,7 +98,7 @@ class ScopeSettings(bpy.types.PropertyGroup):
     histogram: Annotated[bool, bpy.props.BoolProperty(name="Histogram", description="Exposure in stops from middle gray, before and after effects", default=True)]
     vectorscope: Annotated[bool, bpy.props.BoolProperty(name="Vectorscope", description="Hue around the circle and saturation from its center")]
     chromaticity: Annotated[bool, bpy.props.BoolProperty(name="Chromaticity", description="Colors on the CIE xy diagram with the working and display gamuts")]
-    values: Annotated[
+    pixel_values: Annotated[
         bool, bpy.props.BoolProperty(name="Pixel Values", description="Stops from middle gray, scene-linear color and the value the file holds, for the pixel under the cursor", default=True)
     ]
     contours: Annotated[bool, bpy.props.BoolProperty(name="Exposure Contours", description="A line at each whole stop from middle gray")]
@@ -110,46 +113,135 @@ class ScopeSettings(bpy.types.PropertyGroup):
 SETTINGS: Final = Attachment(key="scopes", form=ScopeSettings, owner=bpy.types.Screen)
 
 
-class Scopes(msgspec.Struct, frozen=True, kw_only=True):
-    """Draws the readings a screen has on over the frames `prerequisites` read."""
+class Clipped(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Pixels at the lowest and highest code of a file, with their shares of the picture in percent."""
 
-    frames: Declaration
+    low: Plane
+    high: Plane
+    shares: tuple[float, float]
+
+    @classmethod
+    def of(cls, clipping: Clipping, /) -> Self:
+        """Finds the pixels with a channel at either end."""
+        low, high = clipping.low, clipping.high
+        return cls(low=Plane(low), high=Plane(high), shares=(clipping.percent(low), clipping.percent(high)))
+
+
+class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Draws the readings a screen has on over the pictures `frames` reads."""
+
+    frames: Frames
     shadows: Color = (0.0, 0.0, 1.0, 1.0)
     highlights: Color = (1.0, 0.0, 0.0, 1.0)
     contour: Color = (1.0, 0.85, 0.15, 0.85)
 
+    # --- [PICTURES]
+
+    @cached_property
+    def scopes(self) -> tuple[ScopeOverlay, ...]:
+        """Each scope, on where its switch is."""
+        return tuple(ScopeOverlay(kind=kind, frames=self.frames, enabled=partial(switched_on, name), shown=PICTURE, anchor=anchor) for name, kind, anchor in KINDS)
+
+    @cached_property
+    def clipped(self) -> PictureFeed[Place, FrameSource, Option[Clipped]]:
+        """What the file of each picture clips, Nothing for a file without integer codes."""
+        return self._made(lambda _addon, _screen: Ok(True), lambda frame: Ok(frame.clipping().map(Clipped.of)))
+
+    @cached_property
+    def contours(self) -> PictureFeed[Place, FrameSource, Plane]:
+        """Lines of equal exposure, where they are on."""
+        return self._made(partial(switched_on, "contours"), lambda frame: Ok(Plane(frame.contours())))
+
+    @cached_property
+    def displayed(self) -> PictureFeed[Place, tuple[FrameSource, DisplayView], Plane]:
+        """Pictures in display colors, where the loupe is on."""
+
+        def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, tuple[FrameSource, DisplayView]]]:
+            def asked(editor: bpy.types.Context, source: FrameSource) -> Outcome[Option[tuple[FrameSource, DisplayView]]]:
+                on = context_member(editor, bpy.types.Screen).bind(partial(switched_on, "loupe", addon))
+                return on.bind(lambda held: self.frames.view(editor).map(lambda view: Some((source, view))) if held else Ok(NOTHING))
+
+            return self.frames.each(addon, context, asked)
+
+        def made(addon: Addon, _place: Place, request: tuple[FrameSource, DisplayView]) -> Outcome[Plane]:
+            return self.frames.read(addon, request[0]).bind(lambda frame: frame.shown(request[1])).map(lambda file: Plane(rgba(file.pixels)))
+
+        return PictureFeed(wanted=wanted, make=made, follows=(self.frames.pictures.changed,))
+
+    def _made[V](self, on: Callable[[Addon, bpy.types.Screen], Outcome[bool]], make: Callable[[Frame], Outcome[V]], /) -> PictureFeed[Place, FrameSource, V]:
+        def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, FrameSource]]:
+            def asked(editor: bpy.types.Context, source: FrameSource) -> Outcome[Option[FrameSource]]:
+                return context_member(editor, bpy.types.Screen).bind(partial(on, addon)).map(lambda held: Some(source) if held else NOTHING)
+
+            return self.frames.each(addon, context, asked)
+
+        return PictureFeed(wanted=wanted, make=lambda addon, _place, source: self.frames.read(addon, source).bind(make), follows=(self.frames.pictures.changed,))
+
+    def _shown[R: Hashable, V](self, feed: PictureFeed[Place, R, V], addon: Addon, /) -> Option[V]:
+        """Returns what a feed made for the drawing editor's picture."""
+        return self.frames.place(addon, bpy.context).bind(partial(feed.shown, addon)).bind(lambda made: made.to_option())
+
+    # --- [READS]
+
+    @staticmethod
+    def _while[S](addon: Addon, read: Callable[[ScopeSettings], Outcome[Option[S]]], /) -> Outcome[Option[S]]:
+        return context_member(bpy.context, bpy.types.Screen).bind(partial(SETTINGS.read, addon)).bind(read)
+
+    def tints(self, addon: Addon, held: ScopeSettings) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
+        """Returns the clipping and contour masks a screen has on, each with its color."""
+        clipped = self._shown(self.clipped, addon).bind(lambda found: found).to_list() if held.low or held.high else []
+        ends = ((plane, color) for found in clipped for plane, color, on in ((found.low, self.shadows, held.low), (found.high, self.highlights, held.high)) if on)
+        lines = ((plane, self.contour) for plane in (self._shown(self.contours, addon).to_list() if held.contours else []))
+        return accumulated(plane.texture.map(lambda texture, color=color: (texture, color)) for plane, color in (*ends, *lines)).map(lambda masks: Some(masks).filter(bool))
+
+    def magnified(self, addon: Addon, held: ScopeSettings) -> Outcome[Option[LoupeState]]:
+        """Returns the picture in display colors under the loupe, or the texture Blender draws a file or painted image from. A render or viewer without a frame draws nothing, as its texture lacks the view."""
+        if not held.loupe:
+            return Ok(NOTHING)
+
+        def native() -> Outcome[Option[tuple[gpu.types.GPUTexture, TexelEncoding]]]:
+            return Ok(shown_image(bpy.context.space_data).filter(lambda image: image.source != "VIEWER").bind(image_texture))
+
+        pictured = self._shown(self.displayed, addon).map(lambda plane: plane.texture.map(lambda texture: Some((texture, TexelEncoding.DISPLAY)))).default_with(native)
+        return pictured.map(lambda found: found.map(lambda pair: LoupeState(texture=pair[0], encoding=pair[1], zoom=LoupeZoom[held.loupe_zoom])))
+
+    def values(self, addon: Addon, held: ScopeSettings) -> Outcome[Option[tuple[Frame, bool]]]:
+        """Returns the frame whose pixel values follow the cursor, and whether the loupe is on beside them."""
+        return Ok(self.frames.shown(addon, bpy.context).map(lambda frame: (frame, held.loupe)) if held.pixel_values else NOTHING)
+
+    def shares(self, addon: Addon, _context: bpy.types.Context) -> Iterable[str]:
+        """States how much of the picture the file clips."""
+        found = self._shown(self.clipped, addon).bind(lambda held: held)
+        return (f"{held.shares[0]:.1f}% of shadows, {held.shares[1]:.1f}% of highlights clipped" for held in found.to_list())
+
+    # --- [REGISTRATION]
+
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """Registers the switches and the frames they read."""
-        return (SETTINGS, self.frames, PreviewQueue())
+        """The switches, the frames, and what is made from them."""
+        return (SETTINGS, self.frames, self.clipped, self.contours, self.displayed)
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Returns the scopes, the clipping and contour tints, the pixel values, the loupe, and their keys."""
-        triggers: tuple[RedrawTrigger, ...] = (READ[addon], *((SETTINGS, name) for name in property_definitions(ScopeSettings)))
+        switches: tuple[RedrawTrigger, ...] = tuple((SETTINGS, name) for name in property_definitions(ScopeSettings))
+        made = tuple(feed.changed(addon) for feed in (self.clipped, self.contours, self.displayed))
+        triggers: tuple[RedrawTrigger, ...] = (self.frames.pictures.changed(addon), *made, *switches)
 
         def switched() -> Outcome[None]:
-            PreviewQueue.invalidate(addon, scene=bpy.context.scene)
-            return READ[addon].fired()
+            seq.iter(lambda scope: scope.charts.refresh(addon))(self.scopes)
+            self.contours.refresh(addon)
+            self.displayed.refresh(addon)
+            return Ok(None)
 
         return SETTINGS.bound(addon).map(
             lambda attached: (
-                *(ScopeOverlay(kind=kind, source=scope_sample, enabled=partial(switched_on, name), shown=PICTURE, anchor=anchor) for name, kind, anchor in KINDS),
-                Overlay(
-                    area=image_editors(PICTURE),
-                    read=lambda _metrics: framed(addon, lambda held: held.low or held.high or held.contours, self.tints),
-                    draw=draw_masks,
-                    triggers=triggers,
-                    draw_type="POST_VIEW",
+                *self.scopes,
+                Overlay(area=image_editors(PICTURE), read=lambda _metrics: self._while(addon, partial(self.tints, addon)), draw=draw_masks, triggers=triggers, draw_type="POST_VIEW"),
+                Overlay[LoupeState](
+                    area=IMAGE_AREA, read=lambda _metrics: self._while(addon, partial(self.magnified, addon)), draw=LoupeState.drawn, triggers=triggers, cursor="IMAGE_EDITOR", respect_overlays=False
                 ),
-                Overlay[LoupeState](area=IMAGE_AREA, read=partial(loupe_read, addon), draw=LoupeState.drawn, triggers=triggers, cursor="IMAGE_EDITOR", respect_overlays=False),
-                Overlay[tuple[Frame, bool]](
-                    area=IMAGE_AREA,
-                    read=lambda _metrics: framed(addon, lambda held: held.values, lambda held, frame: Ok(Some((frame, held.loupe)))),
-                    draw=draw_values,
-                    triggers=triggers,
-                    cursor="IMAGE_EDITOR",
-                ),
-                Subscription(attached.form, tuple(name for name, _, _ in KINDS), switched),
+                Overlay[tuple[Frame, bool]](area=IMAGE_AREA, read=lambda _metrics: self._while(addon, partial(self.values, addon)), draw=draw_values, triggers=triggers, cursor="IMAGE_EDITOR"),
+                Subscription(attached.form, (*(name for name, _, _ in KINDS), "contours", "loupe"), switched),
                 cycle_loupe,
                 Keymap(
                     "Image",
@@ -161,17 +253,6 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
             )
         )
 
-    def tints(self, held: ScopeSettings, frame: Frame) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
-        """Returns the clipping and contour masks a screen has on, each with its color."""
-        clipping = frame.clipping_textures if held.low or held.high else Ok(NOTHING)
-        contours = (frame.contour_texture.map(lambda texture: (texture, self.contour)),) if held.contours else ()
-        return combined(clipping, accumulated(contours)).map(
-            lambda ends, lines: Some((
-                *((texture, color) for pair in ends.to_list() for texture, color, shown in zip(pair, (self.shadows, self.highlights), (held.low, held.high), strict=True) if shown),
-                *lines,
-            )).filter(bool)
-        )
-
     @property
     def panel(self) -> Panel:
         """Switches for the readings, with the clipped share of the picture."""
@@ -180,9 +261,9 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
             use_property_split=False,
             items=(
                 Layout.row(*properties(SETTINGS, *(name for name, _, _ in KINDS), toggle=True), align=True),
-                *properties(SETTINGS, "values", "contours"),
+                *properties(SETTINGS, "pixel_values", "contours"),
                 Layout.row(Label("Clipping"), Layout.row(*properties(SETTINGS, "low", "high", toggle=True), align=True)),
-                Label(clipped_shares),
+                Label(self.shares),
                 Layout.row(*properties(SETTINGS, "loupe", toggle=True), *properties(SETTINGS, "loupe_zoom", expand=True), align=True),
             ),
         )
@@ -193,46 +274,9 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
 # --- [READS]
 
 
-def framed[S](addon: Addon, on: Callable[[ScopeSettings], bool], drawn: Callable[[ScopeSettings, Frame], Outcome[Option[S]]]) -> Outcome[Option[S]]:
-    """Reads the shown frame through a drawing while its switch is on."""
-    context = bpy.context
-
-    def read(frame: Frame) -> Outcome[Option[S]]:
-        return context_member(context, bpy.types.Screen).bind(partial(SETTINGS.read, addon)).bind(lambda held: drawn(held, frame) if on(held) else Ok(NOTHING))
-
-    return shown_frame(addon, context).map(read).default_value(Ok(NOTHING))
-
-
-def scope_sample(addon: Addon, _scene: bpy.types.Scene) -> Outcome[Option[ScopeSample]]:
-    """Supplies the shown frame's pixels before and after effects."""
-    return Ok(shown_frame(addon, bpy.context).map(lambda frame: (frame.ungraded.default_value(frame.linear), frame.ungraded.map(lambda _: frame.linear), frame.working)))
-
-
 def switched_on(name: str, addon: Addon, screen: bpy.types.Screen) -> Outcome[bool]:
     """Reads one switch of a screen."""
     return SETTINGS.read(addon, screen).map(lambda held: bool(getattr(held, name)))
-
-
-def clipped_shares(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
-    """States how much of the picture the file clips."""
-    return (f"{low:.1f}% of shadows, {high:.1f}% of highlights clipped" for frame in shown_frame(addon, context).to_list() for low, high in frame.clipped_share.to_list())
-
-
-def loupe_read(addon: Addon, _metrics: Metrics) -> Outcome[Option[LoupeState]]:
-    """Returns the shown frame in display colors, or the texture Blender draws a file or painted image from. A render or viewer without a frame draws nothing, as its texture lacks the view."""
-    context = bpy.context
-
-    def pictured() -> Outcome[Option[tuple[gpu.types.GPUTexture, TexelEncoding]]]:
-        return (
-            shown_frame(addon, context)
-            .map(lambda frame: frame.display_texture.map(lambda texture: Some((texture, TexelEncoding.DISPLAY))))
-            .default_with(lambda: Ok(shown_image(context.space_data).filter(lambda image: image.source != "VIEWER").bind(image_texture)))
-        )
-
-    def shown(held: ScopeSettings) -> Outcome[Option[LoupeState]]:
-        return pictured().map(lambda found: found.map(lambda pair: LoupeState(texture=pair[0], encoding=pair[1], zoom=LoupeZoom[held.loupe_zoom]))) if held.loupe else Ok(NOTHING)
-
-    return context_member(context, bpy.types.Screen).bind(partial(SETTINGS.read, addon)).bind(shown)
 
 
 # --- [DRAWING]

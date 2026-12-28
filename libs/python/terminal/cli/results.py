@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import aclosing, closing, ExitStack, nullcontext
+from contextlib import aclosing, closing, contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from enum import StrEnum
 import inspect
@@ -14,7 +14,7 @@ import select
 import signal
 import sys
 import threading
-from types import MappingProxyType
+from types import FrameType, MappingProxyType
 from typing import Final, TextIO
 
 import anyio
@@ -79,13 +79,16 @@ class Output:
         return anyio.run(self._awaited, result, backend=backend) if inspect.iscoroutine(result) or isinstance(result, AsyncIterator) else self._settled(result)
 
     def report(self, faults: Faults, /) -> None:
-        """Writes one line on standard error for each distinct fault of one item."""
+        """Writes one line on standard error for each distinct fault of one item, and counts and logs each, also where an interrupt ends the writing."""
         distinct = {fault.message: fault for fault in faults}
-        self.faults.extend(distinct.values())
-        if sys.stderr is not None:
-            _refused(sys.stderr, "".join(f"{message}\n" for message in distinct).encode(sys.stderr.encoding, "backslashreplace"), [])
-        for fault in distinct.values():
-            self.reported(fault)
+        with _uninterrupted():
+            try:
+                if sys.stderr is not None:
+                    _refused(sys.stderr, "".join(f"{message}\n" for message in distinct).encode(sys.stderr.encoding, "backslashreplace"), [])
+            finally:
+                self.faults.extend(distinct.values())
+                for fault in distinct.values():
+                    self.reported(fault)
 
     def status(self, stated: int, statuses: Mapping[StrEnum, int], /) -> int:
         """Returns the status of a command that ran to its end: what cut its results short, else its first fault, else the one it stated.
@@ -184,11 +187,11 @@ def _refused(stream: TextIO, lines: bytes, taken: list[int | None], /) -> OSErro
         The error that refused the lines.
     """
     write: Callable[[bytes], int | None] = getattr(stream.buffer, "raw", stream.buffer).write
-    with ExitStack() as scope:
-        if threading.current_thread() is threading.main_thread() and callable(signal.getsignal(signal.SIGINT)):
-            scope.callback(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+    with _interrupting(signal.default_int_handler):
         try:
-            stream.flush()
+            for flush in (stream.buffer.flush, stream.flush):
+                while _blocked(flush):
+                    select.select((), (stream,), ())
             while left := lines[sum(filter(None, taken)) :]:
                 taken.extend(map(write, (left,)))
                 if taken[-1] is None:
@@ -198,6 +201,36 @@ def _refused(stream: TextIO, lines: bytes, taken: list[int | None], /) -> OSErro
                 os.dup2(discarded.fileno(), stream.fileno())
             return error
     return None
+
+
+def _blocked(flush: Callable[[], None], /) -> bool:
+    """Tells whether a stream still holds text the command wrote itself, as its reader is behind."""
+    try:
+        flush()
+    except BlockingIOError:
+        return True
+    return False
+
+
+@contextmanager
+def _interrupting(handler: Callable[[int, FrameType | None], object], /) -> Generator[None]:
+    """Hands an interrupt to a handler while the block runs, in the main thread, which alone receives any."""
+    with ExitStack() as scope:
+        if threading.current_thread() is threading.main_thread() and callable(signal.getsignal(signal.SIGINT)):
+            scope.callback(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, handler))
+        yield
+
+
+@contextmanager
+def _uninterrupted() -> Generator[None]:
+    """Keeps a step whole. An interrupt that arrives meanwhile takes effect right after it."""
+    waiting: list[FrameType | None] = []
+    try:
+        with _interrupting(lambda _number, frame: waiting.append(frame)):
+            yield
+    finally:
+        if waiting and callable(handler := signal.getsignal(signal.SIGINT)):
+            handler(signal.SIGINT, waiting[0])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

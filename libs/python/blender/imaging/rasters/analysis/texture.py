@@ -1,6 +1,6 @@
 """Statistics of a surface patch that tell two patches of one substance from a patch of another, where no pixel of one belongs to a pixel of the other."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from itertools import accumulate, combinations, pairwise, product, starmap
 import math
 from typing import Final, Self
@@ -125,6 +125,36 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
             gloss=channel(roughness),
             relief=channel(height),
         )
+
+    def value(self, measure: Measure, /) -> float:
+        """Returns the one number that tells which way the patch lies from another in a measure, larger for more of it, NaN where it has no such map."""
+
+        def told(channel: Channel | None, statistic: Callable[[Channel], float], /) -> float:
+            return math.nan if channel is None else float(statistic(channel))
+
+        match measure:
+            case Measure.PALETTE:
+                return self.chroma_spread
+            case Measure.TONE_RANGE:
+                return self.tone_range
+            case Measure.CONTRAST:
+                return float(self.contrast[0].mean())
+            case Measure.EDGES:
+                return self.sharpness
+            case Measure.DIRECTION:
+                return float(numpy.abs(self.direction).mean())
+            case Measure.REPETITION:
+                return float(self.repetition[1:4].max())
+            case Measure.GLOSS_LEVEL:
+                return told(self.gloss, lambda gloss: gloss.quantiles.mean())
+            case Measure.GLOSS_VARIATION:
+                return told(self.gloss, lambda gloss: gloss.contrast.mean())
+            case Measure.RELIEF_SCALE:
+                return told(self.relief, lambda relief: relief.contrast[:3].sum() / relief.contrast.sum())
+            case Measure.RELIEF_SHAPE:
+                return told(self.relief, lambda relief: relief.skewness.mean())
+            case Measure.GLOSS_FOLLOWS_COLOR | Measure.RELIEF_FOLLOWS_COLOR:
+                return told(self.gloss if measure is Measure.GLOSS_FOLLOWS_COLOR else self.relief, lambda held: numpy.abs(held.correlation).mean())
 
     def difference(self, reference: Self, /) -> Mapping[Measure, float]:
         """Returns each measure both patches hold, this one against a reference of the same texel size.

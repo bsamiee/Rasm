@@ -1,33 +1,25 @@
-"""Place volumetric cloud layers and author their density fields."""
+"""Layers of cloud as volumes in meters, and the density field they are made of."""
 
 from contextlib import ExitStack
 from functools import partial
+from itertools import product
 from typing import Annotated, Final
 
-import bmesh
 import bpy
-from expression import Some
-from expression.extra.result import catch
-from mathutils import Color, Matrix, Vector
+from mathutils import Color, Vector
 import numpy
 
-from rasm.addons.addon import Addon
-from rasm.addons.operators.dialogs import Popup
-from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.creation import acquire_object
-from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.objects.geometry import write_mesh
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.groups.functions import node_group
-from rasm.nodes.groups.graphs import Graph, OUTPUTS
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import Fault, Outcome
+from rasm.records.faults import Outcome
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -97,7 +89,7 @@ def cloud_density(
     return density * profile * ramp(mass_size, edge)
 
 
-def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Object]:
+def place_cloud_layer(scene: bpy.types.Scene, cloud: CloudLayer, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Object]:
     """Places an independent native cloud volume that scatters and shadows under scene lighting."""
     name = f"{scene.name} Cloud Layer"
     meters_per_unit = length_scale(scene.unit_settings)
@@ -116,42 +108,29 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, 
         socket="Volume",
         socket_type=bpy.types.NodeSocketShader,
     )
-    output = Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Volume", volume),), members={"is_active_output": True}, key=Some(OUTPUTS))
+    output = Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Volume", volume),), members={"is_active_output": True})
 
-    def prepared(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
-        return (
-            Graph.of(bpy.types.ShaderNodeTree, output).bind(lambda graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id, scope=rollback))).map(lambda _: material)
-        )
+    def shade(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
+        return reconcile_tree(output, material, namespace, scope=rollback).map(lambda _: material)
 
     def meshed(mesh: bpy.types.Mesh) -> Outcome[bpy.types.Mesh]:
-        with ExitStack() as native:
-            bounds = bmesh.new()
-            native.callback(bounds.free)
-            extent = tuple(component / meters_per_unit for component in cloud.extent)
-            bmesh.ops.create_cube(bounds, size=1.0, matrix=Matrix.Diagonal((*extent, 1.0)))
-            bounds.to_mesh(mesh)
+        corners = numpy.array(tuple(product((-0.5, 0.5), repeat=3))) * cloud.extent[:] / meters_per_unit
         return (
-            catch(bpy.data.materials.new, exception=RuntimeError)(name)
-            .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
-            .bind(lambda material: CLOUD_MATERIAL.adopt(addon.manifest.id, material, source=scene, fill=prepared, scope=rollback))
+            write_mesh(mesh, corners, ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)))
+            .bind(lambda _: bpy_call(name, bpy.data.materials.new, name))
+            .bind(lambda material: CLOUD_MATERIAL.adopt(namespace, material, source=scene, fill=shade, scope=rollback))
             .map(mesh.materials.append)
             .map(lambda _: mesh)
         )
 
     with ExitStack() as rollback:
         return commit(
-            acquire_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, addon.manifest.id, source=scene, scope=rollback, fill=meshed).bind(
+            acquire_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, namespace, source=scene, scope=rollback, fill=meshed).bind(
                 lambda pair: write(pair[0], {"location": tuple(component / meters_per_unit for component in cloud.center)}).map(lambda _: pair[0])
             ),
             rollback,
             scope,
         )
-
-
-@Operator.of(CloudLayer, invoke=Popup[CloudLayer].dialog())
-def cloud_place(call: Call[CloudLayer]) -> Outcome[Finished]:
-    """Adds an editable atmospheric cloud volume to the scene."""
-    return context_member(call.context, bpy.types.Scene).bind(lambda scene: placed_cloud(scene, call.properties, call.addon)).map(lambda _: Finished())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

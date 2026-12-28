@@ -1,6 +1,6 @@
 """Camera raw and HEIC photographs developed into TIFF files the rest of the package reads."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from numbers import Rational
 import pathlib
 from typing import Final
@@ -17,6 +17,7 @@ import pillow_heif
 import rawpy
 
 from rasm.rasters.files.buffers import applied
+from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import cicp_to_srgb, emitted, Subimage
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -68,6 +69,14 @@ def develop(photo: pathlib.Path, target: pathlib.Path, /, *, exposure: float = 0
     return emitted(target, lambda _: (part,))
 
 
+def distinct(files: Iterable[pathlib.Path], /) -> tuple[pathlib.Path, ...]:
+    """Leaves out what a camera wrote twice: the raw file or HEIC beside another still of one name, and the seconds of film a phone keeps beside its HEIC."""
+    given = tuple(files)
+    photographed = frozenset(file.stem for file in given if file.suffix.lower() in SUFFIXES)
+    stills = frozenset(file.stem for file in given if file.suffix.lower() not in SUFFIXES | Clip.suffixes)
+    return tuple(file for file in given if file.stem not in (stills if file.suffix.lower() in SUFFIXES else photographed if file.suffix.lower() in Clip.suffixes else ()))
+
+
 def _raw(photo: pathlib.Path, exposure: float) -> tuple[NDArray[numpy.uint16], bytes, bytes]:
     with rawpy.imread(str(photo)) as raw:
         pixels = raw.postprocess(output_bps=16, use_camera_wb=True, no_auto_bright=True, bright=2.0**exposure, output_color=rawpy.ColorSpace.P3D65, gamma=(2.4, 12.92))
@@ -114,4 +123,4 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SUFFIXES", "develop"]
+__all__ = ["SUFFIXES", "develop", "distinct"]

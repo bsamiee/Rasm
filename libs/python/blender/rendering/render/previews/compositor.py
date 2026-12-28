@@ -162,4 +162,4 @@ def build_preview_input(addon: Addon, pixels: NDArray[numpy.float32], image_owne
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RoutedEntry", "Staging", "compose_preview"]
+__all__ = ["RoutedEntry", "Staging"]

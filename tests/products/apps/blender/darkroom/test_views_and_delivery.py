@@ -12,11 +12,18 @@ from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane, use_cycles
 from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.writes import write
 from rasm.render.capture.frames import source_file
 from rasm.render.execution.render import RenderCall
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def camera_name(scene: bpy.types.Scene) -> str:
+    """Names the camera a view renders."""
+    assert scene.camera is not None
+    return scene.camera.name
 
 
 def views_of(extension: Extension, addon: Addon, scene: bpy.types.Scene, cameras: int) -> tuple[bpy.types.Scene, ...]:
@@ -64,7 +71,7 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
     _, emitter = emission_plane(camera_scene, size=40.0, name="Wall")
     emitter.default_value = (0.18, 0.18, 0.18, 1.0)
     use_cycles(camera_scene, resolution=(64, 48))
-    camera_scene.view_settings.view_transform = "Standard"
+    settled(write(camera_scene.view_settings, {"view_transform": "Standard"}))
     assert bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "building.blend")) == {"FINISHED"}
     scenes = views_of(extension, addon, camera_scene, 2)
     bpy.data.objects["Camera 01"].location.z = 3.0
@@ -77,26 +84,31 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
     editor = area.spaces.active
     assert isinstance(editor, bpy.types.SpaceImageEditor)
     render, request = extension.module("catalog").effect_chain.render, extension.vendored(RenderCall)()
+    renders = extension.module("rasm.render.capture.results").RENDERS[addon]
     with bpy.context.temp_override(window=window, area=area):
         for scene in scenes:
-            settled(render.rendered(addon, scene, request))
+            settled(render.render(scene, request, namespace=addon.manifest.id, finished=renders.delivery(scene)))
         editor.image = camera_scene.render_image
         for scene in reversed(scenes):
             window.scene = scene
             settled(views.follow_views(addon))
-            assert views.HISTORY[addon].shown(bpy.context).map(lambda shown: shown.origin.camera_name) == Some(scene.camera.name)
+            assert views.HISTORY[addon].shown(bpy.context).map(lambda shown: shown.origin.camera_name) == Some(camera_name(scene))
 
     assert settled(call_operator(addon.name(bpy.types.Operator, delivery.starting.key), {})) == {"FINISHED"}
-    (web,) = (row for row in settled(delivery.settings(addon)).deliverables if row.name == "Web")
-    web.longest_side = 32
-    paths = tuple(settled(write()) for write in settled(delivery.files(addon, settled(views.of_views(addon, bpy.context)))))
+    settings = settled(delivery.settings(addon))
+    (at,) = (index for index, row in enumerate(settings.deliverables) if row.name == "Web")
+    settings.active, settings.deliverables[at].longest_side = at, 32
+    proofed = settled(extension.module("review.image_editor").proof.destination(addon, camera_scene))
+    assert proofed.map(lambda held: (held[0], held[1].name)) == Some(("sRGB", "UINT8"))
+    paths = tuple(settled(deliver()) for deliver in settled(delivery.files(addon, settled(views.of_views(addon, bpy.context)))))
     assert all(path.is_relative_to(render_output_directory) for path in paths)
     files = {(path.parent.name, path.stem): OpenImageIO.ImageBuf(str(path)) for path in paths}
-    assert files.keys() == {(name, scene.camera.name) for name in ("Print", "Web") for scene in scenes}
+    assert files.keys() == {(name, camera_name(scene)) for name in ("Print", "Web") for scene in scenes}
     for (name, _), file in files.items():
-        spec = file.spec()
+        spec, pixels = file.spec(), file.get_pixels(OpenImageIO.FLOAT)
+        assert pixels is not None
         assert (file.file_format_name, spec.format.basetype, (spec.width, spec.height)) == {"Print": ("tiff", OpenImageIO.UINT16, (64, 48)), "Web": ("jpeg", OpenImageIO.UINT8, (32, 24))}[name]
-        assert file.get_pixels(OpenImageIO.FLOAT)[..., :3] == pytest.approx(0.4614, abs=0.01), name
+        assert pixels[..., :3] == pytest.approx(0.4614, abs=0.01), name
 
 
 def test_a_queued_render_is_delivered_and_one_started_by_a_script_is_not(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene, tmp_path: Path, render_output_directory: Path) -> None:
@@ -106,7 +118,8 @@ def test_a_queued_render_is_delivered_and_one_started_by_a_script_is_not(extensi
     camera_scene.frame_end = camera_scene.frame_start
     source = tmp_path / "building.blend"
     assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
-    settled(extension.module("catalog").effect_chain.render.rendered(addon, camera_scene, extension.vendored(RenderCall)()))
+    finished = extension.module("rasm.render.capture.results").RENDERS[addon].delivery(camera_scene)
+    settled(extension.module("catalog").effect_chain.render.render(camera_scene, extension.vendored(RenderCall)(), namespace=addon.manifest.id, finished=finished))
     (stored,) = views.latest(addon, camera_scene).to_list()
     finished = settled(views.picture(addon, stored).opened())
     assert settled(call_operator(addon.name(bpy.types.Operator, delivery.starting.key), {})) == {"FINISHED"}

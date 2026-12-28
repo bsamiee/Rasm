@@ -240,6 +240,6 @@ def test_feed_makes_each_request_once_and_shows_nothing_for_a_refused_one(regist
     assert made == [1, 2]
 
     asked.clear()
-    (producer,) = feed.declarations(active)
-    refused(producer.feed(active, bpy.context), Reason.UNMET)
+    with feed.declarations(active) as (producer,):
+        refused(producer.feed(active, bpy.context), Reason.UNMET)
     assert feed.shown(active, "left") == NOTHING

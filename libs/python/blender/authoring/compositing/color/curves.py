@@ -1,4 +1,4 @@
-"""Curves artists draw on an effect, read by compositor nodes and marked at measured values."""
+"""Curves and color ramps artists draw on an effect, read by compositor nodes and marked at measured values."""
 
 from collections.abc import Sequence
 from functools import partial
@@ -12,7 +12,7 @@ import msgspec
 from rasm.datablocks.rna.structs import find_struct
 from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input, math
 from rasm.nodes.expressions.zones import Closure
-from rasm.nodes.settings.curves import CurvePoints, Handle
+from rasm.nodes.settings.curves import ColorRamp, CurvePoints, Handle
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
@@ -39,6 +39,15 @@ def curve(shape: Input[CurvePoints], value: Input, /) -> Expr:
             return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", value),), content=Some(shape), socket="Image", socket_type=bpy.types.NodeSocketColor)
         case _:
             raise TypeError(shape)
+
+
+def ramp(shape: Input[ColorRamp], position: Input, /) -> Expr:
+    """Returns the color a ramp has at a position, whether the closure of its socket or the stops themselves."""
+    match shape:
+        case Expr():
+            return Closure(value=shape, arguments={"Value": 0.0}, results={"Value": (0.0, 0.0, 0.0, 1.0)})({"Value": position})["Value"]
+        case ColorRamp():
+            return shape.node(position)
 
 
 def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
@@ -91,4 +100,4 @@ def mark_curves(owner: GroupUser, namespace: str, places: dict[Identifier, Seque
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["curve", "mark_curves", "periodic"]
+__all__ = ["curve", "mark_curves", "periodic", "ramp"]

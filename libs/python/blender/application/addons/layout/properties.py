@@ -53,7 +53,7 @@ class ResolvedPath[P: bpy.types.Property = bpy.types.Property]:
 
     def at(self, context: bpy.types.Context, data: BpyStruct) -> Option[Place]:
         """Returns the live struct holding the property and the property's name."""
-        found = self.descriptor.owner_of(context, Some(data)) if self.owner is None else self.owner(self.addon, context).bind(self.descriptor.owner_of)
+        found = self.descriptor.owner_of(context, data) if self.owner is None else self.owner(self.addon, context).bind(self.descriptor.owner_of)
         return found.map(lambda held: (held, self.descriptor.prop.identifier))
 
 

@@ -5,6 +5,7 @@ from time import monotonic
 
 import bpy
 from greenlet import getcurrent
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -27,6 +28,19 @@ class Window:
         shown = tuple((area, region) for area in self.native.screen.areas if area.type == space_type for region in area.regions if region.type == "WINDOW")
         assert shown, f"The window shows no {space_type}"
         return shown[0]
+
+    def sidebar(self, tab: str, space_type: str = "VIEW_3D", /) -> bpy.types.Region:
+        """Open a tab in the sidebar of the first editor of a type, which knows its tabs once it is drawn."""
+        area, _ = self.area(space_type)
+        space = area.spaces.active
+        assert isinstance(space, bpy.types.SpaceView3D | bpy.types.SpaceImageEditor | bpy.types.SpaceNodeEditor | bpy.types.SpaceSequenceEditor)
+        space.show_region_ui = True
+        (region,) = (region for region in area.regions if region.type == "UI")
+        region.tag_redraw()
+        self.step()
+        region.active_panel_category = tab
+        region.tag_redraw()
+        return region
 
     def pixels(self, space_type: str = "VIEW_3D", /) -> NDArray[numpy.float32]:
         """Draw the first editor of a type anew, and return what its content region shows as `(height, width, 4)` from 0 to 1, top row first."""
@@ -54,6 +68,26 @@ class Window:
             self.step(interval)
 
 
+class _Drawn(msgspec.Struct, frozen=True, kw_only=True):
+    """Layout or control as `UILayout.introspect` describes it."""
+
+    draw_string: str = ""
+    items: "tuple[_Drawn, ...]" = ()
+
+    @property
+    def texts(self) -> tuple[str, ...]:
+        """Its own text and those of the items in it."""
+        return (*filter(None, (self.draw_string,)), *(text for item in self.items for text in item.texts))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def drawn_texts(layout: bpy.types.UILayout, /) -> tuple[str, ...]:
+    """Return the texts a layout holds so far, in the order they are drawn."""
+    return tuple(text for item in msgspec.convert(layout.introspect(), tuple[_Drawn, ...]) for text in item.texts)
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -76,4 +110,4 @@ def pytest_timeout_set_timer() -> bool:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Window"]
+__all__ = ["Window", "drawn_texts"]

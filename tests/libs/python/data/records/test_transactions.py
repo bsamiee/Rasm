@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack
 
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import pytest
 
 from rasm.records.faults import Fault, Outcome, Reason
@@ -28,7 +28,7 @@ def test_commit_hands_the_undo_steps_of_a_success_to_the_outer_scope() -> None:
     undone: list[str] = []
     with ExitStack() as outer:
         with ExitStack() as rollback:
-            commit(remove_on_exit(rollback, undone.append, Ok("inner")), rollback, Some(outer))
+            commit(remove_on_exit(rollback, undone.append, Ok("inner")), rollback, outer)
         assert undone == []
     assert undone == ["inner"]
 

@@ -10,11 +10,10 @@ from rasm.materials.forming.processes import Amount, Layer, Length, Process, Sha
 from rasm.materials.surfaces.inputs import Color
 from rasm.materials.weathering.events import Exposed, placed_normal, ZERO
 from rasm.materials.weathering.transport import Exposure, Flow, Pores, simulate, Solute, transport, Wetting
-from rasm.nodes.expressions.matrices import combine_transform, transform_point
-from rasm.nodes.expressions.values import boolean_math, clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.expressions.matrices import combine_transform
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.geometry.attributes import POSITION
-from rasm.nodes.geometry.meshes import join_geometry
-from rasm.nodes.geometry.queries import object_geometry, raycast, self_object_transform, transform_geometry
+from rasm.nodes.geometry.meshes import object_geometry, raycast, self_object_transform, transform_geometry
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
 
@@ -71,11 +70,11 @@ def rainfall(geometry: Expr, shelter: Input, wind: Input, reach: Input[float], g
     receiver = self_object_transform()
     normal = vector_math("NORMALIZE", placed_normal(receiver))
     toward = vector_math("SUBTRACT", (0.0, 0.0, 1.0), wind)
-    start = transform_point(POSITION, receiver) + normal * 0.001
-    ways = join_geometry(transform_geometry(geometry, receiver), object_geometry(shelter, combine_transform()))
+    start = receiver @ POSITION + normal * 0.001
+    ways = Expr.of(bpy.types.GeometryNodeJoinGeometry, (transform_geometry(geometry, receiver), object_geometry(shelter, combine_transform())))
     covered = raycast(ways, start, vector_math("SCALE", vector_math("NORMALIZE", toward), reach))
     arriving = positive(vector_math("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
-    return arriving * boolean_math("NOT", covered)
+    return arriving * ~covered
 
 
 @node_group(

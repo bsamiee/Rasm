@@ -123,12 +123,6 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Identifier of the socket a declared key or a panel's checkbox names, an identifier naming itself."""
         return self.sockets.side(output=side == "OUTPUT").get(key, key)
 
-    def interface_socket(self, key: Identifier, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
-        """Socket of the interface at a declared key, panel or identifier."""
-        native = self.native(key, side=side)
-        held = (socket for socket in interface_sockets(self.tree, side) if socket.identifier == native)
-        return option.of_optional(next(held, None)).to_result_with(partial(Fault.of, Reason.ABSENT, self.tree, member=key))
-
     # --- [USERS]
 
     def inputs[V](self, values: Mapping[Identifier, V], /) -> Outcome[tuple[tuple[str, V], ...]]:

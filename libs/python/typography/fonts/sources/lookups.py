@@ -38,34 +38,23 @@ class _Lookup(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=s
     mark_filtering: frozenset[str] | None = None
 
 
-class SingleSubstitution(_Lookup, frozen=True, kw_only=True):
-    """GSUB replacement of single glyphs."""
+class Substitution(_Lookup, frozen=True, kw_only=True):
+    """GSUB replacement of glyph sequences, the first matching one applied: a glyph by one or several others, or several glyphs by a ligature. With `alternates`, a glyph's replacements are the ones a reader picks from."""
 
-    mapping: frozendict[str, str]
-
-
-class LigatureSubstitution(_Lookup, frozen=True, kw_only=True):
-    """GSUB replacement of glyph sequences by ligatures, the first matching sequence applied."""
-
-    rules: tuple[tuple[tuple[str, ...], str], ...]
+    rules: frozendict[tuple[str, ...], tuple[str, ...]]
+    alternates: bool = False
 
 
 class ChainedSubstitution(_Lookup, frozen=True, kw_only=True):
     """GSUB replacement in context, each input class with the substitutions applied at it in order, a rule applying none an exception whose match no later rule takes."""
 
-    rules: tuple[Context[tuple[SingleSubstitution | LigatureSubstitution, ...]], ...]
+    rules: tuple[Context[tuple[Substitution, ...]], ...]
 
 
-class SingleAdjustment(_Lookup, frozen=True, kw_only=True):
-    """GPOS change of single glyphs."""
+class Adjustment(_Lookup, frozen=True, kw_only=True):
+    """GPOS change of a glyph, or of the first glyph of a pair as kerning takes it."""
 
-    values: frozendict[str, ValueRecord]
-
-
-class PairAdjustment(_Lookup, frozen=True, kw_only=True):
-    """GPOS change of the first glyph of each pair, as kerning takes."""
-
-    values: frozendict[tuple[str, str], ValueRecord]
+    rules: frozendict[tuple[str, ...], ValueRecord]
 
 
 class ChainedAdjustment(_Lookup, frozen=True, kw_only=True):
@@ -74,7 +63,7 @@ class ChainedAdjustment(_Lookup, frozen=True, kw_only=True):
     rules: tuple[Context[ValueRecord | None], ...]
 
 
-type Lookup = SingleSubstitution | LigatureSubstitution | ChainedSubstitution | SingleAdjustment | PairAdjustment | ChainedAdjustment
+type Lookup = Substitution | ChainedSubstitution | Adjustment | ChainedAdjustment
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -85,10 +74,9 @@ def native_layout(table: BaseTTXConverter | None, /) -> tuple[Sequence[BaseTable
         case BaseTTXConverter(table=BaseTable(ScriptList=scripts, FeatureList=features, LookupList=lookups)):
             match table.table:
                 case BaseTable(ScriptList2=large_scripts, FeatureList2=large_features, LookupList2=large_lookups):
-                    selected = large_scripts or scripts, large_features or features, large_lookups or lookups
+                    scripts, features, lookups = large_scripts or scripts, large_features or features, large_lookups or lookups
                 case _:
-                    selected = scripts, features, lookups
-            scripts, features, lookups = selected
+                    pass
             return (scripts.ScriptRecord if scripts is not None else (), features.FeatureRecord if features is not None else (), lookups.Lookup if lookups is not None else ())
         case _:
             return (), (), ()
@@ -101,4 +89,4 @@ def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ChainedAdjustment", "ChainedSubstitution", "Context", "LigatureSubstitution", "PairAdjustment", "SingleAdjustment", "SingleSubstitution", "ValueRecord"]
+__all__ = ["Adjustment", "ChainedAdjustment", "ChainedSubstitution", "Context", "Substitution", "ValueRecord"]

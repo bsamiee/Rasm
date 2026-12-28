@@ -12,7 +12,7 @@ import OpenImageIO
 from rasm.compositing.color.transforms import AXES
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, project_point, separate_matrix, transform_direction, transform_point
+from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, project_point, separate_matrix, transform_direction
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
@@ -141,14 +141,14 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
         )
         horizontal, vertical = combine_matrix({(1, 2): math("TANGENT", skew_x)}), combine_matrix({(2, 1): math("TANGENT", skew_y)})
         turn = combine_transform(rotation=Expr(kind=bpy.types.FunctionNodeEulerToRotation, inputs=(("Euler", combine_xyz(z=rotation)),), socket="Rotation"))
-        linear_part = multiply_matrices(turn, multiply_matrices(vertical, multiply_matrices(horizontal, combine_transform(scale=combine_xyz(scale_x, scale_y, 1.0)))))
+        linear_part = turn @ (vertical @ (horizontal @ combine_transform(scale=combine_xyz(scale_x, scale_y, 1.0))))
         shift = vector_math("SUBTRACT", vector_math("MULTIPLY_ADD", position, self.extent, pivot_point), transform_direction(pivot_point, linear_part))
-        return multiply_matrices(combine_transform(translation=shift), linear_part)
+        return combine_transform(translation=shift) @ linear_part
 
     def placed(self, source: Input[float], forward: Expr) -> Expr:
         """Places the displayed rectangle through rotate, scale, rotate, and translate nodes of the matrix's SVD."""
         basis = combine_transform(scale=combine_xyz(self.scale["X"], self.scale["Y"], 1.0))
-        pixel = multiply_matrices(basis, multiply_matrices(forward, invert_matrix(basis)))
+        pixel = basis @ (forward @ invert_matrix(basis))
         planar = combine_matrix({**{(row, column): separate_matrix(pixel, row, column) for column in range(1, 3) for row in range(1, 3)}, (3, 3): 0.0})
         decomposed = Expr.of(bpy.types.FunctionNodeMatrixSVD, planar, socket="S", socket_type=bpy.types.NodeSocketVector)
         reflection = math("SIGN", Expr.of(bpy.types.FunctionNodeMatrixDeterminant, pixel))
@@ -167,7 +167,7 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
         stretched = Expr(
             kind=bpy.types.CompositorNodeScale, inputs=(("Image", unrotated), ("X", decomposed["X"]), ("Y", decomposed["Y"] * reflection)), socket="Image", socket_type=bpy.types.NodeSocketColor
         )
-        shifted = vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", transform_point(center, forward), center), self.scale, location)
+        shifted = vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", forward @ center, center), self.scale, location)
         image = translated(rotated_image(stretched, "U", 1.0), shifted)
         return switch(invert_matrix(pixel).at("Invertible", bpy.types.NodeSocketBool), (0.0, 0.0, 0.0, 0.0), image)
 
@@ -298,4 +298,4 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PIN_ROWS", "Border", "FrameSpace", "PixelGrid", "Placement", "WarpSampling", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]
+__all__ = ["Border", "FrameSpace", "PixelGrid", "Placement", "WarpSampling", "dimensions", "extended", "folded", "pinned", "shorter", "uv_mapped"]

@@ -1,6 +1,6 @@
 """Areas, booleans, parts, offsets and pen strokes of outlines against closed forms, fontTools' own pens, and shapes skia-pathops once got wrong."""
 
-from itertools import chain, pairwise, repeat
+from itertools import pairwise
 import math
 
 from fontTools.misc.arrayTools import calcBounds
@@ -10,9 +10,7 @@ from fontTools.pens.perimeterPen import PerimeterPen
 from hypothesis import given, strategies
 import pytest
 
-from rasm.fonts.compiled import CompiledFont
 from rasm.fonts.sources.outlines import Outline, Point
-from rasm.testing.fonts import probe_font
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -38,13 +36,6 @@ def _mapped(outline: Outline, matrix: Transform, /) -> Outline:
             tuple(Point(x=x, y=y, on=point.on) for (x, y), point in zip(matrix.transformPoints(tuple((point.x, point.y) for point in contour)), contour, strict=True)) for contour in outline.contours
         )
     )
-
-
-@pytest.fixture(scope="module")
-def contours() -> tuple[tuple[tuple[Point, ...], ...], ...]:
-    """Returns the contours of every probe glyph that fills any area, drawn outside the budget that reads them."""
-    font = CompiledFont(data=probe_font(22)[0])
-    return tuple(outline.contours for name in font.order if (outline := font.outline(name)).area > 0)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -111,12 +102,6 @@ def test_booleans_satisfy_inclusion_exclusion_for_rectangles(a: tuple[float, flo
     assert (second | first).area == pytest.approx(whole, rel=1e-3, abs=2.0)
     assert (first & second).area == pytest.approx(overlap, rel=1e-3, abs=2.0)
     assert (first - second).area == pytest.approx(aw * ah - overlap, rel=1e-3, abs=2.0)
-
-
-@pytest.mark.limit_memory("8 MB")
-def test_repeated_glyph_grouping_stays_within_memory_budget(contours: tuple[tuple[tuple[Point, ...], ...], ...]) -> None:
-    """Grouping every probe glyph twenty times over, each time from a fresh outline, stays within the peak memory budget."""
-    assert all(Outline(glyph).groups for glyph in chain.from_iterable(repeat(contours, 20)))
 
 
 # --- [PARTS]

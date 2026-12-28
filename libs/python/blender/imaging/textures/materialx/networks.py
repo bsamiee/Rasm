@@ -78,6 +78,13 @@ class Network(msgspec.Struct, frozen=True):
             raise MaterialXError(node.getNamePath(), "states no input", name)
         return held
 
+    @staticmethod
+    def measure(port: Input, unit: str, /) -> Input:
+        """States the unit of a length."""
+        port.setUnitType("distance")
+        port.setUnit(unit)
+        return port
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -164,8 +171,8 @@ def graph_values[T](
     *,
     interface: Callable[[str], T] | None = None,
     connection: Callable[[PortElement, T], T] | None = None,
-) -> Callable[[PortElement], T]:
-    """Returns a reader of connected values that evaluates each node output once.
+) -> Callable[[PortElement | Node], T]:
+    """Returns a reader of connected values, or of the only output of a node, that evaluates each node output once.
 
     Args:
         scope: Document or implementation graph holding the nodes.
@@ -209,7 +216,9 @@ def graph_values[T](
                     return literal(port)
         raise MaterialXError(port.getNamePath(), "unresolved MaterialX connection")
 
-    def resolve(port: PortElement, ancestors: frozenset[str] = frozenset(), /) -> T:
+    def resolve(port: PortElement | Node, ancestors: frozenset[str] = frozenset(), /) -> T:
+        if isinstance(port, Node):
+            return evaluated(port, "", ancestors)
         path = port.getNamePath()
         if path in ancestors:
             raise MaterialXError(path, "cyclic MaterialX connection")

@@ -91,7 +91,7 @@ def test_placing_a_rig_again_replaces_settings_that_no_longer_read(addon: Addon)
     assert commands.rig_place() == {"FINISHED"}
 
     assert _placed(addon) == rig
-    assert settled(rig_state(addon, rig))[1] == RigState()
+    assert settled(rig_state(addon, rig)) == RigState()
     assert tuple(RIG_LIGHTS.blocks(addon.manifest.id, source=rig))
 
 
@@ -105,4 +105,4 @@ def _placed(addon: Addon) -> bpy.types.Object:
 
 
 def _reference(addon: Addon) -> ReferenceLighting:
-    return settled(rig_state(addon, _placed(addon)))[1].reference
+    return settled(rig_state(addon, _placed(addon))).reference

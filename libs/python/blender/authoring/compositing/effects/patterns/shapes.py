@@ -9,6 +9,8 @@ import bpy
 from expression import Ok, Some
 import msgspec
 
+from rasm.compositing.color.curves import ramp
+from rasm.compositing.color.working_space import SceneColor, Unmanaged
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, folded, FrameSpace, shorter
@@ -51,7 +53,6 @@ from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Color = Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor]
 type Invert = Annotated[Input[bool], msgspec.Meta(description="Paint everything outside the area")]
 type Point = Annotated[Expr, bpy.types.NodeSocketVector]
 
@@ -326,7 +327,7 @@ class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
 
     geometry: Annotated[Input[GradientGeometry], msgspec.Meta(description="Way the gradient runs")] = GradientGeometry.LINEAR
     extension: Annotated[Input[Border], msgspec.Meta(description="What lies past the last color")] = Border.CLAMP
-    ramp: Annotated[ColorRamp, msgspec.Meta(description="Colors from first to last")] = ColorRamp()
+    ramp: Annotated[Input[ColorRamp], bpy.types.NodeSocketClosure, msgspec.Meta(description="Colors from first to last")] = ColorRamp()
     linear: LinearCourse = LinearCourse(origin=(0.0, 0.5))
     radial: RadialCourse = RadialCourse()
     angular: Course = Course()
@@ -339,8 +340,8 @@ class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
         courses = (self.linear, self.radial, self.angular, self.diamond, self.rectangular)
         parameter = menu_switch(self.geometry, {kind: course.parameter(frame) for kind, course in zip(GradientGeometry, courses, strict=True)})
         place, inside = folded(self.extension, self.waves.along(parameter))
-        color = self.ramp.node(place)
-        return color, color.at("Alpha", bpy.types.NodeSocketFloat) * inside
+        color = ramp(self.ramp, place)
+        return color, color["Alpha"] * inside
 
 
 # --- [PAINT]
@@ -358,10 +359,10 @@ class FillPaint(DescribedEnum):
 class CornerPaint(msgspec.Struct, frozen=True, kw_only=True):
     """A color for each corner of the frame, blending between them."""
 
-    top_left: Annotated[Input[Color], msgspec.Meta(description="Color of the top left corner")] = (1.0, 1.0, 1.0, 1.0)
-    top_right: Annotated[Input[Color], msgspec.Meta(description="Color of the top right corner")] = (0.0, 0.0, 0.0, 1.0)
-    bottom_right: Annotated[Input[Color], msgspec.Meta(description="Color of the bottom right corner")] = (1.0, 1.0, 1.0, 1.0)
-    bottom_left: Annotated[Input[Color], msgspec.Meta(description="Color of the bottom left corner")] = (0.0, 0.0, 0.0, 1.0)
+    top_left: Annotated[Input[SceneColor], msgspec.Meta(description="Color of the top left corner")] = (1.0, 1.0, 1.0, 1.0)
+    top_right: Annotated[Input[SceneColor], msgspec.Meta(description="Color of the top right corner")] = (0.0, 0.0, 0.0, 1.0)
+    bottom_right: Annotated[Input[SceneColor], msgspec.Meta(description="Color of the bottom right corner")] = (1.0, 1.0, 1.0, 1.0)
+    bottom_left: Annotated[Input[SceneColor], msgspec.Meta(description="Color of the bottom left corner")] = (0.0, 0.0, 0.0, 1.0)
 
     def painted(self, frame: FrameSpace) -> Expr:
         """Color of each pixel."""
@@ -380,9 +381,9 @@ class CellPaint(Grid, frozen=True, kw_only=True):
     """Two colors in a grid of cells."""
 
     coloring: Annotated[Input[GridColoring], msgspec.Meta(description="Which cells take which color")] = GridColoring.CHECKER
-    first: Annotated[Input[Color], msgspec.Meta(description="First color")] = (0.0, 0.0, 0.0, 1.0)
-    second: Annotated[Input[Color], msgspec.Meta(description="Second color")] = (1.0, 1.0, 1.0, 1.0)
-    line_color: Annotated[Input[Color], msgspec.Meta(description="Color of the lines between cells")] = (1.0, 1.0, 1.0, 1.0)
+    first: Annotated[Input[SceneColor], msgspec.Meta(description="First color")] = (0.0, 0.0, 0.0, 1.0)
+    second: Annotated[Input[SceneColor], msgspec.Meta(description="Second color")] = (1.0, 1.0, 1.0, 1.0)
+    line_color: Annotated[Input[SceneColor], msgspec.Meta(description="Color of the lines between cells")] = (1.0, 1.0, 1.0, 1.0)
     seed: Input[Seed] = 0
 
     def painted(self, frame: FrameSpace) -> Expr:
@@ -398,7 +399,7 @@ class Fill(msgspec.Struct, frozen=True, kw_only=True):
 
     use: PanelToggle = True
     paint: Annotated[Input[FillPaint], msgspec.Meta(description="What the fill is painted with")] = FillPaint.COLOR
-    color: Annotated[Input[Color], msgspec.Meta(description="Color of an even fill")] = (1.0, 1.0, 1.0, 1.0)
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Color of an even fill")] = (1.0, 1.0, 1.0, 1.0)
     gradient: GradientPaint = GradientPaint()
     corners: CornerPaint = CornerPaint()
     cells: CellPaint = CellPaint()
@@ -416,7 +417,7 @@ class Ink(msgspec.Struct, frozen=True, kw_only=True):
     use: PanelToggle = False
     width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side")] = 0.01
     offset: Annotated[Input[NonNegative], msgspec.Meta(description="Gap between the area and the line over greater frame side")] = 0.0
-    color: Annotated[Input[Color], msgspec.Meta(description="Line color")] = (1.0, 0.0, 0.0, 1.0)
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Line color")] = (1.0, 0.0, 0.0, 1.0)
 
 
 class Edge(msgspec.Struct, frozen=True, kw_only=True):
@@ -478,9 +479,9 @@ class Letterbox(CompositorRecord, frozen=True, kw_only=True):
     aspect: Annotated[Input[NonNegative], msgspec.Meta(description="Width over height of what stays visible. At 0 the frame keeps its own", extra={"usual": (1.0, 2.76)})] = 2.39
     inset: Annotated[Input[Unit], msgspec.Meta(description="Further crop on every side, over the shorter half side")] = 0.0
     roundness: Annotated[Input[Unit], msgspec.Meta(description="Corner radius over the shorter half side")] = 0.0
-    fill: Fill = Fill(color=(0.0, 0.0, 0.0, 1.0))
-    outline: Ink = Ink()
-    glow: OptionalEmission = OptionalEmission(kind=SpectrumKind.TINT)
+    fill: Annotated[Fill, Unmanaged] = Fill(color=(0.0, 0.0, 0.0, 1.0))
+    outline: Annotated[Ink, Unmanaged] = Ink()
+    glow: Annotated[OptionalEmission, Unmanaged] = OptionalEmission(kind=SpectrumKind.TINT)
     edge: Edge = Edge()
     invert: Annotated[Input[bool], msgspec.Meta(description="Paint the bars. Off, paint the area between them")] = True
 
