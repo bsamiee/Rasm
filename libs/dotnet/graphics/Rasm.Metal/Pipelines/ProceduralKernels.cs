@@ -247,5 +247,5 @@ internal static class ProceduralKernels {
     }
 
     private static Fin<Work> Interpreted(DistanceField region, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> record, params Seq<KernelSource> reads)
-        => DistanceProgram.Encode(region, frame, record).Map(Work (program) => new Work.Kernel(program, reads));
+        => KernelRecord.Shaped(region, frame, record).Map(Work (program) => new Work.Kernel(program, reads));
 }

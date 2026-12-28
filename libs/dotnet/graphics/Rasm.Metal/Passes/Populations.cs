@@ -34,8 +34,8 @@ public static class Populations {
            from outline in layer.Outline.Traverse(static held => DistanceProgram.Of(held.Field, Matrix3x2.CreateScale(s_down))).As()
            let followed = Seq((Places: Some(layer.Points.Elements), Name: nameof(metal_population_parameters.elements)), (layer.Points.Clusters.Map(static held => held.Places), nameof(metal_population_parameters.clusters)))
                .Fold(new FieldGraph<Picture> { Time = (float)layer.Points.Elements.Time }, static (graph, row) => row.Places.Fold(graph, (held, places) => Followed(held, places, (int)Marshal.OffsetOf<metal_population_parameters>(row.Name))))
-           from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, outline.Map(static held => held.Program).IfNone(default(metal_field_program_parameters)), plane => bind(plane)), followed,
-               DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(static held => held.Steps).IfNone([]))
+           from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, outline.Map(static held => held.Header).IfNone(default(metal_field_program_parameters)), plane => bind(plane)), followed,
+               DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(KernelRecord.Walked).IfNone([]))
            select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Sampling.Linear))]);
 
     private static effect_population_layer Record(ProceduralField.PopulationLayer layer, metal_field_program_parameters program, Func<Picture, metal_table_texture> bind)

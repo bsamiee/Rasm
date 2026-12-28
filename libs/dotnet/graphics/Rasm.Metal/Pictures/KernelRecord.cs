@@ -11,6 +11,7 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
@@ -90,6 +91,12 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
         }).Map(source => (handle.Offset, Source: source))).As().Map(handles => new BoundRecord<KernelSource>(record.Bytes, handles.Strict()));
 
     internal static KernelBuffer Rows<T>(params ReadOnlySpan<T> rows) where T : unmanaged => new BoundRecord<KernelSource>(MemoryMarshal.AsBytes(rows).ToArray(), []);
+
+    [Description("Works over a shape, whose header stands in the record and whose steps stand behind it")]
+    internal static Fin<KernelRecord> Shaped(DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> record)
+        => DistanceProgram.Of(field, frame).Map(shape => (Head: record(shape.Header), Steps: Walked(shape))).Map(static drawn => drawn.Head with { Record = drawn.Head.Record.Followed(drawn.Steps) });
+
+    internal static Seq<BoundRecord<KernelSource>> Walked(DistanceProgram shape) => shape.Steps.Map(static step => BoundRecord.Of<metal_field_instruction_parameters, KernelSource>(step)).Strict();
 
     internal static KernelRecord Stitched(Seq<KernelRecord> steps)
         => new KernelRecord(ShaderFunction.ImagingColorProgram).Followed(steps) with { Steps = steps.Map(static step => (step.Library, step.StepName)).Strict() };

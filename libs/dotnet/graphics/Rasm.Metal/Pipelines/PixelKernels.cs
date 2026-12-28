@@ -64,7 +64,7 @@ internal static class PixelKernels {
                     opacity = pull.Color.Linear.W, strength = illumination.Reach, highlights = pull.Highlights,
                 }),
                 PullField.Coverage coverage =>
-                    DistanceProgram.Encode(coverage.Field, Matrix3x2.Identity, program => KernelRecord.Of(bind => new Shape_vignette {
+                    KernelRecord.Shaped(coverage.Field, Matrix3x2.Identity, program => KernelRecord.Of(bind => new Shape_vignette {
                         color = bind(ColorKernels.Lit(pull.Color)), program = program, opacity = pull.Color.Linear.W, falloff = coverage.Band, highlights = pull.Highlights,
                     })),
             },
