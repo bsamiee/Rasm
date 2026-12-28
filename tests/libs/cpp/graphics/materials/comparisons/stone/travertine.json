@@ -83,7 +83,7 @@
                     "beds": { "thickness": 0.022, "gradation": 0.47, "pinching": 1.94, "extent": 6 },
                     "laminae": { "thickness": 0.0024 }
                 },
-                "minerals": { "calcite": { "body": { "color": [0.788, 0.421, 0.163] } }, "ochre": { "body": { "color": [0.524, 0.203, 0.053] }, "gathering": 1.39 }, "clay": { "body": { "color": [0.331, 0.145, 0.078] } }, "spar": { "body": { "color": [0.854, 0.61, 0.393] }, "gathering": 0.92 } },
+                "minerals": { "calcite": { "body": { "color": [0.788, 0.421, 0.163] } }, "ochre": { "body": { "color": [0.524, 0.203, 0.053] }, "gathering": 1 }, "clay": { "body": { "color": [0.331, 0.145, 0.078] } }, "spar": { "body": { "color": [0.854, 0.61, 0.393] }, "gathering": 0.92 } },
                 "partings": { "slit": { "openness": 0.16, "seam": { "occupancy": 0.016, "thickness": 0.00081 } } },
                 "inclusions": { "fenestrae": { "bodies": { "volume": 0.024 }, "openness": 0.34, "mineral": "clay" }, "bubbles": { "openness": 0.25 }, "reeds": { "openness": 0.13 } }
             },
@@ -99,7 +99,7 @@
                 "stage": "material_rock",
                 "base": "travertine_navona",
                 "slabs": { "dip": 0 },
-                "minerals": { "calcite": { "body": { "color": [0.83, 0.68, 0.48] } }, "ochre": { "body": { "color": [0.62, 0.48, 0.31] }, "gathering": 1.34 }, "clay": { "body": { "color": [0.478, 0.383, 0.258] } }, "spar": { "body": { "color": [0.92, 0.82, 0.63] } } },
+                "minerals": { "calcite": { "body": { "color": [0.83, 0.68, 0.48] } }, "ochre": { "body": { "color": [0.62, 0.48, 0.31] }, "gathering": 1 }, "clay": { "body": { "color": [0.478, 0.383, 0.258] } }, "spar": { "body": { "color": [0.92, 0.82, 0.63] } } },
                 "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
                 "inclusions": { "fenestrae": { "bodies": { "volume": 0.002 }, "openness": 0 }, "bubbles": { "bodies": { "volume": 0 } }, "reeds": { "bodies": { "volume": 0 } } },
                 "veils": { "size": 0.012, "stretch": 2, "contrast": 1.34, "hurst": 0.32 },

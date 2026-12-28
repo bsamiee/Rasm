@@ -92,7 +92,7 @@
                     "relief": 0.00042,
                     "speckle": 0.24,
                     "pitch": 0.009,
-                    "spots": { "color": [0.456, 0.317, 0.164], "dark": [0.235, 0.161, 0.094], "opacity": 0.96, "marks": { "base": "specks", "size": 0.0086, "share": 0.074, "halvings": 2, "raggedness": 0.31, "depth": 0.0008, "easing": 0.17, "seed": 52 } }
+                    "spots": { "color": [0.456, 0.317, 0.164], "dark": [0.235, 0.161, 0.094], "opacity": 0.96, "marks": { "base": "specks", "size": 0.0086, "share": 0.074, "halvings": 2, "raggedness": 0.31, "depth": 0.0008, "easing": 0.55, "seed": 52 } }
                 }
             },
             {
