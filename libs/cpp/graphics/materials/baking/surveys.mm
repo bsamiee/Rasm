@@ -17,7 +17,6 @@
 
 using graphics::scheduling::bytes;
 using graphics::scheduling::filled;
-using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::viewed;
 
@@ -306,7 +305,7 @@ auto Surveys::bytes_over(const Relief_survey& survey, const Window& over) const 
     const auto lanes = requests.wash.transform([](const material_wash& wash) static { return wash.lane == 0U ? sizeof(float) : sizeof(simd_float4); }).value_or(0U);
     const auto heights = reads_heights(requests, survey) ? pyramid_share * sizeof(float) : 0.0;
     const auto fields = std::ranges::fold_left(survey.fields, 0.0, [&](double sum, const Relief_field& field) { return sum + (field.shelters ? sky : sizeof(simd_float4)); });
-    const auto grouped = requests.grouping ? sizeof(simd_float4) + sizeof(std::uint32_t) + region_bytes() : 0.0;
+    const auto grouped = requests.grouping ? sizeof(simd_float4) + sizeof(std::uint32_t) + region_bytes() + recorder.domain.nearest_bytes() : 0.0;
     const auto shares = heights > 0.0 && !recorder.domain.covers_all() ? pyramid_share * sizeof(std::uint16_t) : 0.0;
     const auto ground = requests.weathering ? 3.0 * sky : 0.0;
     const bool keeps = requests.finest > 0.0F || requests.weathering || requests.supplied.ground != nullptr;
@@ -428,12 +427,15 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
 
     const auto grouped = [&](id<MTLTexture> values) {
         const auto& rule = *requests.grouping;
+        const auto& bounds = recorder.domain.bounds;
         const auto search = region_search(recorder.domain, {.low = rule.low, .high = rule.high, .step = rule.step, .channel = rule.lane, .diagonal = rule.diagonal, .capacity = rule.capacity});
-        const auto found = recorder.run(imaging_regions_plan, search, raster, {{imaging_region_role_values, values}}, {{imaging_region_role_labels, nil}, {imaging_region_role_pieces, nil}});
-        const id<MTLTexture> numbers = recorder.image(MTLPixelFormatR32Uint, raster);
-        recorder.dispatch(
-            "imaging_region_texels", raster, {numbers, nil, found.texture(imaging_region_role_labels)}, {{.slot = 3U, .value = Range{.buffer = found.buffer(imaging_region_role_pieces)}}});
-        return numbers;
+        return recorder
+            .run(imaging_regions_plan,
+                search,
+                raster,
+                {{imaging_region_role_values, values}, {imaging_region_role_elements, borrowed(bounds.charts)}, {imaging_region_role_coverage, borrowed(bounds.positions)}},
+                {{imaging_region_role_entries, nil}})
+            .texture(imaging_region_role_entries);
     };
     const auto weathered = [&](id<MTLTexture> levels) {
         const auto mesh = borrowed(around.mesh);

@@ -106,6 +106,8 @@ struct Domain {
 
     auto covers_all() const -> bool { return bounds.positions == nullptr && bounds.slots == nullptr; }
 
+    auto nearest_bytes() const -> double { return bounds.positions != nullptr ? 3.0 * sizeof(std::uint16_t) : 0.0; }
+
     auto all() const -> Window { return {.size = extent}; }
 
     auto size() const -> simd_float2 { return simd_float2{static_cast<float>(extent.x), static_cast<float>(extent.y)} * relief.texel_size; }
