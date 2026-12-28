@@ -1,22 +1,30 @@
 internal import Effects
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import SimulationLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let morphSpacing: Float = 1.0 / 128
 
-private let spatialGrids: [(points: Int, cellSize: Float)] = [(4_096, 16), (32_768, 8)]
-
 private let populations = [(particles: 512, flocks: false), (particles: 2_048, flocks: false), (particles: 512, flocks: true)].map { row in
     let pixel: Float = 1 / Float(Resolution.fullHD.height)
+    let flock = simulation_particle_flock(reach: 48 * pixel, separation: 1.2 * pixel * pixel, alignment: 0.7, cohesion: 0.5, core: pixel, sight: .pi, others: 0)
     let system = ParticleSystem.ambient.with { system in
-        system.emission = .flow(rate: Double(row.particles - 1) / Double(system.flight.lifetime.upperBound))
-        system.flocking = row.flocks ? ParticleSystem.Flocking(radius: 48 * pixel, separation: 1.2 * pixel * pixel, alignment: 0.7, cohesion: 0.5) : nil
+        system.sources = [.stream(.ellipse, rate: Float(row.particles) / 3, of: .init(life: 3...3, radius: 0.0012...0.0034, speed: 0...0.02))]
+        system.forces.insert(contentsOf: row.flocks ? [.init(flock)] : [], at: 0)
     }
     return EffectCase(
         system, ["particles": "\(row.particles)", "flocking": row.flocks ? "on" : "off"], at: .running, answer: changes(light: 0.9...2, detail: 0.9...1.6, touched: 1e-5...0.98, balance: nil))
+}
+
+private let celebrations = [96, 1_024].map { count in
+    let burst = ParticleSystem.celebration(at: 0).with { system in
+        let birth = simulation_particle_birth(life: 1.2...1.2, radius: 0.005...0.009, speed: 0.2...0.49, within: .degrees(180))
+        system.sources = [.burst(in: CGRect(x: 0.5, y: 0.7, width: 0, height: 0), .init(burst: UInt32(count), on: 0.6, off: 0.6), of: birth)]
+    }
+    return EffectCase(burst, ["particles": "\(count)", "bursts": "on"], at: .running, answer: changes(light: 0.9...2, detail: 0.9...1.6, touched: 1e-4...0.5, balance: nil))
 }
 
 private let drifting = [
@@ -68,18 +76,10 @@ private enum RibbonField: String, CaseIterable, Sendable {
     }
 }
 
-private func bucketed(_ points: [SIMD2<Float>], cellSize: Float, across cells: Int) -> [[UInt32]] {
-    let groups = Dictionary(grouping: points.indices) { index in
-        let cell = simd_clamp(points[index] / cellSize, .zero, SIMD2(repeating: Float(cells - 1)))
-        return Int(cell.x) + cells * Int(cell.y)
-    }
-    return (0..<(cells * cells)).map { cell in (groups[cell] ?? []).map { index in UInt32(index) } }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerParticles() {
-    registerEffects(populations + drifting)
+    registerEffects(populations + celebrations + drifting)
     registerPictures()
     registerRibbons()
     registerPopulations()
@@ -123,44 +123,6 @@ private func registerRibbons() {
 }
 
 private func registerPopulations() {
-    spatialGrids.forEach { row in
-        registerMetalWorkload("SpatialCellIndex.encode", tags: ["points": "\(row.points)", "cellSize": "\(Int(row.cellSize))"], at: Resolution(width: 512, height: 512)) {
-            resolution async throws(RenderingError) in
-            let device = try Renderer.shared.device
-            let cells = resolution.width / Int(row.cellSize)
-            let points = (0x5100...0x5101).map { salt in
-                var random = DeterministicLCG(seed: workloadSeed ^ UInt32(salt))
-                return (0..<row.points).map { _ in SIMD2(random.nextUnit(), random.nextUnit()) * Float(resolution.width) }
-            }
-            let buffers = try points.map { points throws(RenderingError) in try makeBuffer(points, device: device) }
-            let session = ComputeEffectSession(device: device)
-            return Workload { step, _, graph throws(RenderingError) in
-                try SpatialCellIndex.encode(points: buffers[cycling: step], count: row.points, cellSize: row.cellSize, size: SIMD2(repeating: UInt32(cells)), into: &graph, session: session)
-            } answer: { step, index, read in
-                let expected = bucketed(points[cycling: step], cellSize: row.cellSize, across: cells)
-                let offsets = try await read.values(UInt32.self, count: expected.count + 1, from: index.offsets).map { offset in Int(offset) }
-                let ordered = try await read.values(UInt32.self, count: row.points, from: index.indices)
-                let right = expected.indices.count { cell in
-                    let range = offsets[cell]..<max(offsets[cell], offsets[cell + 1])
-                    return range.upperBound <= ordered.count && ordered[range].sorted() == expected[cell]
-                }
-                return [Claim("share of cells listing exactly the points inside them", Float(right) / Float(expected.count), in: 1...1)]
-            }
-        }
-    }
-
-    [96, 1_024].forEach { count in
-        registerMetalWorkload("CelebrationBurst.encode", tags: ["particles": "\(count)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let burst = CelebrationBurst(startTime: 0, count: count)
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try burst.encode(at: step.isMultiple(of: 2) ? 0.35 : 0.7, destination: output, context: .idle, budget: .full, into: &graph)
-            } answer: { _, picture in
-                [picture.drawn(on: 1e-4...0.5)]
-            }
-        }
-    }
-
     [4_096, 32_768].forEach { agents in
         registerMetalWorkload("TrailAgents.encode", tags: ["agents": "\(agents)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()

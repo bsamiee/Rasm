@@ -1,440 +1,279 @@
-internal import Algorithms
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
+internal import Algorithms
 internal import Imaging
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
+public import SimulationLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ParticleSystem: RenderedEffect, FiniteSurfaceEffect {
-    internal static let mostParticles = 1 << 18
-    private static let mostPictures = 64
-    private static let functions = (step: "particle_step", points: "particle_points", neighbors: "particle_neighbors", vertex: "particle_vertex")
+@MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect {
+    @MemberwiseInit(.public) public struct Sides: Equatable, Sendable {
+        public static let open = Self()
+        public static let floor = Self(bottom: .closed)
 
-    public var emitter: Emitter = .box
-    public var region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
-    public var emission: Emission = .flow(rate: 100)
-    public var flight: Flight = Flight()
-    public var stages: [Stage] = []
-    public var boundary: Boundary = .open
-    public var curl: Curl? = nil
-    public var attractor: Attractor? = nil
-    public var flocking: Flocking? = nil
-    public var shape: Shape = .disc
-    public var covers: Bool = false
-    public var facesMotion: Bool = false
-    public var colors: ColorMode = .single()
+        public var left: simulation_side = .open
+        public var top: simulation_side = .open
+        public var right: simulation_side = .open
+        public var bottom: simulation_side = .open
+    }
+
+    internal static let mostParticles = 1 << 20
+    private static let mostPictures = 64
+
+    public var sources: [ParticleSource]
+    public var forces: [ParticleRow<simulation_particle_force>] = [.init(simulation_particle_move.plain)]
+    public var looks: [ParticleLook] = [.init(.dust, colors: [[]])]
+    public var pictures: [CGImage] = []
+    public var fluid: simulation_medium = .air
+    public var sides: Sides = .open
+    public var pointer: ParticleRow<simulation_particle_force>? = nil
+    public var overflow: simulation_particle_overflow = .oldest
     public var capacity: Int? = nil
+    public var lead: Double? = nil
+    public var shutter: Double = 0
     public var seed: UInt32 = 1
     public var clock: SimulationClock = .init(mostSteps: 8, mostLag: 0)
-
-    // --- [BIRTH]
-
-    public enum Emitter: Equatable, CaseIterable, Sendable {
-        case box
-        case ellipse
-        case ring
-        case point
-
-        fileprivate var record: shader_particle_emitter {
-            switch self {
-            case .box: .box
-            case .ellipse: .ellipse
-            case .ring: .ring
-            case .point: .point
-            }
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
-        public var on: Double
-        public var off: Double
-    }
-
-    public enum Emission: Equatable, Sendable {
-        case flow(rate: Double, pulse: Pulse? = nil, total: Int? = nil, lead: Double? = nil)
-        case bursts(count: Int, times: [Double] = [], overlap: Int = 4)
-    }
-
-    internal struct Births: Equatable, Sendable {
-        var count: Int
-        var newestAge: Double = 0
-        var interval: Double = 0
-        var pulse = Pulse(on: .infinity, off: 0)
-        var rest: Double = 0
-        var perBurst: Int = 0
-        var burstAges: [Double] = []
-    }
-
-    // --- [FLIGHT]
-
-    @MemberwiseInit(.public) public struct Flight: Equatable, Sendable {
-        public var lifetime: ClosedRange<Float> = 1...3
-        public var launchSpeed: ClosedRange<Float> = 0...0.02
-        public var launchAngle: Angle = .degrees(-90)
-        public var spread: Angle = .degrees(360)
-        public var gravity: SIMD2<Float> = .zero
-        public var damping: Float = 0
-        public var radius: ClosedRange<Float> = 0.0012...0.0034
-        public var growth: Float = 1
-        public var fadeStart: Float = 0
-        public var opacity: Float = 0.75
-        public var softness: Float = 0.8
-        public var stretch: Float = 0
-        public var tumble: Float = 0
-
-        fileprivate var isDrawable: Bool {
-            let motion: [Float] = [lifetime.upperBound, launchSpeed.upperBound, Float(launchAngle.radians), Float(spread.radians), gravity.x, gravity.y, damping]
-            let look: [Float] = [radius.upperBound, growth, fadeStart, opacity, softness, stretch, tumble]
-            let isFinite = motion.allSatisfy(\.isFinite) && look.allSatisfy(\.isFinite)
-            return isFinite && lifetime.lowerBound > 0 && launchSpeed.lowerBound >= 0 && radius.lowerBound > 0 && spread.radians >= 0 && damping >= 0 && growth >= 0
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Stage: Equatable, Sendable {
-        public enum Occasion: Equatable, CaseIterable, Sendable {
-            case death
-            case flight
-
-            fileprivate var record: shader_particle_occasion {
-                switch self {
-                case .death: .death
-                case .flight: .flight
-                }
-            }
-        }
-
-        public var occasion: Occasion = .death
-        public var count: Int
-        public var flight: Flight
-        public var colors: ColorMode? = nil
-    }
-
-    // --- [FORCES]
-
-    public enum Boundary: Equatable, Sendable {
-        case open
-        case floor(restitution: Float)
-        case box(restitution: Float)
-
-        fileprivate var reflection: SIMD4<Float> {
-            switch self {
-            case .open: SIMD4(repeating: -1)
-            case .floor(let restitution): SIMD4(-1, -1, -1, min(max(restitution, 0), 1))
-            case .box(let restitution): SIMD4(repeating: min(max(restitution, 0), 1))
-            }
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Curl: Equatable, Sendable {
-        public var strength: Float
-        public var scale: Float = 0.5
-    }
-
-    @MemberwiseInit(.public) public struct Attractor: Equatable, Sendable {
-        public enum Center: Equatable, Sendable {
-            case point(UnitPoint)
-            case pointer
-        }
-
-        public var center: Center = .point(.center)
-        public var pull: Float = 0
-        public var swirl: Float = 0
-        public var core: Float = 0.05
-    }
-
-    @MemberwiseInit(.public) public struct Flocking: Equatable, Sendable {
-        public var radius: Float
-        public var separation: Float
-        public var alignment: Float
-        public var cohesion: Float
-
-        fileprivate var isActive: Bool { radius > 0 && (separation != 0 || alignment != 0 || cohesion != 0) }
-    }
-
-    // --- [APPEARANCE]
-
-    public enum Shape: Equatable, Sendable {
-        case disc
-        case paper(aspect: Float = 0.65)
-        case pictures([CGImage], tinted: Bool = true)
-
-        fileprivate func look(covering covers: Bool) -> (fragment: String, blend: PipelineBlendMode) {
-            switch self {
-            case .disc: ("particle_disc", covers ? .premultipliedAlpha : .additive)
-            case .paper: ("particle_paper", covers ? .premultipliedAlpha : .additive)
-            case .pictures: ("particle_picture", .premultipliedAlpha)
-            }
-        }
-
-        fileprivate var aspect: Float {
-            switch self {
-            case .paper(let aspect): max(aspect, 0)
-            case .disc, .pictures: 1
-            }
-        }
-    }
-
-    public enum ColorMode: Equatable, Hashable, Sendable {
-        case single(Color? = nil)
-        case random([Color])
-        case ramp([Color])
-        case rampRandom([[Color]])
-
-        fileprivate var ramps: [[Color]] {
-            switch self {
-            case .single(let color): [color.map { [$0] } ?? []]
-            case .random(let colors): colors.map { [$0] }
-            case .ramp(let colors): [colors]
-            case .rampRandom(let palettes): palettes
-            }
-        }
-
-        fileprivate func colors(in context: EffectContext) -> [[SIMD4<Float>]] {
-            let ramps = self.ramps
-            return (ramps.isEmpty ? [[]] : ramps).map { colors in colors.isEmpty ? [context.theme.primaryInk] : colors.map(context.resolveRGBA) }
-        }
-    }
 }
 
-// --- [EMISSION] ------------------------------------------------------------------------
+private struct ParticleState: Sendable {
+    let particles: any MTLBuffer
+    let order: any MTLBuffer
+    let store: any MTLBuffer
+}
 
-extension ParticleSystem.Emission {
-    private static let mostBirths = 1e15
+private struct ParticleRole: RawRepresentable, Hashable, Sendable {
+    let rawValue: UInt32
 
-    private static func moment(of emitted: Double, _ pulse: ParticleSystem.Pulse) -> (time: Double, rest: Double) {
-        let before = max(0, (emitted / pulse.on - 1e-6).rounded(.up) - 1)
-        return (before * pulse.off + emitted, pulse.on - (before == 0 ? emitted : emitted - before * pulse.on))
-    }
+    init(rawValue: UInt32) { self.rawValue = rawValue }
 
-    fileprivate var isValid: Bool {
-        switch self {
-        case .flow(let rate, let pulse, let total, let lead):
-            rate.isFinite && rate >= 0 && (pulse.map { $0.on > 0 && $0.off >= 0 && $0.off.isFinite } ?? true) && (total ?? 0) >= 0 && (lead ?? 0).isFinite
-        case .bursts(let count, _, let overlap): 1...ParticleSystem.mostParticles ~= count && overlap > 0
+    init(_ role: simulation_particles_role) { rawValue = role.rawValue }
+
+    init(_ role: simulation_particle_sprites_role) { rawValue = role.rawValue }
+}
+
+private struct ParticleDesign: Sendable {
+    let lists: FieldLists
+    let system: ParticleSystem
+    let domain: simulation_domain
+    let capacity: Int
+    let lead: Double
+
+    @safe private func stating<Value>(_ moment: SimulationStep, _ read: (UnsafePointer<simulation_particle_step>, FieldNodes) -> Value) -> Value {
+        let interval = moment.index == 0 ? lead : moment.seconds
+        let time = moment.time + lead - interval
+        return lists.withNodes { nodes in
+            let (fields, sources, forces) = unsafe (nodes.fields, nodes.lists[0], nodes.lists[1])
+            let design = unsafe simulation_particle_design(
+                medium: system.fluid, overflow: system.overflow, flat: 1, seed: system.seed, passing: 0, fields: fields.first, field_count: fields.count, sources: sources.first,
+                source_count: sources.count, forces: forces.first, force_count: forces.count, fluid: nil)
+            return withUnsafePointer(to: design) { design in
+                let step = unsafe simulation_particle_step(design: design, domain: domain, capacity: UInt32(capacity), reserved: 0, time: time, interval: interval)
+                return withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
+            }
         }
     }
 
-    internal func births(at time: Double, longest: Double) -> ParticleSystem.Births {
-        switch self {
-        case .flow(let rate, _, _, _) where rate <= 0: return .init(count: 0)
-        case .flow(let rate, let stated, let total, let lead):
-            let pulse = stated ?? .init(on: .infinity, off: 0)
-            let ran = max(0, time + (lead ?? (total == nil ? longest : 0)))
-            let cycles = (ran / (pulse.on + pulse.off)).rounded(.down)
-            let emitting = cycles == 0 ? min(ran, pulse.on) : cycles * pulse.on + min(ran - cycles * (pulse.on + pulse.off), pulse.on)
-            let count = min(Int(min(rate * emitting + 1e-6, Self.mostBirths)), total ?? .max)
-            let moment = Self.moment(of: Double(count) / rate, pulse)
-            return .init(count: count, newestAge: ran - moment.time, interval: 1 / rate, pulse: pulse, rest: moment.rest)
-        case .bursts(let count, let times, let overlap):
-            let started = times.filter { start in start <= time }.sorted()
-            return .init(count: count * started.count, perBurst: count, burstAges: started.suffix(overlap).reversed().map { start in time - start })
+    @safe private func drawing<Value>(_ sight: simulation_particle_sight, at time: Double, _ read: (UnsafePointer<simulation_particle_drawing>, FieldNodes) -> Value) -> Value {
+        lists.withNodes { nodes in
+            let (fields, looks) = unsafe (nodes.fields, nodes.lists[2])
+            let drawing = unsafe simulation_particle_drawing(
+                fields: fields.first, field_count: fields.count, looks: looks.first.unsafelyUnwrapped, look_count: looks.count, capacity: UInt32(capacity), sight: sight, time: time)
+            return withUnsafePointer(to: drawing) { drawing in unsafe read(drawing, nodes) }
         }
     }
 
-    internal func capacity(longest: Double) -> Int {
-        let most = Double(ParticleSystem.mostParticles) + 1
-        return switch self {
-        case .flow(let rate, _, let total, _): max(1, min(Int(min(rate * longest, most).rounded(.up)) + 1, total ?? .max))
-        case .bursts(let count, _, let overlap): Int(min(Double(count) * Double(overlap), most))
-        }
+    @safe private static func pictures(in nodes: FieldNodes, _ read: (UnsafeMutablePointer<field_picture_slot>?, Int) -> Int) -> [FieldPicture] {
+        var slots = unsafe [field_picture_slot](repeating: .init(), count: read(nil, 0))
+        let count = slots.count
+        _ = unsafe slots.withUnsafeMutableBufferPointer { slots in unsafe read(slots.baseAddress, count) }
+        return unsafe slots.compactMap { slot in unsafe nodes.picture(in: slot) }
     }
 
-    internal func windows(longest: Double) -> [Range<Double>]? {
-        switch self {
-        case .flow(let rate, _, nil, _): rate > 0 ? nil : []
-        case .flow(let rate, let pulse, let total?, let lead):
-            isValid && rate > 0 ? [0..<max(0, Self.moment(of: Double(total) / rate, pulse ?? .init(on: .infinity, off: 0)).time - (lead ?? 0) + longest)] : []
-        case .bursts(_, let times, _): times.filter(\.isFinite).map { start in start..<(start + longest) }
+    private static func reading(_ pictures: [FieldPicture], on device: any MTLDevice, from first: ParticleRole) throws(RenderingError) -> [ParticleRole: Pass.Plan.Resource?] {
+        let textures = try pictures.map { picture throws(RenderingError) in try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) } }
+        return Dictionary(uniqueKeysWithValues: textures.enumerated().map { place, texture in (ParticleRole(rawValue: first.rawValue + UInt32(place)), .some(.texture(texture))) })
+    }
+
+    func plan(from before: ParticleState?, into after: ParticleState, at moment: SimulationStep) throws(RenderingError) -> Pass.Plan {
+        let pictures = stating(moment) { step, nodes in unsafe Self.pictures(in: nodes) { slots, count in unsafe simulation_particles_pictures_read(step, slots, count) } }
+        let held: [ParticleRole: Pass.Plan.Resource?] = [
+            .init(.before): before.map { state in .buffer(state.particles) }, .init(.order_before): before.map { state in .buffer(state.order) },
+            .init(.store_before): before.map { state in .buffer(state.store) }
+        ]
+        return Pass.Plan(
+            size: .one, reading: held.merging(try Self.reading(pictures, on: after.particles.device, from: .init(simulation_particles_role.pictures))) { held, _ in held },
+            writing: [
+                .init(simulation_particles_role.particles): .buffer(after.particles), .init(simulation_particles_role.order): .buffer(after.order),
+                .init(simulation_particles_role.store): .buffer(after.store)
+            ], library: .bundle(EffectLibrary.bundle)
+        ) { request, storage, bytes, refusal in stating(moment) { step, _ in unsafe simulation_particles_plan(step, request, storage, bytes, refusal) } }
+    }
+
+    func sprites(of state: ParticleState, seen sight: simulation_particle_sight, at moment: SimulationStep) throws(RenderingError) -> Pass.Plan {
+        let time = moment.time + lead
+        let pictures = drawing(sight, at: time) { drawing, nodes in
+            unsafe Self.pictures(in: nodes) { slots, count in unsafe simulation_particle_sprites_pictures_read(drawing, slots, count) }
         }
+        let held: [ParticleRole: Pass.Plan.Resource?] = [
+            .init(simulation_particle_sprites_role.particles): .buffer(state.particles), .init(simulation_particle_sprites_role.order): .buffer(state.order),
+            .init(simulation_particle_sprites_role.store): .buffer(state.store)
+        ]
+        return Pass.Plan(
+            size: .one, reading: held.merging(try Self.reading(pictures, on: state.particles.device, from: .init(simulation_particle_sprites_role.pictures))) { held, _ in held },
+            making: [.init(.sprites)], library: .bundle(EffectLibrary.bundle)
+        ) { request, storage, bytes, refusal in drawing(sight, at: time) { drawing, _ in unsafe simulation_particle_sprites_plan(drawing, request, storage, bytes, refusal) } }
     }
 }
 
 // --- [SYSTEM] --------------------------------------------------------------------------
 
 extension ParticleSystem {
-    private var longest: (primary: Double, chain: Double) {
-        let primary = max(0, Double(flight.lifetime.upperBound))
-        return (primary, primary + max(0, Double(stages.lazy.map(\.flight.lifetime.upperBound).max() ?? 0)))
+    private static let margin: Float = 0.25
+
+    private func parents(of source: ParticleSource) -> [Int] {
+        source.row.stated(as: simulation_particle_child_source.self).map { child in sources.indices.filter { index in child.parents >> UInt32(index) & 1 == 1 } } ?? []
     }
 
-    private var flocks: ParticleSystem.Flocking? { flocking.flatMap { flock in flock.isActive ? flock : nil } }
-
-    private var constants: FunctionConstants { [0: .bool((curl?.strength ?? 0) != 0), 1: .bool(flocks != nil), 2: .bool(false)] }
-
-    private var childConstants: FunctionConstants {
-        var constants = constants
-        constants[2] = .bool(true)
-        return constants
+    private func children(of parent: ParticleSource, from source: ParticleSource) -> Double {
+        source.row.stated(as: simulation_particle_child_source.self).map { child in
+            Double(child.count) * (child.occasion == .flight && child.every > 0 ? parent.birth.longest / Double(child.every) : 1)
+        } ?? 0
     }
 
-    public var drivers: EffectDriver { EffectDriver(emission.windows(longest: longest.chain) == nil ? [] : [.clock]).union(attractor?.center == .pointer ? [.hover, .drag] : []) }
-
-    public var authoredColors: Set<Color> { Set(([colors] + stages.compactMap(\.colors)).flatMap(\.ramps).joined()) }
-
-    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
-        let windows = emission.windows(longest: longest.chain)
-        return windows == nil || !frame.budget.prefersTransitionCrossfade ? windows : []
+    private var reaches: [Double] {
+        sources.indices.reduce(into: []) { reached, index in
+            let before = parents(of: sources[index]).filter { parent in parent < index }.map { parent in reached[parent] }.max() ?? 0
+            reached.append(before + sources[index].birth.longest)
+        }
     }
+
+    private var longest: Double { reaches.max() ?? 0 }
+
+    internal var most: Int {
+        let births = sources.indices.reduce(into: [Double]()) { counts, index in
+            let source = sources[index]
+            let born = parents(of: source).filter { parent in parent < index }.map { parent in counts[parent] * children(of: sources[parent], from: source) }
+            counts.append(source.emission.map { emission in emission.births(within: source.birth.longest) } ?? born.reduce(0, +))
+        }
+        return Int(min(max(1, births.reduce(0, +).rounded(.up) + Double(sources.count)), Double(Self.mostParticles)))
+    }
+
+    public var drivers: EffectDriver { EffectDriver(animation?.isEmpty == true ? [] : [.clock]).union(pointer == nil ? [] : [.hover, .drag]) }
+
+    public var authoredColors: Set<Color> { Set(looks.compactMap(\.colors).joined().joined()) }
+
+    private var animation: [Range<Double>]? {
+        let emissions = sources.compactMap(\.emission).filter { emission in emission.births(within: 1) > 0 }
+        let windows = emissions.compactMap { emission in emission.end.map { end in Double(emission.start)..<max(Double(emission.start), end) + longest } }
+        return windows.count == emissions.count ? windows : nil
+    }
+
+    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { animation == nil || !frame.budget.prefersTransitionCrossfade ? animation : [] }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let isShown = animationWindows(in: EffectFrame(size: .zero, budget: budget)).map { windows in windows.contains { window in window.contains(context.time) } } ?? true
-        let look = shape.look(covering: covers)
-        let steps = [constants] + (stages.isEmpty ? [] : [childConstants])
-        let pipelines: [EffectLibrary.Pipeline] =
-            steps.map { .compute(Self.functions.step, constants: $0) } + [.render(vertex: Self.functions.vertex, fragment: look.fragment, blend: look.blend)]
-            + (flocks == nil ? [] : [.compute(Self.functions.points), .compute(Self.functions.neighbors)] + SpatialCellIndex.pipelines)
-        return isShown ? [.surface(.overlay, pipelines: Set(pipelines)) { textures, frame, graph throws(RenderingError) in try encode(textures, in: frame, into: &graph) }] : []
+        return isShown
+            ? [.surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try encode(textures, in: frame, into: &graph) }] : []
     }
-
-    public func draw(in _: EffectFrame) -> EffectDraw { .unchanged }
 
     // --- [ENCODING]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let device = textures.destination.device
-        let area: [CGFloat] = [region.minX, region.minY, region.width, region.height]
-        try RenderingError.require(emission.isValid && flight.isDrawable && area.allSatisfy(\.isFinite), .parameters)
-        try RenderingError.require(stages.count <= Int(shader_particle_most_stages), .capacity(stages.count, limit: Int(shader_particle_most_stages)))
-        try RenderingError.require(stages.allSatisfy { stage in stage.count >= 1 && stage.flight.isDrawable }, .parameters)
-        let primaries = min(max(1, capacity ?? .max), emission.capacity(longest: longest.chain))
-        let children = stages.reduce(0) { total, stage in total + min(stage.count, Self.mostParticles) }
-        let slots = min(primaries, Self.mostParticles + 1) * (1 + children)
-        try RenderingError.require(device === graph.commandQueue.device && textures.session.device === device, .sameDevice)
-        try RenderingError.require(textures.destination.textureType == .type2D, .textureType(textures.destination.textureType))
-        try RenderingError.require(slots <= Self.mostParticles, .capacity(slots, limit: Self.mostParticles))
-        let given = try textures.given()
-        let looks = try appearance(primaries: primaries, in: frame.context)
-        let extent = SIMD2(Float(textures.destination.width), Float(textures.destination.height))
-        let (particles, last, share) = try textures.session.evolve(
-            Self.self, for: (primaries, stages.map(\.count), seed), clock: clock, to: frame.context.time, into: &graph,
-            make: { allocator throws(RenderingError) in try allocator.buffer(of: shader_particle_state.self, count: slots, label: "Effects.Particles") },
-            step: { particles, moment, graph throws(RenderingError) in
-                let births = emission.births(at: moment.time, longest: longest.primary)
-                let cleared = moment.index == 0 ? [Pass.fill(particles, range: 0..<particles.length, value: 0)] : []
-                try EffectLibrary.encode(cleared, into: &graph)
-                let company = try flocks.map { flock throws(RenderingError) in try neighbors(of: particles, count: slots, extent: extent, flock: flock, session: textures.session, into: &graph) } ?? []
-                let shared: [Pass.Argument] = [
-                    .buffer(particles), .value(record(births, primaries: primaries, extent: extent, context: frame.context, interval: Float(moment.seconds))), .array(looks.flights),
-                    .array(births.burstAges.isEmpty ? [Float.zero] : births.burstAges.map(Float.init))
-                ]
-                func step(_ count: Int, _ constants: FunctionConstants) -> Pass {
-                    Pass(
-                        Self.functions.step, bindings: Pass.bindings(buffers: shared + company), library: .bundle(EffectLibrary.bundle), constants: constants,
-                        grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
-                }
-                let steps = [step(primaries, constants)] + (stages.isEmpty ? [] : [step(slots - primaries, childConstants)])
-                try EffectLibrary.encode(steps, into: &graph, label: "Effects.ParticleStep")
+        let (context, target) = (frame.context, textures.destination)
+        try RenderingError.require(target.device === graph.commandQueue.device && textures.session.device === target.device, .sameDevice)
+        try RenderingError.require(target.textureType == .type2D, .textureType(target.textureType))
+        try RenderingError.require(!looks.isEmpty && (lead ?? 0) >= 0 && (lead ?? 0).isFinite && shutter >= 0, .parameters)
+        let space = context.working(for: target)
+        let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: space.displayEncoding, of: frame, into: &graph).picture }
+        let design = try design(over: SIMD2(Float(target.width), Float(target.height)), in: context, as: space)
+        let (states, last, share) = try textures.session.evolve(
+            Self.self, for: (design.capacity, seed), clock: clock, to: context.time, into: &graph,
+            make: { allocator throws(RenderingError) in try (0..<2).map { _ throws(RenderingError) in try Self.state(of: design.capacity, by: allocator) } },
+            step: { states, moment, graph throws(RenderingError) in
+                let (before, after) = moment.states(in: states)
+                _ = try graph.encode(design.plan(from: moment.index == 0 ? nil : before, into: after, at: moment))
             })
-        let isAttachment = textures.destination.usage.contains(.renderTarget)
-        let target =
-            try isAttachment
-            ? textures.destination
-            : textures.session.resources(of: shader_particle_state.self, for: (textures.destination.width, textures.destination.height, textures.destination.pixelFormat), in: graph) {
-                allocator throws(RenderingError) in
-                try allocator.texture(
-                    width: textures.destination.width, height: textures.destination.height, pixelFormat: textures.destination.pixelFormat, label: "Effects.ParticleRender",
-                    usage: [.renderTarget, .shaderRead, .shaderWrite])
-            }
-        let ground = try given.map { source throws(RenderingError) in
-            try source.canCopy(to: target)
-                ? [Pass.copy(from: source, to: target)]
-                : ImagePresentation.copy(
-                    source, into: target,
-                    color: ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: frame.context.destination), to: metal_pixel_encoding(space: frame.context.destination)))
-        }
-        let sprites = try sprites(in: frame.context, session: textures.session, into: graph)
-        let look = shape.look(covering: covers)
-        let slices = UInt32(sprites?.arrayLength ?? 1)
-        let ahead = Float((1 - share) * last.seconds)
-        let paint = Pass.render(into: target, load: given == nil ? .clear : .load, label: "Effects.Particles") {
-            .draw(
-                .functions(vertex: Self.functions.vertex, fragment: look.fragment, library: .bundle(EffectLibrary.bundle), blendModes: [look.blend]),
-                .primitives(.triangleStrip, vertexCount: 4, instances: slots),
-                vertexBindings: Pass.bindings(
-                    buffers: [.buffer(particles), .array(looks.flights), .value(SIMD3(extent, ahead)), .array(looks.stops), .array(looks.ramps), .value(slices), .value(seed)]),
-                fragmentBindings: sprites.map { sprites in Pass.bindings([sprites], buffers: [.value(isTinted ? UInt32(1) : 0)]) } ?? [:])
-        }
-        try EffectLibrary.encode((ground ?? []) + [paint] + (isAttachment ? [] : [Pass.copy(from: target, to: textures.destination)]), into: &graph, label: "Effects.Particles")
+        let state = last.states(in: states).after
+        let sight = sight(over: target, in: design.domain, behind: (1 - share) * last.seconds, since: last.seconds)
+        let sprites = try graph.encode(design.sprites(of: state, seen: sight, at: last))[ParticleRole(.sprites)]
+        let sheet = try sheet(in: context, as: space, session: textures.session, into: graph)
+        let picture = try graph.effectTexture(like: target, format: .rgba16Float, label: "Effects.Particles")
+        var painting = effect_sprites.standard
+        (painting.capacity, painting.view) = (UInt32(design.capacity), sight.view)
+        painting.order = looks.contains(where: \.covers) ? .middle : .none
+        let reading: [effect_sprites_role: Pass.Plan.Resource?] = [
+            .count: .buffer(state.store), .sprites: sprites, .scene: light.map { light in .texture(light) }, .pictures: sheet.map { sheet in .texture(sheet) }
+        ]
+        _ = try graph.encode(Pass.Plan(effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
+        try textures.present(picture, as: metal_pixel_encoding(encoding: space.displayEncoding, alpha: .premultiplied), in: frame, into: &graph)
     }
 
-    private func record(_ births: ParticleSystem.Births, primaries: Int, extent: SIMD2<Float>, context: EffectContext, interval: Float) -> shader_particle_system {
+    private static func state(of capacity: Int, by allocator: ComputeEffectSession.Allocator) throws(RenderingError) -> ParticleState {
+        ParticleState(
+            particles: try allocator.buffer(of: simulation_particle.self, count: capacity, label: "Effects.Particles"),
+            order: try allocator.buffer(of: UInt32.self, count: (capacity / 4 + 1) * 4, label: "Effects.ParticleOrder"),
+            store: try allocator.buffer(of: simulation_particle_store.self, count: 1, label: "Effects.ParticleStore"))
+    }
+
+    private func design(over extent: SIMD2<Float>, in context: EffectContext, as space: PixelColorSpace) throws(RenderingError) -> ParticleDesign {
         let bounds = extent / extent.min()
-        let source = region.standardized
-        let middle = SIMD2(Float(source.midX), Float(source.midY)) * bounds
-        let half = SIMD2(Float(source.width), Float(source.height)) * bounds / 2
-        let (center, strength): (CGPoint, Float) =
-            switch attractor?.center {
-            case .point(let point)?: (CGPoint(x: point.x, y: point.y), 1)
-            case .pointer?: (context.interaction.normalizedLocation, Float(context.interaction.presence))
-            case nil: (.zero, 0)
-            }
-        return shader_particle_system(
-            emitter: SIMD4(lowHalf: middle, highHalf: half), reflection: boundary.reflection, bounds: bounds, center: SIMD2(Float(center.x), Float(center.y)) * bounds,
-            pull: (attractor?.pull ?? 0) * strength, swirl: (attractor?.swirl ?? 0) * strength, core: max(attractor?.core ?? 1, 1e-4), curl_strength: curl?.strength ?? 0,
-            curl_scale: max(curl?.scale ?? 1, .leastNormalMagnitude), delta_time: interval, primaries: UInt32(primaries), seed: seed, shape: emitter.record,
-            births: shader_particle_births(
-                count: UInt64(births.count), head: UInt32(births.count % primaries), per_burst: UInt32(births.perBurst), newest_age: Float(births.newestAge), interval: Float(births.interval),
-                on: Float(births.pulse.on), off: Float(births.pulse.off), rest: Float(births.rest)))
+        let lead = lead ?? longest
+        let pull = pointer.map { row in followed(row, by: context, over: bounds) }
+        let moved = ([pull].compactMap(\.self) + forces).map { row in (type: row.type, record: row.record) }
+        let conditions = FieldConditions(extent: bounds)
+        let lists = [sources.map { source in source.placed(over: bounds, after: lead) }, moved, looks.map { look in (type: UInt32(0), record: look.drawn(in: context, as: space)) }]
+        let stated = try Result { () throws(FieldRefusal) in try FieldLists(lists, under: conditions, types: .particles) }.mapError { refusal in RenderingError(refusal) }.get()
+        let (left, top) = (sides.left == .open ? Self.margin : 0, sides.top == .open ? Self.margin : 0)
+        let (right, bottom) = (sides.right == .open ? Self.margin : 0, sides.bottom == .open ? Self.margin : 0)
+        let domain = simulation_domain(
+            origin: packed_float3(SIMD3(-bounds.x / 2 - left, -bounds.y / 2 - top, -0.5)), size: packed_float3(SIMD3(bounds.x + left + right, bounds.y + top + bottom, 1)), lower: (sides.left, sides.top, .open),
+            upper: (sides.right, sides.bottom, .open))
+        return ParticleDesign(lists: stated, system: self, domain: domain, capacity: min(max(1, capacity ?? most), Self.mostParticles), lead: lead)
     }
 
-    private func appearance(primaries: Int, in context: EffectContext) throws(RenderingError) -> (flights: [shader_particle_flight], stops: [SIMD4<Float>], ramps: [SIMD2<UInt32>]) {
-        let palettes = ([colors] + stages.compactMap(\.colors)).map { mode in mode.colors(in: context) }
-        let ramps = palettes.flatMap(\.self)
-        let offsets = ramps.reductions(0) { first, ramp in first + ramp.count }
-        let count = offsets.last ?? 0
-        try RenderingError.require(UInt32(exactly: count) != nil, .capacity(count, limit: Int(UInt32.max)))
-        let starts = palettes.reductions(0) { first, palette in first + palette.count }
-        let palettesPerStage: [Int] = stages.map { stage in stage.colors == nil ? 0 : 1 }
-        let owned = palettesPerStage.reductions(0, +).dropFirst()
-        let groups = [1] + stages.map(\.count)
-        let firsts = groups.reductions(0) { first, count in first + count * primaries }
-        let chosen: [Int] = [0] + zip(stages, owned).map { stage, index in stage.colors == nil ? 0 : index }
-        let occasions: [shader_particle_occasion] = [.death] + stages.map(\.occasion.record)
-        let stated = [flight] + stages.map(\.flight)
-        let flights = stated.indices.map { index -> shader_particle_flight in
-            let flight = stated[index]
-            return shader_particle_flight(
-                lifetime: SIMD2(flight.lifetime.lowerBound, flight.lifetime.upperBound), speed: SIMD2(flight.launchSpeed.lowerBound, flight.launchSpeed.upperBound),
-                radius: SIMD2(flight.radius.lowerBound, flight.radius.upperBound), gravity: flight.gravity, heading: Float(flight.launchAngle.radians), spread: Float(flight.spread.radians),
-                drag: flight.damping, growth: flight.growth, fade_start: min(max(flight.fadeStart, 0), 1), opacity: min(max(flight.opacity, 0), 1), softness: min(max(flight.softness, 0), 1),
-                stretch: max(flight.stretch, 0), tumble: flight.tumble, aspect: shape.aspect, first: UInt32(firsts[index]), slots: UInt32(groups[index]), first_ramp: UInt32(starts[chosen[index]]),
-                ramps: UInt32(palettes[chosen[index]].count), occasion: occasions[index], faces_motion: facesMotion ? 1 : 0)
-        }
-        var unused = flights[0]
-        unused.first = .max
-        return (
-            flights + repeatElement(unused, count: Int(shader_particle_most_stages) - stages.count),
-            ramps.joined().map { color in EffectContext.convertLinearDisplayP3(color, to: context.destination) }, zip(offsets, ramps).map { offset, ramp in SIMD2(UInt32(offset), UInt32(ramp.count)) }
-        )
+    private func followed(_ row: ParticleRow<simulation_particle_force>, by context: EffectContext, over bounds: SIMD2<Float>) -> ParticleRow<simulation_particle_force> {
+        row.stated(as: simulation_particle_attraction.self).map { stated in
+            let place = (SIMD2(Float(context.interaction.normalizedLocation.x), Float(context.interaction.normalizedLocation.y)) - 0.5) * bounds
+            let presence = Float(context.interaction.presence)
+            var pulled = row
+            pulled.record =
+                row.record.setting(\simulation_particle_attraction.center, to: packed_float3(SIMD3(place, 0))).setting(\simulation_particle_attraction.pull, to: stated.pull * presence).setting(
+                    \simulation_particle_attraction.swirl, to: stated.swirl * presence)
+            return pulled
+        } ?? row
+    }
+
+    private func sight(over picture: any MTLTexture, in domain: simulation_domain, behind ahead: Double, since interval: Double) -> simulation_particle_sight {
+        let extent = SIMD2(Float(picture.width), Float(picture.height))
+        let bounds = extent / extent.min()
+        var view = shading_camera_view()
+        view.camera.view_to_world.rows = (SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(0, 0, -1, 1))
+        (view.camera.lens.kind, view.camera.lens.width, view.camera.lens.height) = (.orthographic, UInt32(picture.width), UInt32(picture.height))
+        view.camera.lens.size = bounds
+        view.depth = shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0)
+        var sight = simulation_particle_sight()
+        (sight.domain, sight.view, sight.opened, sight.up) = (domain, view, view, packed_float3(SIMD3(0, -1, 0)))
+        (sight.shutter, sight.ahead, sight.interval) = (Float(shutter), Float(ahead), Float(interval))
+        return sight
     }
 
     // --- [PICTURES]
 
-    private var isTinted: Bool {
-        switch shape {
-        case .pictures(_, let tinted): tinted
-        case .disc, .paper: true
-        }
-    }
-
-    private func sprites(in context: EffectContext, session: ComputeEffectSession, into graph: borrowing PassGraph) throws(RenderingError) -> (any MTLTexture)? {
-        switch shape {
-        case .disc, .paper: return nil
-        case .pictures(let pictures, _):
-            try RenderingError.require(!pictures.isEmpty, .requiredInput)
-            try RenderingError.require(pictures.count <= Self.mostPictures, .capacity(pictures.count, limit: Self.mostPictures))
-            return try session.resources(of: ParticleSystem.Shape.self, for: (pictures, context.destination), in: graph) { allocator throws(RenderingError) in
-                let sheet = try Self.sheet(of: pictures, in: context.destination, on: session.device)
+    private func sheet(in context: EffectContext, as space: PixelColorSpace, session: ComputeEffectSession, into graph: borrowing PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+        try RenderingError.require(pictures.count <= Self.mostPictures, .capacity(pictures.count, limit: Self.mostPictures))
+        return try pictures.isEmpty
+            ? nil
+            : session.resources(of: ParticleLook.self, for: (pictures, space), in: graph) { allocator throws(RenderingError) in
+                let sheet = try Self.sheet(of: pictures, in: space, on: session.device)
                 allocator.track(sheet)
                 return sheet
             }
-        }
     }
 
     private static func sheet(of pictures: [CGImage], in space: PixelColorSpace, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
@@ -467,35 +306,13 @@ extension ParticleSystem {
         }
         return sheet
     }
-
-    // --- [FLOCKS]
-
-    private func neighbors(
-        of particles: any MTLBuffer, count: Int, extent: SIMD2<Float>, flock: ParticleSystem.Flocking, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass.Argument] {
-        try RenderingError.require([flock.radius, flock.separation, flock.alignment, flock.cohesion].allSatisfy(\.isFinite), .parameters)
-        let side = extent.min()
-        let bounds = extent / side
-        let cellSize = max(flock.radius, (bounds.x * bounds.y / Float(4 * count)).squareRoot(), 1 / side)
-        let size = SIMD2<UInt32>((bounds / cellSize).rounded(.up))
-        let (points, neighbors) = try session.resources(of: ParticleSystem.Flocking.self, for: count, in: graph) { allocator throws(RenderingError) in
-            (try allocator.buffer(of: SIMD2<Float>.self, count: count, label: "Effects.ParticlePoints"), try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Effects.ParticleNeighbors"))
-        }
-        let grid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
-        try EffectLibrary.encode([EffectLibrary.pass(Self.functions.points, buffers: [.buffer(particles), .buffer(points)], grid: grid)], into: &graph)
-        let cells = try SpatialCellIndex.encode(points: points, count: count, cellSize: cellSize, size: size, into: &graph, session: session)
-        try EffectLibrary.encode([EffectLibrary.pass(Self.functions.neighbors, buffers: [.buffer(particles), .buffer(cells.indices), .buffer(neighbors)], grid: grid)], into: &graph)
-        let record = shader_particle_flock(
-            radius: flock.radius, separation: flock.separation, alignment: flock.alignment, cohesion: flock.cohesion, grid: size, cell_size: cellSize, softening: 1 / (side * side))
-        return [.value(record), .buffer(neighbors), .buffer(cells.offsets)]
-    }
 }
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-extension ParticleSystem.ColorMode {
-    fileprivate static let ember = Self.ramp([Color(red: 1, green: 0.91, blue: 0.67), Color(red: 1, green: 0.43, blue: 0.12), Color(red: 0.85, green: 0.15, blue: 0.04)])
-    fileprivate static let water = Self.ramp([Color(red: 0.76, green: 0.86, blue: 1), .white])
+extension [[Color]] {
+    fileprivate static let ember = [[Color(red: 1, green: 0.91, blue: 0.67), Color(red: 1, green: 0.43, blue: 0.12), Color(red: 0.85, green: 0.15, blue: 0.04)]]
+    fileprivate static let water = [[Color(red: 0.76, green: 0.86, blue: 1), Color.white]]
 }
 
 extension CGRect {
@@ -503,87 +320,154 @@ extension CGRect {
     fileprivate static let sky = Self(x: 0, y: -0.08, width: 1, height: 0.08)
 }
 
+extension ParticleSource {
+    public static func stream(_ outline: Outline = .box, in region: CGRect = .init(x: 0, y: 0, width: 1, height: 1), rate: Float, of birth: simulation_particle_birth) -> Self {
+        burst(outline, in: region, .init(rate: rate), of: birth)
+    }
+
+    public static func burst(_ outline: Outline = .box, in region: CGRect = .init(x: 0, y: 0, width: 1, height: 1), _ emission: simulation_particle_emission, of birth: simulation_particle_birth) -> Self {
+        var source = simulation_particle_shape_source()
+        (source.emission, source.birth) = (emission, birth)
+        return Self(from: outline, in: region, source)
+    }
+
+    public static func children(_ count: UInt32, of parent: Int, each occasion: simulation_particle_occasion = .death, every period: Float = 0, birth: simulation_particle_birth) -> Self {
+        Self(simulation_particle_child_source(parents: 1 << UInt32(parent), occasion: occasion, count: count, every: period, inherited: 1, seed: 0, birth: birth))
+    }
+}
+
+extension [ParticleRow<simulation_particle_force>] {
+    public static func flight(gravity: SIMD2<Float> = .zero, drag: Float = 0, swirls: Float = 0, across size: Float = 0.5, swirling turn: Float = 0) -> Self {
+        let swirl = simulation_particle_attraction(
+            center: packed_float3(.zero), pull: 0, axis: packed_float3(SIMD3(0, 0, 1)), swirl: turn, core: 1, falloff: 0, reach: .infinity, line: 0)
+        let turbulence = simulation_particle_turbulence(strength: swirls, size: size, turnover: 0, roughness: 0.5, octaves: 1, seed: 0, form: .push)
+        return [.init(simulation_particle_gravity(acceleration: packed_float3(SIMD3(gravity, 0))))]
+            + (swirls == 0 ? [] : [.init(turbulence)]) + (turn == 0 ? [] : [.init(swirl)])
+            + (drag == 0 ? [] : [.init(simulation_particle_air(wind: packed_float3(.zero), rate: drag, strength: 0))]) + [.init(simulation_particle_move.plain)]
+    }
+}
+
+extension ParticleLook {
+    public static func glowing(
+        _ colors: [[Color]]? = [[]], opacity: Float = 0.75, softness: Float = 0.8, growth: Float = 1, stretch: Float = 0, tumble: Float = 0, aspect: Float? = nil, covers: Bool = false,
+        fadeStart: Double = 0
+    ) -> Self {
+        var look = simulation_particle_look.dust
+        (look.opacity, look.softness, look.stretch) = (opacity, softness, stretch)
+        (look.shape, look.aspect) = (aspect == nil ? .disc : .sheet, aspect ?? 1)
+        let size = FieldMember.varying(\simulation_particle_look.size, following: Following(.lived, at: [.init(0, 1), .init(1, growth)], blend: .linear))
+        let turn = FieldMember.varying(\simulation_particle_look.turn, following: Following(.lived, at: [.init(0, 0), .init(1, tumble)], blend: .linear))
+        return Self(look, colors: colors, covers: covers, fadeStart: fadeStart, size, turn)
+    }
+
+    public static func showing(pictures count: Int, tinted colors: [[Color]] = [[.white]], opacity: Float = 1, covers: Bool = true, fadeStart: Double = 1) -> Self {
+        var look = simulation_particle_look.dust
+        (look.opacity, look.shape) = (opacity, .picture)
+        return Self(
+            look, colors: colors, covers: covers, fadeStart: fadeStart, .varying(\.picture, following: Following(.particle(.draw), at: [.init(0, 0), .init(1, Float(count))], blend: .linear)))
+    }
+}
+
 extension SurfaceEffect where Self == ParticleSystem {
-    public static var ambient: Self { Self(emitter: .ellipse, emission: .flow(rate: 49.5), flight: .init(gravity: SIMD2(0, -0.006), damping: 0.3, opacity: 0.32), curl: .init(strength: 0.002)) }
+    public static var ambient: Self {
+        Self(
+            sources: [.stream(.ellipse, rate: 49.5, of: .init(life: 1...3, radius: 0.0012...0.0034, speed: 0...0.02))], forces: .flight(gravity: SIMD2(0, -0.006), drag: 0.3, swirls: 0.002),
+            looks: [.glowing(opacity: 0.32)])
+    }
+
+    public static func celebration(
+        at start: Double, from origin: UnitPoint = UnitPoint(x: 0.5, y: 0.7), colors: [Color] = [], count: UInt32 = 96, lasting duration: Float = 1.2, size: Float = 0.007, speed: Float = 0.49
+    ) -> Self {
+        let place = CGRect(x: origin.x, y: origin.y, width: 0, height: 0)
+        let birth = simulation_particle_birth(life: duration...duration, radius: 0.65 * size...1.35 * size, speed: 0.4 * speed...speed, within: .degrees(180))
+        return Self(
+            sources: [.burst(in: place, .init(burst: count, start: Float(start), length: 1e-3), of: birth)], forces: .flight(gravity: SIMD2(0, 0.625), drag: 1.4, swirls: 0.01),
+            looks: [.glowing(colors.isEmpty ? [[]] : colors.map { color in [color] }, opacity: 1, softness: 0.12, tumble: 20, aspect: 0.65, fadeStart: 0.64)])
+    }
 
     public static var confetti: Self {
         Self(
-            emitter: .ellipse, emission: .flow(rate: 256),
-            flight: .init(launchSpeed: 0.14...0.62, spread: .degrees(145), gravity: SIMD2(0, 0.14), damping: 1.4, radius: 0.0028...0.007, fadeStart: 0.64, softness: 0.25, tumble: 9),
-            curl: .init(strength: 0.018), shape: .paper(), covers: true)
+            sources: [.stream(.ellipse, rate: 256, of: .init(life: 1...3, radius: 0.0028...0.007, speed: 0.14...0.62, within: .degrees(145)))],
+            forces: .flight(gravity: SIMD2(0, 0.14), drag: 1.4, swirls: 0.018), looks: [.glowing(softness: 0.25, tumble: 9, aspect: 0.65, covers: true, fadeStart: 0.64)])
     }
 
     public static var fire: Self {
         Self(
-            emitter: .ellipse, region: .hearth, emission: .flow(rate: 92),
-            flight: .init(lifetime: 0.5...1.4, launchSpeed: 0.08...0.35, spread: .degrees(60), gravity: SIMD2(0, -0.12), damping: 0.5, radius: 0.003...0.009, stretch: 0.003),
-            curl: .init(strength: 0.028), colors: .ember)
+            sources: [.stream(.ellipse, in: .hearth, rate: 92, of: .init(life: 0.5...1.4, radius: 0.003...0.009, speed: 0.08...0.35, within: .degrees(60)))],
+            forces: .flight(gravity: SIMD2(0, -0.12), drag: 0.5, swirls: 0.028), looks: [.glowing(.ember, stretch: 0.003)])
     }
 
     public static var fireflies: Self {
-        Self(
-            emitter: .ellipse, emission: .flow(rate: 24), flight: .init(lifetime: 2...4, launchSpeed: 0...0.03, damping: 0.8, radius: 0.00004...0.00006, growth: 100, opacity: 0.9),
-            curl: .init(strength: 0.02), attractor: .init(center: .pointer, pull: -0.02), colors: .ramp([Color(red: 1, green: 0.96, blue: 0.62), Color(red: 0.72, green: 0.95, blue: 0.32)]))
+        let shy = simulation_particle_attraction(
+            center: packed_float3(.zero), pull: -0.2, axis: packed_float3(.zero), swirl: 0, core: 0.05, falloff: 1, reach: .infinity, line: 0)
+        return Self(
+            sources: [.stream(.ellipse, rate: 24, of: .init(life: 2...4, radius: 0.00004...0.00006, speed: 0...0.03))], forces: .flight(drag: 0.8, swirls: 0.02),
+            looks: [.glowing([[Color(red: 1, green: 0.96, blue: 0.62), Color(red: 0.72, green: 0.95, blue: 0.32)]], opacity: 0.9, growth: 100)], pointer: .init(shy))
     }
 
     public static var fireworks: Self {
-        Self(
-            emitter: .ellipse, region: .hearth, emission: .flow(rate: 2),
-            flight: .init(lifetime: 1...1, launchSpeed: 0.55...0.8, spread: .degrees(24), gravity: SIMD2(0, 0.18), radius: 0.0015...0.0025, stretch: 0.008),
-            stages: [
-                .init(occasion: .flight, count: 30, flight: .init(lifetime: 0.2...0.5, launchSpeed: 0...0.04, gravity: SIMD2(0, 0.12), damping: 4, radius: 0.0006...0.0012, growth: 0), colors: .ember),
-                .init(occasion: .death, count: 500, flight: .init(lifetime: 0.8...1.6, launchSpeed: 0.1...1.2, gravity: SIMD2(0, 0.12), damping: 4, radius: 0.001...0.0024, growth: 0, stretch: 0.02))
+        let families = [
+            [Color(red: 1, green: 0.91, blue: 0.67), Color(red: 1, green: 0.43, blue: 0.12)], [Color(red: 0.8, green: 0.95, blue: 1), Color(red: 0.16, green: 0.45, blue: 1)],
+            [Color(red: 0.9, green: 1, blue: 0.75), Color(red: 0.2, green: 0.85, blue: 0.35)], [Color(red: 1, green: 0.82, blue: 0.95), Color(red: 0.85, green: 0.2, blue: 0.75)]
+        ]
+        let source = Field.particle(.source)
+        let falling = Following(source, at: [.init(0.5, SIMD4(0, 0.18, 0, 0)), .init(0.5, SIMD4(0, 0.12, 0, 0))], blend: .step)
+        let rising = Following(source, at: [.init(0.5, 0), .init(0.5, 4)], blend: .step)
+        let drag = simulation_particle_air(wind: packed_float3(.zero), rate: 0, strength: 0)
+        return Self(
+            sources: [
+                .stream(.ellipse, in: .hearth, rate: 2, of: .init(life: 1...1, radius: 0.0015...0.0025, speed: 0.55...0.8, within: .degrees(24))),
+                .children(1, of: 0, each: .flight, every: 1.0 / 30, birth: .init(life: 0.2...0.5, radius: 0.0006...0.0012, speed: 0...0.04)),
+                .children(500, of: 0, birth: .init(life: 0.8...1.6, radius: 0.001...0.0024, speed: 0.1...1.2))
             ],
-            colors: .rampRandom([
-                [Color(red: 1, green: 0.91, blue: 0.67), Color(red: 1, green: 0.43, blue: 0.12)], [Color(red: 0.8, green: 0.95, blue: 1), Color(red: 0.16, green: 0.45, blue: 1)],
-                [Color(red: 0.9, green: 1, blue: 0.75), Color(red: 0.2, green: 0.85, blue: 0.35)], [Color(red: 1, green: 0.82, blue: 0.95), Color(red: 0.85, green: 0.2, blue: 0.75)]
-            ]))
+            forces: [
+                .init(simulation_particle_gravity(acceleration: packed_float3(.zero)), .varying(\.acceleration, following: falling)), .init(drag, .varying(\.rate, following: rising)),
+                .init(simulation_particle_move.plain)
+            ], looks: [.glowing(families, stretch: 0.008), .glowing(.ember, growth: 0), .glowing(families, growth: 0, stretch: 0.02)])
     }
 
     public static var magic: Self {
-        let flight = ParticleSystem.Flight(gravity: SIMD2(0, -0.024), damping: 0.6, radius: 0.0016...0.0048)
-        return Self(emitter: .ring, emission: .flow(rate: 96), flight: flight, stages: [.init(count: 1, flight: flight)], curl: .init(strength: 0.030), attractor: .init(swirl: 0.9))
+        let birth = simulation_particle_birth(life: 1...3, radius: 0.0016...0.0048, speed: 0...0.02)
+        return Self(
+            sources: [.stream(.ring, rate: 96, of: birth), .children(1, of: 0, birth: birth)], forces: .flight(gravity: SIMD2(0, -0.024), drag: 0.6, swirls: 0.030, swirling: 0.9), looks: [.glowing()])
     }
 
     public static var rain: Self {
         Self(
-            region: .sky, emission: .flow(rate: 57),
-            flight: .init(
-                lifetime: 1.7...3.4, launchSpeed: 0.42...0.92, launchAngle: .degrees(82), spread: .degrees(12), gravity: SIMD2(-0.04, 0.08), damping: 0.05, radius: 0.0004...0.00145, opacity: 0.24,
-                softness: 0.6, stretch: 0.026), curl: .init(strength: 0.026, scale: 0.22), colors: .water)
+            sources: [.stream(in: .sky, rate: 57, of: .init(life: 1.7...3.4, radius: 0.0004...0.00145, speed: 0.42...0.92, toward: .degrees(82), within: .degrees(12)))],
+            forces: .flight(gravity: SIMD2(-0.04, 0.08), drag: 0.05, swirls: 0.026, across: 0.22), looks: [.glowing(.water, opacity: 0.24, softness: 0.6, stretch: 0.026)])
     }
 
     public static var smoke: Self {
         Self(
-            emitter: .ellipse, region: .hearth, emission: .flow(rate: 48), flight: .init(gravity: SIMD2(0.012, -0.048), damping: 0.9, radius: 0.003...0.018, growth: 2, opacity: 0.22, tumble: 0.6),
-            curl: .init(strength: 0.014, scale: 0.048), covers: true)
+            sources: [.stream(.ellipse, in: .hearth, rate: 48, of: .init(life: 1...3, radius: 0.003...0.018, speed: 0...0.02))],
+            forces: .flight(gravity: SIMD2(0.012, -0.048), drag: 0.9, swirls: 0.014, across: 0.048), looks: [.glowing(opacity: 0.22, growth: 2, covers: true)])
     }
 
     public static var snow: Self {
         Self(
-            region: .sky, emission: .flow(rate: 27),
-            flight: .init(
-                lifetime: 5...11, launchSpeed: 0.07...0.22, launchAngle: .degrees(90), spread: .degrees(35), gravity: SIMD2(0.008, 0.12), damping: 0.8, radius: 0.00065...0.0052, opacity: 0.57,
-                tumble: 1.5), curl: .init(strength: 0.028, scale: 0.072), covers: true, colors: .single(.white))
+            sources: [.stream(in: .sky, rate: 27, of: .init(life: 5...11, radius: 0.00065...0.0052, speed: 0.07...0.22, toward: .degrees(90), within: .degrees(35)))],
+            forces: .flight(gravity: SIMD2(0.008, 0.12), drag: 0.8, swirls: 0.028, across: 0.072), looks: [.glowing([[.white]], opacity: 0.57, covers: true)])
     }
 
     public static var spark: Self {
-        let flight = ParticleSystem.Flight(launchSpeed: 0.12...0.52, spread: .degrees(125), gravity: SIMD2(0, 0.24), damping: 1.1, radius: 0.0006...0.0036, stretch: 0.036)
+        let birth = simulation_particle_birth(life: 1...3, radius: 0.0006...0.0036, speed: 0.12...0.52, within: .degrees(125))
         return Self(
-            emitter: .ellipse, region: CGRect(x: 0.47, y: 0.46, width: 0.06, height: 0.08), emission: .flow(rate: 68), flight: flight, stages: [.init(count: 1, flight: flight)], colors: .ember)
+            sources: [.stream(.ellipse, in: CGRect(x: 0.47, y: 0.46, width: 0.06, height: 0.08), rate: 68, of: birth), .children(1, of: 0, birth: birth)],
+            forces: .flight(gravity: SIMD2(0, 0.24), drag: 1.1), looks: [.glowing(.ember, stretch: 0.036)])
     }
 
     public static var splash: Self {
         Self(
-            region: CGRect(x: 0, y: 0.98, width: 1, height: 0), emission: .flow(rate: 40), flight: .init(lifetime: 0.01...0.02, launchSpeed: 0...0, opacity: 0),
-            stages: [
-                .init(
-                    count: 10,
-                    flight: .init(lifetime: 0.2...0.5, launchSpeed: 0.08...0.25, spread: .degrees(100), gravity: SIMD2(0, 0.6), damping: 0.5, radius: 0.0006...0.0014, opacity: 0.35, stretch: 0.012))
-            ], colors: .water)
+            sources: [
+                .stream(in: CGRect(x: 0, y: 0.98, width: 1, height: 0), rate: 40, of: .init(life: 0.01...0.02, radius: 0.0012...0.0034)),
+                .children(10, of: 0, birth: .init(life: 0.2...0.5, radius: 0.0006...0.0014, speed: 0.08...0.25, within: .degrees(100)))
+            ], forces: .flight(gravity: SIMD2(0, 0.6), drag: 0.5), looks: [.glowing(opacity: 0), .glowing(.water, opacity: 0.35, stretch: 0.012)])
     }
 
     public static var vortex: Self {
-        Self(emitter: .ring, emission: .flow(rate: 320), flight: .init(damping: 0.25, radius: 0.0012...0.004, stretch: 0.002), curl: .init(strength: 0.012), attractor: .init(swirl: 3.2))
+        Self(
+            sources: [.stream(.ring, rate: 320, of: .init(life: 1...3, radius: 0.0012...0.004, speed: 0...0.02))], forces: .flight(drag: 0.25, swirls: 0.012, swirling: 3.2),
+            looks: [.glowing(stretch: 0.002)])
     }
 }

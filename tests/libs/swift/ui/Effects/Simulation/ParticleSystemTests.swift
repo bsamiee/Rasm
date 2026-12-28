@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import Interface
+internal import SimulationLayout
 internal import SwiftUI
 internal import Testing
 
@@ -8,49 +9,28 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ParticleSystemTests {
-    @Test(arguments: [(57, 3.4, 193), (92, 1.4, 128), (0, 3, 0)] as [(Double, Double, Int)]) func aFlowStandsFullInItsFirstFrame(_ rate: Double, _ longest: Double, _ born: Int) {
-        expectNoDifference(ParticleSystem.Emission.flow(rate: rate).births(at: 0, longest: longest).count, born)
-    }
+    private static let birth = simulation_particle_birth(life: 3...3, radius: 0.001...0.001)
 
-    @Test(arguments: [0.001, 1, 59.999]) func aRateIsTheNumberOfBirthsInASecond(_ start: Double) {
-        let flow = ParticleSystem.Emission.flow(rate: 100, lead: 0)
-        let first = flow.births(at: start, longest: 3).count
-        let next = flow.births(at: start + 1, longest: 3).count
-        expectNoDifference(next - first, 100)
-    }
-
-    @Test(arguments: [(0.15, 1, 0.05), (0.45, 2, 0.25), (0.69, 2, 0.49), (0.85, 3, 0.05)] as [(Double, Int, Double)]) func nothingIsBornWhileAPulseRests(_ time: Double, _ count: Int, _ age: Double) {
-        let births = ParticleSystem.Emission.flow(rate: 10, pulse: .init(on: 0.2, off: 0.5), lead: 0).births(at: time, longest: 3)
-        expectNoDifference(births.count, count)
-        #expect(abs(births.newestAge - age) < 1e-6)
-    }
-
-    @Test func aBurstAppearsAtItsAgeAndKeepsTheOnesBefore() {
-        let bursts = ParticleSystem.Emission.bursts(count: 50, times: [2, 1, 9], overlap: 2)
-        let births = bursts.births(at: 2.25, longest: 1)
-        expectNoDifference(births.count, 100)
-        expectNoDifference(births.burstAges, [0.25, 1.25])
-        expectNoDifference(bursts.capacity(longest: 1), 100)
-    }
+    private static func system(_ emissions: simulation_particle_emission...) -> ParticleSystem { ParticleSystem(sources: emissions.map { emission in .burst(emission, of: birth) }) }
 
     @Test func aSystemThatEndsSaysWhen() {
-        expectNoDifference(ParticleSystem.Emission.flow(rate: 100).windows(longest: 3), nil)
-        expectNoDifference(ParticleSystem.Emission.flow(rate: 100, total: 200).windows(longest: 3), [0..<5])
-        expectNoDifference(ParticleSystem.Emission.bursts(count: 1, times: [4, .nan]).windows(longest: 3), [4..<7])
-        expectNoDifference(ParticleSystem.Emission.bursts(count: 1).windows(longest: 3), [])
+        let frame = EffectFrame(size: .zero, budget: .full)
+        expectNoDifference(Self.system(.init(rate: 100)).animationWindows(in: frame), nil)
+        expectNoDifference(Self.system(.init(rate: 100, most: 200)).animationWindows(in: frame), [0..<5])
+        expectNoDifference(Self.system(.init(rate: 100, start: 1, length: 2)).animationWindows(in: frame), [1..<6])
+        expectNoDifference(Self.system(.init(burst: 1, start: 4), .init(burst: 1, on: 1, off: 1)).animationWindows(in: frame), nil)
+        expectNoDifference(Self.system(.init(burst: 1, start: 4)).animationWindows(in: frame), [4..<7])
+        expectNoDifference(Self.system(.init()).animationWindows(in: frame), [])
     }
 
-    @Test func aLifeOfLessThanNothingLeavesABurstUndrawn() {
-        let system = ParticleSystem(emission: .bursts(count: 1, times: [0]), flight: .init(lifetime: -2 ... -1), stages: [.init(count: 1, flight: .init(lifetime: -4 ... -3))])
-        expectNoDifference(system.passes(context: .idle, budget: .full).count, 0)
+    @Test func aStoreHoldsWhatLivesAtOnceWithItsChildren() {
+        let family = ParticleSystem(sources: [.stream(rate: 10, of: Self.birth), .children(5, of: 0, birth: Self.birth), .children(1, of: 0, each: .flight, every: 0.5, birth: Self.birth)])
+        #expect(family.most >= 30 + 150 + 180)
     }
 
     @Test(arguments: [.reduced, .disabled] as [Motion.Policy]) func aStillSkyIsDrawnForAPersonWhoAskedForLessMotionAndABurstIsNot(_ policy: Motion.Policy) {
         let still = EffectBudget.resolve(motionPolicy: policy)
-        let confetti = ParticleSystem.confetti.with { system in system.emission = .bursts(count: 20, times: [0]) }
-        let drawn = [EffectBudget.full, still].map { budget in
-            [ParticleSystem.snow, confetti].map { system in system.passes(context: .idle, budget: budget).count } + [CelebrationBurst(startTime: 0).passes(context: .idle, budget: budget).count]
-        }
-        expectNoDifference(drawn, [[1, 1, 1], [1, 0, 0]])
+        let drawn = [EffectBudget.full, still].map { budget in [ParticleSystem.snow, .celebration(at: 0)].map { system in system.passes(context: .idle, budget: budget).count } }
+        expectNoDifference(drawn, [[1, 1], [1, 0]])
     }
 }
