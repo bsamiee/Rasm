@@ -47,16 +47,16 @@ public abstract record TypeDefinition(Guid Id) {
     internal sealed record Installation(Type Host, Seq<(object Subject, Func<Fin<Unit>> Add)> Steps, Seq<object> Installed = default);
 
     internal static class Binding<TMarker> where TMarker : IDefined<TypeDefinition> {
-        private static Option<Installation> s_plan;
+        private static readonly Atom<Option<Installation>> s_plan = Atom(Option<Installation>.None);
         internal static TypeDefinition Definition { get; } = TMarker.Definition;
 
-        private static Fin<Installation> Plan => s_plan.Match<Fin<Installation>>(Some: static ready => ready, None: Definition.Prepare<TMarker>);
+        private static Fin<Installation> Plan => s_plan.Value.Match<Fin<Installation>>(Some: static ready => ready, None: Definition.Prepare<TMarker>);
 
         private static Fin<Installation> Added(Installation plan, (object Subject, Func<Fin<Unit>> Add) step)
             => Try.lift(step.Add).Run().MapFail(error => Fault.Of(RhinoReason.Declined, (step.Subject, plan.Installed), inner: error))
                 .Map(_ => {
                     Installation next = plan with { Steps = plan.Steps.Tail, Installed = plan.Installed.Add(step.Subject) };
-                    s_plan = Some(next);
+                    ignore(s_plan.Swap(_ => Some(next)));
                     return next;
                 });
 
