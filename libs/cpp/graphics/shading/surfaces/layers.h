@@ -595,9 +595,8 @@ struct Base {
     [[gnu::always_inline]] auto substance(const Passage passage) const -> Substance {
         const float thin = surface.thin_wall;
         const float solid = (1.0F - thin) * fleshy();
-        const float clouded = (1.0F - thin) * surface.transmission.a;
         const bool within = passage.within && surface.transmission.a > 0.0F;
-        const bool deep = surface.thickness <= 0.0F && surface.transmission_depth > 0.0F && clouded > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
+        const bool deep = surface.thickness <= 0.0F && surface.transmission_depth > 0.0F && (1.0F - thin) * surface.transmission.a > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
         constexpr float endless = 1.0e+6F;
         const float thickness = (deep ? endless : surface.thickness) * float(!within && (!passage.walked || thin > 0.0F));
         const float walled = metal::max(thin, float(thickness > 0.0F && !passage.walked));
@@ -609,7 +608,8 @@ struct Base {
         const Sheet leaf = Sheet::leaf(surface.subsurface_radius.a) * (thin * fleshy() * surface.subsurface.rgb);
         const Sheet body = solid > 0.0F ? flesh().reduced(surface.subsurface_radius.a).sheet(metal::select(INFINITY, thickness, thickness > 0.0F)) * solid : Sheet{};
         const Medium medium = glass();
-        const Sheet cloud = thickness > 0.0F && surface.transmission.a > 0.0F && metal::any(medium.scattering > 0.0F) ? medium.cloud(surface.scattering.a, thickness) : Sheet{};
+        const Sheet cloud =
+            thickness > 0.0F && surface.transmission.a > 0.0F && metal::any(medium.scattering > 0.0F) ? medium.cloud(surface.scattering.a, thickness, mean_dielectric_fresnel(1.0F / ratio)) : Sheet{};
         const float3 opaque = surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy()));
         const float flashed = flash(passage.ior);
         const float kept = 1.0F - flashed;

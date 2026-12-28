@@ -76,16 +76,9 @@ typedef struct SUBJECT(color) material_constituent {
         return 1.0F - metal::powr(index(), -2.66F);
     }
 
-    MEANING("What matter sends back and lets through once a face on both its sides keeps that share in, by its light alike on both and against each other") static auto faced(
-        const shading::Sheet light, const float share) -> shading::Sheet {
-        const float farthest = 1.0F / (2.0F * metal::min(share, 0.0F) - 1.0F);
-        const auto leaving = [&](const float3 inside) { return (1.0F - share) * inside / (1.0F - share * inside); };
-        const float3 alike = leaving(light.reflected + light.transmitted);
-        const float3 against = leaving(metal::max(light.reflected - light.transmitted, farthest));
-        return {0.5F * (alike + against), 0.5F * (alike - against)};
+    MEANING("What matter alone sends back and lets through, of a piece measured with its faces") auto bare(const shading::Sheet seen) const -> shading::Sheet {
+        return seen.faced(kept() / (kept() - 1.0F));
     }
-
-    MEANING("The same undone, for a piece measured with its faces") auto bare(const shading::Sheet seen) const -> shading::Sheet { return faced(seen, kept() / (kept() - 1.0F)); }
 
     auto matter() const -> shading::Medium<> {
         return shading::extinguishing(1.0F / metal::max(float3(free_path), FLT_EPSILON), shading::scattering_albedo(bare({float3(color), float3(0.0F)}).reflected, asymmetry)).reduced(asymmetry);
@@ -98,7 +91,7 @@ typedef struct SUBJECT(color) material_constituent {
         const float3 deep = metal::select(light.reflected, body.reduced(asymmetry).color(), crossed);
         const auto even = shading::extinguishing(metal::select(1.0F / metal::max(walked, FLT_EPSILON), body.extinction(), crossed), shading::scattering_albedo(deep, asymmetry));
         return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption, &material_constituent::scattering>(
-            *this, faced({deep, float3(0.0F)}, share).reflected, path(even.extinction()), even.absorption, even.scattering);
+            *this, shading::Sheet{deep, float3(0.0F)}.faced(share).reflected, path(even.extinction()), even.absorption, even.scattering);
     }
 
     auto clearness(const float thickness) const -> float { return shading::Medium{float3(absorption), float3(scattering)}.clearness(asymmetry, thickness); }
@@ -353,7 +346,7 @@ static inline auto tinted(const float3 color, const float3 tint) -> float3 {
     const auto remaining = [&](const float3 known) { return metal::max(lost - resolution * metal::max(known, clearest), 0.0F); };
     const float3 taken = absorbing ? absorbed : !turning ? lost * (1.0F - albedo) : seen ? safe_div(scattered * (1.0F - albedo), albedo, float3(densest)) : remaining(scattered);
     const float3 turned = turning ? scattered : !absorbing ? lost * albedo : seen ? absorbed * albedo / metal::max(1.0F - albedo, 1.0F - whitest) : remaining(absorbed);
-    const auto shown = [&] { return faced({seen ? returned : shading::Medium{taken, turned}.reduced(asymmetry).color(), float3(0.0F)}, kept()).reflected; };
+    const auto shown = [&] { return shading::Sheet{seen ? returned : shading::Medium{taken, turned}.reduced(asymmetry).color(), float3(0.0F)}.faced(kept()).reflected; };
     return with<&material_constituent::color,
         &material_constituent::transmission_depth,
         &material_constituent::free_path,
@@ -453,7 +446,7 @@ template <typename Below>
     const float3 lost = float3(body.absorption) + scattered;
     const float mean = shading::channel_mean(lost);
     const float reach = safe_div(1.0F, mean);
-    const auto lit = [&] { return body.matching(faced(body.matter().sheet(thickness), body.kept()), thickness, float3(body.free_path), 0.0F); };
+    const auto lit = [&] { return body.matching(body.matter().sheet(thickness).faced(body.kept()), thickness, float3(body.free_path), 0.0F); };
     const material_constituent flesh = thickness > 0.0F ? lit() : body;
     const auto filled = with<&metal_surface_properties::base,
         &metal_surface_properties::conductor,
