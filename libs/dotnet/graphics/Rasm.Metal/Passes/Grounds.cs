@@ -17,7 +17,7 @@ internal static class Grounds {
         => Work.Draw(weather, extent, static (scope, held, destination) =>
             scope.Record(nameof(NativeMethods.effect_ground_weather_plan), _ => Settled(held), (effect_ground_weather_role.picture, destination), [
                 (effect_ground_weather_role.scene, held.Scene), (effect_ground_weather_role.depth, held.Depth), (effect_ground_weather_role.cover, held.Cover),
-                .. held.Surroundings.Map(static around => (effect_ground_weather_role.surroundings, new PlannedSource(around.Radiance))),
+                .. held.Surroundings.Map(static around => (effect_ground_weather_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
             ]));
 
     private static effect_ground_weather_scene Settled(ProceduralField.GroundWeather weather) {

@@ -44,7 +44,7 @@ internal static class Storms {
             from whole in held.Whole.Traverse(scope.Leveled).As()
             from drawn in scope.Record(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(held, pins), (effect_precipitation_role.picture, destination), [
                 (effect_precipitation_role.scene, held.Scene), (effect_precipitation_role.depth, held.Depth), (effect_precipitation_role.whole, whole),
-                .. held.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))),
+                .. held.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
             ])
             select drawn);
 

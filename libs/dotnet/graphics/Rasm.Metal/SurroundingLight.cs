@@ -23,7 +23,7 @@ public static class SurroundingLight {
             KernelOutput slices = new KernelOutput.Volume(PixelExtent.Validated((extent.Width - 1) / scene.View.Pixels + 1, (extent.Height - 1) / scene.View.Pixels + 1).ThrowIfFail(), scene.View.Slices);
             KernelRun run = new(new KernelPlan(typeof(SurroundingLight).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.effect_volume_plan)), extent, () => Stated(held)) {
                 Reads = [
-                    .. depth.Map(static picture => ((uint)effect_volume_role.depth, (KernelResource)picture)),
+                    .. depth.Map(static picture => ((uint)effect_volume_role.depth, (KernelResource)picture)).ToSeq(),
                     .. grids.Map(static (grid, number) => ((uint)effect_volume_role.grid + (uint)number, (KernelResource)grid.Cells)),
                 ],
                 Writes = [
