@@ -37,7 +37,7 @@ private func treemap(_ leaves: Int, on device: any MTLDevice) throws(RenderingEr
     return layer
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
     private static func chart<Layer: ChartLayer>(_ regime: String, in frame: ChartFrame = unit, _ layer: @escaping @Sendable (Stage) async throws(any Error) -> Layer) -> Self {

@@ -1,6 +1,6 @@
 internal import Fixtures
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 extension Raster<Bool> {
     var signedDistances: Raster<Float> {

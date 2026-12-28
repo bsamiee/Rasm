@@ -118,7 +118,7 @@ extension Renderer {
     }
 }
 
-// --- [MEASURES] ------------------------------------------------------------------------
+// --- [MEASURES]
 
 extension Raster<SIMD4<Float16>> {
     var light: Double {

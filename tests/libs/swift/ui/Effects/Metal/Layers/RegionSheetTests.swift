@@ -8,6 +8,22 @@ import Testing
 
 @testable import Effects
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+extension RegionSheet {
+    fileprivate func drawn() async throws -> Raster<SIMD4<Float16>> {
+        let device = try GPU.current.device
+        let target = try device.output(.rgba16, 64, 64)
+        let ticket = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
+            try encode(
+                EffectTextures(destination: target, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: target, context: EffectContext(destination: .extendedLinearSRGB)),
+                into: &graph)
+        }
+        _ = try await ticket.completion()
+        return try target.raster(.rgba16)
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct RegionSheetTests {
@@ -70,21 +86,5 @@ import Testing
         let groups = [LayerBody(surface: nil, styles: [.fill(.stated(.red), opacity: 0.5)]), LayerBody()].map { layer in RegionGroup(Self.window, layer: layer) }
         let image = try await RegionSheet(groups: groups).withoutTransparency.drawn()
         #expect(image[32, 32].w > 0.99)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension RegionSheet {
-    fileprivate func drawn() async throws -> Raster<SIMD4<Float16>> {
-        let device = try GPU.current.device
-        let target = try device.output(.rgba16, 64, 64)
-        let ticket = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
-            try encode(
-                EffectTextures(destination: target, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: target, context: EffectContext(destination: .extendedLinearSRGB)),
-                into: &graph)
-        }
-        _ = try await ticket.completion()
-        return try target.raster(.rgba16)
     }
 }

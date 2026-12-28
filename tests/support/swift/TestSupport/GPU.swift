@@ -62,13 +62,7 @@ public struct GPU: CaseResource {
     }
 }
 
-extension Trait where Self == Scoped<GPU> {
-    public static var gpu: Self { Self(.metal4) }
-
-    public static func gpu(_ feature: Comment, isMet: @escaping @Sendable (any MTLDevice) -> Bool) -> Self { Self(GPU.Need(feature, isMet: isMet)) }
-}
-
-// --- [SUBMISSION] ----------------------------------------------------------------------
+// --- [SUBMISSION]
 
 extension GPU {
     public func submit(resident allocations: [any MTLAllocation], sourceLocation: SourceLocation = #Testing::sourceLocation, _ encode: (any MTL4CommandBuffer) throws -> Void) async throws {
@@ -121,4 +115,12 @@ extension GPU {
             encoder.endEncoding()
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Trait where Self == Scoped<GPU> {
+    public static var gpu: Self { Self(.metal4) }
+
+    public static func gpu(_ feature: Comment, isMet: @escaping @Sendable (any MTLDevice) -> Bool) -> Self { Self(GPU.Need(feature, isMet: isMet)) }
 }

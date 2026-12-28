@@ -6,7 +6,7 @@ internal import Rendering
 internal import Vector
 internal import simd
 
-// --- [CASES] ---------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 func registerDrawing() {
     BenchmarkCase("VectorDrawing", "overlapping", 1_024, "shapes", moves: [.instructions, .counted]) { count in

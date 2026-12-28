@@ -9,7 +9,7 @@ internal import simd
 
 @testable internal import Effects
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 extension ComputeEffect {
     func drawn<Value>(over source: any MTLTexture, as texels: Texels<Value>, context: EffectContext = .idle, budget: EffectBudget = .full) async throws -> Raster<Value> {
@@ -36,7 +36,7 @@ extension RenderedTransition {
     }
 }
 
-// --- [POSITIONS] -----------------------------------------------------------------------
+// --- [POSITIONS]
 
 extension ComputeEffect {
     func sampledPositions(width: Int, height: Int, time: Double = 0) async throws -> Raster<SIMD2<Float>> {

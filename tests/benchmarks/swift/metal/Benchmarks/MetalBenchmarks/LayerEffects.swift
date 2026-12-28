@@ -20,7 +20,7 @@ private func clearGlass(frost: EffectLength, lamps: [LayerLamp]) -> LayerBody {
     }
 }
 
-// --- [WORKLOADS] -----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
     @ListBuilder<Workload> static var layers: [Self] {

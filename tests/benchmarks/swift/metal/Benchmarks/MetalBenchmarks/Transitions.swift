@@ -7,7 +7,7 @@ internal import ShadingLayout
 internal import SwiftUI
 internal import simd
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
     private init<Drawn: RenderedTransition>(_ transition: Drawn, _ regime: String, reading maps: @escaping @Sendable (Stage) async throws(any Error) -> TransitionMaps = { _ in TransitionMaps() }) {

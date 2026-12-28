@@ -91,7 +91,7 @@ private func portrait(in medium: vector_medium) throws(RenderingError) -> HandDr
     return HandDrawing(layers: layers, hand: hand, medium: medium, paper: .rough, width: 5, color: SIMD4(0.03, 0.03, 0.03, 1))
 }
 
-// --- [WORKLOADS] -----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
     @ListBuilder<Workload> static var vector: [Self] {

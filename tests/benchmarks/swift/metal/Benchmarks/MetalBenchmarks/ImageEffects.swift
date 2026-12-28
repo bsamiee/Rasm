@@ -31,7 +31,7 @@ private func strokes(_ count: Int) -> [imaging_warp_stroke] {
 
 extension Stage { fileprivate var clipMotion: shading_motion_field { shading_motion_field_clip_space(SIMD2<Float>(size), 1.0 / 30) } }
 
-// --- [WORKLOADS] -----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
     @ListBuilder<Workload> static var filters: [Self] {

@@ -48,7 +48,7 @@ private func drifting(_ count: Int) -> ParticleSystem {
     ParticleSystem.ambient.with { system in system.sources = [.stream(.ellipse, rate: Float(count) / 3, of: .init(life: 3...3, radius: 0.0012...0.0034, speed: 0...0.02))] }
 }
 
-// --- [WORKLOADS] -----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 extension Workload {
     @ListBuilder<Workload> static var air: [Self] {
