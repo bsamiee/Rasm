@@ -215,8 +215,8 @@ auto Fluid::motion(const State& state) const -> std::expected<motion_field, Fail
 
 auto Fluid::open(const simulation_domain& domain, const simulation_resolution& resolution) -> std::expected<Fluid, Failure> {
     const auto stated = scheduling::every(scheduling::within_limits(resolution),
-        scheduling::within("resolution.cell", resolution.cell, scheduling::least_normal, scheduling::greatest_finite),
-        scheduling::within("resolution.solver", resolution.solver, +simulation_solver_automatic, +simulation_solver_transform));
+        scheduling::within("cell", resolution.cell, scheduling::least_normal, scheduling::greatest_finite),
+        scheduling::within("solver", resolution.solver, +simulation_solver_automatic, +simulation_solver_transform));
     return stated.transform_error([](const scheduling_refusal& refusal) static { return scheduling::refused(refusal).error(); }).transform([&] { return Fluid{domain, resolution}; });
 }
 
