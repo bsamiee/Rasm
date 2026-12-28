@@ -50,7 +50,8 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
 
     internal AppKitPaneView(AppKitPaneHost host, PresentedPane pane) : base(CGRect.Empty) {
         _held = (host, pane);
-        (Drawn, _spoken, _placed, WantsLayer) = (new AppKitPaneLayer(() => CanDisplay, update => host.Ticked(this, update)), new AppKitAccessibilityTree(this, Sent), Slots(), true);
+        Drawn = new AppKitPaneLayer(() => CanDisplay, update => host.Ticked(this, update));
+        (_spoken, _placed, WantsLayer) = (new AppKitAccessibilityTree(this, Sent), Slots(), true);
         PressureConfiguration = new NSPressureConfiguration(NSPressureBehavior.PrimaryDeepClick);
         using NSTrackingArea tracked = new(
             CGRect.Empty,
@@ -62,8 +63,10 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         RegisterForDraggedTypes(AppKitPasteboard.Kinds);
     }
 
-    internal AppKitPaneView(NativeHandle handle) : base(handle)
-        => (Drawn, _spoken, _placed) = (new AppKitPaneLayer(static () => false, static update => update.Drawable.Dispose()), new AppKitAccessibilityTree(this, Sent), Slots());
+    internal AppKitPaneView(NativeHandle handle) : base(handle) {
+        Drawn = new AppKitPaneLayer(static () => false, static update => update.Drawable.Dispose());
+        (_spoken, _placed) = (new AppKitAccessibilityTree(this, Sent), Slots());
+    }
 
     internal Option<(NSPanel Panel, AppKitHostView Seat)> Floated { get; init; }
 
@@ -189,7 +192,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
                     clip.AddSubview(made.View);
                     AddSubview(clip);
                     NativeSlot slot = new(clip, made.View, Seq(IO.lift(clip.RemoveFromSuperview), IO.lift(made.View.RemoveFromSuperview), made.Removed, IO.lift(clip.Dispose)).RunEvery()
-                        .Catch(error => IO.lift(() => HostFaults.Recorded(nameof(NativeSlot.Removed), error, held.Host.Faulted))).As());
+                        .Catch((Error error) => IO.lift(Unit () => HostFaults.Recorded(nameof(NativeSlot.Removed), error, held.Host.Faulted))).As());
                     _ = Slotted(slot, at);
                     return slot;
                 }), static made => made.Removed)),
