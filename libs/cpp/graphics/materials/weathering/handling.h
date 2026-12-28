@@ -135,7 +135,7 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
     const float pixel = held.site.footprint();
     const float4 skin = wander(held.site.point, extent.x, brownian, 1.0F, pixel, branch(seed, 1U)).standard();
     const float shown = noise_visibility(2.0F * pixel / ridge) * (1.0F - slide * normal_survival(skin.z));
-    const auto touched = [&](const float over, const Strewn<2> place) {
+    const auto touched = [&](const float over, const Boolean_element<2> place) {
         const auto finger = rotation(-direction - disorder * (2.0F * place.draw.x - 1.0F)) * place.local;
         const float2 at = place.radius * float2(finger[1].value, finger[0].value) + strain * skin.xy;
         const float2 spot = at / half_size;
@@ -148,12 +148,12 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
         const float pressure = metal::saturate(1.0F - unevenness * (2.0F * place.draw.w - skin.w)) * smootherstep(0.0F, margin, 1.0F - metal::length(spot));
         return metal::max(over, pressure * metal::saturate(0.5F + shown * (metal::cos(math_tau * phase) + unevenness * skin.z)));
     };
-    const auto pressed = strewn<2>(Strewing{.size = metal::max(extent.x, extent.y) + 2.0F * farthest_deviation * strain, .spacing = share > 0.0F ? spacing * metal::rsqrt(share) : 0.0F},
+    const auto pressed = boolean_fold<2>(Boolean_model{.size = metal::max(extent.x, extent.y) + 2.0F * farthest_deviation * strain, .spacing = share > 0.0F ? spacing * metal::rsqrt(share) : 0.0F},
         held.site,
         seed,
         0.0F,
         touched,
-        [&](const float over, const float drawn, const Strewn_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
+        [&](const float over, const float drawn, const Boolean_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
     const auto grease = with<&metal_surface_properties::roughness>(held.surface, metal::max(roughness, held.surface.roughness));
     return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent);
 }
@@ -203,9 +203,9 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
     const auto strayed = Dual_vector<2, 2>::made([&](const int lane) { return along(outline.relief(lane), at) * (unevenness / outline.deviation); });
     const float steepness = -metal::log(metal::cos(contact)) * (1.0F + cap * cap) - 0.5F;
     const float crowd = -metal::log(metal::max(1.0F - coverage, FLT_EPSILON)) * stretch * stretch * float(grades);
-    const auto grown = [&](const Drops over, const Strewn<2> place) { return over.over(resting(length(place.local * stretch + strayed), place.radius / stretch)); };
-    const Drops still = strewn<2>(
-        Strewing{.share = crowd, .size = largest, .least = 0.5F, .levels = grades}, at, branch(seed, 3U), Drops{}, grown, [&](const Drops over, const Drops drawn_drops, const Strewn_level sieve) {
+    const auto grown = [&](const Drops over, const Boolean_element<2> place) { return over.over(resting(length(place.local * stretch + strayed), place.radius / stretch)); };
+    const Drops still = boolean_fold<2>(
+        Boolean_model{.share = crowd, .size = largest, .least = 0.5F, .levels = grades}, at, branch(seed, 3U), Drops{}, grown, [&](const Drops over, const Drops drawn_drops, const Boolean_level sieve) {
             const float lost = coverage * (1.0F - sieve.seen);
             return over.over(Drops{drawn_drops.rise * sieve.seen, lost + drawn_drops.taken * (sieve.seen * (1.0F - lost)), coverage * sieve.hidden() * steepness});
         });
@@ -237,12 +237,12 @@ inline auto material_dust::operator()(const Surface_state held) const -> Surface
     const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY)));
     const float load = -metal::log(metal::max(1.0F - hiding, FLT_EPSILON)) * fallen * metal::exp(kept) * uneven(held.site.point, cloud, brownian, clouding, pixel, branch(seed, 1U))
                        + safe_div(held.surroundings.loose.value, grain);
-    const auto speck = [&](const float clear, const Strewn<2> place) {
+    const auto speck = [&](const float clear, const Boolean_element<2> place) {
         const auto lying = rotation(math_tau * place.draw.z) * place.local;
         return clear * (1.0F - coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
     };
-    const float bare = strewn<2>(
-        Strewing{.share = specks * load / M_LN2_F, .size = grain, .least = 0.0F}, held.site, branch(seed, 2U), 1.0F, speck, [](const float clear, const float drawn_clear, const Strewn_level sieve) {
+    const float bare = boolean_fold<2>(
+        Boolean_model{.share = specks * load / M_LN2_F, .size = grain, .least = 0.0F}, held.site, branch(seed, 2U), 1.0F, speck, [](const float clear, const float drawn_clear, const Boolean_level sieve) {
             return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen);
         });
     const Strand_contact hairs = lint.drawn<material_strand_candidates, Strand_contact>(straight_guide(held.site, 0.0F));

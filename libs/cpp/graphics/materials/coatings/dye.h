@@ -74,16 +74,16 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
     constexpr float sharpness = 0.15F;
     const float stray = raggedness > 0.0F ? raggedness * ruggedness(held.stock, size, metal::exp2(-brownian), branch(seed, 1U)).value : 0.0F;
     const float edge = metal::max(sharpness * rim, held.stock.footprint());
-    const auto spilled = [&](const float sum, const Strewn<2> spill) {
+    const auto spilled = [&](const float sum, const Boolean_element<2> spill) {
         const float inside = spill.radius * (1.0F + stray - metal::length(spill.local.value()));
         return sum + metal::smoothstep(-edge, edge, inside) * (strength + tide * metal::exp(-metal::max(inside, 0.0F) / rim));
     };
-    const float left = strewn<2>(Strewing{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness},
+    const float left = boolean_fold<2>(Boolean_model{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness},
         held.stock,
         seed,
         0.0F,
         spilled,
-        [&](const float before, const float drawn, const Strewn_level level) { return before + metal::mix(level.share * strength, drawn, level.seen); });
+        [&](const float before, const float drawn, const Boolean_level level) { return before + metal::mix(level.share * strength, drawn, level.seen); });
     const Band_spectrum matter = Pigment::from(float3(color)).absorption * left;
     return left > 0.0F ? redyed(held, [&](const Band_spectrum own) { return own + matter; }) : held;
 }

@@ -125,7 +125,7 @@ static inline auto sample_printed_surface(const uint2 position,
 
     const Film_variation clouds{stock.formation, stock.formation_size, stock.formation_size, 0.0F};
     const float formation_gain = 1.0F + stock.formation * varied(clouds, point, texel, branch(field, 1U));
-    const Strewing flecks{.size = stock.fleck_length, .least = 0.4F, .spacing = stock.fleck_spacing};
+    const Boolean_model flecks{.size = stock.fleck_length, .least = 0.4F, .spacing = stock.fleck_spacing};
     const float fleck_coverage = stock.fleck_spacing > 0.0F ? hairs(flecks, point, texel, branch(field, 2U), 0.25F * stock.tooth_size) : 0.0F;
     const float3 aged_reflectance = metal::pow(float3(sheet.age.color), form.browning);
     const auto show_through = [&] { return 1.0F - stock.show_through * metal::saturate(ink_coverage_at(float2(-form.picture.x, form.picture.y)).total()); };

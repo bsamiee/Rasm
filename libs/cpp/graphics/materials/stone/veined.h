@@ -211,25 +211,25 @@ inline auto material_flecks::cover(const Surface_location at) const -> Dual<2> {
 
     struct Layer {
         Dual<2> edge;
-        Strewn_level level;
+        Boolean_level level;
     };
 
     metal::array<Layer, material_fleck_levels> layers{};
-    const auto painted = [&](const Nearest held, const Strewn<3> fleck) {
+    const auto painted = [&](const Nearest held, const Boolean_element<3> fleck) {
         const auto turn = turned(safe_normalize(2.0F * fleck.draw.yzw - 1.0F), math_tau * unit_draws(fleck.words).x);
         const Dual<2> radial = length(turn * fleck.local * float3(1.0F, float2(1.0F / elongation)));
         const auto distance = [&](const float radius) { return shell < 1.0F ? metal::abs(radius - middle) : radius; };
         return distance(radial.value) < distance(held.edge.value) ? Nearest{radial, 0U} : held;
     };
-    const auto collected = [&](const Nearest held, const Nearest placed, const Strewn_level level) {
+    const auto collected = [&](const Nearest held, const Nearest placed, const Boolean_level level) {
         layers[held.count] = {placed.edge, level};
         return Nearest{INFINITY, held.count + 1U};
     };
-    const Strewing law{.share = share, .size = size, .least = least, .levels = Steps<material_fleck_levels>(levels).count, .stray = grading + raggedness};
-    const auto placed = strewn<3>(law, at, seed, Nearest{INFINITY, 0U}, painted, collected);
+    const Boolean_model law{.share = share, .size = size, .least = least, .levels = Steps<material_fleck_levels>(levels).count, .stray = grading + raggedness};
+    const auto placed = boolean_fold<3>(law, at, seed, Nearest{INFINITY, 0U}, painted, collected);
     return fold(Steps<material_fleck_levels>(placed.count), Dual<2>(), [&](const uint index, const Dual<2> total) {
         const Layer layer = layers[index];
-        const Strewn_level level = layer.level;
+        const Boolean_level level = layer.level;
         const Dual<2> edge = layer.edge;
         const auto outlined = [&] {
             const auto offset = [&] {

@@ -258,17 +258,17 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
     };
 
     const auto eaten = [&] {
-        const Strewing law{.share = grazing, .size = bite, .least = 0.25F, .levels = 2U, .stray = 0.3F};
-        return strewn<2>(
+        const Boolean_model law{.share = grazing, .size = bite, .least = 0.25F, .levels = 2U, .stray = 0.3F};
+        return boolean_fold<2>(
             law,
             at,
             branch(veins.seed, 5U),
             Grazing_damage{},
-            [](const Grazing_damage seen, const Strewn<2> mark) {
+            [](const Grazing_damage seen, const Boolean_element<2> mark) {
                 const Dual<2> hole = (1.0F - length(mark.local)) * mark.radius;
                 return Grazing_damage{max(seen.rim, hole), 0.0F};
             },
-            [](const Grazing_damage prior, const Grazing_damage drawn, const Strewn_level level) {
+            [](const Grazing_damage prior, const Grazing_damage drawn, const Boolean_level level) {
                 const float share = coverage(-drawn.rim).value * level.seen + level.covered().value;
                 return Grazing_damage{max(prior.rim, drawn.rim), prior.missing + (1.0F - prior.missing) * share};
             });

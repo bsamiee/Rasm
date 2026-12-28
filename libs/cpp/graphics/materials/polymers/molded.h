@@ -261,7 +261,7 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         const float power = 2.0F * depth * depth * (1.0F - cut * (1.0F - cut / 3.0F));
         const float lengthwise_power = power * (1.0F + stretch) / (2.0F * stretch * stretch * width);
         const Dual<2> walls = hidden(plane_axis(at, axes[0]), lengthwise_power) + hidden(plane_axis(at, axes[1]), power);
-        const auto deepest = [&](const Dual<2> above, const Strewn<2> pore) {
+        const auto deepest = [&](const Dual<2> above, const Boolean_element<2> pore) {
             const float aspect = metal::mix(1.0F, stretch, pore.draw.w);
             const float radius = pore.radius / swollen;
             const Dual<2> lengthwise = (pore.local[0] * cosine + pore.local[1] * sine) * swollen + stray[0];
@@ -270,7 +270,7 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
             const float kept = metal::select(1.0F, film, pore.draw.z * size < 2.0F * window * radius);
             return max(above, (1.0F - squared(squared_radius)) * (kept * depth * (1.0F - cut * pore.draw.y) * radius / aspect));
         };
-        const auto joined = [&](const Dual<2> coarser, const Dual<2> drawn, const Strewn_level level) {
+        const auto joined = [&](const Dual<2> coarser, const Dual<2> drawn, const Boolean_level level) {
             const float taken = shading::removed_share(level.share * slimness);
             const float radius = level.radius / swollen;
             const float closed = window * 2.0F * radius / size;
@@ -278,8 +278,8 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
             const float level_power = taken * (1.0F - closed * (1.0F - film * film)) * level.hidden();
             return coarser + mix(Dual<2>(level_sunk), drawn, level.seen) + walls * metal::sqrt(level_power);
         };
-        const Strewing law{.share = share / slimness, .size = size * swollen, .least = least, .ratio = ratio, .falloff = falloff, .levels = generations};
-        const Dual<2> sunk = strewn<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
+        const Boolean_model law{.share = share / slimness, .size = size * swollen, .least = least, .ratio = ratio, .falloff = falloff, .levels = generations};
+        const Dual<2> sunk = boolean_fold<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
         const Dual<2> buried = saturate(2.0F * sunk / (size * depth));
         const auto deepened = [&](const float3 color) { return metal::powr(metal::max(color, 0.0F), 1.0F + glow * buried.value); };
         const auto shaded =

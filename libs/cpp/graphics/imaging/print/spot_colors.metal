@@ -188,7 +188,7 @@ inline auto write_plate_textures(const metal::array<metal::texture2d<float, meta
         const float film = metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked) * washed(press.wash, point, texel, branch(own, 4U));
         const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + height), texel / press.streaks.width) : 0.0F;
         const float current_color = (1.0F - share_below(press.starvation, height, texel / stock.tooth_size)) * (1.0F - dried);
-        const Strewing drops{.size = press.splatter.size, .least = 0.5F, .falloff = 2.0F, .levels = press.splatter.halvings + 1U, .spacing = press.splatter.spacing};
+        const Boolean_model drops{.size = press.splatter.size, .least = 0.5F, .falloff = 2.0F, .levels = press.splatter.halvings + 1U, .spacing = press.splatter.spacing};
         const float thrown = press.splatter.spacing > 0.0F ? specks(drops, point, texel, branch(own, 5U)) : 0.0F;
         const float ghost = press.ghost > 0.0F ? press.ghost * inked(edge_at(point + float2(press.ghost_offset))).x : 0.0F;
         return metal::max(mark.x * film_share(placed.x, film) * current_color + ghost, thrown);

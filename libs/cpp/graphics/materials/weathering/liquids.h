@@ -78,27 +78,27 @@ inline auto material_foam::operator()(const Surface_state wet, const Dual<2> dep
         };
         const Dual<2> spread = parting > 0.0F && raft > 0.0F ? scattered() : Dual<2>();
         const Dual<2> dense = min(max(amount * exp(spread - depth * safe_div(1.0F, reach)), FLT_EPSILON), 1.0F);
-        const auto torn = [](const Dual<2> wall, const Strewn<2> place) { return wall * (1.0F - coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x))); };
+        const auto torn = [](const Dual<2> wall, const Boolean_element<2> place) { return wall * (1.0F - coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x))); };
         const auto laced = [&] {
-            return strewn<2>(Strewing{.share = -metal::log(dense.value) / ripened_area, .size = hole},
+            return boolean_fold<2>(Boolean_model{.share = -metal::log(dense.value) / ripened_area, .size = hole},
                 wet.site,
                 branch(seed, 2U),
                 Dual<2>(1.0F),
                 torn,
-                [&](const Dual<2> wall, const Dual<2> drawn_wall, const Strewn_level sieve) { return wall * mix(dense, drawn_wall, sieve.seen); });
+                [&](const Dual<2> wall, const Dual<2> drawn_wall, const Boolean_level sieve) { return wall * mix(dense, drawn_wall, sieve.seen); });
         };
         const Dual<2> lace = hole > 0.0F ? laced() : dense;
         const float packed = -metal::log(1.0F - 0.5F * M_PI_F * metal::rsqrt(3.0F));
-        const auto domed = [](const Dual<2> over, const Strewn<2> place) {
+        const auto domed = [](const Dual<2> over, const Boolean_element<2> place) {
             const Dual<2> inside = 1.0F - length_squared(place.local);
             return inside.value > 0.0F ? max(over, sqrt(inside) * place.radius) : over;
         };
-        const Dual<2> domes = strewn<2>(Strewing{.share = packed * float(bubble > 0.0F), .size = bubble, .least = 0.0F},
+        const Dual<2> domes = boolean_fold<2>(Boolean_model{.share = packed * float(bubble > 0.0F), .size = bubble, .least = 0.0F},
             wet.site,
             branch(seed, 3U),
             Dual<2>(0.0F),
             domed,
-            [](const Dual<2> over, const Dual<2> drawn_domes, const Strewn_level sieve) { return over + drawn_domes * sieve.seen; });
+            [](const Dual<2> over, const Dual<2> drawn_domes, const Boolean_level sieve) { return over + drawn_domes * sieve.seen; });
         const Surface_state covered = wet.replaced(dielectric_surface(float3(color), roughness), lace * returned, material_liquid_constituent_foam);
         return covered.with<&Surface_state::coat>(covered.coat + domes * lace);
     };

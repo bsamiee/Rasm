@@ -194,11 +194,11 @@ static inline auto struck(const material_blows blow, const Surface_location at, 
         };
         return rate > 0.0F && low.value > 0.0F ? rounded() : high;
     };
-    const auto landed = [&](const Strewn<2> dent) {
+    const auto landed = [&](const Boolean_element<2> dent) {
         const float2 middle = (at.point.xy - dent.local.value() * dent.radius) / blow.cluster;
         return dent.draw.z < metal::exp(blow.clustering * (gradient_noise_slope(middle, branch(field, 64U)).w / noise_deviation - 1.0F));
     };
-    const auto sunk = [&](const Tooled_relief before, const Strewn<2> dent) -> Tooled_relief {
+    const auto sunk = [&](const Tooled_relief before, const Boolean_element<2> dent) -> Tooled_relief {
         const Dual<2> inside = 1.0F - dot(dent.local, dent.local);
         const float deep = 0.5F * steepest * dent.radius * (1.0F - blow.spread * dent.draw.y);
         return inside.value > 0.0F && (blow.clustering <= 0.0F || landed(dent)) ? Tooled_relief{joined(before.height, inside * deep), before.spread} : before;
@@ -206,11 +206,11 @@ static inline auto struck(const material_blows blow, const Surface_location at, 
     const auto dented = [&]() -> Tooled_relief {
         const float crowded = blow.clustering > 0.0F ? normal_survival(1.0F) + metal::exp(blow.clustering * (0.5F * blow.clustering - 1.0F)) * normal_survival(blow.clustering - 1.0F) : 1.0F;
         const float power = 0.5F * steepest * steepest * (1.0F - blow.spread + blow.spread * blow.spread / 3.0F);
-        const auto gathered = [&](const Tooled_relief before, const Tooled_relief drawn, const Strewn_level grade) -> Tooled_relief {
+        const auto gathered = [&](const Tooled_relief before, const Tooled_relief drawn, const Boolean_level grade) -> Tooled_relief {
             return {joined(before.height, drawn.height * grade.seen), before.spread + even_spread(at, power * shading::removed_share(grade.share * crowded) * grade.hidden())};
         };
         const Tooled_relief all =
-            strewn<2>(Strewing{.share = blow.share, .size = blow.size, .least = blow.least, .falloff = blow.abundance, .levels = blow.grades}, at, field, Tooled_relief{}, sunk, gathered);
+            boolean_fold<2>(Boolean_model{.share = blow.share, .size = blow.size, .least = blow.least, .falloff = blow.abundance, .levels = blow.grades}, at, field, Tooled_relief{}, sunk, gathered);
         return {blow.slope > 0.0F ? -all.height : all.height, all.spread};
     };
     return blow.grades > 0U && blow.share > 0.0F && steepest > 0.0F ? dented() : Tooled_relief{};

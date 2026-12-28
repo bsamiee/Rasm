@@ -306,7 +306,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
     };
     const Dual<2> mouth_radius = mouth * burst > 0.0F ? ragged() : Dual<2>();
     const float slope = rise / radius;
-    const auto lifted = [&](const Film_rim held, const Strewn<2> place) {
+    const auto lifted = [&](const Film_rim held, const Boolean_element<2> place) {
         const auto local = Dual_vector<2, 2>::made([&](const int axis) {
             const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
             return with<&Dual<2>::curvature>(place.local[axis], curvature * (1.0F / place.radius));
@@ -325,7 +325,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
             torn ? held.intact * (1.0F - hole()) : held.intact
         };
     };
-    const auto merged = [&](const Film_rim before, const Film_rim found, const Strewn_level level) {
+    const auto merged = [&](const Film_rim before, const Film_rim found, const Boolean_level level) {
         const Dual<2> rim = min(before.intact_distance, found.intact_distance);
         const auto unresolved = [&] {
             constexpr float4 orders(3.0F, 5.0F, 7.0F, 9.0F);
@@ -346,7 +346,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
         };
         return level.seen < 1.0F ? unresolved() : Film_rim{rim, before.lift + found.lift, before.intact * found.intact};
     };
-    return strewn<2, strewn_layer_visits>(Strewing{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Film_rim{}, lifted, merged);
+    return boolean_fold<2, boolean_layer_visits>(Boolean_model{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Film_rim{}, lifted, merged);
 }
 
 static inline auto sample_film_damage(const thread material_coating& coat, const Fractured crack, const Surface_state attacked, const Dual<2> thickness, const Coating_exposure weather)

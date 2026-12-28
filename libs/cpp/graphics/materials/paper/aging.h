@@ -63,13 +63,13 @@ inline auto material_paper_aging::operator()(const Surface_state held) const -> 
 
     const auto spotted = [&] {
         const float frayed = ragged * undulation(at, float3(0.5F * size), branch(seed, 1U)).value;
-        const auto marked = [&](const float sum, const Strewn<2> mark) {
+        const auto marked = [&](const float sum, const Boolean_element<2> mark) {
             const float away = metal::length(mark.local.value()) * (1.0F + frayed);
             const float core = metal::exp(-0.5F * metal::pow(away / halo, 2.0F));
             return sum - metal::log(metal::max(mark.draw.w, FLT_EPSILON)) * metal::mix(metal::max(1.0F - away, 0.0F), core, 0.6F);
         };
-        const auto thinned = [&](const float sum, const float drawn, const Strewn_level level) { return sum + metal::mix(level.share * halo * halo, drawn, level.seen); };
-        return foxing * strewn<2>(Strewing{.size = size, .least = smallest, .spacing = spacing, .stray = ragged}, at, branch(seed, 2U), 0.0F, marked, thinned);
+        const auto thinned = [&](const float sum, const float drawn, const Boolean_level level) { return sum + metal::mix(level.share * halo * halo, drawn, level.seen); };
+        return foxing * boolean_fold<2>(Boolean_model{.size = size, .least = smallest, .spacing = spacing, .stray = ragged}, at, branch(seed, 2U), 0.0F, marked, thinned);
     };
     const auto dried = [&] {
         const Dual<2> front = ruggedness(at, float3(patch), scalloped, branch(seed, 3U));

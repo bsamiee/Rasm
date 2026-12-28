@@ -297,7 +297,7 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
         const float trapped = 1.0F - critical * critical;
         const float face = dielectric_fresnel(1.0F, 1.0F, index);
         const float3 turned = metal::mix(float3(trapped + (1.0F - trapped) * 2.0F * face / (1.0F + face)), float3(color), matter);
-        const auto swallowed = [&](const Inclusion_optics over, const Strewn<2> place) {
+        const auto swallowed = [&](const Inclusion_optics over, const Boolean_element<2> place) {
             const auto lying = rotation(-direction - disorder * (2.0F * place.draw.y - 1.0F)) * place.local;
             const float ripe = bounded * metal::rsqrt(metal::max(1.0F - place.draw.x * place.draw.x, FLT_EPSILON));
             const Dual<2> rim = length(lying[0] * ripe + strayed.x, lying[1] * (ripe * drawn_out) + strayed.y);
@@ -311,12 +311,12 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
             const float shadow = metal::max((1.0F - matter) * covered - clear, 0.0F);
             return with<&Inclusion_optics::chord>(over.behind(float3(color) * passed.rgb, solid * passed.a).behind(float3(0.0F), shadow * passed.a), over.chord - clear * chord);
         };
-        const Inclusion_optics found = strewn<2>(Strewing{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades},
+        const Inclusion_optics found = boolean_fold<2>(Boolean_model{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades},
             at,
             branch(seed, 4U),
             Inclusion_optics{},
             swallowed,
-            [&](const Inclusion_optics over, const Inclusion_optics drawn_in, const Strewn_level sieve) {
+            [&](const Inclusion_optics over, const Inclusion_optics drawn_in, const Boolean_level sieve) {
                 const float stopped = (1.0F - sieve.seen) * sieve.share * ripened_area / (drawn_out * bounded * bounded * body);
                 return over.within(with<&Inclusion_optics::absorption, &Inclusion_optics::scattering>(drawn_in, stopped * matter * (1.0F - float3(color)), stopped * turned), sieve.seen);
             });

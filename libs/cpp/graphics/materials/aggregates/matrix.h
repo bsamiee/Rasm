@@ -104,14 +104,14 @@ inline auto material_spots::settled(const Surface_state held, const Dual<2> kept
     const auto scattered = [&] {
         const float stray = metal::min(widest * raggedness, 1.0F - 0.5F * grading);
         const Dual<2> ragged = raggedness > 0.0F ? max(ruggedness(at, size, outline, branch(seed, 1U)) * raggedness, -stray) : Dual<2>();
-        const auto painted = [&](const Spot_sample before, const Strewn<2> spot) {
+        const auto painted = [&](const Spot_sample before, const Boolean_element<2> spot) {
             const Dual<2> distance = length(spot.local) + ragged;
             const Dual<2> cover = coverage((distance - 1.0F) * spot.radius, grading * spot.radius);
             const Dual<2> crown = max(1.0F - squared(distance), 0.0F) * (relief * spot.radius);
             const bool higher = metal::abs(crown.value) > metal::abs(before.rise.value);
             return Spot_sample{max(before.cover, cover), cover.value > before.cover.value ? cover.value * spot.draw.y : before.tone, higher ? crown : before.rise};
         };
-        const auto joined = [&](const Spot_sample before, const Spot_sample drawn, const Strewn_level level) {
+        const auto joined = [&](const Spot_sample before, const Spot_sample drawn, const Boolean_level level) {
             const Dual<2> lost = level.covered();
             const Dual<2> open = 1.0F - before.cover;
             return Spot_sample{
@@ -120,8 +120,8 @@ inline auto material_spots::settled(const Surface_state held, const Dual<2> kept
                 before.rise + drawn.rise * level.seen + level.bowls(relief)
             };
         };
-        const Strewing law{.share = share, .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U, .stray = stray + 0.5F * grading};
-        return strewn<2>(law, at, seed, Spot_sample{}, painted, joined);
+        const Boolean_model law{.share = share, .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U, .stray = stray + 0.5F * grading};
+        return boolean_fold<2>(law, at, seed, Spot_sample{}, painted, joined);
     };
     const auto spotted = [&] {
         const Spot_sample found = scattered();
