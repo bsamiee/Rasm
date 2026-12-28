@@ -130,7 +130,7 @@ internal static class ToneScope {
         (s_reference, Line(0.44f, 0.85f)),
         (s_white, Line(0.38f, 0.85f) with {
             Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.38f))) {
-                Cap = SKStrokeCap.Butt, Patterns = [Seq<PathEffect>(PathEffect.Dash.Validated([1f, 2f]).ThrowIfFail())],
+                Cap = SKStrokeCap.Butt, Patterns = [Seq<PathEffect>(PathEffect.Dash.Validated([1f, 2f]).ThrowIfFail() with { Fits = true })],
             }),
         }),
         (s_probe, Line(0.68f, 1f)),

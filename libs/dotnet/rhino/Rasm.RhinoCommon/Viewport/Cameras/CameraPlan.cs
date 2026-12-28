@@ -108,7 +108,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
     });
     private static readonly Marker s_diamond = Symbol(5f, static (grid, center) =>
         string.Create(CultureInfo.InvariantCulture, $"M{center} 0L{grid.Size} {center}L{center} {grid.Size}L0 {center}Z"));
-    private static readonly Seq<PathEffect> s_dash = [PathEffect.Dash.Validated([3f, 3f]).ThrowIfFail()];
+    private static readonly Seq<PathEffect> s_dash = [PathEffect.Dash.Validated([3f, 3f]).ThrowIfFail() with { Fits = true }];
     private static readonly ColorValue s_gray = new ColorValue.Relative(new ColorValue.Ink(Ink.Strong), ColourSpace.Oklab) {
         Scale = Vector256.Create(1d, 0d, 0d, 1d),
     };

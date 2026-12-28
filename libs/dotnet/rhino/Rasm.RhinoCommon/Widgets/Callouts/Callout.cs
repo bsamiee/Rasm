@@ -368,7 +368,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
                            new ColorValue.Fixed(ink), (float)double.RadiansToDegrees(path.HatchAngle), (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width))).As()
                    from dash in path.Dash
                        .Filter(held => path.Width > 0d && !held.Lengths.IsEmpty)
-                       .Traverse(held => PathEffect.Dash.Validated(held.Cycle.Map(length => (float)(length / path.Width)))).As()
+                       .Traverse(held => PathEffect.Dash.Validated(held.Cycle.Map(length => (float)(length / path.Width))).Map(static fitted => fitted with { Fits = true })).As()
                    from width in StyleLength.Validated((float)path.Width)
                    let holes = path.Holes.Filter(static hole => !hole.IsEmpty && hole.ForAll(static point => point.IsValid))
                    select stroke.IsSome || fill.IsSome || hatch.IsSome
