@@ -208,7 +208,9 @@ extension simulation_particle_emission {
             switch (isPulsed, Double(start) < seconds) {
             case (true, true) where start == 0 && length == .infinity:
                 let period = Double(on) + Double(off)
-                again.start = Float(first + seconds - period * ((overlap + seconds) / period).rounded(.down))
+                let fitted = seconds / max(1, (seconds / period).rounded())
+                (again.on, again.off) = (on * Float(fitted / period), off * Float(fitted / period))
+                again.start = Float(first + seconds - fitted * ((overlap + seconds) / fitted).rounded(.down))
             case (true, _): again.start = Float(first + seconds)
             case (false, true):
                 let lasting = min(max(min(end ?? .infinity, seconds) - Double(start), shortest), seconds - shortest)

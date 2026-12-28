@@ -112,6 +112,7 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
     public var air: simulation_air = .air
     public var gravity: SIMD3<Float> = SIMD3(0, 9.81, 0)
     public var members: [FieldMember<simulation_fluid_numbers>] = []
+    public var airMembers: [FieldMember<simulation_air>] = []
     public var tracked: Set<Reading> = []
     public var space: SimulationSpace = SimulationSpace(cells: 192, across: .open, down: .open)
     public var refinement: Int = 2
@@ -131,14 +132,15 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
         return AuthoredRecord(simulation_fluid_numbers(fluid: falling, fuel: fuel), members)
     }
 
-    private var records: [AuthoredRecord] { sources.map(\.record) + bodies.map(\.record) + [numbers] }
+    private var around: AuthoredRecord { AuthoredRecord(air, airMembers) }
+    private var records: [AuthoredRecord] { sources.map(\.record) + bodies.map(\.record) + [numbers, around] }
 
     public var drivers: EffectDriver { EffectDriver(records.map(\.drivers)).union(.clock) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { records.flatMap(\.refusals) }
 
     public static func == (left: Self, right: Self) -> Bool {
-        (left.sources, left.bodies, left.numbers, left.air, left.tracked) == (right.sources, right.bodies, right.numbers, right.air, right.tracked)
+        (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view)
             && left.lamps.map { lamp in AuthoredRecord(lamp.record) } == right.lamps.map { lamp in AuthoredRecord(lamp.record) }
@@ -214,7 +216,7 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
         var grid = try space.grid(in: frame)
         let domain = grid.domain
         grid = grid.with(cells: domain.cells(near: space.metersAcross / Float(max(space.cells, 1))))
-        let rows: [[(type: UInt32, record: AuthoredRecord)]] = [[(type: 0, record: numbers)], sources.map { source in source.placed(over: grid.size) }, bodies.map { body in body.placed(over: grid.size) }]
+        let rows: [[(type: UInt32, record: AuthoredRecord)]] = [[(type: 0, record: numbers)], [(type: 0, record: around)], sources.map { source in source.placed(over: grid.size) }, bodies.map { body in body.placed(over: grid.size) }]
         let extent = SIMD2(grid.size.x, grid.size.y)
         let framed = rows.joined().flatMap { row in row.record.fields + row.record.controls.map(\.following.field) }.framed(over: extent)
         let content = try textures.content(for: framed, in: frame, into: &graph)
@@ -223,7 +225,7 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
         func design(laying prepared: [Field: Field] = [:]) throws(RenderingError) -> FluidDesign {
             let conditions = FieldConditions(extent: extent, prepared: prepared)
             let lists = try Result { () throws(FieldRefusal) in try FieldLists(rows, under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
-            return FluidDesign(lists: lists, air: air, tracked: bits, domain: domain, cells: grid.cells, division: division)
+            return FluidDesign(lists: lists, tracked: bits, domain: domain, cells: grid.cells, division: division)
         }
         let still = try design()
         let matter = (grid.cells &* max(1, refinement)).replacing(with: 1, where: grid.cells .== 1)
@@ -254,7 +256,7 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
                 let design = try laid.isEmpty ? still : design(laying: Dictionary(uniqueKeysWithValues: laid))
                 _ = try graph.encode(design.plan(of: shown, on: state, reading: try design.pictures(at: shown).bound(on: graph.commandQueue.device, from: PlanRole(simulation_fluid_role.pictures))))
             })
-        return Flown(grid: grid, design: still, state: state, last: last, share: share)
+        return Flown(grid: grid, design: still, state: state, last: frame.context.looped(last), share: share)
     }
 }
 
@@ -280,21 +282,20 @@ private struct FluidDesign: Sendable {
     }
 
     let lists: FieldLists
-    let air: simulation_air
     let tracked: UInt32
     let domain: simulation_domain
     let cells: SIMD3<Int>
     let division: Division
 
     @unsafe private static func entries<Record: BitwiseCopyable>(
-        _ list: (first: UnsafePointer<field_node>?, count: Int), as _: Record.Type, at place: Int
+        _ list: (first: UnsafePointer<field_node>?, count: Int), as _: Record.Type, at place: Int, from start: Int = 0
     ) -> (rows: [Record], controls: [field_control]) {
         let nodes = unsafe Array(UnsafeBufferPointer(start: list.first, count: list.count))
         let rows = unsafe nodes.map { node in unsafe node.record.loadUnaligned(as: Record.self) }
         let controls = unsafe nodes.enumerated().flatMap { index, node in
             unsafe UnsafeBufferPointer(start: node.controls, count: Int(node.control_count)).map { control in
                 var held = unsafe control
-                unsafe (held.rows, held.row) = (UInt32(place), UInt32(index))
+                unsafe (held.rows, held.row, held.offset) = (UInt32(place), UInt32(index), held.offset + UInt32(start))
                 return unsafe held
             }
         }
@@ -304,13 +305,14 @@ private struct FluidDesign: Sendable {
     @safe private func stating<Value>(_ moment: SimulationStep, after former: Float = 0, _ read: (UnsafePointer<simulation_fluid_step>, FieldNodes) -> Value) -> Value {
         lists.withNodes { nodes in
             let arena = RecordArena()
-            let (sourcesPlace, bodiesPlace) = unsafe (MemoryLayout<simulation_fluid_scene>.offset(of: \.sources) ?? 0, MemoryLayout<simulation_fluid_scene>.offset(of: \.bodies) ?? 0)
+            func place(of member: PartialKeyPath<simulation_fluid_scene>) -> Int { unsafe MemoryLayout<simulation_fluid_scene>.offset(of: member) ?? 0 }
             let numbers = unsafe Self.entries(nodes.lists[0], as: simulation_fluid_numbers.self, at: 0)
-            let fed = unsafe Self.entries(nodes.lists[1], as: simulation_fluid_source.self, at: sourcesPlace + 1)
-            let standing = unsafe Self.entries(nodes.lists[2], as: simulation_body.self, at: bodiesPlace + 1)
-            let controls = unsafe numbers.controls + fed.controls + standing.controls
+            let around = unsafe Self.entries(nodes.lists[1], as: simulation_air.self, at: 0, from: place(of: \.air))
+            let fed = unsafe Self.entries(nodes.lists[2], as: simulation_fluid_source.self, at: place(of: \.sources) + 1)
+            let standing = unsafe Self.entries(nodes.lists[3], as: simulation_body.self, at: place(of: \.bodies) + 1)
+            let controls = unsafe numbers.controls + around.controls + fed.controls + standing.controls
             let scene = unsafe simulation_fluid_scene(
-                fluid: numbers.rows[0].fluid, fuel: numbers.rows[0].fuel, air: air.held, tracked: tracked, passing: 0,
+                fluid: numbers.rows[0].fluid, fuel: numbers.rows[0].fuel, air: around.rows[0], tracked: tracked, passing: 0,
                 sources: simulation_fluid_source_rows(first: arena.list(fed.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(fed.rows.count), offset: 0),
                 bodies: simulation_body_rows(first: arena.list(standing.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(standing.rows.count), offset: 0),
                 follows: simulation_fields(
@@ -365,6 +367,10 @@ extension effect_volume_view {
         (view.up, view.sky.above, view.sky.below) = (packed_float3(SIMD3(0, -1, 0)), packed_float3(.one), packed_float3(.one))
         return view
     }()
+}
+
+extension Fluid {
+    public func varying(_ member: KeyPath<simulation_air, some FieldNumber>, following: Following) -> Self { with { fluid in fluid.airMembers.append(.varying(member, following: following)) } }
 }
 
 extension AuthoredRecord {
