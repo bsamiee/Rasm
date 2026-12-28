@@ -71,7 +71,7 @@
             },
             {
                 "stage": "material_abrasion",
-                "passes": [{ "base": "stripper", "removal": 0.00027 }],
+                "passes": [{ "base": "stripper", "tool": { "removal": 0.00027 } }],
                 "load": {
                     "field": { "stage": "field_noise", "domain": { "wavelength": 0.16, "seed": { "seed": 78 } }, "octaves": { "detail": 3, "roughness": 0.5, "lacunarity": 2 } },
                     "knots": [
@@ -83,7 +83,7 @@
             },
             {
                 "stage": "material_abrasion",
-                "passes": [{ "base": "stripper", "removal": 0.00042 }],
+                "passes": [{ "base": "stripper", "tool": { "removal": 0.00042 } }],
                 "load": {
                     "field": { "stage": "field_noise", "domain": { "wavelength": 0.041, "seed": { "seed": 79 } }, "octaves": { "detail": 3, "roughness": 0.5, "lacunarity": 2 } },
                     "knots": [

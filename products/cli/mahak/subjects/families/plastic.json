@@ -26,7 +26,7 @@
             { "stage": "material_compound", "base": "abs_white", "body": { "color": [0.366, 0.385, 0.407], "roughness": 0.33 } },
             { "stage": "material_marks", "base": "vdi_12" },
             { "stage": "material_scratches", "strokes": { "length": 0.03, "length_spread": 1.5, "width": 5e-5, "density": 0.03, "density_spread": 4.0, "curvature_spread": 18.0, "orientation_spread": 0.9 } },
-            { "stage": "material_scratches", "direction": 1.1, "strokes": { "length": 0.03, "density": 0.02, "density_spread": 5.0, "curvature_spread": 14.0, "orientation_spread": 0.5 } },
+            { "stage": "material_scratches", "lay": { "direction": 1.1 }, "strokes": { "length": 0.03, "density": 0.02, "density_spread": 5.0, "curvature_spread": 14.0, "orientation_spread": 0.5 } },
             { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
         ]
     },
