@@ -356,7 +356,7 @@ extension Frame_motion {
     }
 
     public func part(from origin: metal_grid_origin, size: SIMD2<Int>) -> Self {
-        let (area, width, height) = (packed_float4(x: Float(origin.x), y: Float(origin.y), z: Float(size.x), w: Float(size.y)), UInt32(clamping: size.x), UInt32(clamping: size.y))
+        let (area, width, height) = (SIMD4(Float(origin.x), Float(origin.y), Float(size.x), Float(size.y)), UInt32(clamping: size.x), UInt32(clamping: size.y))
         let earlier = shading_camera_view(camera: previous, depth: current.depth, jitter: .zero)
         return Self(current: shading_camera_part(current, area, width, height), previous: shading_camera_part(earlier, area, width, height).camera, objects: objects)
     }

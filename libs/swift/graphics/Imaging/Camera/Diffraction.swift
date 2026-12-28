@@ -5,6 +5,18 @@ public import Rendering
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_diffraction {
+    public var view: imaging_diffraction_view { withUnsafePointer(to: self) { star in unsafe imaging_diffraction_viewed(star) } }
+
+    public func rows(for view: imaging_diffraction_view, within reach: Float, share: Float = 1) -> [SIMD4<Float>] {
+        withUnsafePointer(to: self) { star in
+            withUnsafePointer(to: view) { view in
+                unsafe [SIMD4<Float>](unsafeUninitializedCapacity: Int(view.pointee.profiles * view.pointee.taps + view.pointee.rays)) { rows, count in
+                    count = unsafe imaging_diffraction_rows_write(star, view, reach, share, rows.baseAddress, rows.count)
+                }
+            }
+        }
+    }
+
     public func plan(through opening: (any MTLTexture)? = nil, into picture: any MTLTexture, reaching reach: (any MTLTexture)? = nil) -> Pass.Plan {
         let reading: [imaging_diffraction_role: Pass.Plan.Resource?] = [.aperture: opening.map { .texture($0) }]
         let reached: [imaging_diffraction_role: Pass.Plan.Resource] = reach.map { reach in [.reach: .texture(reach)] } ?? [:]

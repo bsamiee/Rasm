@@ -50,11 +50,12 @@ typedef struct imaging_diffraction_axis {
 
 typedef struct SUBJECT(light) imaging_diffraction_view {
     uint32_t rays MEANING("Directions the light leaves in");
+    uint32_t profiles MEANING("Ways the light falls off along them, one for each edge of an uneven opening and one for all edges of an even one");
     uint32_t taps MEANING("Steps along each of them");
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it") USUAL(0.0F, 4.0F);
 } imaging_diffraction_view;
 
-static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffraction_view) == 12U && __builtin_offsetof(imaging_diffraction, glass) == 36U
+static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffraction_view) == 16U && __builtin_offsetof(imaging_diffraction, glass) == 36U
               && __builtin_offsetof(imaging_diffraction, radius) == 84U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -89,13 +90,14 @@ MEANING("Distance to the first dark ring of the shortest light that is counted, 
 // --- [VIEWS]
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto diffracted(const imaging_diffraction_view view, const float2 position, const device float4* const profile, const Tap tap) -> float4 {
+[[gnu::always_inline]] static inline auto diffracted(const imaging_diffraction_view view, const float2 position, const device float4* const rows, const Tap tap) -> float4 {
     const float4 center = tap(position);
     const auto exposed = [&](const float4 light) { return bright_light(light.rgb, view.threshold * light.a, 0.0F); };
     const float3 direct = exposed(center);
     const auto starred = [&] {
         const float3 gained = fold(Steps<uint(imaging_diffraction_ray_limit)>(view.rays), float3(0.0F), [&](const uint ray, const float3 total) {
-            const float4 way = profile[view.taps + ray];
+            const float4 way = rows[view.profiles * view.taps + ray];
+            const device float4* const profile = rows + uint(way.w) * view.taps;
             return fold(Steps<uint(imaging_diffraction_tap_limit)>(view.taps), total, [&](const uint step, const float3 sum) {
                 const float4 energy = profile[step];
                 return metal::fma(exposed(tap(position + energy.w * way.xy)) - direct, way.z * energy.rgb, sum);
@@ -115,6 +117,18 @@ extern "C" {
 #endif
 
 #pragma clang assume_nonnull begin
+
+// --- [ROWS]
+
+#if __STDC_HOSTED__
+[[gnu::nothrow]]
+MEANING("Rays and profiles by which a view gathers this star, without steps along them yet") imaging_diffraction_view imaging_diffraction_viewed(const imaging_diffraction* diffraction);
+
+[[gnu::nothrow]]
+MEANING("Writes the rows such a view reads, as many as fit, and answers how many there are. First each profile step by step: the red, green and blue that land there, 1 along all of it, and the "
+        "distance. Then each ray: its direction, its part of the share of the light that leaves, and the number of its profile. Distances count in the unit of reach, as scale does") size_t
+imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* _Nullable rows, size_t count);
+#endif
 
 // --- [PLANS]
 
