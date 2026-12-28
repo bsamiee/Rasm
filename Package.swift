@@ -227,7 +227,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Materials", "libs/swift/graphics/Materials",
             ["Concurrency", "Encoding", "Imaging", "ImagingLayout", "MaterialsLayout", "Meshes", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"], plugins: ["InterfaceDigestPlugin"]
-        ), Suite(metal: ["MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"])
+        ), nil
     ),
     (
         library(

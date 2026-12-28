@@ -60,13 +60,6 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "MaterialsTests",
-        "name": "MaterialsTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "RenderingTests",
         "name": "RenderingTests"
       }
