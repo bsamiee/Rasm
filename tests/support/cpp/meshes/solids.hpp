@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -124,6 +123,14 @@ inline auto sheet(std::uint32_t columns, std::uint32_t rows, const std::function
 
 // --- [STAGES]
 
+inline auto listed(const mesh_scene& scene, std::span<const mesh_site> sites) -> mesh_places {
+    return {.scene = &scene, .sites = sites.data(), .count = sites.size(), .atlas = nullptr, .window = {}, .body = 0U, .detail = 0.0F};
+}
+
+inline auto charted(const mesh_atlas& atlas, const mesh_window& window, const mesh_scene* _Nullable scene = nullptr, float detail = 0.0F) -> mesh_places {
+    return {.scene = scene, .sites = nullptr, .count = 0UZ, .atlas = &atlas, .window = window, .body = 0U, .detail = detail};
+}
+
 template <typename Held>
 auto owned(mesh_status status, Held* _Nullable made) -> std::expected<std::unique_ptr<Held, Release>, mesh_status> {
     return status == mesh_status_done ? std::expected<std::unique_ptr<Held, Release>, mesh_status>{made} : std::unexpected{status};
@@ -148,7 +155,7 @@ inline auto charted(const mesh_shape& shape, std::uint32_t width, std::uint32_t 
     const mesh_raster raster{.slot = none, .corner = {}, .width = width, .height = height, .reach = reach};
     float pitch{};
     mesh_atlas* made{};
-    const auto status = mesh_atlas_create(&shape, &raster, &pitch, &made);
+    const auto status = mesh_atlas_create(&shape, &raster, nullptr, nullptr, &pitch, &made);
     return owned(status, made).transform([&](std::unique_ptr<mesh_atlas, Release> atlas) { return Chart_sheet{.atlas = std::move(atlas), .pitch = pitch}; });
 }
 

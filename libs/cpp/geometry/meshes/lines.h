@@ -3,7 +3,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "atlas.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
@@ -50,25 +49,7 @@ typedef struct mesh_segment {
     uint32_t line MEANING("Index of the line it was cut from, or the other body at a contact");
 } mesh_segment;
 
-typedef struct mesh_line_reading {
-    float distance MEANING("Meters to the middle of the line whose stroke lies nearest, the largest number where none is within reach");
-    float height MEANING("Meters above that place against gravity, less than 0 below it and the largest number where none is within reach");
-    float along MEANING("Meters from the start of the line");
-    float side MEANING("1 to the left of the line seen from outside, -1 to its right, 0 beside a single point");
-    float width;
-    float pressure;
-    uint32_t line MEANING("Index of the line, the greatest value where none is within reach");
-} mesh_line_reading;
-
-typedef struct mesh_line_planes {
-    float* _Nullable distances MEANING("Meters to the middle of the nearest line, the largest number where none is within reach. Null for what is not wanted");
-    float* _Nullable heights MEANING("Meters above that place against gravity, the largest number where none is within reach");
-    packed_float4* _Nullable strokes MEANING("Meters from the start of the line, side, width and pressure");
-    uint32_t* _Nullable lines MEANING("Index of the line, the greatest value where none is within reach");
-} mesh_line_planes;
-
-static_assert(sizeof(mesh_line_planes) == 32U && sizeof(mesh_edge_search) == 16U && sizeof(mesh_line_point) == 20U && sizeof(mesh_line) == 24U && sizeof(mesh_segment) == 52U
-              && sizeof(mesh_line_reading) == 28U);
+static_assert(sizeof(mesh_edge_search) == 16U && sizeof(mesh_line_point) == 20U && sizeof(mesh_line) == 24U && sizeof(mesh_segment) == 52U);
 
 typedef struct mesh_lines mesh_lines;
 
@@ -82,19 +63,21 @@ typedef struct mesh_lines mesh_lines;
 
 [[gnu::nothrow]] MEANING("Straight pieces that live as long as the lines") size_t mesh_lines_segments_read(const mesh_lines* lines, const mesh_segment* _Nullable* _Nonnull segments);
 
-[[gnu::nothrow]] MEANING("Nearest line to each site, the last one drawn where strokes lie over each other. Edges on the far side of a thin body are passed over") mesh_status mesh_lines_measure(
-    const mesh_lines* lines, const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, float reach, packed_float3 up, mesh_line_reading* _Nullable readings);
-
-[[gnu::nothrow]] MEANING("The same readings under every texel of a window as planes, exact at each of them") mesh_status mesh_atlas_lines_measure(const mesh_atlas* atlas,
-    const mesh_scene* scene,
-    uint32_t body,
-    const mesh_window* window,
-    const mesh_lines* lines,
+[[gnu::nothrow]]
+MEANING("Nearest line to each place, exact at every texel, the last one drawn where strokes lie over each other. Edges on the far side of a thin body are passed over. Distances are the meters to the "
+        "middle of the line whose stroke lies nearest, and heights the meters above that place against gravity, less than 0 below it. Strokes hold the meters from the start of the line, 1 to its "
+        "left seen from outside, -1 to its right and 0 beside a single point, the width and the pressure. Numbers give the line. Where none is within reach, distance and height are the largest "
+        "number and the line is the greatest value. Null for what is not wanted") mesh_status
+mesh_lines_measure(const mesh_lines* lines,
+    const mesh_places* places,
     float reach,
     packed_float3 up,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
-    const mesh_line_planes* planes);
+    float* _Nullable distances,
+    float* _Nullable heights,
+    packed_float4* _Nullable strokes,
+    uint32_t* _Nullable numbers);
 
 [[gnu::nothrow]] void mesh_lines_destroy(mesh_lines* _Nullable lines);
 
