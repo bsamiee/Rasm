@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphics/shading/fields/combination.h"
 #include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/values.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "stage.h"
@@ -43,8 +43,7 @@ static_assert(sizeof(material_contribution) == 8U && sizeof(material_mixture) ==
 
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/sample.h"
-#include "graphics/shading/fields/site.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/properties.h"

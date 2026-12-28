@@ -1,9 +1,9 @@
 #pragma once
 
 #include "graphics/imaging/relief/domain.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/rows.h" // IWYU pragma: export
-#include "graphics/shading/fields/sample.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__

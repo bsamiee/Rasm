@@ -7,7 +7,7 @@
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/primitives.h"
 

@@ -5,12 +5,11 @@
 #include "repeats.h"
 #include "section.h"
 #ifdef __METAL_VERSION__
+#include "field.h"
 #include "filtered.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
-#include "sample.h"
-#include "site.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

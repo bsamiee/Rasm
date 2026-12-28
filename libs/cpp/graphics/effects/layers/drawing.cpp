@@ -21,7 +21,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/textures.h"
@@ -297,14 +297,14 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
         const auto picture = [&](std::uint32_t slot, std::uint32_t number) {
             return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = number > 0U ? std::to_underlying(pictures[number - 1U]) : 0U};
         };
-        const effect_layer_canvas canvas{
-            .size = {static_cast<float>(request.width) * sheet.pixel, static_cast<float>(request.height) * sheet.pixel}, .pixel = sheet.pixel, .encoding = sheet.encoding
-        };
+        const effect_layer_canvas canvas{.size = {static_cast<float>(request.width) * sheet.pixel, static_cast<float>(request.height) * sheet.pixel}, .pixel = sheet.pixel, .encoding = sheet.encoding};
         const auto alike = [](const effect_layer_placed& lower, const effect_layer_placed& upper) static { return lower.picture == upper.picture && lower.beside == upper.beside; };
         std::ranges::for_each(listed(sheet.groups, sheet.group_count) | std::views::chunk_by(alike), [&](const auto& groups) {
             const auto page = std::ranges::fold_left(groups, Page{}, laid_on);
             const scheduling_target into{
-                .resource = std::to_underlying(target), .access = &groups.front() == sheet.groups && sheet.cleared != 0U ? scheduling_access_written : scheduling_access_updated, .blend = scheduling_blend_over
+                .resource = std::to_underlying(target),
+                .access = &groups.front() == sheet.groups && sheet.cleared != 0U ? scheduling_access_written : scheduling_access_updated,
+                .blend = scheduling_blend_over
             };
             const scheduling_draw draw{
                 .vertex = "effect_layer_vertex", .targets = &into, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always

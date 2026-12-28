@@ -19,10 +19,10 @@
 extern "C" {
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/selection.h"
-#include "graphics/shading/fields/combination.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/fields/values.h"
 #include "graphics/shading/textures.h"
 }
 

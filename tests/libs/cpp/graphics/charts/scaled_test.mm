@@ -15,7 +15,7 @@
 
 extern "C" {
 #include "graphics/charts/cells.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/value_scale.h"
 }
 

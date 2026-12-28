@@ -52,13 +52,7 @@ extension Field {
     public static func value(_ value: Float, unit: parameter_unit = parameter_unit_one) -> Self { self.value(SIMD4(repeating: value), unit: unit) }
 
     public static func ramp(_ shape: field_ramp_shape = .linear, from start: SIMD3<Float>, to end: SIMD3<Float>, past: field_repeat = .held, basis: field_basis = .frame) -> Self {
-        Self(field_ramp(shape: shape, past: past, basis: basis, start: .init(x: start.x, y: start.y, z: start.z), end: .init(x: end.x, y: end.y, z: end.z), clock: 0, begin: 0, duration: 0))
-    }
-
-    public static func seconds(since begin: Double = 0, over duration: Double = 0, past: field_repeat = .continued, on clock: Self? = nil) -> Self {
-        let ramp = field_ramp(shape: .time, past: past, basis: .site, start: .init(), end: .init(), clock: 0, begin: Float(begin), duration: Float(max(0, duration)))
-        let members: [FieldMember<field_ramp>] = clock.map { clock in [.field(clock, at: \.clock)] } ?? []
-        return Self(AuthoredRecord(ramp, members))
+        Self(field_ramp(shape: shape, past: past, basis: basis, start: .init(x: start.x, y: start.y, z: start.z), end: .init(x: end.x, y: end.y, z: end.z)))
     }
 
     public static func picture(

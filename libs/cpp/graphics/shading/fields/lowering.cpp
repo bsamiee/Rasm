@@ -18,25 +18,19 @@
 #include <vector>
 
 #include "chain.h"
-#include "combination.h"
 #include "control.h"
 #include "evaluation.h"
+#include "field.h"
 #include "figures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "paths.h"
 #include "pictures.h"
-#include "placement.h"
 #include "preparation.h"
 #include "pressing.h"
-#include "ramp.h"
-#include "response.h"
-#include "sample.h"
 #include "scatter.h"
 #include "section.h"
-#include "timing.h"
-#include "touches.h"
-#include "value.h"
+#include "values.h"
 
 #pragma clang assume_nonnull begin
 
@@ -137,7 +131,7 @@ constexpr auto member(field_member_kind kind, std::size_t offset, std::size_t si
 }
 
 constexpr std::array time_members{member(field_member_kind_field, offsetof(field_time, clock))};
-constexpr std::array ramp_members{member(field_member_kind_field, offsetof(field_ramp, clock)), member(field_member_kind_basis, offsetof(field_ramp, basis))};
+constexpr std::array ramp_members{member(field_member_kind_basis, offsetof(field_ramp, basis))};
 constexpr std::array combination_members{
     member(field_member_kind_field, offsetof(field_combination, first)),
     member(field_member_kind_field, offsetof(field_combination, second)),
@@ -153,22 +147,6 @@ constexpr std::array pressing_members{member(field_member_kind_rows, offsetof(fi
 constexpr std::array shape_members{member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)), member(field_member_kind_basis, offsetof(field_shape, place.basis))};
 constexpr std::array scatter_members{member(field_member_kind_field, offsetof(field_scatter, clock)), member(field_member_kind_basis, offsetof(field_scatter, place.basis))};
 constexpr std::array stroke_members{member(field_member_kind_made, offsetof(field_stroke, waypoints), sizeof(field_waypoint))};
-
-auto share_in(field_repeat past, float share) -> float {
-    const float half = 0.5F * share;
-    const float pair = half - std::floor(half);
-    switch (past) {
-    case field_repeat_continued:
-        return share;
-    case field_repeat_held:
-        return std::clamp(share, 0.0F, 1.0F);
-    case field_repeat_repeated:
-        return share - std::floor(share);
-    case field_repeat_mirrored:
-        return pair < 0.5F ? 2.0F * pair : 2.0F - 2.0F * pair;
-    }
-    __builtin_verbose_trap("fields", "a ramp repeats in a way no case names");
-}
 
 auto farthest(packed_float2 extent) -> float { return extent.x > 0.0F && extent.y > 0.0F ? std::hypot(extent.x, extent.y) : std::numeric_limits<float>::infinity(); }
 
@@ -188,25 +166,13 @@ constexpr std::array kinds{
         .members = time_members.data(),
         .member_count = time_members.size(),
         .constant = [](const void* record, packed_float4 clock, packed_float4* value) -> std::uint32_t {
-            *value = field_time_moved(loaded<field_time>(record), clock.x, clock.z);
-            return 1U;
+            const auto moved = field_time_moved(loaded<field_time>(record), clock.x, clock.z);
+            *value = moved;
+            return moved.z == 0.0F ? 1U : 0U;
         },
         .moving = [](const void* record) -> std::uint32_t { return loaded<field_time>(record).pace != 0.0F ? 1U : 0U; }
     },
-    field_type{
-        .name = "field_ramp",
-        .size = sizeof(field_ramp),
-        .members = ramp_members.data(),
-        .member_count = ramp_members.size(),
-        .constant = [](const void* record, packed_float4 clock, packed_float4* value) -> std::uint32_t {
-            const auto ramp = loaded<field_ramp>(record);
-            const float seconds = clock.x - ramp.begin;
-            const float share = share_in(ramp.past, ramp.duration > 0.0F ? seconds / ramp.duration : seconds >= 0.0F ? 1.0F : 0.0F);
-            *value = packed({ramp.past == field_repeat_continued || ramp.duration <= 0.0F ? seconds : share * ramp.duration, share, 0.0F, 0.0F});
-            return ramp.shape == field_ramp_shape_time && clock.z == 0.0F ? 1U : 0U;
-        },
-        .moving = [](const void* record) -> std::uint32_t { return loaded<field_ramp>(record).shape == field_ramp_shape_time ? 1U : 0U; }
-    },
+    field_type{.name = "field_ramp", .size = sizeof(field_ramp), .members = ramp_members.data(), .member_count = ramp_members.size()},
     field_type{.name = "field_combination", .size = sizeof(field_combination), .derived = 1U, .members = combination_members.data(), .member_count = combination_members.size()},
     field_type{
         .name = "field_picture",
@@ -215,7 +181,8 @@ constexpr std::array kinds{
         .member_count = picture_members.size(),
         .reach = [](const void* record, packed_float2 extent) -> float {
             const auto held = loaded<field_picture>(record);
-            const bool level = held.picture.form != field_picture_form_volume && held.place.turn.x == 0.0F && held.place.turn.y == 0.0F && held.place.turn.z == 0.0F && held.sampling != field_sampling_fixed;
+            const bool level =
+                held.picture.form != field_picture_form_volume && held.place.turn.x == 0.0F && held.place.turn.y == 0.0F && held.place.turn.z == 0.0F && held.sampling != field_sampling_fixed;
             const bool whole = held.extent.x <= 0.0F || held.extent.y <= 0.0F;
             const bool still = held.place.origin.x == 0.0F && held.place.origin.y == 0.0F;
             const float anywhere = farthest(extent);

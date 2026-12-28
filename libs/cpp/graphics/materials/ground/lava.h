@@ -7,7 +7,7 @@
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/shrinkage.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

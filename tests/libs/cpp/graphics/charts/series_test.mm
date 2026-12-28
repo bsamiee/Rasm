@@ -21,7 +21,7 @@ extern "C" {
 #include "graphics/charts/frame.h"
 #include "graphics/charts/series.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/value_scale.h"
 #include "graphics/vector/ribbons.h"
 }

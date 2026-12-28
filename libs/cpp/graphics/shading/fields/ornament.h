@@ -1,8 +1,8 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "placement.h"
 #include "rows.h"
 #include "symmetry.h"
 #ifdef __METAL_VERSION__
@@ -12,8 +12,6 @@
 #include "graphics/shading/random/hash.h"
 #include "noise.h"
 #include "repeats.h"
-#include "sample.h"
-#include "site.h"
 #else
 #include <stddef.h>
 #endif

@@ -1,23 +1,17 @@
 #pragma once
 
 #include "chain.h"
-#include "combination.h"
 #include "control.h"
+#include "field.h"
 #include "figures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "paths.h"
 #include "pictures.h"
-#include "placement.h"
 #include "pressing.h"
-#include "ramp.h"
 #include "scatter.h"
-#include "timing.h"
-#include "touches.h"
-#include "value.h"
+#include "values.h"
 #ifdef __METAL_VERSION__
-#include "sample.h"
-#include "site.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

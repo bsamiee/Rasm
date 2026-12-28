@@ -1,14 +1,81 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "sample.h"
 #ifdef __METAL_VERSION__
+#include "filtered.h"
 #include "graphics/shading/numerics/dual.h"
-#include "site.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [NUMBERS]
+
+typedef struct field_value {
+    packed_float4 value MEANING("Number, vector or color it gives everywhere, a single number in all four lanes");
+    float least MEANING("Least value a slider offers, in its unit");
+    float most MEANING("Greatest value a slider offers");
+    parameter_unit unit;
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
+#endif
+} field_value;
+
+static_assert(sizeof(field_value) == 28U && alignof(field_value) == 4U);
+
+// --- [CLOCKS]
+
+typedef struct LANES("seconds", "steps", "shutter", "turn") field_time {
+    uint32_t clock FIELD("Field whose seconds it moves, counted from 1, 0 for the time of the picture");
+    float offset PARAMETER(parameter_unit_second,
+        -INFINITY,
+        INFINITY,
+        "Seconds later at which everything happens. Following identity it staggers copies, following place or the way along a stroke it sweeps, draws on or scans a slit") USUAL(-5.0F, 5.0F)
+        SUBJECT(motion);
+    float pace PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Seconds that pass here for each second of its clock, below 0 to run back") USUAL(-2.0F, 2.0F) SUBJECT(motion);
+    float hold PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time one moment stays, 1/12 for animation on twos and lines that boil, 0 to run on") USUAL(0.0F, 0.5F) SUBJECT(motion);
+    float period PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time after which it starts over, 0 for never") USUAL(0.0F, 10.0F) SUBJECT(motion);
+    uint32_t returning MEANING("1 to run every second period back to its start");
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
+#endif
+} field_time;
+
+static_assert(sizeof(field_time) == 24U && alignof(field_time) == 4U);
+
+// --- [RAMPS]
+
+typedef enum __attribute__((enum_extensibility(closed))) field_ramp_shape : uint32_t {
+    field_ramp_shape_linear MEANING("Way from the start toward the end"),
+    field_ramp_shape_radial MEANING("Distance from the start to any side"),
+    field_ramp_shape_conic MEANING("Turn about the start, from 0 on the way to the end round to 1")
+} field_ramp_shape;
+
+typedef enum __attribute__((enum_extensibility(closed))) field_repeat : uint32_t {
+    field_repeat_continued MEANING("Runs on past both ends"),
+    field_repeat_held MEANING("Stays at its ends"),
+    field_repeat_repeated MEANING("Starts over"),
+    field_repeat_mirrored MEANING("Runs back, then starts over")
+} field_repeat;
+
+typedef struct LANES("length", "share") field_ramp {
+    field_ramp_shape shape SUBJECT(pattern);
+    field_repeat past MEANING("What follows past its ends") SUBJECT(pattern);
+    field_basis basis;
+    packed_float3 start PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it starts at, in the lengths of its basis") SUBJECT(pattern);
+    packed_float3 end PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it reaches its whole length at") SUBJECT(pattern);
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
+#endif
+} field_ramp;
+
+static_assert(sizeof(field_ramp) == 36U && alignof(field_ramp) == 4U;
+
+// --- [COMBINATIONS]
 
 typedef enum __attribute__((enum_extensibility(closed))) field_operation : uint32_t {
     field_operation_over MEANING("The second, so the share and the mask mix the two"),
@@ -37,7 +104,7 @@ typedef struct field_combination {
     float softness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width, in the unit of the fields, over which a comparison turns and a least or a greatest rounds its corner") SUBJECT(pattern);
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(Field_site at, Read read) const -> Field_sample;
+    auto operator()(Field_site at, Read read) const->Field_sample;
     auto rates(float4 a, float4 b, float4 hidden) const -> struct Joined_rates;
 #endif
 } field_combination;
@@ -56,7 +123,85 @@ struct Joined_rates {
     float4 hidden = 0.0F;
 };
 
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CLOCKS]
+
+static inline packed_float4 field_time_moved(const field_time timing, const float seconds, const float shutter) {
+    const float settled = 0x1p-10F;
+    const float moved = (seconds - timing.offset) * timing.pace;
+    const float turn = timing.period > 0.0F ? __builtin_floorf(moved / timing.period) : 0.0F;
+    const float within = timing.period > 0.0F ? moved - turn * timing.period : moved;
+    const float back = timing.returning != 0U && turn - 2.0F * __builtin_floorf(0.5F * turn) > 0.0F ? timing.period - within : within;
+    const float step = timing.hold > 0.0F ? __builtin_floorf(back / timing.hold + settled) : 0.0F;
+    const packed_float4 found = {
+        timing.hold > 0.0F ? step * timing.hold : back,
+        step + (timing.hold > 0.0F && timing.period > 0.0F ? turn * __builtin_ceilf(timing.period / timing.hold) : 0.0F),
+        timing.hold > 0.0F ? 0.0F : __builtin_fabsf(timing.pace) * shutter,
+        turn
+    };
+    return found;
+}
+
+#ifdef __METAL_VERSION__
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_value::operator()(const Field_site, const Read) const -> Field_sample {
+    return Field_sample(float4(value));
+}
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_time::operator()(const Field_site at, const Read read) const -> Field_sample {
+    const Field_site now = read.timed(at, clock);
+    const float4 found(field_time_moved(*this, now.time, now.shutter));
+    return Field_sample(found, metal::float2x4(0.0F), float4(found.z * found.z / 12.0F, 0.0F, 0.0F, 0.0F));
+}
+
+// --- [RAMPS]
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_ramp::operator()(const Field_site at, const Read read) const -> Field_sample {
+    struct Measured {
+        Dual<2> level;
+        float whole;
+    };
+
+    const float3 way = float3(end) - float3(start);
+    const float reach = metal::length(way);
+    const float3 heading = safe_normalize(way);
+    const Dual_vector<3, 2> offset = place_duals(read.placed(at, basis)) - float3(start);
+    const auto turned = [&] {
+        const float2 along = reach > 0.0F ? heading.xy : float2(1.0F, 0.0F);
+        const Dual<2> found = turn(offset[0] * along.x + offset[1] * along.y, offset[1] * along.x - offset[0] * along.y);
+        return found.value < 0.0F ? found + 1.0F : found;
+    };
+    const auto measured = [&]() -> Measured {
+        switch (shape) {
+        case field_ramp_shape_linear:
+            return {dot(offset, heading), reach};
+        case field_ramp_shape_radial:
+            return {length(offset), reach};
+        case field_ramp_shape_conic:
+            return {turned(), 1.0F};
+        }
+    };
+    const auto [level, whole] = measured();
+    const Dual<2> share = whole > 0.0F ? level / whole : Dual<2>(float(level.value >= 0.0F));
+    const auto cycled = [&] {
+        const bool mirrored = past == field_repeat_mirrored;
+        const auto periods = mirrored ? share * 0.5F : share;
+        const Blur blur = Blur::of(periods.slope, periods.variance);
+        const auto seen =
+            past == field_repeat_held ? Profile<Ramp_shape>{}.averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
+        return beyond_slope(seen.applied(periods));
+    };
+    const Dual<2> passed = past == field_repeat_continued ? share : cycled();
+    return Field_sample(past == field_repeat_continued || whole <= 0.0F ? level : passed * whole, passed);
+}
+
+// --- [COMBINATIONS]
 
 inline auto field_combination::rates(const float4 a, const float4 b, const float4 hidden) const -> Joined_rates {
     const auto cornered = [&](const float side) {
