@@ -70,12 +70,13 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     [Description("Lets native code write into the commands of a stream, which holds what the call retains and opens further buffers as the work outgrows one")]
     internal static Fin<Unit> Written(CommandStream stream, object subject, StreamCall native) {
-        using GCHandle<object> context = new(stream);
+        Continuation continued = new(stream);
+        using GCHandle<Continuation> context = new(continued);
         bool splits = stream.Purpose is CommandPurpose.Own;
         delegate* unmanaged[Cdecl]<void*, double, void*> next = &Next;
         scheduling_commands commands = new() {
             current = (void*)(nint)stream.Settled().RootCommandBuffer.Handle, longest = splits ? stream.Pace.Slice.TotalSeconds : 0d,
-            next = splits ? next : null, context = (void*)GCHandle<object>.ToIntPtr(context),
+            next = splits ? next : null, context = (void*)GCHandle<Continuation>.ToIntPtr(context),
         };
         scheduling_commands* written = &commands;
         void* retained = null;
@@ -86,13 +87,21 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         }).Run();
         ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(held => stream.Resources.Keep(held)));
         ignore(stream.Added(commands.seconds));
-        return made;
+        return made.MapFail(error => continued.Stopped.IfNone(error));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void* Next(void* context, double seconds) {
-        object? held = GCHandle<object>.FromIntPtr((nint)context).Target;
-        return (void*)Try.lift(() => held is CommandStream stream ? (nint)stream.Continued(seconds).RootCommandBuffer.Handle : 0).Run().IfFail(static _ => 0);
+    private static void* Next(void* context, double seconds) => (void*)GCHandle<Continuation>.FromIntPtr((nint)context).Target.Next(seconds);
+
+    [Description("Opens the buffers native code goes on in. What kept one from opening is held, as native code learns no more than that it is to stop")]
+    private sealed class Continuation(CommandStream stream) {
+        internal Option<Error> Stopped { get; private set; }
+
+        internal nint Next(double seconds)
+            => Try.lift(() => (nint)stream.Continued(seconds).RootCommandBuffer.Handle).Run().IfFail(error => {
+                Stopped = Some(error);
+                return 0;
+            });
     }
 
     // --- [PARTS]
