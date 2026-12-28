@@ -22,7 +22,9 @@ public sealed partial record Shutter {
 }
 
 public sealed partial record Iris {
-    public static ImmutableArray<Vector2> Quadrature { get; } = [.. new GaussLegendreRule(-1d, 1d, 16).Samples];
+    public static ImmutableArray<Vector2> Quadrature { get; } = [.. new GaussLegendreRule(-1d, 1d, 16) switch {
+        var rule => rule.Abscissas.Zip(rule.Weights, static (place, weight) => new Vector2((float)place, (float)weight)),
+    }];
 
     [Description("Distance from the middle to a corner, where 1 is the radius of a blur")]
     public float Circumradius => CameraTypes.imaging_iris_circumradius(Blades, Roundness);
