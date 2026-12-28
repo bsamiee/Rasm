@@ -29,7 +29,7 @@ typedef enum __attribute__((enum_extensibility(closed))) denoising_quality : uin
 typedef enum __attribute__((enum_extensibility(closed))) denoising_encoding : uint32_t {
     denoising_encoding_hdr MEANING("Linear light without an upper end"),
     denoising_encoding_linear MEANING("Linear light from 0 to 1"),
-    denoising_encoding_srgb MEANING("Values from 0 to 1 on the sRGB curve")
+    denoising_encoding_srgb MEANING("Values from 0 to 1 on the sRGB curve. A texture in an sRGB format reads as linear")
 } denoising_encoding;
 
 typedef enum __attribute__((enum_extensibility(closed))) denoising_guides : uint32_t {
@@ -40,17 +40,21 @@ typedef enum __attribute__((enum_extensibility(closed))) denoising_guides : uint
 
 typedef struct denoising_request {
     METAL_OBJECT(MTLTexture)
-    image MEANING("Two-dimensional texture of four half or float channels that Metal tracks. One over a buffer is read in place, any other is copied. The filter keeps it until its next request");
-    METAL_OBJECT(MTLTexture) _Nullable output MEANING("Texture of the same size and format, null to write over the image. Its alpha is that of the image");
-    METAL_OBJECT(MTLTexture) _Nullable albedo MEANING("Color of the surfaces in the picture, for beauty alone. It keeps edges and patterns the light hides");
-    METAL_OBJECT(MTLTexture) _Nullable normal MEANING("Normals of the surfaces in the picture, beside an albedo");
+    image MEANING("Two-dimensional texture of color that Metal tracks. One of four half or float channels over a buffer is read in place and any other is copied. Packed and normalized formats are "
+                  "converted, for which shaders have to be able to read them. The filter keeps it until its next request");
+    METAL_OBJECT(MTLTexture)
+    _Nullable output MEANING("Texture of the same size and format, null to write over the image. Its alpha is that of the image. Shaders have to be able to write a converted format");
+    METAL_OBJECT(MTLTexture) _Nullable albedo MEANING("Color of the surfaces in the picture in any of these formats, for beauty alone. It keeps edges and patterns the light hides");
+    METAL_OBJECT(MTLTexture) _Nullable normal MEANING("Normals of the surfaces in the picture from -1 to 1, beside an albedo");
     const uint32_t* _Nullable cancelled MEANING("Read between steps. Any thread sets it to other than 0 to leave out the rest, which can leave the output cleaned in part");
     double* _Nullable share MEANING("Set between steps to the share of the work done. With this or cancelled the call returns once the GPU has finished");
     MEANING("Called once, on a thread of the library, when nothing of the request is in use any longer. Requests report in the order they end, each its own outcome, and the callee releases the "
             "NSError. Null makes the call itself wait and answer")
     void (*_Nullable finished)(void* _Nullable context, scheduling_status status, void* _Nullable error);
     void* _Nullable context;
-    uint64_t memory MEANING("Most bytes to take beside the textures, 0 for the choice of the library. A smaller number takes longer, and below a mebibyte it works in the least it can");
+    uint64_t memory MEANING(
+        "Most bytes to take beside the textures, 0 for the choice of the library. Where it is short, guides are copied in half precision and the work takes longer. A refusal states the least under "
+        "SCHEDULING_ERROR_LEAST_KEY, and below a mebibyte the filter works in the least it can");
     denoising_kind kind;
     denoising_quality quality;
     denoising_encoding encoding MEANING("How a beauty picture is stored");
@@ -69,7 +73,8 @@ typedef struct denoising_filter denoising_filter;
 #define DENOISING_OPERATIONS(OPERATION) \
     OPERATION(filter_create, \
         scheduling_status, \
-        (METAL_OBJECT(MTLCommandQueue) queue MEANING("Queue every request runs on, in order with the work the caller commits there"), \
+        (METAL_OBJECT(MTLCommandQueue) queue MEANING( \
+             "Queue every request runs on, in order with the work the caller commits there. For a picture drawn on a Metal 4 queue, commit a buffer here first that waits for its event"), \
             denoising_filter* _Nullable* _Nonnull filter, \
             void* _Nullable* _Nullable error)) \
     OPERATION(filter_execute, \
@@ -77,7 +82,8 @@ typedef struct denoising_filter denoising_filter;
         (denoising_filter * filter, const denoising_request* request, void* _Nullable* _Nullable error), \
         MEANING( \
             "Puts the request on the queue behind the ones before it, so what the caller commits next sees the finished picture. Any thread may call. The first request of a kind with another size, " \
-            "format, quality or memory waits for the ones before it. An answer other than done leaves nothing in use, and finished is not called")) \
+            "format, quality or memory waits for the ones before it. An answer other than done leaves nothing in use, names the field at fault under SCHEDULING_ERROR_CONTROL_KEY, and finished is " \
+            "not called")) \
     OPERATION(filter_destroy, void, (denoising_filter* _Nullable filter), MEANING("Returns at once and frees the filter when its requests have ended. The library has to stay loaded"))
 
 #define DENOISING_DECLARATION(name, result, parameters, ...) [[gnu::nothrow]] __VA_ARGS__ result denoising_##name parameters;
