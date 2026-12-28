@@ -27,11 +27,6 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Pixel_format {
-    Image_scalar scalar;
-    std::uint32_t lanes;
-};
-
 struct Held {
     const Image* _Nullable image{};
     void* _Nullable buffer{};
@@ -52,7 +47,7 @@ struct Storage {
 
 // --- [RESOURCES]
 
-auto pixels_of(scheduling_format format) -> Pixel_format {
+auto pixels_of(scheduling_format format) -> Raster_shape {
     switch (format) {
     case scheduling_format_r8_unorm:
         return {.scalar = Image_scalar::unorm8, .lanes = 1U};
@@ -87,19 +82,6 @@ auto pixels_of(scheduling_format format) -> Pixel_format {
         return {.scalar = Image_scalar::float32, .lanes = 4U};
     }
     return {.scalar = Image_scalar::float32, .lanes = 4U};
-}
-
-auto shape_of(const scheduling_resource& resource) -> Raster_shape {
-    const auto [scalar, lanes] = pixels_of(resource.format);
-    return {
-        .scalar = scalar,
-        .lanes = lanes,
-        .width = resource.extent[0],
-        .height = std::max(resource.extent[1], 1U),
-        .depth = std::max(resource.extent[2], 1U),
-        .levels = std::max(resource.levels, 1U),
-        .volume = resource.kind == scheduling_resource_kind_volume
-    };
 }
 
 auto stored(Storage& storage, const scheduling_resource& resource) -> Held {
@@ -206,6 +188,18 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
     return refusal.empty() ? run_pass() : std::unexpected{std::move(refusal)};
 }
 
+}
+
+// --- [SHAPES]
+
+auto shape_of(const scheduling_resource& resource) -> Raster_shape {
+    auto shape = pixels_of(resource.format);
+    shape.width = resource.extent[0];
+    shape.height = std::max(resource.extent[1], 1U);
+    shape.depth = std::max(resource.extent[2], 1U);
+    shape.levels = std::max(resource.levels, 1U);
+    shape.volume = resource.kind == scheduling_resource_kind_volume;
+    return shape;
 }
 
 // --- [PLANS]
