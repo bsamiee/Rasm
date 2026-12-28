@@ -6,6 +6,7 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
@@ -254,7 +255,7 @@ internal sealed class CommandScope {
     private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {
             ImageSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
-            ImageSource.File file => ImageDecoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(() => Renderer.Textures.Leased(decoded.As(file.Content
+            ImageSource.File file => ImageFile.Read(file.Path, file.Layer).Bind(decoded => IO.lift(() => Renderer.Textures.Leased(decoded.As(file.Content
                 .IfNone(decoded.Content))))),
         });
 

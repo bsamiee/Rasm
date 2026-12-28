@@ -13,7 +13,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
-using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Panes;
@@ -146,7 +145,7 @@ internal static class ProofImages {
         }).IfNone("Files.Proof.Display"));
 
     private static Seq<OutputProof.Sheet> Flat(FilePath path, CultureInfo culture) => Seq(new OutputProof.Sheet(new OutputProof.SheetSource.Picture(),
-        Wording.Write(culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
+        Wording.Write(culture, "Files.Layer.AllInFile"), Rasm.Imaging.Files.ImageFile.Read(path.To())));
 
     internal static IO<Rasm.Skia.Media.ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
         => (from opened in frame

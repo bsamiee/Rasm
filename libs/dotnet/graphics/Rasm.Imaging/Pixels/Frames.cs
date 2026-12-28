@@ -281,6 +281,19 @@ public sealed class PixelFrame {
             return CopyCanvas(canvas, alpha, stated == encoding ? null : colors => colors.Into(colors, convert));
         });
 
+    public Fin<T> Read<T>(AlphaConvention alpha, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> encoding = default)
+        => Origin.IsEmpty && Size == Extent && Content switch {
+            PixelContent.Values => encoding.IsNone,
+            PixelContent.Colors colors => colors.Alpha == alpha && encoding.ForAll(stated => colors.Stated == Some(stated)),
+        }
+            ? consume(_pixels)
+            : Fault.Unless((long)Extent.Width * Extent.Height <= PixelExtent.MaximumPixels, ImagingReason.Oversize, (Extent.Width, Extent.Height)).Bind(_ => Copied(alpha, consume, encoding));
+
+    private Fin<T> Copied<T>(AlphaConvention alpha, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> encoding) {
+        using MemoryOwner<Vector4> canvas = MemoryOwner<Vector4>.Allocate(Extent.Width * Extent.Height);
+        return encoding.Match(Some: stated => CopyTo(canvas.Memory, alpha, stated), None: () => CopyCanvas(canvas.Memory, alpha)).Map(_ => consume(canvas.Span));
+    }
+
     private Unit CopyCanvas(Memory<Vector4> canvas, AlphaConvention alpha, Action<Span<Vector4>>? convert = null)
         => ignore(Parallel.For(0, Extent.Height, y => {
             Span<Vector4> colors = Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha);

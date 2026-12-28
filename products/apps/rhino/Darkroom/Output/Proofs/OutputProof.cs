@@ -9,7 +9,6 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -213,7 +212,7 @@ internal closed record OutputProof(FilePath Path) {
     private static IO<Inspection> ReadInspection(FilePath path, Option<PublishedFile> published, CultureInfo culture)
         => from stamp in FileStamp.Read(path)
            from accepted in published.Traverse(receipt => receipt.Confirm(path)).As()
-           from metadata in ImageDecoding.Metadata(path.To())
+           from metadata in Rasm.Imaging.Files.ImageFile.Metadata(path.To())
            let camera = metadata.Fields.Find(nameof(CameraView)).Bind(text =>
                s_camera.Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))).ToOption())
            let units = metadata.Fields.Find(nameof(Rhino.Render.RenderSettings.ImageUnitSystem)).Bind(static text =>

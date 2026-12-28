@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Globalization;
 using System.Text;
 using Darkroom.Grading;
-using ImageIO;
 using Rasm.Editing.Properties;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -12,7 +11,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
-using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
@@ -25,7 +23,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Render;
-using UniformTypeIdentifiers;
 
 namespace Darkroom.Output.Formats;
 
@@ -92,7 +89,7 @@ internal closed record OutputTarget {
         public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
     }
 
-    internal sealed record GainMap(GainMapContainer Container, int Quality = 90) : OutputTarget, IDomains<GainMap> {
+    internal sealed record GainMap(ImageFormat Container, int Quality = 90) : OutputTarget, IDomains<GainMap> {
         public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => JpegCodec.Qualities)];
     }
 
@@ -101,7 +98,7 @@ internal closed record OutputTarget {
 
     public static Seq<OutputTarget> Offered { get; } =
         [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Heic(),
-            new GainMap(GainMapContainer.Heic), new GainMap(GainMapContainer.Jpeg), new Bmp(), new Targa()];
+            new GainMap(ImageFormat.Heic), new GainMap(ImageFormat.Jpeg), new Bmp(), new Targa()];
 
     public OutputTarget Format()
         => Offered.Find(kind => (kind, this) switch {
@@ -117,7 +114,7 @@ internal closed record OutputTarget {
             Dng => (ImageFormat.Dng.Extension, ImageFormat.Dng.Depths),
             Layered => (ImageFormat.Tiff.Extension, Rasm.Imaging.Files.ImageFile.Document.Depths),
             Jpeg => (ImageFormat.Jpeg.Extension, ImageFormat.Jpeg.Depths),
-            Heic => (GainMapContainer.Heic.Extension, [OutputDepth.UInt8, OutputDepth.UInt10]),
+            Heic => (ImageFormat.Heic.Extension, ImageFormat.Heic.Depths),
             GainMap map => (map.Container.Extension, [OutputDepth.UInt16]),
             Bmp => (ImageFormat.Bmp.Extension, ImageFormat.Bmp.Depths),
             Targa => (ImageFormat.Targa.Extension, ImageFormat.Targa.Depths),
@@ -129,7 +126,7 @@ internal closed record OutputTarget {
         => this switch {
             Layered => Wording.Write(culture, "Files.Format.Layered"),
             GainMap { Container: var container } => Wording.Write(culture,
-                container == GainMapContainer.Heic ? "Files.Format.HeicGainMap" : "Files.Format.JpegGainMap"),
+                container == ImageFormat.Heic ? "Files.Format.HeicGainMap" : "Files.Format.JpegGainMap"),
             Targa => nameof(Targa),
             Png or Tiff or Exr or Dng or Jpeg or Heic or Bmp => GetType().Name.ToUpperInvariant(),
         };
@@ -308,9 +305,8 @@ internal closed record OutputTarget {
             Tiff tiff => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Tiff(pixels, tiff.Depth, tiff.Alpha))),
             Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
                 camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => (float)focus.FNumber))))),
-            GainMap map => Picture(pixels => new GainMapImage(pixels, map.Container, map.Quality).Write(metadata, stream)),
-            Heic heic => Picture(pixels => ImageDestination.Write(pixels, UTTypes.Heic,
-                heic.Depth == OutputDepth.UInt10 ? CGImageDestinationOptionsKeys.EncodeToIsoHdr : CGImageDestinationOptionsKeys.EncodeToSdr, heic.Quality, metadata, stream)),
+            GainMap map => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.GainMap(pixels, map.Container, map.Quality))),
+            Heic heic => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Heic(pixels, heic.Depth, heic.Quality))),
         };
     }
 

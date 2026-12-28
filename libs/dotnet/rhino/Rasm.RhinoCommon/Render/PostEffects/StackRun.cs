@@ -27,7 +27,7 @@ namespace Rasm.RhinoCommon.Render.PostEffects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
-    private static EffectFiles Shared { get; } = EffectFiles.Create(image: Some<Func<string, IO<PixelFrame>>>(static path => ImageDecoding.Read(path)));
+    private static EffectFiles Shared { get; } = EffectFiles.Create();
 
     [field: MaybeNull]
     public EffectFiles Files {

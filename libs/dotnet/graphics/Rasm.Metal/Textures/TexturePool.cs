@@ -13,7 +13,6 @@ using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
 using TinyEXR;
 
@@ -317,14 +316,14 @@ public sealed class TexturePool : IDisposable {
                 texture is { StorageMode: MTLStorageMode.Shared or MTLStorageMode.Managed, PixelFormat: MTLPixelFormat.RGBA32Float, TextureType: MTLTextureType.k2D }
                     && texture.Width == (nuint)frame.Extent.Width && texture.Height == (nuint)frame.Extent.Height,
                 MetalReason.Mismatch, (texture.StorageMode, texture.PixelFormat, texture.Width, texture.Height, frame.Extent))
-            .Bind(_ => ColorPixels.Read(frame, pixels => Replaced(texture, pixels, frame.Extent), straight));
+            .Bind(_ => frame.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, pixels => Replaced(texture, pixels, frame.Extent), straight));
 
     private static Fin<TextureLease> Filled(TextureLease lease, Func<IMTLTexture, Fin<IMTLTexture>> write)
         => Try.lift(() => write(lease.Texture)).Run().Map(_ => lease).MapFail(error => fun(lease.Dispose)().Return(error));
 
     private static IMTLTexture Replaced(IMTLTexture texture, ReadOnlySpan<Vector4> texels, PixelExtent extent) {
         fixed (Vector4* start = texels)
-            texture.ReplaceRegion(MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0, (nint)start, (nuint)ColorPixels.RowBytes(extent));
+            texture.ReplaceRegion(MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0, (nint)start, (nuint)extent.Width * (nuint)sizeof(Vector4));
         return texture;
     }
 

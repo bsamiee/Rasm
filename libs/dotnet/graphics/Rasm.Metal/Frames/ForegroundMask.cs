@@ -1,12 +1,10 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using CoreGraphics;
 using CoreImage;
 using Foundation;
 using ImageIO;
 using Metal;
 using Rasm.Imaging;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Vision;
@@ -30,12 +28,7 @@ public static class ForegroundMask {
             select mask).Bracket();
 
     private static IO<PixelFrame> Pictured(PixelFrame picture)
-        => (from space in use(IO.lift(AppleColorSpaces.Opened(picture.Content.Encoding.IfNone(ColorMetadata.LinearSrgb.Encoding))))
-            from data in use(IO.lift(() => ColorPixels.Read(picture, ColorPixels.Copied)))
-            from image in use(() => CIImage.FromData(data, ColorPixels.RowBytes(picture.Extent), new CGSize(picture.Extent.Width, picture.Extent.Height),
-                CIFormat.Rgbaf, space))
-            from mask in Masked(image)
-            select mask).Bracket();
+        => picture.ToCoreImage().Bind(Masked).Bracket();
 
     private static IO<PixelFrame> Masked(CIImage image)
         => from options in use(static () => new NSDictionary())
@@ -49,13 +42,11 @@ public static class ForegroundMask {
         => from observation in use(() => found)
            from instances in use(() => observation.AllInstances)
            from mask in use(IO.lift(() => Optional(observation.GenerateScaledMask(instances, handler, out NSError? error)).ToFin(Refused(error))))
-           from key in IO.lift(ColorPixels.ColorSpace.Value)
-           from options in use(() => new NSMutableDictionary { [key] = NSNull.Null })
-           from image in use(() => CIImage.FromImageBuffer(mask, new CIImageInitializationOptions(options)))
+           from image in mask.ToValues()
            from red in use(static () => new CIVector(1, 0, 0, 0))
            from channels in use(() => new CIColorMatrix { InputImage = image, RVector = red, GVector = red, BVector = red })
            from output in use(IO.lift(() => Optional(channels.OutputImage).ToFin(Fault.Of(ImagingReason.Unreadable, mask.PixelFormatType))))
-           from frame in ColorPixels.Rendered(output, new PixelContent.Values(), space: null)
+           from frame in output.ToFrame(new PixelContent.Values(), space: null)
            select frame;
 
     private static Fault<ImagingReason> Refused(NSError? error)

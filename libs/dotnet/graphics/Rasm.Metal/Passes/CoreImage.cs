@@ -12,7 +12,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
@@ -41,7 +40,10 @@ internal static class CoreImageRendering {
 
     private static readonly Option<int> s_clusters = Clusters();
 
-    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => AppleColorSpaces.LinearSrgb.Value.Map(static space => {
+    private static readonly HeldResource<CGColorSpace> s_linear = new(static () => Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb))
+        .ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb))));
+
+    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => s_linear.Value.Map(static space => {
         using NSDictionary tags = new CIImageInitializationOptions { ColorSpace = space }.Dictionary;
         return NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count);
     }));
@@ -160,7 +162,7 @@ internal static class CoreImageRendering {
     // --- [RENDERING]
 
     internal static Fin<CIContext> Context(IMTLCommandQueue queue)
-        => AppleColorSpaces.LinearSrgb.Value.Map(space => {
+        => s_linear.Value.Map(space => {
             using NSAutoreleasePool pool = new();
             using NSDictionary options = new CIContextOptions {
                 WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,
