@@ -3,14 +3,13 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/folding.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
-    field_stroke path MEANING("Line the sheet was torn along. What lies to its right stays");
+    material_guide outline PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the line the sheet was torn along, below 0 on what stays. No such line where it follows no field");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet torn out where a label, tape or a hand pulled, 0 for none");
     float size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance from one such place to the next across the fibers") USUAL(0.01F, 0.3F);
     float grain PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the fibers run in");
@@ -47,42 +46,36 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
 inline auto material_tearing::operator()(const Surface_state held) const -> Surface_state {
     constexpr float self_affine = 0.6F;
     constexpr float steepness = 0.25F;
-    constexpr float uneven = 0.6F;
+    constexpr float unevenness = 0.6F;
     constexpr float bevel_reach = 4.0F;
     constexpr float thinnest = 0x1p-6F;
     constexpr float loose = 0.2F;
     const Surface_location at = held.stock;
-    const auto run = [&](const float wavelength, const uint stream) { return rough(lay_axes(grain, fingering) * at, wavelength, self_affine, branch(seed, stream)); };
-    const auto beside = [&] {
-        const Path_tree tree = path.tree();
-        const Stroke_place seen = path.nearest(tree, at.point, float3(0.0F), INFINITY);
-        const field_nearest found = tree.answer(seen.point, seen.place);
-        return Dual<2>(found.distance, at.differential(float3(found.direction)));
-    };
+    const Surface_location laid = lay_axes(grain, fingering) * at;
+    const auto run = [&](const float wavelength, const uint stream) { return rough(laid, wavelength, self_affine, branch(seed, stream)); };
     const auto around = [&] { return -(run(size, 1U) + normal_quantile(metal::min(share, 1.0F - FLT_EPSILON))) * (steepness * size); };
-    const Dual<2> line = path.waypoints.count > 1U ? beside() : Dual<2>(INFINITY);
+    const Dual<2> line = outline.field != 0U ? -outline(at) : Dual<2>(INFINITY);
     const Dual<2> nearest = share > 0.0F && size > 0.0F ? min(line, around()) : line;
 
     const auto torn = [&]() -> Surface_state {
         const float shown = bevel * (0.5F + 0.5F * pull);
         const Dual<2> distance = stray > 0.0F ? nearest + run(reach, 2U) * stray : nearest;
-        const Dual<2> breadth = shown > 0.0F ? exp(run(bevel_reach * bevel, 3U).without_unresolved_variance() * uneven) * shown : Dual<2>();
+        const Dual<2> breadth = shown > 0.0F ? uneven(laid, bevel_reach * bevel, unevenness, branch(seed, 3U)).without_unresolved_variance() * shown : Dual<2>();
         const Dual<2> kept = shape_coverage(-distance);
-        const Dual<2> bared = face.frayed(at, shape_coverage(distance - breadth), branch(seed, 4U));
         const Dual<2> left = 1.0F - (1.0F - (shown > 0.0F ? saturate(distance / breadth) : kept)) * depth;
         const auto standing = [&] {
             const auto own = with<&material_strands::seed>(fibers, branch(fibers.seed, seed));
             return own.contact(straight_guide(at, grain, held.period)).coverage() * metal::saturate(1.0F + distance.value / fringe) * (1.0F - kept.value);
         };
         const float past = fringe > 0.0F && fibers.density > 0.0F && kept.value < 1.0F ? standing() : 0.0F;
-        const auto broken = face(held.surface, bared.value);
-        const bool divides = broken.thin_wall >= 1.0F && broken.conductor.a <= 0.0F && broken.transmission.a <= 0.0F && left.value < 1.0F;
-        const auto thinned = [&] { return shading::repigmented(broken, [&](const Pigment own) { return own * metal::max(metal::mix(left.value, loose, past), thinnest); }); };
+        const Surface_state broken = face(held, shape_coverage(distance - breadth), branch(seed, 4U));
+        const metal_surface_properties sheet = broken.surface;
+        const bool divides = sheet.thin_wall >= 1.0F && sheet.conductor.a <= 0.0F && sheet.transmission.a <= 0.0F && left.value < 1.0F;
+        const auto thinned = [&] { return shading::repigmented(sheet, [&](const Pigment own) { return own * metal::max(metal::mix(left.value, loose, past), thinnest); }); };
         const auto surface = with<&metal_surface_properties::opacity, &metal_surface_properties::thickness>(
-            divides ? thinned() : broken, broken.opacity * (depth < 1.0F ? 1.0F : kept.value + past), broken.thickness * left.value);
+            divides ? thinned() : sheet, sheet.opacity * (depth < 1.0F ? 1.0F : kept.value + past), sheet.thickness * left.value);
         const Dual<2> lip = lift > 0.0F ? exp(-max(distance, 0.0F) / curl) * kept * lift : Dual<2>();
-        return held.with<&Surface_state::surface, &Surface_state::wear, &Surface_state::edge>(surface, metal::max(held.wear, bared.value), depth < 1.0F ? held.edge : max(held.edge, -distance))
-            .raised((left - 1.0F) * held.surface.thickness + bared * face.nap + lip);
+        return broken.with<&Surface_state::surface, &Surface_state::edge>(surface, depth < 1.0F ? held.edge : max(held.edge, -distance)).raised((left - 1.0F) * held.surface.thickness + lip);
     };
     return metal::isfinite(nearest.value) ? torn() : held;
 }

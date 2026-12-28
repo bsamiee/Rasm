@@ -520,7 +520,7 @@ template <typename Paths>
 
     const Sheet_stiffness stiffness{caliper(stock), stock.relaxation, stock.softness, stock.crossing};
     const Creased_sheet folded = fold(Steps<paper_limit_folds>(sheet.fold_count),
-        Creased_sheet::laid(Dual<2>(point.x, float2(1.0F, 0.0F)), Dual<2>(point.y, float2(0.0F, 1.0F))),
+        Creased_sheet::laid(Dual_vector<2, 2>::variables(point)),
         [&](const uint index, const thread Creased_sheet& held) __attribute__((always_inline)) { return creased(held, rows.folds()[index], stiffness); });
     const Creased_sheet crushed_sheet = crushed(folded, sheet.crushing, stiffness);
     const float crossed = metal::saturate(crushed_sheet.crossing);

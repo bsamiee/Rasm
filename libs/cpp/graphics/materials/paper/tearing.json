@@ -3,12 +3,7 @@
     "material_tearing": {
         "torn_copy": {
             "source": "Fitted to 22 rims of 11 torn white strips at 300 dpi: 0.36 mm of stray about a 20 mm mean, 0.53 mm between points 2.7 mm apart, a fringe of 0.2 mm and a rim at most 1.0 to 1.7 mm wide. Their grain is unknown",
-            "path": {
-                "waypoints": [
-                    { "name": "start", "position": [-10.0, 0.1, 0.0], "facing": [0.0, 0.0, 1.0], "from": 4294967295 },
-                    { "name": "end", "position": [10.0, 0.1, 0.0], "facing": [0.0, 0.0, 1.0], "from": 0 }
-                ]
-            },
+            "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.1, 0.0], "end": [0.0, 0.0, 0.0] } },
             "grain": 1.5708,
             "fingering": 2.5,
             "stray": 0.0008,

@@ -54,8 +54,8 @@
         "letter": {
             "source": "A4 sheet folded in thirds. Copy paper folded hard opens to 36 degrees between its faces, Farain, arXiv 1905.09220",
             "folds": [
-                { "name": "first", "from": [0.0, 0.099], "to": [0.21, 0.099], "angle": -3.1416, "radius": 0.0002, "wear": 0.08, "band": 0.0005, "crossing": "apart" },
-                { "name": "second", "from": [0.0, 0.198], "to": [0.21, 0.198], "angle": -3.1416, "radius": 0.0002, "wear": 0.06, "band": 0.0005, "crossing": "apart" }
+                { "name": "first", "from": [0.0, 0.099], "to": [0.21, 0.099], "angle": -3.1416, "radius": 0.0002, "wear": 0.08, "band": 0.0005 },
+                { "name": "second", "from": [0.0, 0.198], "to": [0.21, 0.198], "angle": -3.1416, "radius": 0.0002, "wear": 0.06, "band": 0.0005 }
             ],
             "memory": 0.8,
             "opening": 0.93,
@@ -72,9 +72,9 @@
         "worn_letter": {
             "base": "letter",
             "folds": [
-                { "name": "first", "from": [0.0, 0.099], "to": [0.21, 0.099], "angle": -3.1416, "radius": 0.0002, "wear": 0.6, "band": 0.0009, "crossing": "apart" },
-                { "name": "second", "from": [0.0, 0.198], "to": [0.21, 0.198], "angle": -3.1416, "radius": 0.0002, "wear": 0.5, "band": 0.0008, "crossing": "apart" },
-                { "name": "corner", "from": [0.115, 0.125], "to": [0.175, 0.06], "angle": 2.4, "radius": 0.0003, "taper": 0.03, "wear": 0.35, "band": 0.0006, "crossing": "apart" }
+                { "name": "first", "wear": 0.6, "band": 0.0009 },
+                { "name": "second", "wear": 0.5, "band": 0.0008 },
+                { "name": "corner", "from": [0.115, 0.125], "to": [0.175, 0.06], "angle": 2.4, "radius": 0.0003, "taper": 0.03, "wear": 0.35, "band": 0.0006 }
             ],
             "opening": 0.9,
             "wander": 0.00035,
@@ -107,6 +107,22 @@
             "pressing": 0.7,
             "seed": 2
         },
+        "old_map": {
+            "source": "The road map after forty years of folding. Wear, holes and grime estimated",
+            "base": "road_map",
+            "folds": [
+                { "name": "panels", "wear": 0.7, "band": 0.0012 },
+                { "name": "rows", "wear": 0.8, "band": 0.0014 }
+            ],
+            "opening": 0.88,
+            "wander": 0.0004,
+            "face": "handled_paper",
+            "split": { "length": 0.03 },
+            "crossing_wear": 1.0,
+            "rupture": 0.95,
+            "pressing": 0.85,
+            "seed": 10
+        },
         "miura": {
             "source": "Fold of Miura, half open: ribs of 30 mm crossed by zigzags at 20 degrees",
             "folds": [
@@ -121,13 +137,13 @@
         },
         "kraft_bag": {
             "folds": [
-                { "name": "left_edge", "from": [0.05, 0.0], "to": [0.05, 1.0], "angle": 3.1416, "radius": 0.0003, "wear": 0.12, "band": 0.0007, "crossing": "apart" },
-                { "name": "left_gusset", "from": [0.1, 0.0], "to": [0.1, 1.0], "angle": -3.1416, "radius": 0.0003, "wear": 0.1, "band": 0.0007, "crossing": "apart" },
-                { "name": "right_gusset", "from": [0.32, 0.0], "to": [0.32, 1.0], "angle": -3.1416, "radius": 0.0003, "wear": 0.1, "band": 0.0007, "crossing": "apart" },
-                { "name": "right_edge", "from": [0.37, 0.0], "to": [0.37, 1.0], "angle": 3.1416, "radius": 0.0003, "wear": 0.12, "band": 0.0007, "crossing": "apart" },
+                { "name": "left_edge", "from": [0.05, 0.0], "to": [0.05, 1.0], "angle": 3.1416, "radius": 0.0003, "wear": 0.12, "band": 0.0007 },
+                { "name": "left_gusset", "from": [0.1, 0.0], "to": [0.1, 1.0], "angle": -3.1416, "radius": 0.0003, "wear": 0.1, "band": 0.0007 },
+                { "name": "right_gusset", "from": [0.32, 0.0], "to": [0.32, 1.0], "angle": -3.1416, "radius": 0.0003, "wear": 0.1, "band": 0.0007 },
+                { "name": "right_edge", "from": [0.37, 0.0], "to": [0.37, 1.0], "angle": 3.1416, "radius": 0.0003, "wear": 0.12, "band": 0.0007 },
                 { "name": "bottom", "from": [0.0, 0.42], "to": [0.42, 0.42], "angle": 3.1416, "radius": 0.0003, "wear": 0.15, "band": 0.0008, "crossing": "turning" },
-                { "name": "left_corner", "from": [0.05, 0.42], "to": [0.1, 0.37], "angle": -2.6, "radius": 0.0004, "taper": 0.012, "wear": 0.12, "band": 0.0006, "crossing": "apart" },
-                { "name": "right_corner", "from": [0.37, 0.42], "to": [0.32, 0.37], "angle": -2.6, "radius": 0.0004, "taper": 0.012, "wear": 0.12, "band": 0.0006, "crossing": "apart" }
+                { "name": "left_corner", "from": [0.05, 0.42], "to": [0.1, 0.37], "angle": -2.6, "radius": 0.0004, "taper": 0.012, "wear": 0.12, "band": 0.0006 },
+                { "name": "right_corner", "from": [0.37, 0.42], "to": [0.32, 0.37], "angle": -2.6, "radius": 0.0004, "taper": 0.012, "wear": 0.12, "band": 0.0006 }
             ],
             "memory": 0.75,
             "opening": 0.75,
@@ -145,11 +161,11 @@
         },
         "parcel": {
             "folds": [
-                { "name": "near_edge", "from": [0.0, 0.08], "to": [1.0, 0.08], "angle": 1.5708, "radius": 0.0008, "wear": 0.2, "band": 0.0012, "crossing": "apart" },
-                { "name": "far_edge", "from": [0.0, 0.32], "to": [1.0, 0.32], "angle": 1.5708, "radius": 0.0008, "wear": 0.2, "band": 0.0012, "crossing": "apart" },
-                { "name": "lap", "from": [0.0, 0.2], "to": [1.0, 0.205], "angle": 3.1416, "radius": 0.0003, "wear": 0.08, "band": 0.0006, "crossing": "apart" },
-                { "name": "flap", "from": [0.09, 0.085], "to": [0.17, 0.165], "angle": 3.1416, "radius": 0.0003, "taper": 0.02, "wear": 0.1, "band": 0.0006, "crossing": "apart" },
-                { "name": "far_flap", "from": [0.09, 0.315], "to": [0.17, 0.235], "angle": 3.1416, "radius": 0.0003, "taper": 0.02, "wear": 0.1, "band": 0.0006, "crossing": "apart" }
+                { "name": "near_edge", "from": [0.0, 0.08], "to": [1.0, 0.08], "angle": 1.5708, "radius": 0.0008, "wear": 0.2, "band": 0.0012 },
+                { "name": "far_edge", "from": [0.0, 0.32], "to": [1.0, 0.32], "angle": 1.5708, "radius": 0.0008, "wear": 0.2, "band": 0.0012 },
+                { "name": "lap", "from": [0.0, 0.2], "to": [1.0, 0.205], "angle": 3.1416, "radius": 0.0003, "wear": 0.08, "band": 0.0006 },
+                { "name": "flap", "from": [0.09, 0.085], "to": [0.17, 0.165], "angle": 3.1416, "radius": 0.0003, "taper": 0.02, "wear": 0.1, "band": 0.0006 },
+                { "name": "far_flap", "from": [0.09, 0.315], "to": [0.17, 0.235], "angle": 3.1416, "radius": 0.0003, "taper": 0.02, "wear": 0.1, "band": 0.0006 }
             ],
             "memory": 0.75,
             "opening": 0.82,
@@ -184,18 +200,45 @@
             "pressing": 0.5,
             "seed": 6
         },
+        "sweet_wrapper": {
+            "source": "Wrapper crushed round a sweet, then rubbed flat with a thumb, estimated",
+            "base": "foil",
+            "opening": 0.8,
+            "crushing": { "size": 0.014, "ratio": 0.66, "count": 6, "slope": 0.6, "evenness": 0.8, "patch": 0.02, "width": 0.0001, "wear": 0.6, "seed": 12 },
+            "stiffness": { "thickness": 9e-6, "relaxation": 0.002 },
+            "seed": 12
+        },
         "film": { "memory": 1.0, "crushing": { "base": "crushed_foil", "size": 0.06, "count": 7, "slope": 0.2, "evenness": 0.45, "width": 6e-5, "wear": 0.25, "seed": 9 }, "stiffness": "polyester_film", "face": "film" },
         "tarpaulin": { "memory": 1.0, "crushing": { "size": 0.24, "ratio": 0.62, "count": 6, "slope": 0.12, "evenness": 0.4, "patch": 0.5, "width": 0.0012, "wear": 0.3, "seed": 32 }, "stiffness": "woven_polyethylene", "face": "film" },
         "crumpled": { "memory": 1.0, "crushing": { "size": 0.055, "ratio": 0.6, "count": 4, "slope": 0.15, "evenness": 0.6, "patch": 0.12, "width": 0.0015, "wear": 0.12, "seed": 4 }, "stiffness": "linen", "face": "cloth" },
+        "packed_shirt": {
+            "source": "Shirt folded to 230 by 300 mm and pressed under what lay on it, estimated",
+            "folds": [
+                { "name": "sides", "from": [0.1, 0.0], "to": [0.1, 1.0], "angle": 3.1416, "radius": 0.0012, "pitch": 0.23, "wear": 0.04, "band": 0.0015, "crossing": "turning" },
+                { "name": "lengths", "from": [0.0, 0.12], "to": [1.0, 0.12], "angle": 3.1416, "radius": 0.0016, "pitch": 0.3, "wear": 0.03, "band": 0.0015, "crossing": "turning" }
+            ],
+            "memory": 0.6,
+            "opening": 0.85,
+            "wander": 0.0016,
+            "wander_length": 0.15,
+            "companions": { "base": "fold_wrinkles", "length": 0.035, "width": 0.0025, "depth": 0.0009, "curvature_spread": 8.0, "density": 0.3 },
+            "companion_reach": 0.016,
+            "companion_gap": 0.004,
+            "crushing": { "size": 0.1, "ratio": 0.6, "count": 4, "slope": 0.3, "evenness": 0.4, "patch": 0.16, "width": 0.0018, "seed": 11 },
+            "stiffness": { "base": "linen", "thickness": 0.00022, "relaxation": 0.012, "crossing": 0.008 },
+            "face": "cloth",
+            "pressing": 0.4,
+            "seed": 11
+        },
         "pressed": {
             "creases": { "length": 0.24, "length_spread": 0.6, "width": 0.006, "width_spread": 0.35, "depth": -0.00085, "depth_spread": 0.4, "curvature_spread": 0.24, "orientation": 1.5708, "orientation_spread": 0.14, "density": 0.18, "taper": 0.35, "displaced": 0.78, "asymmetry": 0.62, "seed": 6 },
             "crease_wear": 0.25,
             "stiffness": "linen",
             "face": "cloth"
         },
-        "pleated": { "folds": [{ "name": "pleats", "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 3.1416, "radius": 0.0008, "pitch": 0.025, "wear": 0.15, "band": 0.001, "crossing": "apart" }], "memory": 0.6, "opening": 0.55, "wander": 0.0006, "wander_length": 0.3, "stiffness": "suiting", "face": "cloth", "seed": 7 },
+        "pleated": { "folds": [{ "name": "pleats", "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 3.1416, "radius": 0.0008, "pitch": 0.025, "wear": 0.15, "band": 0.001 }], "memory": 0.6, "opening": 0.55, "wander": 0.0006, "wander_length": 0.3, "stiffness": "suiting", "face": "cloth", "seed": 7 },
         "curtain": {
-            "folds": [{ "name": "drapes", "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 1.3, "radius": 0.045, "pitch": 0.09, "band": 0.001, "crossing": "apart" }],
+            "folds": [{ "name": "drapes", "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 1.3, "radius": 0.045, "pitch": 0.09, "band": 0.001 }],
             "memory": 1.0,
             "wander": 0.02,
             "wander_length": 0.9,
