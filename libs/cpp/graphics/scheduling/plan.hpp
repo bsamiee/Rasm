@@ -666,6 +666,7 @@ concept Written_result = requires(const Result& made, std::span<std::byte> room)
 struct Field_chain {
     std::vector<std::byte> bytes;
     std::uint32_t pictures;
+    scheduling_constant form;
 
     static auto of(const void* _Nullable fields) -> Field_chain {
         const auto stated = [fields](std::size_t length) { return listed(static_cast<const std::byte*>(fields), length); };
@@ -673,7 +674,8 @@ struct Field_chain {
         std::ranges::copy(stated(sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
         std::vector<std::byte> bytes(std::from_range, stated(header.bytes));
         bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
-        return {.bytes = std::move(bytes), .pictures = header.pictures};
+        const auto form = header.steps == 0U ? field_chain_form_none : header.form;
+        return {.bytes = std::move(bytes), .pictures = header.pictures, .form = {.index = field_form_constant, .value = form, .type = scheduling_constant_type_uint}};
     }
 
     auto handles(Plan& plan, std::uint32_t first_role, std::size_t record, std::size_t start = 0UZ) const -> std::vector<Handle> {

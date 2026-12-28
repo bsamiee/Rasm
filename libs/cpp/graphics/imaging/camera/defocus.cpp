@@ -186,7 +186,7 @@ auto measured_radius(Plan& plan, const imaging_defocus_shot& shot, const schedul
     const auto share = plan.supplied(imaging_defocus_role_share, plane(scheduling_format_any, 0U, 0U));
     const auto chain = Field_chain::of(shot.fields);
     const auto measured = [&] {
-        return plan.run({.function = "imaging_defocus_radii"},
+        return plan.run({.function = "imaging_defocus_radii", .constants = &chain.form, .constant_count = 1U},
             radius == Resource::none ? as_role(imaging_defocus_role_radius, made) : made,
             {.resources = {depth, radius, share}, .records = {Record{shot.defocus}, Record{chain.bytes}}, .handles = chain.handles(plan, imaging_defocus_role_followed, 1U)});
     };

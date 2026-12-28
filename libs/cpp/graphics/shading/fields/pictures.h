@@ -74,6 +74,10 @@ typedef struct field_picture {
 
     auto quantity(Field_sample stored) const -> Field_sample;
     template <typename Read>
+    auto laid(Field_site at, Read read, float2 size) const -> struct Picture_place;
+    template <typename Host>
+    auto level(Field_site at, Host host) const -> float4;
+    template <typename Read>
     auto flat(Field_site at, Read read) const -> Field_sample;
     template <typename Read>
     auto deep(Field_site at, Read read) const -> Field_sample;
@@ -86,6 +90,11 @@ static_assert(sizeof(field_picture_slot) == 24U && alignof(field_picture_slot) =
 static_assert(sizeof(field_picture) == 128U && alignof(field_picture) == 8U && __builtin_offsetof(field_picture, extent) == 52U && __builtin_offsetof(field_picture, unit) == 96U);
 
 #ifdef __METAL_VERSION__
+
+struct Picture_place {
+    float2 at MEANING("Share of its width and height");
+    metal::float2x2 steps;
+};
 
 struct Texture_picture {
     metal::texture2d<float> texture;
@@ -250,6 +259,29 @@ inline auto field_picture::quantity(const Field_sample stored) const -> Field_sa
 }
 
 template <typename Read>
+[[gnu::always_inline]] inline auto field_picture::laid(const Field_site at, const Read read, const float2 size) const -> Picture_place {
+    const float2 stated = float3(extent).xy;
+    const bool whole = metal::any(stated <= 0.0F);
+    const Field_site within = place(read.placed(at, whole ? field_basis_frame : place.basis));
+    const float2 stretch = whole ? fitted_scale(fit, read.extent(), size) : 1.0F / stated;
+    const float2 middle = whole ? 0.5F * (1.0F - stretch) : float2(0.0F);
+    return {within.point.xy * stretch + middle, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch)};
+}
+
+template <typename Host>
+[[gnu::always_inline]] inline auto field_picture::level(const Field_site at, const Host host) const -> float4 {
+    const auto source = host.picture(picture.slot);
+    const float2 size = float2(texture_extent(source));
+    const Picture_place seen = laid(at, host, size);
+    const auto read = [&] {
+        const float widest = footprint_axes(metal::float2x2(seen.steps[0] * size, seen.steps[1] * size)).x;
+        const Texture_level nearest{source, metal::min(uint(metal::log2(metal::max(widest, 1.0F)) + 0.5F), source.get_num_mip_levels() - 1U)};
+        return bilinear(nearest, seen.at * float2(texture_extent(nearest)), sides[0], sides[1]);
+    };
+    return quantity(Field_sample(metal::all(size > 0.0F) && present(seen.at) ? read() : float4(0.0F))).value;
+}
+
+template <typename Read>
 [[gnu::always_inline]] inline auto field_picture::flat(const Field_site at, const Read read) const -> Field_sample {
     const auto source = read.picture(picture, layer);
     const float2 size = float2(texture_extent(source));
@@ -257,17 +289,12 @@ template <typename Read>
         const int2 found = int2(float2(texel));
         return metal::all(found >= 0 && float2(found) < size) ? Field_sample(source.read(uint2(found))) : Field_sample();
     };
-    const auto laid = [&] {
-        const float2 stated = float3(extent).xy;
-        const bool whole = metal::any(stated <= 0.0F);
-        const Field_site within = place(read.placed(at, whole ? field_basis_frame : place.basis));
-        const float2 stretch = whole ? fitted_scale(fit, read.extent(), size) : 1.0F / stated;
-        const float2 middle = whole ? 0.5F * (1.0F - stretch) : float2(0.0F);
-        const float2 seen = within.point.xy * stretch + middle;
-        const auto sampled = [&] { return picture_sample(source, seen, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch), sampling, sides[0], sides[1]); };
-        return metal::all(size > 0.0F) && present(seen) ? sampled() : Field_sample();
+    const auto sampled = [&] {
+        const Picture_place seen = laid(at, read, size);
+        const auto shown = [&] { return picture_sample(source, seen.at, seen.steps, sampling, sides[0], sides[1]); };
+        return metal::all(size > 0.0F) && present(seen.at) ? shown() : Field_sample();
     };
-    return sampling == field_sampling_fixed ? fixed() : laid();
+    return sampling == field_sampling_fixed ? fixed() : sampled();
 }
 
 template <typename Read>
