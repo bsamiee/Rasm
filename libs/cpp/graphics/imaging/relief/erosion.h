@@ -26,6 +26,10 @@ typedef struct SUBJECT(relief) imaging_erosion_storm {
     float fall PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of loose matter one storm lets fall on the mean plane") USUAL(0.0F, 0.001F);
     packed_float3 dust COLOR("Color of that matter when dry, linear Rec.709");
     float storms PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Storms alike that follow one another, 0 for none") USUAL(1.0F, 1000.0F);
+    float behind PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of them that come from behind an upright face and miss it, 0 where each is stated as it meets one and 0.595 where they come from every side alike, as those of a year around a house");
 } imaging_erosion_storm;
 
 typedef struct SUBJECT(relief) imaging_erosion_ground {
@@ -96,7 +100,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : 
 } imaging_erosion_role;
 
 static_assert(sizeof(Relief_crossing) == 36U && alignof(Relief_crossing) == 4U);
-static_assert(sizeof(imaging_erosion_storm) == 64U && sizeof(imaging_erosion_ground) == 84U && sizeof(imaging_erosion) == 168U && alignof(imaging_erosion) == 4U);
+static_assert(sizeof(imaging_erosion_storm) == 68U && sizeof(imaging_erosion_ground) == 84U && sizeof(imaging_erosion) == 172U && alignof(imaging_erosion) == 4U);
 static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 28U && __builtin_offsetof(imaging_erosion_storm, dust) == 48U && __builtin_offsetof(imaging_erosion_ground, dissolving) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

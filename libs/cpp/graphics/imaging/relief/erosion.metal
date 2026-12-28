@@ -117,8 +117,10 @@ MEANING("How fast rain closes in on a face that stands this way, 1 for an uprigh
     return metal::max(process->storm.slant.y * stance.z + metal::length(stance.xy), 0.0F);
 }
 
-MEANING("Depth that lands on it over that on open ground") auto landed(const float closing) -> float {
-    return process->storm.slant.y > 0.0F ? closing / process->storm.slant.y : float(closing > 0.0F);
+MEANING("Depth that lands on it over that on open ground, from the storms that come at it and those that come from behind") auto landed(const float3 stance) -> float {
+    const float slant = process->storm.slant.y;
+    const float away = metal::max(slant * stance.z - metal::length(stance.xy), 0.0F);
+    return slant > 0.0F ? metal::mix(closing_on(stance), away, process->storm.behind) / slant : float(closing_on(stance) > 0.0F);
 }
 
 auto continued() -> Relief_domain {
@@ -290,7 +292,7 @@ struct Level {
     const float steepness = metal::length(stance.xy);
     const float2 falling = safe_normalize(stance.xy);
     const float met = stands ? closing_on(stance) : 1.0F;
-    const float landing = stands ? landed(met) : 1.0F;
+    const float landing = stands ? landed(stance) : 1.0F;
     const auto crossing = [&] { return safe_div(falling * (storm.slant.y * steepness - stance.z) + float2(falling.y, -falling.x) * storm.slant.x, float2(met)); };
     const auto blowing = [&] {
         const metal::float3x3 axes = surface_axes(located);
@@ -382,7 +384,7 @@ struct Level {
     const float struck = dose.x * travel;
     const float yielding = bed.yielding(control(imaging_erosion_role_hardness, float4(0.0F)).r);
     const bool stands = metal::all(float3(storm.up) == 0.0F) && !metal::is_null_texture(given[imaging_erosion_role_facing]);
-    const float fallen = storm.rain * (stands ? landed(metal::max(closing_on(stance.xyz), float(stance.z < 0.0F))) : 1.0F);
+    const float fallen = storm.rain * (stands ? landed(stance.z < 0.0F ? float3(0.0F, 1.0F, 0.0F) : stance.xyz) : 1.0F);
     const float2 arriving = arrival.xy * float2(storm.rain, storm.fall);
     const float dusted = struck * arriving.y;
     const float3 brought = state.yzw + float3(exchange.gain.depths) + float3(dusted, arriving.x * travel, 0.0F);

@@ -44,7 +44,7 @@
                 "storm": { "stage": "material_setting", "base": "storm", "span": { "field": "span" } }
             },
             "stages": [
-                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": { "field": "storm" }, "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" } }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
+                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": { "field": "storm" }, "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" }, "behind": 0.595 }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
                 { "chain": "aged_face", "fields": { "span": "span", "damp": "damp", "foot": "foot", "thickness": "thickness", "lightfastness": "lightfastness" } }
             ]
         },
