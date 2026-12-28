@@ -140,10 +140,10 @@ public sealed record SolvedTheme {
     }
 }
 
-public sealed record SolvedType(TextStyle Face, float Size, Ink Ink, float Tracking) {
+public sealed record SolvedType(TextStyle TextStyle, float Size, Ink Ink, float Tracking) {
     internal Fin<float> Stem(FontCollection fonts)
-        => Face.Family.ToFin(Fault.Of(SkiaReason.Missing, Face)).Bind(family => {
-            using SKFont font = fonts.Font(Face with { Size = Size });
+        => TextStyle.Family.ToFin(Fault.Of(SkiaReason.Missing, TextStyle)).Bind(family => {
+            using SKFont font = fonts.Font(TextStyle with { Size = Size });
             using SKPath? outline = font.GetGlyph('l') is > 0 and var stem ? font.GetGlyphPath(stem) : null;
             return (Optional(outline).Map(static path => path.TightBounds.Width).Filter(Positive)
                     || Optional(font.Metrics.UnderlineThickness).Filter(Positive))

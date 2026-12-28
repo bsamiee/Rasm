@@ -132,7 +132,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
             Anchor = section,
             Rows = StyleRole.Flex,
             Style = ElementStyle.Styled(s_prose, ViewStyle.Unpainted with {
-                Face = new TextStyle { Direction = Direction is TextDirection.Auto ? None : Some(Direction) },
+                TextStyle = new TextStyle { Direction = Direction is TextDirection.Auto ? None : Some(Direction) },
                 Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Gap, Gap.Inner)],
             }),
             Behavior = Behavior.None with { Interaction = section.Map<Interaction>(target => new Interaction.Choose(parsed.Keys) { Anchor = target }) },
@@ -264,7 +264,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
                     .Filter(static flags => flags is not Format.Plain && !s_formatRoles.Exists(item => item.Format == flags))
                     .Map(flags => (StyledRole(flags), Monoid.combine(s_formatRoles.Filter(item => flags.HasFlag(item.Format))
                         .Map(item => styles.Resolve(item.Role))).Combine(ViewStyle.Empty with {
-                            Face = new TextStyle {
+                            TextStyle = new TextStyle {
                                 StrikeThrough = flags.HasFlag(Format.Strike) ? Some(true) : None,
                                 Underline = flags.HasFlag(Format.Underline) ? Some(UnderlineStyle.Solid) : None,
                                 Variant = flags.HasFlag(Format.Super) ? Some(FontVariant.Superscript) : flags.HasFlag(Format.Sub) ? Some(FontVariant.Subscript) : None,

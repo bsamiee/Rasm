@@ -17,7 +17,7 @@ public readonly record struct LineGeometry(float Columns, float LineHeight, floa
     public static LineGeometry Measure(BuildContext context, TypeRole role, float reservedWidth = 0f, float padding = 0f) {
         SolvedType type = context.Theme.Typed(role);
         string sample = role == TypeRole.Code ? "0" : "0n";
-        SKSize advance = context.Theme.Host.Fonts.Layout([sample], type.Face, context.Format.Culture).Size;
+        SKSize advance = context.Theme.Host.Fonts.Layout([sample], type.TextStyle, context.Format.Culture).Size;
         float columns = float.IsFinite(context.Width) && context.Width > 0f && advance.Width > 0f
             ? float.Max(1f, (context.Width - reservedWidth) * sample.Length / advance.Width) : float.PositiveInfinity;
         return new(columns, float.Max(1f, advance.Height), padding);

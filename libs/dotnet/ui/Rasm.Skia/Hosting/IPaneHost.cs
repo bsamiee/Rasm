@@ -16,10 +16,10 @@ namespace Rasm.Skia.Hosting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record HostAppearance(ColorScheme ColorScheme, TextStyle Face, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, FontCollection Fonts) {
+public sealed record HostAppearance(ColorScheme ColorScheme, TextStyle TextStyle, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, FontCollection Fonts) {
     public HashSet<DisplayChoice> Choices { get; init; }
     public float Headroom { get; init; } = 1f;
-    public TextStyle CodeFace { get; init; } = TextStyle.Tabular;
+    public TextStyle CodeStyle { get; init; } = TextStyle.Tabular;
     public ModifierConvention Modifiers { get; init; } = ModifierConvention.Current;
     public Waits Waits { get; init; } = new();
 

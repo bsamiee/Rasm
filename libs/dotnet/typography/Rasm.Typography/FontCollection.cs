@@ -86,7 +86,7 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
     private readonly ConditionalWeakTable<SKTypeface, Instanced> _instances = [];
     private readonly WeakValueDictionary<(Instanced Origin, Seq<SKFontVariationPositionCoordinate> Position, int Palette, HashMap<ushort, SKColor> Colors), SKTypeface> _clones =
         [];
-    private readonly WeakValueDictionary<(Seq<TextRun> Runs, TextStyle Face, CultureInfo Culture, ParagraphStyle Style), Paragraph> _paragraphs = [];
+    private readonly WeakValueDictionary<(Seq<TextRun> Runs, TextStyle TextStyle, CultureInfo Culture, ParagraphStyle Style), Paragraph> _paragraphs = [];
     private readonly ThreadLocal<ShapeBuffer> _buffers = new(static () => new ShapeBuffer(), trackAllValues: true);
     private readonly ICache<(string Family, SKFontStyleWeight Weight, SKFontStyleWidth Width, SKFontStyleSlant Slant, string Tag, int Point), Option<SKTypeface>> _fallbacks =
         new ConcurrentLruBuilder<(string, SKFontStyleWeight, SKFontStyleWidth, SKFontStyleSlant, string, int), Option<SKTypeface>>()
@@ -101,19 +101,19 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
     // --- [LAYOUT]
 
     [Description("Text set in lines no wider than the width. The same text is shaped once for as long as a layout of it is held")]
-    public TextLayout Layout(Seq<TextRun> runs, TextStyle face, CultureInfo culture, ParagraphStyle? style = null, float width = float.PositiveInfinity) {
+    public TextLayout Layout(Seq<TextRun> runs, TextStyle textStyle, CultureInfo culture, ParagraphStyle? style = null, float width = float.PositiveInfinity) {
         using Scope scope = Borrow();
-        (Seq<TextRun> Runs, TextStyle Face, CultureInfo Culture, ParagraphStyle Style) written = (runs.Strict(), face, culture, style ?? s_plain);
+        (Seq<TextRun> Runs, TextStyle TextStyle, CultureInfo Culture, ParagraphStyle Style) written = (runs.Strict(), textStyle, culture, style ?? s_plain);
         Paragraph paragraph = _paragraphs.TryGetValue(written, out Paragraph? kept) ? kept
-            : _paragraphs[written] = new Paragraph(this, written.Runs, written.Face, written.Culture, written.Style);
+            : _paragraphs[written] = new Paragraph(this, written.Runs, written.TextStyle, written.Culture, written.Style);
         return paragraph.At(width);
     }
 
     // --- [TYPEFACES]
 
-    public SKFont Font(TextStyle face) {
+    public SKFont Font(TextStyle textStyle) {
         using Scope scope = Borrow();
-        ResolvedStyle style = ResolvedStyle.Of(this, face);
+        ResolvedStyle style = ResolvedStyle.Of(this, textStyle);
         return TextRuns.FontAt(Instance(Typeface(style), style), style.FontSize);
     }
 

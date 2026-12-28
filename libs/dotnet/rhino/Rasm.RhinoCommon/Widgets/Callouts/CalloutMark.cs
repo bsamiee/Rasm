@@ -30,7 +30,7 @@ public closed record CalloutMark {
 
     public sealed record Label(Point2d Center, Readout Text, ColorBinding Ink, double Size) : CalloutMark {
         public double Angle { get; init; }
-        public TextStyle Face { get; init; } = TextStyle.Empty;
+        public TextStyle TextStyle { get; init; } = TextStyle.Empty;
         public TextPaint TextPaint { get; init; } = TextPaint.Empty;
         public int Priority { get; init; }
         public Seq<Vector2d> Offsets { get; init; }
@@ -45,7 +45,7 @@ public closed record CalloutMark {
         public (double Length, double Weight, Option<ColorBinding> Ink) End { get; init; } = (10d, 1.5d, None);
         public Option<Terminator> StartTerminator { get; init; }
         public Option<Terminator> EndTerminator { get; init; }
-        public TextStyle CaptionFace { get; init; } = TextStyle.Empty;
+        public TextStyle CaptionStyle { get; init; } = TextStyle.Empty;
         public TextPaint CaptionPaint { get; init; } = TextPaint.Empty;
         public Option<double> CaptionGap { get; init; }
         public Option<double> CaptionAngle { get; init; }
@@ -81,7 +81,7 @@ public closed record CalloutMark {
                 + (last ? Arrow(To, -tangent, End, EndTerminator, drafting.Bind(static held => held.End), Accent) : [])
                 + Caption.Map<CalloutMark>(words => new Label(middle + outward * CaptionGap.IfNone(
                     () => style.Map(held => (0.5d + held.TextGap) * height).IfNone(height)), words.Text, CaptionInk.IfNone(Ink), words.Size) {
-                    Angle = CaptionAngle.IfNone(() => double.Atan2(tangent.Y, tangent.X)), Face = CaptionFace, TextPaint = CaptionPaint,
+                    Angle = CaptionAngle.IfNone(() => double.Atan2(tangent.Y, tangent.X)), TextStyle = CaptionStyle, TextPaint = CaptionPaint,
                 }).ToSeq();
 
             Seq<CalloutMark> Arrow(Point2d at, Vector2d direction, (double Length, double Weight, Option<ColorBinding> Ink) end,
@@ -100,7 +100,7 @@ public closed record CalloutMark {
         public Option<(Terminator Form, double Length)> Start { get; init; }
         public Option<(Terminator Form, double Length)> End { get; init; }
         public Option<(Readout Text, double Size)> Caption { get; init; }
-        public TextStyle CaptionFace { get; init; } = TextStyle.Empty;
+        public TextStyle CaptionStyle { get; init; } = TextStyle.Empty;
         public TextPaint CaptionPaint { get; init; } = TextPaint.Empty;
         public Option<double> CaptionGap { get; init; }
 
@@ -129,7 +129,7 @@ public closed record CalloutMark {
                         Seq(first, last).Map<CalloutMark>(radians => new Path([At(radians, reach.T0), At(radians, reach.T1)], Ink, Width))).IfNone([])
                     + Seq((At: first, Sign: sign, Form: Start), (At: last, Sign: -sign, Form: End)).Bind(held => held.Form.Map(terminal =>
                         Terminated(At(held.At, Radius), Normal(Direction(held.At)) * held.Sign, terminal.Length, Width, Ink, terminal.Form.Shape)).IfNone([]))
-                    + Caption.Map(caption => (CalloutMark)new Label(At(span.Mid, Radius + CaptionGap.IfNone(caption.Size)), caption.Text, Ink, caption.Size) { Face = CaptionFace, TextPaint = CaptionPaint }).ToSeq();
+                    + Caption.Map(caption => (CalloutMark)new Label(At(span.Mid, Radius + CaptionGap.IfNone(caption.Size)), caption.Text, Ink, caption.Size) { TextStyle = CaptionStyle, TextPaint = CaptionPaint }).ToSeq();
             }
         }
 

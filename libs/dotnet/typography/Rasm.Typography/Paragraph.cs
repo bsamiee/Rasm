@@ -60,7 +60,7 @@ internal sealed class Paragraph {
 
     internal FontCollection Fonts { get; }
     internal Seq<TextRun> Runs { get; }
-    internal TextStyle Face { get; }
+    internal TextStyle TextStyle { get; }
     internal CultureInfo Culture { get; }
     internal ParagraphStyle Style { get; }
     internal string Text => _text.Written;
@@ -68,12 +68,12 @@ internal sealed class Paragraph {
     internal (float Baseline, float Height) EmptyLineMetrics { get; }
     internal float CapHeight { get; }
 
-    internal Paragraph(FontCollection fonts, Seq<TextRun> runs, TextStyle face, CultureInfo culture, ParagraphStyle style) {
-        (Fonts, Runs, Face, Culture, Style) = (fonts, runs, face, culture, style);
+    internal Paragraph(FontCollection fonts, Seq<TextRun> runs, TextStyle textStyle, CultureInfo culture, ParagraphStyle style) {
+        (Fonts, Runs, TextStyle, Culture, Style) = (fonts, runs, textStyle, culture, style);
         using FontCollection.Scope scope = fonts.Borrow();
-        _style = ResolvedStyle.Of(fonts, face);
+        _style = ResolvedStyle.Of(fonts, textStyle);
         Seq<(string Text, ResolvedStyle Style)> written = runs.Map((run, index) => (run.Text,
-            Style: run.Face.Map(stated => ResolvedStyle.Of(fonts, stated)).IfNone(_style) with { Language = run.Language, Group = run.Group, Source = index }))
+            Style: run.TextStyle.Map(stated => ResolvedStyle.Of(fonts, stated)).IfNone(_style) with { Language = run.Language, Group = run.Group, Source = index }))
             .Filter(static run => run.Text.Length > 0).Strict();
         _text = CasedText.Of(written.Map(run => (run.Text, run.Style.Case, run.Style.Language.IfNone(culture))));
         Option<(int Columns, float Column)> tab = _style.Tab.Filter(_ => Text.Contains('\t', StringComparison.Ordinal));
@@ -314,7 +314,7 @@ internal sealed class Paragraph {
 
     private GlyphRun Mark(TextDirection direction) {
         using FontCollection.Scope scope = Fonts.Borrow();
-        ResolvedStyle plain = _style with { Stated = Face with { Variant = None, Replacement = None, Case = None } };
+        ResolvedStyle plain = _style with { Stated = TextStyle with { Variant = None, Replacement = None, Case = None } };
         (_, _, ResolvedStyle style, SKTypeface typeface, byte level) = TextRuns.Itemize(Fonts, Ellipsis, [(0, Ellipsis.Length, plain)], new Bidi(Ellipsis, Culture, direction), Culture)[0];
         return TextRuns.Shaped(Fonts, Ellipsis, 0, 0, Ellipsis.Length, style, typeface, level, Culture, RunKind.Ellipsis);
     }

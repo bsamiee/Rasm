@@ -78,7 +78,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly HashMap<StyleState, ViewStyle> s_tones = [(StyleState.Hovered, s_nested), (StyleState.Pressed, s_nested), (StyleState.Dragged, s_nested)];
     private static readonly ViewStyle s_borderless = new() { Fills = Seq<Paint>(), States = s_tones + s_unbounded };
     private static readonly ViewStyle s_busy = new() { Fills = Seq(new Paint.Solid(s_fill), s_shimmer), States = [(StyleState.LessMotion, Filled(s_pressed))] };
-    private static readonly HashMap<StyleState, ViewStyle> s_edits = [(StyleState.Changed, Texted(s_changed)), (StyleState.Pending, new ViewStyle { Face = s_italic })];
+    private static readonly HashMap<StyleState, ViewStyle> s_edits = [(StyleState.Changed, Texted(s_changed)), (StyleState.Pending, new ViewStyle { TextStyle = s_italic })];
     private static readonly HashMap<StyleState, ViewStyle> s_signaled = Signals(Texted);
     private static readonly HashMap<StyleState, ViewStyle> s_picked = [(StyleState.Chosen, s_chosen),
         (StyleState.Inactive, new ViewStyle { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_pressed), Text = s_strong })] })];
@@ -194,12 +194,12 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Code, ViewStyle.Unpainted with { Type = TypeRole.Code }),
         (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, TextPaint = new TextPaint { Background = s_ground with { Alpha = Fraction.Create(0.6f) } } }),
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
-        (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), Face = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
+        (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), TextStyle = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
             Lengths = [(LengthProperty.Extent, new StyleLength { Gaps = [(Gap.Row, 2f)] }), (LengthProperty.Inset, Gap.Row)] }),
         (StyleRole.Mark, ViewStyle.Unpainted with { TextPaint = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { TextPaint = Marked(signal) }) }),
-        (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
-        (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
-        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextStyle { Underline = UnderlineStyle.SkipInk } }),
+        (StyleRole.Emphasis, ViewStyle.Unpainted with { TextStyle = s_italic }),
+        (StyleRole.Strong, ViewStyle.Unpainted with { TextStyle = s_semiBold }),
+        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, TextStyle = new TextStyle { Underline = UnderlineStyle.SkipInk } }),
         (StyleRole.Stat, ViewStyle.Unpainted with { Type = TypeRole.Figure, States = s_signaled }),
         (StyleRole.ListRow, new ViewStyle { Fills = Seq<Paint>(), Lengths = [(LengthProperty.Extent, s_control), (LengthProperty.Inset, Gap.Cell), (LengthProperty.Gap, Gap.Cell)],
             States = (s_tones + s_picked + s_edits + s_signaled + s_reached).AddOrUpdate(StyleState.Refused, s_refused) }),
@@ -210,9 +210,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Sentence, ViewStyle.Unpainted with {
             Type = TypeRole.Prose,
             Within = toHashMap(Seq(StyleRole.Field, StyleRole.Button).Map(static role => (role, ViewStyle.Unpainted with {
-                Type = TypeRole.Prose, Face = new TextStyle { Underline = UnderlineStyle.SkipInk },
+                Type = TypeRole.Prose, TextStyle = new TextStyle { Underline = UnderlineStyle.SkipInk },
                 Lengths = [(LengthProperty.Inset, s_none), (LengthProperty.Extent, s_none)],
-                States = s_unbounded.Add(StyleState.Disabled, new ViewStyle { Face = new TextStyle { Underline = UnderlineStyle.None } }),
+                States = s_unbounded.Add(StyleState.Disabled, new ViewStyle { TextStyle = new TextStyle { Underline = UnderlineStyle.None } }),
             }))),
         }),
         (StyleRole.Cell, new ViewStyle { Fills = Seq<Paint>(), Type = TypeRole.Value, Lengths = s_controlLengths, States = s_tones + s_picked + s_edits + s_signaled }),
