@@ -9,7 +9,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum EventDispatch {
+private enum EventDispatch: Sendable {
     case queued
     case admitted
     case abandoned

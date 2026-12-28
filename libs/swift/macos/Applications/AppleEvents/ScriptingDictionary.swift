@@ -348,7 +348,8 @@ extension ScriptingDictionary {
         let eventID = getScriptingDefinitionEventID
         switch prompting {
         case true:
-            switch try await application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline) {
+            let status: Permission.Status = try await application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline)
+            switch status {
             case .granted: ()
             case .denied, .restricted: throw .notPermitted(AppleEventStatus(OSStatus(errAEEventNotPermitted)))
             case .notDetermined: throw .notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
