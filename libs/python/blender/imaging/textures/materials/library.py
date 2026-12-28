@@ -96,13 +96,14 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     handle: Handle
 
     @classmethod
-    def open(cls, library: Path | None = None, shaders: Iterable[Path] = (), /, *, archives: Path | None = None, queue: Queue | None = None) -> Outcome[Self]:
+    def open(cls, library: Path | None = None, shaders: Iterable[Path] = (), /, *, archives: Path | None = None, kept: int = 0, queue: Queue | None = None) -> Outcome[Self]:
         """Opens the library this package holds for the machine, or another.
 
         Shaders are those beside the library under its name, or others given in their place, each with its
         listing beside it. They run on `queue`, which other libraries can share, their compiled pipelines
-        kept in the folder `archives` between launches. A library without shaders forms materials on the
-        processor. A machine that can form none still opens designs, and compiling one answers why.
+        kept in the folder `archives` between launches and up to `kept` bytes of what one call prepares
+        for the next. A library without shaders forms materials on the processor. A machine that can form
+        none still opens designs, and compiling one answers why.
 
         Returns:
             Library, or a fault for a missing or unreadable file or a listing of another build.
@@ -129,8 +130,9 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             def opened(native: NativeLibrary, /) -> Outcome[Self]:
                 source = records.types.structure("material_shaders")
                 files = (source * len(sources))(*(source(path=bytes(file)) for file in sources))
-                address, stored = device.map(lambda held: held.queue).default_value(None), None if archives is None else bytes(archives)
-                made = native.create("library_open", path, int(listing.interface.digest, 16), address, files, len(sources), stored)
+                address = device.map(lambda held: held.queue).default_value(None)
+                opening = records.record("scheduling_opening", {"kept": kept, **({} if archives is None else {"archives": str(archives)})})
+                made = opening.bind(lambda opening: native.create("library_open", path, int(listing.interface.digest, 16), address, files, len(sources), opening))
                 return made.map(lambda handle: cls(listing=listing, native=native, device=device, handle=handle))
 
             pool = device.map(lambda held: held.pool).default_value(nullcontext)
