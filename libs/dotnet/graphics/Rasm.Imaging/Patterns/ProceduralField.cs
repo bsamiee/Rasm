@@ -173,6 +173,7 @@ public closed record ProceduralField {
     public sealed record IndirectLight(Filters.IndirectLight Settings, Picture Scene) : ProceduralField {
         [Description("Share of its light each pixel sheds, in red")] public Option<Picture> Sources { get; init; }
         [Description("Share of light each pixel holds back, in red")] public Option<Picture> Walls { get; init; }
+        [Description("Unit normals of what the light falls on, to the right, down and out of the picture")] public Option<Picture> Normals { get; init; }
     }
 
     [Description("A scene with water in it. Linear Rec.709")]

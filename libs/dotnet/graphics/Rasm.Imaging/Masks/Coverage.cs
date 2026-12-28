@@ -307,7 +307,8 @@ public closed record CoverageSource {
     private static Picture Leveled(Picture plane, Vector3 weights, float low, float high)
         => ProjectedLevel(plane, weights, [new ColorTransform.Range(Some((low, 0f)), Some((high, 1f)))]);
 
-    private static Picture ProjectedLevel(Picture plane, Vector3 weights, Seq<ColorTransform> transforms)
+    [Description("One weighted sum of its colors in every channel, taken through what follows")]
+    internal static Picture ProjectedLevel(Picture plane, Vector3 weights, Seq<ColorTransform> transforms)
         => new Picture.Point(plane, ColorTransform.Of([
             new ColorTransform.Affine(new Matrix4x4(
                 weights.X, weights.X, weights.X, 0f, weights.Y, weights.Y, weights.Y, 0f, weights.Z, weights.Z, weights.Z, 0f, 0f, 0f, 0f, 1f)),
