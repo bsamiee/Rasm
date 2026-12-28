@@ -64,7 +64,10 @@
                 "stars_up": { "stage": "field_combination", "operation": "difference", "first": "stars_up_wanted", "second": { "stage": "field_ramp", "along": "stars_up_wanted", "end": [1.0, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
                 "stars_deep_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "quotient", "first": "mosaic_breadth", "other": 0.1, "share": 1.0 }, "other": 0.5, "share": 1.0 },
                 "stars_deep": { "stage": "field_combination", "operation": "difference", "first": "stars_deep_wanted", "second": { "stage": "field_ramp", "along": "stars_deep_wanted", "end": [1.0, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
-                "half_star": { "stage": "field_value", "value": [{ "field": { "stage": "field_combination", "operation": "quotient", "first": "half_field", "second": "stars_across", "share": 1.0 } }, { "field": { "stage": "field_combination", "operation": "quotient", "first": "field_height", "second": "stars_up", "share": 1.0 } }, 0.0, 0.0] },
+                "half_star": {
+                    "stage": "field_value",
+                    "value": [{ "field": { "stage": "field_combination", "operation": "quotient", "first": "half_field", "second": "stars_across", "share": 1.0 } }, { "field": { "stage": "field_combination", "operation": "quotient", "first": "field_height", "second": "stars_up", "share": 1.0 } }, 0.0, 0.0]
+                },
                 "net": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": "half_star", "first_lane": "each", "other": 2.0, "share": 1.0 }, "first_lane": "each", "other": 0.0007, "share": 1.0 },
                 "band_side": { "stage": "field_combination", "operation": "product", "first": "half_star", "second": "stars_deep", "share": 1.0 },
                 "band_top": { "stage": "field_combination", "operation": "product", "first": "half_star", "first_lane": "y", "second": "stars_deep", "share": 1.0 },
@@ -103,7 +106,13 @@
                 "past_side": { "stage": "field_combination", "operation": "difference", "first": "aside", "other": "half_field", "share": 1.0 },
                 "past_top": { "stage": "field_combination", "operation": "difference", "first": "up", "other": "field_height", "share": 1.0 },
                 "beyond": { "stage": "field_combination", "operation": "greatest", "first": "past_side", "second": "past_top", "share": 1.0 },
-                "past_net": { "stage": "field_combination", "operation": "greatest", "first": { "stage": "field_combination", "operation": "difference", "first": "past_side", "other": "band_side", "share": 1.0 }, "second": { "stage": "field_combination", "operation": "difference", "first": "past_top", "other": "band_top", "share": 1.0 }, "share": 1.0 },
+                "past_net": {
+                    "stage": "field_combination",
+                    "operation": "greatest",
+                    "first": { "stage": "field_combination", "operation": "difference", "first": "past_side", "other": "band_side", "share": 1.0 },
+                    "second": { "stage": "field_combination", "operation": "difference", "first": "past_top", "other": "band_top", "share": 1.0 },
+                    "share": 1.0
+                },
                 "over_springing": { "stage": "field_combination", "operation": "difference", "first": "up", "other": "springing_over_dado", "share": 1.0 },
                 "panel_middle": { "stage": "field_combination", "operation": "product", "first": "panel_height", "other": 0.5, "share": 1.0 },
                 "from_middle": { "stage": "field_combination", "operation": "apart", "first": "over_springing", "other": "panel_middle", "share": 1.0 },
@@ -181,7 +190,17 @@
                             "share": "mosaic",
                             "with": [
                                 { "stage": "material_fired_clay", "base": "star_mosaic_pieces", "units": { "size": "net", "origin": ["axis", "dado_line"] } },
-                                { "stage": "material_ceramic_glazing", "base": "star_mosaic", "glazes": { "[0]": { "glaze": { "melt": { "pigments": { "dyes": { "cobalt": { "share": "cobalt" } } } } } }, "[1]": { "glaze": { "melt": { "pigments": { "colorants": { "tin": { "share": "tin" } } } } } }, "[2]": { "glaze": { "melt": { "pigments": { "dyes": { "iron": { "share": "iron" } } } } } }, "[3]": { "glaze": { "melt": { "pigments": { "dyes": { "copper": { "share": "copper" } } } } } }, "[4]": { "glaze": { "melt": { "pigments": { "dyes": { "copper": { "share": "copper_in_lime" } } } } } } } },
+                                {
+                                    "stage": "material_ceramic_glazing",
+                                    "base": "star_mosaic",
+                                    "glazes": {
+                                        "[0]": { "glaze": { "melt": { "pigments": { "dyes": { "cobalt": { "share": "cobalt" } } } } } },
+                                        "[1]": { "glaze": { "melt": { "pigments": { "colorants": { "tin": { "share": "tin" } } } } } },
+                                        "[2]": { "glaze": { "melt": { "pigments": { "dyes": { "iron": { "share": "iron" } } } } } },
+                                        "[3]": { "glaze": { "melt": { "pigments": { "dyes": { "copper": { "share": "copper" } } } } } },
+                                        "[4]": { "glaze": { "melt": { "pigments": { "dyes": { "copper": { "share": "copper_in_lime" } } } } } }
+                                    }
+                                },
                                 { "chain": "lost_pieces", "fields": { "lost": "lost", "gypsum": "gypsum" } },
                                 { "stage": "material_pointing", "base": "gypsum", "mortar": { "matrix": { "body": { "color": "gypsum" } } } }
                             ]
@@ -213,7 +232,17 @@
                             "base": "mended_haft_rangi",
                             "panel": { "middle": ["axis", "medallion"] },
                             "glazes": { "[1]": { "glaze": { "melt": { "pigments": { "dyes": { "copper": { "share": "copper" } } } } } } },
-                            "decorations": { "ground": { "color": { "dyes": { "cobalt": { "share": "cobalt" } } } }, "petals": { "color": { "colorants": { "tin": { "share": "tin" } } } }, "border": { "color": { "colorants": { "tin": { "share": "tin" } } } }, "later_petals": { "color": { "colorants": { "tin": { "share": "tin" } } } }, "later_border": { "color": { "colorants": { "tin": { "share": "tin" } } } }, "leaves": { "color": { "colorants": { "yellow": { "share": "lead_tin_yellow" } } } }, "heart": { "color": { "colorants": { "yellow": { "share": "lead_tin_yellow" } } } }, "later_leaves": { "color": { "colorants": { "yellow": { "share": "lead_tin_yellow" } } } }, "later_heart": { "color": { "colorants": { "yellow": { "share": "lead_tin_yellow" } } } } }
+                            "decorations": {
+                                "ground": { "color": { "dyes": { "cobalt": { "share": "cobalt" } } } },
+                                "petals": { "color": { "colorants": { "tin": { "share": "tin" } } } },
+                                "border": { "color": { "colorants": { "tin": { "share": "tin" } } } },
+                                "later_petals": { "color": { "colorants": { "tin": { "share": "tin" } } } },
+                                "later_border": { "color": { "colorants": { "tin": { "share": "tin" } } } },
+                                "leaves": { "color": { "colorants": { "yellow": { "share": "lead_tin_yellow" } } } },
+                                "heart": { "color": { "colorants": { "yellow": { "share": "lead_tin_yellow" } } } },
+                                "later_leaves": { "color": { "colorants": { "yellow": { "share": "lead_tin_yellow" } } } },
+                                "later_heart": { "color": { "colorants": { "yellow": { "share": "lead_tin_yellow" } } } }
+                            }
                         },
                         { "chain": "lost_pieces", "fields": { "lost": "lost", "gypsum": "gypsum" } },
                         { "stage": "material_mixture", "share": "ring", "with": [{ "stage": "material_fired_clay", "on": "field", "base": "square_brick", "units": { "size": [0.0, 0.0] }, "clays": { "limy": { "body": { "matrix": { "body": { "color": "clay" } } } } }, "kiln": { "temperature": "heat" } }] },
