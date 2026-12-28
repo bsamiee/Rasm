@@ -25,6 +25,7 @@ static inline auto signed_distance(const Shape shape, const float2 p) -> float {
 - Use column-major matrices for transforms and transpose row-authored inputs explicitly
 - Pass uniform records by value or `constant T&`. Use `const device T&` when a rejection can avoid loading the remaining fields
 - Unqualified references and member functions cover `thread`, `threadgroup` and `device`. Uniforms need `constant T&` or a deduced `const T&`
+- Declare a parameter that receives a member of the enclosing record as `const T&` or a value, as `const thread T&` refuses the default address space
 - Copy a callable record from a `constant` buffer to a local before calling it, as its unqualified call operator rejects `constant`
 - Give a C record the operation its own package declares as a call operator under `__METAL_VERSION__`, which leaves its layout alone
 - Write an operation another package declares as an overload on the record (`drawn(record, site)`), as the record cannot include that package

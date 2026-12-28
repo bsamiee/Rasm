@@ -254,30 +254,24 @@ public closed record Reading {
 C headers bind through ClangSharp at build, as [DotNet](../DotNet.md) lists, and one public type owns each object native code hands out. `[LibraryImport]` declares a call no header here owns:
 
 ```csharp
-public sealed unsafe class DistanceField : SafeHandleZeroOrMinusOneIsInvalid {
-    private DistanceField(nint opened) : base(ownsHandle: true) => SetHandle(opened);
+public sealed unsafe class DistanceField : IDisposable {
+    private readonly NativeResource _field;
+    private DistanceField(nint opened) => _field = new(opened, static address => NativeMethods.distance_field_close((distance_field*)address));
     public static IO<DistanceField> Open(ReadOnlyMemory<Vector3> points)
         => IO.lift(() => {
             distance_field* opened = null;
-            using MemoryHandle pinned = points.Pin();
-            return NativeMethods.distance_field_open((Vector3*)pinned.Pointer, (nuint)points.Length, &opened)
+            using PinnedMemory pinned = new();
+            return NativeMethods.distance_field_open(pinned.Of(points), (nuint)points.Length, &opened)
                 .ToFin(points.Length, (nint)opened).Map(static made => new DistanceField(made));
         });
     public IO<ReadOnlyMemory<float>> Distances(ReadOnlyMemory<Vector3> at)
         => IO.lift(() => {
             float[] distances = new float[at.Length];
-            bool held = false;
-            using MemoryHandle pinned = at.Pin();
-            DangerousAddRef(ref held);
-            try {
-                fixed (float* first = distances)
-                    return NativeMethods.distance_field_read((distance_field*)handle, (Vector3*)pinned.Pointer, (nuint)at.Length, first)
-                        .ToFin(at.Length, (ReadOnlyMemory<float>)distances);
-            } finally {
-                DangerousRelease();
-            }
+            using PinnedMemory pinned = new();
+            return _field.Retained(address => NativeMethods.distance_field_read((distance_field*)address, pinned.Of(at), (nuint)at.Length, pinned.Of<float>(distances))
+                .ToFin(at.Length, (ReadOnlyMemory<float>)distances));
         });
-    protected override bool ReleaseHandle() => NativeMethods.distance_field_close((distance_field*)handle) is distance_status.done;
+    public void Dispose() => _field.Dispose();
 }
 ```
 
@@ -285,9 +279,9 @@ public sealed unsafe class DistanceField : SafeHandleZeroOrMinusOneIsInvalid {
 
 - `fixed` holds an address for the call alone. Memory native code keeps is native or pinned until it reports completion
 - `long` in C is 32 bits on Windows and 64 on macOS and Linux, and a C `bool` is one byte. Take widths from the header
-- Generated bindings take raw pointers, so nothing counts a `SafeHandle` for them. `DangerousAddRef` and `DangerousRelease` around the call do
+- `NativeResource` and `PinnedMemory` compile into each project binding a library. `Retained` counts the handle around a call, as generated bindings take raw pointers
 - `SafeHandle` parameters of a `[LibraryImport]` are counted without it, and a close on another thread waits for counted calls
-- Objects whose native memory points into another's hold a counted reference to its handle until their own release
+- Objects whose native memory points into another's name it as their `owner`, which holds a counted reference until their own release
 - Pointers are no type arguments, so one crosses `Fin`, `Func`, and tuples as `nint`
 - `[UnmanagedCallersOnly]` methods end the process when an exception leaves them
 - Callbacks, their context, and the thread they need stay alive until the library confirms removal

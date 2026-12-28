@@ -83,24 +83,16 @@ jobs:
                       done
                   jq -r --argjson members "${members}" --arg tags "${tags}" '
                       def channel: .targets["nx-release-publish"].metadata.technologies[0];
-                      def linux: (.targets.pack.metadata.configurations.release.platforms // .metadata.platforms // ["linux"]) | index("linux") != null;
+                      def linux: ((.targets.pack.metadata | .configurations.release.platforms // .platforms) // .metadata.platforms // ["linux"]) | index("linux") != null;
                       def native: (.targets.pack.metadata.technologies // []) | index("cpp") != null;
                       .graph.nodes as $nodes
                       | [$tags | split("\n")[] as $tag | ($members[$tag] // [$tag])[] | $nodes[.].data
-                          | select(.targets.attach or .targets["nx-release-publish"]) | .group = (($members[$tag] | values | $tag) // null)]
+                          | select(.targets.attach or .targets["nx-release-publish"])]
                       | group_by(channel // .name)
                       | map(all(.[]; linux) as $portable | .[]
                           | ((select($portable) | "x86_64-linux"), (select(($portable | not) or native) | "aarch64-darwin")) as $system
-                          | {system: $system, channel: (channel // "archives"), project: .name, group})
-                      | group_by(.system, .channel) | map({
-                          system: .[0].system,
-                          channel: .[0].channel,
-                          projects: (map(.project) | join(",")),
-                          selections: [
-                              (map(select(.group == null).project) | select(. != []) | "--projects=\(join(","))"),
-                              (map(.group | values) | unique | select(. != []) | "--groups=\(join(","))")
-                          ]
-                      })
+                          | {system: $system, channel: (channel // "archives"), project: .name})
+                      | group_by(.system, .channel) | map({system: .[0].system, channel: .[0].channel, projects: (map(.project) | join(","))})
                       | "deliveries=\(tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
 
     # --- [DELIVER]
@@ -123,7 +115,6 @@ jobs:
             id-token: write # npm, NuGet, crates.io, PyPI and Chrome Web Store trusted publishing
         env:
             PROJECTS: ${{ matrix.projects }}
-            SELECTIONS: ${{ join(matrix.selections, ' ') }}
         steps:
 
             # --- [SETUP]
@@ -146,9 +137,7 @@ jobs:
                   printf 'archives=%s\n' "${archives}" >> "${GITHUB_OUTPUT}"
                   {
                       [[ -z "${archives}" ]] || nx run-many -t attach -c release -p "${archives}" --graph=stdout
-                      [[ "${CHANNEL}" == archives ]] || for selection in ${SELECTIONS}; do
-                          NX_RELEASE_INTERNAL_SUPPRESS_FILTER_LOG=true nx release publish -c release "${selection}" --graph=stdout
-                      done
+                      [[ "${CHANNEL}" == archives ]] || NX_RELEASE_INTERNAL_SUPPRESS_FILTER_LOG=true nx release publish -c release --projects="${PROJECTS}" --graph=stdout
                   } | jq -sr '[.[] | .graph.nodes as $nodes | .tasks.tasks[].target | $nodes[.project].data.targets[.target].metadata | (.credentials, .technologies)[]?] | unique | "needs=\(join(" "))"' >> "${GITHUB_OUTPUT}"
             - name: Install native dependencies
               if: ${{ contains(steps.delivery.outputs.needs, 'cpp') }}
@@ -227,7 +216,4 @@ jobs:
                   SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
                   SPARKLE_REMOTE: ${{ secrets.SPARKLE_REMOTE }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
-              run: |-
-                  for selection in ${SELECTIONS}; do
-                      nx release publish -c release "${selection}"
-                  done
+              run: nx release publish -c release --projects="${PROJECTS}"
