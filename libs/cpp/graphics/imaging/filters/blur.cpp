@@ -190,7 +190,7 @@ auto spread_of(double wide, double narrow, double angle) -> packed_float3 {
 }
 
 auto softened(Plan& plan, Resource levels, float octave, Resource share, const Ending& ending, const packed_float3& spread, double texel) -> void {
-    const auto along_axis = [&](float variance) { return texels(normal_reach * std::sqrt(double{variance}) / texel + 2.0 * std::exp2(std::ceil(octave))); };
+    const auto along_axis = [&](float variance) { return texels(normal_reach * std::sqrt(double{variance}) / texel + std::exp2(1.0 + double{std::ceil(octave)})); };
     const Reach reach{.across = along_axis(spread.x), .down = along_axis(spread.y)};
     plan.output({.function = "imaging_blur_softened"},
         ending.output,
@@ -209,7 +209,7 @@ auto opened(Plan& plan, const Pictures& held, const imaging_blur& blur, float pi
     const auto gathered = [&](Resource share, const Ending& ending) {
         const auto most = static_cast<float>(ending.pass.reads);
         const auto octave = imaging_blur_octave(0.0F, covered, most);
-        const auto along_axis = [&](float squared) { return texels(std::sqrt(double{squared}) + 2.0 * std::exp2(std::ceil(octave))); };
+        const auto along_axis = [&](float squared) { return texels(std::sqrt(double{squared}) + std::exp2(1.0 + double{std::ceil(octave)})); };
         const Reach reach{.across = along_axis(window.x), .down = along_axis(window.y)};
         return plan.run({.function = "imaging_blur_opened", .weight = most},
             ending.output,
@@ -270,7 +270,7 @@ auto planned(const imaging_path_blur_work& work, const scheduling_request& reque
     const bool follows = blur.shutter.seconds > 0.0F && plan.holds(imaging_blur_role_motion);
     const auto diagonal = frame.pixel * std::hypot(static_cast<float>(request.width), static_cast<float>(request.height));
     const auto farthest = follows ? std::min(blur.reach, diagonal) : 0.0F;
-    return carried(frame, blur.softness, "blur.travel", imaging_path_blur_length(blur, farthest)).transform([&] {
+    return carried(frame, blur.softness, "blur.travel", double{imaging_path_blur_length(blur, farthest)}).transform([&] {
         const auto held = pictures(plan, request, frame, blur.edge, {.steadiness = blur.steadiness, .highlights = 0.0F});
         auto path = blur;
         path.shutter.seconds = follows ? blur.shutter.seconds : 0.0F;
