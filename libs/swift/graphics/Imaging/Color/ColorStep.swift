@@ -312,6 +312,13 @@ extension ColorStep {
         Self(Imaging_transfer(curve: curve, inverted: inverted ? 1 : 0), in: space)
     }
 
+    public static func camera(_ curve: shading_transfer, _ primaries: shading_primaries, inverted: Bool = false) -> [Self] {
+        let (codes, gamut) = (shading_transfer.power(2.4, offset: 0.055, below: .continued), shading_gamut(primaries))
+        return inverted
+            ? [Self(Affine_parameters(from: rec709_gamut, to: gamut)), .transfer(codes, inverted: true, in: .display), .transfer(curve, in: .display)]
+            : [.transfer(curve, inverted: true, in: .display), .transfer(codes, in: .display), Self(Affine_parameters(from: gamut, to: rec709_gamut))]
+    }
+
     public static func quantized(
         levels: Float = 6, into colors: [PerceptualColor] = [], mixing mixture: UInt32 = 0, amount: Float = 0.85, by pattern: Dither_parameters = .init(.threshold_code_sequence, period: 1),
         thresholds: ColorTable = .empty, evenness: Float = 0, keptHue: Float = 0, curve: shading_transfer = .sRGB, in space: imaging_working_space = .display, _ members: FieldMember<Quantized>...
