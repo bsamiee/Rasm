@@ -61,7 +61,13 @@ package struct FieldMeasurement: Equatable, Sendable {
     package init(_ field: Field, _ measure: field_measure, distribution: Data) { (self.field, self.measure, self.distribution) = (field, measure, distribution) }
 }
 
-@MemberwiseInit(.package) package struct FieldConditions: Equatable, Sendable {
+internal struct FieldShare: Hashable, Sendable {
+    let field: Field
+    let measure: field_measure
+    var extent: SIMD2<Float>
+}
+
+@MemberwiseInit(.package) package struct FieldConditions: Editable, Equatable, Sendable {
     package var extent: SIMD2<Float> = .zero
     package var time: Double = 0
     package var shutter: Double = 0
@@ -69,6 +75,7 @@ package struct FieldMeasurement: Equatable, Sendable {
     package var prepared: [Field: Field] = [:]
     package var content: FieldPicture? = nil
     package var delay: Double = 0
+    package var isSketched: Bool = false
 
     private var clock: Field? { delay == 0 ? nil : Field(field_time(clock: 0, offset: Float(delay), pace: 1, hold: 0, period: 0, returning: 0)) }
 
@@ -77,6 +84,20 @@ package struct FieldMeasurement: Equatable, Sendable {
     fileprivate func record(of field: Field) -> AuthoredRecord {
         let record = shown((prepared[field] ?? field).record(over: extent))
         return clock.map { clock in field == clock ? record : record.timed(by: clock) } ?? record
+    }
+
+    fileprivate func eased(after refusal: FieldRefusal, preparing prepare: (Field) throws(RenderingError) -> Field?) throws(RenderingError) -> Self? {
+        switch (refusal.cause, refusal.field) {
+        case (.steps, let field?), (.places, let field?):
+            return try prepared[field] == nil ? prepare(field).map { picture in with { eased in eased.prepared[field] = picture } } : nil
+        case (.distribution, let field?):
+            let share = field_measure(rawValue: refusal.reason).map { measure in FieldShare(field: field, measure: measure, extent: extent) }
+            let isKnown = measurements.contains { held in held.field == field && held.measure == share?.measure }
+            return try (isKnown ? nil : share).flatMap { share throws(RenderingError) in
+                try (isSketched ? share.blank : share.measurement()).map { measurement in with { eased in eased.measurements.append(measurement) } }
+            }
+        case (_, _): return nil
+        }
     }
 
     fileprivate func order(of roots: [Field]) -> OrderedSet<Field> {
@@ -144,7 +165,18 @@ extension FieldLists {
 extension Field {
     package var readsContent: Bool { FieldConditions().order(of: [self]).contains { field in field.record.pictures.contains { picture in picture.source == .content } } }
 
-    internal var isEverMoving: Bool { (try? AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).lowered())?.isMoving == true }
+    internal var isEverMoving: Bool { (try? AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).lowered(under: FieldConditions(isSketched: true)))?.isMoving == true }
+
+    internal var isMeasurable: Bool {
+        FieldConditions().order(of: [self]).allSatisfy { field in
+            field.record.pictures.allSatisfy { picture in
+                switch picture.source {
+                case .texture, .file, .image: true
+                case .content, .made: false
+                }
+            }
+        }
+    }
 
     @unsafe package func made(by build: (UnsafeRawPointer, UnsafeMutableRawPointer?) -> field_made) -> Data? {
         FieldLists(lists: [[(type: 0, record: record)]], fields: [], order: [], pictures: []).withNodes { nodes in
@@ -179,16 +211,9 @@ extension AuthoredRecord {
         switch lists.withNodes({ nodes in unsafe whole.lowered(from: start, through: nodes, under: conditions, types: types) }) {
         case .success(let lowered): return lowered
         case .failure(let refusal):
-            let long = refusal.cause == .steps || refusal.cause == .places ? refusal.field : nil
-            let prepared = try long.flatMap { field throws(RenderingError) -> (field: Field, picture: Field)? in
-                try conditions.prepared[field] == nil ? prepare(field).map { picture in (field: field, picture: picture) } : nil
-            }
-            switch prepared {
+            switch try conditions.eased(after: refusal, preparing: prepare) {
             case nil: throw refusal.error
-            case let prepared?:
-                var eased = conditions
-                eased.prepared[prepared.field] = prepared.picture
-                return try lowered(behind: heading, under: eased, types: types, preparing: prepare)
+            case let eased?: return try lowered(behind: heading, under: eased, types: types, preparing: prepare)
             }
         }
     }

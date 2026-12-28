@@ -99,7 +99,7 @@ public final class Renderer: Sendable {
     }
 
     public func run(bundle: ShaderBundle? = nil, measurePasses: Bool = false, @ListBuilder<Pass> _ passes: () throws(RenderingError) -> [Pass]) async throws(RenderingError) -> GPUCommitMetrics {
-        let program = try passes()
+        let program = try await SubmissionWaits.retrying { waits async throws(RenderingError) in try waits.collecting(passes) }
         return try await run(program, bundle: bundle, measurePasses: measurePasses)
     }
 
@@ -108,7 +108,8 @@ public final class Renderer: Sendable {
     public func render(
         into target: any MTLTexture, at time: Double, bundle: ShaderBundle? = nil, @ListBuilder<Pass> _ passes: (Frame) throws(RenderingError) -> [Pass]
     ) async throws(RenderingError) -> GPUCommitMetrics {
-        let program = try passes(frame(for: target, at: time))
+        let frame = frame(for: target, at: time)
+        let program = try await SubmissionWaits.retrying { waits async throws(RenderingError) in try waits.collecting { () throws(RenderingError) in try passes(frame) } }
         return try await run(program, bundle: bundle)
     }
 

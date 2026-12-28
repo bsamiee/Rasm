@@ -1,8 +1,10 @@
+internal import Containers
 internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import OrderedCollections
 public import ShadingLayout
+internal import Synchronization
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,7 +60,57 @@ public struct FieldTarget: Sendable {
     }
 }
 
+private let distributions = PipelineCache<FieldShare, Data>(limit: 256)
+
+private let earlier = Mutex(BoundedCache<FieldShare, Data>(capacity: 256))
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SHARES]
+
+extension FieldShare {
+    private static let side: Float = 1_024
+
+    private var anywhere: Self {
+        var share = self
+        share.extent = .zero
+        return share
+    }
+
+    var blank: FieldMeasurement { FieldMeasurement(field, measure, distribution: Data(count: MemoryLayout<field_distribution>.size)) }
+
+    func measurement() throws(RenderingError) -> FieldMeasurement? {
+        let isKnowable = extent.isFinite && extent.min() > 0 && field.isMeasurable
+        let ready = try isKnowable ? distributions.ready(for: self) { () async throws(RenderingError) in try await measured() } : nil
+        let shown = ready ?? (SubmissionWaits.current?.showsEarlier == true ? earlier.withLock { held in held[anywhere] } : nil)
+        switch (shown, isKnowable) {
+        case (let distribution?, _): return FieldMeasurement(field, measure, distribution: distribution)
+        case (nil, true): throw .unmet(.measuredField(field.record.name))
+        case (nil, false): return nil
+        }
+    }
+
+    private func measured() async throws(RenderingError) -> Data {
+        let renderer = try Renderer.shared
+        let cells = pointwiseMax(SIMD2<Int>((extent / extent.max() * Self.side).rounded(.up)), .one)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: cells.x, height: cells.y, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
+        let plane = try renderer.device.texture(descriptor, label: "Fields.Share")
+        let found = try renderer.device.buffer(copying: blank.distribution.map(\.self).span, label: "Fields.Distribution")
+        let counted = ["shading_area_reached", "shading_area_counted"].map { function in
+            Pass(function, bindings: Pass.bindings([plane], buffers: [.buffer(found)]), library: .rendering, grid: .threads(MTLSize(width: cells.x, height: cells.y, depth: 1)))
+        }
+        _ = try await renderer.run { () throws(RenderingError) in
+            try Pass.fields([FieldTarget(field, into: plane)], over: FieldBox(extent), extent: extent).passes
+            counted
+        }
+        let distribution = unsafe Data(bytes: found.contents(), count: found.length)
+        earlier.withLock { held in held[anywhere] = distribution }
+        return distribution
+    }
+}
+
+// --- [PLANES]
 
 extension Pass {
     public static func fields(

@@ -107,6 +107,7 @@ public import Tagged
         case shaderLayout(host: String?, library: [String])
         case functionConstant(Int)
         case preparedPipeline(String)
+        case measuredField(String)
         case bindingReflection
         case rayTracing
         case deviceFamily(MTLGPUFamily)

@@ -223,7 +223,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             case .mustWait?: submit(passes, of: draft, by: renderer)
             case nil: skip(draft)
             }
-        } catch .unmet(.preparedPipeline) { end(draft.attempt) } catch { fail(error, draft) }
+        } catch .unmet(.preparedPipeline), .unmet(.measuredField) { end(draft.attempt) } catch { fail(error, draft) }
     }
 
     private func allow(_ attempt: SurfaceAttempt) throws(RenderingError) {
