@@ -43,12 +43,12 @@ VECTOR_TYPES(double, double)
 // --- [MATRICES]
 
 #define MATRIX_TYPES(name, rows) \
-    typedef struct simd_##name##2X##rows { simd_##name##rows columns[2]; } \
-    simd_##name##2X##rows; \
-    typedef struct simd_##name##3X##rows { simd_##name##rows columns[3]; } \
-    simd_##name##3X##rows; \
-    typedef struct simd_##name##4X##rows { simd_##name##rows columns[4]; } \
-    simd_##name##4X##rows;
+    typedef struct simd_##name##2##x##rows { simd_##name##rows columns[2]; } \
+    simd_##name##2##x##rows; \
+    typedef struct simd_##name##3##x##rows { simd_##name##rows columns[3]; } \
+    simd_##name##3##x##rows; \
+    typedef struct simd_##name##4##x##rows { simd_##name##rows columns[4]; } \
+    simd_##name##4##x##rows;
 
 MATRIX_TYPES(half, 2)
 MATRIX_TYPES(half, 3)
