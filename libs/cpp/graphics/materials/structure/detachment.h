@@ -197,7 +197,7 @@ inline auto material_detachment::lost(const Surface_state ground, const Layer_ho
         const float seen = plate.shaped() ? frequency_clamp(metal::rsqrt(uniform * metal::min(plate.spread[0], plate.spread[1]))) : 1.0F;
         const float whole = plate.key != 0U ? breakage * seen : 0.0F;
         const float loose = 1.0F - whole;
-        const Surface_location anchor{site.point + (site.dx * plate.middle[0] + site.dy * plate.middle[1]) * whole, site.dx * loose, site.dy * loose, site.outward};
+        const Surface_location anchor = site.widened(loose).shifted((site.dx * plate.middle[0] + site.dy * plate.middle[1]) * whole);
         const float smooth = 1.0F - ground.surface.roughness * ground.surface.roughness;
         const float grip = 1.0F - metal::saturate(1.0F - ground.pores.value) * smooth;
         const Dual<2> thicker = (hold.thickness - 1.0F) / max(hold.thickness, 1.0F);
