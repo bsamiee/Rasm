@@ -203,18 +203,7 @@ internal sealed class ComponentHost {
 
     private Unit Whole(ComponentRun run, IDataAccess[] iterations) {
         using EnvIO environment = EnvIO.New(token: iterations[0].Solution.Token);
-        Seq<(int Index, ITree? NullableItems)> required = run.Layout.Inputs
-            .Choose(static (index, parameter) => Conversions.Present(parameter.Requirement is not Requirement.MayBeMissing,
-                (Index: index, NullableItems: parameter.Requirement is Requirement.MayBeNull ? parameter.State?.Data?.Tree() : null)))
-            .Strict();
-        Seq<Solving> peers = toSeq(iterations).Filter(access => access.Index >= 0 && required.ForAll(input =>
-                (access.AccessIn(input.Index), input.NullableItems) switch {
-                    (Access.Tree, _) => true,
-                    (Access.Twig, _) => access.CoverageIn(input.Index).TwigIndex >= 0 && access.GetITwig(input.Index, out _),
-                    (Access.Item, var tree) => access.GetIPear(input.Index, out _)
-                        || (tree is not null && Coverage.IsValidCoverage(access.CoverageIn(input.Index), tree)),
-                    _ => false,
-                }))
+        Seq<Solving> peers = toSeq(iterations).Filter(static access => access is Iteration { Index: >= 0, HasAllRequiredInputs: true })
             .Map(access => new Solving(this, run, access, environment)).Strict();
         return peers.Head.Iter(head => Ports.Solve(new Solving(this, run, head.Access, environment) { Iterations = peers }));
     }

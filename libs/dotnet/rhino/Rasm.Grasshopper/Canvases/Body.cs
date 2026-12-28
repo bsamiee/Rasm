@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Components;
@@ -206,35 +205,24 @@ internal sealed class BodyLayout {
         _ = Blurred();
         return Optional(_canvas).Iter(canvas => {
             _ = Optional(_attributes as IResponsive).Iter(canvas.PopFocus);
-            _ = Session.Run(when(Mouse.Buttons is MouseButtons.None, IO.lift(() => ReferenceEquals(Active(canvas), _responder) ? Activated(canvas, responder: null) : unit)).As());
+            _ = Session.Run(when(Mouse.Buttons is MouseButtons.None, IO.lift(() => ReferenceEquals(canvas.ActiveResponsive, _responder) ? ignore(canvas.ActiveResponsive = null) : unit)).As());
         });
     }
 
     // --- [KEYBOARD]
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ActiveResponsive")]
-    private static extern Responses? Active(Canvas canvas);
-
-    [Description("The Edit menu asks the active object alone, so while a field has the keyboard and its object is not the active one, Delete removes the object")]
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ActiveResponsive")]
-    private static extern void Activate(Canvas canvas, Responses? responder);
-
-    private static Unit Activated(Canvas canvas, Responses? responder) {
-        Activate(canvas, responder);
-        return unit;
-    }
 
     [Description("Return on the one selected object. Grasshopper leaves that key free on its canvas, where Tab goes on through its window")]
     private bool Entered(Canvas canvas)
         => _attributes.Owner.FoundingObject is { Selected: true } owner
             && canvas is { FocusObject: null or ResponseHooks, Document: { } document, AllowedActions.AllowObjectResponse: true }
             && toSeq(document.Objects.SelectedObjects.Take(2)) is [var only] && ReferenceEquals(only, owner)
-            && Session.Run(IO.lift(() => Active(canvas) is null && Opened(canvas))).IfFail(alternative: false);
+            && Session.Run(IO.lift(() => canvas.ActiveResponsive is null && Opened(canvas))).IfFail(alternative: false);
 
+    [Description("The Edit menu asks the active object alone, so while a field has the keyboard and its object is not the active one, Delete removes the object")]
     private bool Opened(Canvas canvas) {
-        Activate(canvas, _responder);
+        canvas.ActiveResponsive = _responder;
         bool taken = _layout.Value.Slots.Choose(static row => row.Face.Responder).Exists(held => Takes(held.Responder));
-        if (!taken) Activate(canvas, responder: null);
+        if (!taken) canvas.ActiveResponsive = null;
         return taken;
 
         bool Takes(Responses target) {

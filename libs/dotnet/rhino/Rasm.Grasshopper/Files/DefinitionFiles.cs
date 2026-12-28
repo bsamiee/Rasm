@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Grasshopper2;
 using Grasshopper2.Doc;
@@ -269,7 +268,7 @@ public static class DefinitionFiles {
         => (from allowed in IO.lift(Fin<bool> () => (Settings.SandBox && File.Exists(path.To()), RhinoApp.IsRunningUnattended) switch {
             (false, _) => true,
             (true, true) => false,
-            (true, false) => Private($"{nameof(DocumentIO)}.{nameof(SandBoxAllowsSave)}", () => SandBoxAllowsSave(owner: null, path.To())),
+            (true, false) => Private($"{nameof(DocumentIO)}.{nameof(DocumentIO.SandBoxAllowsSave)}", () => DocumentIO.SandBoxAllowsSave(path.To())),
         }).OnMainThread
             from permitted in IO.lift(Fault.Unless(allowed, RhinoReason.Declined, path))
             from staged in Scopes.Acquired(IO.lift(() => {
@@ -282,7 +281,7 @@ public static class DefinitionFiles {
                 add(archive);
                 archive.Write(staged.To());
             }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error))))
-                >> IO.lift(() => Private($"TrustedFiles.{nameof(Trust)}", fun(() => Trust(owner: null, staged.To()))).IfFail(static error => Session.Failed(error)))).As()
+                >> IO.lift(() => Private($"{nameof(TrustedFiles)}.{nameof(TrustedFiles.Trust)}", fun(() => TrustedFiles.Trust(staged.To()))).IfFail(static error => Session.Failed(error)))).As()
             from kept in BackedUp(document, path, saving)
             from published in FilePublication.Publish(staged, path)
             from tracked in when(saving.TrackFiles, IO.lift(() => RecentFiles.AddFile(path.To(), RecentFiles.State.Modified))).As()
@@ -302,7 +301,7 @@ public static class DefinitionFiles {
     private static IO<Unit> BackedUp(Document document, FilePath path, Saving saving)
         => (from method in IO.lift(() => Conversions.Known(saving.Backup is BackupMethod.Default ? document.File.BackupMethod : saving.Backup))
             from copied in unless(method is BackupMethod.None or BackupMethod.Default || Settings.SandBox || !File.Exists(path.To()),
-                from backup in IO.lift(() => Private($"{nameof(DocumentIO)}.{nameof(ResolvePath)}", () => ResolvePath(new DocumentIO(document), path.To(),
+                from backup in IO.lift(() => Private($"{nameof(DocumentIO)}.{nameof(DocumentIO.ResolvePath)}", () => new DocumentIO(document).ResolvePath(path.To(),
                     method is BackupMethod.UserFolder && !Directory.Exists(document.File.BackupUserFolder) ? BackupMethod.SameFolder : method,
                     saving.Stamp.IfNone(document.File.BackupTimestampWithFallback))))
                 from written in IO.lift(() => Try.lift(() => File.Copy(path.To(), backup)).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, method), inner: error)))
@@ -355,13 +354,4 @@ public static class DefinitionFiles {
     private static Fin<T> Private<T>(string member, Func<T> call)
         => Try.lift(call).Run().MapFail(error => error.HasException<MissingMemberException>() || error.HasException<TypeLoadException>()
             ? Fault.Of(RhinoReason.Unsupported, $"{member} of Grasshopper {typeof(DocumentIO).Assembly.GetName().Version}", inner: error) : error);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern bool SandBoxAllowsSave(DocumentIO? owner, string file);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern string ResolvePath(DocumentIO writer, string file, BackupMethod method, string stampFormat);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern void Trust([UnsafeAccessorType("Grasshopper2.Doc.TrustedFiles, Grasshopper2")] object? owner, string path);
 }

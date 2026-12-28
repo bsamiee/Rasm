@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Numerics.Tensors;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -360,18 +359,14 @@ public sealed class DocumentEdit {
                : Recorded(actions, () => parameter.PersistentDataWeak = data, new PersistentDataAction(parameter, gesture))
            select parameter.ParentObject is IDeclaredHost host ? host.Host.Assigned(actions) : unit;
 
+    [Description("Puts the number of a slider back through its grip. The grip keeps the number and writes the data, so data alone would leave the grip behind")]
     private static Fin<Unit> Slid(NumberSliderObject slider, ITree data, Guid gesture, ActionList actions)
         => from pear in Conversions.Required(data.LeafCount is 1 ? data.Pears[0] : null, subject: slider.InstanceId)
            from number in pear.Converted<double>(slider.InstanceId)
            from finite in Fault.Unless(double.IsFinite(number.Item), RhinoReason.Invalid, number.Item)
            from moved in Recorded(actions, () => slider.InternalSlider.SetLimits(slider.InternalNumber.WithValue(decimal.CreateSaturating(number.Item))),
-               new GestureAction((ObjectAction)Restoring(slider), gesture))
+               new GestureAction(new NumberSliderObject.SliderNumberUndoAction(slider), gesture))
            select unit;
-
-    [Description("Puts the number of a slider back through its grip. The grip keeps the number and writes the data, so data alone would leave the grip behind")]
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    [return: UnsafeAccessorType("Grasshopper2.Parameters.Special.NumberSliderObject+SliderNumberUndoAction, Grasshopper2")]
-    private static extern object Restoring(NumberSliderObject slider);
 
     // --- [PLACING]
 

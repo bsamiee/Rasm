@@ -47,4 +47,13 @@
         <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
         <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="Grasshopper2:Grasshopper2.Components.Iteration" />
+        <Publicize Include="Grasshopper2:Grasshopper2.Doc.DocumentIO.ResolvePath" />
+        <Publicize Include="Grasshopper2:Grasshopper2.Doc.DocumentIO.SandBoxAllowsSave" />
+        <Publicize Include="Grasshopper2:Grasshopper2.Doc.TrustedFiles" />
+        <Publicize Include="Grasshopper2:Grasshopper2.Parameters.Special.NumberSliderObject+SliderNumberUndoAction" />
+        <Publicize Include="Grasshopper2:Grasshopper2.UI.Canvas.Canvas.ActiveResponsive" />
+    </ItemGroup>
 </Project>
