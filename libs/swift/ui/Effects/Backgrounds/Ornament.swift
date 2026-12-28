@@ -64,13 +64,6 @@ internal import simd
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let side = max(frame.points(size), 1)
         let extent = frame.bounds.size
-        let strength = pointerStrength * Float(frame.context.interaction.presence)
-        let pointed = frame.context.interaction.normalizedLocation
-        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(pointed.x), Float(pointed.y)), time: frame.context.time - Double(max(attack, 0)), strength: strength)] : []
-        let live = pulses.filter { pulse in window(of: pulse, in: frame)?.contains(frame.context.time) == true }
-        let waves = (pointer + live).suffix(Int(effect_background_most_waves)).map { pulse in
-            effect_background_wave(origin: pulse.origin * SIMD2(Float(extent.width), Float(extent.height)), elapsed: Float(frame.context.time - pulse.time), strength: pulse.strength)
-        }
         let rows = pattern.rows
         let laid = CGAffineTransform(scaleX: side, y: -side).concatenating(transform).concatenating(CGAffineTransform(translationX: origin.x * extent.width, y: origin.y * extent.height)).inverted()
         let (near, repeats) = unsafe rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }.nearest(SIMD2(laid.tx, laid.ty))
@@ -78,9 +71,10 @@ internal import simd
         strap.phase += Float(frame.context.cycle(beadsPerSecond))
         let record = effect_background_ornament(
             strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind, kinds: kinds,
-            spread: spread, edge: Float(frame.points(softness)), lip: lip, lip_light: lipLight, resting: resting, attack: attack, decay: decay, speed: tilesPerSecond * Float(side),
-            facets: UInt32(clamping: facets), waves: UInt32(waves.count))
-        return EffectDraw(record, payload: RecordRows(waves) + RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) })
+            spread: spread, edge: Float(frame.points(softness)), lip: lip, lip_light: lipLight, resting: resting)
+        let lit = drivers.contains(.hover) || !pulses.isEmpty ? Varying(1, follows: rings(in: frame, sized: Float(side))) : Varying(1)
+        return EffectDraw(
+            record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) })
     }
 }
 
@@ -113,6 +107,25 @@ extension shading_ornament_rows {
 // --- [PULSES]
 
 extension Ornament {
+    internal func live(in frame: EffectFrame) -> [Pulse] {
+        let strength = pointerStrength * Float(frame.context.interaction.presence)
+        let pointed = frame.context.interaction.normalizedLocation
+        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(pointed.x), Float(pointed.y)), time: frame.context.time - Double(max(attack, 0)), strength: strength)] : []
+        return pointer + pulses.filter { pulse in window(of: pulse, in: frame)?.contains(frame.context.time) == true }
+    }
+
+    private func rings(in frame: EffectFrame, sized side: Float) -> Following {
+        let extent = SIMD2(Float(frame.bounds.width), Float(frame.bounds.height))
+        let touches = live(in: frame).map { pulse in
+            let place = pulse.origin * extent
+            return field_touch(place: .init(x: place.x, y: place.y, z: 0), began: Float(pulse.time - frame.context.time), ended: .infinity, strength: pulse.strength)
+        }
+        let spreading = unsafe field_touches(
+            touches: .init(), basis: .site, clock: 0, speed: tilesPerSecond * side, wavelength: 0, attack: max(attack, 0), decay: max(decay, 0.0001), fading: 0, glow: 0,
+            facets: UInt32(clamping: facets), reserved: 0)
+        return Following(Field(unsafe spreading, .rows(touches, at: \.touches), .field(.value(0), at: \.clock)), at: [.init(0, resting), .init(1, 1 + resting)], blend: .linear)
+    }
+
     private func window(of pulse: Pulse, in frame: EffectFrame) -> Range<Double>? {
         let origin = SIMD2(Double(pulse.origin.x), Double(pulse.origin.y))
         let farthest = SIMD2(max(abs(origin.x), abs(1 - origin.x)) * Double(frame.bounds.width), max(abs(origin.y), abs(1 - origin.y)) * Double(frame.bounds.height))

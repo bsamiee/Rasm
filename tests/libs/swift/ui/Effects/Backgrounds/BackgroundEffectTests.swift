@@ -30,9 +30,10 @@ struct BackgroundEffectTests {
 
     @Test func aPulseEndsWithItsLastRing() throws {
         let pulse = Ornament.hexPulse.with { ornament in ornament.pulses = [.init(origin: SIMD2(0.5, 0.5), time: 2)] }
-        let window = try #require(pulse.animationWindows(in: EffectFrame(size: CGSize(width: 100, height: 100)))?.first)
+        let frame = { (time: Double) in EffectFrame(size: CGSize(width: 100, height: 100), context: EffectContext(time: time)) }
+        let window = try #require(pulse.animationWindows(in: frame(0))?.first)
         expectNoDifference(window.lowerBound, 2)
-        expectNoDifference(Self.record(of: pulse, at: window.upperBound, as: effect_background_ornament.self).waves, 0)
-        expectNoDifference(Self.record(of: pulse, at: window.upperBound - 0.01, as: effect_background_ornament.self).waves, 1)
+        expectNoDifference(pulse.live(in: frame(window.upperBound)).count, 0)
+        expectNoDifference(pulse.live(in: frame(window.upperBound - 0.01)).count, 1)
     }
 }

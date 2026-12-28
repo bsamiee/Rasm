@@ -29,14 +29,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum {
-    effect_background_most_points = 8192,
-    effect_background_most_curtains = 12,
-    effect_background_most_strands = 64,
-    effect_background_most_ridges = 16,
-    effect_background_most_waves = 64,
-    effect_background_most_colors = 16
-};
+enum { effect_background_most_points = 8192, effect_background_most_curtains = 12, effect_background_most_strands = 64, effect_background_most_ridges = 16, effect_background_most_colors = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,12 +58,6 @@ typedef struct SUBJECT(pattern) effect_background_points {
 
 // --- [ORNAMENT]
 
-typedef struct SUBJECT(pattern) effect_background_wave {
-    packed_float2 origin MEANING("Points right and down from the corner of the layer to where it starts");
-    float elapsed MEANING("Seconds since it started");
-    float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the wave") USUAL(0.0F, 2.0F);
-} effect_background_wave;
-
 typedef struct SUBJECT(pattern) effect_background_ornament {
     shading_ornament_strap strap MEANING("Look of the straps, or of the joints between cells");
     metal_packed_float3x2 frame MEANING("Points right and down from the corner of the layer to sides of a tile, up along the second axis");
@@ -81,12 +68,7 @@ typedef struct SUBJECT(pattern) effect_background_ornament {
     float edge PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Least width of an edge in points, 0 for that of a pixel") USUAL(0.0F, 4.0F) SUBJECT(form);
     float lip PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strap its bright edge takes");
     float lip_light PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light on that edge") USUAL(0.0F, 1.0F);
-    float resting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of a piece at rest");
-    float attack PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which a piece lights up") USUAL(0.0F, 1.0F);
-    float decay PARAMETER(parameter_unit_second, 0.0001F, INFINITY, "Time in which a lit piece falls to a third") USUAL(0.05F, 3.0F);
-    float speed PARAMETER(parameter_unit_drawing, 0.0001F, INFINITY, "Points a wave crosses a second") USUAL(50.0F, 2000.0F);
-    uint32_t facets PARAMETER(parameter_unit_one, 0, 64, "Sides of the ring a wave spreads in, 0 for a round one");
-    uint32_t waves PARAMETER(parameter_unit_one, 0, effect_background_most_waves, "effect_background_wave rows after the record, before the rows field_ornament_made makes");
+    float resting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of a piece, read at its middle. The rows field_ornament_made makes follow the record");
 } effect_background_ornament;
 
 // --- [SCENES]
@@ -191,8 +173,8 @@ typedef struct SUBJECT(pattern) effect_background_ridges {
     shading_color_mixing mixing;
 } effect_background_ridges;
 
-static_assert(sizeof(effect_background_grain) == 20U && sizeof(effect_background_points) == 32U && sizeof(effect_background_wave) == 16U);
-static_assert(sizeof(effect_background_ornament) == 164U && sizeof(effect_background_studio) == 60U && sizeof(effect_background_curtains) == 100U);
+static_assert(sizeof(effect_background_grain) == 20U && sizeof(effect_background_points) == 32U);
+static_assert(sizeof(effect_background_ornament) == 144U && sizeof(effect_background_studio) == 60U && sizeof(effect_background_curtains) == 100U);
 static_assert(sizeof(effect_background_silk) == 116U && sizeof(effect_background_strands) == 72U && sizeof(effect_background_ridges) == 60U);
 
 #ifdef __METAL_VERSION__
@@ -245,31 +227,15 @@ struct Grained_site {
 
 // --- [ORNAMENT]
 
-[[gnu::always_inline]] static inline auto drawn(const thread effect_background_ornament& record, const Site at) -> Lit_layer {
-    const device effect_background_wave* const waves = at.items<effect_background_wave>();
+template <typename Read>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_background_ornament& record, const Site at, const Effect_elements<Read> elements) -> Lit_layer {
     const metal::float3x2 frame = transform(record.frame);
     const float2 local = frame * float3(at.position - at.bounds.xy, 1.0F);
     const auto place = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(local[axis], metal::max(at.pixel, record.edge) * float2(frame[0][axis], frame[1][axis])); });
-    const Ornament_sample found = Ornament::in(waves + record.waves)(record.strap, {.at = place, .part = int2(record.repeats[0], record.repeats[1])});
+    const Ornament_sample found = Ornament::in(at.payload)(record.strap, {.at = place, .part = int2(record.repeats[0], record.repeats[1])});
     const float2 middle = inverted(metal::float2x2(frame[0], frame[1])) * (found.middle - frame[2]);
-    const auto lit = [&](const uint index, const float sum) {
-        const effect_background_wave wave = waves[index];
-        const float2 away = middle - float2(wave.origin);
-        const float reach = metal::length(away);
-        const auto faceted = [&] {
-            const float side = math_tau / float(record.facets);
-            const float turned = metal::precise::atan2(away.y, away.x);
-            return reach * metal::cos(turned - side * metal::rint(turned / side)) / metal::cos(0.5F * side);
-        };
-        const float elapsed = wave.elapsed - (record.facets > 2U ? faceted() : reach) / record.speed;
-        const auto pulse = [&] {
-            const float ramp = record.attack > 0.0F ? metal::smoothstep(0.0F, record.attack, elapsed) : 1.0F;
-            return wave.strength * ramp * metal::exp(-metal::max(elapsed - record.attack, 0.0F) / record.decay);
-        };
-        return elapsed >= 0.0F ? sum + pulse() : sum;
-    };
     const float told = record.kinds * found.kind.value + record.spread * found.draw.value;
-    const float glow = metal::saturate(record.resting + told + fold(Steps<effect_background_most_waves>(record.waves), 0.0F, lit));
+    const float glow = metal::saturate(elements(at.bounds.xy + middle).resting + told);
     const float4 ground = metal::mix(at.linear(at.colors[0]), at.linear(at.colors[1]), glow);
     const float4 strap = at.linear(at.colors[2U + (found.strand & 1U)]);
     const float edge = record.lip > 0.0F ? record.lip_light * metal::smoothstep(1.0F - record.lip, 1.0F, metal::abs(found.across)) : 0.0F;
