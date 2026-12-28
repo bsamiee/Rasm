@@ -70,8 +70,9 @@ public sealed record DrawnUnit(
         (Complex middle, Complex along, (double Length, double Height, double Depth) size) = Whole.IfNone((Complex.Zero, Complex.Zero, (0d, 0d, 0d)));
         LayoutPlace place = Place.IfNone(default(LayoutPlace));
         material_set_unit unit = new() {
-            middle = new((float)middle.Real, (float)middle.Imaginary), along = new((float)along.Real, (float)along.Imaginary), size = new((float)size.Length, (float)size.Height),
-            depth = (float)size.Depth, piece_depth = (float)Depth.Map(static depth => depth.Meters).IfNone(size.Depth), projection = (float)Projection.Meters, element = Element.IfNone((uint)index + 1u),
+            middle = new((float)middle.Real, (float)middle.Imaginary), along = new((float)along.Real, (float)along.Imaginary),
+            size = new((float)size.Length, (float)size.Height), depth = (float)size.Depth, piece_depth = (float)Depth.Map(static depth => depth.Meters).IfNone(size.Depth),
+            projection = (float)Projection.Meters, element = Element.IfNone((uint)index + 1u),
             kind = Kind.Map(static kind => kind.Number).IfNone(0u), lot = Lot.Map(static lot => lot.Number).IfNone(0u),
         };
         (unit.address[0], unit.address[1], unit.address[2]) = (place.Along, place.Course, place.Leaf);
