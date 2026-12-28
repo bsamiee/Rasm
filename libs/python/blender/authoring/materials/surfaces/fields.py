@@ -3,7 +3,7 @@
 from collections import ChainMap
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
-from functools import reduce
+from functools import cache, reduce
 from itertools import batched, chain, islice
 from math import inf
 from pathlib import Path
@@ -25,7 +25,7 @@ from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_fields, Im
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, socket_type_of, vector_math
-from rasm.rasters.files.bands import BandFile
+from rasm.rasters.files.images import BandFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, completed, Outcome
 from rasm.records.files import remove_file
@@ -589,8 +589,20 @@ def _layered[T](blend: Callable[[Input[float], T, T], T], factors: tuple[Input[f
 
 def _joined(shader: Expr, factors: tuple[Input[float], ...], layers: tuple[dict[str, Input], ...], uv_map: str, meters_per_unit: Input[float], /) -> dict[str, Input]:
     """States layers that share a point as one surface, by the rules that join the closures of a texel in a bake. Anything no closure holds is averaged by area, and a coat over half a point keeps its thickness."""
-    parts = tuple(Part(area, {name: _GRAPH.constant(held) for name, held in closure_lanes(closure, uv_map).items()}) for closure, area in closures(shader).items())
-    mixed = _GRAPH.joined(parts)
+
+    @cache
+    def settled(term: Expr, /) -> Input:
+        """What a term comes to once everything behind it that decides nothing is left out."""
+        return simplified(msgspec.structs.replace(term, inputs=tuple((address, settled(held) if isinstance(held, Expr) else held) for address, held in term.inputs)))
+
+    def known(weight: Input, /) -> float:
+        held = settled(weight) if isinstance(weight, Expr) else weight
+        return float(held) if isinstance(held, int | float) else 1.0
+
+    graph = Mixture[Input, Input](
+        functions=array_api, lanes=lambda value: lanes(value) if _is_color(value) else (value,), constant=cache(lambda held: held[0] if len(held) == 1 else combine_xyz(*held)), mean=known
+    )
+    mixed = graph.joined(tuple(Part(area, {name: graph.constant(held) for name, held in closure_lanes(closure, uv_map).items()}) for closure, area in closures(shader).items()))
     metal, reach = mixed["base_metalness"], mixed["subsurface_reach"]
     farthest = _most(reach)
     normals = {name: tangent_normal(mixed[name], uv_map=uv_map, signed=True) for name in _FACINGS}
@@ -625,21 +637,9 @@ def _joined(shader: Expr, factors: tuple[Input[float], ...], layers: tuple[dict[
     coats = tuple(product(share, layer.get("coat_weight", 0.0)) for share, layer in zip(shown, layers, strict=True))
     beyond = dict.fromkeys(name for layer in layers for name in layer if name not in surface and name not in {"conductor_ior", "conductor_extinction", "conductor_share"})
     rest = {name: tuple(layer.get(name, float(name == COVERAGE)) for layer in layers) for name in beyond}
-    return surface | {name: _GRAPH.averaged(coats, terms) if name == "coat_thickness" else _layered(_mixed, factors, terms) for name, terms in rest.items()}
+    beside = {name: graph.averaged(coats, terms, 0.0) if name == "coat_thickness" else _layered(_mixed, factors, terms) for name, terms in rest.items()}
+    return {name: settled(term) if isinstance(term, Expr) else term for name, term in (surface | beside).items()}
 
-
-def _known(weight: Input[float], /) -> Input[float]:
-    """A weight that is a number, and 1 for one that differs between points."""
-    held = simplified(weight) if isinstance(weight, Expr) else weight
-    return held if isinstance(held, int | float) else 1.0
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-_GRAPH: Final = Mixture[Input, Input](
-    functions=array_api, lanes=lambda value: lanes(value) if _is_color(value) else (value,), constant=lambda held: held[0] if len(held) == 1 else combine_xyz(*held), mean=_known
-)
-"""Mixes terms of a shader graph."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
