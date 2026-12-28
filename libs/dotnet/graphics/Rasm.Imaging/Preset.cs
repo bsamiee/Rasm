@@ -22,7 +22,9 @@ public static class PresetChoices {
         [Description("Values to choose between, with the one in use and any other among them")]
         public Seq<T> Offered(params Seq<T> held) => (presets.Map(static preset => preset.Value) + held).Distinct();
 
-        [Description("Title of the preset a value is, or the name of its type for one that is no preset")]
-        public string Titled(T value) => presets.Find(preset => preset.Value.Equals(value)).Map(static preset => preset.Title).IfNone(static () => StateShape.Worded(typeof(T).Name));
+        [Description("Title of the preset a value is, None for the one that does nothing, or the name of its type for any other")]
+        public string Titled(T value, Option<T> idle = default)
+            => (presets.Find(preset => preset.Value.Equals(value)).Map(static preset => preset.Title) || idle.Filter(held => held.Equals(value)).Map(static _ => nameof(None)))
+                .IfNone(static () => StateShape.Worded(typeof(T).Name));
     }
 }

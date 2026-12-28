@@ -1,8 +1,10 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Patterns;
 using UnitsNet.Units;
 
@@ -35,19 +37,19 @@ public sealed partial record VideoStandard {
 }
 
 public sealed partial record VideoCamera {
-    public override string ToString() => Presets.Titled(this);
+    public override string ToString() => Presets.Titled(this, VideoPath.Default.Camera);
 }
 
 public sealed partial record VideoPatch {
-    public override string ToString() => Presets.Titled(this);
+    public override string ToString() => Presets.Titled(this, VideoLink.Default.Patch);
 }
 
 public sealed partial record VideoChannel {
-    public override string ToString() => Presets.Titled(this);
+    public override string ToString() => Presets.Titled(this, VideoLink.Default.Channel);
 }
 
 public sealed partial record VideoTape {
-    public override string ToString() => Deviation > UnitsNet.Frequency.Zero ? Presets.Titled(this) : "No Tape";
+    public override string ToString() => Presets.Titled(this, VideoLink.Default.Tape);
 }
 
 public sealed partial record VideoReceiver {
@@ -126,8 +128,8 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     [Description("Time each picture stands on the face, which wears it"), Unit(DurationUnit.JulianYear), Range(0d, 1000d), Usual(0d, 1d)]
     public float Wear { get; init; }
 
-    [Description("Pictures that drive links, each by the number a link names"), MaxLength(4)]
-    public Seq<string> Drives { get; init; }
+    [Description("Clips or pictures that drive links, each by the number a link names"), MaxLength(4)]
+    public Seq<Clip> Drives { get; init; }
 
     [Description("Wall a projector shines on, seen as the view sees it")]
     public Option<string> Wall { get; init; }
@@ -142,13 +144,13 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     private Option<VideoRaster> Interlaced => Path.Map(static path => path.Standard.Raster).Filter(static raster => raster.Scan is not VideoScanMode.Progressive);
 
     public EffectNeeds Needs
-        => new EffectNeeds { Images = Drives + Wall.ToSeq() + Tile.ToSeq(), Shot = Interlaced.IsSome }
+        => Drives.Fold(new EffectNeeds { Images = Wall.ToSeq() + Tile.ToSeq(), Shot = Interlaced.IsSome }, static (needs, clip) => needs + EffectNeeds.FromSettings(clip))
             + (Path.IsSome || Display.Exists(static display => display.Cells.Dither > 0f) || View.Exists(static view => view.Shutter > NodaTime.Duration.Zero) ? Clock.Needs : EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorEncoding.LinearSrgb;
         return from room in Fault.Unless(Drives.Count <= 4, ImagingReason.Range, Drives.Count)
-               from drives in Drives.Traverse(Opened).As()
+               from drives in Drives.Traverse(Playing).As()
                from wall in Wall.Traverse(Opened).As()
                from tile in Tile.Traverse(Opened).As()
                let shown = context.Field(new PlayedFrame(
@@ -160,6 +162,11 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                select Some<EffectResult>(Display.IsSome ? shown : input.Recolored(shown));
 
         Fin<Picture> Opened(string path) => context.Image(path).Map(file => Picture.Of(file, light));
+
+        Fin<Picture> Playing(Clip clip)
+            => context.Clip(clip).Map(held => clip.At(context, held).Map(static shown => shown.Index).Match(
+                Some: index => held.Covering(index, context.Extent).Converted(ColorEncoding.Linear(context.Working), light),
+                None: () => new Picture.Point(held.Covering(0, context.Extent), new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))));
     }
 
     [Description("Picture the second field of an interlaced frame shows, where the shot has moved on by then. The last frame of a shot shows both fields")]
