@@ -30,10 +30,10 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.lights.emitters import effective_worlds
+from rasm.lights.sun import SunFollower
 from rasm.lights.worlds.backdrops import active_slots, angular_sky, Backdrop, BackdropSource, Environment, RaySlot, SKY_DEFAULT, SKY_FIELDS, SOLAR_ANGLES
 from rasm.lights.worlds.clouds import cloud_density, CLOUD_MATERIAL, CLOUD_MESH, CLOUD_OBJECT, cloud_place
 from rasm.lights.worlds.shaders import world_graph
-from rasm.lights.worlds.solar import SunFollower
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.keys import KeyedTree

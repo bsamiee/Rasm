@@ -27,7 +27,7 @@ from rasm.compositing.effects.entries import EXECUTING, Named
 from rasm.compositing.effects.inputs import grouped
 from rasm.compositing.effects.installation import VIEWER
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.preparation.input import captured_input
+from rasm.compositing.preparation.graph import captured_input
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition, JobRunning

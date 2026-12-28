@@ -1,13 +1,13 @@
-"""The active material's design as rows of a panel, and the menus that add its steps in the node editor."""
+"""The active material's design as rows of a panel, the menus that add its steps in the node editor, and design files opened and saved."""
 
 from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import Final, TYPE_CHECKING
 
 from bl_ui.node_add_menu import NodeMenu
 from bl_ui.space_node import NODE_MT_add, NODE_MT_swap
 import bpy
-from expression import Ok
+from expression import Ok, option
 from expression.collections import seq
 import msgspec
 
@@ -16,13 +16,17 @@ from rasm.addons.keymaps import Keymap
 from rasm.addons.layout.buttons import Button
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.operator import Draw, OperatorType
+from rasm.addons.operators.files import OpenFiles, SaveFile
+from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.screens.areas import AreaQuery
+from rasm.addons.screens.node_editor import NodeEditor
 from rasm.datablocks.operators import OperatorValue
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.baking import bake_material_design, bake_shader_nodes, export_material_atlas, export_material_textures, import_material_atlas, receiving_maps
 from rasm.materials.designs.definitions import Offered, shared_definitions
-from rasm.materials.designs.files import edit_material_design, open_material_design, save_material_design
 from rasm.materials.designs.live import LIVE, live_updates
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.nodes import draw_stage, GroupNode, InputSocket, OutputNode, StageNode, TREE
@@ -41,12 +45,14 @@ from rasm.materials.designs.stages import (
 )
 from rasm.materials.designs.trees import DesignTree
 from rasm.materials.designs.work import finish_material_work, LIBRARY, stop_material_work, WORK
-from rasm.records.faults import Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
+from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Listing, packaged_listing, Stage
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -87,6 +93,10 @@ class DesignRows(msgspec.Struct, frozen=True):
         """Reads the design of the material the panel shows at each redraw."""
         return Ok(_drawn)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_SUFFIX: Final = ".json"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -236,6 +246,36 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
         return Append(target=menu, items=(shown,), condition=Offered()), held
 
     return tuple(item for pair in (listed("add_design_node", NODE_MT_add), listed("swap_design_node", NODE_MT_swap)) for item in pair)
+
+
+# --- [FILES]
+
+
+def _active_tree(call: Call, /) -> Outcome[DesignTree]:
+    return MaterialDesign.active(call.context).bind(lambda design: design.required)
+
+
+@Operator.of(condition=ACTIVE_OBJECT & Offered(), invoke=OpenFiles(extensions=lambda _: (_SUFFIX,)), icon="FILE_FOLDER")
+def open_material_design(call: Call) -> Outcome[OperatorResult]:
+    """Opens a design file on the active object as a new material, its stages and fields as nodes and its chains as shared designs."""
+    path = call.paths[0]
+    receiver = option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active object"))
+    opened = LIBRARY[call.addon].library().bind(lambda library: Design.read(library, path))
+    return opened.bind(lambda design: receiver.bind(lambda item: MaterialDesign.place(call.context, item, design, name=label(path.stem)))).map(lambda _: Finished())
+
+
+@Operator.of(condition=Offered(), invoke=SaveFile(extensions=lambda _: (_SUFFIX,)), icon="FILE_TICK")
+def save_material_design(call: Call) -> Outcome[OperatorResult]:
+    """Writes the design of the active material to a file that states every value, painted images beside it."""
+    design = LIBRARY[call.addon].library().bind(lambda library: _active_tree(call).bind(lambda tree: tree.design(library)))
+    return design.bind(lambda held: held.written(call.paths[0])).map(lambda path: Finished.wrote((path,)))
+
+
+@Operator.of(condition=Offered(), icon="NODETREE")
+def edit_material_design(call: Call) -> Outcome[OperatorResult]:
+    """Shows the nodes of the active material's design in the largest node editor, or in the largest editor where none is open."""
+    editor = AreaQuery(space=bpy.types.SpaceNodeEditor).largest().or_else_with(lambda _: AreaQuery().largest(where=lambda at: at.area != call.context.area))
+    return _active_tree(call).bind(lambda tree: editor.bind(lambda at: NodeEditor.open(at, tree))).bind(lambda shown: shown.frame()).map(lambda _: Finished())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

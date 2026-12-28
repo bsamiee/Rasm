@@ -22,10 +22,9 @@ from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import Finished
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.attachments import Attached, Attachment, RetentionSettings
 from rasm.addons.settings.preferences import Preference
 from rasm.addons.settings.presets import Preset
-from rasm.addons.settings.retention import RetentionSettings
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.operators import call_operator

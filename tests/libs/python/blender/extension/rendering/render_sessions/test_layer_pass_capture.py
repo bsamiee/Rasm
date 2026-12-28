@@ -12,7 +12,7 @@ from rasm.blender_host.scenes import emission_plane, show_scene
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.render.capture.passes import capture_passes
+from rasm.render.capture.stored_passes import capture_passes
 from rasm.render.execution.render import render
 from rasm.testing.outcomes import settled
 

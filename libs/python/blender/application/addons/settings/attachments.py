@@ -7,7 +7,7 @@ from functools import partial
 import inspect
 from itertools import pairwise
 from types import MappingProxyType
-from typing import ClassVar, Final, Never, TYPE_CHECKING, TypeIs
+from typing import Annotated, ClassVar, Final, Never, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import Error, fst, NOTHING, Ok, Option, option, Some
@@ -316,6 +316,26 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
         )
 
 
+DEFAULTS = Retention()
+
+
+class RetentionSettings(bpy.types.PropertyGroup):
+    """Entries an edit history keeps, and the seconds within which two edits become one."""
+
+    capacity: Annotated[int, bpy.props.IntProperty(name="Capacity", description="Entries kept, newest first. Zero disables history", min=0, soft_max=100, default=DEFAULTS.capacity)]
+    interval: Annotated[
+        float,
+        bpy.props.FloatProperty(
+            name="Merge Interval", description="Seconds within which next entry replaces newest", unit="TIME_ABSOLUTE", min=0.0, soft_max=600.0, default=DEFAULTS.interval.total_seconds()
+        ),
+    ]
+
+    @property
+    def retention(self) -> Retention:
+        """Read the configured retention policy."""
+        return Retention(capacity=self.capacity, interval=datetime.timedelta(seconds=self.interval))
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -342,4 +362,4 @@ def attached_property(owner: type[BpyStruct], name: str, definition: bpy.props._
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Attached", "Attachment", "TextRecord"]
+__all__ = ["Attached", "Attachment", "RetentionSettings", "TextRecord"]
