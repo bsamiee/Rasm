@@ -343,7 +343,7 @@ final class ModelInk: Sendable {
             SurfaceRole(viewport_drawing_role.bodies): .buffer(outlined.placed, accesses: reached),
             SurfaceRole(viewport_drawing_role.topologies): .buffer(outlined.topologies, accesses: [])
         ]
-        let written: [SurfaceRole: Pass.Plan.Resource?] = [
+        let written: [SurfaceRole: Pass.Plan.Resource] = [
             SurfaceRole(viewport_drawing_role.joints): .buffer(rows.joints), SurfaceRole(viewport_drawing_role.distances): .buffer(rows.distances),
             SurfaceRole(viewport_drawing_role.paths): .buffer(rows.paths), SurfaceRole(viewport_drawing_role.ribbons): .buffer(rows.ribbons), SurfaceRole(viewport_drawing_role.counts): rows.written
         ]

@@ -246,7 +246,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Viewport` `SurfacePicture.exposed`: `viewport_exposed` traces to the closest hit in place of any hit (`gpu_ns`)
 - `Viewport` `SurfacePicture.exposed`: `SurfaceExposure.round` spends a pass for each sun (`gpu_ns`)
 - `Viewport` `Viewport.draftingLines`: `ModelInk` samples each line at more than one place per point of its length (`gpu_ns`)
-- `Viewport` `Viewport.splats`: `splats` drops its threadgroup sort (`gpu_ns`)
+- `Viewport` `Viewport.splats`: `effect_splat_sprites` works out the harmonics of splats the box leaves out (`gpu_ns`)
 - `Viewport` `SurfacePicture.occluded`: `viewport_occluded` marches its limit of 16 steps at every setting (`gpu_ns`)
 - `Viewport` `SurfacePicture.relieved`: `viewport_relieved` samples the far ring densely (`gpu_ns`)
 - `Viewport` `SurfacePicture.shadowed`: `viewport_shadowed` marches its limit of 32 steps at every setting (`gpu_ns`)

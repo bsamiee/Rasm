@@ -260,7 +260,7 @@ private func flooredSurface(_ resolution: Resolution, frame: UInt32, camera: Cam
     return SurfacePicture(points: .positions(positions), normals: normals, camera: camera)
 }
 
-private let splatCounts: [(count: Int, degree: ViewportGaussian.Harmonics.Degree)] = [(4_096, .linear), (16_384, .cubic)]
+private let splatCounts: [(count: Int, degree: SplatCloud.Degree)] = [(4_096, .linear), (16_384, .cubic)]
 
 private let sunHours: Float = 6
 
@@ -405,11 +405,11 @@ private func registerGeometry() {
     splatCounts.forEach { row in
         registerMetalWorkload("Viewport.splats", tags: ["splats": "\(row.count)", "harmonics": "sh\(row.degree.rawValue)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
-            let (splats, harmonics) = try makeGaussians(count: row.count, degree: row.degree, device: output.device)
+            let cloud = try makeSplats(count: row.count, degree: row.degree, device: output.device)
             let (cameras, _, depth) = try await resolution.geometry(on: output.device)
             return Workload(into: output) { step, graph throws(RenderingError) in
-                let passes = try splats.splats(colored: .init(harmonics, degree: row.degree), behind: depth, camera: cameras[cycling: step], into: output, load: .clear, in: &graph)
-                try graph.encode(passes)
+                let passes = try SurfacePicture(points: .depths(depth), camera: cameras[cycling: step]).splatted(cloud, into: output, graph: &graph)
+                try graph.encode(passes, label: "Viewport.Splats")
             } answer: { _, picture in
                 [picture.drawn(on: 0.02...1)]
             }
