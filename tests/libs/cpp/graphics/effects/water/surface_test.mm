@@ -30,9 +30,9 @@ constexpr shading_camera_view straight_down{
 
 auto black_water() -> effect_water_scene {
     return {
-        .look = {.absorption = {1.0F, 1.0F, 1.0F}, .ior = 1.333F, .depth = 100.0F, .breaking = {1.0F, 2.0F}},
+        .look = {.absorption = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .ior = 1.333F, .depth = 100.0F, .breaking = {1.0F, 2.0F}},
         .view = straight_down,
-        .surroundings = {.turn = {0.0F, 0.0F, 0.0F, 1.0F}, .gain = {1.0F, 1.0F, 1.0F}},
+        .surroundings = {.turn = {0.0F, 0.0F, 0.0F, 1.0F}, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
         .steps = 24U,
         .samples = 4U
     };
@@ -95,9 +95,9 @@ TEST_CASE_METHOD(Pond, "Ripples too small to draw spread the sun as Cox and Munk
     @autoreleasepool {
         constexpr auto facing = 0.333 * 0.333 / (2.333 * 2.333);
         auto scene = black_water();
-        scene.bands.finer = {static_cast<float>(variance), static_cast<float>(variance), 0.0F};
+        scene.bands.finer = {.x = static_cast<float>(variance), .y = static_cast<float>(variance), .z = 0.0F};
         const auto radiance = static_cast<float>(1.0 / (std::numbers::pi * std::pow(std::sin(double{radius}), 2.0)));
-        const metal_light sun{.shape = metal_light_shape_distant, .center = {0.0F, 1.0F, 0.0F}, .angular_radius = radius, .radiance = {radiance, radiance, radiance}};
+        const metal_light sun{.shape = metal_light_shape_distant, .center = {.x = 0.0F, .y = 1.0F, .z = 0.0F}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
         scene.lamps = &sun;
         scene.lamp_count = 1U;
         CHECK_THAT(light(scene, {{effect_water_role_surroundings, even(0.0F)}}), WithinRel(facing / (8.0 * std::numbers::pi * variance), 0.1));
