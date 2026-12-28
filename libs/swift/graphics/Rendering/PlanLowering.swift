@@ -214,7 +214,7 @@ extension TransientPool {
                 places[index]?.placement.map { placed in Pass.fill(placed.buffer, range: placed.offset..<(placed.offset + resources[index].content.bytes), value: 0) }
             }
             let isEnding = isLent.enumerated().map { index, isLent in isLent && uses[index]?.groups.upperBound == number }
-            let pass = try unsafe pass(running: steps[group], in: places, isEnding: isEnding, library: plan.library)
+            let pass = try unsafe pass(running: steps[group], in: places, isEnding: isEnding, of: plan)
             zip(places, isEnding).forEach { place, isEnding in (isEnding ? place?.allocation : nil).map { giveBack($0) } }
             return clears + [pass]
         }
@@ -292,14 +292,14 @@ extension TransientPool {
 
     // --- [PASSES]
 
-    private mutating func pass(running group: ArraySlice<scheduling_pass>, in places: [Pass.Plan.Resource?], isEnding: [Bool], library: Pass.Library?) throws(RenderingError) -> Pass {
+    private mutating func pass(running group: ArraySlice<scheduling_pass>, in places: [Pass.Plan.Resource?], isEnding: [Bool], of plan: Pass.Plan) throws(RenderingError) -> Pass {
         let step = unsafe group[group.startIndex]
         let function = unsafe String(cString: step.function)
         let weight = unsafe group.reduce(0.0) { total, step in unsafe total + (step.weight > 0 ? Double(step.weight) : 1) }
         switch unsafe step.draw {
         case let draw?:
             let commands = try unsafe group.map { step throws(RenderingError) in
-                var command = try unsafe command(step, drawing: (step.draw ?? draw).pointee, in: places, library: library)
+                var command = try unsafe command(step, drawing: (step.draw ?? draw).pointee, in: places, of: plan)
                 command.allowsSpareArguments = true
                 return command
             }
@@ -307,24 +307,25 @@ extension TransientPool {
         case nil:
             let origin = unsafe SIMD3(step.origin.0, step.origin.1, step.origin.2)
             let start: [Pass.Binding: Pass.Argument] = origin == .zero ? [:] : [.buffer(Int(grid_origin_slot)): .value(origin)]
-            let bindings = try unsafe arguments(of: step, at: .main, in: places).merging(start) { _, start in start }
+            let bindings = try unsafe arguments(of: step, at: .main, in: places, reaching: plan.reaching).merging(start) { _, start in start }
             var pass = try unsafe Pass(
-                function, bindings: bindings, library: library, constants: constants(of: step), linkage: FunctionLinkage(step), grid: Pass.Grid(step, in: places), cut: step.cut, weight: weight)
+                function, bindings: bindings, library: plan.library, constants: constants(of: step), linkage: FunctionLinkage(step), grid: Pass.Grid(step, in: places), cut: step.cut, weight: weight)
             pass.allowsSpareArguments = true
             return pass
         }
     }
 
-    private mutating func command(_ step: scheduling_pass, drawing draw: scheduling_draw, in places: [Pass.Plan.Resource?], library: Pass.Library?) throws(RenderingError) -> Pass.RenderCommand {
+    private mutating func command(_ step: scheduling_pass, drawing draw: scheduling_draw, in places: [Pass.Plan.Resource?], of plan: Pass.Plan) throws(RenderingError) -> Pass.RenderCommand {
         let compare = unsafe MTLCompareFunction(rawValue: UInt(draw.comparison.rawValue)) ?? .always
         let depth = unsafe listed(draw.depth, 1).first
         let state = RenderState(depthStencil: try depth.map { depth throws(RenderingError) in try device.depthStencilState(compare, writes: depth.access != .read) })
         let targets = unsafe listed(draw.targets, draw.target_count).map { target in RenderRequest.Attachment(blend: PipelineBlendMode(target.blend), writeMask: target.access == .read ? [] : .all) }
         let (geometry, object) = unsafe (String(cString: draw.vertex), draw.object.map { name in unsafe String(cString: name) })
-        let (inputs, outputs) = (try unsafe arguments(of: step, at: .vertex, in: places), try unsafe arguments(of: step, at: .main, in: places))
+        let inputs = try unsafe arguments(of: step, at: .vertex, in: places, reaching: plan.reaching)
+        let outputs = try unsafe arguments(of: step, at: .main, in: places, reaching: plan.reaching)
         let (size, origin, threads, counted) = unsafe (MTLSize(step.grid), step.origin, groupSize(of: step), counts(of: step, in: places))
         func shader(_ stages: RenderRequest.Stages) -> Pass.RenderShader {
-            unsafe .request(RenderRequest(stages, fragment: String(cString: step.function), attachments: targets, constants: constants(of: step), linkage: FunctionLinkage(step)), library: library)
+            unsafe .request(RenderRequest(stages, fragment: String(cString: step.function), attachments: targets, constants: constants(of: step), linkage: FunctionLinkage(step)), library: plan.library)
         }
         switch unsafe draw.primitive.type {
         case let primitive?:
@@ -336,11 +337,13 @@ extension TransientPool {
             let shape = counted.map { buffer, offset in .indirect(arguments: buffer, offset: offset) } ?? Pass.MeshGrid.threadgroups(size)
             return .mesh(
                 shader(.mesh(geometry, object: object)), shape, meshThreads: object == nil ? threads : nil, objectThreads: object == nil ? nil : threads,
-                objectBindings: try unsafe arguments(of: step, at: .object, in: places), meshBindings: inputs, fragmentBindings: outputs, state: state)
+                objectBindings: try unsafe arguments(of: step, at: .object, in: places, reaching: plan.reaching), meshBindings: inputs, fragmentBindings: outputs, state: state)
         }
     }
 
-    private mutating func arguments(of step: scheduling_pass, at stage: scheduling_stage, in places: [Pass.Plan.Resource?]) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {
+    private mutating func arguments(
+        of step: scheduling_pass, at stage: scheduling_stage, in places: [Pass.Plan.Resource?], reaching: [any MTLResource]
+    ) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {
         let stated = unsafe listed(step.arguments, step.argument_count).filter { argument in unsafe argument.stage == stage }
         let handles = try unsafe stated.filter { argument in unsafe argument.kind == .handle }.map { handle throws(RenderingError) in
             let named = try unsafe texture(handle.resource, level: handle.level, plane: handle.plane, in: places)
@@ -362,7 +365,8 @@ extension TransientPool {
                 let record = named.reduce(into: bytes) { record, handle in
                     withUnsafeBytes(of: handle.texture?.gpuResourceID ?? MTLResourceID()) { id in unsafe record.replaceSubrange(handle.offset..<(handle.offset + id.count), with: id) }
                 }
-                return (.buffer(slot), .bytes(record, accesses: named.compactMap { handle in handle.texture.map { PassResourceUsage(resource: $0, access: handle.access) } }))
+                let accesses = named.compactMap { handle in handle.texture.map { PassResourceUsage(resource: $0, access: handle.access) } }
+                return (.buffer(slot), .bytes(record, accesses: accesses + reaching.map { resource in PassResourceUsage(resource: resource, access: .read(stages: .dispatch)) }))
             }
         }
         return Dictionary(bindings.compactMap(\.self)) { _, last in last }
