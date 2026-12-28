@@ -1,6 +1,7 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
@@ -91,7 +92,7 @@ public sealed class TransformAndCalibrationTests {
         FrameQuad quad = FrameQuad.Validated(new(left, 100f), new(left + 600f, 100f), new(left + 600f, 500f), new(left, 500f)).ThrowIfFail();
         ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, quad, 0.5f).ThrowIfFail();
 
-        Assert.Equal(new ChartFindings(Mirrored: false, None, expected), placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
+        Assert.Equal((false, Option<(Angle, Angle)>.None, expected), placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
     }
 
     [Fact]
@@ -99,7 +100,7 @@ public sealed class TransformAndCalibrationTests {
         FrameQuad mirrored = FrameQuad.Validated(new(600f, 100f), new(200f, 100f), new(200f, 400f), new(600f, 400f)).ThrowIfFail();
         ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, mirrored, 0.5f).ThrowIfFail();
 
-        Assert.Equal(new ChartFindings(Mirrored: true, None, []), placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
+        Assert.Equal((true, Option<(Angle, Angle)>.None, Seq<int>()), placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
     }
 
     [Fact]
@@ -107,47 +108,47 @@ public sealed class TransformAndCalibrationTests {
         FrameQuad oblique = FrameQuad.Validated(new(200f, 100f), new(700f, 100f), new(1000f, 400f), new(200f, 400f)).ThrowIfFail();
         ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, oblique, 0.5f).ThrowIfFail();
 
-        ChartFindings findings = placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d));
-        (Angle smallest, Angle largest) = Assert.Single(findings.Skewed.ToSeq());
-        Assert.Equal((false, 45d, 135d), (findings.Mirrored, double.Round(smallest.Degrees, 4), double.Round(largest.Degrees, 4)));
+        (bool turned, Option<(Angle Smallest, Angle Largest)> skewed, _) = placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d));
+        (Angle smallest, Angle largest) = Assert.Single(skewed.ToSeq());
+        Assert.Equal((false, 45d, 135d), (turned, double.Round(smallest.Degrees, 4), double.Round(largest.Degrees, 4)));
     }
 
     [Fact]
     public void AChartFitPredictsAColorThatWasNotUsedToFitIt() {
-        ChartFit fit = ChartFit.Solve(s_measured, Mixed(s_mix)).ThrowIfFail();
+        Matrix4x4 fitted = s_measured.Fitted(Mixed(s_mix)).ThrowIfFail().Transform.Matrix;
 
-        Expect.Close(new Vector3(0.25f, 1.125f, 1.5f), Vector3.Transform(new Vector3(0.75f, 0.125f, 0.375f), fit.Transform.Matrix), 1e-5f);
+        Expect.Close(new Vector3(0.25f, 1.125f, 1.5f), Vector3.Transform(new Vector3(0.75f, 0.125f, 0.375f), fitted), 1e-5f);
     }
 
     [Fact]
     public void AChartFitKeepsAUniformGainTooSmallForAFloatDeterminant() {
-        ChartFit fit = ChartFit.Solve(s_measured, Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, -44)))).ThrowIfFail();
+        Matrix4x4 fitted = s_measured.Fitted(Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, -44)))).ThrowIfFail().Transform.Matrix;
 
-        Expect.Close(new Vector3(0.75f, 0.125f, 0.375f), float.ScaleB(1f, 44) * Vector3.Transform(new Vector3(0.75f, 0.125f, 0.375f), fit.Transform.Matrix), 1e-5f);
+        Expect.Close(new Vector3(0.75f, 0.125f, 0.375f), float.ScaleB(1f, 44) * Vector3.Transform(new Vector3(0.75f, 0.125f, 0.375f), fitted), 1e-5f);
     }
 
     [Fact]
     public void AChartFitRefusesAGainBeyondTheFloatRange()
-        => Expect.FailedReason(ChartFit.Solve(Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, -100))), Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, 100)))), ImagingReason.Range);
+        => Expect.FailedReason(Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, -100))).Fitted(Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, 100)))), ImagingReason.Range);
 
     [Fact]
     public void ChartNormalizationSeparatesOneStopFromTheChannelMix() {
-        (ColorTransform.Affine mix, float stops) = ChartFit.Solve(s_measured, Mixed(s_mix)).ThrowIfFail().Normalized.ThrowIfFail();
+        (SceneExposure exposure, ChannelMixer mixer) = s_measured.Fitted(Mixed(s_mix)).ThrowIfFail().Grade.ThrowIfFail();
 
-        Assert.Equal(1f, stops, 1e-5f);
-        Expect.Close(new Vector3(0f, 0.5f, 1f), Vector3.Transform(Vector3.UnitX, mix.Matrix), 1e-5f);
+        Assert.Equal(1f, exposure.Stops, 1e-5f);
+        Expect.Close(new Vector3(0f, 0.5f, 1f), new Vector3(mixer.Red.X, mixer.Green.X, mixer.Blue.X), 1e-5f);
     }
 
     [Fact]
-    public void AChartFitRefusesSourceMeasurementsThatSpanNoColorVolume() => Expect.FailedReason(ChartFit.Solve(Mixed(s_gray), Mixed(s_mix)), ImagingReason.Degenerate);
+    public void AChartFitRefusesSourceMeasurementsThatSpanNoColorVolume() => Expect.FailedReason(Mixed(s_gray).Fitted(Mixed(s_mix)), ImagingReason.Degenerate);
 
     [Fact]
-    public void AChartFitRefusesTargetMeasurementsThatSpanNoColorVolume() => Expect.FailedReason(ChartFit.Solve(s_measured, Mixed(s_gray)), ImagingReason.Degenerate);
+    public void AChartFitRefusesTargetMeasurementsThatSpanNoColorVolume() => Expect.FailedReason(s_measured.Fitted(Mixed(s_gray)), ImagingReason.Degenerate);
 
     [Fact]
     public void AChartFitRefusesMeasurementsAgainstADifferentReference()
         => Expect.FailedReason(
-            ChartFit.Solve(ChartSamples.Reference(ColorChart.ColorCheckerClassic, Gamut.StandardRgb), ChartSamples.Reference(ColorChart.SpyderCheckr24, Gamut.StandardRgb)),
+            ChartSamples.Reference(ColorChart.ColorCheckerClassic, Gamut.StandardRgb).Fitted(ChartSamples.Reference(ColorChart.SpyderCheckr24, Gamut.StandardRgb)),
             ImagingReason.Mismatch);
 
     private static ChartSamples Mixed(Matrix4x4 mix) => ChartSamples.Validated(s_measured.Chart, s_measured.Gamut, s_measured.Patches.Map(patch => Vector3.Transform(patch, mix))).ThrowIfFail();
