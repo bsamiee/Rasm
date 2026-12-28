@@ -186,7 +186,6 @@ Each case group names the production change that turns it red and the metric tha
 - `Viewport` `Viewport.surfaceAngleMap`: `viewport_measured` derives normals from positions (`gpu_ns`)
 - `Viewport` `Viewport.litTones`: `viewport_toned` evaluates highlights at 0 (`gpu_ns`)
 - `Viewport` `Viewport.reflectionLines`: `viewport_reflection_lines` supersamples stripes (`gpu_ns`)
-- `Viewport` `Viewport.sectionCap`: `sectionCap` allocates a wider winding target (`gpu_ns`)
 - `Viewport` `Viewport.xray`: `xray` accumulates into a private texture with a resolve pass (`gpu_ns`)
 - `Viewport` `Viewport.layeredTransparency`: `layeredTransparency` peels depth in place of one imageblock pass (`gpu_ns`)
 - `Visualization` `ChartVisualization.line`: `line` skips sample reduction and reads every sample (`gpu_ns`)
