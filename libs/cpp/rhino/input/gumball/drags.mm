@@ -1,5 +1,3 @@
-#include "drags.hpp"
-
 #import <AppKit/NSApplication.h>
 #include <boost/scope/scope_exit.hpp>
 
@@ -17,7 +15,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
-#include "frames.hpp"
+#include "gumballs.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/errors.hpp"
@@ -68,8 +66,6 @@ struct Handle {
     }
 
     auto accepts_number() const -> bool { return quantity() != Quantity::distance || !along.IsZero(); }
-
-    auto ordinal() const -> int { return kind == rhino_gumball_direction_kind_edge ? static_cast<int>(compass) + slot : slot; }
 };
 
 struct Pose {
@@ -121,8 +117,6 @@ constexpr auto within(GUMBALL_MODE mode, GUMBALL_MODE first, GUMBALL_MODE last) 
 constexpr auto bit(int axis) -> unsigned int { return 1U << static_cast<unsigned int>(axis); }
 
 constexpr auto pair_of(int axis) -> unsigned int { return bit(axis) | bit((axis + 1) % axes); }
-
-constexpr auto all_axes = bit(axes) - 1U;
 
 auto handle_of(const CRhinoGumballFrame& frame, const CRhinoGumballPickResult& pick) -> std::optional<Handle> {
     const auto mode = pick.m_gumball_mode;
@@ -293,7 +287,7 @@ auto scale_extent(const Press& press, int axis) -> double {
     return std::popcount(press.handle->directions) > 1 ? press.anchor.DistanceTo(press.baseline.Center()) : std::abs(press.baseline.ScaleGripDistance(axis));
 }
 
-auto projected(const Press& press, const widgets::Pointer& pointer, const CRhinoGumballDragSettings& settings, const Steps& steps, std::optional<double> constraint, double previous_turn)
+auto projected(const Press& press, const widgets::Pointer& pointer, const CRhinoGumballDragSettings& settings, const rhino_gumball_steps& steps, std::optional<double> constraint, double previous_turn)
     -> std::expected<Pose, values::Rhino_error> {
     const Handle& handle = *press.handle;
     const auto pick = mode_of(press);
@@ -424,12 +418,8 @@ auto result_of(
     const ON_Xform delta = relocating ? ON_Xform::IdentityTransformation : pose.delta;
     return {
         .frame = encode(pose.frame),
-        .xform = encoded(delta * prior),
-        .mode = selected ? press->pick.m_gumball_mode : gb_mode_nothing,
-        .direction = selected ? selected->ordinal() : -1,
-        .relocating = relocating ? 1U : 0U,
-        .reserved = 0U,
         .baseline = encode(base),
+        .xform = encoded(delta * prior),
         .prior = encoded(prior),
         .delta = encoded(delta),
         .viewport = press.transform([](const Press& captured) { return std::bit_cast<rhino_uuid>(captured.id); }).value_or(rhino_uuid{}),
@@ -437,10 +427,13 @@ auto result_of(
         .factors = std::bit_cast<rhino_vector>(pose.factors),
         .along = std::bit_cast<rhino_vector>(selected ? selected->along : ON_3dVector::ZeroVector),
         .radians = pose.radians,
+        .mode = selected ? press->pick.m_gumball_mode : gb_mode_nothing,
         .action = action,
         .edits = action == rhino_gumball_action_rest ? rhino_gumball_edit_flags_none : edits_of(*press, action, press->modifiers, subjects),
         .direction_kind = selected ? selected->kind : rhino_gumball_direction_kind_none,
-        .direction_slot = selected ? selected->slot : -1
+        .direction_slot = selected ? selected->slot : -1,
+        .relocating = relocating,
+        .reserved = {}
     };
 }
 
@@ -519,7 +512,7 @@ public:
           steps_{*options.steps},
           feedback_{feedback},
           prior_{options.pre_transform.value_or(ON_Xform::IdentityTransformation)},
-          scope_{options.viewport == nullptr ? 0U : options.viewport->RuntimeSerialNumber()} {}
+          scope_{options.scope()} {}
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         return values::contain(true, [&] {
@@ -834,7 +827,7 @@ private:
     CRhinoGumball gumball_;
     std::span<const CRhinoObjRef> subjects_;
     const Drag_options& options_;
-    Steps steps_;
+    rhino_gumball_steps steps_;
     Feedback& feedback_;
     ON_Xform prior_;
     unsigned int scope_;
@@ -850,7 +843,7 @@ private:
 class Whole_dragger final : public CRhinoGumballDragger {
 public:
     Whole_dragger(CRhinoGumballDisplayConduit& conduit, std::span<const CRhinoObjRef> subjects, const Drag_options& options, Feedback& feedback)
-        : CRhinoGumballDragger{conduit}, subjects_{subjects}, options_{options}, feedback_{feedback}, scope_{options.viewport == nullptr ? 0U : options.viewport->RuntimeSerialNumber()} {}
+        : CRhinoGumballDragger{conduit}, subjects_{subjects}, options_{options}, feedback_{feedback}, scope_{options.scope()} {}
 
     auto OnMouseDown(CRhinoViewport& viewport, UINT keys, const ON_3dPoint& point, const ON_2iPoint* screen) -> void override {
         values::contain([&] {
@@ -1009,7 +1002,7 @@ auto Drag_options::run(CRhinoDoc& document, const CRhinoGumball& base, std::span
     std::optional<ON_wString> command;
     const auto serial = document.RuntimeSerialNumber();
     const auto shown = [&](CRhinoDisplayConduit& conduit, std::invocable auto drag) {
-        std::ranges::for_each(borrowed(viewport), [&](const CRhinoViewport& port) {
+        std::ranges::for_each(viewport, [&](const CRhinoViewport& port) {
             conduit.EnableConstantBinding(false);
             conduit.Bind(port);
         });

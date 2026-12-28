@@ -141,7 +141,7 @@ internal static class ArchEditing {
                    .Map(static groups => groups.Flatten().Distinct().Strict()))
                from frame in GumballFrames.Resolve(doc, subjects, placement)
                from moved in Viewports.With(doc, target, row => Prompt.Of(name, GumballRequest.For(frame) with {
-                   Whole = true,
+                   Steps = None,
                    Preview = Some<Func<GumballMove, Widget>>(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)),
                }).Ask(doc))
                from changed in moved.ObjectTransform.Filter(static transform => !transform.IsIdentity).Traverse(transform =>

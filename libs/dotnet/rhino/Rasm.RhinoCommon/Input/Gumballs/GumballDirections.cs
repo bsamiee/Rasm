@@ -50,7 +50,7 @@ public closed record GumballDirections {
 
     internal Seq<Vector3d> EdgeVectors => this is Edges edges ? edges.Along.Map(Visible).Strict() : [];
 
-    internal rhino_gumball_directions Lowered => this switch {
+    internal rhino_gumball_uvn Lowered => this switch {
         Compass held => new() {
             east = Visible(held.East), west = Visible(held.West), north = Visible(held.North), south = Visible(held.South), normal = Visible(held.Normal), active_edge = -1,
         },

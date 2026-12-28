@@ -18,21 +18,21 @@ public sealed class RequestTests {
     [InlineData(true, double.PositiveInfinity)]
     public async Task DraggingRejectsANonpositiveOrNonfiniteSnapInItsOwnUnit(bool turn, double value) {
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(RhinoHost.Headless(doc => {
-            GumballSnap snap = turn
+            GumballSteps steps = turn
                 ? new() { Turn = Some(UnitsNet.Angle.FromDegrees(value)) }
-                : new() { Step = Some(UnitsNet.Length.FromMillimeters(value)) };
-            GumballRequest request = new(new() { Plane = Plane.WorldXY }, []) { Snap = snap };
+                : new() { Move = Some(UnitsNet.Length.FromMillimeters(value)) };
+            GumballRequest request = new(new() { Plane = Plane.WorldXY }, []) { Steps = Some(steps) };
             return Prompt.Of(nameof(GumballMove), request).Ask(doc);
         }), RhinoReason.OutOfRange);
         Assert.IsType(turn ? typeof(UnitsNet.Angle) : typeof(UnitsNet.Length), failure.Subject);
     }
 
     [Fact]
-    public async Task AWholeObjectDragRefusesAnOtherwiseValidStepBeforeOpeningTheNativeTool()
+    public async Task ADragRhinoRunsWholeRefusesDirectionsBeforeOpeningTheNativeTool()
         => await Expect.FailReasonAsync(RhinoHost.Headless(static doc => Prompt.Of(nameof(GumballMove),
             new GumballRequest(new() { Plane = Plane.WorldXY }, []) {
-                Snap = new GumballSnap { Step = Some(UnitsNet.Length.FromMillimeters(1)) },
-                Whole = true,
+                Steps = None,
+                Directions = Some<GumballDirections>(new GumballDirections.Compass(Vector3d.XAxis, -Vector3d.XAxis, Vector3d.YAxis, -Vector3d.YAxis, Vector3d.ZAxis)),
             }).Ask(doc)), RhinoReason.Invalid);
 
     [Fact]
