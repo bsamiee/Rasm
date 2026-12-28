@@ -57,9 +57,13 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
                 .Map(static pair => Complex.Abs(pair.Second.Beds[0].Intrados - pair.First.Beds[1].Intrados)).DefaultIfEmpty().Min();
             return from soffit in Soffit(first.Stones)
                    from shown in soffit.Offset(-joint / 2d, ArcCorner.Extended) | Fin.Succ(soffit)
+                   let aim = Aimed(shown, first.Stones)
                    let rings = orders.Zip(ends).Map((row, index) => Ring(soffit, units.Filter(unit => unit.Address.Course >= row.First.Course && unit.Address.Course < row.Second).Strict(),
                        row.First.Stones, (row.First.Course, row.Second), index, ((index is 0 ? joint : open) + (index == orders.Count - 1 ? joint : open)) / 2d)).Strict()
-                   select new LaidLine(new LayoutZone(shown, rings.Map(static row => row.Ring).Strict()) { Aim = Aimed(shown, first.Stones).Map(static depth => UnitsNet.Length.FromMeters(depth)) },
+                   select new LaidLine(new LayoutZone(shown, rings.Map(static row => row.Ring).Strict()) {
+                       Aim = aim.Map(static point => UnitsNet.Length.FromMeters(-point.Imaginary)),
+                       AimAlong = aim.Map(static point => UnitsNet.Length.FromMeters(point.Real)),
+                   },
                        rings.Map(static row => row.Units).Flatten().Strict(), open);
         });
     }
@@ -110,13 +114,14 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
             => ArcChain.Validated(path.Zip(path.Tail, static (from, to) => CircularArc.Between(from.Position, to.Position, from.Bulge)).Filter(static side => side.Length > Closed).Strict(), Fit);
     }
 
-    private static Option<double> Aimed(ArcChain soffit, Seq<MasonryUnit> stones) {
+    private static Option<Complex> Aimed(ArcChain soffit, Seq<MasonryUnit> stones) {
         (Complex foot, Complex along) = (stones[0].Beds[0].Intrados, soffit.Locate(0d).Tangent);
         Complex bed = stones[0].Beds[0].Extrados - foot;
-        double middle = (soffit.Start.Real + soffit.End.Real) / 2d;
-        double low = foot.Imaginary + (middle - foot.Real) / bed.Real * bed.Imaginary;
-        return Conversions.Present(double.Abs(bed.Dot(along)) > Leaning * Complex.Abs(bed) && low < soffit.Start.Imaginary && double.IsFinite(low)
-            && stones.Bind(static stone => stone.Beds).ForAll(joint => IsToward(joint.Intrados - new Complex(middle, low), joint.Extrados - joint.Intrados)), soffit.Start.Imaginary - low);
+        Complex chord = soffit.End - soffit.Start;
+        Complex aim = foot - bed * (foot.Real / bed.Real);
+        Complex local = (aim - (soffit.Start + soffit.End) / 2d) * Complex.Abs(chord) / chord;
+        return Conversions.Present(double.Abs(bed.Dot(along)) > Leaning * Complex.Abs(bed) && Complex.IsFinite(local) && local.Imaginary < 0d
+            && stones.Bind(static stone => stone.Beds).ForAll(joint => IsToward(joint.Intrados - aim, joint.Extrados - joint.Intrados)), local);
 
         static bool IsToward(Complex ray, Complex bed) => double.Abs(bed.Cross(ray)) <= Leaning * Complex.Abs(bed) * Complex.Abs(ray);
     }
@@ -148,7 +153,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
             (Complex point, Complex tangent, _) = Zone.Soffit.Locate(at);
             (Complex normal, Complex chord) = (Complex.ImaginaryOne * tangent, Zone.Soffit.End - Zone.Soffit.Start);
             Complex way = Zone.Aim.Match(
-                Some: depth => point - (Zone.Soffit.Start + Zone.Soffit.End) / 2d + Complex.ImaginaryOne * depth.Meters.ToDouble() * chord / Complex.Abs(chord),
+                Some: depth => point - (Zone.Soffit.Start + Zone.Soffit.End) / 2d + new Complex(-Zone.AimAlong.Map(static shift => shift.Meters.ToDouble()).IfNone(0d), depth.Meters.ToDouble()) * chord / Complex.Abs(chord),
                 None: () => normal);
             Complex up = way / way.Dot(normal);
             return (point + height * up, up);
