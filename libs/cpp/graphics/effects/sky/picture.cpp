@@ -23,7 +23,7 @@
 #include "fog.h"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/effects/particles/sprites.hpp"
-#include "graphics/effects/scene.hpp"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
