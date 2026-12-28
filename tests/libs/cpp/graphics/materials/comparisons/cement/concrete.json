@@ -153,51 +153,9 @@
         "width": 2.5,
         "formed": [{ "stage": "material_printed_wall", "base": "walled", "beads": { "slump": 0.00042 }, "stray": 0.0004, "paste": { "matrix": { "mottle": 0.018, "pitch": 0.004, "relief": 0.00023, "skin": { "leveling": 0.2 } } } }]
     },
-    {
-        "name": "polyhaven-concrete-layers-02",
-        "reference": "Concrete Layers 02_Poly Haven",
-        "width": 2.0,
-        "formed": [
-            { "chain": "sawn_board_form", "fields": { "board": { "stage": "field_value", "value": [3.5975, 0.2475, 0, 0], "unit": "meter" } } },
-            { "stage": "material_concrete", "base": "board_marked", "matrix": { "body": { "color": [0.203, 0.192, 0.173] } }, "lifts": { "height": 0 }, "ties": { "radius": 0 }, "form": { "thirst": 0.25, "variety": 1.1 } }
-        ]
-    },
-    {
-        "name": "board-form-damaged",
-        "reference": "Damaged Board Form Concrete Wall_12601_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_units", "base": "worn_board_form", "size": [3.597, 0.215] },
-            { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "pine" },
-            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.0003 },
-            {
-                "stage": "material_concrete",
-                "base": "torn_board_marked",
-                "form": {
-                    "tears": {
-                        "share": {
-                            "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.5, 0], "past": "held" },
-                            "knots": [
-                                [0, 0.03],
-                                [1.75, 0.06],
-                                [2.5, 0.45]
-                            ]
-                        }
-                    }
-                }
-            }
-        ]
-    },
-    {
-        "name": "panel-grey",
-        "reference": "Panel Concrete Wall, Grey_12852_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "chain": "sawn_board_form", "fields": { "board": { "stage": "field_value", "value": [0.3975, 0.1475, 0, 0], "unit": "meter" } } },
-            { "stage": "material_concrete", "base": "board_marked", "matrix": { "body": { "color": [0.35, 0.326, 0.294] } }, "lifts": { "height": 0 }, "ties": { "radius": 0 }, "exposure": { "recess": 0.0006, "residue": 0.2 } }
-        ]
-    },
+    {"name": "polyhaven-concrete-layers-02", "reference": "Concrete Layers 02_Poly Haven", "width": 2.0, "formed": [{"chain": "sawn_board_form", "fields": {"board": {"stage": "field_value", "value": [3.5975, 0.166, 0, 0], "unit": "meter"}}}, {"stage": "material_concrete", "base": "tight_form"}, {"stage": "material_shade_variation", "base": "slight", "shades": {"pieces": {"spread": [0.126, 0.127, 0.129]}}}]},
+    {"name": "board-form-damaged", "reference": "Damaged Board Form Concrete Wall_12601_Poliigon", "width": 2.5, "formed": [{"stage": "material_units", "base": "worn_board_form", "size": [3.597, 0.215]}, {"stage": "material_sawing", "base": "plain"}, {"stage": "material_log", "base": "pine"}, {"stage": "material_tooling", "base": "bandsawn", "proud": 0.0003}, {"stage": "material_concrete", "base": "pried_boards", "matrix": {"body": {"color": [0.383, 0.297, 0.226]}}, "form": {"tears": {"share": {"field": {"stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.5, 0], "past": "held"}, "knots": [[0, 0.01], [0.63, 0.02], [0.88, 0.3], [1, 0.46]]}}}}]},
+    {"name": "panel-grey", "reference": "Panel Concrete Wall, Grey_12852_Poliigon", "width": 2.5, "formed": [{"chain": "sawn_board_form", "fields": {"board": {"stage": "field_value", "value": [3.5975, 0.3975, 0, 0], "unit": "meter"}}}, {"stage": "material_concrete", "base": "grooved_form"}]},
     {
         "name": "polyhaven-concrete-floor-worn-001",
         "reference": "Concrete Floor Worn 001_Poly Haven",
@@ -294,25 +252,8 @@
             }
         ]
     },
-    {
-        "name": "bare-13",
-        "reference": "Concrete 13_Textures",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_concrete", "base": "blowholed", "matrix": "white_paste", "ties": { "radius": 0 } },
-            { "stage": "material_rising_damp", "base": "damp_line" },
-            { "stage": "material_frost_damage", "base": "scaling_stone" }
-        ]
-    },
-    {
-        "name": "bare-4",
-        "reference": "Concrete 4_Textures",
-        "width": 1,
-        "formed": [
-            { "stage": "material_concrete", "base": "washed_gravel", "matrix": { "body": { "color": [0.157, 0.134, 0.105] } }, "exposure": { "recess": 0.00125, "residue": 0.45 } },
-            { "stage": "material_spots", "base": "ironstone", "color": [0.25, 0.066, 0.02], "dark": [0.08, 0.025, 0.008] }
-        ]
-    },
+    {"name": "bare-13", "reference": "Concrete 13_Textures", "width": 2.5, "formed": [{"chain": "scaled_concrete"}]},
+    {"name": "bare-4", "reference": "Concrete 4_Textures", "width": 1, "formed": [{"chain": "iron_stained_gravel"}]},
     {
         "name": "ww2-floor",
         "reference": "WW II Concrete Floor_Textures",
