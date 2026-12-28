@@ -135,7 +135,7 @@ public sealed class FramePresenter {
            }
            from placed in picture.Place.Match(
                Left: static corners => Fin.Succ((Vertex: "present_placed_vertex", Vertices: (nuint)6, Depth: Option<IMTLTexture>.None,
-                   Record: new Record(MTLRenderStages.Vertex, 1, Parameters.Of(new Vector4(corners.First, corners.Last.X, corners.Last.Y)).Bytes))),
+                   Record: new Record(MTLRenderStages.Vertex, 1, KernelRecord.Of(new Vector4(corners.First, corners.Last.X, corners.Last.Y)).Bytes))),
                Right: held => Projected(held, uniforms, picture.Texture))
            let textures = placed.Depth.ToSeq().Map(static depth => (Stage: MTLRenderStages.Vertex, Texture: depth)).Add((MTLRenderStages.Fragment, picture.Texture)).Strict()
            from bounded in Fault.Unless(sections.Length <= InternalMetalTypes.present_most_sections, ImagingReason.Range, sections.Length)
@@ -147,7 +147,7 @@ public sealed class FramePresenter {
                color.Map(static mapping => mapping.destination.alpha), picture.Blends, metal4))
                .MapFail(error => fun(depth.Dispose)().Return(error))
            select new Drawing(placed.Vertices, [
-               placed.Record, new Record(MTLRenderStages.Fragment, 0, Parameters.Of(uniforms).Bytes),
+               placed.Record, new Record(MTLRenderStages.Fragment, 0, KernelRecord.Of(uniforms).Bytes),
                .. view.Filter(_ => !sections.IsEmpty).Map(static held => new Record(MTLRenderStages.Fragment, 1, MemoryMarshal.AsBytes(held.Sections.Span).ToArray())).ToSeq(),
            ], textures, pipeline, depth);
 
@@ -160,7 +160,7 @@ public sealed class FramePresenter {
                 .Map(_ => (scene.Depth, Grid: new Present_projected_uniforms {
                     columns = (uint)scene.Columns, rows = (uint)scene.Rows, silhouette_threshold = (float)scene.Jump.Meters, worn = true.Flag,
                 })))
-            .Map(placed => ("present_projected_vertex", 6 * (nuint)placed.Grid.columns * placed.Grid.rows, Some(placed.Depth), new Record(MTLRenderStages.Vertex, 0, Parameters.Of(placed.Grid with {
+            .Map(placed => ("present_projected_vertex", 6 * (nuint)placed.Grid.columns * placed.Grid.rows, Some(placed.Depth), new Record(MTLRenderStages.Vertex, 0, KernelRecord.Of(placed.Grid with {
                 presentation = uniforms,
                 world_to_clip = view.WorldToClip,
                 camera = view.Camera.Parameters(),

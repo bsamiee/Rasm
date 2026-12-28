@@ -58,14 +58,14 @@ public sealed class TextureLease : IGpuResource, IDisposable {
     public IMTLTexture Texture => _hold.Resource;
     public TextureShape Shape { get; }
 
-    [Description("Digest of the pixels the texture was filled from, and none for a texture the GPU writes")]
+    [Description("Digest of the pixels the texture was filled from or its owner states, and none for a texture the GPU writes")]
     public Option<UInt128> Digest { get; }
 
     Option<UInt128> IGpuResource.Version => Digest;
 
     internal TextureLease(ResourceHold<IMTLTexture> hold, TextureShape shape, Option<UInt128> digest = default) => (_hold, Shape, Digest) = (hold, shape, digest);
 
-    [Description("Lease of a texture its caller owns, which no pool takes back")]
+    [Description("Lease of a texture its caller owns, which no pool takes back. Kernels take one of two or three dimensions, in any format their shader reads")]
     public static Fin<TextureLease> Lent(IMTLTexture texture, Option<UInt128> digest = default)
         => PixelExtent.Validated((int)texture.Width, (int)texture.Height)
             .Map(extent => new TextureLease(new ResourceHold<IMTLTexture>(texture), new TextureShape(extent, texture.PixelFormat, texture.Usage), digest));
@@ -88,12 +88,16 @@ public sealed class BufferLease : IGpuResource, IDisposable {
     public IMTLBuffer Buffer => _hold.Resource;
 
     public nuint Length { get; }
+    public Option<UInt128> Digest { get; }
 
-    Option<UInt128> IGpuResource.Version => None;
+    Option<UInt128> IGpuResource.Version => Digest;
 
-    internal BufferLease(ResourceHold<IMTLBuffer> hold, nuint length) => (_hold, Length) = (hold, length);
+    internal BufferLease(ResourceHold<IMTLBuffer> hold, nuint length, Option<UInt128> digest = default) => (_hold, Length, Digest) = (hold, length, digest);
 
-    public Option<BufferLease> Retain() => _hold.Retained().Map(hold => new BufferLease(hold, Length));
+    [Description("Lease of a buffer its caller owns, which no pool takes back")]
+    public static BufferLease Lent(IMTLBuffer buffer, Option<UInt128> digest = default) => new(new ResourceHold<IMTLBuffer>(buffer), buffer.Length, digest);
+
+    public Option<BufferLease> Retain() => _hold.Retained().Map(hold => new BufferLease(hold, Length, Digest));
 
     [Description("The buffer, kept out of its pool until these commands end")]
     public IMTLBuffer UsedBy(GpuCommands commands) => _hold.UsedBy(commands);
