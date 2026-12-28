@@ -60,7 +60,7 @@ typedef struct field_tree_leaf {
     packed_float3 control;
     float end_along;
     packed_float3 end;
-    uint32_t source MEANING("Waypoint the path runs to, or the shape an outline belongs to");
+    uint32_t source MEANING("Waypoint the path runs to, or the shape an outline belongs to. field_none leaves the piece out");
     packed_float2 widths MEANING("Half width at both ends");
     packed_float2 shares MEANING("Share of the way to its waypoint at both ends");
     uint32_t contour;
@@ -222,36 +222,43 @@ struct Path_tree {
             .state;
     }
 
+    auto apart(const device field_tree_node& node, const float3 point, const float body = 0.0F) const -> float4 {
+        const auto squared = [&](const uint axis) {
+            const float at = point[axis];
+            const float4 gap = metal::max(metal::max(float4(node.low[axis]) - at, at - float4(node.high[axis])), 0.0F);
+            return gap * gap;
+        };
+        return metal::sqrt(squared(0U) + squared(1U) + squared(2U)) - body * float4(node.width);
+    }
+
+    auto nearer(const float3 point, const Path_search search, const field_tree_leaf leaf, const uint index, const Path_place best) const -> Path_place {
+        const float seam = held->seam;
+        const Space_arc arc = Space_arc::of(leaf);
+        const float t = arc.closest(point);
+        const Quadratic_sample<float3> place = arc.at(t, point);
+        const float gone = metal::length(place.position);
+        const float distance = gone - search.body * metal::mix(leaf.widths.x, leaf.widths.y, t);
+        const float gap = distance - best.distance;
+        const auto compared = [&] {
+            const float3 up = facing(leaf, metal::mix(leaf.shares.x, leaf.shares.y, t));
+            const float3 heading = arc.heading(place.tangent);
+            const float leaning = safe_div(metal::abs(metal::dot(heading, place.position)), gone);
+            const float side = metal::sign(metal::dot(metal::cross(heading, place.position), up));
+            const bool hidden = metal::any(up != 0.0F) && metal::dot(up, search.facing) < 0.0F;
+            const Path_place closer = gap < 0.0F ? Path_place{distance, best.leaning, best.side, t, index} : best;
+            const bool sided = metal::abs(gap) <= seam ? leaning < best.leaning : gap < 0.0F;
+            return hidden ? best : sided ? with<&Path_place::leaning, &Path_place::side>(closer, leaning, side) : closer;
+        };
+        return gap <= seam && leaf.source != field_none ? compared() : best;
+    }
+
     auto nearest(const float3 point, const Path_search search, const Path_place start) const -> Path_place {
         const float seam = held->seam;
-        const auto bound = [&](const device field_tree_node& node) {
-            const auto apart = [&](const uint axis) {
-                const float at = point[axis];
-                const float4 gap = metal::max(metal::max(float4(node.low[axis]) - at, at - float4(node.high[axis])), 0.0F);
-                return gap * gap;
-            };
-            return metal::sqrt(apart(0U) + apart(1U) + apart(2U)) - search.body * float4(node.width);
-        };
-        const auto measured = [&](const field_tree_leaf leaf, const uint index, const Path_place best) {
-            const Space_arc arc = Space_arc::of(leaf);
-            const float t = arc.closest(point);
-            const Quadratic_sample<float3> place = arc.at(t, point);
-            const float apart = metal::length(place.position);
-            const float distance = apart - search.body * metal::mix(leaf.widths.x, leaf.widths.y, t);
-            const float gap = distance - best.distance;
-            const auto compared = [&] {
-                const float3 up = facing(leaf, metal::mix(leaf.shares.x, leaf.shares.y, t));
-                const float3 heading = arc.heading(place.tangent);
-                const float leaning = safe_div(metal::abs(metal::dot(heading, place.position)), apart);
-                const float side = metal::sign(metal::dot(metal::cross(heading, place.position), up));
-                const bool hidden = metal::any(up != 0.0F) && metal::dot(up, search.facing) < 0.0F;
-                const Path_place nearer = gap < 0.0F ? Path_place{distance, best.leaning, best.side, t, index} : best;
-                const bool sided = metal::abs(gap) <= seam ? leaning < best.leaning : gap < 0.0F;
-                return hidden ? best : sided ? with<&Path_place::leaning, &Path_place::side>(nearer, leaning, side) : nearer;
-            };
-            return gap <= seam ? compared() : best;
-        };
-        return walked(start, bound, [&](const Path_place best) { return best.distance + seam; }, measured);
+        return walked(
+            start,
+            [&](const device field_tree_node& node) { return apart(node, point, search.body); },
+            [&](const Path_place best) { return best.distance + seam; },
+            [&](const field_tree_leaf leaf, const uint index, const Path_place best) { return nearer(point, search, leaf, index, best); });
     }
 
     auto answer(const float3 point, const Path_place place) const -> field_nearest {
@@ -383,8 +390,8 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Bytes of the tree over the outline of a shape") size_t field_outline_tree_size(uint32_t leaf_count);
 
-[[gnu::nothrow]] MEANING("Writes the tree over pieces of an outline, given in any order with the inside on their left") void field_outline_tree_write(
-    const field_tree_leaf* _Nullable leaves, uint32_t leaf_count, float seam, field_tree* _Nonnull tree);
+[[gnu::nothrow]] MEANING("Writes the tree over the pieces of an outline, in any order with the inside on their left. Two leaves hold the halves of each piece and stay neighbors in the "
+                         "tree") void field_outline_tree_write(const field_tree_leaf* _Nullable leaves, uint32_t leaf_count, float seam, field_tree* _Nonnull tree);
 
 #ifdef __cplusplus
 }

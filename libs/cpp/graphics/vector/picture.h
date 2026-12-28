@@ -199,8 +199,9 @@ static_assert(sizeof(vector_attachments) == 44U && alignof(vector_attachments) =
 
 // --- [DISTANCE]
 
-[[gnu::nothrow]] MEANING("Writes the signed distance in pixels to the outline of one layer, negative inside, the offset to its nearest point and the coverage, and waits for them. Distances end at "
-                         "reach and see the outline within the view. target is an MTLTexture of four float channels that shaders write") vector_status
+[[gnu::nothrow]] MEANING(
+    "Writes the signed distance in pixels to the edge of one layer, negative inside, the unit direction out of it and the coverage, and waits for them. Edges outside the view count. "
+    "Distances end at reach, where the direction is 0. target is an MTLTexture of four float channels that shaders write") vector_status
     vector_distance_draw(vector_picture* picture, const vector_viewport* viewport, uint32_t layer, float reach, void* target, const vector_error* _Nullable* _Nullable error);
 
 // --- [CONTOURS]
