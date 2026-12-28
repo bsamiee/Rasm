@@ -28,6 +28,8 @@ public sealed record Scale(Notation Notation) {
     public static Scale Length { get; } = new(new Notation.Spatial());
     public static Scale Angle { get; } = new Scale(new Notation.Angle()).Stepped(1d);
 
+    private static readonly Seq<Scale> s_presets = [Free, Count, Percent, Length, Angle];
+
     private Notation BaseNotation { get; init; } = Notation;
     private Option<double> CustomOrigin { get; init; }
     private double Rescaling { get; init; } = 1d;
@@ -59,6 +61,10 @@ public sealed record Scale(Notation Notation) {
     }
 
     public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
+
+    public static Scale Of(Notation notation) => s_presets.Find(preset => preset.Notation == notation).IfNone(() => new Scale(notation));
+
+    public static Scale Storing(UnitKey unit) => Of(Notation.Storing(unit));
 
     public static Scale Of<TUnit>(TUnit unit, double step = 0d) where TUnit : struct, Enum
         => new Scale(Notation.Of(unit)).Stepped(step);

@@ -226,7 +226,7 @@ public static class Property {
         internal Seq<string> Section { get; init; }
         internal Option<string> Help { get; init; }
         internal Option<TOwner> Default { get; init; }
-        internal Option<(double Low, double High)> Range { get; init; }
+        internal Option<StateMember> Measuring { get; init; }
 
         internal Property<TState> Property
             => Rest.Head.Match(
@@ -235,15 +235,14 @@ public static class Property {
                     .IfNone(() => Fault.Of(EditingReason.Missing, (Shape.Type, next)).Throw<Property<TState>>()),
                 None: () => {
                     Lazy<Domain<TOwner>> fallback = new(() => Shape switch {
-                        StateShape.Value { Notation: var quantity }
-                            => (quantity.Map(static held => s_presets.Find(preset => preset.Notation == held).IfNone(() => new Scale(held))) || Range.Map(static _ => Scale.Free))
-                                .Map(scale => Range.Map(ends => scale.Within(ends.Low, ends.High)).IfNone(scale))
-                                .Map<Domain<TOwner>>(static scale => new Domain<TOwner>.Measured(scale))
-                                .IfNone(static () => new Domain<TOwner>.Any()),
+                        StateShape.Value { Notation: var quantity } => Measured(Measuring.Match(Some: member => member.Measured(quantity), None: () => quantity.Map(Scale.Of))),
                         StateShape.Choice { Items: var items } => new Domain<TOwner>.Offered(toSeq(items.Map(static item => item.Item).OfType<TOwner>())),
                         StateShape.Cases { Instances: var instances } => new Domain<TOwner>.Offered(toSeq(instances.OfType<TOwner>())),
-                        StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => new Domain<TOwner>.Any(),
+                        StateShape.Maybe { Inner: StateShape.Value { Notation: var quantity } } => Measured(Measuring.Bind(member => member.Measured(quantity))),
+                        StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Measured(Measuring.Bind(static member => member.Measured(None))),
                     });
+                    static Domain<TOwner> Measured(Option<Scale> scale)
+                        => scale.Map<Domain<TOwner>>(static held => new Domain<TOwner>.Measured(held)).IfNone(static () => new Domain<TOwner>.Any());
                     return new Property<TState, TOwner>(Key, Name.IfNone(() => StateShape.Worded(typeof(TState).Name)), Read) {
                         Section = Section,
                         Help = Help,
@@ -275,7 +274,7 @@ public static class Property {
                 Section = Name.Filter(_ => led.IsNone).Map(name => Section.Add(name)).IfNone(Section),
                 Help = led.Bind(static from => from.Help) || member.Help,
                 Default = Default.Bind(member.Get) || member.Default,
-                Range = led.Bind(static from => from.Range) || member.Range,
+                Measuring = led.Bind(static from => from.Measuring) || Some<StateMember>(member).Filter(static held => held.Measures) || Measuring,
             }.Property;
         }
     }
@@ -289,7 +288,12 @@ public static class Property {
                 static (_, value) => value is TState held ? held : Fault.Of(EditingReason.Unfit, typeof(TState)))).Strict();
     }
 
-    private static readonly Seq<Scale> s_presets = [Scale.Free, Scale.Count, Scale.Percent, Scale.Length, Scale.Angle];
+    // --- [OPTIONS]
+
+    extension<TState, T>(Property<TState, Option<T>> property) where TState : notnull where T : notnull {
+        public Property<TState, T> Inside()
+            => Of<T, T>([]).Under<Option<T>>(static held => held, static (_, inner) => Some(inner)).Under(property);
+    }
 
     // --- [MEMBERS]
 

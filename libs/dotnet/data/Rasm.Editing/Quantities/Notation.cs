@@ -43,6 +43,7 @@ public closed record Notation {
     ]).ToFrozenDictionary(static quantity => quantity.BaseDimensions.Length, static quantity => quantity.BaseUnitInfo);
 
     public Seq<UnitKey> Subunits { get; init; }
+    public Option<UnitKey> Stored { get; init; }
 
     // --- [UNITS]
 
@@ -77,7 +78,15 @@ public closed record Notation {
                Spatial spatial => new Physical(unit) { Places = spatial.Places, CoordinatePower = spatial.Power },
                Physical physical => physical with { Unit = unit },
                Number or Time => new Physical(unit),
-           }) with { Subunits = [] };
+           }) with { Subunits = [], Stored = Stored };
+
+    public static Notation Storing(UnitKey unit)
+        => Registered(unit).Map(static info => (Info: info, Based: info.UnitKey == info.QuantityInfo.BaseUnitInfo.UnitKey)).Map(held => ((held.Info.QuantityInfo.QuantityType, held.Based) switch {
+            (var quantity, _) when quantity == typeof(Ratio) => new Physical(UnitKey.ForUnit(RatioUnit.Percent)),
+            (var quantity, true) when quantity == typeof(UnitsNet.Angle) => Scale.Angle.Notation,
+            (_, true) when s_spatial.TryGetValue(held.Info.QuantityInfo.BaseDimensions.Length, out UnitInfo? spatial) && spatial == held.Info => new Spatial(held.Info.QuantityInfo.BaseDimensions.Length),
+            _ => Of(unit),
+        }) with { Stored = held.Based ? None : Some(unit) }).IfNone(static () => new Number());
 
     internal static bool Additive(UnitInfo unit) => QuantityValue.IsZero(unit.ConversionToBase.Evaluate(QuantityValue.Zero));
 
@@ -86,13 +95,22 @@ public closed record Notation {
 
     // --- [CONVERSION]
 
-    public double FromBase(double value) => Converted(value, UnitInfo, fromBase: true);
+    public double FromBase(double value) => Converted(Grounded(value), UnitInfo, fromBase: true);
 
-    public double ToBase(double value) => Converted(value, UnitInfo, fromBase: false);
+    public double ToBase(double value) => Converted(Converted(value, UnitInfo, fromBase: false), StoredUnit, fromBase: true);
 
-    public double DeltaFromBase(double delta, double around = 0d) => Converted(delta, UnitInfo, fromBase: true, around);
+    public double DeltaFromBase(double delta, double around = 0d)
+        => Converted(Converted(delta, StoredUnit, fromBase: false, Grounded(around)), UnitInfo, fromBase: true, Grounded(around));
 
-    public double DeltaToBase(double delta, double around = 0d) => Converted(delta, UnitInfo, fromBase: false, around);
+    public double DeltaToBase(double delta, double around = 0d)
+        => Converted(Converted(delta, UnitInfo, fromBase: false, Grounded(around)), StoredUnit, fromBase: true, Grounded(around));
+
+    private Option<UnitInfo> StoredUnit => Stored.Bind(Registered);
+
+    internal double Grounded(double value) => Converted(value, StoredUnit, fromBase: false);
+
+    internal QuantityValue Returned(QuantityValue value, Option<QuantityValue> around = default)
+        => StoredUnit.Map(unit => Converted(value, unit, fromBase: true, around)).IfNone(value);
 
     internal double ZeroBase => ToBase(0d) is var zero && double.IsFinite(zero) ? zero : 0d;
 
@@ -133,7 +151,7 @@ public closed record Notation {
         => double.Parse(value.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) is var nearby
             && double.Abs(value - nearby) <= 2d * double.Abs(value - double.BitDecrement(value)) ? nearby : value;
 
-    internal Notation Stepped(double step) => step > 0d ? Precise(Converted(step, Components.Last, fromBase: true, around: 0d)) : this;
+    internal Notation Stepped(double step) => step > 0d ? Precise(Converted(Converted(step, StoredUnit, fromBase: false, 0d), Components.Last, fromBase: true, around: 0d)) : this;
 
     internal Notation Precise(double shown) {
         return double.Abs(shown) is > 0d and < double.PositiveInfinity and var step && DecimalPlaces(step) is var places
@@ -186,8 +204,9 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         => Culture.TextInfo.Listed(values.Map(value => Write(notation, value)));
 
     public (string Figure, Option<string> Unit) Parts(Notation notation, double value) {
-        double amount = value / notation.Raised(SpatialFactor);
-        return Written(notation, amount).IfNone(() => notation switch {
+        Notation shown = notation with { Stored = None };
+        double amount = notation.Grounded(value / notation.Raised(SpatialFactor));
+        return Written(shown, amount).IfNone(() => shown switch {
             Notation.Number number => (string.Concat(Figure(amount, number.Decimals, number.Signed), number.Suffix), None),
             Notation.Time { Smallest: var smallest } => (TimeText(smallest), None),
             Notation.Spatial spatial => Labeled(spatial, amount, spatial.Places),
@@ -305,7 +324,8 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         string text = Plain(held);
         int sign = direction.IfNone(1);
         QuantityValue factor = Notation.DecimalValue(notation.Raised(SpatialFactor));
-        Option<QuantityValue> around = direction.Map(_ => Notation.DecimalValue(whole) / factor);
+        QuantityValue grounded = Notation.DecimalValue(notation.Grounded(whole));
+        Option<QuantityValue> around = direction.Map(_ => grounded / factor);
         Fin<QuantityValue> amount = text switch {
             [] => Fault.Of(EditingReason.Unreadable, original),
             _ when notation is Notation.Time && TimePattern.Parse(text).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span)
@@ -313,10 +333,10 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
             _ => Percent(text).Match(
                 Some: share => Evaluated(share, original).Map(value => PercentUnit(notation)
                     .Map(unit => Notation.Converted(value * sign, unit, around: around) * factor)
-                    .IfNone(() => Ratio.FromPercent(value * sign).DecimalFractions * Notation.DecimalValue(whole))),
-                None: () => Based(notation, held, text, original, around, sign).Map(value => value * factor)),
+                    .IfNone(() => Ratio.FromPercent(value * sign).DecimalFractions * grounded)),
+                None: () => Based(notation with { Stored = None }, held, text, original, around, sign).Map(value => value * factor)),
         };
-        return amount.Bind(value => Finite(Notation.BinaryValue(value), original));
+        return amount.Bind(value => Finite(Notation.BinaryValue(notation.Returned(value, around)), original));
     }
 
     private Option<UnitInfo> PercentUnit(Notation notation) => notation.UnitInfo.Bind(unit => MatchedUnit(unit, "%"));
