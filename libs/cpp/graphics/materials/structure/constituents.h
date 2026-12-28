@@ -247,8 +247,10 @@ inline auto material_constituent::pigmented(const metal_colorant_rows pigments) 
         const Pigment whole =
             fold(kinds, plain * metal::max(1.0F - solids, 0.0F), [&](const uint index, const Pigment held) { return held + Pigment::from(pigments.first[index], clean.ior, solids); });
         const float3 color = whole.opaque().mapped([&](const float4 within) { return saunderson_external(within, clean.ior); }).color();
+        const float3 turned = metal::max(whole.scattering.color(), 0.0F) / shading::two_stream_scattering;
+        const float3 absorbed = metal::any(turned > 0.0F) ? float3(0.0F) : (1.0F - solids) * float3(clean.absorption);
         return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption, &material_constituent::scattering, &material_constituent::asymmetry>(
-            clean, metal::saturate(color), float3(0.0F), float3(0.0F), metal::max(whole.scattering.color(), 0.0F) / shading::two_stream_scattering, 0.0F);
+            clean, metal::saturate(color), float3(0.0F), absorbed, turned, 0.0F);
     };
     return solids > 0.0F ? stirred() : *this;
 }

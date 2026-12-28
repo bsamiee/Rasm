@@ -14,7 +14,6 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -98,25 +97,13 @@ struct Terrazzo_floor {
 }
 
 [[gnu::always_inline]] inline auto material_terrazzo_mix::filling(const Surface_state bed) const -> Surface_state {
-    const auto stirred = [&] {
-        const Steps<field_rows_limit> kinds(pigments.count);
-        const float solids = fold(kinds, 0.0F, [&](const uint index, const float held) { return held + pigments.first[index].share; });
-        const material_constituent clean = matrix.body.solved();
-        const float turned = shading::two_stream_scattering * (1.0F - clean.asymmetry);
-        const Pigment plain = Pigment::from(saunderson_internal(float3(clean.color), clean.ior), turned * metal::dot(float3(clean.scattering), float3(1.0F / 3.0F)));
-        const Pigment whole =
-            fold(kinds, plain * metal::max(1.0F - solids, 0.0F), [&](const uint index, const Pigment held) { return held + Pigment::from(pigments.first[index], clean.ior, solids); });
-        const float3 color = whole.opaque().mapped([&](const float4 within) { return saunderson_external(within, clean.ior); }).color();
-        return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption, &material_constituent::scattering>(
-            clean, metal::saturate(color), float3(0.0F), float3(0.0F), metal::max(whole.scattering.color(), 0.0F) / turned);
-    };
     const auto poured = [&] {
         const Dual<2> worn = max(bed.surroundings.worn, 0.0F);
         const Dual<2> depth = worn + exposure.cut;
         const Dual<2> washed = max(exposure.recess - worn, 0.0F);
         const Surface_location face = exposure.section(bed.stock);
         const Surface_state opened = bed.with<&Surface_state::stock, &Surface_state::surroundings>(face, with<&Surface_surroundings::worn>(bed.surroundings, depth));
-        const Particle_bed paste = with<&material_matrix::body>(matrix, pigments.count > 0U ? stirred() : matrix.body).formed(opened, {.diameter = chips.packing.grading.diameter(), .lost = washed});
+        const Particle_bed paste = with<&material_matrix::body>(matrix, matrix.body.pigmented(pigments)).formed(opened, {.diameter = chips.packing.grading.diameter(), .lost = washed});
         const Aggregate_sample bubbles = air.volume > 0.0F ? air.pores(face) : Aggregate_sample{};
         const Dual<2> pores = mix(paste.state.pores, 1.0F, bubbles.occupied_share());
         const Surface_state porous = paste.state.with<&Surface_state::stock, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth>(
