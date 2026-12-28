@@ -53,31 +53,21 @@ struct Tread_gap {
     Dual<2> share;
 };
 
-struct Zigzag {
-    Dual<2> run;
-    float outward;
-
-    static auto at(const Dual<2> along, const float period) -> Zigzag {
-        const Dual<2> phase = along * (2.0F / period);
-        const float corner = metal::rint(phase.value);
-        return {abs(phase - corner), 4.0F * metal::fract(0.5F * corner) - 1.0F};
-    }
-
-    auto offset(const float swing) const -> Dual<2> { return (1.0F - run * 2.0F) * (outward * swing); }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const -> Tread_gap {
     const float pixel = metal::max(metal::length(along.slope), metal::length(across.slope));
     const auto grooved = [&]() -> Tread_gap {
-        const Zigzag bend = swing > 0.0F ? Zigzag::at(along, period) : Zigzag{1.0F, 1.0F};
-        const Dual<2> strayed = across - bend.offset(swing);
+        const Dual<2> phase = along * safe_div(2.0F, period);
+        const float corner = metal::rint(phase.value);
+        const float outward = swing > 0.0F ? 4.0F * metal::fract(0.5F * corner) - 1.0F : 1.0F;
+        const Dual<2> run = swing > 0.0F ? abs(phase - corner) : Dual<2>(1.0F);
+        const Dual<2> strayed = across - (1.0F - run * 2.0F) * (outward * swing);
         const float upright = swing > 0.0F ? metal::rsqrt(1.0F + 16.0F * swing * swing / (period * period)) : 1.0F;
         const float line = metal::floor(strayed.value / spacing);
         const float half_width = 0.5F * width[int(line) & 1];
-        const Dual<2> from = (strayed - (line + 0.5F) * spacing) * (upright * bend.outward);
-        const Dual<2> slot = max(bend.run * (0.5F * period) - 0.5F * notch, max(from - (half_width + notch_length), -from));
+        const Dual<2> from = (strayed - (line + 0.5F) * spacing) * (upright * outward);
+        const Dual<2> slot = max(run * (0.5F * period) - 0.5F * notch, max(from - (half_width + notch_length), -from));
         const Dual<2> edge = abs(from) - half_width;
         const float mean = metal::min(0.5F * (width[0] + width[1]) / spacing, 1.0F);
         return {notch > 0.0F ? min(edge, slot) : edge, mean};
