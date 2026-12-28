@@ -23,10 +23,7 @@ public closed record VariationAxis {
 
     [Description("Whether another is the same axis, whatever line, range or curve each states")]
     public bool Alike(VariationAxis other)
-        => (this, other) switch {
-            (Place { Source: var own }, Place { Source: var others }) => own.Alike(others),
-            _ => GetType() == other.GetType(),
-        };
+        => GetType() == other.GetType() && (this is not Place own || other is not Place others || own.Source.Alike(others.Source));
 }
 
 public sealed record EffectVariation {

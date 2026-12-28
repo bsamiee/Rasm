@@ -168,10 +168,7 @@ public closed record CoverageSource {
 
     [Description("Whether another finds its place the same way, whatever line, range or owners each states. Light counts by the channel it reads")]
     public bool Alike(CoverageSource other)
-        => (this, other) switch {
-            (Light { Channel: var own }, Light { Channel: var others }) => own == others,
-            _ => GetType() == other.GetType(),
-        };
+        => GetType() == other.GetType() && (this is not Light own || other is not Light others || own.Channel == others.Channel);
 
     // --- [LOWERING]
 
