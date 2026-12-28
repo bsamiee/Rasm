@@ -2,18 +2,9 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "slabs.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct ROLE(finish, 2.0F) material_slabs {
-    simd_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width and height of a slab, 0 for one that covers the wall");
-    simd_float2 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of neighboring pairs across and down that open like the pages of a book, the rest following each other");
-    float strike PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the saw enters the block in");
-    float dip PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Lean of the saw from the face of the block");
-    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the slab in its own plane");
-    float kerf PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth in the block from one slab to the next");
-    STAGE
-} material_slabs;
 
 typedef struct material_saw {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance the block moves between two passes of the blade, 0 for a face without marks") USUAL(0.0F, 0.01F);
@@ -194,33 +185,6 @@ static inline auto scored(const material_saw saw, const Surface_location at, con
     const Dual<2> inside = place - (pass + 0.5F);
     const Dual<2> seen = noise_visibility(length(gradient(place.without_unresolved_variance())));
     return (squared(inside) * 4.0F - 1.0F) * (saw.depth * seen * unit_draws(int2(int(pass), 0), seed).x) + hidden(place, mean_square_slope * saw.depth * saw.depth, seen.value);
-}
-
-inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float quarry = 32.0F;
-    const float2 place = safe_div(held.stock.point.xy, extent);
-    const float2 cell = metal::floor(place);
-    const float2 inside = place - cell;
-    const float2 pair = metal::floor(0.5F * cell);
-    const auto matching = [&] { return float2(unit_draws(int2(pair), held.element).xy < mirrored); };
-    const float2 flipped = (cell - 2.0F * pair) * (metal::any(mirrored != metal::rint(mirrored)) ? matching() : mirrored);
-    const float2 facing = 1.0F - 2.0F * flipped;
-    const bool2 cut = extent > 0.0F;
-    const float2 local = metal::select(held.stock.point.xy, extent * (flipped + facing * inside), cut);
-    const float2 page = metal::select(float2(0.0F), cell, cut);
-    const float leaf = cut.x ? page.x + 0.5F * flipped.y : page.y;
-    const int row = cut.x ? int(page.y - flipped.y) : 0;
-    const float3 start = float(metal::any(cut)) * quarry * unit_draws(int4(row, 0, 0, 0), held.element).xyz;
-    const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), strike) * turned(float3(1.0F, 0.0F, 0.0F), dip) * turned(float3(0.0F, 0.0F, 1.0F), turn);
-    const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, step.z); };
-    const float2 margin = extent * (0.5F - metal::abs(inside - 0.5F));
-    const bool across = !cut.y || (cut.x && margin.x < margin.y);
-    const float2 way = float2(across, !across) * metal::sign(inside - 0.5F);
-    const Dual<2> edge(-(across ? margin.x : margin.y), float2(metal::dot(way, held.stock.dx.xy), metal::dot(way, held.stock.dy.xy)));
-    return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
-        Surface_location{block * (float3(local, leaf * kerf + held.stock.point.z) + start), carried(held.stock.dx), carried(held.stock.dy)},
-        metal::any(cut) ? max(edge, held.edge) : held.edge,
-        metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
 }
 
 inline auto material_stone_finish::abraded(const float own, const float contact) const -> float {
