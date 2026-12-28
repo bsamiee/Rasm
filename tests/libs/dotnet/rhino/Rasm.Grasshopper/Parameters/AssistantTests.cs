@@ -17,7 +17,7 @@ public interface ICurvePair : IDisposable {
     public LineCurve Second { get; }
 }
 
-internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeDefinition>, ICurvePair {
+internal sealed record Elbow : IDefined<TypeDefinition>, ICurvePair {
     public static TypeDefinition Definition { get; } = new TypeDefinition<Elbow>(
         new(0xaa91705b, 0x52a7, 0x4990, 0xb4, 0x54, 0xc6, 0xc2, 0x21, 0x80, 0x30, 0xab)) {
         Parts = static pear => [new ModelPart(pear.Item.First), new ModelPart(pear.Item.Second)],
@@ -27,7 +27,11 @@ internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeD
     };
 
     internal static Elbow Of(double width, double height)
-        => new(new LineCurve(Point3d.Origin, new Point3d(width, 0, 0)), new LineCurve(new Point3d(width, 0, 0), new Point3d(width, height, 0)));
+        => new() { First = new(Point3d.Origin, new Point3d(width, 0, 0)), Second = new(new Point3d(width, 0, 0), new Point3d(width, height, 0)) };
+
+    public required LineCurve First { get; init; }
+
+    public required LineCurve Second { get; init; }
 
     private Elbow Mapped(Func<Point3d, Point3d> map)
         => this with {
@@ -67,7 +71,7 @@ internal sealed class Brace(Line first, Line second) : IDefined<TypeDefinition>,
 public sealed class AssistantTests {
     public static TheoryData<Func<Line, Line, ICurvePair>> CurvePairs
         => new() {
-            static (first, second) => new Elbow(new LineCurve(first), new LineCurve(second)),
+            static (first, second) => new Elbow { First = new(first), Second = new(second) },
             static (first, second) => new Brace(first, second),
         };
 
