@@ -10,6 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -619,13 +620,7 @@ inline auto material_flow::operator()(const Surface_state held) const -> Surface
 
 inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> { return rough(at.location(), size * float3(stretch, 1.0F, stretch), hurst, field); }
 
-inline auto material_cloud::density(const Strata_point at, const uint field) const -> Dual<2> {
-    const auto drifting = [&] {
-        const Dual<2> level = drift(at, field);
-        return exp((level - 0.5F * contrast * metal::saturate(1.0F - level.variance)) * contrast);
-    };
-    return size * contrast > 0.0F ? drifting() : Dual<2>(1.0F);
-}
+inline auto material_cloud::density(const Strata_point at, const uint field) const -> Dual<2> { return size * contrast > 0.0F ? uneven(drift(at, field), contrast) : Dual<2>(1.0F); }
 
 inline auto material_dispersion::content(const material_layering& layers, const Strata_point at, const Dual<2> strain, const uint field) const -> Dual<2> {
     const Dual<2> graded = grading.contrast > 0.0F ? layers.graded_layer(at, grading).grade[0].pulled_back(at.pixel) : Dual<2>(1.0F);

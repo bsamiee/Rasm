@@ -1,0 +1,76 @@
+public import CoreGraphics
+internal import MemberwiseInit
+@unsafe @preconcurrency public import Metal
+public import Rendering
+public import ShadingLayout
+internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct EffectScene: Sendable {
+    public enum Eye: Sendable {
+        case camera(Camera)
+        case photograph(BackgroundCamera = BackgroundCamera(), height: Float = 1.6)
+    }
+
+    @MemberwiseInit(.public) public struct Whole: Sendable {
+        public var light: any MTLTexture
+        public var depth: (any MTLTexture)? = nil
+        public var part: CGRect
+    }
+
+    @MemberwiseInit(.public) public struct Surroundings: Sendable {
+        public var radiance: any MTLTexture
+        public var turn: metal_packed_quaternion = .zero
+        public var gain: SIMD3<Float> = .one
+    }
+
+    public var eye: Eye = .photograph()
+    public var depth: (any MTLTexture)? = nil
+    public var whole: Whole? = nil
+    public var surroundings: Surroundings? = nil
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EffectScene {
+    internal func views(of picture: any MTLTexture) throws(RenderingError) -> (seen: shading_camera_view, whole: shading_camera_view) {
+        let size = SIMD2(Double(picture.width), Double(picture.height))
+        switch whole?.part {
+        case nil: return (try eye.view(width: picture.width, height: picture.height), shading_camera_view())
+        case let part?:
+            let whole = size / SIMD2(Double(part.width), Double(part.height))
+            try RenderingError.require(whole.min() > 0 && whole.max() <= Double(Int32.max), .parameters)
+            let corner = SIMD2(Double(part.minX), Double(part.minY)) * whole
+            let view = try eye.view(width: Int(whole.x.rounded()), height: Int(whole.y.rounded()))
+            let seen = shading_camera_part(view, SIMD4(lowHalf: SIMD2<Float>(corner), highHalf: SIMD2<Float>(size)), UInt32(picture.width), UInt32(picture.height))
+            return (seen, view)
+        }
+    }
+
+    internal var environment: metal_environment {
+        var environment = metal_environment()
+        (environment.turn, environment.gain) = (surroundings?.turn ?? .zero, packed_float3(surroundings?.gain ?? .one))
+        return environment
+    }
+}
+
+extension EffectScene.Eye {
+    fileprivate func view(width: Int, height: Int) throws(RenderingError) -> shading_camera_view {
+        switch self {
+        case .camera(let camera): return try camera.placed(width: width, height: height)
+        case .photograph(let camera, let eyeHeight):
+            var pose = camera.parameters(width: width, height: height)
+            pose.view_to_world.rows.3 = SIMD4(0, eyeHeight, 0, 1)
+            return shading_camera_view(camera: pose, depth: shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
+        }
+    }
+}
+
+extension Camera {
+    internal func placed(width: Int, height: Int) throws(RenderingError) -> shading_camera_view {
+        var view = try view(width: width, height: height)
+        view.camera.view_to_world.rows.3 += SIMD4(SIMD3<Float>(origin), 0)
+        return view
+    }
+}

@@ -1,50 +1,4 @@
 {
-    "material_leaf": {
-        "beech": {
-            "base": "chestnut",
-            "outline": { "length": 0.1, "width": 0.0635, "widest": 0.46, "slimness": 0.72, "bow": 0.003, "stalk": 0.012, "tooth": 0.0004 },
-            "veins": { "base": "birch", "midrib": 0.0011, "spacing": 0.013, "side": 0.0004, "angle": 0.8, "looping": 0.0, "seed": 31 },
-            "form": { "cup": 0.004, "ripple": 0.0025, "wavelength": 0.026, "quilting": 0.0007 },
-            "turned": "tan",
-            "mass": 0.05,
-            "thickness": 0.00012,
-            "senescence": { "base": "from_margin", "fading": 1.0, "dying": 0.6 },
-            "source": "studies/evidence/masonry/ground.md [07]: European beech, blade 50 to 100 by 38 to 64 mm. 5 to 8 pairs of side veins, plantref.org Fagus sylvatica"
-        },
-        "grass_blade": {
-            "base": "hosta",
-            "outline": { "length": 0.06, "width": 0.0035, "widest": 0.25, "slimness": 0.45, "bow": 0.012, "stalk": 0.0 },
-            "veins": { "midrib": 0.0003, "spacing": 0.0005, "side": 8e-5, "rung": 0.004, "cross": 0.0, "meshes": 0, "seed": 32 },
-            "form": { "cup": 0.0006, "ripple": 0.0, "quilting": 0.0 },
-            "faces": { "upper": { "roughness": 0.42, "relief": 0.3, "covered": 0.0 }, "lower": { "roughness": 0.36, "relief": 0.3, "covered": 0.0 } },
-            "living": "thin_green",
-            "turned": "yellow",
-            "mass": 0.04,
-            "thickness": 0.0002,
-            "palisade": 0.5,
-            "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass, blade 1 to 6 mm wide",
-            "spongy": 0.5
-        },
-        "seed_leaf": {
-            "base": "laurel",
-            "outline": { "length": 0.012, "width": 0.0075, "widest": 0.6, "slimness": 0.55, "bow": 0.0004, "stalk": 0.004, "tooth": 0.0 },
-            "veins": { "midrib": 0.0004, "spacing": 0.0022, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 33 },
-            "form": { "cup": 0.0008 },
-            "living": "thin_green",
-            "mass": 0.035,
-            "thickness": 0.0002
-        },
-        "poplar": {
-            "base": "birch",
-            "outline": { "length": 0.07, "width": 0.058, "widest": 0.42, "slimness": 0.6, "bow": 0.003, "stalk": 0.07, "lobes": 3, "spread": 0.75, "dwindling": 0.62, "webbing": 0.7, "tooth": 0.003, "teeth": 1, "stalk_bend": 0.7, "stalk_foot": 0.8 },
-            "veins": { "spacing": 0.011, "midrib": 0.0011, "seed": 34 },
-            "form": { "cup": 0.003 },
-            "faces": { "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 } },
-            "turned": "yellow",
-            "senescence": { "fading": 0.8, "dying": 0.2 },
-            "source": "Cut-out photograph Kaiserbold_cutout_leaves_fallen_001, 37 leaves: 23% of their area shows the white lower face, stalks of 0.5 to 1.5 blades, lengths of 1 to 4"
-        }
-    },
     "material_fallen_leaf": {
         "oak": {
             "leaf": "oak",
@@ -100,7 +54,7 @@
             "source": "studies/evidence/masonry/ground.md [07]: Norway maple, blade 100 to 150 mm. Red maple rots at 0.91 a year"
         },
         "birch": { "base": "maple", "leaf": { "base": "birch", "outline": { "length": 0.07, "width": 0.05 } }, "heap": { "share": 1.4, "least": 0.43, "seed": 4 }, "curl": 0.7, "lift": 0.25, "source": "studies/evidence/masonry/ground.md [07]: silver birch, blade 30 to 70 by 25 to 50 mm" },
-        "magnolia_skeleton": { "base": "oak", "leaf": "magnolia_skeleton", "heap": { "share": 0.25, "least": 0.7, "seed": 5 }, "rotting": [], "dying": [], "curl": 0.5 },
+        "magnolia_skeleton": { "base": "oak", "leaf": "magnolia_skeleton", "heap": { "share": 0.25, "least": 0.7, "seed": 5 }, "rotting": [], "dying": [], "curl": 0.5, "source": "Assumed: a few leaves whose veins alone are left, as gathered under a magnolia" },
         "ryegrass": {
             "leaf": "grass_blade",
             "heap": { "share": 7.0, "least": 0.45, "depth": 0.012, "draping": 0.3, "blades": 16, "disorder": 3.1416, "seed": 6 },
@@ -115,7 +69,7 @@
             "variety": 0.8,
             "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass"
         },
-        "seedling": { "leaf": "seed_leaf", "heap": { "share": 0.4, "least": 0.6, "depth": 0.006, "draping": 0.3, "blades": 5, "disorder": 3.1416, "clustering": { "reach": [0.4, 0.4, 0.0], "contrast": 1.6 }, "seed": 7 }, "curl": 0.3, "lift": 0.6, "porosity": 0.2, "variety": 0.4 },
+        "seedling": { "leaf": "seed_leaf", "heap": { "share": 0.4, "least": 0.6, "depth": 0.006, "draping": 0.3, "blades": 5, "disorder": 3.1416, "clustering": { "reach": [0.4, 0.4, 0.0], "contrast": 1.6 }, "seed": 7 }, "curl": 0.3, "lift": 0.6, "porosity": 0.2, "variety": 0.4, "source": "Assumed: weeds sprouting in patches, by eye" },
         "poplar": {
             "base": "birch",
             "leaf": "poplar",
@@ -167,12 +121,12 @@
             "tilt": 0.04,
             "source": "studies/evidence/masonry/ground.md [07]: Eastern white pine, five needles of 60 to 100 by 0.7 to 1 mm in one sheath"
         },
-        "twig": { "length": 0.25, "width": 0.028, "widest": 0.3, "slimness": 0.12, "bow": 0.1, "thickness": 0.006, "fullness": 2.0, "tilt": 0.03 },
-        "straw": { "length": 0.09, "width": 0.038, "widest": 0.5, "slimness": 0.03, "bow": 0.08, "thickness": 0.0022, "fullness": 2.6, "tilt": 0.06 },
+        "twig": { "length": 0.25, "width": 0.028, "widest": 0.3, "slimness": 0.12, "bow": 0.1, "thickness": 0.006, "fullness": 2.0, "tilt": 0.03, "source": "studies/evidence/masonry/ground.md [07]: twigs to 6 mm, counted by the diameter where they cross a line" },
+        "straw": { "length": 0.09, "width": 0.038, "widest": 0.5, "slimness": 0.03, "bow": 0.08, "thickness": 0.0022, "fullness": 2.6, "tilt": 0.06, "source": "Assumed: a flattened stem of oat straw, cut by a baler" },
         "chip": { "length": 0.02, "width": 0.5, "widest": 0.5, "slimness": 0.06, "thickness": 0.0035, "fullness": 10.0, "tilt": 0.35, "raggedness": 0.1, "source": "studies/evidence/masonry/ground.md [07]: landscape mulch, pieces of 4 to 20 mm" },
         "bark_scrap": { "length": 0.02, "width": 0.62, "widest": 0.45, "slimness": 0.22, "thickness": 0.004, "fullness": 5.0, "tilt": 0.3, "raggedness": 0.2, "source": "studies/evidence/masonry/ground.md [07]: landscape mulch, pieces of 4 to 20 mm" },
-        "moss_leaf": { "length": 0.0055, "width": 0.2, "widest": 0.3, "slimness": 0.6, "bow": 0.2, "thickness": 0.0001, "fullness": 2.0, "tilt": 0.7 },
-        "lichen_branch": { "length": 0.011, "width": 0.09, "widest": 0.3, "slimness": 0.25, "bow": 0.9, "thickness": 0.0009, "fullness": 2.0, "tilt": 0.8 }
+        "moss_leaf": { "length": 0.0055, "width": 0.2, "widest": 0.3, "slimness": 0.6, "bow": 0.2, "thickness": 0.0001, "fullness": 2.0, "tilt": 0.7, "source": "studies/evidence/masonry/ground.md [07]: leaves of Polytrichum of 6 to 12 mm" },
+        "lichen_branch": { "length": 0.011, "width": 0.09, "widest": 0.3, "slimness": 0.25, "bow": 0.9, "thickness": 0.0009, "fullness": 2.0, "tilt": 0.8, "source": "Assumed: a tip of reindeer lichen, by eye" }
     },
     "material_debris": {
         "scots_pine_needle": {
@@ -269,7 +223,8 @@
             "matrix": { "body": { "color": [0.36, 0.38, 0.29], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.5, "relief": 4e-5, "pitch": 0.001, "hurst": 0.74, "mottle": 0.2, "patch": 0.02, "mottle_hurst": 0.74 },
             "heap": { "share": 4.0, "least": 0.4, "depth": 0.012, "draping": 0.4, "blades": 20, "disorder": 3.1416, "clustering": { "reach": [0.07, 0.07, 0.0], "contrast": 1.3 }, "seed": 18 },
             "grain": 2.0,
-            "variety": 0.15
+            "variety": 0.15,
+            "source": "Assumed: pale gray green cushions of Cladonia, by eye"
         }
     },
     "material_litter": {
@@ -284,9 +239,10 @@
             "tannin": [0.42, 0.27, 0.13],
             "staining": 0.15,
             "leaching": 0.004,
-            "synonyms": ["fall leaves", "leaf litter"]
+            "synonyms": ["fall leaves", "leaf litter"],
+            "source": "studies/evidence/masonry/ground.md [07]: the leaves by species. How many lie there and what they stain are choices"
         },
-        "wet_leaves": { "base": "autumn_leaves", "age": 0.2, "moisture": 0.95, "staining": 0.5, "leaching": 0.008, "synonyms": ["leaves after rain"] },
+        "wet_leaves": { "base": "autumn_leaves", "age": 0.2, "moisture": 0.95, "staining": 0.5, "leaching": 0.008, "synonyms": ["leaves after rain"], "source": "The same leaves ten weeks on, after rain. How far they stain is a choice" },
         "dry_leaves": {
             "leaves": [
                 { "name": "oak", "base": "oak", "heap": { "share": 0.09, "depth": 0.008, "clustering": { "reach": [0.35, 0.35, 0.0], "contrast": 1.3 } } },
@@ -294,7 +250,8 @@
             ],
             "age": 0.4,
             "moisture": 0.0,
-            "synonyms": ["scattered leaves"]
+            "synonyms": ["scattered leaves"],
+            "source": "studies/evidence/masonry/ground.md [07]: the leaves by species. How few lie there is a choice"
         },
         "beech_floor": { "leaves": [{ "name": "beech", "base": "beech" }], "debris": [{ "name": "twig", "base": "oak_twig" }], "age": 4.0, "moisture": 0.35, "tannin": [0.42, 0.27, 0.13], "staining": 0.6, "leaching": 0.01, "source": "studies/evidence/masonry/ground.md [07]: beech wood, Oxford" },
         "forest_floor": {
@@ -308,7 +265,8 @@
                 { "name": "bark", "base": "pine_bark", "piece": { "length": 0.05 }, "heap": { "share": 0.12 } },
                 { "name": "needle", "base": "scots_pine_needle", "heap": { "share": 0.25 } }
             ],
-            "age": 2.5
+            "age": 2.5,
+            "source": "studies/evidence/masonry/ground.md [07]: hardwood litter 22 to 56 mm deep in the southern US. The mixture is a choice"
         },
         "skeleton_leaves": {
             "leaves": [
@@ -316,35 +274,37 @@
                 { "name": "beech", "base": "beech", "heap": { "share": 0.5 } }
             ],
             "age": 6.0,
-            "moisture": 0.2
+            "moisture": 0.2,
+            "source": "studies/evidence/masonry/ground.md [07]: beech rots at 0.43 a year, so 8% of a leaf is left after six"
         },
-        "leaf_prints": { "base": "wet_leaves", "leaves": { "maple": { "heap": { "share": 0.5 } }, "birch": { "heap": { "share": 0.25 } }, "oak": { "heap": { "share": 0.12 } } }, "blown": 0.95, "moisture": 0.0, "staining": 0.35, "leaching": 0.002, "synonyms": ["leaf stains on paving"] },
-        "needles": { "debris": [{ "name": "needle", "base": "scots_pine_needle" }], "age": 2.0, "moisture": 0.1, "synonyms": ["pine needles", "pine straw"] },
+        "leaf_prints": { "base": "wet_leaves", "leaves": { "maple": { "heap": { "share": 0.5 } }, "birch": { "heap": { "share": 0.25 } }, "oak": { "heap": { "share": 0.12 } } }, "blown": 0.95, "moisture": 0.0, "staining": 0.35, "leaching": 0.002, "synonyms": ["leaf stains on paving"], "source": "Assumed: a pavement swept after wet leaves lay on it" },
+        "needles": { "debris": [{ "name": "needle", "base": "scots_pine_needle" }], "age": 2.0, "moisture": 0.1, "synonyms": ["pine needles", "pine straw"], "source": "studies/evidence/masonry/ground.md [07]: short-needle litter 18 mm deep" },
         "white_pine_needles": {
             "base": "needles",
             "debris": [
                 { "name": "needle", "base": "white_pine_needle" },
                 { "name": "twig", "base": "oak_twig", "heap": { "share": 0.03 } }
-            ]
+            ],
+            "source": "studies/evidence/masonry/ground.md [07]: five needles in a bundle"
         },
-        "twigs": { "debris": [{ "name": "twig", "base": "oak_twig" }], "age": 1.0 },
-        "straw": { "debris": [{ "name": "straw", "base": "oat_straw" }], "age": 0.2 },
-        "grass": { "leaves": [{ "name": "blade", "base": "ryegrass" }], "age": 0.05, "moisture": 0.0, "synonyms": ["turf", "lawn"] },
-        "sparse_grass": { "base": "grass", "leaves": { "blade": { "heap": { "share": 1.2, "clustering": { "reach": [0.25, 0.25, 0.0], "contrast": 1.2 }, "seed": 26 } } } },
-        "seedlings": { "leaves": [{ "name": "seedling", "base": "seedling" }] },
-        "wood_chips": { "debris": [{ "name": "chip", "base": "pine_chip" }], "age": 0.05, "synonyms": ["wood mulch"] },
-        "weathered_chips": { "base": "wood_chips", "age": 2.0, "moisture": 0.15 },
+        "twigs": { "debris": [{ "name": "twig", "base": "oak_twig" }], "age": 1.0, "source": "studies/evidence/masonry/ground.md [07]: 31 to 134 g/m2 of twigs to 6 mm" },
+        "straw": { "debris": [{ "name": "straw", "base": "oat_straw" }], "age": 0.2, "source": "Assumed: straw strewn over a fifth of the ground" },
+        "grass": { "leaves": [{ "name": "blade", "base": "ryegrass" }], "age": 0.05, "moisture": 0.0, "synonyms": ["turf", "lawn"], "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass, blades of 1 to 6 mm" },
+        "sparse_grass": { "base": "grass", "leaves": { "blade": { "heap": { "share": 1.2, "clustering": { "reach": [0.25, 0.25, 0.0], "contrast": 1.2 }, "seed": 26 } } }, "source": "Assumed: a worn lawn, by eye" },
+        "seedlings": { "leaves": [{ "name": "seedling", "base": "seedling" }], "source": "Assumed: weeds sprouting in patches, by eye" },
+        "wood_chips": { "debris": [{ "name": "chip", "base": "pine_chip" }], "age": 0.05, "synonyms": ["wood mulch"], "source": "studies/evidence/masonry/ground.md [07]: landscape mulch, pieces of 4 to 20 mm" },
         "bark_mulch": {
             "debris": [
                 { "name": "bark", "base": "pine_bark" },
                 { "name": "chip", "base": "pine_chip", "heap": { "share": 0.25 } }
             ],
             "age": 0.8,
-            "moisture": 0.1
+            "moisture": 0.1,
+            "source": "studies/evidence/masonry/ground.md [07]: bark nuggets, two thirds of them 8 to 16 mm"
         },
-        "moss_shoots": { "debris": [{ "name": "shoot", "base": "moss_shoot" }] },
-        "reindeer_lichen": { "debris": [{ "name": "branch", "base": "reindeer_lichen" }] },
-        "poplar_leaves": { "leaves": [{ "name": "poplar", "base": "poplar" }], "age": 0.05, "moisture": 0.0 },
-        "ivy_wall": { "leaves": [{ "name": "ivy", "base": "ivy_cover" }], "moisture": 0.0, "synonyms": ["climbing ivy", "green wall"] }
+        "moss_shoots": { "debris": [{ "name": "shoot", "base": "moss_shoot" }], "source": "studies/evidence/masonry/ground.md [07]: leaves of Polytrichum of 6 to 12 mm" },
+        "reindeer_lichen": { "debris": [{ "name": "branch", "base": "reindeer_lichen" }], "source": "Assumed: cushions of Cladonia, by eye" },
+        "poplar_leaves": { "leaves": [{ "name": "poplar", "base": "poplar" }], "age": 0.05, "moisture": 0.0, "source": "Cut-out photograph Kaiserbold_cutout_leaves_fallen_001, 37 leaves" },
+        "ivy_wall": { "leaves": [{ "name": "ivy", "base": "ivy_cover" }], "moisture": 0.0, "synonyms": ["climbing ivy", "green wall"], "source": "Green Wall Image 1, a Boston ivy wall" }
     }
 }

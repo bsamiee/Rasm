@@ -53,7 +53,7 @@ typedef struct material_loop {
 
 typedef struct material_cable {
     uint32_t wales PARAMETER(parameter_unit_one, 0, 16, "Stitches in each of the 2 strands, 0 for none");
-    uint32_t first PARAMETER(parameter_unit_one, 0, material_chart_wales - 1, "Wale the cable starts at in the chart");
+    uint32_t first PARAMETER(parameter_unit_one, 0, 4095, "Wale the cable starts at in the chart");
     float courses PARAMETER(parameter_unit_one, 2.0F, 200.0F, "Courses from one crossing to the next of the same strand") USUAL(8.0F, 32.0F);
     float lift PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Height the upper strand rises, in yarn diameters") USUAL(0.8F, 2.0F);
 } material_cable;

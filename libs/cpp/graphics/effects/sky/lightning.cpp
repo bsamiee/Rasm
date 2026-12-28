@@ -16,6 +16,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
@@ -312,11 +313,13 @@ auto drawable(const effect_lightning& lightning) -> std::expected<void, scheduli
 
 auto planned(const effect_lightning& lightning, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return drawable(lightning).transform([&] {
+        auto seen = lightning;
+        seen.view = shading_camera_part(lightning.view, {}, request.width, request.height);
         Plan plan{request, effect_lightning_role_picture};
         const auto content = plan.picture(scheduling_format_any);
         const auto scene = plan.supplied(effect_lightning_role_scene, content);
         const auto depth = plan.supplied(effect_lightning_role_depth, content);
-        plan.output({.function = "effect_lightning", .weight = 4.0F}, as_role(effect_lightning_role_picture, content), {.resources = {scene, depth}, .records = {block_of(lightning)}});
+        plan.output({.function = "effect_lightning", .weight = 4.0F}, as_role(effect_lightning_role_picture, content), {.resources = {scene, depth}, .records = {block_of(seen)}});
         return plan;
     });
 }
