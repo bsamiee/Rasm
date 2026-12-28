@@ -74,8 +74,8 @@ public sealed partial record SkyNight : IDomains<SkyNight> {
 // --- [CLOUDS]
 
 public sealed partial record CloudDeck {
-    [Description("Number of the volume it is read from. A temperature counts from that of the air")]
-    internal Option<uint> Grid => Body is CloudVolume { Grid: var number } ? Some(number) : None;
+    [Description("Number of the volume it is read from, which stands upright in the sky as it does in a scene. One that lies on its side is refused. A temperature counts from that of the air")]
+    public Option<uint> Grid => Body is CloudVolume { Grid: var number } ? Some(number) : None;
 
     internal bool Moves
         => Grid.IsSome || WindX != UnitsNet.Speed.Zero || WindZ != UnitsNet.Speed.Zero || Edge.Boiling > UnitsNet.Speed.Zero || Life.Growing > NodaTime.Duration.Zero || Life.Lasting > NodaTime.Duration.Zero;
@@ -174,7 +174,7 @@ public sealed record Sky : IEffect<Sky> {
         CloudDrawing drawing = Drawing.IfNone(context.Live ? CloudDrawing.Live : CloudDrawing.Still);
         Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
         Fin<Seq<Unit>> given = Clouds.Choose(static deck => deck.Grid).Traverse(number => Fault.Unless(number >= 1u && number <= context.Supply.Volumes.Count, ImagingReason.Missing, (nameof(CloudVolume), number))
-            .Bind(_ => Fault.Unless(context.Supply.Volumes[(int)number - 1].Reading.weight is 0u, ImagingReason.Unsupported, (nameof(CloudVolume), number)))).As();
+            .Bind(_ => Fault.Unless(context.Supply.Volumes[(int)number - 1] is { Reading.weight: 0u, Up: { Y: > 0.999f } or { Z: > 0.999f } }, ImagingReason.Unsupported, (nameof(CloudVolume), number)))).As();
         return given.Bind(_ => (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
             .Apply((camera, faces, galaxy, electrons, energy) => new ProceduralField.SkyView(
                 this, context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {

@@ -24,6 +24,13 @@ public sealed record VolumeGrid(KernelVolume Cells, field_picture Reading) {
             picture = new field_picture_slot { form = field_picture_form.volume }, sampling = field_sampling.linear, place = new field_placement { basis = field_basis.site, origin = corner }, extent = size,
         });
 
+    [Description("Turn from the axes of its cells to those of the world")]
+    public Quaternion Attitude
+        => Quaternion.CreateFromAxisAngle(Vector3.UnitZ, Reading.place.turn.X) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, Reading.place.turn.Y) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, Reading.place.turn.Z);
+
+    [Description("Way that is up, along the axes of its cells. One without a size stands in the box of whatever reads it, whose second axis is up")]
+    public Vector3 Up => Reading.extent == Vector3.Zero ? Vector3.UnitY : Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(Attitude));
+
     [Description("The same cells over the whole of what reads them, each number so many times as great. A box that is moved or turned takes them along, where it was solved in its own axes")]
     public VolumeGrid Spread(float gain = 1f)
         => this with { Reading = Reading with { extent = default, scale = gain * (Reading is { scale: 0f, offset: 0f } ? 1f : Reading.scale), offset = gain * Reading.offset } };

@@ -71,7 +71,7 @@ internal static class LitVolumes {
         Quaternion turn = new(Atmospheres.Upright(new Vector3(volume.Turn.X, volume.Turn.Y, volume.Turn.Z)), volume.Turn.W);
         Vector3 corner = volume.Form is VolumeForm.Flame ? Vector3.Zero : Vector3.Transform(new Vector3(size.X / 2f, 0f, size.Z / 2f), turn);
         field_placement place = new() { origin = Atmospheres.Upright(volume.Floor) - corner, turn = Turned(turn) };
-        Quaternion axes = size == Vector3.Zero ? volume.Density.Bind(number => grids.At(number - 1)).Map(static grid => s_upright * Attitude(grid.Reading.place.turn)).IfNone(turn) : turn;
+        Quaternion axes = size == Vector3.Zero ? volume.Density.Bind(number => grids.At(number - 1)).Map(static grid => s_upright * grid.Attitude).IfNone(turn) : turn;
         effect_volume placed = volume.Parameters(
             working: Gamut.StandardRgb, density: Read(volume.Density), temperature: Read(volume.Temperature), burning: Read(volume.Burning), color: Read(volume.Color), place: place,
             drift: time * Vector3.Transform(Atmospheres.Upright(volume.Wind), Quaternion.Conjugate(axes)), turnover: time,
@@ -86,12 +86,9 @@ internal static class LitVolumes {
                 select grid.Reading with {
                     picture = grid.Reading.picture with { form = field_picture_form.volume, slot = (uint)at },
                     extent = whole ? size : grid.Reading.extent,
-                    place = whole ? place : own with { origin = Atmospheres.Upright(own.origin), turn = Turned(s_upright * Attitude(own.turn)) },
+                    place = whole ? place : own with { origin = Atmospheres.Upright(own.origin), turn = Turned(s_upright * grid.Attitude) },
                 }).IfNone(default(field_picture));
     }
-
-    private static Quaternion Attitude(Vector3 turn)
-        => Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn.X) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, turn.Y) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn.Z);
 
     [Description("Heading, tilt and spin of a turn")]
     private static Vector3 Turned(Quaternion turn) {

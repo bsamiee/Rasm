@@ -70,8 +70,9 @@ internal static class Atmospheres {
                     count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time, MidpointRounding.ToEven))), interval: (float)interval) with {
                     lamps = pins.Of<metal_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
                     decks = pins.Of<effect_cloud_deck>(decks.Map(deck => {
-                        field_picture reading = deck.Grid.Map(number => sky.Volumes[(int)number - 1].Reading).IfNone(default(field_picture));
-                        return deck.Parameters(working: Gamut.StandardRgb, pins: pins, volume_lane: reading.first, volume_scale: reading.scale, paint_look_colors: default, paint_look_glow: default);
+                        Option<VolumeGrid> grid = deck.Grid.Map(number => sky.Volumes[(int)number - 1]);
+                        field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
+                        return deck.Parameters(working: Gamut.StandardRgb, pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f) ? 1u : 0u, paint_look_colors: default, paint_look_glow: default);
                     }).ToArray()),
                 },
             })).IfNone(0),
