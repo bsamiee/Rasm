@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
@@ -35,8 +36,8 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
         };
 
     internal static IO<Unit> Browse(StudioState state, bool add = false)
-        => new ValueDialog<Seq<FilePath>>(LocalText.Of("Choose Texture Maps"), ValueKind.Files(new FileRules(FileChoice.Open)))
-            .Ask(Some(state.Document)).Bind(files => Choose(state, files, add));
+        => StockDialog.Files("Choose Texture Maps", new FileRules(FileChoice.Open), state.Document)
+            .Bind(files => Choose(state, files, add));
 
     internal static IO<Unit> Choose(StudioState state, Seq<FilePath> files, bool add = false)
         => files.Distinct().MapM(file => Images(state.Document, file)).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
@@ -55,7 +56,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
                   Some: static path => Path.Join(path.Folder.To(), $"{Path.GetFileNameWithoutExtension(path.To())} textures"),
                   None: static () => Path.Join(FileSettings.LocalProfileDataFolder, nameof(MaterialTexture))))).OnMainThread
               from images in MaterialBake.InBackground(ImageFile.Extract(file, folder))
-              from told in when(model.IsNone, CommandRun.Tell($"This model has no file yet, so its images are in {folder.To()}")).As()
+              from told in when(model.IsNone, Notice.Tell($"This model has no file yet, so its images are in {folder.To()}")).As()
               select images
             : IO.pure(Seq(file));
 

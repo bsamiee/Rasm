@@ -10,6 +10,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Materials;
 using Rasm.Materials.Metal;
+using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -19,7 +20,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 using Rhino;
@@ -356,7 +356,7 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
 
     private static Option<object> Read(MaterialParameter parameter, Arr<double> lanes)
         => (parameter, lanes) switch {
-            ( { Color: true }, { Count: 3 or 4 }) => ValueKind.Unicolour.Read(MaterialParameter.ReadColor(lanes)),
+            ( { Color: true }, { Count: 3 or 4 }) => MaterialParameter.ReadColor(lanes).ToColor4f(),
             ( { Cases.IsEmpty: false }, _) => parameter.Choice(lanes[0]).Map<object>(static name => name),
             (_, { Count: 1 }) => lanes[0],
             (_, { Count: 2 }) => new Vector2d(lanes[0], lanes[1]),
@@ -373,8 +373,8 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
 
     private static Fin<Arr<double>> Lanes(MaterialParameter parameter, object? value)
         => value switch {
-            Color color when parameter.Color => parameter.ColorLanes(ValueKind.Unicolour.Made(new Color4f(color))),
-            Color4f color when parameter.Color => parameter.ColorLanes(ValueKind.Unicolour.Made(color)),
+            Color color when parameter.Color => parameter.ColorLanes(new Color4f(color).ToUnicolour()),
+            Color4f color when parameter.Color => parameter.ColorLanes(color.ToUnicolour()),
             Vector2d vector => Array(vector.X, vector.Y),
             Vector3d vector => Array(vector.X, vector.Y, vector.Z),
             Point4d point => Array(point.X, point.Y, point.Z, point.W),

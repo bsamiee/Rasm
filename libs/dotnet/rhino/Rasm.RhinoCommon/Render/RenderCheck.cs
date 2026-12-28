@@ -249,7 +249,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             => link.Source != links.Root
                 ? Located(doc, LocalText.Of("Linked block folder")) >> Reload()
                 : (from row in Definition(link.Definition)
-                   from path in new ValueDialog<FilePath>(LocalText.Of("Locate {0}", link.Name), ValueKind.File(new FileRules(FileChoice.Open))).Ask(Some(doc))
+                   from path in StockDialog.File(LocalText.Of("Locate {0}", link.Name), new FileRules(FileChoice.Open), doc)
                    from changed in Plans.Reconcile(doc, [new PlannedDefinition.FromFile(DefinitionMetadata.Of(row), path) {
                        Update = row.UpdateType,
                        Layers = row.LayerStyle,
@@ -293,8 +293,8 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             Conversions.Rows(item.FilesToEmbed).Choose(static path => Conversions.Present(path)).Map(static path => (Path: path, Texture: Option<Guid>.None))
             + Optional(item as RenderTexture).Bind(static texture => Conversions.Present(texture.Filename).Map(path => (Path: path, Texture: Some(texture.Id)))).ToSeq());
 
-    private static IO<Unit> Located(RhinoDoc doc, Rhino.UI.LocalizeStringPair title)
-        => new ValueDialog<FilePath>(title, ValueKind.File(new FileRules(FileChoice.Folder))).Ask(Some(doc))
+    private static IO<Unit> Located(RhinoDoc doc, string title)
+        => StockDialog.Folder(title, doc)
             .Bind(folder => IO.lift(() => Fault.Unless(
                 FileSettings.GetSearchPaths().Contains(folder.To(), StringComparer.OrdinalIgnoreCase) || FileSettings.AddSearchPath(folder.To(), -1) >= 0,
                 RhinoReason.Declined, folder)))
@@ -310,7 +310,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             let filename = Path.GetFileName(path.Replace('\\', '/'))
             from resolved in targets.IsEmpty && legacy.IsEmpty
                 ? Located(doc, LocalText.Of("Texture folder")) >> IO.lift(() => Conversions.Present(Utilities.FindFile(doc, filename)).ToFin(Fault.Of(RhinoReason.Missing, path)))
-                : new ValueDialog<FilePath>(LocalText.Of("Locate {0}", filename), ValueKind.File(new FileRules(FileChoice.Open))).Ask(Some(doc)).Map(static file => file.To())
+                : StockDialog.File(LocalText.Of("Locate {0}", filename), new FileRules(FileChoice.Open), doc).Map(static file => file.To())
             from changed in targets.IterM(id => Calls.Of(() => RenderContent.FromId(doc, id)).Bind(texture =>
                 Contents.Edit(texture, Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))).Map(unit))
             from written in unless(legacy.IsEmpty,

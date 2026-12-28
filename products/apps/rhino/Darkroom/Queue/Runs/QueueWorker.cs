@@ -175,7 +175,7 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
     // --- [BATCHES]
 
     private IO<Unit> Running(RhinoDoc doc, LeaseScope<QueueJob, QueueProgress> scope)
-        => Prepare(doc, scope).Bind(first => Progresses.Metered<Unit>(new ProgressScope.AllDocuments(), nameof(Darkroom),
+        => Prepare(doc, scope).Bind(first => WorkProgress.Metered<Unit>(nameof(Darkroom),
             Job.Entries.Sum(static entry => (long)entry.Frames), meter => Batch(doc, scope, first, meter)));
 
     private IO<QueuePlan> Prepare(RhinoDoc doc, LeaseScope<QueueJob, QueueProgress> scope)

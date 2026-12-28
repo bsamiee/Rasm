@@ -15,6 +15,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
@@ -297,8 +298,8 @@ internal static class ArchPlacement {
                select unit))
            let format = RhinoQuantities.Of(run.Document)
            let final = new ArchState(placed.Arch, [], read.Metres)
-           from said in CommandRun.Tell($"{placed.Arch.Shape.Type.Title} · {ArchParameters.Span.Said(final, format)} · {ArchParameters.Rise.Said(final, format)}")
-           from told in placed.Refusals.IterM(refusal => CommandRun.Tell(refusal.Written(format)))
+           from said in Notice.Tell($"{placed.Arch.Shape.Type.Title} · {ArchParameters.Span.Said(final, format)} · {ArchParameters.Rise.Said(final, format)}")
+           from told in placed.Refusals.IterM(refusal => Notice.Tell(refusal.Written(format)))
            from stored in when(run.Mode is RunMode.Interactive, memory.Write(placed.Settings.Remembered(placed.Arch))).As()
            select unit;
 }

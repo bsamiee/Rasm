@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rhino;
@@ -261,10 +262,8 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
             .ValidateWith(commands.Choose(static command => command.Name).Strict())) >> (Stages.Edit(first, prompt, static _ => unit) with {
                 PropertiesAt = Some(properties),
                 Commands = commands,
-                Changed = (_, commit) => Commit(commit.Name, source.Write(commit)) >> Tell(commit.Name) >> resume,
+                Changed = (_, commit) => Commit(commit.Name, source.Write(commit)) >> Notice.Tell(commit.Name) >> resume,
                 Executed = _ => resume,
             }).Ask(Document));
     }
-
-    public static IO<Unit> Tell(string said) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(said).Local)).OnMainThread;
 }

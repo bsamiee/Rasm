@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.Traversals;
 using Rhino;
@@ -128,8 +129,8 @@ internal static class QueueCommands {
             .. Enum.GetValues<AnimationProperties.CaptureTypes>().Where(static kind => kind is not AnimationProperties.CaptureTypes.None)
                 .Select(kind => Row.Run<Menu>(kind.ToString(), menu => RenderQueue.AddedAnimation(doc, kind, menu.Draft).Map(unit))),
             Row.Run<Menu>("Preflight", menu => QueueChecks.Preflight(doc, menu.Queue).Bind(found =>
-                found.Found.IsEmpty ? CommandRun.Tell(Wording.Write(LocalText.Culture, "Night.RenderCount", ("count", menu.Queue.Entries.Count(static entry => entry.Active))))
-                    : found.Found.IterM(static finding => CommandRun.Tell(finding.Reason.Message)))),
+                found.Found.IsEmpty ? Notice.Tell(Wording.Write(LocalText.Culture, "Night.RenderCount", ("count", menu.Queue.Entries.Count(static entry => entry.Active))))
+                    : found.Found.IterM(static finding => Notice.Tell(finding.Reason.Message)))),
             Row.Change<Menu>(nameof(RunAct.Now), static menu => menu with { Act = Some<RunAct>(new RunAct.Now(menu.Draft)) }),
             Row.Choose<Menu, QueueTarget>(nameof(RunAct.Start), static menu => QueueTarget.All(menu.Queue.Output),
                 static (menu, target) => menu with { Act = Some<RunAct>(new RunAct.Start(target)) }) with {

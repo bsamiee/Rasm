@@ -19,6 +19,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Traversals;
@@ -54,7 +55,7 @@ internal static class ArchEditing {
                       from selected in Selected(run.Document, ids)
                       select ArchState.Selected(run.Document, ids.Head),
         static (run, source) => RowOptions(run.Document, source, commit =>
-            run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name))) with {
+            run.Commit(commit.Name, source.Write(commit)) >> Notice.Tell(commit.Name))) with {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
 
@@ -86,7 +87,7 @@ internal static class ArchEditing {
              from pieces in prepared.MapM(held => Loosened(run.Document, transaction, held.Source, held.Name, held.Members))
              from selected in Selected(run.Document, pieces.Flatten().Strict())
              select unit))
-         from told in CommandRun.Tell(said)
+         from told in Notice.Tell(said)
          select unit).Bracket(), CommandProperties.Of(Some(new StoneOutput()), [KeepOriginal])) {
         Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot", Icon = ArchesPlugIn.Icon("Stones") },
     };

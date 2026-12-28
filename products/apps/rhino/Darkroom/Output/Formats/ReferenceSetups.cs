@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
@@ -78,7 +79,7 @@ internal static class ReferenceSetups {
 
     private static IO<Unit> Kept(RhinoDoc doc, string name, Func<string, IO<Preset<ReferenceLighting>>> save) {
         string said = Said("Undo.Reference.Kept", name);
-        return Commits.Commit(doc, said, save(said).Map(static _ => unit), redraw: Some<Redraw>(new Redraw.Silent())).Map(static _ => unit) >> CommandRun.Tell(said);
+        return Commits.Commit(doc, said, save(said).Map(static _ => unit), redraw: Some<Redraw>(new Redraw.Silent())).Map(static _ => unit) >> Notice.Tell(said);
     }
 
     // --- [CHOICES]

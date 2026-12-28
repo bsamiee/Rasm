@@ -183,8 +183,8 @@ internal static class QueueChecks {
     private static IO<Unit> Relinked(RhinoDoc doc, string path, string file)
         => (from folder in IO.lift(() => (Conversions.Present(Utilities.FindFile(doc, path)) || Conversions.Present(Utilities.FindFile(doc, file)))
                  .Bind(static found => FilePath.From(found).ToOption()).Map(static found => found.Folder))
-            from shown in folder.Traverse(placed => new Notice.Toast(doc, new ViewportTarget.Active(),
-                Wording.Write(LocalText.Culture, "Check.Relinked", ("file", file), ("folder", placed.To()))).Show()).As()
+            from shown in folder.Traverse(placed => Notice.Toast(doc,
+                Wording.Write(LocalText.Culture, "Check.Relinked", ("file", file), ("folder", placed.To())))).As()
             select unit).OnMainThread;
 
     // --- [HANDOFF]

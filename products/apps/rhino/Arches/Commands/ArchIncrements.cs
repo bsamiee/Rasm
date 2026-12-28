@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino;
 
@@ -30,7 +31,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
         ])).Ask(run.Document)
         from saved in s_stored.Write(next)
         from changed in Applied(next)
-        from told in CommandRun.Tell((next.Enabled, next.PartsOfSpan) switch {
+        from told in Notice.Tell((next.Enabled, next.PartsOfSpan) switch {
             (true, true) => "Arch increments in parts of the span",
             (true, false) => "Arch increments in document units",
             (false, _) => "Arch increments off",

@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -253,7 +254,7 @@ internal static partial class QueueRun {
     private static IO<Unit> Packed(RhinoDoc doc, QueueJob job, QueueTarget.JobFile file)
         => from packed in job.Packed(doc, file.Folder, file.Stem)
            let text = Wording.Write(LocalText.Culture, "Queue.FileSaved", ("file", packed.File.To()))
-           from logged in IO.lift(() => RhinoApp.WriteLine(text)).OnMainThread
+           from logged in Notice.Tell(text)
            from panel in FinishingPanel.Interface.Show(doc)
            from told in panel.Session.Tell(new Rasm.Skia.Panels.Toast(text) {
                Action = Some((Wording.Write(LocalText.Culture, "Files.ShowInFinder"), FileViewer.Reveal([packed.File]))),

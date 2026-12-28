@@ -3,10 +3,10 @@ using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
@@ -111,7 +111,7 @@ internal static class MaterialBar {
                 View.Divider(PhysicalAxis.Horizontal),
                 Cell(ApplyTo, [], state.Reach.Caption(state), state.Reach.Count(state).ToString(LocalText.Culture), s_extent,
                     () => new Menu<StudioState>(Offered(ApplyTo, snapshot), snapshot))) : [],
-            .. Apply.Shown(state) ? Seq(Form.Button(Apply, snapshot)) : [],
+            .. Apply.Shown(state) ? Seq(Apply.Button(snapshot)) : [],
         ]) {
             Align = UnitPoint.Center,
             Gap = Gap.Inner,
@@ -175,7 +175,7 @@ internal static class MaterialBar {
         return (MaterialGallery.Picture(state, state.Shown).Map<View>(static picture => new LivePicture(picture))
             || state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
                 Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
-                    Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
+                    Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(physical.BaseColor.ToUnicolour()))),
                 }),
             })).Map(view => view with { BoxSizing = new BoxSizing(side, side) }).ToSeq();
     }

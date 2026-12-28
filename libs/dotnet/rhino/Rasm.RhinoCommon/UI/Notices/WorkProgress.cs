@@ -12,12 +12,6 @@ namespace Rasm.RhinoCommon.UI.Notices;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record ProgressScope {
-    public sealed record Document(RhinoDoc Target) : ProgressScope;
-
-    public sealed record AllDocuments : ProgressScope;
-}
-
 public sealed class WorkProgress<T>(long total) : IProgress<int>, IProgress<(int Done, string Stage)> where T : notnull {
     private readonly Atom<(Option<Progress.Running> Running, Option<string> Stage)> _work = Atom((Option<Progress.Running>.None, Option<string>.None));
 
@@ -44,7 +38,7 @@ public sealed class WorkProgress<T>(long total) : IProgress<int>, IProgress<(int
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Progresses {
+public static class WorkProgress {
     private sealed class Meter {
         private readonly uint _serial;
         private readonly Preference<IO<Unit>> _display;
@@ -81,13 +75,11 @@ public static class Progresses {
     private static readonly ConditionalWeakTable<RhinoDoc, Meter> s_meters = [];
     private static readonly Preference<IO<Unit>> s_taskbars = Notice.Display(IO.lift(static () => Taskbar.SetProgress(TaskbarProgressState.None)));
 
-    public static IO<T> Metered<T>(ProgressScope scope, string label, long total, Func<WorkProgress<T>, IO<T>> work, Option<HostEvent<Unit>> cancel = default) where T : notnull
+    public static IO<T> Metered<T>(
+        string label, long total, Func<WorkProgress<T>, IO<T>> work, Option<RhinoDoc> document = default, Option<HostEvent<Unit>> cancel = default) where T : notnull
         => (from progress in IO.lift(() => new WorkProgress<T>(total))
             let show = fun((RhinoDoc doc) => s_meters.GetValue(doc, static open => new Meter(open.RuntimeSerialNumber)).Show(label, progress))
-            from metered in (scope switch {
-                ProgressScope.Document { Target: var doc } => show(doc),
-                ProgressScope.AllDocuments => DocumentEvents.Each(show, HeadlessSources.None),
-            }).OnMainThread
+            from metered in document.Map(show).IfNone(() => DocumentEvents.Each(show, HeadlessSources.None)).OnMainThread
             from taskbar in Follow(s_taskbars, progress.Changed, unitIO, progress.Reading.Bind(static reading => IO.lift(() =>
                 reading.Running.Bind(static running => running.Share).Match(
                     Some: static share => Taskbar.SetProgress(TaskbarProgressState.Progress, (float)share),

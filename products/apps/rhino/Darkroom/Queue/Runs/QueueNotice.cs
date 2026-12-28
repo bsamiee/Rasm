@@ -100,20 +100,20 @@ internal sealed partial class NoticeSender(HttpClient client) {
         => delivery | @catch(static error => !error.Is(Errors.Cancelled) && !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)));
 
     private static IO<Unit> Posted(QueueNotice notice, string title, string description, Option<(string Caption, IO<Unit> Run)> action, Option<RhinoDoc> document)
-        => from posted in new Notice.Posted(raised => {
+        => from posted in Notice.Post(raised => {
             (raised.Title, raised.Message, raised.SeverityLevel) = (title, description, notice.Severity);
             action.Iter(held => {
                 raised.ConfirmButtonTitle = held.Caption;
                 raised.ButtonClicked = clicked => Conversions.Present(clicked is ButtonType.Confirm, held.Run)
                     .Iter(static run => ignore(Session.StartAsync(run)));
             });
-        }) { Reveals = Some(FinishingPanel.Definition) }.Show().Scoped().OnMainThread
+        }, reveals: FinishingPanel.Definition).Scoped().OnMainThread
            from active in IO.lift(() => document.Bind(doc => Optional(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber)))).OnMainThread
            from told in active.Traverse(doc => iff(
                IO.lift(() => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber).OnMainThread
                    .Bind(static current => current ? FinishingPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread : IO.pure(value: false)),
                FinishingPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
-               new Notice.Toast(doc, new ViewportTarget.Active(), description).Show().Map(static _ => unit)).As()).As()
+               Notice.Toast(doc, description)).As()).As()
            select unit;
 
     private IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string title, string description)

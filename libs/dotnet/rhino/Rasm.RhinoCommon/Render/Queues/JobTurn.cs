@@ -150,7 +150,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             from closing in DocumentEvents.Closing.In(doc).Within(_ => _yields.SwapIO(_ => RhinoApp.IsClosing) >> Stopped)
             from job in work.Opened(doc, Job, State)
             from rendered in RhinoApp.IsRunningHeadless ? Batched(scope, doc, job, new WorkProgress<Unit>(record.Frames))
-                : Progresses.Metered<Unit>(new ProgressScope.AllDocuments(), record.Title, record.Frames, meter => Batched(scope, doc, job, meter))
+                : WorkProgress.Metered<Unit>(record.Title, record.Frames, meter => Batched(scope, doc, job, meter))
             from finished in work.Closed(doc, Job, State)
             select (WorkOutcome)new WorkOutcome.Complete()).Bracket()
             | @catch(error => error.Is(Errors.Cancelled) && _yields.Value, static _ => IO.pure(Yielded))

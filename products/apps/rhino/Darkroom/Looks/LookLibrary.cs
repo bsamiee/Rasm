@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
@@ -154,7 +155,7 @@ internal sealed record LookLibrary {
                        .Bind(next => Saved.Save(Some(doc), next, Some(name))).Map(static _ => unit),
                    LookEdit.Deleted => Changed(edit, held, static preset => preset).Bind(preset => Saved.Delete(Some(doc), preset, Some(name))),
                }
-               from told in IO.lift(() => RhinoApp.WriteLine(name)).OnMainThread
+               from told in Notice.Tell(name)
                select unit;
 
         static IO<Preset<SavedLook>> Changed(LookEdit edit, Option<Preset<SavedLook>> held, Func<Preset<SavedLook>, Fin<Preset<SavedLook>>> change)
@@ -170,7 +171,7 @@ internal sealed record LookLibrary {
            from kept in Kept(doc, name, effects.Match(
                Some: chain => Saved.Add(Some(doc), stem, location, new SavedLook(chain), Some(name)),
                None: () => Saved.Import(Some(doc), path, location, Some(name))))
-           from told in IO.lift(() => RhinoApp.WriteLine(name)).OnMainThread
+           from told in Notice.Tell(name)
            select unit;
 
     internal static IO<Unit> Export(Look look, FilePath path) => IO.lift(look.Preset).Bind(preset => Saved.Export(preset, path));

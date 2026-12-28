@@ -13,7 +13,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
@@ -23,6 +22,7 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
@@ -74,7 +74,7 @@ internal static class PanelInterface {
         });
 
     private static IO<Unit> Notify(RhinoDoc document, string message)
-        => new Notice.Toast(document, new ViewportTarget.Active(), message).Show().Map(unit);
+        => Notice.Toast(document, message);
 
     internal static Arrangement.Sheets Sheets { get; } = new(
         new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
@@ -183,7 +183,7 @@ internal static class PanelInterface {
             } : form),
             _ when !look => RenderPanel(workspace, form.State, new View.Flex(PhysicalAxis.Vertical,
                 workspace.Picture.Frame.IsSome ? form : EmptyPicture(workspace, form.State, look: false),
-                Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Picture.Materials"), workspace => OpenMaterials(workspace.Document, culture)), form.State),
+                Row.Run<Workspace>(Wording.Write(culture, "Picture.Materials"), workspace => OpenMaterials(workspace.Document, culture)).Button(form.State),
                 new Form<Workspace>(form.State, SceneLightRows.Lights) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures }) { Gap = Gap.Group }),
             _ when finding && workspace.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when workspace.Picture.Frame.IsNone => RenderPanel(workspace, form.State, EmptyPicture(workspace, form.State, look: true)),
@@ -234,7 +234,7 @@ internal static class PanelInterface {
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             },
             new View.Text(Wording.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
-            .. look ? Seq(Form.Button(Find.Styled(icon: Overlays.IconFor("Looks")) with { Name = Wording.Write(culture, "Picture.Browse") }, state))
+            .. look ? Seq((Find.Styled(icon: Overlays.IconFor("Looks")) with { Name = Wording.Write(culture, "Picture.Browse") }).Button(state))
                 : [],
         ]) { Gap = Gap.Inset };
     }
@@ -245,7 +245,7 @@ internal static class PanelInterface {
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
             .. next.Map(operation => {
-                View action = Form.Button(operation, state);
+                View action = operation.Button(state);
                 return Seq(Rule(PhysicalAxis.Horizontal), action with {
                     Style = action.Style with { Role = s_render },
                     BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })),

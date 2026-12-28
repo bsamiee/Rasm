@@ -143,7 +143,7 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
                 None: () => scripted
                     ? Typed(doc, prompt, request with { Entry = TextEntry.Literal }, answered)
                     : IO.lift(() => request.Default.Traverse(static held => FilePath.From(held)).As())
-                    .Bind(current => new ValueDialog<FilePath>(LocalText.Of(prompt.Text), ValueKind.File(rules)) { Initial = current }.Ask(Some(doc)))
+                    .Bind(current => StockDialog.File(prompt.Text, rules, doc, current))
                     .Map(static chosen => chosen.To())
                     .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path))))))).OnMainThread;
     }
@@ -198,7 +198,7 @@ public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request
 
     private IO<T> Queued(RhinoDoc doc, string prompt, (int Count, TimeProvider Clock) concurrency) {
         IO<T> Run(WorkProgress<T> progress) => BackgroundWork.Run(doc, prompt, concurrency.Count, concurrency.Clock, IO.lift(() => Work(progress)).Flatten());
-        return Meter.Match(Some: meter => Progresses.Metered<T>(new ProgressScope.Document(doc), meter, Total, Run), None: () => Run(new WorkProgress<T>(Total)));
+        return Meter.Match(Some: meter => WorkProgress.Metered<T>(meter, Total, Run, doc), None: () => Run(new WorkProgress<T>(Total)));
     }
 
     private IO<T> Waited(RhinoDoc doc, string prompt)

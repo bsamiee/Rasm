@@ -86,8 +86,7 @@ internal static class FrameControls {
                     .IfNone(() => Wording.Write(culture, "Frame.Density")), held =>
                 from defaults in RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => PrintResolution.Of(settings)))
                 let density = print.IfNone(defaults)
-                from changed in new ValueDialog<double>(LocalText.Of(Wording.Write(culture, "Frame.Density")),
-                    new ValueKind<double>.Number(Scale.Free.Above(1d))) { Initial = Some(density.PerInch) }.Ask(Some(held.Document))
+                from changed in StockDialog.Number(Wording.Write(culture, "Frame.Density"), Scale.Free.Above(1d), held.Document, Some(density.PerInch))
                 from sized in frame.Ratio is FrameRatio.Paper paper ? Choose(held, paper with { Dpi = changed })
                     : Sized(held, fixedOutput with { Print = Some(density with { PerInch = changed }) }, culture)
                 select unit),

@@ -18,7 +18,7 @@ public sealed class NoticeTests {
                     Enabled = Some(new Condition<Option<RhinoDoc>>(_ => checkedPlatforms.SwapIO(held => held.TryAdd(platform)).Map(static _ => true))),
                 }),
             });
-        await RhinoHost.RunAsync(RhinoHost.Bound(new Notice.Tray(nameof(NoticeTests), [links]).Show()));
+        await RhinoHost.RunAsync(RhinoHost.Bound(Notice.Tray(nameof(NoticeTests), [links])));
         Assert.Equal(OperatingSystem.IsMacOS() ? HostPlatforms.Mac : HostPlatforms.Windows, Assert.Single(checkedPlatforms.Value));
     }
 }

@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
@@ -38,12 +39,12 @@ internal static class CameraNavigation {
     }
 
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<Option<Visit>>> s_navigation = [];
+    private static readonly SliderStyle s_frames = new() { Caption = CaptionPlace.Trailing, Band = AxisRange.Validated(0.3f, 0.7f).ThrowIfFail() };
 
     internal static IO<Unit> Start(RhinoDoc doc, string message, IO<Unit> work)
         => IO.lift(() => ignore(Session.StartAsync(
             (work | @catch(static error => error.Is(Errors.Cancelled) || error.HasException<OperationCanceledException>(), static _ => unitIO)
-                  | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => new Notice.Toast(doc,
-                      new ViewportTarget.Active(), error.Message).Show().Map(unit))).Bracket(), Wording.Write(LocalText.Culture, message))));
+                  | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => Notice.Toast(doc, error.Message))).Bracket(), Wording.Write(LocalText.Culture, message))));
 
     internal static Seq<View> Controls(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview)
         => Frame(workspace, entry, series, preview).Cons(preview.Match(
@@ -69,12 +70,10 @@ internal static class CameraNavigation {
             : Bound.OnCommit(key, name, at, frame => Seek(workspace.Document, entry, frame - 1)))
             .Within(1d, int.Max(2, frames));
         View head = series.Sequence.Kind is AnimationKind.Keyframes keys
-            ? new View.Flex(PhysicalAxis.Vertical, PanelLayout.Line(caption, new Slider<int>(bound) {
-                Presentation = Some<Func<(View Track, View Entry), View>>(static field => field.Entry),
-            }), KeyTimeline(workspace, entry, keys, frames, bound, playing)) {
+            ? new View.Flex(PhysicalAxis.Vertical, PanelLayout.Line(caption, new Slider<int>(bound) { Kind = ControlKind.Text }), KeyTimeline(workspace, entry, keys, frames, bound, playing)) {
                 Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal)
-            : PanelLayout.Line(caption, new Slider<int>(bound) { Filled = false, Ends = true }.Stretched(PhysicalAxis.Horizontal));
+            : PanelLayout.Line(caption, new Slider<int>(bound) { Ends = true }.Styled(s_frames).Stretched(PhysicalAxis.Horizontal));
         return new View.Flex(PhysicalAxis.Vertical,
             head,
             new View.Flex(PhysicalAxis.Horizontal,

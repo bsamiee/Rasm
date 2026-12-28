@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
@@ -18,98 +17,85 @@ using static Rhino.Runtime.Notifications.NotificationCenter;
 
 namespace Rasm.RhinoCommon.UI.Notices;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-public closed record Notice {
-    public sealed record Status(string Text) : Notice;
-
-    public sealed record Distance(RhinoDoc Document, UnitsNet.Length Of) : Notice;
-
-    public sealed record Position(Point3d At) : Notice;
-
-    public sealed record Number(double Value) : Notice;
-
-    public sealed record Badge(string Label) : Notice;
-
-    public sealed record Toast(RhinoDoc Document, ViewportSet Views, string Text) : Notice {
-        public Option<int> TextHeight { get; init; }
-        public Option<System.Drawing.PointF> At { get; init; }
-    }
-
-    public sealed record Posted(Action<Rhino.Runtime.Notifications.Notification> Write) : Notice {
-        public Option<IconResource> Icon { get; init; }
-        public Option<HostView.Panel> Reveals { get; init; }
-    }
-
-    public sealed record TextWindow(LocalizeStringPair Title, string Text) : Notice;
-
-    public sealed record Tray(CommandPresentation Presentation, Seq<Seq<CommandItem<IO<Unit>>>> Groups) : Notice {
-        public Option<CommandItem<IO<Unit>>.Run> Primary { get; init; }
-    }
-
+public static class Notice {
     private static readonly Preference<IO<Unit>> s_messages = Display(IO.lift(StatusBar.ClearMessagePane));
     private static readonly Preference<Option<string>> s_badges = Preference.Of(IO.lift(static () => Optional(Application.Instance.BadgeLabel)),
         static value => IO.lift(() => { Application.Instance.BadgeLabel = value.ValueUnsafe(); }));
 
-    public IO<Option<Rhino.Runtime.Notifications.Notification>> Show()
-        => (this switch {
-            Status { Text: var text } => Transient(s_messages.Held(IO.lift(() => StatusBar.SetMessagePane(LocalText.Of(text).Local)))),
-            Distance { Document: var doc, Of: var distance } => Transient(IO.lift(() => StatusBar.SetDistancePane(Quantities.As(distance, doc.ModelUnits)))),
-            Position { At: var point } => Transient(IO.lift(() => StatusBar.SetPointPane(point))),
-            Number { Value: var value } => Transient(IO.lift(() => StatusBar.SetNumberPane(value))),
-            Badge { Label: var label } => Transient(s_badges.Held(Some(label))),
-            Toast toast => Transient(
-                from valid in IO.lift(() => Fault.Unless(toast.At.IsNone || toast.TextHeight.IsSome, RhinoReason.Unsupported, (toast.At, toast.TextHeight)))
-                from rows in Viewports.Resolve(toast.Document, toast.Views)
-                let text = LocalText.Of(toast.Text).Local
-                from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => toast.TextHeight.Match(
-                    Some: height => toast.At.Match<Fin<uint>>(Some: at => view.ShowToast(text, height, at), None: () => view.ShowToast(text, height)),
-                    None: () => view.ShowToast(text))).As())
-                select unit),
-            Posted posted => Scopes.Owned(Raised(posted)).Map(static raised => Some(raised.Value)),
-            TextWindow { Title: var title, Text: var text } => Transient(StockDialog.Attended >> IO.lift(() => Dialogs.ShowTextDialog(text, title.Local))),
-            Tray tray => Transient(Scopes.Owned(Trayed(tray)).Map(unit)),
-        }).OnMainThread;
+    public static IO<Unit> Tell(string text) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(text).Local)).OnMainThread;
 
-    public static IO<Unit> Revise(Rhino.Runtime.Notifications.Notification notification, Action<Rhino.Runtime.Notifications.Notification> write)
-        => IO.lift(() => ExecuteAssemblyProtectedCode(() => write(notification))).OnMainThread;
+    // --- [STATUS_BAR]
 
-    private static IO<Option<Rhino.Runtime.Notifications.Notification>> Transient(IO<Unit> show) => show.Map(static _ => Option<Rhino.Runtime.Notifications.Notification>.None);
+    public static IO<Unit> Status(string text) => s_messages.Held(IO.lift(() => StatusBar.SetMessagePane(LocalText.Of(text).Local))).OnMainThread;
+
+    public static IO<Unit> Distance(RhinoDoc doc, UnitsNet.Length distance) => IO.lift(() => StatusBar.SetDistancePane(Quantities.As(distance, doc.ModelUnits))).OnMainThread;
+
+    public static IO<Unit> Position(Point3d point) => IO.lift(() => StatusBar.SetPointPane(point)).OnMainThread;
+
+    public static IO<Unit> Number(double value) => IO.lift(() => StatusBar.SetNumberPane(value)).OnMainThread;
 
     internal static Preference<IO<Unit>> Display(IO<Unit> clear) {
         Atom<IO<Unit>> active = Atom(clear);
         return Preference.Of(active.ValueIO, next => active.SwapIO(_ => next).Map(unit) >> next);
     }
 
-    private static IO<Rhino.Runtime.Notifications.Notification> Raised(Posted posted)
-        => from raised in Scopes.Acquired(IO.lift(() => ExecuteAssemblyProtectedCode(() => {
-            Rhino.Runtime.Notifications.Notification notice = new([typeof(Notice).Assembly]);
-            posted.Write(notice);
-            Notifications.Add(notice);
-            return notice;
-        })), held => Revise(held, static notice => Notifications.Remove(notice)))
-           from banner in unless(Application.Instance.IsActive, Bannered(raised, posted)).As()
-           select raised;
+    // --- [VIEWPORTS]
 
-    private static IO<Unit> Bannered(Rhino.Runtime.Notifications.Notification raised, Posted posted)
-        => from image in posted.Icon.Traverse(static icon => Icons.Frames(icon, IconSlot.Banner)).As()
+    public static IO<Unit> Toast(
+        RhinoDoc doc, string text, Option<ViewportSet> views = default, Option<int> height = default, Option<System.Drawing.PointF> at = default)
+        => (from valid in IO.lift(() => Fault.Unless(at.IsNone || height.IsSome, RhinoReason.Unsupported, (at, height)))
+            from rows in Viewports.Resolve(doc, views.IfNone(static () => new ViewportTarget.Active()))
+            let said = LocalText.Of(text).Local
+            from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => height.Match(
+                Some: tall => at.Match<Fin<uint>>(Some: place => view.ShowToast(said, tall, place), None: () => view.ShowToast(said, tall)),
+                None: () => view.ShowToast(said))).As())
+            select unit).OnMainThread;
+
+    // --- [NOTIFICATIONS]
+
+    public static IO<Rhino.Runtime.Notifications.Notification> Post(
+        Action<Rhino.Runtime.Notifications.Notification> write, Option<IconResource> icon = default, Option<HostView.Panel> reveals = default)
+        => Scopes.Owned(
+            from raised in Scopes.Acquired(IO.lift(() => ExecuteAssemblyProtectedCode(() => {
+                Rhino.Runtime.Notifications.Notification notice = new([typeof(Notice).Assembly]);
+                write(notice);
+                Notifications.Add(notice);
+                return notice;
+            })), static held => Revise(held, static notice => Notifications.Remove(notice)))
+            from banner in unless(Application.Instance.IsActive, Bannered(raised, icon, reveals)).As()
+            select raised).Map(static raised => raised.Value).OnMainThread;
+
+    public static IO<Unit> Revise(Rhino.Runtime.Notifications.Notification notification, Action<Rhino.Runtime.Notifications.Notification> write)
+        => IO.lift(() => ExecuteAssemblyProtectedCode(() => write(notification))).OnMainThread;
+
+    private static IO<Unit> Bannered(Rhino.Runtime.Notifications.Notification raised, Option<IconResource> icon, Option<HostView.Panel> reveals)
+        => from image in icon.Traverse(static art => Icons.Frames(art, IconSlot.Banner)).As()
            from banner in Scopes.Acquired(IO.lift(() => new Notification {
                Title = raised.Title,
                Message = (Conversions.Present(raised.Description) | Optional(raised.Message)).ValueUnsafe(),
-               UserData = Conversions.Unset(posted.Reveals.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))),
+               UserData = Conversions.Unset(reveals.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))),
                ContentImage = image.ValueUnsafe(),
            }), static notice => IO.lift(notice.Dispose).OnMainThread)
            from shown in IO.lift(() => banner.Show())
            select unit;
 
-    private static IO<Unit> Trayed(Tray tray)
-        => from indicator in Scopes.Acquired(IO.lift(() => new TrayIndicator { Title = tray.Presentation.Text }), static tray => IO.lift(tray.Dispose).OnMainThread)
-           from themed in tray.Presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
-           let primary = tray.Primary.Filter(static run => run.Presentation.Platforms.IsCurrent)
-           let configured = new CommandMenu<IO<Unit>>(tray.Groups, static (_, action) => action)
+    // --- [DESKTOP]
+
+    public static IO<Unit> Badge(string label) => s_badges.Held(Some(label)).OnMainThread;
+
+    public static IO<Unit> Tray(CommandPresentation presentation, Seq<Seq<CommandItem<IO<Unit>>>> items, Option<CommandItem<IO<Unit>>.Run> primary = default)
+        => Scopes.Owned(Trayed(presentation, items, primary)).Map(static _ => unit).OnMainThread;
+
+    private static IO<Unit> Trayed(CommandPresentation presentation, Seq<Seq<CommandItem<IO<Unit>>>> items, Option<CommandItem<IO<Unit>>.Run> pressed)
+        => from indicator in Scopes.Acquired(IO.lift(() => new TrayIndicator { Title = presentation.Text }), static held => IO.lift(held.Dispose).OnMainThread)
+           from themed in presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
+           let primary = pressed.Filter(static run => run.Presentation.Platforms.IsCurrent)
+           let configured = new CommandMenu<IO<Unit>>(items, static (_, action) => action)
            let hasMenu = !configured.Entries.IsEmpty
            let inMenu = hasMenu && OperatingSystem.IsMacOS()
-           let arranged = inMenu ? configured with { Groups = primary.Map<CommandItem<IO<Unit>>>(static run => run).ToSeq().Cons(tray.Groups) } : configured
+           let arranged = inMenu ? configured with { Groups = primary.Map<CommandItem<IO<Unit>>>(static run => run).ToSeq().Cons(items) } : configured
            from menu in Conversions.Present(hasMenu, arranged).Traverse(static menu => menu.Create).As()
            from assigned in menu.Match(
                Some: held => Scopes.Changed(() => indicator.Menu, next => indicator.Menu = next, held),

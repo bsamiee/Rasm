@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.Traversals;
 using Rhino;
@@ -72,8 +73,8 @@ internal static class RenderPreview {
                        .Bind(rendered => KeptFrames.Patch(source, prior, rendered, region, settings.KeptSide, Some(stamp))))
                from shown in ShowPrint(doc, merged, replaced: Some(source))
                let share = (double)region.Width * region.Height / ((double)prior.Extent.Width * prior.Extent.Height)
-               from said in IO.lift(() => RhinoApp.WriteLine(Wording.Write(LocalText.Culture, "Pill.Repaired",
-                   ("share", share.ToString("P0", LocalText.Culture))))).OnMainThread
+               from said in Notice.Tell(Wording.Write(LocalText.Culture, "Pill.Repaired",
+                   ("share", share.ToString("P0", LocalText.Culture))))
                select unit)
            select unit;
 

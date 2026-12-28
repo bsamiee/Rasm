@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Storage.Files;
@@ -135,7 +136,7 @@ internal static class GradeCommands {
            from committed in when(next != before,
                run.Commit(name, StackEffect.Of<GradeEffect>(run.Document).Write(new Commit<EffectChain>(name,
                    current => Fault.Unless(current == before, RhinoReason.Mismatched, name).Map(_ => next))))
-               >> CommandRun.Tell(name)).As()
+               >> Notice.Tell(name)).As()
            select unit;
 
     private static Fin<EffectChain> Applied(EffectChain before, EffectEdit edit)
@@ -162,7 +163,7 @@ internal static class GradeCommands {
     internal static IO<Unit> Export(RhinoDoc doc, Look look)
         => from file in LookFile(doc, FileChoice.Save)
            from written in LookLibrary.Export(look, file)
-           from said in CommandRun.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
+           from said in Notice.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
            select unit;
 
     private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice) {
@@ -197,7 +198,7 @@ internal static class GradeCommands {
         => (Chosen(run.Document, prompt, commands, static command => command.Verb).Bind(static command => command.Work)
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
                 error => IO.lift(() => Wording.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
-                    .Bind(CommandRun.Tell) >> IO.fail<Unit>(error)))
+                    .Bind(Notice.Tell) >> IO.fail<Unit>(error)))
             .OnMainThread;
 
     internal static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
