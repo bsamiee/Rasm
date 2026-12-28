@@ -443,12 +443,12 @@
             {
                 "stage": "material_bed",
                 "base": "stone_mastic_asphalt",
-                "fines": { "body": { "color": [0.071, 0.046, 0.034] }, "skin": { "thickness": 0 }, "mottle": 0.065, "speckle": 0.255, "pitch": 0.013, "relief": 0.000252, "hurst": 0.52 },
-                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0012, "proud": 0.2 }, "film": 0.000029, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.81 }
+                "fines": { "body": { "color": [0.071, 0.046, 0.034] }, "skin": { "thickness": 0 }, "mottle": 0.065, "speckle": 0.255, "pitch": 0.013, "relief": 0.00014000000000000001, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0034500000000000004, "recess": 0.00124, "proud": 0.11 }, "film": 0.000029, "adhesion": 0.3, "stripping": 0.041, "roughness": 0.81 }
             },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 },
-            { "stage": "material_stain", "base": "old_oil" },
-            { "stage": "material_litter", "base": "stray_gravel", "debris": { "stone": { "matrix": { "body": { "color": [0.125, 0.047, 0.024] } }, "heap": { "share": 0.017 } } } }
+            { "stage": "material_stain", "base": "old_oil", "spacing": 0.112, "size": 0.024, "raggedness": 0.34 },
+            { "stage": "material_litter", "base": "stray_gravel", "debris": { "stone": { "matrix": { "body": { "color": [0.125, 0.047, 0.024] } }, "heap": { "share": 0.033 }, "piece": { "base": "gravel_stone", "length": 0.024, "thickness": 0.0042 }, "variety": 0.64 } } }
         ]
     },
     {
@@ -459,26 +459,24 @@
             {
                 "stage": "material_bed",
                 "base": "stone_mastic_asphalt",
-                "fines": { "body": { "color": [0.103, 0.163, 0.105] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.000456, "hurst": 0.52 },
-                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0031, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+                "fines": { "body": { "color": [0.061, 0.107, 0.068] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.12, "pitch": 0.0075, "relief": 0.000158, "hurst": 0.52 },
+                "stones": {
+                    "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.865, "clustering": { "contrast": 0.018 } }, "parts": [{ "name": "granite", "kind": { "base": "granite", "body": { "color": [0.132, 0.206, 0.133] }, "figure": { "color": [0.158, 0.235, 0.163] } }, "share": 1 }] },
+                    "exposure": { "cut": 0.0039, "recess": 0.00155, "proud": 0.16 },
+                    "film": 0,
+                    "adhesion": 0.3,
+                    "stripping": 0,
+                    "roughness": 0.8
+                }
             },
             {
                 "stage": "material_layer",
                 "name": "stripe",
-                "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 2.15H2.5", "width": 1, "reach": 0.064, "period": [2.5, 2.5] },
-                    "knots": [
-                        [0.053, 1],
-                        [0.055, 0]
-                    ]
-                },
+                "share": { "field": { "stage": "field_stroke", "waypoints": "M0 2.15H2.5", "width": 1, "reach": 0.064, "period": [2.5, 2.5] }, "knots": [[0.053, 1], [0.055, 0]] },
                 "thickness": 0.0012,
                 "leveling": 0.24,
                 "blend": 0,
-                "with": [
-                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
-                    { "stage": "material_beads", "base": "road" }
-                ]
+                "with": [{ "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 }, { "stage": "material_beads", "base": "road" }]
             }
         ]
     },
@@ -490,8 +488,15 @@
             {
                 "stage": "material_bed",
                 "base": "stone_mastic_asphalt",
-                "fines": { "body": { "color": [0.365, 0.263, 0.143] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.0005, "hurst": 0.52 },
-                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0034, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+                "fines": { "body": { "color": [0.173, 0.132, 0.066] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.12, "pitch": 0.0075, "relief": 0.000158, "hurst": 0.52 },
+                "stones": {
+                    "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.865, "clustering": { "contrast": 0.018 } }, "parts": [{ "name": "granite", "kind": { "base": "granite", "body": { "color": [0.351, 0.259, 0.136] }, "figure": { "color": [0.423, 0.307, 0.181] } }, "share": 1 }] },
+                    "exposure": { "cut": 0.0039, "recess": 0.00155, "proud": 0.26 },
+                    "film": 0,
+                    "adhesion": 0.3,
+                    "stripping": 0,
+                    "roughness": 0.8
+                }
             }
         ]
     },
@@ -503,26 +508,24 @@
             {
                 "stage": "material_bed",
                 "base": "stone_mastic_asphalt",
-                "fines": { "body": { "color": [0.117, 0.044, 0.041] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.000412, "hurst": 0.52 },
-                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0028, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+                "fines": { "body": { "color": [0.062, 0.019, 0.017] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.12, "pitch": 0.0075, "relief": 0.000158, "hurst": 0.52 },
+                "stones": {
+                    "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.865, "clustering": { "contrast": 0.018 } }, "parts": [{ "name": "granite", "kind": { "base": "granite", "body": { "color": [0.142, 0.052, 0.042] }, "figure": { "color": [0.19, 0.072, 0.052] } }, "share": 1 }] },
+                    "exposure": { "cut": 0.0039, "recess": 0.00155, "proud": 0.17 },
+                    "film": 0,
+                    "adhesion": 0.3,
+                    "stripping": 0,
+                    "roughness": 0.8
+                }
             },
             {
                 "stage": "material_layer",
                 "name": "stripe",
-                "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 2.15H2.5", "width": 1, "reach": 0.064, "period": [2.5, 2.5] },
-                    "knots": [
-                        [0.053, 1],
-                        [0.055, 0]
-                    ]
-                },
+                "share": { "field": { "stage": "field_stroke", "waypoints": "M0 2.15H2.5", "width": 1, "reach": 0.064, "period": [2.5, 2.5] }, "knots": [[0.053, 1], [0.055, 0]] },
                 "thickness": 0.0012,
                 "leveling": 0.24,
                 "blend": 0,
-                "with": [
-                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
-                    { "stage": "material_beads", "base": "road" }
-                ]
+                "with": [{ "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 }, { "stage": "material_beads", "base": "road" }]
             }
         ]
     },
@@ -549,8 +552,8 @@
             {
                 "stage": "material_bed",
                 "base": "stone_mastic_asphalt",
-                "fines": { "body": { "color": [0.071, 0.053, 0.043] }, "skin": { "thickness": 0 }, "mottle": 0.036, "speckle": 0.15, "pitch": 0.011, "relief": 0.000237, "hurst": 0.52 },
-                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.00113, "proud": 0.19 }, "film": 0.00004, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.76 }
+                "fines": { "body": { "color": [0.071, 0.053, 0.043] }, "skin": { "thickness": 0 }, "mottle": 0.036, "speckle": 0.134, "pitch": 0.006, "relief": 0.00011899999999999999, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0023, "recess": 0.0008399999999999999, "proud": 0.1 }, "film": 0.00004, "adhesion": 0.3, "stripping": 0.002, "roughness": 0.76 }
             },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 8 }
         ]
@@ -563,10 +566,17 @@
             {
                 "stage": "material_bed",
                 "base": "stone_mastic_asphalt",
-                "fines": { "body": { "color": [0.465, 0.344, 0.228] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.000323, "hurst": 0.52 },
-                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0022, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+                "fines": { "body": { "color": [0.446, 0.349, 0.228] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.000163, "hurst": 0.52 },
+                "stones": {
+                    "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } },
+                    "exposure": { "cut": 0.004200000000000001, "recess": 0.0016699999999999998, "proud": 0.18 },
+                    "film": 0.00001,
+                    "adhesion": 0.3,
+                    "stripping": 0.105,
+                    "roughness": 0.8
+                }
             },
-            { "stage": "material_abrasion", "base": "driven", "years": 5 }
+            { "stage": "material_abrasion", "base": "driven", "years": 1 }
         ]
     },
     {
@@ -578,17 +588,18 @@
             {
                 "stage": "material_bed",
                 "base": "stone_mastic_asphalt",
-                "fines": { "body": { "color": [0.113, 0.071, 0.05] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.43, "pitch": 0.012, "relief": 0.000462, "hurst": 0.52 },
+                "fines": { "body": { "color": [0.113, 0.071, 0.05] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.16, "pitch": 0.012, "relief": 0.00016, "hurst": 0.52 },
                 "stones": {
-                    "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } }, "parts": { "ironstone": { "share": 0.25 }, "limestone": { "share": 0.13 }, "basalt": { "share": 0.23 } } },
-                    "exposure": { "cut": 0.0015, "recess": 0.0022, "proud": 0.37 },
+                    "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } }, "parts": { "ironstone": { "share": 0.25 }, "limestone": { "share": 0.28 }, "basalt": { "share": 0.23 } } },
+                    "exposure": { "cut": 0.0036, "recess": 0.00145, "proud": 0.14 },
                     "film": 0.000003,
                     "adhesion": 0.3,
-                    "stripping": 0.008,
+                    "stripping": 0.49,
                     "roughness": 0.83
                 }
             },
-            { "stage": "material_abrasion", "base": "driven", "years": 12 }
+            { "stage": "material_abrasion", "base": "driven", "years": 12 },
+            { "stage": "material_fractures", "base": "load_cracks", "network": { "spacing": 2.45, "length": 1.62, "aperture": 0.0018, "depth": 0.004, "turn": 0.28, "share": 0.38 }, "chips": { "share": 0.015 } }
         ]
     },
     {
