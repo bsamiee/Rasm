@@ -116,7 +116,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
             toSeq((tables.Choose(table => table.Former.Map(former => Altered(Phase.Rename, table.Name,
                         $"ALTER TABLE {former.Quoted()} RENAME TO {table.Name.Quoted()}")))
                     + changes.Bind(static change => change.Steps)
-                    + retired.Filter(row => row.Kind is SqliteObjectKind.Lexical || (row.Kind is SqliteObjectKind.Vector && Vec0.IsSome))
+                    + retired.Filter(row => row.Kind is SqliteObjectKind.View or SqliteObjectKind.Lexical || (row.Kind is SqliteObjectKind.Vector && Vec0.IsSome))
                         .Map(static row => Altered(Phase.Drop, row.Name, row.Dropped))
                     + toSeq(Retired).Filter(name => live.ContainsKey(name.IdentifierKey()) && !declared.Contains(name.IdentifierKey()))
                         .Map(static name => Altered(Phase.Retire, name, $"DROP TABLE {name.Quoted()}")))
@@ -169,6 +169,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
             (false, _) => "NOT NULL column has no DEFAULT for existing rows",
         }))
             + applied.Bind(static edit => Replaced(edit.Was, edit.Now))
+            + recorded.Filter(row => !rebuild.IsEmpty && row.Kind is SqliteObjectKind.View).Map(static row => Altered(Phase.Detach, row.Path, row.Dropped))
             + rebuild
             + (refill ? table.Refills(hasVec0).Map(static statement => Altered(Phase.Refill, statement.Name, statement.Sql)) : []);
     }
@@ -192,7 +193,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
 
     private static Phase Departure(SqliteObjectKind kind)
         => kind switch {
-            SqliteObjectKind.Index or SqliteObjectKind.Trigger => Phase.Detach,
+            SqliteObjectKind.View or SqliteObjectKind.Index or SqliteObjectKind.Trigger => Phase.Detach,
             SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.RowId or SqliteObjectKind.Check or SqliteObjectKind.Catalog => Phase.Alter,
             SqliteObjectKind.Table => Phase.Retire,
             SqliteObjectKind.Lexical or SqliteObjectKind.Vector => Phase.Drop,

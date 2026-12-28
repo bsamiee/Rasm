@@ -183,7 +183,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [SEARCH]
 
-    protected internal virtual Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchRequest request, Option<Filter<TRow>> filter, int limit) where TRow : class => Refused();
 
     protected internal virtual Fin<Execution<Unit>> RebuildIndex<TRow>() where TRow : class => Refused();
 

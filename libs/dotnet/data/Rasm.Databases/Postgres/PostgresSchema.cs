@@ -19,6 +19,8 @@ namespace Rasm.Databases.Postgres;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress address, Seq<string> retired, Seq<ISchemaObject> events) {
+    private const int MaximumVectorDimensions = 2_000;
+
     private static readonly PostgresqlMigrator s_migrator = new() { BuildIndexesConcurrentlyOnAlter = true };
     private static readonly DefaultMigrationLogger s_migrations = new(TextWriter.Null);
 
@@ -44,6 +46,11 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
             VectorIndexKind.DiskAnn or VectorIndexKind.Flat => Fault.Of(StorageReason.Unsupported, kind),
         };
 
+    internal static VectorIndexKind Kind<TRow>(SchemaSpec<TRow>.Vector spec) where TRow : class => spec.Kind.IfNone(VectorIndexKind.Hnsw);
+
+    internal static VectorQuantization Quantization<TRow>(SchemaSpec<TRow>.Vector spec) where TRow : class
+        => spec.Quantization.IfNone(spec.Dimensions > MaximumVectorDimensions ? VectorQuantization.HalfVec : VectorQuantization.Float32);
+
     internal static string Lists(string table)
         => $"COALESCE((SELECT greatest(1, least(32768, CASE WHEN held <= 1000000 THEN held / 1000 ELSE sqrt(held) END))::bigint FROM ({Rows(table)}) AS stored(held)), 1)";
 
@@ -53,14 +60,14 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
             + $" FROM (SELECT {Trained(index)}::float8, held FROM ({Rows(table)}) AS stored(held)) AS trained(lists, held)");
 
     internal static string Masked<TRow>(SchemaSpec<TRow>.Vector spec, string operand) where TRow : class
-        => spec.Quantization switch {
+        => Quantization(spec) switch {
             VectorQuantization.Float32 or VectorQuantization.Int8 => operand,
             VectorQuantization.HalfVec => string.Create(CultureInfo.InvariantCulture, $"({operand}::halfvec({spec.Dimensions}))"),
             VectorQuantization.Bit => string.Create(CultureInfo.InvariantCulture, $"(binary_quantize({operand})::bit({spec.Dimensions}))"),
         };
 
     internal static Fin<string> OperatorClass<TRow>(SchemaSpec<TRow>.Vector spec) where TRow : class
-        => spec.Quantization switch {
+        => Quantization(spec) switch {
             VectorQuantization.Float32 => $"vector_{Operators(spec.Metric).Class}_ops",
             VectorQuantization.HalfVec => $"halfvec_{Operators(spec.Metric).Class}_ops",
             VectorQuantization.Bit => "bit_hamming_ops",

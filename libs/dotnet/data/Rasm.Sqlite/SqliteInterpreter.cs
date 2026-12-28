@@ -266,18 +266,18 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     // --- [SEARCH]
 
-    protected override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
+    protected override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchRequest request, Option<Filter<TRow>> filter, int limit)
         => (database.Schema.Table(typeof(TRow)), filter.Traverse(held => held.Predicate(Mapping)).As())
             .Apply(static (table, predicate) => (table, predicate))
             .As()
             .Bind(search => Searched<TRow, long>(
-                mode,
+                request,
                 limit,
                 search.table.RowId,
                 search.table.Lexical.ToSeq().Bind(static index => index.Columns.Map(static entry => entry.Column)),
                 search.predicate,
                 (rowId, lexemes, depth) => IndexQueries.Worded(search.table, rowId, lexemes, search.predicate, depth),
-                (rowId, embedding, depth) => IndexQueries.Embedded(database.Schema.Vec0.IsSome, search.table, rowId, embedding, search.predicate, mode.VectorSearch, depth),
+                (rowId, embedding, depth) => IndexQueries.Embedded(database.Schema.Vec0.IsSome, search.table, rowId, embedding, search.predicate, request.Exact, depth),
                 search.table.Vector.Map(static vector => vector.Metric)));
 
     protected override Fin<Execution<Unit>> RebuildIndex<TRow>()

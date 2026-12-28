@@ -212,8 +212,8 @@ internal sealed class RemoteInterpreter(
 
     // --- [SEARCH]
 
-    protected internal override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
-        => Typed<TRow>().Bind(type => Parsed(new Command.QueryIndex(type.Name, mode, filter.Map(FilterExpression.From), limit),
+    protected internal override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchRequest request, Option<Filter<TRow>> filter, int limit)
+        => Typed<TRow>().Bind(type => Parsed(new Command.QueryIndex(type.Name, request, filter.Map(FilterExpression.From), limit),
             hits => hits.Value.Traverse(hit => Reply.Convert(hit, type.Codec.Decode)).As()));
 
     protected internal override Fin<Execution<Unit>> RebuildIndex<TRow>()

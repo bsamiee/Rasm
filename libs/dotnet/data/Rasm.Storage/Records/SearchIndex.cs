@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using static LanguageExt.Parsec.Char;
@@ -8,43 +9,24 @@ namespace Rasm.Storage.Records;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum HybridFusion {
-    ReciprocalRank,
-    WeightedLinear,
-}
-
-public enum HybridNormalization {
-    MaxScore,
-    MinMax,
-}
-
-public enum VectorSearchMode {
-    Approximate,
-    Exact,
+    [Description("Adds the reciprocal of the place on each side, counted from RankConstant")] ReciprocalRank,
+    [Description("Adds the similarity to the score by words over the best of them")] MaxScore,
+    [Description("Adds both scores, each over its range")] MinMax,
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SearchTerm(System.Range Span) {
-    public sealed record Word(string Text, System.Range Span) : SearchTerm(Span);
-
-    public sealed record Phrase(string Text, System.Range Span) : SearchTerm(Span);
+    public sealed record Words(string Text, bool IsPhrase, System.Range Span) : SearchTerm(Span);
 
     public sealed record Field(string Name, string Value, System.Range Span, CompareOp Op = CompareOp.Eq) : SearchTerm(Span);
 
-    public sealed record Flag(string Name, System.Range Span) : SearchTerm(Span);
+    public bool IsExcluded { get; init; }
 
-    public sealed record Negated(SearchTerm Inner, System.Range Span) : SearchTerm(Span);
-
-    internal bool IsBlank
-        => this switch {
-            Word { Text: var text } => string.IsNullOrWhiteSpace(text),
-            Phrase { Text: var text } => string.IsNullOrWhiteSpace(text),
-            Negated { Inner.IsBlank: var blank } => blank,
-            Field or Flag => false,
-        };
+    internal bool IsBlank => this is Words { Text: var text } && string.IsNullOrWhiteSpace(text);
 
     internal Fin<Either<Filter<T>, SearchTerm>> Lowered<T>() where T : class
         => this switch {
-            Word or Phrase => Right<Filter<T>, SearchTerm>(this),
+            Words => Right<Filter<T>, SearchTerm>(this),
             Field { Name: var name, Value: var value, Op: var op } =>
                 from column in ColumnRef<T>.SearchNamed(name)
                 from parsed in column.ParseValue(value)
@@ -52,33 +34,29 @@ public closed record SearchTerm(System.Range Span) {
                     column.Supports(op),
                     StorageReason.Invalid,
                     (Row: typeof(T), Column: column.MemberName, Op: op, Value: value))
-                select Left<Filter<T>, SearchTerm>(new Filter<T>.Compare(column, op, parsed)),
-            Flag { Name: var name } =>
-                from column in ColumnRef<T>.SearchNamed(name)
-                from boolean in Fault.Unless(column.Leaf == typeof(bool), StorageReason.Invalid, (Row: typeof(T), Column: column.MemberName, Flag: name))
-                select Left<Filter<T>, SearchTerm>(new Filter<T>.Compare(column, CompareOp.Eq, new FilterValue.Flag(Value: true))),
-            Negated { Inner: var inner, Span: var span } => inner.Lowered<T>().Map(lowered => lowered.Match(
-                Left: static filter => Left<Filter<T>, SearchTerm>(!filter),
-                Right: text => new Negated(text, span))),
+                let compared = new Filter<T>.Compare(column, op, parsed)
+                select Left<Filter<T>, SearchTerm>(IsExcluded ? !compared : compared),
         };
 }
 
-public sealed record SearchGrammar(Seq<string> Scopes = default, HashMap<string, string> FieldAliases = default, Seq<string> Flags = default) {
+public sealed record SearchGrammar(Seq<string> Scopes = default, HashMap<string, string> FieldAliases = default,
+    [property: Description("Words that alone state a column of truth values")] Seq<string> Flags = default) {
     internal Either<string, SearchTerm> Classified(string input, SearchTerm term)
         => term switch {
-            SearchTerm.Word { Text: var text, Span: var span } => (Scopes.Find(scope => StringComparer.OrdinalIgnoreCase.Equals(scope, text)).Map(Left<string, SearchTerm>)
-                    || Flags.Find(flag => StringComparer.OrdinalIgnoreCase.Equals(flag, text)).Map(flag => Right<string, SearchTerm>(new SearchTerm.Flag(flag, span))))
+            SearchTerm.Words { IsPhrase: false, Text: var text, Span: var span, IsExcluded: var excluded } => (
+                    Scopes.Find(scope => !excluded && StringComparer.OrdinalIgnoreCase.Equals(scope, text)).Map(Left<string, SearchTerm>)
+                    || Flags.Find(flag => StringComparer.OrdinalIgnoreCase.Equals(flag, text))
+                        .Map(flag => Right<string, SearchTerm>(new SearchTerm.Field(flag, bool.TrueString, span) { IsExcluded = excluded })))
                 .IfNone(term),
-            SearchTerm.Field { Name: var name, Span: var span } field => FieldAliases.AsIterable()
+            SearchTerm.Field { Name: var name, Span: var span, IsExcluded: var excluded } field => FieldAliases.AsIterable()
                 .Find(alias => StringComparer.OrdinalIgnoreCase.Equals(alias.Key, name))
                 .Map(SearchTerm (alias) => field with { Name = alias.Value })
                 .IfNone(() => name is [var first, ..] && (char.IsLetter(first) || first is '_')
                         && name.All(static ch => char.IsLetterOrDigit(ch) || ch is '_')
                         && !(field.Op is CompareOp.Eq && field.Value.StartsWith("//", StringComparison.Ordinal))
                     ? field
-                    : new SearchTerm.Word(input[span], span)),
-            SearchTerm.Negated { Inner: var inner, Span: var span } => new SearchTerm.Negated(Classified(input, inner).IfLeft(inner), span),
-            SearchTerm.Phrase or SearchTerm.Flag => term,
+                    : new SearchTerm.Words(excluded ? input[span][1..] : input[span], IsPhrase: false, span) { IsExcluded = excluded }),
+            SearchTerm.Words => term,
         };
 }
 
@@ -94,7 +72,7 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
             .Map(static relation => Prim.attempt(from mark in str(relation.Mark) select relation.Op))
             .Add(Prim.result(CompareOp.Eq)));
     private static readonly Parser<SearchTerm> s_term = Prim.choice(
-        Spanned(s_quoted, static (text, span) => new SearchTerm.Phrase(text, span)),
+        Spanned(s_quoted, static (text, span) => new SearchTerm.Words(text, IsPhrase: true, span)),
         Spanned(
             from name in Prim.asString(Prim.many1(satisfy(static letter => !char.IsWhiteSpace(letter) && letter is not ('"' or ':'))))
             from colon in ch(':')
@@ -110,7 +88,7 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
                 })
             select (Name: name, value.Op, value.Value),
             static (field, span) => new SearchTerm.Field(field.Name, field.Value, span, field.Op)),
-        Spanned(s_run, static (text, span) => new SearchTerm.Word(text, span)));
+        Spanned(s_run, static (text, span) => new SearchTerm.Words(text, IsPhrase: false, span)));
     private static readonly Parser<Seq<SearchTerm>> s_terms =
         from lead in spaces
         from terms in Prim.many(
@@ -120,7 +98,7 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
                     from single in Prim.notFollowedBy(ch('-'))
                     from inner in s_term
                     select inner,
-                    static (inner, span) => new SearchTerm.Negated(inner, span)),
+                    static (inner, span) => inner with { Span = span, IsExcluded = true }),
                 s_term)
             from gap in spaces
             select term)
@@ -137,7 +115,11 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
            from _ in guard<Error>(!parts.Lefts.IsEmpty || !parts.Rights.IsEmpty, () => Fault.Of(StorageReason.Invalid, input))
            select new SearchQuery(input, parts.Lefts.Distinct(), parts.Rights);
 
-    internal Seq<(string Text, bool IsPhrase, bool IsExcluded)> Lexemes => Terms.Bind(Lexed);
+    internal Seq<(string Text, bool IsPhrase, bool IsExcluded)> Lexemes
+        => Terms.Choose(static term => term is SearchTerm.Words { Text: var text, IsPhrase: var phrase }
+                ? Some((Text: SearchIndex.Folded(text).Replace(SearchIndex.Mark, "", StringComparison.Ordinal), IsPhrase: phrase, term.IsExcluded))
+                : None)
+            .Filter(static lexeme => !string.IsNullOrWhiteSpace(lexeme.Text));
 
     public Seq<System.Range> Highlight(string text) => Highlighter(Lexemes)(text);
 
@@ -151,7 +133,7 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
         return patterns.IsEmpty ? static _ => [] : Highlight;
 
         Seq<System.Range> Highlight(string text) {
-            (string Text, int Start, int End)[] tokens = [.. Tokens(text)];
+            (string Text, int Start, int End)[] tokens = [.. Tokens(SearchIndex.Folded(text))];
             IEnumerable<(int Start, int End)> matches = Enumerable.Range(0, tokens.Length)
                 .SelectMany(at => patterns.AsEnumerable()
                     .Where(pattern => pattern.Count <= tokens.Length - at && pattern.AsEnumerable().Index()
@@ -170,18 +152,9 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
 
     internal Fin<(SearchQuery Text, Seq<Filter<T>> Where)> Lowered<T>() where T : class
         => from parts in Terms.Traverse(static term => term.Lowered<T>()).As().Map(static lowered => lowered.PartitionSequence())
-           let hasPositiveText = parts.Rights.Bind(Lexed).Exists(static term => !term.IsExcluded)
-           let valid = parts.Rights.IsEmpty ? !parts.Lefts.IsEmpty : hasPositiveText
+           let valid = parts.Rights.IsEmpty ? !parts.Lefts.IsEmpty : parts.Rights.Exists(static term => !term.IsExcluded)
            from _ in guard<Error>(valid, () => Fault.Of(StorageReason.Invalid, (Row: typeof(T), Query: Input)))
            select (Text: this with { Terms = parts.Rights }, Where: parts.Lefts);
-
-    private static Seq<(string Text, bool IsPhrase, bool IsExcluded)> Lexed(SearchTerm term)
-        => term switch {
-            SearchTerm.Word { Text: var word } => [(word, false, false)],
-            SearchTerm.Phrase { Text: var phrase } => [(phrase, true, false)],
-            SearchTerm.Negated { Inner: var inner } => Lexed(inner).Map(static held => held with { IsExcluded = !held.IsExcluded }),
-            SearchTerm.Field or SearchTerm.Flag => [],
-        };
 
     private static Parser<SearchTerm> Spanned<TValue>(Parser<TValue> parser, Func<TValue, System.Range, SearchTerm> term)
         => Prim.attempt(
@@ -223,85 +196,42 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
     }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
-public closed record SearchMode {
-    public sealed record Lexical(SearchQuery Query) : SearchMode;
+[Description("Rows by words, by nearness to a vector, or by both together")]
+public sealed record SearchRequest(Option<SearchQuery> Words = default, Option<ReadOnlyMemory<float>> Nearest = default) {
+    [Description("Compares the vector of every row, where an index answers approximately")]
+    public bool Exact { get; init; }
 
-    public sealed record Vector(ReadOnlyMemory<float> Query) : SearchMode {
-        public VectorSearchMode Search { get; init; } = VectorSearchMode.Approximate;
+    [Description("Rows each side ranks. Left out, as many as are asked for, and four times as many for words and vectors together")]
+    public Option<int> Candidates { get; init; }
 
-        public Option<int> Candidates { get; init; }
-    }
+    [Description("Share of the vector in a score of both, from 0 to 1")]
+    public double VectorWeight { get; init; } = 0.5d;
 
-    public sealed record Hybrid(SearchQuery Query, ReadOnlyMemory<float> Embedding, double VectorWeight, HybridFusion Fusion) : SearchMode {
-        public int RankConstant { get; init; } = 60;
+    public HybridFusion Fusion { get; init; }
 
-        public HybridNormalization Normalization { get; init; } = HybridNormalization.MaxScore;
+    public int RankConstant { get; init; } = 60;
 
-        public VectorSearchMode Search { get; init; } = VectorSearchMode.Approximate;
+    internal bool IsHybrid => Words.IsSome && Nearest.IsSome;
 
-        public Option<int> Candidates { get; init; }
+    internal int Depth(int limit) => int.Max(limit, Candidates.IfNone(IsHybrid ? int.CreateSaturating(limit * 4L) : limit));
 
-        internal Fin<Unit> ValidatedFusion
-            => Fault.Unless(
-                Enum.IsDefined(Fusion)
-                    && Enum.IsDefined(Normalization)
-                    && VectorWeight is >= 0d and <= 1d
-                    && (Fusion is HybridFusion.WeightedLinear || RankConstant >= 0),
-                StorageReason.Invalid,
-                this);
-    }
+    internal Fin<Unit> Fused(Option<VectorMetric> metric)
+        => Fault.Unless(Enum.IsDefined(Fusion) && VectorWeight is >= 0d and <= 1d && RankConstant >= 0, StorageReason.Invalid, (Fusion, VectorWeight, RankConstant))
+            .Bind(_ => Fault.Unless(!IsHybrid || Fusion is not HybridFusion.MaxScore || !metric.Exists(static measured => measured is VectorMetric.InnerProduct),
+                StorageReason.Unsupported, (Fusion, Metric: metric)));
 
-    internal Fin<(SearchMode Mode, Seq<Filter<T>> Where)> Lowered<T>() where T : class
-        => this switch {
-            Lexical { Query: var query } => query.Lowered<T>().Map(static lowered => (Mode: (SearchMode)new Lexical(lowered.Text), lowered.Where)),
-            Vector { Query: var embedding, Search: var search, Candidates: var candidates } => (
-                    Embedded(embedding),
-                    Fault.Unless(Enum.IsDefined(search) && candidates.ForAll(static count => count >= 1), StorageReason.Invalid, (Search: search, Candidates: candidates)))
-                .Apply((_, _) => (Mode: this, Where: Seq<Filter<T>>()))
-                .As(),
-            Hybrid { Query: var query, Embedding: var embedding } hybrid => (
-                    query.Lowered<T>(),
-                    Embedded(embedding),
-                    hybrid.ValidatedFusion,
-                    Fault.Unless(Enum.IsDefined(hybrid.Search) && hybrid.Candidates.ForAll(static count => count >= 1), StorageReason.Invalid, hybrid))
-                .Apply((lowered, _, _, _) => (Mode: (SearchMode)(hybrid with { Query = lowered.Text }), lowered.Where))
-                .As(),
-        };
-
-    internal Option<SearchQuery> Words
-        => this switch {
-            Lexical { Query: var query } => Some(query),
-            Hybrid { Query: var query } => Some(query),
-            Vector => None,
-        };
-
-    public Option<ReadOnlyMemory<float>> Nearest
-        => this switch {
-            Vector { Query: var embedding } => Some(embedding),
-            Hybrid { Embedding: var embedding } => Some(embedding),
-            Lexical => None,
-        };
-
-    public VectorSearchMode VectorSearch
-        => this switch {
-            Vector { Search: var search } => search,
-            Hybrid { Search: var search } => search,
-            Lexical => VectorSearchMode.Approximate,
-        };
-
-    internal int CandidateDepth(int limit)
-        => this switch {
-            Vector { Candidates: var candidates } => int.Max(limit, candidates.IfNone(limit)),
-            Hybrid { Candidates: var candidates } => int.Max(limit, candidates.IfNone(int.CreateSaturating(limit * 4L))),
-            Lexical => limit,
-        };
-
-    private static Fin<Unit> Embedded(ReadOnlyMemory<float> embedding)
-        => Fault.Unless(
-            !embedding.IsEmpty && !embedding.Span.ContainsAnyExceptInRange(float.MinValue, float.MaxValue),
-            StorageReason.Invalid,
-            (Mode: typeof(SearchMode), Dimensions: embedding.Length));
+    internal Fin<(SearchRequest Request, Seq<Filter<T>> Where)> Lowered<T>() where T : class
+        => (
+                Words.Traverse(static query => query.Lowered<T>()).As(),
+                Fused(None),
+                Fault.Unless(
+                    (Words.IsSome || Nearest.IsSome)
+                        && Candidates.ForAll(static count => count >= 1)
+                        && Nearest.ForAll(static embedding => !embedding.IsEmpty && !embedding.Span.ContainsAnyExceptInRange(float.MinValue, float.MaxValue)),
+                    StorageReason.Invalid,
+                    (Row: typeof(T), Words: Words.IsSome, Dimensions: Nearest.Map(static embedding => embedding.Length), Candidates)))
+            .Apply((lowered, _, _) => (Request: this with { Words = lowered.Map(static held => held.Text) }, Where: lowered.ToSeq().Bind(static held => held.Where)))
+            .As();
 }
 
 public sealed record Hit<T>(T Value, double Score, Seq<(string Field, Seq<System.Range> Spans)> Highlights) where T : class;
@@ -309,58 +239,54 @@ public sealed record Hit<T>(T Value, double Score, Seq<(string Field, Seq<System
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class SearchIndex {
-    public static Operation<Seq<Hit<T>>> Query<T>(SearchMode mode, int limit, Option<Filter<T>> filter = default) where T : class
-        => (Fault.Unless(limit >= 1, StorageReason.Invalid, (Row: typeof(T), Limit: limit)), mode.Lowered<T>())
-            .Apply((_, lowered) => (lowered.Mode, Where: lowered.Where.Fold(filter, static (held, term) => Some(held.Map(prior => prior & term).IfNone(term)))))
+    internal const string Mark = "\u064B";
+
+    [Description("Letters, digits and marks that keyboards for the Arabic script write in several ways, folded as Lucene does for Persian. "
+        + "Each character of From becomes the one at its place in To, and those beyond its end are left out")]
+    public static (string From, string To) Folding { get; } = (
+        "\u0622\u0623\u0625\u0671\u0624\u0626\u0649\u064A\u06D2\u0643\u0629\u06C0\u06C1\u06D5\u200C"
+            + "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9"
+            + "\u0640\u064B\u064C\u064D\u064E\u064F\u0650\u0651\u0652\u0653\u0654\u0655\u0670",
+        "\u0627\u0627\u0627\u0627\u0648\u06CC\u06CC\u06CC\u06CC\u06A9\u0647\u0647\u0647\u0647 01234567890123456789");
+
+    internal static string Folded(string text)
+        => string.Concat(text.Select(static letter => Folding.From.IndexOf(letter, StringComparison.Ordinal) switch {
+            < 0 => letter,
+            var at when at < Folding.To.Length => Folding.To[at],
+            _ => Mark[0],
+        }));
+
+    public static Operation<Seq<Hit<T>>> Query<T>(SearchRequest request, int limit, Option<Filter<T>> filter = default) where T : class
+        => (Fault.Unless(limit >= 1, StorageReason.Invalid, (Row: typeof(T), Limit: limit)), request.Lowered<T>())
+            .Apply((_, lowered) => (lowered.Request, Where: lowered.Where.Fold(filter, static (held, term) => Some(held.Map(prior => prior & term).IfNone(term)))))
             .As()
-            .Reading((target, query) => target.QueryIndex(query.Mode, query.Where, limit));
+            .Reading((target, query) => target.QueryIndex(query.Request, query.Where, limit));
 
-    internal static Fin<Unit> ValidateFusion(SearchMode mode, Option<VectorMetric> vectorMetric)
-        => mode is SearchMode.Hybrid { Fusion: HybridFusion.WeightedLinear, Normalization: HybridNormalization.MaxScore }
-            && vectorMetric.Exists(static metric => metric is VectorMetric.InnerProduct)
-            ? Fault.Of(StorageReason.Unsupported, (Fusion: HybridFusion.WeightedLinear, Normalization: HybridNormalization.MaxScore, Metric: VectorMetric.InnerProduct))
-            : unit;
-
-    public static Fin<Seq<(TId Row, double Score)>> Fuse<TId>(SearchMode mode, Seq<(TId Row, double Score)> lexical, Seq<(TId Row, double Score)> nearest, int limit,
+    public static Fin<Seq<(TId Row, double Score)>> Fuse<TId>(SearchRequest request, Seq<(TId Row, double Score)> lexical, Seq<(TId Row, double Score)> nearest, int limit,
         Option<VectorMetric> vectorMetric = default, IComparer<TId>? tieBreaker = null) where TId : notnull {
-        return from valid in Fault.Unless(limit >= 1, StorageReason.Invalid, (Mode: mode.GetType(), Limit: limit))
-               from fusion in mode is SearchMode.Hybrid hybrid ? hybrid.ValidatedFusion : unit
-               from supported in ValidateFusion(mode, vectorMetric)
-               select Ranked();
+        return (Fault.Unless(limit >= 1, StorageReason.Invalid, (Row: typeof(TId), Limit: limit)), request.Fused(vectorMetric)).Apply((_, _) => Ranked()).As();
 
         Seq<(TId Row, double Score)> Ranked() {
             IComparer<TId>? resolved = tieBreaker
                 ?? (typeof(IComparable<TId>).IsAssignableFrom(typeof(TId)) || typeof(IComparable).IsAssignableFrom(typeof(TId)) ? Comparer<TId>.Default : null);
-            Seq<(TId Row, double Score)> combined = mode switch {
-                SearchMode.Lexical => lexical,
-                SearchMode.Vector => nearest,
-                SearchMode.Hybrid hybrid => toSeq((Weighted(lexical, 1d - hybrid.VectorWeight, hybrid, lexicalSource: true)
-                        + Weighted(nearest, hybrid.VectorWeight, hybrid, lexicalSource: false))
+            Seq<(TId Row, double Score)> combined = request.IsHybrid
+                ? toSeq((Weighted(lexical, 1d - request.VectorWeight, byWords: true) + Weighted(nearest, request.VectorWeight, byWords: false))
                     .AggregateBy(static hit => hit.Row, 0d, static (sum, hit) => sum + hit.Score))
-                    .Map(static total => (Row: total.Key, Score: total.Value)),
-            };
+                    .Map(static total => (Row: total.Key, Score: total.Value))
+                : lexical + nearest;
             IOrderedEnumerable<(TId Row, double Score)> scores = combined.AsEnumerable().OrderByDescending(static hit => hit.Score);
             return toSeq((resolved is null ? scores : scores.ThenBy(static hit => hit.Row, resolved)).Take(limit)).Strict();
         }
 
-        static Seq<(TId Row, double Score)> Weighted(Seq<(TId Row, double Score)> hits, double weight, SearchMode.Hybrid hybrid, bool lexicalSource)
-            => (hybrid.Fusion, hybrid.Normalization, lexicalSource) switch {
-                (HybridFusion.ReciprocalRank, _, _) => hits.Map((hit, index) => (hit.Row, weight / (hybrid.RankConstant + 1d + index))),
-                (HybridFusion.WeightedLinear, HybridNormalization.MaxScore, true) => PeakWeighted(hits, weight),
-                (HybridFusion.WeightedLinear, HybridNormalization.MaxScore, false) => hits.Map(hit => (hit.Row, weight * hit.Score)),
-                (HybridFusion.WeightedLinear, HybridNormalization.MinMax, _) => RangeWeighted(hits, weight, lexicalSource),
+        Seq<(TId Row, double Score)> Weighted(Seq<(TId Row, double Score)> hits, double weight, bool byWords) {
+            double peak = hits.Fold(byWords && request.Fusion is HybridFusion.MaxScore ? 0d : double.NegativeInfinity, static (most, hit) => double.Max(most, hit.Score));
+            double least = hits.Fold(double.PositiveInfinity, static (low, hit) => double.Min(low, hit.Score));
+            return (request.Fusion, byWords) switch {
+                (HybridFusion.ReciprocalRank, _) => hits.Map((hit, index) => (hit.Row, weight / (request.RankConstant + 1d + index))),
+                (HybridFusion.MaxScore, true) => hits.Map(hit => (hit.Row, peak > 0d ? weight * hit.Score / peak : 0d)),
+                (HybridFusion.MaxScore, false) => hits.Map(hit => (hit.Row, weight * hit.Score)),
+                (HybridFusion.MinMax, _) => hits.Map(hit => (hit.Row, weight * (peak > least ? (hit.Score - least) / (peak - least) : byWords && hit.Score <= 0d ? 0d : 1d))),
             };
-
-        static Seq<(TId Row, double Score)> PeakWeighted(Seq<(TId Row, double Score)> hits, double weight) {
-            double peak = hits.Fold(0d, static (maximum, hit) => double.Max(maximum, hit.Score));
-            return hits.Map(hit => (hit.Row, peak > 0d ? weight * hit.Score / peak : 0d));
-        }
-
-        static Seq<(TId Row, double Score)> RangeWeighted(Seq<(TId Row, double Score)> hits, double weight, bool floorZero) {
-            (double min, double max) = hits.Fold((Min: double.PositiveInfinity, Max: double.NegativeInfinity),
-                static (bounds, hit) => (Min: double.Min(bounds.Min, hit.Score), Max: double.Max(bounds.Max, hit.Score)));
-            double span = max - min;
-            return hits.Map(hit => (hit.Row, weight * (span > 0d ? (hit.Score - min) / span : floorZero && hit.Score <= 0d ? 0d : 1d)));
         }
     }
 
