@@ -234,9 +234,11 @@ static inline auto dielectric_surface(const float3 color = metal_surface_propert
     return with<&metal_surface_properties::base, &metal_surface_properties::roughness>(metal_surface_properties_dielectric, float4(color, metal_surface_properties_dielectric.base.a), roughness);
 }
 
-static inline auto hazed(const metal_surface_properties surface, const float share, const float spread) -> metal_surface_properties {
-    return with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy>(
-        surface, float4(float3(1.0F), share), metal::mix(surface.roughness, 1.0F, spread), surface.anisotropy);
+MEANING("A wider highlight on the face. Where more light flashes back from inside the body, that flash keeps the one second highlight a surface holds") static inline auto hazed(
+    const metal_surface_properties surface, const float share, const float spread) -> metal_surface_properties {
+    const auto veiled = with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy, &metal_surface_properties::haze_within>(
+        surface, float4(float3(1.0F), share), metal::mix(surface.roughness, 1.0F, spread), surface.anisotropy, 0.0F);
+    return surface.haze.a * surface.haze_within > share ? surface : veiled;
 }
 
 struct Mixture {

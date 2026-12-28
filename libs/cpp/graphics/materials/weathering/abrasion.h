@@ -186,7 +186,8 @@ struct Splintered_border {
         const float lobe = variance_roughness(safe_div(matte * skin_variance + mirror * crossed * roughness_variance(core), broad, skin_variance));
         const float pale = crushed / renewed;
         const float bare = 1.0F - surface.coat.a;
-        const bool dull = broad > mirrorless;
+        const bool flashing = surface.haze.a * surface.haze_within > 0.0F;
+        const bool dull = flashing || broad > mirrorless;
         const auto scratched = [&](const float4 color) { return float4(metal::mix(color.rgb, reflectance_scaled(color.rgb, float3(1.0F), float3(1.0F + pale)), bare), color.a); };
         const auto skin = with<&metal_surface_properties::base,
             &metal_surface_properties::subsurface,
@@ -203,9 +204,9 @@ struct Splintered_border {
             surface.subsurface_radius / float4(float3(1.0F + pale * bare), 1.0F),
             metal::mix(surface.roughness, dull ? lobe : core, bare),
             surface.anisotropy * (1.0F - bare),
-            metal::mix(surface.haze, float4(float3(1.0F), dull ? 0.0F : broad), bare),
-            metal::mix(surface.haze_roughness, lobe, bare),
-            surface.haze_anisotropy * (1.0F - bare),
+            metal::mix(surface.haze, float4(float3(1.0F), dull ? 0.0F : broad), flashing ? 0.0F : bare),
+            metal::mix(surface.haze_roughness, lobe, flashing ? 0.0F : bare),
+            surface.haze_anisotropy * (flashing ? 1.0F : 1.0F - bare),
             mixed_roughness(metal::min(surface.coat_roughness, roughness), roughness, matte),
             float2(0.0F));
         const auto grooved = [&] {
