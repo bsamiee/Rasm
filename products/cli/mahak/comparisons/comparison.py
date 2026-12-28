@@ -190,9 +190,13 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return numpy.random.default_rng(int.from_bytes(content_hash(Comparison, self.study, self.seed, self.sources.get(Side.CANDIDATE, ""), purpose)))
 
     def assembled(self, sides: Mapping[Side, Evidence], /) -> "Outcome[Comparison]":
-        """Stands the pictures of both sides, planned or drawn, beside each other, cuts both at the same places and shuffles the trials."""
-        whole = Evidence.joined(tuple(sides.values()))
-        frames = tuple(copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or own.identity) for side, own in sides.items() for frame, _ in own.frames)
+        """Pairs both sides and shuffles the trials. Film and screen frames are the work itself, so even a monochrome frame keeps its color."""
+        whole, pictured = Evidence.joined(tuple(sides.values())), self.medium not in {Medium.FILM, Medium.INTERFACE}
+        frames = tuple(
+            copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or own.identity, gray=frame.gray if pictured else None)
+            for side, own in sides.items()
+            for frame, _ in own.frames
+        )
         doubled = len(frames) - len({frame.file for frame in frames})
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
@@ -209,12 +213,12 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
             omitted=whole.omitted,
             rasters=whole.rasters,
         )
-        return Ok(held.tried())
+        return Ok(held.tried(tuple(pair for pair in beside.pairs if pair[0].crop)))
 
-    def tried(self) -> "Comparison":
-        """Shuffles test pairs, their swaps and controls. Tests show each sample before one comes back, in a crop at native size where there is one, and an anchor each once without controls."""
+    def tried(self, squares: tuple[tuple[Frame, Frame], ...], /) -> "Comparison":
+        """Uses the disjoint squares drawn for a contest where available. Other trials favor native crops and show each specimen before one comes back."""
         draw, real, alone = self.draw("trials"), self.opposite.route.recorded, self.anchor is None
-        visible = tuple(pair for pair in self.matching.pairs if pair[0].channel is None and pair[0].content != pair[1].content)
+        visible = tuple(pair for pair in squares or self.matching.pairs if pair[0].channel is None and pair[0].content != pair[1].content)
         distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
         shuffled = sorted(mixed(draw, distinct), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
         samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*shuffled, strict=True))

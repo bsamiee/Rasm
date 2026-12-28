@@ -115,7 +115,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
                 *(f"{worded(held)} open ({reason})" for reason, held in reasons.items()),
                 *((f"no matched picture shows {worded(absent)}",) if absent else ()),
             ),
-            scope=", ".join(filter(None, (spanned(known), f"down to {1000.0 * finest:.2g} mm a pixel" if finest else "", lights and f"in {lights}"))),
+            scope=", ".join(filter(None, (spanned(known), "" if finest is None else f"down to {1000.0 * finest:.2g} mm a pixel", lights and f"in {lights}"))),
         )
 
 

@@ -210,13 +210,6 @@ def neutral_levels(levels: NDArray[numpy.float64], cpu: PyOpenColorIO.CPUProcess
     return numpy.asarray(numpy.log2(numpy.maximum(numpy.matmul(applied(cpu, neutrals), weights, dtype=numpy.float64) * gain, Samples.floor)), dtype=numpy.float64)
 
 
-def card_white(codes: NDArray[numpy.uint8], reflectance: float, /) -> tuple[float, float, float] | None:
-    """Returns the linear Rec.709 a white surface reads in the light of a card of known reflectance, from its eight-bit sRGB codes, None for one that is clipped or black."""
-    red, green, blue = (srgb_eotf(codes.reshape(-1, 3) / 255.0).mean(0) / max(reflectance, 1e-3)).tolist()
-    levels = codes.reshape(-1, 3).mean(0)
-    return (red, green, blue) if levels.min() > 2.0 and levels.max() < 253.0 else None
-
-
 def gray_tint(codes: NDArray[numpy.uint8], /, *, limit: float = 0.001) -> tuple[float, float, float] | None:
     """Returns the linear Rec.709 a gray of luminance 1 has in a picture that holds no color, from its eight-bit sRGB codes, None for one that holds some.
 
@@ -244,4 +237,4 @@ def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Extent", "Meter", "Samples", "TileTones", "card_white", "gray_tint", "neutral_levels", "pq_peak"]
+__all__ = ["Extent", "Meter", "Samples", "TileTones", "gray_tint", "neutral_levels", "pq_peak"]

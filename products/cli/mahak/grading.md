@@ -1,8 +1,8 @@
 # [GRADING]
 
-Compare a material, pattern, print, film, effect, scene or interface with the strongest example of its kind you have. A commercial or free map set, a render, a scan or a photograph can support a full grade. Give its path or its title in a `--library`.
+Compare a material, pattern, print, film, effect, scene or interface with the strongest example of its kind you have. Give a path or a folder title in a `--library`. Map sets, renders, clips, scans and photographs can all support a full grade.
 
-Blind judges score both sides on the same ten attributes. They see whole pictures for composition, crops at native resolution for detail and the frames of a clip in order. Makers never grade their own work. Measurements help locate defects. Only judges can award a pass.
+Blind judges score both sides on the same ten attributes. They see whole pictures for composition, crops at native resolution for detail and the frames of a clip in order. Choose judges independent of the maker. Measurements help locate defects. Only judges can award a pass.
 
 ## [01]-[RESULT]
 
@@ -21,7 +21,7 @@ A defect is a visible flaw a judge can point to in the picture. Its severity com
 
 `rubric/attributes.py` holds the three severities, the grades from 10 to 1 and what a surface looks like at 5, 8, 9, 9.3, 9.5 and 10 for each attribute. A judge reads those of the attributes a question asks for.
 
-- Severity of a convincing visible defect helps the judge choose the grade before attribution. A later diagnostic annotation cannot change the blind rating
+- The number and severity of visible defects limit the grade for each attribute. A later diagnosis cannot change a blind rating
 - Half steps are allowed below 9. From 9 upward only `9`, `9.3`, `9.5` and `10` exist
 - Same defect counts under one attribute, the one that owns its cause, once in each view it shows in
 - Diagnostics name the displayed picture, position and size in pixels. The ledger adds source pixels and physical size when the frame supplies the conversion
@@ -223,7 +223,7 @@ Fooled by:
 
 ## [04]-[VIEWS]
 
-When the reference is a picture, Mahak draws the candidate to match it. For two designs or map sets it draws both in the same views. `mahak shots MEDIUM` lists the standard views as capture entries, one JSON line each. Other combinations of pictures can show the same attributes.
+Mahak pairs existing pictures and draws a design or map set to match the pictures opposite it. When both sides need drawing, it uses the same views for both. `mahak shots MEDIUM` lists the standard views. Other combinations can show the same attributes.
 
 Views of each medium:
 - Material: `wall`, `arm`, `hand`, `loupe`, `microscope`, `grazing`, `object`, `moving-light`, `approach`, `samples`, `maps`
@@ -236,53 +236,52 @@ Views of each medium:
 
 ### [04.1]-[MATCHING]
 
-Pictures of one view, light, setting and place stand beside each other. Pictures without a light can stand beside the other whatever that one says, and those without a view beside any. Where several fit, the one that shares most of these is taken, then the file of the same name (`oak.jpg` on both sides), then the one that agrees in most conditions, then the next in order.
+Mahak pairs stills with stills and clips with clips. It matches the map, view, light, setting and place where known. An unnamed view can match any view. Among possible matches it favors shared conditions, then a shared file name, place and agreement on the other stated conditions.
 
 - Drawings take the width, camera, light, thickness, exposure, pixel count and moments of the picture opposite, up to 8192 pixels a side or `--pixels`
 - Drawings beside a picture without a light stand in the first light of its view that `--light` allows, `overcast` where it names no view
-- Map sets a little too small for a view are drawn narrower, down to a third of its width
+- A map set can fit a narrower view down to about 32% of the usual width. Mahak skips wider shots that cannot fit
 - Pictures of different widths are cropped to the meters both hold, around the middle
 - Finer pictures are reduced once, in linear light, to the texel size of the coarser. No picture is enlarged
 - Pictures of an object, and those of a camera that looks along the plane, keep their frame and need equal widths
 - Pictures along the plane from a stated distance end where the surface lies four times as far as in their middle, on both sides, as a drawn surface ends there
-- Pairs in which a side states no width stand beside each other as wholes
+- If either picture lacks a width, Mahak fits their shared aspect and resolution. To draw a surface beside a picture, give its width or an estimate unless the view covers the whole sheet
 - Recordings of one film are cut to the part of its picture both hold, the same part at every moment, as each scanner frames it its own way
 - Form, elevation, distance, thickness, exposure, cadence and speed that both sides state must agree, and so must the angles of lamps and sky and how far the thing leans
 - Pictures with a ruled `backdrop` stand beside those with one at the same distance alone
-- Both sides are shown in the black and white of a reference without color, and Color stays open
+- A monochrome photograph or direct scan of a subject sets the tint of both sides and leaves Color open. Film and interface frames keep their own color, including black and white. Judges can spot a wrong tint there and on neutral renders such as silver or snow
 - Judges are told what is known of both pictures of a pair, never a guess or a usual value
 
 [EXPOSURE] A renderer can give `white`, the three linear Rec.709 values for a white surface. Where either side omits it, Mahak matches the candidate’s mean brightness to the reference for materials, prints and patterns. It uses one adjustment across a clip. Color still counts. Films, screens, effects and scenes keep their own light.
 
 [THICKNESS] A known thickness in meters lets Mahak show a panel with light passing through it. Both sides use the same thickness.
 
-[CLIPS]: References decide the size, cadence and length of a clip. Pictures stand together by their time. Clips of 60 pictures a second give every second one beside a phone clip of 30, and those of 24 cannot stand beside 30. Judges see 17 pictures of a clip, runs of 5 at its start, middle and end with one between each, and only those are drawn. A known `slowdown` describes slowed film. Without a cadence Mahak pairs frames by number. A clip that comes nearer states `width` at its start and `closes` at its end, and its own pictures show how fast it came between them. Without `closes`, one of `approach` ends on a fortieth of its width by even steps, and the lamp of `moving-light` turns once around at an even pace.
+[CLIPS] Mahak pairs frames by time, or by number when either cadence is unknown. A 60 fps clip can match a 30 fps clip at every second frame. A 24 fps clip cannot match 30 fps. A known `slowdown` describes slowed film. For an approaching camera, `width` and `closes` give the opening and closing widths. A standard `approach` ends at one fortieth of its starting width. In `moving-light` the lamp makes one turn.
 
 ### [04.2]-[COVERAGE]
 
-An attribute counts as soon as a matched pair shows it. A square-on surface with a width can cover several views, from its full span down to a crop of 960 pixels. A color map shows Color and Formation, a roughness map Shine and Formation, and a height map Relief and Formation. The rendered set can show all ten.
+A matched pair can show several attributes. A square-on surface with a width covers views from its full span down to a 960-pixel crop. The largest square two surfaces share shows Variety and Beauty even on a small swatch. A color map shows Color and Formation, a roughness map Shine and Formation, and a height map Relief and Formation. The lit views can show all ten together.
 
 | [WHAT_THE_PICTURES_LACK] | [LEFT_OPEN] |
 | :-- | :-- |
 | A matched view of an attribute | That attribute |
-| Color in the reference | Color |
+| Color information in a photograph or direct scan of a subject | Color |
 | Any width where physical scale matters | Relief, Variety, Detail |
 | 960 pixels on the shorter side of a surface or print, or enough pixels to match the reference up to the view’s resolution | Detail |
 | Enough frames per second to match the reference | Motion |
 
 Width matters for materials, effects, prints and patterns, except in whole views such as a full sheet. An estimated width counts. Films, scenes and interfaces carry their own scale.
 
-Unknown conditions and estimates cost no attributes. A capture can mark estimates with `"estimated": ["width", "rig"]`. Mahak uses them to match pictures and leaves them out of the facts it gives judges.
+A capture can mark estimates with `"estimated": ["width", "rig"]`. Mahak uses estimates for matching and leaves them out of the facts it gives judges.
 
 `--plan` lists what the pictures show and where evidence is missing. An unmatched reference picture or a conflict between stated conditions also appears there. The result reports the widths, finest pixel and lights of the comparison.
 
 ### [04.3]-[PICTURES_AND_CROPS]
 
-- Stills with nothing opposite are 3840 × 3840 pixels. `microscope` is 1920 × 1920, as light resolves nothing finer
+- Standard material stills use 3840 × 3840 pixels, `microscope` 1920 × 1920 and `samples` and `maps` 960 × 960
 - 1:1 means one picture pixel for one pixel of the judge's image
-- Judges get no picture wider or higher than 1920 pixels, as each model takes that size whole. Larger wholes are averaged down as light, and the question says so
-- Pictures reach a judge without loss. Claude refuses one above its limits in place of reducing it
-- Stills wider or higher than 1920 pixels give up to eight disjoint crops of 960 × 960, at the same places on both sides
+- Mahak fits whole pictures within 1920 × 1920 pixels and states any reduction
+- A still longer than 1920 pixels and at least 960 pixels on its shorter side can supply up to eight disjoint 960 × 960 crops at matching positions
 - Stills of more than 9600 pixels a side give 2 more, halfway in scale between the whole and its own pixels
 - Scale and stated width stand beside each picture, outside the crop
 - Bakes of 1 m at 2048, 4096 and 8192 texels are judged in crops at 1:1 texels, 0.49, 0.24 and 0.12 mm each
@@ -290,17 +289,13 @@ Unknown conditions and estimates cost no attributes. A capture can mark estimate
 
 ### [04.4]-[SAMPLES]
 
-Counts of pairs prove as much as they show independent samples:
-- Real sides count pieces. Photographs and crops of one piece are one sample, other places on it included
-- Made sides count places, as a design is a population of places. Drawings stand on places that share none of the surface
-- Crops of one place are one sample
-- Captures of a made thing count as one sample unless they state their own `specimen`
+A sample must be new on both sides. A clip counts once, however many frames it contains. Different views and crops of the same specimen also count once. Give each distinct specimen its own `specimen` in a manifest, or use `#pieces` on a folder where every file shows a different piece.
 
-Test pairs show as many different samples as both sides hold before one comes back. State `specimen` on each capture where a manifest shows more than one piece, or type `#pieces` behind a folder whose pictures each show a piece of its own. A plan says how many samples the pairs hold and how many a claim takes, five beside the real thing and sixteen beside a made one. A design beside eight photographs of eight pieces gives eight independent pairs, and beside eight photographs of one piece it gives one.
+When drawing two surfaces that include a map set, Mahak takes the widest square both hold and draws 16 disjoint squares within it. Each square supplies one place for the blind comparison. Variants share those places in turn. A made reference takes 16 independent pairs. A direct recording takes at least five. `--plan` reports a shortfall.
 
 ### [04.5]-[LIGHTS]
 
-`views/lights.py` states each light as a rig of `rasm.lighting_design`, the record a host writes into a manifest:
+Each standard light has a `rig` that a manifest can also supply.
 
 | [INDEX] | [LIGHT]       | [HOLDS]                                                                                       |
 | :-----: | :------------ | :-------------------------------------------------------------------------------------------- |
@@ -315,7 +310,7 @@ Test pairs show as many different samples as both sides hold before one comes ba
 - Dusk parts metal, glass, lacquer and wet things best. At 20° of height its glow holds 7 times the light of the opposite side
 
 [PHOTOGRAPHED_SKIES]: Panoramas light a thing wherever a light is named: `--light kloofendal_43d_clear`, `#kloofendal_43d_clear`, `"light": "noon.exr"`.
-- Mahak looks up a title in its local sky catalog and fetches the sky once. A local HDR or EXR file also works
+- Use a local HDR or EXR file, or a sky title from Poly Haven. Mahak fetches a named sky once and keeps it locally
 - Records in that list state the white balance of a sky and whether its sun is clipped
 - Suns become lamps of their real width, and the picture keeps clouds and surroundings
 - Sun or glow stands behind the thing at the camera's right, 150° round, and `kloofendal_43d_clear:60` turns it to another side
@@ -340,30 +335,32 @@ Test pairs show as many different samples as both sides hold before one comes ba
 
 ## [05]-[REFERENCES]
 
-Choose the best example you have for the category. A bought or free map set, a finished render, a scan or a photograph works by path. With `--library`, a folder title or `title/file` works too.
+Use the best reference you have for each category. Mahak looks first for a local path, then a path relative to a `--library`, then a folder by its exact title at any depth. `title/file` selects a file in that folder. If two folders share a title, give the path.
 
 ```bash
-mahak material_weave/denim --reference 'Indigo Twill' --library ./textures --plan
-mahak material_weave/denim --reference './textures/Indigo Twill' --plan
+mahak ./weave --reference 'Indigo Twill' --library ./textures --plan
+mahak ./weave --reference './textures/Indigo Twill' --plan
 ```
 
-- **Map sets.** Mahak draws both sides with the same light, camera, scale, crop and movement. It uses the stated width, the supplier’s size or the size in the files. With none of these it estimates one meter across. Even a set derived from a scan competes on preference because the judges see a rendering.
-- **Renders and other finished pictures.** The candidate competes on preference. A single still might show color and structure beautifully while saying nothing about motion.
-- **Photographs and direct scans.** The candidate competes on likeness. A camera or scanner header can identify a recording. `#photograph` or `#scan` identifies one when the header cannot. Any light, width or ruler already in the picture can help match the view.
+**Map sets** compete on preference, including sets made from scans. Give the folder as it came. Mahak recognizes the maps by their names and reports spare files. Both sides share the light, camera, scale, crop and movement. Separate map views show only the channels both can supply. A normal map can shape the lit surface without a separate height view.
 
-The origin selects the comparison question. It never limits the attributes. Missing credits, rendering settings and version information leave the grade unchanged.
+A supplier’s `source.json` can give `size_m` as `[width, height]`, `width_m` alone or `height_scale_m` for the full black-to-white range of a height map. A width after `#` or in `--width` takes precedence. Without a supplied size, Mahak reads scale from the files or estimates one meter across.
+
+**Renders, clips and pictures of unknown origin** compete on preference. A still can show color and structure while leaving Motion open. A neutral render keeps its Color question.
+
+**Photographs and direct scans** compete on likeness. Headers can identify a recording. Use `#photograph` or `#scan` when needed. Credits, rendering settings and version information are optional.
 
 ## [06]-[STUDIES]
 
 Name what was made and what it stands beside, and say behind a name what the picture cannot say itself:
 
 ```bash
-mahak tiles/ --reference 'museum/#photograph,15cm,pieces' --medium material
+mahak './tiles#render,15cm,pieces' --reference './finished-tiles#render,15cm,pieces' --medium material
 mahak oak.png#render,11cm --reference sample.jpg#photograph,11cm --medium material
 mahak new-scan.mp4#scan --reference old-scan.mp4#scan --medium film
 mahak my_frames/ --reference their_frames/ --medium film --rate 24
 mahak sheet.tif#600dpi --reference specimen.tif#600dpi --medium print
-mahak material_weave/denim --reference denim-photographs/
+mahak './takes#render,pieces' --reference './release#render,pieces' --medium film --plan
 ```
 
 Add `--plan` to see how Mahak read each source, which attributes the matched pictures show and what would keep the comparison provisional. It stops before drawing or judging.
@@ -382,7 +379,7 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 | [INDEX] | [TYPE]                                             | [SAYS]                                                         |
 | :-----: | :------------------------------------------------- | :------------------------------------------------------------- |
 |  [01]   | `photograph`, `scan`, `render`                     | What it is, where its header names no camera or scanner        |
-|  [02]   | `scan`, `approximated`, `procedural`               | How the maps of a set were made: measured, guessed or computed |
+|  [02]   | `scan`, `approximated`, `procedural`               | Origin of the maps, which Mahak renders for a preference comparison |
 |  [03]   | `0.8`, `80cm`, `120mm`, `12in`                     | Length its columns span                                        |
 |  [04]   | `600dpi`                                           | Resolution of a scan                                           |
 |  [05]   | `812,1040,3120,1052=30cm`                          | Length between two pixels, a ruler or a coin in it             |
@@ -396,8 +393,8 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 
 - File names tell the same: `raking-2.jpg` its light, and `hand-raking.jpg` its view and light
 - Lens and focus can supply an estimated width for matching and grading
-- Numbered pictures are a clip where `--rate` plays them, and in films, effects and interfaces also without it
-- Pictures of a folder that nothing opens, or that a copy cut short, are left out and named. One a manifest names stops its comparison, a missing one too
+- `--rate` turns a numbered sequence into a clip. Consecutively numbered frames of a film, effect or interface also play without a stated rate
+- An unreadable file from a folder or pattern appears among omissions and leaves the comparison provisional. An unreadable file named explicitly stops that comparison
 - Exposures a camera took as a row count as one picture, the metered one, with `pieces` as well
 
 [COMMANDS]:
@@ -494,17 +491,18 @@ Source files already use the intended display transform. Straight alpha is shown
 
 ### [06.3]-[BLIND]
 
-Each question goes to a judge that has seen nothing before it, and holds one matter with the few pictures it needs:
-1. Recognition: one plain still of each side, each alone. The judge says what it sees, names the substance and points at the place it would look at closer
-2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question
-3. Ratings: one view in one light at a time, a whole with four crops of it. The judge rates both anonymous sides. It cites a picture, says what shows there, marks each defect with its place and severity, and gives the grade last. Null means the pictures do not show the attribute, and it is an answer
-4. One of these questions comes back with its sides exchanged, which shows how far the judge moves on the same pictures
-5. Places a model pointed at in a reduced whole come back at full size on both sides, once all else is answered
-6. Diagnosis: once every blind answer is in, the judge sees up to five of its own marks at full size, with the sides named and the reference beside them. It returns those the reference bears out, with likely causes, and adds what it only sees now
+Blind questions reach judges individually, without the maker’s name.
 
-Two control pairs show the reference beside a spoiled copy, once on either side. A judge who always picks left misses one. Comparisons with a direct recording also include two pairs that show only real pictures.
+1. For a material with a plain still, the judge sees each side alone, names the substance and points to a place to examine more closely.
+2. For each pair the judge describes both sides, gives a preference and says which looks real and how soon it could tell. The sides switch places in a separate question.
+3. Judges rate both anonymous sides on the attributes in view, using up to five pictures per side. They mark the place and severity of each defect. A null grade means the evidence does not show that attribute.
+4. One rating question returns with the sides exchanged to measure how much the judge moves.
+5. When the judge points to a place on a reduced picture, both sides can return at full size.
+6. After the blind answers, the judge sees up to five of its marks with the sides named. It diagnoses the differences the reference supports and adds any it sees only now.
 
-Clips reach every judge as stills in order: five moments spread over the clip, then three runs of five adjacent frames in crops at full size. Gemini also takes video, but reads one frame a second at no more than an eighth of the detail, so it gets the stills as well.
+Two controls show the reference beside a spoiled copy, once on each side. Direct recordings also need two pairs of real pictures. Calibration uses no controls.
+
+Every judge sees clips as ordered stills. Mahak samples up to 17 frames, with runs of five near the start, middle and end and one frame between runs. The judge sees up to five moments together, then crops of adjacent frames from longer clips.
 
 ### [06.4]-[JUDGES]
 
@@ -576,8 +574,8 @@ brick/sandfaced: 7.8 over 9 of 10, motion not shown, above 7.4 at 95%, provision
 
 ## [07]-[STATES]
 
-- `unusable`: the drawing itself failed, with values that are not finite or a black or flat surface. It has no number
-- `capped`: strangers told it at once, told it after a look, or called it another substance. The number stops at what that leaves
+- `unusable` covers errors in the drawn surface such as nonfinite values, values outside the material limits or a surface that returns, passes and emits no light
+- `capped` limits a score when judges distinguish a direct recording from the candidate or consistently identify the candidate as another substance
 - `provisional`: something is missing, open or unproven. The number stands with a line for each thing it `still needs`
 - `open`: something a judge can still add, such as causes, that changes neither the number nor the verdict
 
@@ -587,21 +585,9 @@ When the reference is a map set, inspect whether apparent relief comes from a di
 
 ## [08]-[MEASURES]
 
-Eleven measures of `appearance` together agree with a blind eye ranking in 72 percent of 581 pairs, single ones in 55 to 68. Coin tosses agree in 50. Numbers therefore find faults and never pass a thing.
+Mahak compares flat crops of materials under even light or sun. Where the color, roughness and height planes are available, it can measure them directly. The differences are relative to the variation between patches of the reference. A large difference tells a judge where to look. It awards no points.
 
-| [INDEX] | [PROGRAM_DECIDES]                         | [EYE_ALONE_DECIDES]                   |
-| :-----: | :---------------------------------------- | :------------------------------------ |
-|  [01]   | Void causes 01, 04, 05 and 06             | Subject is what its name says         |
-|  [02]   | Albedo, energy and limits of controls     | Hues belong together                  |
-|  [03]   | Mean color with distance, flicker         | Motion feels like the real thing      |
-|  [04]   | Repeats closer than the picture is wide   | A mark is known again in another form |
-|  [05]   | Gloss or height borrowed from color       | Highlight belongs to the shape        |
-|  [06]   | Octaves without contrast                  | New detail is structure and not noise |
-|  [07]   | Crops, pairs, side answers, overall grade | Places, causes, story, beauty         |
-
-What each tool gives today:
-- `scene.py`: values not finite, outside limits, black or flat, mean color at 0.25, 1 and 4 mm a texel (limit 0.03) and flicker (limit 0.01)
-- `analysis/texture.py` of `rasm-rasters`: twelve measures, each over what tells two crops of the reference apart
+For moving views of a design, Mahak measures the change in mean color at 0.25, 1 and 4 mm per texel and the flicker in lightness across small shifts. Drift above 0.03 or flicker above 0.01 leaves the grade provisional.
 
 The finest detail a comparison can show depends on the pixels in the reference and the scale of the view.
 
@@ -609,20 +595,20 @@ The finest detail a comparison can show depends on the pixels in the reference a
 
 All media share the ten attributes, the scale and the rule for the overall grade. `rubric/media.py` states what each attribute means in each medium, and a judge reads it with the question.
 
-- Scenes are graded as film for the frame and as material for each thing the camera can reach. The lower overall grade counts
+- A scene has one grade. Judges consider the frame as film and the things the camera reaches as materials.
 - A reference can be a filmed effect, a frame from a film stock, a scanned print or a working interface. The pictures determine which attributes each shows.
 
 ## [10]-[CALIBRATION]
 
-Calibration establishes what a judge’s 9.5 means for a medium. It is separate from choosing a reference for a study. A commercial set can carry the full grade with judges already calibrated for that medium.
+Calibration establishes what a judge’s 9.5 means for a medium. Use untouched originals of that medium, including commercial sets, renders or clips. Keep them separate from the pieces under study.
 
-A calibration series pairs an untouched part of a photograph or direct scan with another part of the same original. Successive versions of the second part lose a known amount of one quality, such as relief, gloss or fine detail. The judge sees the versions blind. Each manifest names the untouched reference and records the loss and the affected attributes in `anchor`. The `difference` is in just noticeable differences. For ColorVideoVDP on `standard_fhd` the conversion from quality `Q` is `3.19 · (10 − Q)^1.01`.
+Pair an untouched reference with a different part or sample of the same original. Keep one version intact and reduce one quality in successive versions, such as relief, gloss or fine detail. The judge sees the steps blind. Each manifest names the reference and records the loss and affected attributes in `anchor`. Express `difference` in just noticeable differences. For ColorVideoVDP on `standard_fhd` the conversion from quality `Q` is `3.19 · (10 − Q)^1.01`.
 
 ```json
 {
-  "reference": "limestone-king/reference.json",
+  "reference": "untouched.json",
   "anchor": {
-    "original": "Relief of a King (1920.1979)",
+    "original": "Limestone panel 1",
     "loss": "relief",
     "amount": "23% of the shading between 0.2 mm and 24 mm flattened",
     "difference": 4.46,
@@ -631,7 +617,7 @@ A calibration series pairs an untouched part of a photograph or direct scan with
 }
 ```
 
-Both keys sit beside `name`, `medium`, `provenance` and `captures`. Run `mahak calibration/material/*.json --study calibration-material --judge claude`. Mahak without words then lists the scale of each judge in each medium. A scale is settled when three counts over the originals each show a majority:
+Put these keys beside `name`, `medium` and `captures` or `candidate`. Run `mahak calibration/material/*.json --study calibration-material --judge claude`. Run `mahak` alone to see each judge’s scale. All three counts must show a majority over independent originals at 95% confidence.
 
 | [INDEX] | [COUNT]                                                   | [FAILS_WHEN]                                       |
 | :-----: | :-------------------------------------------------------- | :------------------------------------------------- |
@@ -645,10 +631,8 @@ Both keys sit beside `name`, `medium`, `provenance` and `captures`. Run `mahak c
 - For a direct photograph or scan, the judge’s rating of the hidden original must fall within its settled range. Every study repeats a question. A shift of more than one point on the same pictures keeps the result provisional
 - Scales belong to one judge on one model, and to one wording. A new model, or any change to the text judges read, starts again. Someone who answers in a folder sees the pictures through their own tool, so `reader:gpt-6.3-astra` does not take the scale of `gpt-6.3-astra`. Keep one name for each judge from calibration into the rounds
 - Studies of an original count once their judge has answered every question. The same `--study` asks for the rest
-- Pictures a judge was settled on never count for a study that shows any part of the same piece. A piece is known by the address of its page or file, or by its number in a collection (`1944.473`), so state one in `specimen` or `input`
+- For related samples, use a consistent `specimen` or `input` to identify their shared source. Mahak excludes calibration originals that overlap the study.
 - Calibration can follow the first round. Answers are kept, so the same `--study` settles its grade later without asking anyone twice
-
-The vision model was fitted to compressed photographs up to 2.5 differences and follows people less closely above that. It compares a step with its own original, while a judge sees another part of the photograph. Plain losses therefore start at 4, where people see them clearly.
 
 ## [11]-[SOURCES]
 

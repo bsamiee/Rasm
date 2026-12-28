@@ -11,7 +11,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, solid
-from rasm.mahak.rendering.drawings import Report
+from rasm.mahak.rendering.drawings import Mapped, Report
 from rasm.mahak.views import windows
 from rasm.mahak.views.shots import Channel, Form
 from rasm.materials.baking.positions import UnwrappedMesh
@@ -198,7 +198,6 @@ def scanned(files: Iterable[Path], spans: tuple[float, float, float], /, *, tile
     read = unwrap(TextureSet.read(files, size=(across, down)).bind(lambda held: held.maps(depth=relief)))
     maps = msgspec.structs.replace(read, limits={name: read.reach(name) for name in read.values}, uv_map=None if tiled else "")
     rows, columns = maps.extent
-    named = (Channel.COLOR, "base_color"), (Channel.ROUGHNESS, "specular_roughness"), (Channel.HEIGHT, "height")
 
     def coarse(size: tuple[int, int], /) -> MaterialMaps:
         held = {name: unwrap(reduced(plane, (0.0, 0.0, columns, rows), size)) for name, plane in maps.varying.items()}
@@ -208,7 +207,7 @@ def scanned(files: Iterable[Path], spans: tuple[float, float, float], /, *, tile
         shape=(columns, rows),
         covered=(across, down),
         tiled=tiled,
-        plots={channel: name for channel, name in named if name in maps.values},
+        plots={channel: name for channel, name in Mapped.plots if name in maps.values},
         baked=lambda area, _: maps.window(windowed(area)),
         coarse=coarse,
     )

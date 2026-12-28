@@ -367,7 +367,7 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             {(session.about, side, rating.attribute): score for session, side, rating in rated if session.again is again and (score := rating.score) is not None} for again in (False, True)
         )
         lowest = {side: {item: min(held) for item, held in grouped((item, score) for (_, own, item), score in first.items() if own is side).items()} for side in Side}
-        originals = tuple(score for (_, side, _), score in first.items() if side is Side.REFERENCE and comparison.opposite.route.recorded)
+        originals = tuple(score for (_, side, _), score in first.items() if side is Side.REFERENCE and (comparison.anchor is not None or comparison.opposite.route.recorded))
         blind = ((rating, session.traced(defect, comparison)) for session, side, rating in rated if side is Side.CANDIDATE and not session.again for defect in rating.defects)
         ranked = sorted(blind, key=lambda row: (row[1].severity.leaves, row[0].score or 0.0))
         marks = tuple(Difference(rating.attribute, defect, defect.loss, "", "", "", "") for rating, defect in ranked)

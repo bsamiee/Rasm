@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 from rasm.cli.tasks import gathered
 from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.comparisons.comparison import Comparison, named
-from rasm.mahak.rendering.drawings import Drawing
+from rasm.mahak.rendering.drawings import Drawing, Mapped
 from rasm.mahak.rendering.settings import Selection
 from rasm.mahak.rendering.workers import drawing_code, Renderer
 from rasm.mahak.rubric.media import Medium
@@ -126,6 +126,7 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
 
         captured = {side: copy.replace(own, frames=tuple((behind(frame), path) for frame, path in own.frames)) for side, own in zip(subjects, sources, strict=True) if isinstance(own, Evidence)}
         surfaces = {side: own for side, own in zip(subjects, sources, strict=True) if not isinstance(own, Evidence)}
+        absent = frozenset(channel for held in surfaces.values() for drawing in held.values() if isinstance(drawing, Mapped) for channel in drawing.absent)
         views, opposite = tuple(view for view in medium.views if view in (selection.view or View)), tuple(frame for evidence in captured.values() for frame, _ in evidence.frames)
 
         def windows(side: Side, name: str, drawing: Drawing, piece: tuple[int, int], /) -> Iterator[Window]:
@@ -135,8 +136,13 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
             asked = planned(side, views, selection.seed, lights=lights, bounds=bounds, texel=texel, thickness=crossed, pixels=selection.pixels, opposite=opposite, piece=piece)
             for window in asked:
                 follows = named(drawing.name, drawing_code(), window)
-                frames = (copy.replace(frame, source=f"{follows}-{frame.match}", specimen=name or frame.specimen, estimated=drawing.estimated) for frame in window.frames)
-                yield copy.replace(window, frames=tuple(frames))
+                frames = tuple(
+                    copy.replace(frame, source=f"{follows}-{frame.match}", specimen=frame.specimen if frame.crop else name or frame.specimen, estimated=drawing.estimated)
+                    for frame in window.frames
+                    if frame.channel not in absent
+                )
+                if frames:
+                    yield copy.replace(window, frames=frames)
 
         drawings = {(side, name): (own, tuple(windows(side, name, own, (at, len(held))))) for side, held in surfaces.items() for at, (name, own) in enumerate(held.items())}
         foreseen = tuple(

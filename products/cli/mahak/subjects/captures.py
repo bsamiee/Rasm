@@ -244,7 +244,9 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
         )
 
     def toned(held: Capture, frames: tuple[Frame, ...], /) -> Outcome[tuple[Frame, ...]]:
-        """Finds the tint of a monochrome picture or clip."""
+        """Finds the tint of a monochrome photograph or scan."""
+        if not held.provenance.route.recorded:
+            return Ok(frames)
         few = frames[:: len(frames) // 5 + 1]
         parts = (Crop(path=Path(held.file), picture=frame.index, region=frame.native, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
         seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)))

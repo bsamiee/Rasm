@@ -68,7 +68,7 @@ class Share(msgspec.Struct, frozen=True):
 
 
 class Calibration(msgspec.Struct, frozen=True, kw_only=True):
-    """The scale of one judge on one model in one medium, read from what it gave real originals and the same originals with a known loss."""
+    """The scale of one judge on one model in one medium, from its ratings of untouched originals and copies with known losses."""
 
     medium: Medium
     judge: str
@@ -221,7 +221,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
             (apart, f"stands apart: {apart}, where two parts of the reference differ by 1"),
             (within, f"no further than the reference from itself: {within}"),
             (ranked, "numbers find faults and pass nothing"),
-            (not ranked, "nothing measured, as both sides share no flat picture of an even or sunny light"),
+            (not ranked and self.medium is Medium.MATERIAL, "no comparable texture measurements"),
         )
         rows = (
             (True, self.headline),

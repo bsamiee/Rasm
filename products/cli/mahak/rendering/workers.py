@@ -290,7 +290,7 @@ def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, Window, Frame]], h
     origin, settings = drawing.provenance, grouped(chain.from_iterable(report.settings.items() for report in reports))
     earlier = {"source renderer": origin.renderer, "source transform": origin.output_transform}
     return Evidence(
-        frames=tuple((drawing.shown(window, frame, report.pictures[name]), file) for window, frame, name, file, report in drawn),
+        frames=tuple((drawing.framed(window, frame, report.pictures[name]), file) for window, frame, name, file, report in drawn),
         identity=drawing.name,
         provenance=msgspec.structs.replace(
             origin,
@@ -299,6 +299,6 @@ def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, Window, Frame]], h
             settings={**origin.settings, **{name: listed(values) for name, values in settings.items()}, **{name: value for name, value in earlier.items() if value}},
         ),
         faults=tuple(dict.fromkeys(chain.from_iterable(report.faults for report in reports))),
-        omitted=(*(f"{', '.join(matches)}: {f'refused. {said}' if said else 'not drawn'}" for said, matches in missing.items()), *(f"unused map {file.name}" for file in drawing.unused)),
+        omitted=tuple(f"{', '.join(matches)}: {f'refused. {said}' if said else 'not drawn'}" for said, matches in missing.items()),
         motion={name: max(shares) for name, shares in grouped(chain.from_iterable(report.motion.items() for report in reports)).items()},
     )

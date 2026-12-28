@@ -87,7 +87,7 @@ def planned(
 
     def beside(across: tuple[float, float], /) -> Iterator[Frame]:
         """Takes the largest square two drawings share, then parts of it in turning light."""
-        shades = taken_in(View.WALL, lights)
+        shades = taken_in(View.WALL, lights) or lights
         size = max(1, round(min(across) / texel))
         step = min(across) / size
         left, top = ((length - min(across)) / 2.0 for length in across)
@@ -96,13 +96,20 @@ def planned(
             at = left + x * step, top + y * step
             yield Frame(side=side, light=shade.light, rig=shade.lighting, crop=nth, columns=count, rows=count, width=count * step, origin=at, unknown=frozenset((Factor.THICKNESS,)))
 
+    squares = tuple(beside(bounds)) if not opposite and bounds is not None and texel > 0.0 else ()
     plain = requested(side, views, lights, thickness=thickness, pixels=pixels)
-    asked = (frame for frame in opposite if places.index(frame.place) % pieces == at) if opposite else (copy.replace(frame, place=frame.place * pieces + at) for frame in plain)
+    match opposite, squares:
+        case (_, *_), _:
+            asked = (frame for frame in opposite if places.index(frame.place) % pieces == at)
+        case _, (_, *_):
+            asked = (frame for frame in plain if frame.place % pieces == at)
+        case _:
+            asked = (copy.replace(frame, place=frame.place * pieces + at) for frame in plain)
     refused = frozenset(Light).difference(named)
     shown = tracks(lit(frame) for frame in asked if (frame.view is None or frame.view in views) and frame.light not in refused)
-    squares = tuple(beside(bounds)) if not opposite and bounds is not None and texel > 0.0 else ()
     frames = (followed(frame) for track in shown for frame in watched(track))
-    return (*placed(squares[:1], seed, bounds=bounds, sample="whole"), *placed(squares[1:], seed, bounds=bounds, sample="square"), *placed(frames, seed, bounds=bounds))
+    shared = (*placed(squares[:1], seed, bounds=bounds, sample="whole"), *placed(squares[1:], seed, bounds=bounds, sample="square"))
+    return (*shared[at::pieces], *placed(frames, seed, bounds=bounds))
 
 
 def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float] | None = None, sample: str = "place") -> Iterator[Window]:

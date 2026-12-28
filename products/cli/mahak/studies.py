@@ -55,7 +55,7 @@ class Settings(Selection):
     reference: Annotated[str | None, Parameter(converter=lambda _, tokens: lasting(tokens[0].value), help="What every candidate stands beside, in place of what each names itself.")] = None
     medium: Annotated[Medium | None, Parameter(help="What loose pictures are graded as.")] = None
     width: Annotated[PositiveFloat | None, Parameter(help="Meters across that pictures and map sets span where neither their word nor file says, ahead of a camera or scanner.")] = None
-    rate: Annotated[PositiveFloat | None, Parameter(help="Frames a second of numbered pictures, which makes a folder of them a clip. Without it they are stills of one thing.")] = None
+    rate: Annotated[PositiveFloat | None, Parameter(help="Frames per second for numbered pictures. Consecutive frames of films, effects and interfaces also play by number without a rate.")] = None
     judge: Annotated[
         tuple[str, ...],
         Parameter(
@@ -181,9 +181,12 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         return (*rows.values(), *(self.step(own, unread) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
 
     def resumed(self, row: Prepared, /) -> Step:
-        """Goes on with the account the study holds of the same thing, unless a judge has questions left, a picture is gone and this version of the program draws the same one, or the study holds none to ask by. Another drawing is another picture."""
+        """Resumes a comparison with the same evidence and color. Draws missing pictures again when a judge needs them and the study lacks a copy."""
 
         def holds(own: Comparison, /) -> bool:
+            previous, current = ({frame.source for frame in shown.frames if frame.side in row.captured and frame.gray is not None} for shown in (own, row.comparison))
+            if previous != current or own.omitted != row.comparison.omitted:
+                return False
             asked = questions(own)
             waiting = tuple(chain.from_iterable(judge.unanswered(asked) for judge in self.judges))
             gone = {source for source, file in own.rasters.items() if not Path(file).is_file()}

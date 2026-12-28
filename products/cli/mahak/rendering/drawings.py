@@ -5,13 +5,15 @@ import copy
 from functools import cache
 from itertools import chain, starmap
 from pathlib import Path
-from typing import Final, override, Self
+from typing import ClassVar, Final, override, Self
 
 from expression import Ok
 import msgspec
 
+from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Provenance
 from rasm.mahak.views.frames import Factor, Frame
+from rasm.mahak.views.shots import Channel
 from rasm.mahak.views.windows import Window
 from rasm.records.faults import completed, keyed, Outcome
 from rasm.records.hashes import content_hash, file_hash
@@ -79,7 +81,6 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
     - `bounds`: Meters it spans, none for a surface without an end
     - `texel`: Meters between the texels of its least detailed map, zero for one formed at any scale
     - `estimated`: What is only guessed of it
-    - `unused`: Files beside it that no map was read from
     """
 
     name: str
@@ -88,9 +89,8 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
     bounds: tuple[float, float] | None = None
     texel: float = 0.0
     estimated: frozenset[Factor] = frozenset()
-    unused: tuple[Path, ...] = ()
 
-    def shown(self, _window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
+    def framed(self, _window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
         """States a drawn picture by the columns and rows it has."""
         return copy.replace(frame, columns=size[0], rows=size[1], estimated=self.estimated)
 
@@ -98,8 +98,24 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
 class Mapped(Drawing, frozen=True, kw_only=True):
     """A surface that maps hold, `relief` the meters the full range of their heights stands for."""
 
+    plots: ClassVar[tuple[tuple[Channel, str], ...]] = (Channel.COLOR, "base_color"), (Channel.ROUGHNESS, "specular_roughness"), (Channel.HEIGHT, "height")
     textures: TextureSet
     relief: float = 0.0
+
+    def described(self, _medium: Medium, /) -> str:
+        """The maps, the meters they span and the files left over."""
+        named = ", ".join(file.suffix.replace("_", " ") for file in self.textures.files.values())
+        unread = ", ".join(file.name for file in self.textures.unmatched)
+        return ", ".join(filter(None, (f"maps of {named}", self.provenance.settings["width"], unread and f"unused files: {unread}")))
+
+    def shown(self, _subject: str, /) -> Outcome[Mapping[str, Drawing]]:
+        """Shows the set as one surface."""
+        return Ok({"": self})
+
+    @property
+    def absent(self) -> frozenset[Channel]:
+        """Maps the set cannot show on their own, including heights without a scale."""
+        return frozenset(channel for channel, name in self.plots if (channel is Channel.HEIGHT and self.relief == 0.0) or not any(file.holds(name) for file in self.textures.files.values()))
 
     def cut(self, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
         """Cuts the area of each window out of every map, as fine as the window shows them and none enlarged."""
@@ -120,9 +136,9 @@ class Mapped(Drawing, frozen=True, kw_only=True):
         return completed(starmap(parted, sized.items())).map(lambda groups: dict(chain.from_iterable(groups)))
 
     @override
-    def shown(self, window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
+    def framed(self, window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
         """States too where on the maps the picture lies and how many of their texels it holds."""
-        drawn, held, (wide, high) = super().shown(window, frame, size), self.textures.window(_area(window)), self.textures.native
+        drawn, held, (wide, high) = super().framed(window, frame, size), self.textures.window(_area(window)), self.textures.native
         across, down = self.textures.size or window.across
         sampled = round(min(size) * min(1.0, window.pitch / (self.texel or window.pitch)))
         width = frame.width * held.width * across / wide / min(window.across[0], across)

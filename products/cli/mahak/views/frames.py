@@ -278,7 +278,8 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         shot, named, finest = self.shot, self.channel or self.view, self.width * min(1.0, CROP / self.columns)
         own = frozenset(Attribute if named is None else named.attributes)
         flat = shot.square and self.elevation >= 75.0 and self.form is Form.PANEL and not self.moving and Factor.WIDTH not in self.unknown
-        near = (view.attributes for view in View if view.shot.square and not view.shot.rate and finest / SPAN <= view.shot.across <= SPAN * self.width)
+        widest = math.inf if named is None and self.origin is not None and not self.crop else SPAN * self.width
+        near = (view.attributes for view in View if view.shot.square and not view.shot.rate and finest / SPAN <= view.shot.across <= widest)
         shown = frozenset(own if shot.whole else ()).union(*near) if flat else own
         lost = (Attribute.MOTION, shot.rate > 0.0 and not self.moving), (Attribute.COLOR, self.gray is not None)
         return shown.difference(attribute for attribute, gone in lost if gone)

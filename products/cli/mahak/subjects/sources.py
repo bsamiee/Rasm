@@ -69,7 +69,7 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
 
 
 class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """A real `original`, whole or with one thing taken away: the `loss`, its `amount`, the just noticeable differences it makes and the attributes it lowers."""
+    """A calibration step names the untouched original, the loss applied to a copy, its amount in just noticeable differences and the attributes it lowers."""
 
     original: Name
     loss: Name
@@ -216,8 +216,8 @@ class Lookup(msgspec.Struct, frozen=True, kw_only=True):
 
 @cache
 def _titles(library: tuple[Path, ...], /) -> Mapping[str, tuple[Path, ...]]:
-    """Folders of a library by title, up to three levels deep."""
-    return grouped((folder.name, folder) for folder in dict.fromkeys(folder for root in library for level in ("*/", "*/*/", "*/*/*/") for folder in root.glob(level)))
+    """Folders by title, each once even where library roots overlap."""
+    return grouped((folder.name, folder) for folder in dict.fromkeys(folder for root in library for folder in root.rglob("*/")))
 
 
 def spelled(path: Path, /) -> str:

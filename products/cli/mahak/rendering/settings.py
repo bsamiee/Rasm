@@ -83,7 +83,7 @@ class Sources:
             consume_multiple=True,
             show_default=False,
             converter=lambda _, tokens: tuple(Path(lasting(token.value)) for token in tokens),
-            help="Folders holding references by title, each a map set or a folder with a `captures.json`.",
+            help="Search these folders and their subfolders for a reference by folder title or title/file.",
         ),
     ] = ()
     source: Annotated[
