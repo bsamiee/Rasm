@@ -14,14 +14,14 @@ internal import simd
 extension Warp {
     @MemberwiseInit(.public) public struct Affine: WarpStep {
         public var transform: CGAffineTransform = CGAffineTransform(a: 1.02, b: 0, c: 0, d: 1.02, tx: -0.01, ty: -0.01)
-        public var share: Float = 1
+        public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let area = transform.a * transform.d - transform.b * transform.c
             let source = transform.inverted()
             let across = SIMD3(Float(source.a), Float(source.b), 0)
             let down = SIMD3(Float(source.c), Float(source.d), 0)
-            return area.isNormal ? [WarpMap(unit: simd_float3x3(across, down, SIMD3(Float(source.tx), Float(source.ty), 1)), share: share, in: frame)] : []
+            return area.isNormal ? [WarpMap(unit: simd_float3x3(across, down, SIMD3(Float(source.tx), Float(source.ty), 1)), in: frame)] : []
         }
     }
 
@@ -31,7 +31,8 @@ extension Warp {
         public var bottomRight: UnitPoint = .bottomTrailing
         public var bottomLeft: UnitPoint = .bottomLeading
         public var inverse: Bool = false
-        public var share: Float = 1
+        public var border: Border = .open
+        public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let extent = frame.bounds.size.extent
@@ -41,7 +42,7 @@ extension Warp {
             let pinned = corners(topLeft, topRight, bottomRight, bottomLeft)
             let whole = corners(.topLeading, .topTrailing, .bottomTrailing, .bottomLeading)
             let view = inverse ? warp_pinned(whole, pinned) : warp_pinned(pinned, whole)
-            return view.fits != 0 ? [WarpMap(Warp_homography(map: .init(), matrix: view.matrix), share: share, in: frame)] : []
+            return view.fits != 0 ? [WarpMap(Warp_homography(map: .init(), matrix: view.matrix))] : []
         }
     }
 
@@ -49,7 +50,7 @@ extension Warp {
         public var across: CGFloat = 0
         public var down: CGFloat = 0.15
         public var zoom: CGFloat = 1
-        public var share: Float = 1
+        public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let tilt = SIMD2(Float(across), Float(down))
@@ -59,13 +60,13 @@ extension Warp {
             let x = SIMD3<Float>(1 + 0.5 * gradient.x, 0.5 * gradient.x, gradient.x)
             let y = SIMD3<Float>(0.5 * gradient.y, 1 + 0.5 * gradient.y, gradient.y)
             let shift: Float = 0.5 * (origin - 1)
-            return [WarpMap(unit: simd_float3x3(x, y, SIMD3(shift, shift, origin)), share: share, in: frame)]
+            return [WarpMap(unit: simd_float3x3(x, y, SIMD3(shift, shift, origin)), in: frame)]
         }
     }
 
     @MemberwiseInit(.public) public struct Shake: WarpStep {
-        public var travel: SIMD2<Float> = SIMD2(repeating: 0.003)
-        public var turn: Angle = .degrees(0.15)
+        public var travel: SIMD2<Float> = SIMD2(repeating: 0.001)
+        public var turn: Angle = .degrees(0.05)
         public var zoom: Float = 0
         public var sway: Float = 0.8
         public var tremor: Float = 5
@@ -74,7 +75,7 @@ extension Warp {
         public var roughness: Float = 0.5
         public var octaves: UInt32 = 3
         public var seed: UInt32 = 0
-        public var share: Float = 1
+        public var share: Varying = 1
 
         public var drivers: EffectDriver { sway != 0 || tremor != 0 ? .clock : [] }
 
@@ -82,7 +83,7 @@ extension Warp {
             let record = Warp_shake(
                 amplitude: travel, rotation: Float(turn.radians), zoom: zoom, sway: sway, tremor: tremor, tremble: min(max(0, tremble), 1), coupling: min(max(0, coupling), 1),
                 roughness: min(max(0, roughness), 1), octaves: max(1, octaves), seed: seed)
-            return [WarpMap(Warp_homography(map: .init(), matrix: warp_shake_at(record, Float(frame.context.time), frame.bounds.size.extent)), share: share, in: frame)]
+            return [WarpMap(Warp_homography(map: .init(), matrix: warp_shake_at(record, frame.context.time, frame.bounds.size.extent)))]
         }
     }
 }
@@ -138,7 +139,7 @@ extension Warp {
         public var heading: Angle = .degrees(5)
         public var elevation: Angle = .zero
         public var roll: Angle = .zero
-        public var share: Float = 1
+        public var share: Varying = 1
 
         public var edges: Edges { input.edges }
 
@@ -147,7 +148,7 @@ extension Warp {
             let about = { (angle: Angle, axis: SIMD3<Float>) in simd_quatf(angle: Float(angle.radians), axis: axis) }
             let turn = about(roll, SIMD3(0, 0, 1)) * about(elevation, SIMD3(1, 0, 0)) * about(-heading, SIMD3(0, 1, 0))
             return switch (output.layout(extent: extent), input.layout(extent: extent)) {
-            case (let shown?, let held?): [WarpMap(Warp_lens(map: .init(), output: shown, input: held, turn: turn.inverse.vector), share: share, in: frame)]
+            case (let shown?, let held?): [WarpMap(Warp_lens(map: .init(), output: shown, input: held, turn: turn.inverse.vector))]
             case (nil, _), (_, nil): []
             }
         }
@@ -167,7 +168,7 @@ extension Warp {
         public var zoom: CGFloat = 1
         public var fit: CGFloat = 1
         public var direction: Direction = .distort
-        public var share: Float = 1
+        public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let extent = frame.bounds.size.extent
@@ -182,7 +183,7 @@ extension Warp {
             }
             let shown = projection(center: window.center, scale: window.scale, isBent: direction == .correct)
             let held = projection(center: .zero, scale: .one, isBent: direction == .distort)
-            return [WarpMap(Warp_lens(map: .init(), output: shown, input: held, turn: SIMD4(0, 0, 0, 1)), share: share, in: frame)]
+            return [WarpMap(Warp_lens(map: .init(), output: shown, input: held, turn: SIMD4(0, 0, 0, 1)))]
         }
 
         private func window(of lens: metal_lens_distortion_parameters, extent: SIMD2<Float>) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
@@ -217,10 +218,10 @@ extension Warp {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WarpMap {
-    internal init(unit matrix: simd_float3x3, share: Float = 1, in frame: EffectFrame) {
+    internal init(unit matrix: simd_float3x3, in frame: EffectFrame) {
         let extent = frame.bounds.size.extent
         let layer = simd_float3x3(diagonal: SIMD3(extent, 1)) * matrix * simd_float3x3(diagonal: SIMD3(1 / extent, 1))
-        self.init(Warp_homography(map: .init(), matrix: metal_packed_float4x4(layer)), share: share, in: frame)
+        self.init(Warp_homography(map: .init(), matrix: metal_packed_float4x4(layer)))
     }
 }
 
