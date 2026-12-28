@@ -25,7 +25,7 @@ public sealed record FilmGrain(
 
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 24d)) };
 
-    [Description("Share of the grain fast crystals give shadows, medium ones midtones and slow ones highlights")] [Unit(RatioUnit.DecimalFraction), Range(0d, 4d)] public Vector3 Speeds { get; init; } = Vector3.One;
+    [Description("Share of the grain fast crystals give shadows, medium ones midtones and slow ones highlights")][Unit(RatioUnit.DecimalFraction), Range(0d, 4d)] public Vector3 Speeds { get; init; } = Vector3.One;
     [Description("Grain scan whose normal scores replace drawn crystals")] public Option<string> Scan { get; init; }
     [Description("Width of the scan on the film")][Range(1e-3d, 0.3d)] public UnitsNet.Length ScanWidth { get; init; } = FilmFrame.Cinema35.Width;
 

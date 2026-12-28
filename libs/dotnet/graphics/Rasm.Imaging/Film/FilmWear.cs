@@ -112,8 +112,8 @@ public sealed record FilmWear(Seq<FilmMarks> Marks) {
         FilmMarks.Chips, FilmMarks.Mold, FilmMarks.Water,
     ]) { Fading = new(0.4f, 0.1f, 0.25f), Unevenness = 0.05f };
 
-    [Description("Marks against the ones stated")] [Unit(RatioUnit.DecimalFraction), Range(0d, 10d), Usual(0d, 2d)] public float Amount { get; init; } = 1f;
-    [Description("Share of the cyan, magenta and yellow dye lost with age")] [Unit(RatioUnit.DecimalFraction)] public Vector3 Fading { get; init; }
+    [Description("Marks against the ones stated")][Unit(RatioUnit.DecimalFraction), Range(0d, 10d), Usual(0d, 2d)] public float Amount { get; init; } = 1f;
+    [Description("Share of the cyan, magenta and yellow dye lost with age")][Unit(RatioUnit.DecimalFraction)] public Vector3 Fading { get; init; }
     [Description("Deviation of density over the film from uneven development")][Range(0d, 1d)] public float Unevenness { get; init; }
     [Range(1e-4d, 1d)] public UnitsNet.Length UnevennessSize { get; init; } = FromMillimeters(9);
     [Description("Blur of matter above the film for each unit of height, the reciprocal of the f-number")][Range(0d, 1d)] public float Defocus { get; init; } = 0.3f;

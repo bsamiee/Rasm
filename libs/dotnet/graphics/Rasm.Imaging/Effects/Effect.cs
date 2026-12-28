@@ -220,7 +220,7 @@ public abstract record Effect(Guid Id) {
 
     public bool On { get; init; } = true;
     [Unit(RatioUnit.DecimalFraction)] public float Mix { get; init; } = 1f;
-    [Description("Stops of light a drawn layer gains before it joins the picture")] [Range(-10d, 10d)] public float Exposure { get; init; }
+    [Description("Stops of light a drawn layer gains before it joins the picture")][Range(-10d, 10d)] public float Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
     [Description("Spatial variation of the contribution within the placement")]

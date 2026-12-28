@@ -1,18 +1,13 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 
 namespace Rasm.Imaging.Color.Grading;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach)] float Stops = 0f) : IEffect<SceneExposure>, IDomains<SceneExposure> {
-    public static Seq<DomainRule<SceneExposure>> Domains { get; } = [
-        DomainRule.Of(static (SceneExposure state) => state.Stops, static _ => Scale.Free.Within(-Reach, Reach) with { Usual = Some((-4d, 4d)) }),
-    ];
-
+public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach), Usual(-4d, 4d)] float Stops = 0f) : IEffect<SceneExposure> {
     private const float Reach = 10f;
 
     public static SceneExposure Default { get; } = new();
