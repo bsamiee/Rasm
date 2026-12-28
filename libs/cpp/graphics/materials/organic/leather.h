@@ -1,16 +1,12 @@
 #pragma once
 
 #include "anatomy.h"
-#include "embossing.h"
 #include "graphics/materials/coatings/dye.h"
-#include "graphics/materials/coatings/films.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/materials/textiles/stitching.h"
 #include "graphics/materials/weathering/stains.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "hide.h"
 #include "rows.h"
 
 #ifdef __METAL_VERSION__
@@ -60,12 +56,8 @@ typedef struct ROLE(wear, 0.1F) material_leather_wear {
     material_scuffing scuffs;
 #ifdef __METAL_VERSION__
     auto crest(const Surface_state held) const -> Dual<2> { return min(held.wear + squared(1.0F - held.pores.without_unresolved_variance()), 1.0F); }
-
-    auto rubbed(const Surface_state held) const -> Surface_state;
-
-    auto soaked(const Surface_state held) const -> Surface_state;
 #endif
-    STAGE
+    WEAR
 } material_leather_wear;
 
 typedef struct ROLE(finish, 0.05F) material_perforation {
@@ -79,18 +71,6 @@ typedef struct ROLE(finish, 0.05F) material_perforation {
     float lining_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that lining");
     STAGE
 } material_perforation;
-
-typedef struct ROLE(substance, 0.1F) material_leather {
-    material_hide hide;
-    material_embossing embossing;
-    material_dye dye;
-    material_currying currying;
-    material_coating finish MEANING("Pigment, resin or lacquer over the curried grain");
-    material_leather_wear wear;
-    material_perforation perforation;
-    material_quilting quilting;
-    STAGE
-} material_leather;
 
 #ifdef __METAL_VERSION__
 
@@ -128,15 +108,12 @@ inline auto material_scuffing::operator()(const Surface_state held) const -> Sur
     return share > 0.0F ? torn() : held;
 }
 
-inline auto material_leather_wear::rubbed(const Surface_state held) const -> Surface_state {
-    const Dual<2> loaded = crest(held);
-    const Surface_state paled = rubbing > 0.0F ? redyed(held, [&](const Band_spectrum dye) { return dye * (1.0F - rubbing * loaded.value); }) : held;
-    return abrasion > 0.0F ? paled.with<&Surface_state::surroundings>(with<&Surface_surroundings::worn>(paled.surroundings, paled.surroundings.worn + loaded * abrasion)) : paled;
+inline auto material_leather_wear::lost(const Surface_state held) const -> Dual<2> { return abrasion > 0.0F ? crest(held) * abrasion : Dual<2>(); }
+
+inline auto material_leather_wear::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
+    const Surface_state paled = rubbing > 0.0F ? redyed(held, [&](const Band_spectrum dye) { return dye * (1.0F - rubbing * crest(held).value); }) : held;
+    return scuffs(rings.spacing * rings.size > 0.0F ? rings(paled) : paled);
 }
-
-inline auto material_leather_wear::soaked(const Surface_state held) const -> Surface_state { return rings.spacing * rings.size > 0.0F ? rings(held) : held; }
-
-inline auto material_leather_wear::operator()(const Surface_state held) const -> Surface_state { return scuffs(soaked(rubbed(held))); }
 
 // --- [PERFORATION]
 
@@ -158,23 +135,6 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
                 phase_mixed(held.surface, cloth, open.value), held.constituent + uint(open.value > 0.5F), height, coat, max(held.edge, -outside), mix(held.pores, 1.0F - backing, open), visible);
     };
     return radius > 0.0F && rows.laid() ? punched() : held;
-}
-
-// --- [LEATHER]
-
-inline auto material_leather::operator()(const Surface_state held) const -> Surface_state {
-    const bool filmed = finish.film.thickness > 0.0F;
-    const auto finished = [&](const Surface_state pressed, const Dual<2> strain) {
-        const Leveled_substrate under = leveled(held, filmed ? finish.film.leveling : 0.0F, pressed, [&](const Surface_state raw) {
-            return hide.over(raw, [&](const Surface_state tanned, const Dual<2> bent) { return embossing.over(tanned, bent, [](const Surface_state plated, const Dual<2>) { return plated; }); });
-        });
-        return quilting.over(under.substrate, [&](const Surface_state strained) {
-            const Surface_state curried = wear.rubbed(embossing.burnished(strained >> dye >> currying));
-            const Surface_state coated = filmed ? finish.over(curried, under.smoothed_height, max(strain, curried.wear)) : wear.soaked(curried);
-            return coated >> wear.scuffs >> perforation;
-        });
-    };
-    return hide.over(held, [&](const Surface_state tanned, const Dual<2> bent) { return embossing.over(tanned, bent, finished); });
 }
 
 #endif

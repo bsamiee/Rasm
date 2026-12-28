@@ -50,6 +50,7 @@ struct Node {
     std::vector<std::byte> record;
     std::uint32_t before{};
     std::uint32_t second{};
+    std::shared_ptr<const material_design> holder{};
 };
 
 struct Baked {
@@ -78,6 +79,7 @@ public:
     auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
     auto usage() const -> material_usage;
+    auto formed(std::string_view steps, std::span<const Node> under = {}) const -> std::expected<std::vector<Node>, metal::Compute_error>;
     auto chain(std::string_view name) const -> std::expected<std::vector<Node>, metal::Compute_error>;
     auto program(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
     auto appearance(std::span<const Node> chain) const -> std::expected<appearance::Appearance, metal::Compute_error>;
