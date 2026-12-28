@@ -1,6 +1,7 @@
 #include "flares.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -109,7 +110,7 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const void* const tints = scene.colors;
         const Record lamps{listed(scene.lamps, scene.lamp_count)};
         const auto elements = scene.flare.elements > 0U ? Record{elements_of(scene)} : Record{imaging_flare_element{}};
-        const auto colors = scene.color_count > 0U ? Record{listed(static_cast<const std::byte*>(tints), scene.color_count * sizeof(packed_float4))} : Record{packed_float4{}};
+        const auto colors = scene.color_count > 0U ? Record{listed(static_cast<const std::byte*>(tints), scene.color_count * sizeof(packed_float4))} : Record{std::array<float, 4>{}};
         const auto measured =
             seen == Resource::none && depth == Resource::none ? Resource::none : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {seen, depth}, .records = {lamps}});
         const auto reflections = scene.glass != nullptr ? reflections_of(plan, *scene.glass) : Resource::none;

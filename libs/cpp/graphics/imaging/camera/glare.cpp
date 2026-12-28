@@ -19,12 +19,14 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 
+constexpr auto least = double{std::numeric_limits<float>::min()};
 constexpr auto unbounded = std::numeric_limits<double>::max();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,20 +37,15 @@ auto scatters_in_air(const imaging_glare& glare) -> bool { return std::max({glar
 
 // --- [REFUSALS]
 
-auto carried(const imaging_glare_lobe& lobe) -> std::expected<void, scheduling_refusal> {
-    return within("spread.lobes.core", lobe.core, std::numeric_limits<float>::min(), unbounded).and_then([&] {
-        return within("spread.lobes.reach", lobe.reach, lobe.slope > 2.0F ? 0.0 : std::numeric_limits<float>::min(), unbounded);
-    });
+auto carried(const imaging_glare_lobe& lobe, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
+    return within("spread.lobes.core", lobe.core, least, unbounded, row).and_then([&] { return within("spread.lobes.reach", lobe.reach, lobe.slope > 2.0F ? 0.0 : least, unbounded, row); });
 }
 
 auto carried(const imaging_glare& glare) -> std::expected<void, scheduling_refusal> {
     return within("spread.count", glare.spread.count, scatters_in_air(glare) ? 0.0 : 1.0, imaging_glare_lobe_limit)
-        .and_then([&] { return within("spread.scale", glare.spread.scale, glare.spread.count > 0U ? std::numeric_limits<float>::min() : 0.0, unbounded); })
-        .and_then([&] { return within("air.scale", glare.air.scale, scatters_in_air(glare) ? std::numeric_limits<float>::min() : 0.0, unbounded); })
-        .and_then([&] {
-            return std::ranges::fold_left(
-                lobes(glare), std::expected<void, scheduling_refusal>{}, [](const auto& held, const imaging_glare_lobe& lobe) { return held.and_then([&] { return carried(lobe); }); });
-        });
+        .and_then([&] { return within("spread.scale", glare.spread.scale, glare.spread.count > 0U ? least : 0.0, unbounded); })
+        .and_then([&] { return within("air.scale", glare.air.scale, scatters_in_air(glare) ? least : 0.0, unbounded); })
+        .and_then([&] { return each_row(lobes(glare), [](const imaging_glare_lobe& lobe, std::uint32_t row) static { return carried(lobe, row); }); });
 }
 
 // --- [SPREADING]

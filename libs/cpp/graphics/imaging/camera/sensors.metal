@@ -129,8 +129,9 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
         return metal::select(safe_div(found.light, found.weight, float3(itself)) + detail, float3(itself), uint3(0U, 1U, 2U) == center);
     };
     const auto colored = [&](const float3 camera) {
-        const auto row = [&](const int color) { return float4(sensor.response[color]).rgb / whites[color]; };
-        return primary_amounts(metal::transpose(metal::float3x3(row(0), row(1), row(2))), camera);
+        const metal::float3x3 seen(float4(sensor.response[0]).rgb / whites.r, float4(sensor.response[1]).rgb / whites.g, float4(sensor.response[2]).rgb / whites.b);
+        const metal::float3x3 facing(metal::cross(seen[1], seen[2]), metal::cross(seen[2], seen[0]), metal::cross(seen[0], seen[1]));
+        return facing * camera / metal::dot(seen[0], facing[0]);
     };
     const auto toned = [&](const float light) {
         const float2 span(capture.development.span);
