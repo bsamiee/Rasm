@@ -20,15 +20,6 @@
         "resolved": "0.9.0-beta.4",
         "contentHash": "YTYfAB8r5VuAJLuQF/sgTy\u002BiRVM5AW0vXyVWp\u002BBRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
       },
-      "GraphShape": {
-        "type": "Direct",
-        "requested": "[1.2.1, )",
-        "resolved": "1.2.1",
-        "contentHash": "FOa1AGPTtYEcYV0JTa\u002BOHX0VvmMv3aJx0dnwto\u002BqpggFX8VUYqmjr1C2e2aCcINxAd6HZpurc22QbSNoMi\u002BULg==",
-        "dependencies": {
-          "QuikGraph": "2.3.0"
-        }
-      },
       "IconPacks.Lucide": {
         "type": "Direct",
         "requested": "[1.0.9768.17-build, )",
@@ -109,12 +100,6 @@
         "requested": "[2.1.0, )",
         "resolved": "2.1.0",
         "contentHash": "4F0xEYe\u002BcQCgWgnf1UaDlRPFm9RxTaSFt4C/axNnCgSCNWU1AFDNvTyVdN/RwNmTYoGEWxo4sOYMQrW9kQtwpg=="
-      },
-      "QuikGraph": {
-        "type": "Direct",
-        "requested": "[2.5.0, )",
-        "resolved": "2.5.0",
-        "contentHash": "sG\u002BmrPpXwxlXknRK5VqWUGiOmDACa9X\u002B3ftlkQIMgOZUqxVOQSe0\u002BHIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
@@ -528,6 +513,12 @@
           "Microsoft.Extensions.Logging.Abstractions": "10.0.15",
           "NCalc.Parser": "7.7.0"
         }
+      },
+      "QuikGraph": {
+        "type": "CentralTransitive",
+        "requested": "[2.5.0, )",
+        "resolved": "2.5.0",
+        "contentHash": "sG\u002BmrPpXwxlXknRK5VqWUGiOmDACa9X\u002B3ftlkQIMgOZUqxVOQSe0\u002BHIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
       },
       "ShimSkiaSharp": {
         "type": "CentralTransitive",

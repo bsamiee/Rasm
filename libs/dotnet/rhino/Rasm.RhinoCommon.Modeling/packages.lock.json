@@ -265,6 +265,7 @@
           "Rasm.Skia": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.Typography": "[0.1.0, )",
           "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
           "SuperLinq": "[6.5.0, )",
           "System.Drawing.Common": "[10.0.16, )",
@@ -280,7 +281,6 @@
         "dependencies": {
           "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "GraphShape": "[1.2.1, )",
           "IconPacks.Lucide": "[1.0.9768.17-build, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
@@ -290,7 +290,6 @@
           "NodaTime": "[3.3.7, )",
           "PolyType": "[2.0.0-rc.4, )",
           "ProjNET": "[2.1.0, )",
-          "QuikGraph": "[2.5.0, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
@@ -373,15 +372,6 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
-      },
-      "GraphShape": {
-        "type": "CentralTransitive",
-        "requested": "[1.2.1, )",
-        "resolved": "1.2.1",
-        "contentHash": "FOa1AGPTtYEcYV0JTa\u002BOHX0VvmMv3aJx0dnwto\u002BqpggFX8VUYqmjr1C2e2aCcINxAd6HZpurc22QbSNoMi\u002BULg==",
-        "dependencies": {
-          "QuikGraph": "2.3.0"
-        }
       },
       "HarfBuzzSharp": {
         "type": "CentralTransitive",
