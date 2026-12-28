@@ -494,7 +494,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         return {laid_in(ground_layer, cloth, opacity), mix(backing, 1.0F, opacity)};
     };
     const Cloth_layer layer = backing > 0.0F ? lined() : Cloth_layer{cloth, opacity};
-    return hairs.brushed<material_strand_tooled / (Embedded ? 2U : 1U)>(layer.state, layer.opacity);
+    return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(layer.state, layer.opacity);
 }
 
 inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }

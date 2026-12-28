@@ -183,7 +183,7 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         const material_paper_inclusion own = inclusions[index];
         const auto strands = with<&material_strands::seed>(own.strands, branch(own.strands.seed, branch(seed, 4U + index)));
         const auto laid = [&]() -> Strewn_sheet {
-            const Strand_sample found = strands(run);
+            const Strand_sample found = strands.sampled<4U * material_strand_visits>(run);
             const float covered = found.coverage();
             const shading::Sheet matter = (sheet_body(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth))).light();
             const auto veiled = [&](const uint side) {

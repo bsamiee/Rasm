@@ -264,7 +264,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const auto slipped = [&] {
             const float drift = 0.5F * folds.width * metal::sin(metal::min(folds.orientation_spread, M_PI_2_F));
             const Dual<2> sag = ruggedness(held.site, folds.length, metal::exp2(-brownian), branch(folds.seed, 1U)) * drift;
-            return folds.relief<material_strand_tooled>(straight_guide(held.site, 0.0F).steered(sag));
+            return folds.relief(straight_guide(held.site, 0.0F).steered(sag));
         };
         const Dual<2> pleats = folds.active() ? slipped() : Dual<2>();
         const Dual<2> parting = saturate(-pleats * safe_div(1.0F, metal::abs(folds.depth)));

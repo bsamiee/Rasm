@@ -80,7 +80,7 @@ inline auto material_dust::operator()(const Surface_state held) const -> Surface
         1.0F,
         speck,
         [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen); });
-    const Strand_contact hairs = lint.drawn<material_strand_candidates, Strand_contact>(straight_guide(held.site, 0.0F));
+    const Strand_contact hairs = lint.contact<4U * material_strand_visits>(straight_guide(held.site, 0.0F));
     const float open = metal::exp(-load * (1.0F - specks)) * bare * hairs.clear;
     return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent)
         .raised(hairs.height + held.surroundings.loose)

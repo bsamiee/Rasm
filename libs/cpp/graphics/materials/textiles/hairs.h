@@ -37,7 +37,7 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground under hairs too fine to see one by one") USUAL(0.0F, 0.4F);
     float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those hairs lie, upright at 0") USUAL(0.3F, 0.8F);
 #ifdef __METAL_VERSION__
-    template <uint Candidates = material_strand_tooled>
+    template <uint Visits = material_strand_visits>
     auto brushed(const Surface_state held, const Dual<2> opacity) const -> struct Cloth_layer;
 #endif
     STAGE
@@ -84,13 +84,13 @@ inline auto material_hair_color::operator()(const float place, const float stret
 
 // --- [HAIRS]
 
-template <uint Candidates>
+template <uint Visits>
 inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity) const -> Cloth_layer {
     const float kept = 1.0F - shorn;
     const float3 ground = held.surface.base.rgb;
     const auto loose = [&]() -> Cloth_layer {
         const material_strands cut = with<&material_strands::length>(strands, strands.length * kept);
-        const Strand_sample sample = cut.drawn<Candidates>(straight_guide(held.stock, 0.0F), fiber);
+        const Strand_sample sample = cut.sampled<Visits>(straight_guide(held.stock, 0.0F), fiber);
         const float seen = sample.order > 0.0F ? frequency_clamp(held.stock.footprint() / cut.width) : 0.0F;
         const float3 tint = metal::mix(ground, color((0.5F + 0.5F * sample.place.x) * kept, (1.0F - seen) * kept, sample.element, seen), paling);
         const Dual<2> rise = lift * (1.0F - lie) * sample.loft;

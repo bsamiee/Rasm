@@ -158,7 +158,7 @@ static inline auto cut_fibers(const material_fiber fiber, const float3 color, co
 // --- [CHOPPED_FIBERS]
 
 inline auto material_chips::pressed(const Surface_state held) const -> Cloth_layer {
-    const Strand_sample sample = chips.drawn<material_strand_tooled / 2U>(straight_guide(held.stock, 0.0F), fiber);
+    const Strand_sample sample = chips.sampled<material_strand_visits / 2U>(straight_guide(held.stock, 0.0F), fiber);
     const float cover = sample.coverage();
     const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset().slope) / chips.width) : 0.0F;
     const float2 draw = normal_quantile(unit_draws(sample.element, 1U).xyz).xy;

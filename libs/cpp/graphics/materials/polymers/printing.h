@@ -144,8 +144,7 @@ inline auto material_printing::operator()(const Surface_state held) const -> Sur
         return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), paling * torn.pressed.value)).raised(torn.rise);
     };
     const auto strung = [&](const Surface_state so) {
-        const Tooled_relief hairs = strings.drawn<material_strand_tooled, Tooled_relief>(path);
-        return so.with<&Surface_state::surface>(roughened(so.surface, hairs.spread, at)).raised(hairs.height);
+        return so.raised(strings.relief(path));
     };
     const Dual<2> built = (pitch > 0.0F ? layered() + strayed() : Dual<2>()) + (cell > 0.0F && facing > 0.0F ? terraced(path.along, cell, facing, 0.0F) : Dual<2>())
                           + (loop * ringing.height > 0.0F ? rung() : Dual<2>());

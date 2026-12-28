@@ -147,7 +147,7 @@ inline auto material_forming::shaped(const Surface_state held, const Dual<2> wea
         const uint stream = branch(strands.seed, held.element);
         const Dual<2> stray = tear > 0.0F ? ruggedness(held.stock, 2.0F * farthest_deviation * strands.length, raggedness, branch(stream, 1U)) * tear : Dual<2>();
         const Dual<2> drag = undulation(held.stock, strands.length, branch(stream, 2U));
-        return strands.relief<material_strand_tooled>(face.steered(stray)) * exp(drag * variation);
+        return strands.relief(face.steered(stray)) * exp(drag * variation);
     };
     const auto split = [&] {
         const float apart = 2.0F * farthest_deviation * metal::max(reach, finest_relief);

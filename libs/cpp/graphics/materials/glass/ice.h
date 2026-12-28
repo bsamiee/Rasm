@@ -147,7 +147,7 @@ static inline auto drawn_behind(const material_ice_tubes held_air, const materia
         const Strand_guide path{passed, plane_axis(at, float2(-inward.y, inward.x)), false};
         const float window =
             smootherstep(held_air.from, metal::mix(held_air.from, held_air.to, 0.25F), passed.value) * (1.0F - smootherstep(metal::mix(held_air.from, held_air.to, 0.75F), held_air.to, passed.value));
-        const auto contact = [&] { return held_air.strands.drawn<material_strand_tooled, Strand_contact>(path).coverage(); };
+        const auto contact = [&] { return held_air.strands.contact(path).coverage(); };
         return window > 0.0F ? over.behind(float3(1.0F), window * held_air.frosting * contact(), held_air.from) : over;
     };
     return held_air.strands.active() && held_air.to > held_air.from && metal::isfinite(float(held.unit.half_extent.x)) ? piped() : over;
