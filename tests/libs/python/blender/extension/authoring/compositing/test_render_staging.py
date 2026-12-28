@@ -105,7 +105,7 @@ def test_staged_render_writes_prepared_pixels_and_restores_authored_scene(regist
 @pytest.mark.usefixtures("render_output_directory")
 def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states(registered: Registered, scene: bpy.types.Scene) -> None:
     """Exclude cross-cut neighbors when planning a stepped frame range."""
-    followup = FollowUp(key="temporal_probe", form=FollowUpSettings, blended=lambda _settings, center, _previous, _following: Ok(center.color))
+    followup = FollowUp(key="temporal_probe", form=FollowUpSettings)
     paths_ext = ScenePaths()
     active = registered((paths_ext, followup))
 

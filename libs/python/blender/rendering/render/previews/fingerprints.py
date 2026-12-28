@@ -1,7 +1,7 @@
 """Whether a preview still shows its source: fingerprints of what it is drawn from, and the revisions of a scene."""
 
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import nullcontext
+from collections.abc import Generator, Iterable, Iterator, Mapping
+from contextlib import contextmanager, ExitStack
 from functools import cache
 from itertools import chain, count, product, takewhile
 import math
@@ -9,17 +9,21 @@ from typing import Final, overload
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import RedrawSignal
+from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
+from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, RnaOwner, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color import working_space
 from rasm.image_data.pixels import read_pixels
 from rasm.nodes.trees.keys import runtime_properties
 from rasm.nodes.trees.links import endpoints, interface_sockets
@@ -27,6 +31,7 @@ from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable
+from rasm.render.execution.render import private_scenes
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -34,71 +39,43 @@ type Elements[T] = bpy.types.bpy_prop_collection[T]
 type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect
 
 
-class PreviewState(msgspec.Struct, frozen=True, kw_only=True):
-    """Current scene and effect inputs without deep graph or image reads."""
-
-    revision: int
-    scene_uid: int
-    frame: float
-    slot: int | None
-    color_config: tuple[str, ...]
-    view_settings: tuple[Value, ...]
-    active_effect_sockets: tuple[tuple[str, bool, bool, int, tuple[tuple[str, Value], ...]], ...]
-
-
 class SceneRevisions:
-    """Per-registration scene revisions advanced by preview invalidation events."""
+    """How often each scene changed, by its edits, renders and frames, as an add-on hears of them. A private scene never changes."""
 
-    __slots__ = ("_baseline", "_clock", "_scenes")
+    __slots__ = ("_baseline", "_clock", "_scenes", "changed")
 
     def __init__(self) -> None:
-        """Starts with no scene updates."""
+        """Starts before the first change."""
+        self.changed = RedrawSignal()
         self._clock = count(1)
         self._baseline = 0
         self._scenes: dict[int, int] = {}
 
     def revision(self, scene: bpy.types.Scene, /) -> int:
-        """Returns the last revision affecting the scene."""
+        """Returns the number of the last change of a scene."""
         return self._scenes.get(scene.session_uid, self._baseline)
 
-    def advance(self, scene: bpy.types.Scene | None = None, /) -> None:
-        """Invalidates one scene or all scenes after a file or history event."""
-        match scene:
-            case None:
-                self._baseline = next(self._clock)
-                self._scenes.clear()
-            case _:
-                self._scenes[scene.session_uid] = next(self._clock)
+    def advance(self, scene: bpy.types.Scene | None = None, /) -> Outcome[None]:
+        """Counts a change of one scene, or of all after another file or an undo step, and tells who follows `changed`."""
+        if scene is None:
+            self._baseline = next(self._clock)
+            self._scenes.clear()
+        else:
+            self._scenes[scene.session_uid] = next(self._clock)
+        return self.changed.fired()
 
-    def fingerprint(self, scene: bpy.types.Scene, /, *, slot: int | None = None) -> PreviewState:
-        """Reads direct scene state and its latest revision for a preview cache key."""
-        display = scene.display_settings
-        view = scene.view_settings
-        colorspace = bpy.data.colorspace
-        working = working_space()
-        render_image = scene.render_image
-        active_slot = slot if slot is not None else (render_image.render_slots.active_index if render_image is not None and render_image.render_slots.active is not None else None)
-        view_tuple: tuple[Value, ...] = (
-            display.display_device,
-            display.emulation,
-            view.view_transform,
-            view.look,
-            view.exposure,
-            view.gamma,
-            view.use_curve_mapping,
-            view.use_white_balance,
-            view.white_balance_temperature,
-            view.white_balance_tint,
-        )
-        active_effects = tuple(effect_socket_summary(entry) for entry in scene.compositor_effects if entry.enable_for_preview or entry.enable_for_render)
-        return PreviewState(
-            revision=self.revision(scene),
-            scene_uid=scene.session_uid,
-            frame=scene.frame_current_final,
-            slot=active_slot,
-            color_config=(colorspace.ocio_config_source, colorspace.ocio_config_path, working.name, working.interop_id or ""),
-            view_settings=view_tuple,
-            active_effect_sockets=active_effects,
+    def fingerprint(self, scene: bpy.types.Scene, /) -> tuple[object, ...]:
+        """Reads what a picture of a scene depends on without a deep read: its last change, frame, slot and view, the color configuration, and the live inputs of its effects."""
+        display, view, colorspace, image = scene.display_settings, scene.view_settings, bpy.data.colorspace, scene.render_image
+        return (
+            self.revision(scene),
+            scene.session_uid,
+            scene.frame_current_final,
+            None if image is None or image.render_slots.active is None else image.render_slots.active_index,
+            (colorspace.ocio_config_source, colorspace.ocio_config_path, colorspace.working_space, colorspace.working_space_interop_id),
+            (display.display_device, display.emulation, view.view_transform, view.look, view.exposure, view.gamma, view.use_curve_mapping),
+            (view.use_white_balance, view.white_balance_temperature, view.white_balance_tint),
+            tuple(_effect_state(entry) for entry in scene.compositor_effects if entry.enable_for_preview or entry.enable_for_render),
         )
 
 
@@ -380,29 +357,43 @@ def content_fingerprint(
             return accumulated(hashed((subject,) if weighted else subject) for subject in owner)
 
 
-def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, bool, bool, int, tuple[tuple[str, Value], ...]]:
-    """Reads an effect's live inputs by native interface identifier."""
+def _effect_state(entry: bpy.types.SceneCompositorEffect, /) -> tuple[object, ...]:
+    """Reads an effect's flags, group and live inputs by their interface identifiers."""
     group = entry.node_group
-    sockets = (
-        tuple(
-            (socket.identifier, value)
-            for socket in interface_sockets(group, "INPUT")
-            for value in runtime_properties(entry, f"inputs.{socket.identifier}")
-            .bind(lambda held: Descriptor.resolve(held, "value", bpy.types.Property).map(lambda descriptor, held=held: descriptor.read(held)))
-            .to_option()
-            .to_list()
-        )
-        if group is not None
-        else ()
+    inputs = (
+        (socket.identifier, value)
+        for tree in option.of_optional(group).to_list()
+        for socket in interface_sockets(tree, "INPUT")
+        for held in runtime_properties(entry, f"inputs.{socket.identifier}").to_option().to_list()
+        for value in Descriptor.resolve(held, "value", bpy.types.Property).map(lambda descriptor, held=held: descriptor.read(held)).to_option().to_list()
     )
-    return entry.name, entry.enable_for_render, entry.enable_for_preview, group.session_uid if group is not None else 0, sockets
+    return entry.name, entry.enable_for_render, entry.enable_for_preview, None if group is None else group.session_uid, *inputs
+
+
+@contextmanager
+def _revisions(addon: Addon, /) -> Generator[SceneRevisions]:
+    held, handlers = SceneRevisions(), bpy.app.handlers
+
+    def edited(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
+        return Ok(None) if scene.session_uid in private_scenes() else held.advance(scene)
+
+    def replaced() -> Outcome[None]:
+        return held.advance()
+
+    hooks = (
+        Handler(handlers.depsgraph_update_post, when_updated((bpy.types.ID,), edited)),
+        *(Handler(event, edited) for event in (handlers.render_complete, handlers.render_cancel, handlers.render_post, handlers.frame_change_post, handlers.animation_playback_post)),
+        *(Handler(event, replaced) for event in (handlers.load_post, handlers.undo_post, handlers.redo_post)),
+    )
+    with ExitStack() as scope:
+        seq.iter(lambda hook: addon.log.faults(scope.enter_context(hook.held(addon))))(hooks)
+        yield held
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-REVISIONS: Final = Resource[SceneRevisions](made=lambda _addon: nullcontext(SceneRevisions()))
-
+REVISIONS: Final = Resource[SceneRevisions](made=_revisions)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["REVISIONS", "PreviewState", "SceneRevisions", "Subject", "content_fingerprint"]
+__all__ = ["REVISIONS", "content_fingerprint"]

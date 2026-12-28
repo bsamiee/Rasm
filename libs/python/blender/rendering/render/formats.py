@@ -37,7 +37,7 @@ EXTENSIONS: Final = MappingProxyType({
 SETTINGS: Final = tuple(leaf for setting in Descriptor.saved(bpy.types.ImageFormatSettings) for leaf in setting.leaves() if leaf.valued())
 LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_colorspace_settings"].identifier
 
-IMAGE, MOVIE = (Descriptor.of(bpy.types.Scene, path, bpy.types.PointerProperty) for path in ("render.image_settings", "render.ffmpeg"))
+IMAGE, MOVIE = (Descriptor.of(bpy.types.Scene, path, bpy.types.Property) for path in ("render.image_settings", "render.ffmpeg"))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 """Tiles that show an effect on the picture: asked for by the editors, drawn where the cache lacks one, and drawn anew as the scene changes."""
 
 from collections.abc import Callable, Hashable
-from functools import cache, partial
+from functools import cache, cached_property, partial
 import itertools
 
 import bpy
@@ -38,8 +38,8 @@ from rasm.render.capture.frames import CompletedRender, Consume
 from rasm.render.capture.results import RENDERS, ResultRead
 from rasm.render.execution.render import private_scenes
 from rasm.render.previews.compositor import RoutedEntry
+from rasm.render.previews.feeds import PreviewFeed, PreviewJob, PreviewPriority
 from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
-from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
 from rasm.render.previews.studio import PreviewLighting
 from rasm.render.resolution.overscan import render_rasters
 
@@ -69,7 +69,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             case True:
                 changed, _, found = self.states[addon][IdReference.of(scene)].requests.wanting((PreviewPriority.ACTIVE, slot), (record, side, scale, crop))
                 if changed:
-                    PreviewQueue.invalidate(addon, feed=self.jobs)
+                    self.feed.refresh(addon)
                 match found:
                     case Some(EffectPreview() as value):
                         return Some(value)
@@ -89,7 +89,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
                 dropped = tuple(place for place in state.requests.held if place[0] is PreviewPriority.ACTIVE and predicate(place[1]))
                 seq.iter(state.requests.held.__delitem__)(dropped)
                 if dropped:
-                    PreviewQueue.invalidate(addon, feed=self.jobs)
+                    self.feed.refresh(addon)
             case None:
                 pass
 
@@ -98,7 +98,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
         source = IdReference.of(scene)
         changed, _, shown = self.states[addon][source].requests.wanting((PreviewPriority.SHOWN, slot), (record, side.default_with(lambda: bpy.app.render_preview_size), scale, NOTHING))
         if changed:
-            PreviewQueue.invalidate(addon, feed=self.jobs)
+            self.feed.refresh(addon)
         match shown:
             case Some(PreviewKey() as key):
                 return PREVIEWS[addon].read((self.states, (source, slot)), key).bind(lambda found: found).map(lambda preview: preview.icon_id)
@@ -119,9 +119,10 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
 
         return Ok(shown)
 
-    def jobs(self, addon: Addon, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
-        """Returns jobs for demanded picture and icon tiles."""
-        return schedule_tiles(self, addon)
+    @cached_property
+    def feed(self) -> PreviewFeed:
+        """Producer of the picture and icon tiles somebody asked for."""
+        return PreviewFeed(feed=lambda addon, _context: schedule_tiles(self, addon))
 
     # --- [REGISTRATION]
 
@@ -140,7 +141,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
                 state.proxy = Some(proxy)
                 if changed := prior != Some(proxy.key):
                     state.invalidated(source_changed=True)
-                    PreviewQueue.invalidate(addon, feed=self.jobs)
+                    self.feed.refresh(addon)
                 return self.changed.fired(changed=changed).map(lambda _: NOTHING)
 
             def unrendered(faults: Faults) -> Outcome[Option[str]]:
@@ -169,7 +170,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             PREVIEWS,
             RENDERS,
             self.preview,
-            PreviewFeed(feed=self.jobs),
+            self.feed,
             ResultRead(capture=captured_cb),
             Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), invalidated)),
             Handler(bpy.app.handlers.frame_change_post, invalidated),

@@ -10,9 +10,8 @@ from rasm.addons.addon import Addon
 from rasm.addons.settings.preferences import PreferencesPage
 from rasm.blender_host.addons import Registered
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render.previews.feeds import PictureFeed
+from rasm.render.previews.feeds import PictureFeed, PREVIEW_QUEUE, PreviewFeed
 from rasm.render.previews.fingerprints import content_fingerprint
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -78,7 +77,7 @@ def test_a_feed_makes_each_request_once_and_shows_nothing_for_a_refused_one(regi
     def shown(right: int) -> tuple[Option[Outcome[int]], ...]:
         asked["right"] = right
         feed.refresh(active)
-        PreviewQueue().ticked(active)
+        settled(PREVIEW_QUEUE[active].step())
         return feed.shown(active, "left"), feed.shown(active, "right")
 
     assert shown(right=1) == (Some(Ok(10)), Some(Ok(10)))

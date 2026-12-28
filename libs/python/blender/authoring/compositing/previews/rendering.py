@@ -38,7 +38,7 @@ from rasm.records.fields import Identifier
 from rasm.records.hashes import ContentHash
 from rasm.render.compositor_effects import Enabled, move_effect
 from rasm.render.previews.compositor import RoutedEntry, Staging
-from rasm.render.previews.queue import PreviewPriority
+from rasm.render.previews.feeds import PreviewPriority
 from rasm.render.previews.readback import Readback
 from rasm.render.previews.scene import PreviewScene
 from rasm.render.previews.studio import PreviewLighting
