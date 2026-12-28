@@ -9,7 +9,7 @@
         "test-host": {
             "implementation": "./dist/executors/test-host/executor#testHostExecutor",
             "schema": "./executors/test-host/schema.json",
-            "description": "Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds"
+            "description": "Runs a pytest suite in Blender against the packed extension archive through the script of the support package and refuses skipped cases, or measures benchmarks of the workspace and of its merge base in interleaved rounds"
         }
     }
 }

@@ -11,5 +11,5 @@
     },
     "required": ["outputPath"],
     "additionalProperties": true,
-    "description": "Builds a Rhino Yak archive from the project's publish directory for its supported platforms"
+    "description": "Builds a Rhino Yak archive from the project's publish directory for its supported platforms, with the same bytes for the same files"
 }
