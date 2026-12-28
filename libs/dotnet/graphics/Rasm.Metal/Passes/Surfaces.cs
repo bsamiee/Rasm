@@ -234,7 +234,7 @@ internal static class Surfaces {
                 reach = print.Reach.Map(static reach => (float)reach.Meters).IfNone(float.PositiveInfinity), count = (uint)print.Marks.Count, seed = unchecked((uint)print.Seed),
             },
             rows = pins.Of<viewport_mark>(print.Marks.Map(mark => Row(mark, sheets, print.Angle, mark.Ink.Map(view.Working.Linear).IfNone(ink))).ToArray()),
-            sheets = pins.Of<viewport_sheet>(Array.ConvertAll(sheets, Sheet)), sheet_count = (uint)sheets.Length, whole = view.Window.Whole(view.Camera.Metric()),
+            sheets = pins.Of<viewport_sheet>(System.Array.ConvertAll(sheets, Sheet)), sheet_count = (uint)sheets.Length, whole = view.Window.Whole(view.Camera.Metric()),
             visible = view.Height.Map(static height => (double)height.Meters).IfNone(0d),
         };
         Place(view.Origin).CopyTo(marking.scene);
@@ -244,7 +244,7 @@ internal static class Surfaces {
     private static viewport_mark Row(SurfaceMark mark, ScenePlane[] sheets, UnitsNet.Angle turn, Vector4 ink)
         => new() {
             family = (mark.Family with { Angle = mark.Family.Angle + turn }).Parameters(), ink = ink,
-            facing = (viewport_facing)mark.Facing, sheet = mark.Plane.Map(plane => (uint)Array.IndexOf(sheets, plane, 1)).IfNone(0u),
+            facing = (viewport_facing)mark.Facing, sheet = mark.Plane.Map(plane => (uint)System.Array.IndexOf(sheets, plane, 1)).IfNone(0u),
             material = mark.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface), cut = mark.Cut.IfNone((uint)InternalMetalTypes.viewport_every_surface),
         };
 
@@ -314,7 +314,7 @@ internal static class Surfaces {
 
     [Description("What a view shows, in the roles every plan over a surface begins with")]
     internal static Seq<(TRole Role, PlannedSource Source)> Seen<TRole>(ViewSurface view) where TRole : unmanaged, Enum
-        => Seq((Role: viewport_surface_role.positions, Picture: view.Located ? Some(view.Points) : None), (viewport_surface_role.normals, view.Normals),
-                (viewport_surface_role.identities, view.Identities), (viewport_surface_role.depths, view.Located ? None : Some(view.Points)))
+        => Seq((Role: viewport_surface_role.positions, Picture: view.Located ? Some(view.Points) : None), (Role: viewport_surface_role.normals, Picture: view.Normals),
+                (Role: viewport_surface_role.identities, Picture: view.Identities), (Role: viewport_surface_role.depths, Picture: view.Located ? None : Some(view.Points)))
             .Map(static row => (Unsafe.BitCast<viewport_surface_role, TRole>(row.Role), new PlannedSource(row.Picture)));
 }
