@@ -4,11 +4,9 @@ using Darkroom.Looks;
 using Rasm.Editing;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI;
@@ -76,9 +74,9 @@ internal static class QueueChecks {
             new RenderCheck(plan => IO.lift(() => Conversions.Present(set.Entries.IsEmpty,
                 new RenderFinding(CheckGrade.Refusal, Fault.Of(FinishingReason.NoActiveEntries, plan.Document.Name))).ToSeq()).OnMainThread),
             .. target switch {
-                QueueTarget.Here => Seq(Linked(None)),
-                QueueTarget.JobFile { Folder: var folder } => [Linked(Some(folder)), Roomy(folder)],
-                QueueTarget.OtherRhino { Quits: var quits } => [Linked(None), .. Conversions.Present(quits, Untitled).ToSeq()],
+                QueueTarget.JobFile { Folder: var folder } => Seq(RenderCheck.CopiedTo(folder)),
+                QueueTarget.OtherRhino { Quits: true } => Seq(Untitled),
+                QueueTarget.Here or QueueTarget.OtherRhino => [],
             },
         ];
 
@@ -201,44 +199,6 @@ internal static class QueueChecks {
         .Map(static open => new RenderFinding(CheckGrade.Refusal, Fault.Of(FinishingReason.Edited, open.RuntimeSerialNumber)) {
             Remedy = Some(new Remedy(Wording.Write(LocalText.Culture, "Check.SaveTitled"), Saved)),
         }).Strict()).OnMainThread);
-
-    private static RenderCheck Linked(Option<OutputFolder> folder)
-        => new(plan =>
-            from links in plan.Linked
-            from model in IO.lift(() => (Textures: folder.IsNone ? Seq<string>() : Conversions.Rows(plan.Document.Materials)
-                .Filter(static material => !material.IsDeleted && material.RenderMaterialInstanceId == Guid.Empty)
-                .Bind(static material => Conversions.Rows(material.GetTextures()))
-                .Choose(static texture => {
-                    using (texture) return Conversions.Present(texture.FileName);
-                }).Strict(), plan.Document.LinkedInstanceDefinitionUpdate)).OnMainThread
-            let left = (model.Textures + toSeq(links.Graph.Edges).Choose(static link => link.Target switch {
-                LinkedModel.Stored { Path: var path } => Some(path.To()),
-                LinkedModel.Opened or LinkedModel.Missing => None,
-            })).Distinct()
-            select folder.ToSeq().Bind(destination => left.Map(path => new RenderFinding(CheckGrade.Caution, Fault.Of(FinishingReason.Uncopied, path)) {
-                Remedy = Some(new Remedy(Wording.Write(LocalText.Culture, "Check.CopyBeside"), Copied(plan.Document, destination, path))),
-            })) + Conversions.Present(
-                links.Graph.EdgeCount > 0 && model.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt,
-                new RenderFinding(CheckGrade.Refusal, Fault.Of(FinishingReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) {
-                    Remedy = Some(new Remedy(Wording.Write(LocalText.Culture, "Check.AutoUpdateBlocks"),
-                        IO.lift(() => ignore(plan.Document.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.AlwaysUpdate)).OnMainThread)),
-                }).ToSeq());
-
-    private static RenderCheck Roomy(OutputFolder folder)
-        => new(plan =>
-            from file in DocumentFileMetrics.Read(plan.Document)
-            let packing = plan with { Outputs = [new FileOutput(folder, new Stem.DocumentName())], Reserve = 0L, Required = file.FileLength.IfNone(0L) }
-            from writable in RenderCheck.OutputWritable.Find(packing)
-            from space in RenderCheck.Space.Find(packing)
-            select writable + space);
-
-    private static IO<Unit> Copied(RhinoDoc doc, OutputFolder folder, string path)
-        => from target in IO.lift(() => folder.Of(Conversions.Present(doc.Path).Bind(static model => FilePath.From(model).ToOption()))).OnMainThread
-           from file in IO.lift(FilePath.From(Path.Join(target.To(), Path.GetFileName(path))))
-           from copied in FilePublication.Write(file, written =>
-               use(() => new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous }))
-                   .Bind(input => IO.liftAsync(env => input.CopyToAsync(written, env.Token).ToUnit())).Bracket(), FileWriteMode.CreateNew)
-           select copied;
 }
 
 internal static class QueueInspection {

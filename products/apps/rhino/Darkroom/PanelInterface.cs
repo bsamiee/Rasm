@@ -22,7 +22,9 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -44,7 +46,27 @@ internal static class PanelInterface {
     private const string Materials = "MaterialStudio";
     private static readonly StyleRole s_render = new(StyleRole.Button);
     private static readonly StyleSheet s_dock = Rules(Inked(Fraction.MaxValue));
-    private static readonly StyleSheet s_tintedDock = Rules(new ColorValue.Hue(HueRole.Accent));
+    private static readonly StyleSheet s_sliders = StyleSheet.Empty.With(new SliderStyle {
+        Caption = CaptionPlace.Above, MarksDefault = true, ShowsArrows = false,
+        Band = AxisRange.Validated(4f / 15f, 11f / 15f).ThrowIfFail(),
+        Thumb = new BoxSizing(Fixed(2f), Fixed(15f)),
+        Rules = new([
+            (StyleRole.Track, Filled(0.145f) with { Shape = new Shape.Rounded(), Lengths = [(LengthProperty.Radius, new StyleLength()), (LengthProperty.Extent, new StyleLength())] }),
+            (StyleRole.Grid, Ruled(Inked(Fraction.Create(0.27f)))),
+            (StyleRole.Needle, Ruled(Inked(Fraction.Create(0.67f)))),
+            (StyleRole.Handle, Ruled(new ColorValue.Ground()) with {
+                Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.MaxValue))),
+                States = [(StyleState.Hovered, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Hue(HueRole.Mark))) })],
+            }),
+            (StyleRole.Span, Filled(0.55f)),
+        ]),
+        OverPictures = new SliderStyle {
+            Band = AxisRange.Unit,
+            Thumb = new BoxSizing(Fixed(2f), Fixed(26f)),
+            Rules = new([(StyleRole.Grid, Ruled(Inked(Fraction.Create(0.16f)))), (StyleRole.Needle, Ruled(Inked(Fraction.Create(0.80f)))), (StyleRole.Span, Filled(0.15f))]),
+        },
+    });
+    private static readonly StyleSheet s_tintedDock = Rules(new ColorValue.Hue(HueRole.Accent)).Combine(s_sliders);
     private static readonly PanelArrangement s_panel = new(new Place.Panel()) {
         Lines = [[PanelPart.Switcher], [PanelPart.Divider], [PanelPart.Search], [PanelPart.Content]],
         Gap = Gap.Inner,
@@ -164,8 +186,8 @@ internal static class PanelInterface {
 
     private static ElementStyle Tinted(Snapshot<Workspace> state) {
         Option<Angle> accent = state.Targets.Head.Bind(static workspace => workspace.Picture.Accent)
-            .Filter(_ => !state.Held.Exists(static key => key.Within(LightPoint.Warmth.Key) || key.Within(LightPoint.Kelvin.Key) || key.Within(LightPoint.Tint.Key)));
-        return new(StyleRole.Panel) { Tint = accent, Rules = accent.IsSome ? s_tintedDock : StyleSheet.Empty };
+            .Filter(_ => !state.Held.Exists(static key => key.Within(BaseAdjustments.Warmth.Key)));
+        return new(StyleRole.Panel) { Tint = accent, Rules = accent.IsSome ? s_tintedDock : s_sliders };
     }
 
     private static bool Layered(Workspace workspace)
@@ -231,6 +253,10 @@ internal static class PanelInterface {
     // --- [THEME]
 
     internal static ColorValue.Ink Inked(Fraction opacity) => new(Ink.Strong) { Alpha = opacity };
+
+    private static ViewStyle Filled(float opacity) => ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(opacity)))) };
+
+    private static ViewStyle Ruled(ColorValue ink) => ViewStyle.Unpainted with { Strokes = Seq(new Stroke(ink)), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })] };
 
     private static StyleSheet Rules(ColorValue accent) {
         StyleLength none = new();

@@ -31,7 +31,7 @@ internal static class RenderRows {
             None: () => workspace.Picture.Frame.Match(_ => Rendered(workspace, culture), static () => []));
 
     private static Display<Workspace> RenderSource(CultureInfo culture, Option<string> note)
-        => new((workspace, _) => workspace.Picture.Frame.Map<View>(source => {
+        => new Display<Workspace, View>((workspace, _) => workspace.Picture.Frame.Map<View>(source => {
             string camera = Overlays.CameraName(workspace);
             string dimensions = Wording.Write(culture, "Picture.Dimensions", ("width", source.Extent.Width), ("height", source.Extent.Height));
             View proof = new LivePicture(RenderPicture.Thumbnail(workspace, EffectChain.Empty)) {
@@ -80,8 +80,7 @@ internal static class RenderRows {
         => [
             RenderSource(culture, RenderTiming(workspace, culture)),
             Row.Run<Workspace>(Wording.Write(culture, "Picture.Return"), static state => FinishingPanel.Page(state, PanelInterface.Picture)),
-            new Group<Workspace>(GradeTrack.WithSamples(LightPoint.Light), GradeTrack.WithSamples(LightPoint.Kelvin),
-                GradeTrack.WithSamples(GradePanel.Contrast with { Name = Wording.Write(culture, "Picture.Contrast") })) {
+            new Group<Workspace>(BaseAdjustments.Main.Map<Row<Workspace>>(setting => EffectRows.Sampled(workspace, setting))) {
                 Name = Wording.Write(culture, "Picture.Test"), Folded = true,
             },
             .. Some(workspace.Picture.Changes.Count).Filter(static count => count > 0).Map(count => (Row<Workspace>)Row.Change<Workspace>(

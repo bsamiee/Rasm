@@ -37,7 +37,7 @@ internal static class EffectRows {
         public Field<Effect> Read<T>() where T : notnull
             => Property is Property<Effect, T> member
                 ? new Field<Effect, T>(member).Drawn(bound => !Expanded && bound.Domain is Domain<T>.Measured
-                    ? GradeTrack.Of(bound with { Name = Name }, label: Caption) with { Ends = Ends }
+                    ? new Slider<T>(bound with { Name = Name }) { Label = Caption, Ends = Ends }
                     : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
                         new Readout<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row })
                 : Fault.Of(EditingReason.Unfit, Property.Key).Throw<Field<Effect>>();
@@ -79,6 +79,10 @@ internal static class EffectRows {
                 .Bind(flat => workspace.Stack.Applied(new EffectEdit.Replace(flat with { On = true })))
                 .ToOption().Bind(stack => Patch(workspace, stack, effect.Kind.Fine, Spot(workspace, effect)))))
             .Filter(_ => workspace.Picture.Frame.IsSome && MissingGuides(workspace, effect).IsEmpty);
+
+    internal static Field<Workspace> Sampled(Workspace workspace, Property<Workspace> setting)
+        => Row.Of(setting).Sampled(Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(workspace.Picture.Frame.IsSome, (ProofSteps, static stepped =>
+            Patch(stepped, stepped.Stack, fine: false, stepped.View.Spot))));
 
     internal static Seq<Effect> Visible(EffectChain stack) => stack.Effects.Filter(effect => !stack.IsBase(effect)).Rev();
 

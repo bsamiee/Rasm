@@ -75,7 +75,7 @@ public closed record Paint {
             => Fill switch {
                 HatchFill.Tinted => fun(() => canvas.DrawRect(frame, ink))(),
                 HatchFill.Lined { Families: var families } => families.Iter(family => Ruled(canvas, frame, ink, Points(Pen.Width), family)),
-                HatchFill.Spanning spanning => fun(() => Stretched(canvas, frame, ink, Points(Pen.Width), spanning))(),
+                HatchFill.Spanning => fun(() => Spanned(canvas, frame, ink))(),
             };
 
         private static void Ruled(SKCanvas canvas, SKRect frame, SKPaint ink, float width, LineFamily family) {
@@ -99,20 +99,15 @@ public closed record Paint {
             canvas.DrawPath(lines, line);
         }
 
-        private static void Stretched(SKCanvas canvas, SKRect frame, SKPaint ink, float width, HatchFill.Spanning fill) {
-            bool upright = frame.Height > frame.Width;
-            (Vector2 corner, Vector2 run, Vector2 rise) = upright
-                ? (new Vector2(frame.Left, frame.Top), new Vector2(0f, frame.Height), new Vector2(frame.Width, 0f))
-                : (new Vector2(frame.Left, frame.Bottom), new Vector2(frame.Width, 0f), new Vector2(0f, -frame.Height));
-            Vector2 step = fill.Repeat.Map(_ => run / run.Length() * rise.Length()).IfNone(run);
-            float advance = fill.Repeat.Map(static repeat => (float)repeat).IfNone(1f);
-            int count = int.Max(1, int.CreateSaturating(MathF.Ceiling(run.Length() / (step.Length() * advance))));
-            using SKPath figures = Outline.Built(path => toSeq(Enumerable.Range(0, count)).Iter(at => fill.Figures.Iter(figure =>
-                path.AddPoly([.. figure.Map(place => (SKPoint)(corner + ((float)place.Along + at * advance) * step + (float)place.Across * rise))], close: false))));
+        private void Spanned(SKCanvas canvas, SKRect frame, SKPaint ink) {
+            using SKPath figures = Outline.Built(path => Fill.Lines([Paper(frame.Left, frame.Bottom), Paper(frame.Right, frame.Bottom), Paper(frame.Right, frame.Top), Paper(frame.Left, frame.Top)])
+                .Iter(figure => path.AddPoly([.. figure.Map(static at => new SKPoint(Points(at.X), -Points(at.Y)))], close: false)));
             using SKPaint line = ink.Clone();
-            (line.Style, line.StrokeWidth, line.StrokeJoin) = (SKPaintStyle.Stroke, width, SKStrokeJoin.Round);
+            (line.Style, line.StrokeWidth, line.StrokeJoin) = (SKPaintStyle.Stroke, Points(Pen.Width), SKStrokeJoin.Round);
             canvas.DrawPath(figures, line);
         }
+
+        private static (UnitsNet.Length X, UnitsNet.Length Y) Paper(float x, float y) => (UnitsNet.Length.FromDtpPoints(x), UnitsNet.Length.FromDtpPoints(-y));
 
         private static float Points(UnitsNet.Length length) => (float)length.DtpPoints.ToDouble();
     }

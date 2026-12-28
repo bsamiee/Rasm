@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
@@ -6,6 +7,7 @@ using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
@@ -32,6 +34,9 @@ public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<File
     public long Reserve { get; init; } = 256L << 20;
     public long Required { get; init; }
     public double MemoryShare { get; init; } = 0.8d;
+
+    [Description("Whether the render runs with nobody at the machine, so whatever asks a person first stops it")]
+    public bool Unattended { get; init; }
 
     private Func<RhinoDoc, IO<LinkClosure>> ReadLinks { get; init; } = OpenLinks;
     private Func<RhinoDoc, IO<DefinitionGraph>> ReadDefinitions { get; init; } = DefinitionGraph.Read;
@@ -127,25 +132,53 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     // --- [LINKS]
 
-    public static RenderCheck LinksReadable { get; } = Linked(static (doc, links, graph) =>
-        links.Broken.Map(broken => Linked(doc, links, graph, broken.Link,
+    public static RenderCheck LinksReadable { get; } = Linked(static (plan, links, graph) =>
+        links.Broken.Map(broken => Linked(plan.Document, links, graph, broken.Link,
             Found(CheckGrade.Refusal, RhinoReason.Unreadable, (broken.Link.Name, Stored(broken.Link.Target)), None, broken.Error)))
         + links.Graph.Components.Cyclic.Map(cycle => {
             RenderFinding failure = Found(CheckGrade.Refusal, RhinoReason.Unreadable, cycle.Choose(Stored));
             return cycle.Head.Bind(model => toSeq(links.Graph.InEdges(model)).Find(edge => cycle.Exists(source => source == edge.Source)))
-                .Map(edge => Linked(doc, links, graph, edge, failure)).IfNone(failure);
+                .Map(edge => Linked(plan.Document, links, graph, edge, failure)).IfNone(failure);
         }));
 
-    public static RenderCheck LinksCurrent { get; } = Linked(static (doc, links, graph) =>
-        links.Stale.Map(stale => Linked(doc, links, graph, stale, Found(CheckGrade.Caution, RhinoReason.Mismatched, (stale.Name, Stored(stale.Target)))))
-        + links.Mismatched.Map(row => Linked(doc, links, graph, row.Link,
+    public static RenderCheck LinksCurrent { get; } = Linked(static (plan, links, graph) =>
+        links.Stale.Map(stale => Linked(plan.Document, links, graph, stale, Found(CheckGrade.Caution, RhinoReason.Mismatched, (stale.Name, Stored(stale.Target)))))
+        + links.Mismatched.Map(row => Linked(plan.Document, links, graph, row.Link,
             Found(CheckGrade.Caution, RhinoReason.Mismatched, (row.Link.Name, row.Link.UnitSystem, Stored(row.Link.Target), row.FileUnit))))
         + Conversions.Present(
-            links.Graph.EdgeCount > 0 && doc.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt,
-            Found(CheckGrade.Caution, RhinoReason.Declined, LinkedInstanceDefinitionUpdateStyle.Prompt) with {
+            links.Graph.EdgeCount > 0 && plan.Document.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt,
+            Found(plan.Unattended ? CheckGrade.Refusal : CheckGrade.Caution, RhinoReason.Declined, LinkedInstanceDefinitionUpdateStyle.Prompt) with {
                 Remedy = Some(new Remedy(LocalText.Of("Update linked blocks without asking").Local,
-                    IO.lift(() => ignore(doc.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.AlwaysUpdate)))),
+                    IO.lift(() => ignore(plan.Document.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.AlwaysUpdate)))),
             }).ToSeq());
+
+    [Description("Files a copy of the model in a folder leaves behind, and whether that folder has room for the copy")]
+    public static RenderCheck CopiedTo(OutputFolder folder)
+        => new(plan =>
+            from links in plan.Linked
+            from textures in IO.lift(() => Conversions.Rows(plan.Document.Materials)
+                .Filter(static material => !material.IsDeleted && material.RenderMaterialInstanceId == Guid.Empty)
+                .Bind(static material => Conversions.Rows(material.GetTextures()))
+                .Choose(static texture => {
+                    using (texture) return Conversions.Present(texture.FileName);
+                }).Strict()).OnMainThread
+            from file in DocumentFileMetrics.Read(plan.Document)
+            let copy = plan with { Outputs = [new FileOutput(folder, new Stem.DocumentName())], Reserve = 0L, Required = file.FileLength.IfNone(0L) }
+            from writable in OutputWritable.Find(copy)
+            from space in Space.Find(copy)
+            select (textures + toSeq(links.Graph.Edges).Choose(static link => Stored(link.Target))).Distinct()
+                .Map(path => new RenderFinding(CheckGrade.Caution,
+                    Error.New(LocalText.Of("{0} stays outside the copy of the model", Path.GetFileName(path)).Local, Fault.Of(RhinoReason.Unavailable, path))) {
+                    Remedy = Some(new Remedy(LocalText.Of("Copy it beside the model").Local, Brought(plan.Document, folder, path))),
+                }) + writable + space);
+
+    private static IO<Unit> Brought(RhinoDoc doc, OutputFolder folder, string path)
+        => from target in IO.lift(() => folder.Of(Conversions.Present(doc.Path).Bind(static model => FilePath.From(model).ToOption()))).OnMainThread
+           from file in IO.lift(FilePath.From(Path.Join(target.To(), Path.GetFileName(path))))
+           from copied in FilePublication.Write(file, written =>
+               use(() => new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous }))
+                   .Bind(input => IO.liftAsync(env => input.CopyToAsync(written, env.Token).ToUnit())).Bracket(), FileWriteMode.CreateNew)
+           select copied;
 
     // --- [CONTENT]
 
@@ -355,11 +388,11 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                     .Find(static parent => parent.Exists))))
             .Strict())));
 
-    private static RenderCheck Linked(Func<RhinoDoc, LinkClosure, DefinitionGraph, Seq<RenderFinding>> find)
+    private static RenderCheck Linked(Func<RenderPlan, LinkClosure, DefinitionGraph, Seq<RenderFinding>> find)
         => new(plan =>
             from links in plan.Linked
             from graph in plan.Definitions
-            select find(plan.Document, links, graph));
+            select find(plan, links, graph));
 
     private static Option<string> Stored(LinkedModel model)
         => model switch {

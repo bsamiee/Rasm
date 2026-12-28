@@ -132,7 +132,7 @@ internal static class ViewportHandles {
             Some: tool => tool switch {
                 PictureTool.Part mask => state.Stack.Find(mask.Effect).Map(effect => MaskTool.Drawn(workspace, frame, mask, effect)).IfNone((Widget.Empty, None)),
                 PictureTool.Vary vary => (state.Stack.Find(vary.Effect).Map(effect => VariationTool.Drawn(workspace, frame, vary.Setting, effect)).IfNone(Widget.Empty), None),
-                PictureTool.Light => (LightPoint.Of(workspace, frame, view.Spot), None),
+                PictureTool.Light => (BaseAdjustments.Drawn(workspace, frame, view.Spot), None),
                 PictureTool.HuePick pick => (Hue(workspace, frame, pick), None),
                 PictureTool.Compare compare => (shown is PictureKind.Keyed ? Compare(workspace, frame, compare) : Widget.Empty, None),
                 PictureTool.Frame framing => (Frame(workspace, frame.Camera, framing), None),
@@ -313,7 +313,7 @@ internal static class ViewportHandles {
     private static Widget Brackets(WidgetState<Workspace> workspace, GradedFrame frame)
         => workspace.Hovered.Bind(key => {
             Option<Effect> film = workspace.Value.Stack.Effects.Find(effect => key.Within(PanelInterface.KeyOf(effect.Id)));
-            bool track = LightPoint.IsJudgingKey(key) || key.Within(Effect.Setting(static (PrimaryGrade grade) => grade.Contrast).Key);
+            bool track = BaseAdjustments.IsMain(key);
             Option<UnitRect> strip = from effect in film
                                      where key.Within(new Key.Named(nameof(StripContent.Strengths)))
                                      from layout in workspace.Session.Bind(StripLayout.Of)

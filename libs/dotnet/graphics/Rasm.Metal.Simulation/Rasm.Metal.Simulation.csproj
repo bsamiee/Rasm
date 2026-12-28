@@ -45,8 +45,9 @@
 
     <ItemGroup Label="Bindings">
         <InterfaceHeader Include="$(NativeSources)simulation/**/*.h" />
-        <BindingHeader Include="$(NativeSources)simulation/particles/state.h" MethodClassName="ParticleTypes" Access="Public" />
-        <BindingHeader Include="$(NativeSources)simulation/**/*.h;$(NativeSources)shading/fields/lowering.h" Exclude="$(NativeSources)simulation/particles/state.h" LibraryPath="$(InterfaceLibrary)"
+        <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h;$(NativeSources)simulation/particles/state.h" MethodClassName="ParticleTypes" Access="Public" Plans="exclude" />
+        <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h" MethodClassName="Planners" Access="Internal" Layout="false" Plans="include" />
+        <BindingHeader Include="$(NativeSources)simulation/**/*.h;$(NativeSources)shading/fields/lowering.h" Exclude="$(NativeSources)simulation/particles/neighbors.h;$(NativeSources)simulation/particles/state.h" LibraryPath="$(InterfaceLibrary)"
             Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Imaging.Skies;Rasm.Metal.Commands;Rasm.Metal.Pipelines" />
     </ItemGroup>
 </Project>

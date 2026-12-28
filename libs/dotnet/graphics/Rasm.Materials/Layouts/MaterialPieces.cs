@@ -43,6 +43,60 @@ public sealed record LayoutChoice(LayoutPlace Place) {
     }
 }
 
+[Description("Ring of voussoirs on a soffit. What is omitted follows the units of the wall")]
+public sealed record LayoutRing {
+    [Description("Thickness at the crown. Omit for the length of a unit with its joint")]
+    public Option<UnitsNet.Length> Crown { get; init; }
+
+    [Description("Thickness at the springing. Omit for that at the crown")]
+    public Option<UnitsNet.Length> Springing { get; init; }
+
+    [Description("Width of a voussoir with its joint, halfway through the ring. Omit for the height of a unit")]
+    public Option<UnitsNet.Length> Width { get; init; }
+
+    [Description("Omit for the odd count nearest to the width, so that a key stands at the crown")]
+    public Option<int> Voussoirs { get; init; }
+
+    [Description("Kind its voussoirs are, as a glaze or a kiln finds it")]
+    public Option<LayoutEntry> Kind { get; init; }
+
+    [Description("Joint between its voussoirs, by its place among the joints of the bond, from 1. Omit for that of the wall")]
+    public Option<int> Joint { get; init; }
+
+    internal material_ring Parameters {
+        get {
+            return new() {
+                crown = Meters(Crown), springing = Meters(Springing), unit = Meters(Width),
+                voussoirs = (uint)Voussoirs.IfNone(0), kind = Kind.Map(static kind => kind.Number).IfNone(0u), joint = (uint)Joint.IfNone(0),
+            };
+
+            static float Meters(Option<UnitsNet.Length> length) => length.Map(static held => (float)held.Meters).IfNone(0f);
+        }
+    }
+}
+
+[Description("Opening under an arch, or a ring inlaid in the wall. The units around it are cut to the back of its last ring")]
+public sealed record LayoutZone(
+    [property: Description("Curve of the soffit on the wall, in meters with y up. An open one runs from the left springing to the right")] ArcChain Soffit,
+    [property: Description("Rings on the soffit, from the inside out")] params Seq<LayoutRing> Rings) {
+    [Description("Height of the opening below its springing. Omit to leave the wall under the soffit whole. Any height opens a soffit that closes")]
+    public Option<UnitsNet.Length> Jamb { get; init; }
+
+    internal unsafe material_zone Parameters(PinnedMemory pins) {
+        ArcChain soffit = Soffit.SignedArea.Exists(static area => area > 0d) ? Soffit.Reversed() : Soffit;
+        (Complex middle, Complex across) = soffit.IsClosed ? (soffit.Start, Complex.One) : ((soffit.Start + soffit.End) / 2d, soffit.End - soffit.Start);
+        material_curve_corner[] curve = [.. soffit.Vertices.Map(vertex => vertex with { Position = (vertex.Position - middle) / across })
+            .Map(static vertex => new material_curve_corner { place = new((float)vertex.Position.Real, (float)vertex.Position.Imaginary), bulge = (float)vertex.Bulge })];
+        material_ring[] rings = [.. Rings.Map(static ring => ring.Parameters)];
+        return new() {
+            curve = new() { first = pins.Of<material_curve_corner>(curve), count = (uint)curve.Length },
+            rings = new() { first = pins.Of<material_ring>(rings), count = (uint)rings.Length },
+            place = new((float)middle.Real, (float)middle.Imaginary), span = (float)Complex.Abs(across), turn = (float)across.Phase,
+            jamb = Jamb.Map(static height => (float)height.Meters).IfNone(0f), closed = soffit.IsClosed ? 1u : 0u,
+        };
+    }
+}
+
 [Description("""
     What belongs to one wall and not to the design: where its rows start and end, and the units it keeps. Points are in meters, y up and z into the wall.
     A bake, a preview and a drawing that take the same wall lay the same units
@@ -64,6 +118,9 @@ public sealed record LayoutWall {
         """)]
     public Seq<ArcPolygon> Outlines { get; init; }
 
+    [Description("Openings of this wall with an arch over them, and rings laid into it, beside those of the design")]
+    public Seq<LayoutZone> Zones { get; init; }
+
     [Description("What stands on the plumb line")]
     public material_landing Along { get; init; }
 
@@ -78,10 +135,12 @@ public sealed record LayoutWall {
     internal unsafe material_unit_object Parameters(PinnedMemory pins) {
         material_unit_choice[] choices = [.. Choices.Map(choice => choice.Parameters(Object))];
         material_set_corner[] edges = [.. Outlines.Bind(static outline => outline.Shell.Cons(outline.Holes)).Map(static (ring, index) => Edges(ring, checked((ushort)index))).Flatten()];
+        material_zone[] zones = [.. Zones.Map(zone => zone.Parameters(pins))];
         return new() {
             origin = Origin, low = Low, high = High, along = Along, up = Up, @object = Object,
             choices = new() { first = pins.Of<material_unit_choice>(choices), count = (uint)choices.Length },
             edges = new() { first = pins.Of<material_set_corner>(edges), count = (uint)edges.Length },
+            zones = new() { first = pins.Of<material_zone>(zones), count = (uint)zones.Length },
         };
     }
 

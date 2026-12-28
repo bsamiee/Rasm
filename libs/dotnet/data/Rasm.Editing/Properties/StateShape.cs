@@ -229,6 +229,7 @@ public closed partial record StateShape {
     public Option<StateShape> Key { get; init; }
 
     public Type Type => Source.Type;
+    internal bool IsNamed => !Implemented(Type, typeof(INamedValues<>)).IsEmpty;
 
     public sealed override string ToString() => Type.Name;
 
@@ -265,9 +266,6 @@ public closed partial record StateShape {
 
     public Option<StateMember> FindMember(Key key) => Member(key);
 
-    public Option<StateMember<TOwner, T>> MemberOf<TOwner, T>(Key key) where TOwner : notnull where T : notnull
-        => Member(key).Bind(static held => held is StateMember<TOwner, T> typed ? Some(typed) : None);
-
     // --- [NAMES]
 
     [GeneratedRegex(@"(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})")]
@@ -280,6 +278,7 @@ public closed partial record StateShape {
             Choice { Items: var items } => items.Find(item => Equals(item.Item, value)).Map(static item => item.Name),
             Cases cased => cased.Unmarshal(value).Bind(row => cased.Variants.At(row.Index)).Map(static held => held.Name),
             Maybe { Inner: var inner } => inner.Read(new Held(value)).Match(Some: inner.Named, None: static () => Some(nameof(None))),
+            Record when value is IDomains { Title: { IsSome: true } title } => title,
             Value or Record or Sequence or Mapping => None,
         };
 

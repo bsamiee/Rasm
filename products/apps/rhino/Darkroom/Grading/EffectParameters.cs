@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Styling;
@@ -23,17 +24,6 @@ namespace Darkroom.Grading;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<Seq<Group<Effect>>> {
-    private sealed record Parameter(Workspace Room, Property<Effect> Property, Effect Effect, Field<Effect> Field, bool Proof) : IShapeReader<Field<Effect>> {
-        public Field<Effect> Read<T>() where T : notnull
-            => (Property, Field) is (Property<Effect, T> member, Field<Effect, T> row) && member.Domain(Effect) is Domain<T>.Measured
-                ? row.Drawn(bound => GradeTrack.Of(bound, proof: Proof)) with {
-                    Member = member with { Default = Some<Func<Effect, Option<T>>>(_ => member.Read(LookLibrary.Basis(Room.BaseLook, Effect))) },
-                    Actions = row.Actions + Some(member).Filter(property => Proof && property.Read(Effect).Bind(static value => Domain.Number(value)).IsSome)
-                        .Map<Command<Effect>>(property => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.TestValues"),
-                            held => EffectRows.Test(Room, held, property.Key)).Styled(icon: Overlays.IconFor("Steps"))).ToSeq(),
-                } : Field;
-    }
-
     private static readonly Seq<Key> s_glare = [
         Effect.Setting(static (GlareScene state) => state.Glare.Threshold).Key, Effect.Setting(static (GlareScene state) => state.Highlights).Key,
         Effect.Setting(static (GlareScene state) => state.Causes).Key,
@@ -81,9 +71,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             .. hue,
             .. groups,
             new([
-                Room.Match<Row<Effect>>(
-                    Some: _ => Mix(EffectRows.Mix),
-                    None: () => new Field<Effect, float>(EffectRows.Mix)),
+                Row.Of(EffectRows.Mix),
                 new Group<Effect>([
                     .. Room.Filter(static workspace => workspace.Picture.Frame.IsSome).ToSeq().Map(workspace => (Row<Effect>)Row.Run<Effect>(Wording.Write(LocalText.Culture,
                         "Picture.Placement", ("place", MaskTool.Title(workspace, effect.Where))),
@@ -124,10 +112,11 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 bool Active(Effect held) => pair.Read(held).IsSome;
                 bool paired = vary && Active(effect);
                 Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> samples = paired ? None : EffectRows.Samples(workspace, effect, setting);
-                Field<Effect> control = field switch {
-                    _ when paired => Endpoints(pair) with { Name = field.Name, Folded = field.Folded, Actions = field.Actions },
-                    _ => field.Property.Open(new Parameter(workspace, field.Property, effect, field, samples.IsSome)),
-                };
+                Option<Command<Effect>> test = field.Property.Number(effect).Filter(_ => samples.IsSome && field.Property.Measure(effect).IsSome).Map<Command<Effect>>(_ =>
+                    Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.TestValues"), held => EffectRows.Test(workspace, held, setting)).Styled(icon: Overlays.IconFor("Steps")));
+                Field<Effect> control = paired
+                    ? Row.Of(pair).Drawn(static bound => new Slider<(double First, double Second)>(bound) { Ends = true }) with { Name = field.Name, Folded = field.Folded, Actions = field.Actions }
+                    : field.Defaulted(held => LookLibrary.Basis(workspace.BaseLook, held)) with { Actions = field.Actions + test.ToSeq() };
                 return control.Sampled(samples) with {
                     Action = vary ? Some<(Command<Effect>, Func<Effect, bool>)>((EffectRows.Variation(workspace, setting), Active)) : None,
                 };
@@ -144,9 +133,6 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             Folded = true,
         }.Button();
     }
-
-    private static Field<Effect, float> Mix(Property<Effect, float> mix)
-        => new Field<Effect, float>(mix).Drawn(static bound => GradeTrack.Of(bound));
 
     private static Command<Effect>.Run Tool(Workspace workspace, string name, PictureTool tool)
         => Row.Run<Effect>(name, _ => Workspace.Write(workspace.Document, view => view with { Tool = Some(tool), Preview = None }));
@@ -165,7 +151,4 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             },
         };
     }
-
-    private static Field<Effect, (double First, double Second)> Endpoints(Property<Effect, (double First, double Second)> pair)
-        => new Field<Effect, (double First, double Second)>(pair).Drawn(static bound => GradeTrack.Of(bound) with { Ends = true });
 }

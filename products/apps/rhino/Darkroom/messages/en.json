@@ -539,8 +539,6 @@
     "Check.Relinked": "Found {file} in {folder} and linked it again",
     "Check.TurnOff": "Turn the entry off",
     "Check.SaveTitled": "Save titled documents",
-    "Check.CopyBeside": "Copy beside the views",
-    "Check.AutoUpdateBlocks": "Update linked blocks without asking",
     "Run.RowSaved": "Saved {clock}",
     "Run.MadeBy": "{count, plural, one {# frame} other {# frames}} by {machine}",
     "Run.RowFrame": "Frame {current} of {total}",

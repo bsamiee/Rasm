@@ -38,7 +38,7 @@ internal static class ViewportStyleEditor {
                     .Drawn(static bound => new ColorPicker(bound) { Alpha = false }),
                 Property<ViewportStyle, bool> flag => Row(flag).Styled(control: ControlKind.ToggleSwitch),
                 { Shape: StateShape.Choice } choice => Row(choice).Styled(control: ControlKind.Menu),
-                var number when number.Measure(s_none).Exists(static scale => double.IsFinite(scale.Ends.Low) && double.IsFinite(scale.Ends.High)) => Tracked(Row(number)),
+                var number when number.Measure(s_none).Exists(static scale => double.IsFinite(scale.Ends.Low) && double.IsFinite(scale.Ends.High)) => Row(number),
                 var value when typeof(T).IsPrimitive || typeof(T) == typeof(string) => Row(value),
                 _ => None,
             };
@@ -77,7 +77,7 @@ internal static class ViewportStyleEditor {
             Swatch("Style.Field.Accent", static palette => palette.Accent, static (palette, color) => palette with { Accent = color }),
         ]),
         Section("Style.Section.Linework", folded: false, [
-            Tracked(Edited(static edits => edits.Pen, "Style.Field.Pen", static _ => 1d, static edits => edits with { Pen = None })),
+            Edited(static edits => edits.Pen, "Style.Field.Pen", static _ => 1d, static edits => edits with { Pen = None }),
             .. Setting(static style => style.Shadows.Visible, "Style.Field.Shadows"),
             .. Setting(static style => style.Shadows.Intensity, "Style.Field.ShadowStrength"),
             .. Setting(static style => style.Shadows.Blur, "Style.Field.ShadowSoftness"),
@@ -186,9 +186,6 @@ internal static class ViewportStyleEditor {
 
     private static Workspace Drafted(Workspace state, StyleVariation style)
         => state with { View = state.View with { StyleVariations = style.In(state.View.StyleVariations) } };
-
-    private static Field<StyleVariation, T> Tracked<T>(Field<StyleVariation, T> field) where T : notnull
-        => field.Drawn(static bound => GradeTrack.Of(bound));
 
     // --- [EDITOR]
 

@@ -42,6 +42,8 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
     public Option<BoxSizing> Thumb { get; init; }
     [Description("How the track, the span, the handles and the marks of a slider look, by their roles. Other controls that draw with these roles keep their look")]
     public StyleSheet Rules { get; init; } = StyleSheet.Empty;
+    [Description("What changes for a slider with pictures behind its track, such as a taller one that shows them")]
+    public Option<SliderStyle> OverPictures { get; init; }
 
     public SliderStyle Combine(SliderStyle rhs)
         => new() {
@@ -51,6 +53,7 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
             Band = rhs.Band | Band,
             Thumb = rhs.Thumb | Thumb,
             Rules = Rules.Combine(rhs.Rules),
+            OverPictures = OverPictures.Fold(rhs.OverPictures, static (over, under) => Some(under.Combine(over.IfNone(Empty)))),
         };
 }
 
@@ -91,7 +94,8 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
             Some: measured => Shown(measured, context.Style<SliderStyle>(), context),
             None: () => new Readout<T>(Value).Build(context));
 
-    private View Shown(Measurement<T> value, SliderStyle stated, BuildContext context) {
+    private View Shown(Measurement<T> value, SliderStyle sheet, BuildContext context) {
+        SliderStyle stated = sheet.OverPictures.Filter(_ => !Behind.IsEmpty).Fold(sheet, static (held, over) => held.Combine(over)).Combine(Style.Rules.Of<SliderStyle>());
         SliderStyle style = stated with { Rules = stated.Rules.Combine(Style.Rules) };
         Measurement<T> measured = value with {
             Fine = Fine,
@@ -100,7 +104,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         };
         ValueTrack track = Track.IfNone(Kind == ControlKind.Dial ? ValueTrack.Dial : ValueTrack.Bar) switch {
             ValueTrack.Arc when measured.Scale.Curve is ScaleCurve.Periodic => ValueTrack.Ring,
-            var stated => stated,
+            var chosen => chosen,
         };
         View face = Kind.SwitchPartially(
             (Slider: this, Measured: measured, Style: style, Track: track, Context: context),

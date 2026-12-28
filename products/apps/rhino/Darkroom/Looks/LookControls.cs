@@ -1,5 +1,4 @@
 using System.Globalization;
-using Darkroom.Grading;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -88,18 +87,6 @@ internal static class LookRows {
             Face = static (_, place) => new Item<PresetLocation>(Wording.Place(place, LocalText.Culture)),
         };
 
-    private sealed record Promoted(Property<EffectChain> Member, LookControl.Setting Control, EffectChain Look) : IShapeReader<Row<EffectChain>> {
-        public Row<EffectChain> Read<T>() where T : notnull
-            => Member is Property<EffectChain, T> member
-                ? Row.Of(member with {
-                    Key = member.Key.Under(PanelInterface.KeyOf(Control.Effect)),
-                    Name = Control.Name,
-                    Domain = grade => member.Domain(grade) is Domain<T>.Measured { Scale: var scale } ? new Domain<T>.Measured(Control.Narrowed(scale)) : member.Domain(grade),
-                    Default = Some<Func<EffectChain, Option<T>>>(_ => member.Read(Look)),
-                }) with { Shown = grade => member.Read(grade).IsSome }
-                : new Group<EffectChain>();
-    }
-
     internal static Seq<Group<Workspace>> Of(Workspace workspace, Look.Stack active, QuantityFormat format) {
         CultureInfo culture = format.Culture;
         LookControls controls = workspace.Looks.Controls(active);
@@ -132,7 +119,8 @@ internal static class LookRows {
             LookControl.Setting setting =>
                 from member in setting.In(controls.Look.Effects)
                 let placed = member.Under<EffectChain>(grade => grade.Find(setting.Effect), static (grade, effect) => grade.Applied(new EffectEdit.Replace(effect)))
-                select placed.Open(new Promoted(placed, setting, controls.Look.Effects)),
+                select (Row<EffectChain>)(Row.Of((placed with { Key = placed.Key.Under(PanelInterface.KeyOf(setting.Effect)), Name = setting.Name })
+                    .Scaled(setting.Narrowed).Defaulted(_ => controls.Look.Effects)) with { Shown = grade => grade.Find(setting.Effect).IsSome }),
             LookControl.Section => None,
         };
 
