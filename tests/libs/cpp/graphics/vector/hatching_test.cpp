@@ -110,10 +110,10 @@ TEST_CASE("A hatch that starts far away draws the same strokes wherever its area
         .seed = 5,
         .start = {start.x, start.y}
     };
-    const auto before = lines_over(plate, hatch);
+    const auto before = Hatched_plate::of(plate, hatch).lines();
     hatch.start[0] -= moved.x;
     hatch.start[1] -= moved.y;
-    const auto after = lines_over(beside, hatch);
+    const auto after = Hatched_plate::of(beside, hatch).lines();
     REQUIRE_FALSE(before.empty());
     REQUIRE(after.size() == before.size());
     std::ranges::for_each(std::views::zip(before, after), [](const auto& pair) static {
