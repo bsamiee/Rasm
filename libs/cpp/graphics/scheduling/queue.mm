@@ -556,22 +556,23 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             });
             slot->fence = state_->fence;
             slot->span = clocked ? state_->stopwatch.take() : std::nullopt;
-            const auto landed = [state = state_, slot, backing](bool ended) {
+            const auto landed = [state = state_, slot, backing](const bool* ended) {
+                const std::unique_ptr<const bool> held{ended};
                 std::ranges::for_each(slot->span, [&](NSUInteger first) {
-                    const auto elapsed = ended ? state->stopwatch.elapsed(first, slot->into) : std::nullopt;
+                    const auto elapsed = *held ? state->stopwatch.elapsed(first, slot->into) : std::nullopt;
                     std::ranges::for_each(elapsed, [&](double seconds) { slot->workloads.learn(seconds); });
                     state->stopwatch.give(first);
                 });
             };
+            const std::shared_ptr<bool> ended{std::make_unique<bool>(!buffered).release(), landed};
             const auto handled = [&] {
                 [static_cast<id<MTLCommandBuffer>>(commands.current) addCompletedHandler:^(id<MTLCommandBuffer> done) {
-                    landed(done.status == MTLCommandBufferStatusCompleted);
+                    *ended = done.status == MTLCommandBufferStatusCompleted;
                 }];
             };
             const auto handed = [&] {
-                const std::shared_ptr<const void> kept{nullptr, [landed](const void*) { landed(true); }};
                 [objects addObject:static_cast<id<NSObject>>([^{
-                    static_cast<void>(kept);
+                    static_cast<void>(ended);
                 } copy])];
             };
             buffered ? handled() : handed();

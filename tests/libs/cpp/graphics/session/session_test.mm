@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#import <objc/runtime.h>
 
 #include <array>
 #include <cstdint>
@@ -96,6 +97,34 @@ TEST_CASE("one operation reads what another of the same call made, however the c
         REQUIRE(stage.perform(route, operations) == scheduling_status_done);
         CHECK_THAT((std::span{static_cast<const std::uint32_t*>(sums.contents), summed_twice.size()}), RangeEquals(summed_twice));
     }
+}
+
+TEST_CASE("a Metal 3 buffer its host never commits is freed with all that was written into it", "[session]") {
+    const Stage stage{};
+    __weak NSObject* held = nil;
+    @autoreleasepool {
+        const auto values = stage.buffer(counted);
+        const auto sums = stage.buffer(std::array<std::uint32_t, 8>{});
+        std::array<graphics_resource, 3> resources{};
+        resources[scheduling_sum_role_values].object = values;
+        resources[scheduling_sum_role_sums].object = sums;
+        const graphics_operation operation{
+            .planner = graphics::scheduling::planner_of<scheduling_sum_plan>,
+            .record = &four,
+            .request = {.held = 1ULL << scheduling_sum_role_values},
+            .resources = resources.data(),
+            .resource_count = resources.size()
+        };
+        REQUIRE(graphics_session_prepare(stage.session.get(), &operation, 1U, nullptr, nullptr) == scheduling_status_done);
+        const id<MTLCommandBuffer> commands = [[stage.device newCommandQueue] commandBuffer];
+        NSObject* const owned = [NSObject new];
+        objc_setAssociatedObject(commands, &four, owned, OBJC_ASSOCIATION_RETAIN);
+        held = owned;
+        scheduling_commands lent{.current = commands};
+        REQUIRE(graphics_session_record(stage.session.get(), &operation, 1U, &lent, nullptr, nullptr) == scheduling_status_done);
+        CHECK(held != nil);
+    }
+    CHECK(held == nil);
 }
 
 TEST_CASE("a refusal names the operation of the call and the limits of the control it refuses", "[session]") {
