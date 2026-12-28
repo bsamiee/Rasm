@@ -59,6 +59,36 @@ public enum LayerPosition: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [LOOKS]
+
+extension LayerLighting {
+    public static let afternoonSun = falling(SIMD3(0.72, 0.67, 0.49), from: .sun(toward: SIMD3(-0.55, -0.45, 0.70)), room: SIMD3(0.30, 0.33, 0.47))
+    public static let highSun = falling(SIMD3(0.81, 0.79, 0.70), from: .sun(toward: SIMD3(-0.25, -0.80, 0.55)), room: SIMD3(0.21, 0.21, 0.24))
+    public static let softRoom = falling(SIMD3(0.62, 0.58, 0.45), from: .distant(toward: SIMD3(-0.60, -0.22, 0.77), radius: .radians(0.35)), room: SIMD3(0.38, 0.42, 0.55))
+    public static let hardSpot = falling(SIMD3(0.92, 0.89, 0.83), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(0.11, 0.11, 0.13))
+
+    public static func falling(_ light: SIMD3<Float>, from placement: LayerLamp.Placement, room: SIMD3<Float> = .zero) -> Self {
+        let color = { (light: SIMD3<Float>) in Color(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z)) }
+        let ground = metal_studio.photographic.ground
+        return Self(
+            lamps: [LayerLamp(placement: placement, intensity: placement.facing > 0 ? .pi / placement.facing : 0, color: color(light))],
+            room: LayerRoom(sky: color(room), horizon: .black, strip: .black, ground: ground, intensity: 2 / (1 + ground)))
+    }
+}
+
+extension LayerLamp.Placement {
+    public static func sun(toward direction: SIMD3<Float>) -> Self { .distant(toward: direction, radius: .radians(0.00465)) }
+
+    fileprivate var facing: Float {
+        switch self {
+        case .distant(let toward, _): LayerLamp.upright(toward).z
+        case .near: 1
+        }
+    }
+}
+
+// --- [PLACES]
+
 extension LayerPosition {
     internal var drivers: EffectDriver {
         switch self {
@@ -116,7 +146,7 @@ extension LayerLamp {
         }
     }
 
-    private static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {
+    fileprivate static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {
         let length = simd_length(direction)
         return length.isFinite && length > 0 ? SIMD3(direction.x, -direction.y, direction.z) / length : SIMD3(0, 0, 1)
     }
