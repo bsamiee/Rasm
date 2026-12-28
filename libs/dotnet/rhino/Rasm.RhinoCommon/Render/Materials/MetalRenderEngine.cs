@@ -16,6 +16,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Renderers;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -30,7 +31,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 [Description("The model of one run as a scene. A row that changes changes its own shapes, and a camera that moves changes nothing of it")]
 internal sealed class ModelScene {
     [Description("A mesh of the model with its places on every mapping channel and the frame its object was given")]
-    private sealed record Shape(Mesh Mesh, MeshIntersectionCache Cache, Point3d Middle, MeshBody Body, HashMap<int, MeshBody> Channels, Option<Transform> Frame);
+    private sealed record Shape(Mesh Mesh, bool Solid, MeshIntersectionCache Cache, Point3d Middle, MeshBody Body, HashMap<int, MeshBody> Channels, Option<Transform> Frame);
 
     [Description("What covers a surface, and the faces where a plane cuts through it. A design is coarse until nothing has changed for some frames")]
     private sealed record Cover(SceneMaterial Shown, SceneMaterial Section) {
@@ -57,6 +58,9 @@ internal sealed class ModelScene {
         internal HashMap<Lying, MeshBody> Laid { get; init; }
         internal HashMap<uint, (Option<Lying> Lying, Seq<SceneShape> Shapes)> Standing { get; init; }
         internal Option<SceneGround> Ground { get; init; }
+
+        [Description("Whether the camera of the last pass saw the ground")]
+        internal bool Grounded { get; init; }
         internal HashMap<Guid, Func<float, SceneLamp>> Lamps { get; init; }
         internal Option<Func<float, SceneLamp>> Sun { get; init; }
         internal HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments { get; init; }
@@ -86,6 +90,7 @@ internal sealed class ModelScene {
     private readonly LanguageExt.Ref<HashMap<Guid, Owned<Shape>>> _shapes = Ref(HashMap<Guid, Owned<Shape>>());
     private readonly LanguageExt.Ref<Option<Owned<Sky>>> _sky = Ref(Option<Owned<Sky>>.None);
     private readonly Atom<HashMap<uint, Cover>> _read = Atom(HashMap<uint, Cover>());
+    private readonly Func<(double Altitude, Option<Transform> Laid), MeshBody> _levels;
     private readonly Atom<Stated> _stated;
     private readonly Atom<Model> _model;
     private float[] _pixels = [];
@@ -93,6 +98,7 @@ internal sealed class ModelScene {
     private ModelScene(EngineStart start, SceneRenderer scenes, SceneSampling sampling, EnvIO run, Tolerances tolerances, float gamma) {
         (_start, _scenes, _sampling, _run, _tolerances) = (start, scenes, sampling, run, tolerances);
         (_meters, _origin) = (Quantities.From(1d, start.Document.ModelUnits).Meters.ToDouble(), start.Camera.Target);
+        _levels = memoUnsafe<(double Altitude, Option<Transform> Laid), MeshBody>(Level);
         _stated = Atom(new Stated(gamma, [], None, None));
         _model = Atom(new Model(gamma, new MaterialScene { Light = new SceneLighting(Dark), Origin = Some(Metric(_origin)) }));
     }
@@ -116,7 +122,7 @@ internal sealed class ModelScene {
 
     [Description("One refused material, mesh or sky leaves the rest of the view as it is, and the log says why")]
     private static IO<T> Else<T>(IO<T> work, Func<T> otherwise, string subject)
-        => +(work | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, subject).Return(otherwise()))));
+        => work | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, subject).Return(otherwise())));
 
     // --- [PASSES]
 
@@ -187,11 +193,12 @@ internal sealed class ModelScene {
         Option<uint> settling = pass.Number < Rest ? None : toSeq(held.Covers.AsIterable()).Find(static row => row.Value.Finer.IsSome).Map(static row => row.Key);
         bool relights = changes.Workflow.IsSome || changes.Settings.IsSome || changes.Skylight.IsSome || changes.Sun.IsSome
             || !changes.Environments.IsEmpty || !changes.Lights.IsEmpty || !changes.DynamicLights.IsEmpty;
-        bool reshapes = changes.Workflow.IsSome || changes.Ground.IsSome || settling.IsSome || !changes.Meshes.IsEmpty || !changes.Instances.IsEmpty
+        bool grounded = (changes.Ground | held.Ground).Exists(ground => ground.Shows(pass.Camera.Frame.Origin, pass.Camera.Frame.ZAxis, pass.Camera.Lens is CameraLens.Parallel));
+        bool reshapes = grounded != held.Grounded || changes.Workflow.IsSome || changes.Ground.IsSome || settling.IsSome || !changes.Meshes.IsEmpty || !changes.Instances.IsEmpty
             || !changes.Materials.IsEmpty || !changes.Transforms.IsEmpty || !changes.ClippingPlanes.IsEmpty;
         return !relights && !reshapes ? IO.pure(held)
             : from lit in relights ? Relit(changes.Workflow.IsSome ? held with { Gamma = _stated.Value.Gamma } : held, changes) : IO.pure(held)
-              from shaped in reshapes ? Reshaped(lit, changes, settling) : IO.pure(lit)
+              from shaped in reshapes ? Reshaped(lit with { Grounded = grounded }, changes, settling) : IO.pure(lit)
               select shaped;
     }
 
@@ -211,14 +218,18 @@ internal sealed class ModelScene {
         return from meshed in changes.Meshes.AsIterable().IterM(row => row.Value.Match(
                    Some: mesh => Scopes.Replace(_shapes, row.Key, Shaped(mesh)).Map(static _ => unit), None: () => Scopes.Clear(_shapes, row.Key))).Scoped(Some(_run))
                let covers = settling.Fold(toHashMap(toSeq(worn).Map(id => (id, known.Find(id).IfNone(Plain)))), static (rows, id) => rows.TrySetItem(id, static cover => cover with { Shown = cover.Finer.IfNone(cover.Shown), Finer = None }))
-               let touched = toSeq(instances.AsIterable()).Filter(row => every || settling == Some(row.Value.MaterialId) || changes.Instances.ContainsKey(row.Key) || changes.Materials.ContainsKey(row.Key)
-                   || changes.Transforms.ContainsKey(row.Key) || changes.Meshes.ContainsKey(row.Value.MeshId)).Map(row => (Id: row.Key, Instance: row.Value, Lying: Lies(row.Value, covers[row.Value.MaterialId]))).Strict()
+               let apart = clips.IsEmpty ? HashMap<(Seq<Guid> Path, Guid Member), Seq<(uint Id, Shape Shape)>>() : Apart(instances)
+               let sawn = clips.IsEmpty ? HashSet<(Seq<Guid> Path, Guid Member)>()
+                   : toHashSet((toSeq(held.Instances.AsIterable()) + toSeq(instances.AsIterable())).Filter(row => Altered(row.Key, row.Value)).Map(static row => row.Value.Whole))
+               let touched = toSeq(instances.AsIterable()).Filter(row => every || settling == Some(row.Value.MaterialId) || Altered(row.Key, row.Value) || sawn.Contains(row.Value.Whole))
+                   .Map(row => (Id: row.Key, Instance: row.Value, Lying: Lies(row.Value, covers[row.Value.MaterialId]))).Strict()
                let standing = held.Laid.Filter((at, _) => !changes.Meshes.ContainsKey(at.Mesh))
                from fresh in touched.Choose(static row => row.Lying).Distinct().Filter(at => !standing.ContainsKey(at)).Strict()
                    .MapM(System.Environment.ProcessorCount, at => Else(Laid(at).Map(body => Some((at, body))), static () => Option<(Lying, MeshBody)>.None, nameof(TexturePlacement)))
                let laid = standing.AddOrUpdateRange(fresh.Somes())
                from stood in touched.MapM(System.Environment.ProcessorCount, row => Else(
-                   Stood(row.Id, row.Instance, dragged.Find(row.Id).IfNone(row.Instance.Transform), row.Lying.Bind(laid.Find), covers[row.Instance.MaterialId], toSeq(clips.Values).Filter(clip => clip.Clips(row.Instance)).Strict()),
+                   Stood(row.Id, row.Instance, dragged.Find(row.Id).IfNone(row.Instance.Transform), row.Lying.Bind(laid.Find), covers[row.Instance.MaterialId],
+                       toSeq(clips.Values).Filter(clip => clip.Clips(row.Instance)).Strict(), apart.Find(row.Instance.Whole)),
                    static () => [], nameof(SceneInstance)).Map(shapes => (row.Id, (row.Lying, shapes))))
                let all = held.Standing.Filter((id, _) => instances.ContainsKey(id)).AddOrUpdateRange(stood)
                let used = toHashSet(toSeq(all.Values).Choose(static row => row.Lying))
@@ -230,9 +241,17 @@ internal sealed class ModelScene {
                    Ground = ground,
                    Standing = all,
                    Laid = laid.Filter((at, _) => used.Contains(at)),
-                   Scene = held.Scene with { Shapes = (toSeq(all.Values).Bind(static row => row.Shapes) + ground.Bind(floor => Floor(floor, covers)).ToSeq()).Strict() },
+                   Scene = held.Scene with { Shapes = (toSeq(all.Values).Bind(static row => row.Shapes) + ground.Filter(_ => held.Grounded).Map(floor => Floor(floor, covers)).ToSeq()).Strict() },
                };
+
+        bool Altered(uint id, SceneInstance instance)
+            => changes.Instances.ContainsKey(id) || changes.Materials.ContainsKey(id) || changes.Transforms.ContainsKey(id) || changes.Meshes.ContainsKey(instance.MeshId);
     }
+
+    [Description("The open meshes of each object, which close a cut together")]
+    private HashMap<(Seq<Guid> Path, Guid Member), Seq<(uint Id, Shape Shape)>> Apart(HashMap<uint, SceneInstance> instances)
+        => toHashMap(toSeq(instances.AsIterable()).Choose(row => Held(row.Value.MeshId).Filter(static shape => !shape.Solid).Map(shape => (row.Value.Whole, Part: (Id: row.Key, Shape: shape))))
+            .GroupBy(static row => row.Whole, static row => row.Part).Select(static parts => (parts.Key, toSeq(parts).Strict())));
 
     // --- [SHAPES]
 
@@ -240,7 +259,7 @@ internal sealed class ModelScene {
         => from mesh in Scopes.Acquired(Calls.Copied(lent.Mesh, static copy => _ = copy.Normals.Count == copy.Vertices.Count || copy.Normals.ComputeNormals()))
            from cache in use(static () => new MeshIntersectionCache())
            from channels in lent.Mappings.Filter(static row => row.Channel != ObjectAttributes.OCSMappingChannelId).MapM(row => Placed(mesh, row).Map(body => (row.Channel, body)))
-           select new Shape(mesh, cache, mesh.GetBoundingBox(accurate: false).Center, SurfaceMeasurement.Body(mesh, Transform.Identity, _meters), toHashMap(channels), TexturePlacement.Frame(lent.Mappings));
+           select new Shape(mesh, mesh.IsClosed, cache, mesh.GetBoundingBox(accurate: false).Center, SurfaceMeasurement.Body(mesh, Transform.Identity, _meters), toHashMap(channels), TexturePlacement.Frame(lent.Mappings));
 
     private IO<MeshBody> Placed(Mesh mesh, TexturePlacement placement)
         => Scopes.Acquired(Calls.Copied(mesh, copy => copy.SetTextureCoordinates(placement.Mapping, placement.Local.IfNone(Transform.Identity), lazy: false, seamCheck: true)))
@@ -257,17 +276,18 @@ internal sealed class ModelScene {
            from body in at.Channel > 0 ? IO.pure(shape.Channels.Find(at.Channel).IfNone(shape.Body)) : TexturePlacement.Boxed(at.Frame).Bind(box => Placed(shape.Mesh, box)).Bracket()
            select body with {
                Coordinates = body.Coordinates with {
-                   Values = MemoryMarshal.ToEnumerable(body.Coordinates.Values).Select(place => new Vector2(
-                       (float)((at.Repeat.M00 * place.X) + (at.Repeat.M01 * place.Y) + at.Repeat.M03), (float)((at.Repeat.M10 * place.X) + (at.Repeat.M11 * place.Y) + at.Repeat.M13))).ToArray(),
+                   Values = MemoryMarshal.ToEnumerable(body.Coordinates.Values).Select(place => Repeated(at.Repeat, new Point3d(place.X, place.Y, 0d))).ToArray(),
                },
            };
 
-    private IO<Seq<SceneShape>> Stood(uint id, SceneInstance instance, Transform placement, Option<MeshBody> laid, Cover cover, Seq<SceneClip> clips)
+    private static Vector2 Repeated(Transform repeat, Point3d at) => (repeat * at) switch { var place => new((float)place.X, (float)place.Y) };
+
+    private IO<Seq<SceneShape>> Stood(uint id, SceneInstance instance, Transform placement, Option<MeshBody> laid, Cover cover, Seq<SceneClip> clips, Option<Seq<(uint Id, Shape Shape)>> apart)
         => Held(instance.MeshId).Filter(static shape => shape.Mesh.Faces.Count > 0).Match(None: static () => IO.pure(Seq<SceneShape>()), Some: shape => {
             return from split in IO.lift(SurfaceMeasurement.Split(placement))
                    from turn in IO.lift(Conversions.Turn(split.Turn))
                    let stretch = MemoryMarshal.Cast<float, Matrix4x4>(split.Stretch.ToFloatArray(rowDominant: false))[0]
-                   from faces in clips.Map(static (clip, index) => (Clip: clip, Index: index)).MapM(row => Closed(shape, placement, row.Clip).Map(caps => (row.Index, Parts: clips
+                   from faces in clips.Map(static (clip, index) => (Clip: clip, Index: index)).MapM(row => Closed(id, apart.Filter(_ => !shape.Solid).IfNone(Seq((Id: id, Shape: shape))), placement, row.Clip).Map(caps => (row.Index, Parts: clips
                        .Filter(other => !ReferenceEquals(other, row.Clip)).Fold(caps.Map(cap => Set(cap.Body, cap.Middle, stretch)).Strict(), Cut))))
                    select (Shown(clips.Fold(Seq(Set(laid.IfNone(shape.Body), shape.Middle, stretch)), Cut), cover.Shown, 0, turn)
                        + faces.Bind(row => Shown(row.Parts, cover.Section, row.Index + 1, turn))).Strict();
@@ -297,17 +317,25 @@ internal sealed class ModelScene {
         (float)((normal.X * placement.M01) + (normal.Y * placement.M11) + (normal.Z * placement.M21)),
         (float)((normal.X * placement.M02) + (normal.Y * placement.M12) + (normal.Z * placement.M22)));
 
-    [Description("The faces that close a solid where a plane cuts it, and where the cut ends if it has a depth. What is no solid stays open")]
-    private IO<Seq<(MeshBody Body, Point3d Middle)>> Closed(Shape shape, Transform placement, SceneClip clip)
+    private Seq<Polyline> Sawn(Shape shape, Rhino.Geometry.Plane cut) {
+        lock (shape.Cache)
+            return Conversions.Rows(Intersection.MeshPlane(shape.Mesh, shape.Cache, cut, _tolerances.MeshIntersection)).Strict();
+    }
+
+    [Description("The faces that close a solid where a plane cuts it, and where the cut ends if it has a depth. Of a solid in parts, the one with the longest cut has them. What is no solid stays open")]
+    private IO<Seq<(MeshBody Body, Point3d Middle)>> Closed(uint id, Seq<(uint Id, Shape Shape)> parts, Transform placement, SceneClip clip)
         => (from back in IO.lift(Fin<Transform> () => placement.TryGetInverse(out Transform inverse) ? inverse : Fault.Of(RhinoReason.Invalid, placement))
             let normal = Within(clip.Plane.ZAxis, placement)
             let ends = Seq((At: clip.Plane.Origin, Out: normal)) + clip.Depth.Map(depth => (At: clip.Plane.Origin + (depth * clip.Plane.ZAxis), Out: -normal)).ToSeq()
             from closed in ends.MapM(end =>
-                from loops in Scopes.Acquired(IO.lift(() => {
+                from lines in Scopes.Acquired(IO.lift(() => {
                     Rhino.Geometry.Plane cut = new(back * end.At, back * (end.At + clip.Plane.XAxis), back * (end.At + clip.Plane.YAxis));
-                    lock (shape.Cache)
-                        return Conversions.Rows(Intersection.MeshPlane(shape.Mesh, shape.Cache, cut, _tolerances.MeshIntersection)).Filter(static line => line.IsClosed).Map(static line => line.ToPolylineCurve()).Strict();
+                    Seq<(uint Id, Seq<Polyline> Lines)> sawn = parts.Map(part => (part.Id, Sawn(part.Shape, cut))).Strict();
+                    return (sawn.MaxBy(static row => row.Lines.Sum(static line => line.Length)).Id == id ? sawn.Bind(static row => row.Lines) : []).Map<Curve>(static line => line.ToPolylineCurve()).Strict();
                 }))
+                let open = lines.Filter(static line => !line.IsClosed).Strict()
+                from joined in open.IsEmpty ? IO.pure(Seq<Curve>()) : Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(open, _tolerances.Absolute), minimum: 0))
+                let loops = (lines + joined).Filter(static line => line.IsClosed).Strict()
                 from faces in loops.IsEmpty ? IO.pure(Seq<Brep>()) : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, _tolerances.Absolute) ?? [], minimum: 0))
                 from meshes in faces.MapM(static face => Scopes.Acquired(Calls.Many(() => Mesh.CreateFromBrep(face, MeshingParameters.FastRenderMesh) ?? [], minimum: 0)))
                 from facing in meshes.Flatten().Filter(static mesh => mesh.Faces.Count > 0 && (mesh.Normals.Count > 0 || mesh.Normals.ComputeNormals())).MapM(mesh => IO.lift(() => {
@@ -319,12 +347,24 @@ internal sealed class ModelScene {
                 select facing)
             select closed.Flatten().Strict()).Bracket();
 
-    [Description("The ground of the model as far as a person sees it. One that only catches shadows is left out")]
-    private Option<SceneShape> Floor(SceneGround ground, HashMap<uint, Cover> covers)
-        => Conversions.Present(ground is { Enabled: true, IsShadowOnly: false }, ground.MaterialId.Bind(covers.Find).IfNone(Plain)).Map(cover => {
-            UnitsNet.Length side = UnitsNet.Length.FromKilometers(2);
-            return new SceneShape(new SceneForm.Plane(), cover.Shown) { Size = Some((side, side)), CenterMeters = Near(new Point3d(_origin.X, _origin.Y, ground.Altitude)) };
-        });
+    private SceneShape Floor(SceneGround ground, HashMap<uint, Cover> covers)
+        => ground.MaterialId.Bind(covers.Find).IfNone(Plain) switch {
+            var cover => new(new SceneForm.Mesh(_levels((ground.Altitude, cover.Lies.Map(lies => lies.Repeat * ground.Laid)))), cover.Shown),
+        };
+
+    [Description("The ground as far as a person sees it. A whole number of repeats is left out of its places, which are single numbers")]
+    private MeshBody Level((double Altitude, Option<Transform> Laid) ground) {
+        const float Reach = 1000f;
+        (Point3d middle, MeshBody level) = (new(_origin.X, _origin.Y, ground.Altitude), SurfaceMeasurement.Level(Reach));
+        return level with {
+            Origin = Metric(middle),
+            Coordinates = ground.Laid.Map(laid => {
+                Point3d start = laid * middle;
+                Transform repeat = Transform.Translation(-double.Floor(start.X), -double.Floor(start.Y), 0d) * laid;
+                return new CornerValues<Vector2>(MemoryMarshal.ToEnumerable(level.Positions).Select(corner => Repeated(repeat, middle + (new Vector3d(corner.X, corner.Y, 0d) / _meters))).ToArray(), level.Triangles);
+            }).IfNone(default(CornerValues<Vector2>)),
+        };
+    }
 
     // --- [MATERIALS]
 
@@ -427,7 +467,7 @@ internal sealed class ModelScene {
 public static class MetalRenderEngine {
     [Description("""
         A renderer for a display mode, which names it by its id. It shows each design as it forms and any other material as an even surface, under the sun, the sky and the lamps of the model, and gathers light while nothing changes.
-        Rhino's environment for skylight lights the model, is mirrored and stands behind it, whatever the model states for the other two. Clipping planes leave solids closed
+        Rhino's environment for skylight lights the model, is mirrored and stands behind it, whatever the model states for the other two. Clipping planes leave solids closed, also those in parts that wear different materials
         """)]
     public static RenderEngine Of(LocalizeStringPair caption, TimeProvider clock, Guid id, SceneSampling? sampling = null)
         => new(caption, clock, start => ModelScene.Open(start, sampling ?? SceneSampling.Moving)) { Viewport = new ViewportMode(id) };

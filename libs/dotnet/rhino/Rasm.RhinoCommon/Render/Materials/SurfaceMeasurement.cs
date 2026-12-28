@@ -223,10 +223,12 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
     private static MeshBody Floor(Scene found, double altitude) {
         BoundingBox around = found.Bodies.Fold(BoundingBox.Empty, static (box, body) => BoundingBox.Union(box, body.Bounds));
         float reach = (float)((around.Diagonal.Length + found.Neighbors.Reach) * found.Meters);
-        return new(new Vector3[] { new(-reach, -reach, 0f), new(reach, -reach, 0f), new(reach, reach, 0f), new(-reach, reach, 0f) }, new uint[] { 0u, 1u, 2u, 0u, 2u, 3u }) {
-            Origin = (around.Center.X * found.Meters, around.Center.Y * found.Meters, altitude * found.Meters),
-        };
+        return Level(reach) with { Origin = (around.Center.X * found.Meters, around.Center.Y * found.Meters, altitude * found.Meters) };
     }
+
+    [Description("A square that faces up, as far as the reach on each side of its middle")]
+    internal static MeshBody Level(float reach)
+        => new(new Vector3[] { new(-reach, -reach, 0f), new(reach, -reach, 0f), new(reach, reach, 0f), new(-reach, reach, 0f) }, new uint[] { 0u, 1u, 2u, 0u, 2u, 3u });
 
     private static MeshPlacement Placement(Standing standing, Mesh mesh, Transform stretch, MeshShape shape, double meters) {
         Transform placement = standing.Placed.Body.Object.Placement;

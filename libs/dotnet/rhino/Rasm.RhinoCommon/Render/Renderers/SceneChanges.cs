@@ -79,6 +79,9 @@ public sealed record SceneMesh(Mesh Mesh, Seq<TexturePlacement> Mappings, Transf
 
 public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Transform, Guid ObjectId, int Layer) {
     public Option<Guid> ParentId { get; init; }
+
+    [Description("The same for every mesh of one object, which comes apart where its faces wear different materials")]
+    public (Seq<Guid> Path, Guid Member) Whole { get; init; }
     public Option<ObjectAttributes> Attributes { get; init; }
     public Seq<Rhino.Render.ChangeQueue.MeshInstance.AncestryRecord> Ancestry { get; init; }
 }
@@ -86,7 +89,17 @@ public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Trans
 public sealed record SceneEnvironment(Guid Id, uint RenderHash);
 
 public sealed record SceneGround(
-    bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation);
+    bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation) {
+    [Description("Takes points of the model to repeats of the texture, which Rhino scales and turns about the origin before it moves it. A scale of nothing counts as one")]
+    public Transform Laid
+        => Transform.Diagonal(1d / Span(TextureScale.X), 1d / Span(TextureScale.Y), 1d) * Transform.Rotation(-double.DegreesToRadians(TextureRotation), Point3d.Origin)
+            * Transform.Translation(-TextureOffset.X, -TextureOffset.Y, 0d);
+
+    [Description("Whether a camera sees its surface, from above, or from below where its underside shows")]
+    public bool Shows(Point3d eye, Vector3d back, bool parallel) => Enabled && !IsShadowOnly && (ShowUnderside || (parallel ? back.Z : eye.Z - Altitude) > 0d);
+
+    private static double Span(double scale) => scale > 0d ? scale : 1d;
+}
 
 public sealed record SceneSkylight(bool Enabled, bool UsesCustomEnvironment, double ShadowIntensity);
 
