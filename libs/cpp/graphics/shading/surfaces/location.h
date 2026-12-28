@@ -90,4 +90,20 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
     return point.w > 0.0F && present(point) ? sampled() : Surface_location{};
 }
 
+namespace shading {
+
+static inline auto surface_delta(const metal::texture2d<float, metal::access::read> positions, const uint2 position, const float3 center, const int2 offset) -> float3 {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const float4 next = clamped(positions, int2(position) + offset);
+    const float4 previous = clamped(positions, int2(position) - offset);
+    const float3 forward = next.xyz - center;
+    const float3 backward = center - previous.xyz;
+    const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
+    const float2 span = metal::select(float2(INFINITY), squared, float2(next.w, previous.w) > 0.0F && squared > 0.0F);
+    return metal::isfinite(metal::min(span.x, span.y)) ? (span.x <= span.y ? forward : backward) : float3(0.0F);
+}
+
+}
+
 #endif

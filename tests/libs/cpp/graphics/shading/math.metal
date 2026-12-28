@@ -143,6 +143,15 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     output[index] = packed_float4(float4(place.along, place.slope, place.length));
 }
 
+[[kernel]] void figure_probe(
+    device float* output [[buffer(0)]], constant packed_float2& figure [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const float2 point(points[index]);
+    const float extent = figure.x;
+    const bool round = figure.y > 0.0F;
+    const Shape_contour contour = round ? Shape_contour::around(point, extent) : Shape_contour::of(rounded_box(float2(extent), 0.0F), point);
+    output[index] = shape_coverage(contour, point, round ? Shape_bounds::disc(extent) : Shape_bounds::box(float2(extent)));
+}
+
 [[kernel]] void join_probe(device packed_float2* output [[buffer(0)]], const device packed_float4* discs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const Shape_join<float> joined = fold(Steps<3U>(), Shape_join<float>{reach, 0.0F}, [&](const uint step, const Shape_join<float> held) {
         const float4 disc(discs[3U * index + step]);

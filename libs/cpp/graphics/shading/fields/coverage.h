@@ -4,6 +4,7 @@
 #include "graphics/shading/primitives.h"
 #include "signed_distance.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -35,6 +36,15 @@ typedef struct periodic_pulse {
 static_assert(sizeof(periodic_pulse) == 12U && alignof(periodic_pulse) == 4U);
 
 #ifdef __METAL_VERSION__
+struct Shape_bounds {
+    float2 half_size;
+    float filled;
+
+    static auto disc(const float radius) -> Shape_bounds { return {float2(radius), M_PI_4_F}; }
+
+    static auto box(const float2 half_size, const float radius = 0.0F) -> Shape_bounds { return {half_size, 1.0F - safe_div((1.0F - M_PI_4_F) * radius * radius, half_size.x * half_size.y)}; }
+};
+
 struct Disc_moments {
     float4 integral;
     metal::float2x4 slope;
@@ -99,6 +109,8 @@ static inline auto strip_coverage(const float position, const float footprint, c
     return periodic_area(-0.5F * duty, duty, position, footprint);
 }
 
+static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }
+
 }
 
 template <typename T>
@@ -123,6 +135,15 @@ static inline auto shape_coverage(const float distance, const float band) -> flo
 static inline auto shape_coverage(const Shape_sample<float> shape, const float growth, const float band) -> float {
     const float width = shape.width + 2.0F * growth;
     return metal::min(shape_coverage(shape.distance - growth, band), band > 0.0F ? metal::saturate(width / band) : float(width > 0.0F));
+}
+
+static inline auto shape_coverage(const Shape_contour contour, const float2 point, const Shape_bounds bounds, const float2 pixel = float2(1.0F)) -> float {
+    const float2 inside = metal::max(metal::min(point + 0.5F * pixel, bounds.half_size) - metal::max(point - 0.5F * pixel, -bounds.half_size), 0.0F) / pixel;
+    const float2 span = 2.0F * bounds.half_size / pixel;
+    const float cut = 0.25F * (1.0F - bounds.filled) * span.x * span.y;
+    const float resolved = metal::smoothstep(0.5F, 2.5F, metal::min(span.x, span.y)) * metal::smoothstep(0.0F, 0.1F, cut);
+    const float averaged = bounds.filled * inside.x * inside.y;
+    return resolved > 0.0F ? metal::mix(averaged, contour.area(pixel), resolved) : averaged;
 }
 
 static inline auto outline_coverage(const float distance, const float width, const float band) -> float {
