@@ -2,10 +2,12 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/effects/image_pair.h"
-#include "graphics/shading/random/hash.h"
+#include "exposure.h"
 #include "graphics/shading/numerics/bessel.h"
-#include "planes.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "scene.h"
+#include "solids.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,7 +56,7 @@ struct Drape {
     float start;
     uint field;
 
-    static auto of(const shader_cloth_transition& settings, const float opened, const uint field) -> Drape {
+    static auto of(const effect_transition_curtain& settings, const float opened, const uint field) -> Drape {
         constexpr float widest_width = 0.7F;
         constexpr float widest_place = 0.3F;
         return {
@@ -95,22 +97,23 @@ struct Drape {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Pictures>
-[[gnu::always_inline]] inline auto shader_cloth_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_curtain& settings, const Transition_location at, const Pictures pictures) -> float4 {
+    const effect_transition_light& light = scene.light;
     constexpr uint most_pleats = 16U;
     constexpr uint samples = 12U;
-    const float2 drawn = bearing(angle);
+    const float2 drawn = bearing(settings.angle);
     const float2 hanging = float2(-drawn.y, drawn.x) * metal::copysign(1.0F, drawn.x);
     const float2 seen = at.point() + at.jitter * at.step();
     const float2 half_size = extent_along(drawn, at.half_size());
-    const bool parted = leaves > 1U;
+    const bool parted = settings.leaves > 1U;
     const float sense = parted && metal::dot(seen, drawn) < 0.0F ? -1.0F : 1.0F;
     const float2 heading = sense * drawn;
     const float size = parted ? half_size.x : 2.0F * half_size.x;
     const float origin = parted ? 0.0F : -half_size.x;
     const float down = metal::saturate(0.5F + 0.5F * metal::dot(seen, hanging) / half_size.y);
-    const float opened = at.progress * (1.0F - metal::min(4.0F * sway / size, 1.0F) * down * down * (1.0F - at.progress));
-    const Drape drape = Drape::of(*this, opened, branch(frame.seed, sense < 0.0F ? 1U : 0U));
-    const Eye_ray sight{seen, Eye_ray::clear_of(drape.highest() * size, perspective)};
+    const float opened = at.progress * (1.0F - metal::min(4.0F * settings.sway / size, 1.0F) * down * down * (1.0F - at.progress));
+    const Drape drape = Drape::of(settings, opened, branch(scene.frame.seed, sense < 0.0F ? 1U : 0U));
+    const Eye_ray sight = Eye_ray::through(scene, at, drape.highest() * size);
     const float2 beneath((metal::dot(seen, heading) - origin) / size, metal::dot(sight.rising().xy, heading));
     const auto rate = [&](const Drape_point point) { return point.tangent.x - beneath.y * point.tangent.y; };
     const float2 ends = drape.pleats(beneath);
@@ -143,7 +146,7 @@ template <typename Pictures>
         const float3 front(-point.tangent.y * heading, point.tangent.x);
         const float groove = 0.5F * pleat.size.y;
         const float sky = groove / metal::length(float2(groove, metal::max(pleat.curve.crest() * pleat.size.x - point.place.y, 0.0F)));
-        return lit(light, pictures.first(at.frame_uv(source) - steps * at.jitter, steps), front.z < 0.0F ? -front : front, sight.toward(), 1.0F, metal::mix(1.0F, sky, light.shadow));
+        return lit(scene, pictures.first(at.frame_uv(source) - steps * at.jitter, steps), front.z < 0.0F ? -front : front, sight.toward(), 1.0F, metal::mix(1.0F, sky, light.shadow));
     };
     const auto bared = [&] {
         const Lamp lamp = Lamp::leaving(light, at.progress);

@@ -17,9 +17,6 @@ Tags:
     - { Name: shader_blur_edge, EnumKind: CFClosedEnum }
     - { Name: effect_plane_source, EnumKind: CFClosedEnum }
     - { Name: shader_working_space, EnumKind: CFClosedEnum }
-    - { Name: shader_picture_fit, EnumKind: CFClosedEnum }
-    - { Name: shader_picture_edge, EnumKind: CFClosedEnum }
-    - { Name: shader_transition_limit, EnumKind: CFEnum }
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, EnumKind: CFClosedEnum }
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }

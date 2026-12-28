@@ -1,6 +1,4 @@
-#include "graphics/effects/image_pair.h"
-#include "graphics/effects/transitions/motion.h"
-#include "graphics/effects/transitions/orders.h"
+#include "graphics/effects/transitions/flat.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/textures.h"
 #include "overlay_surface.h"
@@ -48,8 +46,8 @@ struct Window_picture {
         const float rim = magnified * uniforms.rim_width * float((window.flags & (overlay_flags_hovered | overlay_flags_selected)) != 0U);
         const float shadow = covered < 1.0F && uniforms.frame.shadow_color.a > 0.0F ? overlay_shadow(uniforms.frame, contour(local - uniforms.shadow_offset * magnified).distance / magnified) : 0.0F;
         const float4 beneath = premultiply(float4(uniforms.frame.shadow_color), shadow * (1.0F - covered));
-        return blend_normal_premul(
-            blend_normal_premul(beneath, covered > 0.0F ? capture(uv, steps) * covered : float4(0.0F)), premultiply(float4(uniforms.rim_color), outline_coverage(distance + 0.5F * rim, rim, band)));
+        return source_over(
+            source_over(beneath, covered > 0.0F ? capture(uv, steps) * covered : float4(0.0F)), premultiply(float4(uniforms.rim_color), outline_coverage(distance + 0.5F * rim, rim, band)));
     }
 };
 
@@ -77,7 +75,9 @@ struct Leaving_picture {
     Leaving first;
     Clear_picture second = {};
 
-    auto map(const float2) const -> float4 { return float4(0.0F); }
+    auto motion(const float2) const -> float4 { return float4(0.0F); }
+
+    auto depth(const float2, const bool) const -> float { return 1.0F; }
 
     auto coverage(const shader_coverage, const float2) const -> float { return 0.0F; }
 };
@@ -153,17 +153,18 @@ static inline auto proxy_funnel(const overlay_window_proxy_uniforms& uniforms, c
 
     const auto ordered = [&] {
         const Leaving_picture pictures{picture};
-        return pair_transition(
+        return transition_between(
             progress,
             [&](const bool gone) { return gone ? float4(0.0F) : picture(uv); },
-            [&] { return window.order(Transition_location{.uv = uv, .extent = size, .pixel = float2(pixel), .progress = progress}, pictures); });
+            [&] { return drawn(window.change, window.change, located(window.change, {.uv = uv, .extent = size, .pixel = float2(pixel), .progress = progress}), pictures); });
     };
     const auto filmed = [&] {
         const float4 margins = proxy_margins(uniforms, window.shadow_pad) + 2.0F * pixel;
         const float2 extent = size + margins.xy + margins.zw;
         const Leaving_picture pictures{Placed_picture{picture, -margins.xy / size, extent / size}};
-        const Transition_location at{.uv = (in.point - window.bounds.xy + margins.xy) / extent, .extent = extent, .pixel = float2(pixel), .progress = 0.5F * progress};
-        return progress > 0.0F ? (1.0F - progress) * window.camera(at, pictures) : picture(uv);
+        const float side = short_side(window.change) * metal::min(extent.x, extent.y) / metal::min(size.x, size.y);
+        const Transition_location at{.uv = (in.point - window.bounds.xy + margins.xy) / extent, .extent = extent, .side = side, .pixel = float2(pixel), .progress = 0.5F * progress};
+        return progress > 0.0F ? (1.0F - progress) * drawn(window.change, window.change, at, pictures) : picture(uv);
     };
     const auto funneled = [&] {
         const float2 warped = proxy_funnel(uniforms, window, uv, progress);
@@ -179,7 +180,7 @@ static inline auto proxy_funnel(const overlay_window_proxy_uniforms& uniforms, c
         const float veil = (flags & overlay_flags_reduce_motion) != 0U ? 1.0F : metal::mix(1.0F, open, uniforms.peek_veil);
         const float handle =
             shape_coverage(metal::abs(along.x - 0.5F) * span.x - metal::min(uniforms.peek_length, 0.5F * span.x), pixel) * shape_coverage(picture.contour((uv - 0.5F) * size).distance, pixel);
-        return (1.0F - progress) * blend_normal_premul(picture(uv) * veil, premultiply(float4(uniforms.peek_color), handle * (1.0F - open)));
+        return (1.0F - progress) * source_over(picture(uv) * veil, premultiply(float4(uniforms.peek_color), handle * (1.0F - open)));
     };
     const float opacity = overlay_opacity(metal::saturate(window.opacity), (flags & overlay_flags_reduce_transparency) != 0U);
     const auto left = [&] {
