@@ -22,11 +22,14 @@
 #include "data/outcomes/traversal.hpp"
 #include "field.h"
 #include "graphics/shading/vectors.h"
+#include "graphics/shading/vectors.hpp"
 #include "symmetry.h"
 
 #pragma clang assume_nonnull begin
 
 namespace {
+
+using graphics::shading::Vector3;
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -1222,9 +1225,9 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
     const double met_area = round ? over_scale([](double share) static { return share * share; }) : area;
     const auto pieces =
         mapped(net.pieces, [](const Piece& piece) static { return shading_ornament_piece{.middle = packed(piece.middle), .area = static_cast<float>(piece.area), .kind = piece.kind.value_or(0U)}; });
-    const auto kinds = std::ranges::fold_left(pieces, simd_double3{}, [](simd_double3 sum, const shading_ornament_piece& piece) static {
+    const auto kinds = std::ranges::fold_left(pieces, Vector3{}, [](Vector3 sum, const shading_ornament_piece& piece) static {
         const double kind = piece.kind;
-        return sum + std::abs(double{piece.area}) * simd_make_double3(kind, kind * kind, 1.0);
+        return sum + std::abs(double{piece.area}) * Vector3(kind, kind * kind, 1.0);
     });
     std::vector<std::byte> bytes(sizeof(shading_ornament_rows));
     bytes.append_range(std::as_bytes(std::span{held.buckets}));
@@ -1251,7 +1254,7 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
         .freed = static_cast<float>(freed_length / area),
         .overlap = static_cast<float>(summed(meetings, &Meeting::overlap) / made.choices / met_area),
         .crossings = static_cast<float>(summed(meetings, &Meeting::crossings) / made.choices / met_area),
-        .kinds = packed(kinds.xy / std::max(kinds.z, std::numeric_limits<double>::min())),
+        .kinds = packed(kinds.xy() / std::max(kinds.z, std::numeric_limits<double>::min())),
         .farthest = static_cast<float>(farthest),
         .radius = static_cast<float>(net.bending.radius),
         .least = static_cast<float>(net.bending.least)
