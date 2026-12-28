@@ -1,58 +1,6 @@
 {
     "chains": {
-        "carved_gypsum": {
-            "width": 1,
-            "source": "Carved gypsum. Octagons and squares after Kaplan, Islamic Star Patterns from Polygons in Contact (2005). Flower repeat, relief and finish are estimates.",
-            "fields": {
-                "stars": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.1657, "strap": { "width": 0.186, "gap": 0, "weave": 0, "dip": 0 }, "place": { "origin": [0.2, 0.2, 0] } },
-                "arabesque": {
-                    "stage": "field_stroke",
-                    "period": [0.2, 0.2],
-                    "width": 1,
-                    "reach": 0.002,
-                    "waypoints": {
-                        "unit": 0.0005,
-                        "region": "M128 23H272L377 128V272L272 377H128L23 272V128Z",
-                        "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0",
-                        "scroll": { "width": 6, "clearance": 3, "leaf": 33, "angle": 0.82, "turn": 7.3, "shrink": 0.74, "taper": 0.91, "axis": [1, 1], "balance": 0, "ranks": 6 }
-                    }
-                },
-                "rosette": {
-                    "stage": "field_shape",
-                    "depth": 2,
-                    "place": { "origin": [0.2, 0.2, 0] },
-                    "figures": [
-                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.2, 0], "[1]": [0, 0.2] } }, "second": [1, 0, 2, 0] } },
-                        { "base": "turned", "shape": { "second": [8, 0, 1, 0], "frame": { "rows": { "[2]": [0, 0.029] } } } },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, -0.029] } }, "first": [0.009, 0.023, 2, 0], "second": [-0.38, 0.15, 0, 0] } }
-                    ]
-                },
-                "flowers": { "stage": "field_combination", "operation": "least", "first": "arabesque", "second": "rosette", "share": 1 },
-                "compartments": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.1657, "strap": { "width": 0.186, "gap": 0, "weave": 0, "dip": 0 }, "place": { "origin": [0.2, 0.2, 0] }, "reading": "piece" },
-                "inside": { "stage": "field_combination", "first": "compartments", "operation": "product", "share": 1, "other": -1 },
-                "clearance": { "stage": "field_combination", "first": "inside", "operation": "sum", "other": 0.0038, "share": 1 },
-                "carving": { "stage": "field_combination", "first": "flowers", "second": "clearance", "operation": "greatest", "share": 1 }
-            },
-            "stages": [
-                { "stage": "material_matrix", "body": { "color": [0.493, 0.484, 0.468], "roughness": 0.79, "ior": 1.49 }, "mottle": 0.014, "pitch": 0.009, "relief": 0.00012 },
-                {
-                    "stage": "material_adjustment",
-                    "property": "height",
-                    "operation": "sum",
-                    "value": [0.0036, 0, 0, 0],
-                    "share": {
-                        "field": "carving",
-                        "knots": [
-                            [-0.00065, 1],
-                            [0.0012, 0]
-                        ],
-                        "blend": "linear"
-                    }
-                },
-                { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.007, 0, 0, 0], "share": { "field": "stars" } },
-                { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.002, 0, 0, 0], "share": { "field": "stars", "lane": "y" } }
-            ]
-        },
+        "carved_gypsum": {"width": 1, "source": "Carved gypsum. Octagons and squares after Kaplan, Islamic Star Patterns from Polygons in Contact (2005). Scrolls and rosettes inside a stepped border. Repeat and carving depth estimated.", "fields": {"arabesque": {"stage": "field_stroke", "period": [0.2, 0.2], "width": 1, "reach": 0.002, "waypoints": {"unit": 0.0005, "region": "M128 23H272L377 128V272L272 377H128L23 272V128Z", "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0", "scroll": {"width": 5, "clearance": 2, "leaf": 24, "angle": 0.82, "turn": 7.3, "shrink": 0.74, "taper": 0.91, "axis": [1, 1], "balance": 0, "ranks": 8}}}, "rosette": {"stage": "field_shape", "depth": 2, "place": {"origin": [0.2, 0.2, 0]}, "figures": [{"base": "tiled", "shape": {"frame": {"rows": {"[0]": [0.2, 0], "[1]": [0, 0.2]}}, "second": [1, 0, 2, 0]}}, {"base": "turned", "shape": {"second": [8, 0, 1, 0], "frame": {"rows": {"[2]": [0, 0.029]}}}}, {"base": "oval", "shape": {"frame": {"rows": {"[2]": [0, -0.029]}}, "first": [0.009, 0.023, 2, 0], "second": [-0.38, 0.15, 0, 0]}}]}, "flowers": {"stage": "field_combination", "operation": "least", "first": "arabesque", "second": "rosette", "share": 1}, "compartments": {"stage": "field_ornament", "base": "octagon_stars", "size": 0.1657, "strap": {"width": 0.209, "gap": 0, "weave": 0, "dip": 0}, "place": {"origin": [0.2, 0.2, 0]}, "reading": "piece"}, "inside": {"stage": "field_combination", "first": "compartments", "operation": "product", "share": 1, "other": -1}, "clearance": {"stage": "field_combination", "first": "inside", "operation": "sum", "other": 0.01, "share": 1}, "carving": {"stage": "field_combination", "first": "flowers", "second": "clearance", "operation": "greatest", "share": 1}}, "stages": [{"stage": "material_matrix", "body": {"color": [0.493, 0.484, 0.468], "roughness": 0.79, "ior": 1.49}, "mottle": 0.014, "pitch": 0.009, "relief": 0.00012}, {"stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.0047, 0, 0, 0], "share": {"field": "carving", "knots": [[-0.00065, 1], [0.0012, 0]], "blend": "linear"}}, {"stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.009, 0, 0, 0], "share": {"field": "compartments", "knots": [[-0.0015, 1], [0.001, 0.25], [0.0025, 0.62], [0.006, 0.62], [0.009, 0]], "blend": "linear"}}]},
         "curtain_wall": {
             "width": 20,
             "source": "Reflective glass panes set in recessed joints. Pane dimensions, bow and coating estimated.",

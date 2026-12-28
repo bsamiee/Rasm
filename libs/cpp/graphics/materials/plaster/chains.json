@@ -46,7 +46,7 @@
                 { "stage": "material_engraving", "base": "scored" }
             ]
         },
-        "carved_gypsum": {
+        "carved_foliage": {
             "width": 0.6,
             "synonyms": ["carved stucco", "carved plaster", "stucco relief", "gach-bori panel", "گچ‌بری برجسته"],
             "source": "Gypsum laid thick, given a white skin and carved through it while it still cuts, so the skin is left on the crowns of the lobes alone. Hands and years wore that skin to blots and dust filled the grooves. Thickness, years and color are estimates",
