@@ -16,11 +16,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
-constexpr constant float squircle_exponent = 3.2588473F;
-constexpr constant float squircle_extent = 1.52866495F;
-#endif
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
@@ -151,6 +146,8 @@ struct Shape_sample {
     float gap MEANING("Opening before that edge, as far as the next matter") = INFINITY;
 
     auto scaled(const float size) const -> Shape_sample { return {distance * size, width * size, gap * size}; }
+
+    auto outlined(const float line) const -> Shape_sample;
 };
 
 template <typename Number>
@@ -484,8 +481,6 @@ static inline float pulse_level(const periodic_pulse pulse, const float turns) {
     return rising * rising * (3.0F - 2.0F * rising) * (1.0F - falling * falling * (3.0F - 2.0F * falling));
 }
 
-static inline float shadow_deviation(const float feather) { return feather > 0.5F ? feather : 0.5F; }
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
@@ -571,8 +566,6 @@ static inline auto chained(const Dual<2> level, const Dual<N> x, const Dual<N> y
 
 // --- [GEOMETRY]
 
-static inline auto segment_side(const float2 point, const float2 start, const float2 end) -> float { return wedge(end - start, point - start); }
-
 template <typename Number>
 static inline auto segment_distance_squared(const Number x, const Number y, const float2 start, const float2 end) -> Number {
     const float2 edge = end - start;
@@ -655,8 +648,8 @@ template <int N>
 }
 
 template <typename Number>
-static inline auto shape_outlined(const Shape_sample<Number> shape, const float line) -> Shape_sample<Number> {
-    return Shape_sample<Number>{abs(shape.distance) - 0.5F * line, line, metal::max((primal(shape.distance) > 0.0F ? shape.gap : shape.width) - line, 0.0F)};
+inline auto Shape_sample<Number>::outlined(const float line) const -> Shape_sample {
+    return {abs(distance) - 0.5F * line, line, metal::max((primal(distance) > 0.0F ? gap : width) - line, 0.0F)};
 }
 
 // --- [FIGURES]
@@ -697,7 +690,7 @@ static inline auto rounded_box(const float2 extent, const float radius, const fl
 static inline auto superellipse_ring(const float2 extent, const float exponent, const float band) {
     return [=](const auto x, const auto y) {
         const auto outer = superellipse(extent, exponent)(x, y);
-        return shape_outlined(Shape_sample{outer.distance + 0.5F * band, outer.width - band}, band);
+        return Shape_sample{outer.distance + 0.5F * band, outer.width - band}.outlined(band);
     };
 }
 
@@ -720,7 +713,7 @@ static inline auto triangle(const float2 extent, const float apex, const float r
         const float2 point(primal(x), primal(y));
         const auto apart = [&](const float2 start, const float2 end) { return segment_distance_squared(x, y, start, end); };
         const auto nearest = sqrt(min(min(apart(a, b), apart(b, c)), apart(c, a)));
-        const bool inside = metal::min3(segment_side(point, a, b), segment_side(point, b, c), segment_side(point, c, a)) > 0.0F;
+        const bool inside = metal::min3(wedge(b - a, point - a), wedge(c - b, point - b), wedge(a - c, point - c)) > 0.0F;
         return Shape_sample{(inside ? -nearest : nearest) - roundness * twice_area * inverse, twice_area / metal::max3(sides.x, sides.y, sides.z)};
     };
 }
@@ -767,7 +760,7 @@ static inline auto star_polygon(const float2 extent, const float sides, const fl
             const float2 tip(0.0F, 1.0F - roundness);
             const float2 notch = tip.y * valley * half_sector.yx;
             const auto apart = sqrt(segment_distance_squared(across, up, tip, notch));
-            return Shape_sample{(segment_side(float2(primal(across), primal(up)), tip, notch) < 0.0F ? -apart : apart) - roundness, 1.0F + valley};
+            return Shape_sample{(wedge(notch - tip, float2(primal(across), primal(up)) - tip) < 0.0F ? -apart : apart) - roundness, 1.0F + valley};
         },
         field_extent(extent));
 }
@@ -806,9 +799,10 @@ struct Rounded_corner {
     float exponent;
 
     static auto of(const float2 half_size, const float radius, const float smoothness) -> Rounded_corner {
-        const float sides = safe_div(metal::min(half_size.x, half_size.y), radius, squircle_extent);
-        const float share = smoothness * metal::saturate((sides - 1.0F) / (squircle_extent - 1.0F));
-        return {corner_extent(half_size, radius * metal::mix(1.0F, squircle_extent, share)), metal::mix(2.0F, squircle_exponent, share)};
+        constexpr Rounded_corner continuous{1.52866495F, 3.2588473F};
+        const float sides = safe_div(metal::min(half_size.x, half_size.y), radius, continuous.extent);
+        const float share = smoothness * metal::saturate((sides - 1.0F) / (continuous.extent - 1.0F));
+        return {corner_extent(half_size, radius * metal::mix(1.0F, continuous.extent, share)), metal::mix(2.0F, continuous.exponent, share)};
     }
 
     auto length() const -> float {
@@ -897,17 +891,10 @@ template <typename Number>
     return shape_inverted(shape_union(shape_inverted(first), shape_inverted(second), smoothing));
 }
 
-static inline auto passed_between(const float from, const float to, const float share) -> float { return metal::fma(share, to, (1.0F - share) * from); }
-
-template <int N>
-static inline auto passed_between(const Dual<N> from, const Dual<N> to, const float share) -> Dual<N> {
-    return from * (1.0F - share) + to * share;
-}
-
 template <typename Number>
 [[gnu::always_inline]] static inline auto shape_morph(const Shape_sample<Number> first, const Shape_sample<Number> second, const float progress) -> Shape_sample<Number> {
 #pragma METAL fp math_mode(safe)
-    const auto passed = [=](const auto from, const auto to) { return metal::isinf(primal(from)) ? from : metal::isinf(primal(to)) ? to : passed_between(from, to, progress); };
+    const auto passed = [=](const auto from, const auto to) { return metal::isinf(primal(from)) ? from : metal::isinf(primal(to)) ? to : from * (1.0F - progress) + to * progress; };
     const bool open = first.width == 0.0F || second.width == 0.0F;
     const auto between = [&] { return Shape_sample<Number>{open ? Number(INFINITY) : passed(first.distance, second.distance), passed(first.width, second.width), passed(first.gap, second.gap)}; };
     return progress == 0.0F ? first : progress == 1.0F ? second : between();
@@ -1000,7 +987,7 @@ template <typename Number, typename Pictures = No_pictures>
     case metal_distance_field_code_inverted:
         return shape_inverted(top);
     case metal_distance_field_code_banded:
-        return shape_outlined(top, first.x);
+        return top.outlined(first.x);
     case metal_distance_field_code_union:
         return shape_union(below, top, first.x);
     case metal_distance_field_code_difference:
@@ -1191,7 +1178,7 @@ static inline auto defocus_fraction(const float distance, const float feather, c
     return reach > 0.0F ? metal::fast::powr(reach, power) : 0.0F;
 }
 
-static inline auto blurred_coverage(const float distance, const float feather) -> float { return normal_survival(distance / shadow_deviation(feather)); }
+static inline auto blurred_coverage(const float distance, const float feather) -> float { return normal_survival(distance / metal::max(feather, 0.5F)); }
 
 static inline auto quad_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
 
