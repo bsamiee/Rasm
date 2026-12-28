@@ -1,17 +1,16 @@
 #include "library.hpp"
 
 #import <Metal/MTLTexture.h>
-#include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <map>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <string>
@@ -19,11 +18,14 @@
 #include <utility>
 #include <vector>
 
-#include "baking/bake.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "fields/types.hpp"
+#include "following.hpp"
 #include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/lowering.h"
 #include "interface.h"
 #include "weathering/exposure.h"
 
@@ -39,7 +41,6 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
-using graphics::scheduling::texture;
 using graphics::scheduling::viewed;
 
 namespace graphics::materials {
@@ -77,14 +78,27 @@ auto Library::found_losses() const -> std::map<std::string, Material_loss, std::
 auto library_of(const material_program& program) -> const Library& { return *program.state->library; }
 
 auto compile_program(const Library& library, Built made, id<NSObject> _Nullable backing) -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
-    const auto supported = [&](const Node& node) -> std::expected<void, Failure> {
-        const auto local = [](const field_control& control) static { return control.offset == offsetof(material_weathering, burnish) && control.lanes == 1U && control.rows == 0U; };
-        return node.stage == weathering_stage && !std::ranges::all_of(node.made.controls, local)
-                   ? failure(Cause::unsupported, node.place + " measures the whole surface with one set of process controls. Only burnish follows a field")
-                   : shows(library, node);
+    const auto measured = [](std::shared_ptr<const Program> program) static {
+        const auto& graph = program->surfaces.graph;
+        const auto fields = field_nodes(viewed(graph.fields, graph.field_count), surface_field_types);
+        const auto varies = [&](const field_control& control) {
+            const field_graph asked{
+                .fields = fields.data(), .field_count = fields.size(), .controls = &control, .control_count = 1U, .added = surface_field_types.data(), .added_count = surface_field_types.size()
+            };
+            const field_storage nothing{};
+            return control.offset != offsetof(material_weathering, burnish) && field_graph_lower(&asked, &nothing).bytes != 0U;
+        };
+        const auto even = [&](const Node& node) -> std::expected<void, Failure> {
+            return node.stage == weathering_stage && std::ranges::any_of(node.made.controls, varies)
+                       ? failure(Cause::unsupported, node.place + " follows a field that varies over the surface, and one storm meets all of it. Only burnish can. Shelter a part of it by its rain")
+                       : std::expected<void, Failure>{};
+        };
+        return each(program->surfaces.nodes, even).transform([&] {
+            return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::move(program)}};
+        });
     };
-    return each(std::views::concat(made.nodes, made.fields), supported).and_then([&] { return prepare(library, made.nodes); }).transform([&] {
-        return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::make_shared<const Program>(library, std::move(made), backing)}};
+    return each(std::views::concat(made.nodes, made.fields), std::bind_front(shows, std::cref(library))).and_then([&] { return prepare(library, made.nodes); }).and_then([&] {
+        return measured(std::make_shared<const Program>(library, std::move(made), backing));
     });
 }
 
@@ -156,8 +170,8 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, Fail
                                               : failure(Cause::invalid, unread->place + " needs a readable texture of numbers on the device of the library: a picture, an array of them or a volume");
 }
 
-auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {
-    return scheduling::buffer(device, record.laid_size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {
+    return scheduling::buffer(memory, record.laid_size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
         const auto contents = scheduling::viewed(static_cast<std::byte*>(made.contents), made.length);
         record.lay(contents, made.gpuAddress);
         std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
@@ -235,49 +249,5 @@ auto material_design_compile(const material_design* design,
 }
 
 auto material_program_graph_read(const material_program* program) noexcept -> const material_graph* { return &program->state->surfaces.graph; }
-
-auto material_program_sample(
-    material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
-    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
-        constexpr auto largest_batch = 1UZ << 16U;
-        const auto capacity = std::clamp(count, 1UZ, largest_batch);
-        const auto width = static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(capacity))));
-        const auto height = (capacity + width - 1U) / width;
-        const auto image = [&] { return texture(program->state->library->device(), {.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(width, height, 1U)}, MTLResourceStorageModeShared); };
-        const auto measured = [&](id<MTLTexture> positions, id<MTLTexture> output) {
-            std::vector<simd_float4> held(width * height);
-            void* const destination = values;
-            const auto result = viewed(static_cast<std::byte*>(destination), count * sizeof(packed_float4));
-            const material_domain domain{
-                .positions = (__bridge void*)positions,
-                .width = static_cast<std::uint32_t>(width),
-                .height = static_cast<std::uint32_t>(height),
-                .across = metal_wrap_mode_code_clamp,
-                .down = metal_wrap_mode_code_clamp
-            };
-            const material_plane plane{.texture = (__bridge void*)output, .lanes = {{.property = property}}};
-            const material_window window{.planes = &plane, .plane_count = 1U};
-            return material_bake::create(*program, {}, domain, {}, 1.0F, scheduling_pace_shared, footprint).and_then([&](const auto& bake) {
-                return each(std::views::indices(1U + (count - 1U) / held.size()), [&](std::size_t index) {
-                    const auto first = index * held.size();
-                    const auto size = std::min(held.size(), count - first);
-                    std::ranges::transform(viewed(points, count).subspan(first, size), held.begin(), [](const packed_float3& point) static { return simd_float4{point.x, point.y, point.z, 1.0F}; });
-                    std::ranges::fill(std::span{held}.subspan(size), simd_float4{});
-                    graphics::materials::fill(positions, std::as_bytes(std::span{held}));
-                    return bake->write(window).transform([&] {
-                        graphics::materials::read(output, std::as_writable_bytes(std::span{held}));
-                        std::ranges::copy(std::as_bytes(std::span{held}.first(size)), result.subspan(first * sizeof(packed_float4)).begin());
-                    });
-                });
-            });
-        };
-        const bool measures = program->state->measures("material_weathering", "material_shelter", "material_curvature", "material_edge", "material_identity", "field_picture");
-        return count == 0U                                        ? std::expected<void, Failure>{}
-               : !(footprint > 0.0F) || !std::isfinite(footprint) ? failure(Cause::invalid, "a sample states the finite width it covers in meters")
-               : measures ? failure(Cause::unsupported, "the program needs a prepared raster for its measurements or field coordinates")
-                          : image().and_then([&](id<MTLTexture> positions) { return image().and_then([&](id<MTLTexture> output) { return measured(positions, output); }); });
-    }));
-}
 
 auto material_program_destroy(material_program* _Nullable program) noexcept -> void { std::default_delete<material_program>{}(program); }

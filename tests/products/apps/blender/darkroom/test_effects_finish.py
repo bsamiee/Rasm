@@ -1,6 +1,6 @@
 """Pictures and frames Darkroom's finishing effects are held to."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 
 import bpy
@@ -12,12 +12,9 @@ import PyOpenColorIO
 import pytest
 
 from rasm.addons.addon import Addon
-from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
+from rasm.blender_host.compositing import EffectPlacement, EffectPreparation, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
-from rasm.compositing.effects.inputs import entered
-from rasm.compositing.effects.records import Stage
-from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.halftones import Dot
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
@@ -28,7 +25,7 @@ from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.fields import Identifier
 from rasm.render.files.written import Written
-from rasm.render.formats.images import OutputFormat
+from rasm.render.formats import OutputFormat
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -40,10 +37,10 @@ def test_pixelate_posterize_and_halftone_keep_means_levels_hues_and_tones(extens
     checker[..., 3] = 1.0
     checker[0::2, 0::2, :3] = 1.0
     checker[1::2, 1::2, :3] = 1.0
-    blocks = place_effect(camera_scene, extension.module("effects.finish.pixelate").pixelate, values={"structure": "Blocks", "size": 0.25})
+    blocks = place_effect(camera_scene, extension.module("rasm.compositing.effects.painting.mosaics").pixelate, values={"structure": "Blocks", "size": 0.25})
     assert_pixels_close(sampler((blocks,), checker)[..., :3], numpy.full((16, 16, 3), 0.5, dtype=numpy.float32), rtol=0.0, atol=3e-2, label="blocks-checker-mean")
 
-    posterize = extension.module("effects.finish.posterize").posterize
+    posterize = extension.module("rasm.compositing.effects.color.posterize").posterize
     ramp = numpy.zeros((16, 16, 4), dtype=numpy.float32)
     ramp[..., :3] = numpy.linspace(0.0, 1.0, 16, dtype=numpy.float32)[None, :, None]
     ramp[..., 3] = 1.0
@@ -63,7 +60,7 @@ def test_pixelate_posterize_and_halftone_keep_means_levels_hues_and_tones(extens
     assert rounded_error > 0.01
     assert kept_error < 2e-3
 
-    halftone, screen = extension.module("effects.finish.halftone").halftone, {"ruling": 25.4, "print_width": 8.0, "inks": "Mono"}
+    halftone, screen = extension.module("rasm.compositing.effects.halftone").halftone, {"ruling": 25.4, "print_width": 8.0, "inks": "Mono"}
     for dot in extension.vendored(Dot):
         entry = place_effect(camera_scene, halftone, values={**screen, "dot": extension.vendored(MenuItem).of(dot).name})
         for tone in (0.0, 0.25, 0.5, 0.75, 1.0):
@@ -79,11 +76,11 @@ def test_pixelate_posterize_and_halftone_keep_means_levels_hues_and_tones(extens
 
 def test_outline_requests_its_passes_and_draws_tone_lines_over_paper(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Outline asks for depth and normals, and for identities unless told otherwise. A line lies where the tone changes, and the paper shows the picture's softened lightness."""
-    outline_mod = extension.module("effects.finish.outline")
+    outline_mod = extension.module("rasm.compositing.effects.filters.outline")
     outline, sources = outline_mod.outline, outline_mod.IdSource
-    bare, indexed = (settled(outline.record(source=source).requested("ViewLayer")) for source in (sources.NONE, sources.INDEX))
-    assert {flag.prop.identifier for flag in bare.flags} == {"use_pass_z", "use_pass_normal"}
-    assert bare.flags < indexed.flags
+    bare, indexed = (outline.record(source=source).requested for source in (sources.NONE, sources.INDEX))
+    assert bare.passes == {"use_pass_z", "use_pass_normal"}
+    assert bare.passes < indexed.passes
     assert bare.precise
     assert indexed.precise
 
@@ -107,16 +104,10 @@ def test_outline_requests_its_passes_and_draws_tone_lines_over_paper(extension: 
     assert float(shown[8, 14, 0]) > float(shown[8, 1, 0]) + 0.15
 
 
-def test_film_damage_marks_nothing_when_off_and_closes_the_gate_over_the_corners(
-    extension: Extension,
-    addon: Addon,
-    place_effect: EffectPlacement,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
-    camera_scene: bpy.types.Scene,
-) -> None:
+def test_film_damage_marks_nothing_when_off_and_closes_the_gate_over_the_corners(extension: Extension, addon: Addon, prepare_effect: EffectPreparation) -> None:
     """With every part off the picture comes back untouched and without error. A gate inset to nothing passes no light, an open one passes the same share of any picture, and white scratches are among all scratches."""
-    frames, inputs = extension.module(Raster.__module__), extension.module(entered.__module__)
-    damage_mod = extension.module("effects.finish.film_damage")
+    frames = extension.module(Raster.__module__)
+    damage_mod = extension.module("rasm.compositing.effects.film.damage")
     raster = frames.Raster(bounds=frames.Rectangle(), shape=(12, 12))
     precision = extension.vendored(Precision)(power=2, replicates=2)
     namespace, extent = addon.manifest.id, (1.0, 1.0)
@@ -133,14 +124,12 @@ def test_film_damage_marks_nothing_when_off_and_closes_the_gate_over_the_corners
     assert numpy.all((scratches >= 0.0) & (scratches <= 1.0 + 1e-6))
     assert numpy.all(scratches[..., 1] <= scratches[..., 0] + 1e-6)
 
-    entry = place_effect(camera_scene, damage_mod.film_damage)
-    defaults = inputs.valued(settled(inputs.captured(addon, entry)))
-    off = {**defaults, **dict.fromkeys(("dust", "scratches", "hairs", "weave", "gate"), False)}
+    off = dict.fromkeys(("dust", "scratches", "hairs", "weave", "gate"), False)
     gated = {**off, "gate": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
     first, second = (numpy.full((12, 12, 4), (*rgb, 1.0), dtype=numpy.float32) for rgb in ((0.6, 0.5, 0.4), (0.2, 0.3, 0.4)))
 
     def worn(plane: NDArray[numpy.float32], values: Mapping[Identifier, Value]) -> tuple[NDArray[numpy.float32], float]:
-        estimate = settled(damage_mod.film_damage.record().prepared(build_stage(plane, values, precision))).value
+        estimate = settled(prepare_effect(damage_mod.film_damage, plane, values, precision)).value
         return numpy.asarray(estimate.value.get_pixels(OpenImageIO.FLOAT)), float(numpy.max(estimate.standard_error))
 
     untouched, error = worn(first, off)
@@ -152,17 +141,9 @@ def test_film_damage_marks_nothing_when_off_and_closes_the_gate_over_the_corners
     assert_pixels_close(other[..., :3] * first[..., :3], framed[..., :3] * second[..., :3], rtol=0.0, atol=1e-6, label="gate-transmission")
 
 
-def test_jpeg_damage_loses_less_at_higher_quality_and_keeps_coverage(
-    extension: Extension,
-    addon: Addon,
-    place_effect: EffectPlacement,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
-    camera_scene: bpy.types.Scene,
-) -> None:
+def test_jpeg_damage_loses_less_at_higher_quality_and_keeps_coverage(extension: Extension, prepare_effect: EffectPreparation) -> None:
     """A higher quality stays closer to the picture, and saving a picture leaves its alpha alone."""
-    inputs = extension.module(entered.__module__)
-    jpeg_damage = extension.module("effects.finish.video").jpeg_damage
-    defaults = inputs.valued(settled(inputs.captured(addon, place_effect(camera_scene, jpeg_damage))))
+    jpeg_damage = extension.module("rasm.compositing.effects.video").jpeg_damage
 
     grad = numpy.zeros((32, 32, 4), dtype=numpy.float32)
     grad[..., 0] = numpy.linspace(0.05, 0.95, 32, dtype=numpy.float32)[None, :]
@@ -172,7 +153,7 @@ def test_jpeg_damage_loses_less_at_higher_quality_and_keeps_coverage(
     grad[..., :3] *= grad[..., 3:]
 
     def coded(quality: int) -> NDArray[numpy.float32]:
-        image = settled(jpeg_damage.record().prepared(build_stage(grad, {**defaults, "quality": quality, "generations": 2, "coded_width": 0}, None))).value
+        image = settled(prepare_effect(jpeg_damage, grad, {"quality": quality, "generations": 2, "coded_width": 0}, None)).value
         return numpy.asarray(image.get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32)
 
     poor, fine = coded(15), coded(95)
@@ -181,10 +162,10 @@ def test_jpeg_damage_loses_less_at_higher_quality_and_keeps_coverage(
 
 
 def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writes_png(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`Dither` blue noise stays within `[-step, +step]` with exact `[0, 1]` endpoints, holds `render.dither_intensity = 0`, and `diffuse` writes a Floyd-Steinberg PNG copy beside EXR outputs."""
-    dither_mod = extension.module("effects.finish.dither")
+    dither_mod = extension.module("rasm.compositing.effects.color.dither")
 
     camera_scene.render.dither_intensity = 1.0
     camera_scene.render.image_settings.media_type = "IMAGE"
@@ -215,7 +196,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     settled(dither_mod.diffuse.run(camera_scene, written, addon))
     assert not png_path.exists()
 
-    settled(extension.vendored(entered)(addon, dither_entry, {"method": "Diffused"}))
+    settled(place_effect.held(dither_entry).enter({"method": "Diffused"}))
     settled(dither_mod.diffuse.run(camera_scene, written, addon))
     png = OpenImageIO.ImageBuf(str(png_path))
     assert png.spec().format == OpenImageIO.UINT8, png.geterror()
@@ -226,15 +207,15 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     numpy.testing.assert_allclose(codes[..., :3].mean(axis=(0, 1)), numpy.asarray(expected) * 255.0, atol=1.0)
     assert numpy.unique(codes[..., 0]).size == 2
 
-    settled(offered.removed(addon, camera_scene, dither_entry.name))
+    settled(place_effect.on(camera_scene).remove(dither_entry.name))
     assert camera_scene.render.dither_intensity == pytest.approx(1.0, abs=1e-5)
 
 
 def test_instruments_mark_stops_isolate_a_matte_and_scale_differences(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
+    extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """A line lies only where luminance crosses a stop, and stripes cover only what is too bright. Matte View keeps the selection and hatches the rest. Difference centers on gray and fills the range without a few extreme pixels."""
-    instruments = extension.module("effects.finish.instruments")
+    instruments = extension.module("rasm.review.instruments")
     even, hot = (numpy.full((16, 16, 4), (tone, tone, tone, 1.0), dtype=numpy.float32) for tone in (0.5, 1.5))
     same, crossing = (numpy.full((16, 16, 4), (low, low, low, 1.0), dtype=numpy.float32) for low in (0.20, 0.10))
     same[:, 8:, :3], crossing[:, 8:, :3] = 0.30, 0.25
@@ -250,7 +231,7 @@ def test_instruments_mark_stops_isolate_a_matte_and_scale_differences(
     striped = sampler((contours,), hot)[..., 2]
     assert float(striped.min()) < 0.2
     assert float(striped.max()) > 1.0
-    settled(offered.removed(addon, camera_scene, contours.name))
+    settled(place_effect.on(camera_scene).remove(contours.name))
 
     hatch = {"hatch_color": (0.8, 0.8, 0.8, 1.0), "hatch_spacing": 0.25, "hatch_duty": 0.25, "hatch_opacity": 0.5}
     matte = place_effect(camera_scene, instruments.matte_view, values={"dim": 0.75, "outline_width": 0.1875, "outline_color": (1.0, 1.0, 0.0, 1.0), **hatch})
@@ -263,7 +244,7 @@ def test_instruments_mark_stops_isolate_a_matte_and_scale_differences(
     outside = isolated[4:12, 12:16, 0]
     assert float(outside.min()) < 0.25
     assert float(outside.max() - outside.min()) > 0.15
-    settled(offered.removed(addon, camera_scene, matte.name))
+    settled(place_effect.on(camera_scene).remove(matte.name))
 
     before = numpy.full((16, 16, 4), (0.4, 0.4, 0.4, 1.0), dtype=numpy.float32)
     after = numpy.full((16, 16, 4), (0.45, 0.35, 0.4, 1.0), dtype=numpy.float32)
@@ -275,5 +256,5 @@ def test_instruments_mark_stops_isolate_a_matte_and_scale_differences(
 
     outlying = after.copy()
     outlying[0, :4, :3] = 5.0
-    settled(extension.vendored(entered)(addon, difference, {"auto_gain": True, "auto_gain_percentile": 0.96, "auto_gain_ceiling": 64.0}))
+    settled(place_effect.held(difference).enter({"auto_gain": True, "auto_gain_percentile": 0.96, "auto_gain_ceiling": 64.0}))
     assert_pixels_close(sampler((difference,), outlying)[8, 8, :3], numpy.array((1.0, 0.0, 0.5), dtype=numpy.float32), atol=2e-2, label="difference-automatic-gain")

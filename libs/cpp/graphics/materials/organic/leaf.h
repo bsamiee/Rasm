@@ -49,7 +49,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_variegation_or
 
 // --- [GROWTH]
 
-typedef struct material_leaf_form {
+typedef struct SUBJECT(form) material_leaf_form {
     float length PARAMETER(parameter_unit_meter, 0.001F, 5.0F, "Length of the blade, or of its middle lobe") USUAL(0.02F, 0.3F);
     float width PARAMETER(parameter_unit_meter, 0.001F, 5.0F, "Greatest width of the blade, or of its middle lobe") USUAL(0.01F, 0.2F);
     float widest PARAMETER(parameter_unit_one, 0.05F, 0.95F, "Place of that width over the length") USUAL(0.2F, 0.8F);
@@ -82,7 +82,7 @@ typedef struct material_leaf_form {
 #endif
 } material_leaf_form;
 
-typedef struct material_venation {
+typedef struct SUBJECT(pattern) material_venation {
     material_vein_course course MEANING("Way the veins leave the foot");
     float midrib PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Diameter of a main vein at the foot") USUAL(0.0005F, 0.004F);
     float spacing PARAMETER(
@@ -111,7 +111,7 @@ typedef struct material_venation {
 
 // --- [TISSUE]
 
-typedef struct material_leaf_tissue {
+typedef struct SUBJECT(light) material_leaf_tissue {
     float chlorophyll PARAMETER(parameter_unit_kilogram_per_square_meter, 0.0F, 0.002F, "Chlorophyll in a square meter of blade") USUAL(0.0F, 0.0008F);
     float carotenoid PARAMETER(parameter_unit_kilogram_per_square_meter, 0.0F, 0.001F, "Yellow carotenoids in a square meter of blade") USUAL(0.0F, 0.0002F);
     float anthocyanin PARAMETER(parameter_unit_kilogram_per_square_meter, 0.0F, 0.002F, "Red anthocyanins in a square meter of blade") USUAL(0.0F, 0.0003F);
@@ -122,7 +122,7 @@ typedef struct material_leaf_tissue {
 #endif
 } material_leaf_tissue;
 
-typedef struct material_variegation {
+typedef struct SUBJECT(color) material_variegation {
     material_leaf_tissue tissue MEANING("Tissue without green");
     material_variegation_origin origin MEANING("Border it spreads from");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance from that border it spreads, 0 for none") USUAL(0.0F, 0.05F);
@@ -133,7 +133,7 @@ typedef struct material_variegation {
 #endif
 } material_variegation;
 
-typedef struct material_leaf_face {
+typedef struct SUBJECT(light) material_leaf_face {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the bare skin");
     float relief PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rise of a vein out of this face over its diameter, negative for a furrow");
     packed_float3 covering COLOR("Color of the wax or the down on it, linear Rec.709");
@@ -143,7 +143,7 @@ typedef struct material_leaf_face {
 
 // --- [CHANGE]
 
-typedef struct material_senescence {
+typedef struct SUBJECT(age) material_senescence {
     float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the blade that has lost its green");
     float dying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that has dried and died");
     float softness PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of that change a place passes through at once, sharp fronts near 0") USUAL(0.05F, 0.6F);
@@ -158,7 +158,7 @@ typedef struct material_senescence {
 #endif
 } material_senescence;
 
-typedef struct material_leaf_colony {
+typedef struct SUBJECT(age) material_leaf_colony {
     material_leaf_tissue tissue MEANING("Tissue it leaves behind");
     packed_float3 color COLOR("Color of what grows on the face, linear Rec.709");
     float growth PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of light its threads turn back, 0 for a spot within the tissue");
@@ -177,7 +177,7 @@ typedef struct material_leaf_colony {
 #endif
 } material_leaf_colony;
 
-typedef struct ROLE(substance, 0.25F) material_leaf {
+typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
     material_leaf_form form;
     material_venation veins;
     material_leaf_face upper;
@@ -204,7 +204,7 @@ typedef struct ROLE(substance, 0.25F) material_leaf {
     STAGE
 } material_leaf;
 
-typedef struct ROLE(substance, 0.4F) material_shoot {
+typedef struct ROLE(substance, 0.4F) SUBJECT(pattern) material_shoot {
     material_leaf leaf MEANING("Leaf at its full size");
     packed_float2 tip PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the tip of the stem, right and down");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the stem runs back in from there");

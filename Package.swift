@@ -188,8 +188,8 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Materials", "libs/swift/graphics/Materials",
-            ["Concurrency", "Imaging", "ImagingLayout", "MaterialsLayout", "Meshes", "Rendering", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"], plugins: ["InterfaceDigestPlugin"]
-        ), Suite(["MaterialsLayout", "Meshes", "Rendering"], metal: ["Rendering"])
+            ["Concurrency", "Encoding", "Imaging", "ImagingLayout", "MaterialsLayout", "Meshes", "Rendering", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"], plugins: ["InterfaceDigestPlugin"]
+        ), Suite(["MaterialsLayout", "Meshes", "Rendering"], metal: ["MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"])
     ),
     (
         library(
@@ -197,7 +197,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Containers", "Denoising", "Encoding", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "HashTreeCollections",
                 "MemberwiseInit", "OrderedCollections", "Tagged"
-            ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
+            ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin", "PresetsPlugin"]),
         Suite(["Concurrency", "ShadingLayout", "Tagged"], metal: ["Concurrency", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
     ),
     (
@@ -210,7 +210,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     (library("Keyboard", "libs/swift/hid/Keyboard", ["Concurrency", "Containers", "Encoding", "Host", "Algorithms", "AsyncAlgorithms", "CasePaths", "MemberwiseInit"]), ["CasePathsCore"]),
     (library("Pointer", "libs/swift/hid/Pointer", ["MemberwiseInit"]), []),
-    (library("Trackpad", "libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "MacOSSPI", "Pointer", "CasePaths", "MemberwiseInit"]), ["Pointer", "CasePathsCore"]),
+    (library("Trackpad", "libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "MacOSSPI", "Pointer", "CasePaths", "MemberwiseInit"]), ["Pointer"]),
 
     // --- [MACOS]
 
@@ -255,8 +255,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Applications", "CDarwin", "Concurrency", "Containers", "Encoding", "Files", "Host", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Configuration",
                 "CoreMetrics", "Instrumentation", "Logging", "MemberwiseInit", "OrderedCollections", "OTel", "OTelSemanticConventions", "ServiceLifecycle", "Sparkle", "Subprocess", "Tracing",
                 "UnixSignals"
-            ]),
-        ["Encoding", "Files", "Processes", "CasePathsCore", "Clocks", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel", "ServiceLifecycle", "Tracing"]
+            ]), ["Encoding", "Files", "Processes", "CasePathsCore", "Clocks", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel", "ServiceLifecycle"]
     ),
     (
         library("NowPlaying", "libs/swift/macos/NowPlaying", ["Concurrency", "Encoding", "Processes", "AsyncAlgorithms", "MemberwiseInit", "Subprocess"]),
@@ -267,7 +266,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Subprocess"],
             swift: resourceSwiftSettings), ["Processes", "CasePathsCore"]
     ), (library("PrivacyUI", "libs/swift/macos/PrivacyUI", ["Concurrency", "Interface", "Privacy", "MemberwiseInit"], swift: resourceSwiftSettings), ["Privacy"]),
-    (library("VisionRecognition", "libs/swift/macos/VisionRecognition", ["Encoding", "CasePaths"]), []),
+    (library("VisionRecognition", "libs/swift/macos/VisionRecognition", ["Encoding", "Algorithms", "CasePaths"]), []),
     (
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
@@ -278,7 +277,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
+                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "OverlayLayout", "Pointer", "Processes", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
                 "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
     ),
@@ -300,7 +299,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "JSONRPC", "libs/swift/network/JSONRPC",
             [
-                "Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationEssentialsCompat", "NIOPosix",
+                "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationEssentialsCompat", "NIOPosix",
                 "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing"
             ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "Clocks", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
     ),
@@ -373,7 +372,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Clocks", "ConcurrencyExtras", "HashTreeCollections", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "Tagged", "_RopeModule"
             ], resources: [.copy("Input/Editors/highlightjs")], swift: resourceSwiftSettings),
         [
-            "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
+            "Color", "Concurrency", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
             "OrderedCollections", "PropertyBased", "Tagged"
         ]
     ),
@@ -398,12 +397,12 @@ let layouts: [Target] = [
         exclude: [
             "charts.metal", "environment", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "imaging", "layers/drawing.metal", "layers/indirect_light.metal",
             "particles/populations.metal", "particles/sprites.metal", "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal", "sky/stars.metal",
-            "transitions/shatter.metal", "transitions/transitions.metal", "volumes", "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal",
+            "transitions/shatter.metal", "transitions/transitions.metal", "volumes/fire.json", "volumes/fire.metal", "volumes/scene.json", "volumes/scene.metal", "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal",
             "water/surface.metal"
         ],
         sources: [
             "ground/cover.cpp", "ground/weather.cpp", "layers/drawing.cpp", "layers/indirect_light.cpp", "particles/sprites.cpp", "sky/aurora.cpp", "sky/clouds.cpp", "sky/ephemeris.cpp",
-            "sky/lightning.cpp", "sky/picture.cpp", "sky/soundings.cpp", "transitions/scene.cpp", "water/drops.cpp",
+            "sky/lightning.cpp", "sky/picture.cpp", "sky/soundings.cpp", "transitions/scene.cpp", "volumes/scene.cpp", "water/drops.cpp",
             "water/precipitation.cpp", "water/surface.cpp"
         ], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
@@ -412,28 +411,28 @@ let layouts: [Target] = [
         exclude: [
             "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion_layers.metal", "analysis/optical_flow.metal",
             "analysis/overlays.metal", "analysis/pyramids.metal", "analysis/reference_lighting.json", "analysis/reference_lighting.metal", "analysis/sorting.metal", "analysis/stripes.metal",
-            "analysis/structure_tensor.metal", "camera/aperture.json", "camera/bloom.metal", "camera/defocus.metal", "camera/exposure.json", "camera/flares.json", "camera/flares.metal",
-            "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/point_spread.metal", "camera/sensors.json", "camera/sensors.metal",
-            "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal", "color/matching.metal",
-            "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal", "film/frame.json", "film/grain.metal",
-            "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
-            "filters/edges.metal", "filters/finishing.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal", "filters/repair.metal",
-            "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal", "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.json",
-            "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.json", "painting/mosaics.metal", "painting/paint.json", "painting/paint.metal",
-            "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/noise.metal", "patterns/ornament.metal", "patterns/ramps.metal", "patterns/shapes.metal",
-            "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.json", "print/halftones.metal", "print/inks.json", "print/inks.metal", "print/paper.json",
-            "print/paper.metal", "print/processes.json", "print/processes.metal", "print/proof.json", "print/tearing.json", "procedural/atmosphere.metal", "procedural/embers.metal",
-            "procedural/particles.metal", "procedural/relief.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal", "relief/sky_view.metal",
-            "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal", "video/glitch.metal", "video/signals.json",
-            "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
+            "analysis/structure_tensor.metal", "camera/aperture.json", "camera/bloom.metal", "camera/defocus.json", "camera/defocus.metal", "camera/diffraction.json", "camera/diffraction.metal",
+            "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
+            "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal",
+            "color/matching.metal", "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
+            "film/frame.json", "film/grain.metal", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal",
+            "filters/distance_transform.metal", "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal",
+            "filters/neural_network.metal", "filters/repair.metal", "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal",
+            "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.json", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.json",
+            "painting/mosaics.metal", "painting/paint.json", "painting/paint.metal", "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/noise.metal",
+            "patterns/ornament.metal", "patterns/ramps.metal", "patterns/shapes.metal", "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.json",
+            "print/halftones.metal", "print/inks.json", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.json", "print/processes.metal", "print/proof.json",
+            "print/tearing.json", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal",
+            "relief/sky_view.metal", "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal", "video/glitch.metal",
+            "video/signals.json", "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
         ],
         sources: [
             "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/sorting.cpp",
-            "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/motion_blur.cpp", "camera/point_spread.cpp",
+            "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/diffraction.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/motion_blur.cpp",
             "camera/sensors.cpp", "color/blue_noise.cpp", "color/dither.cpp", "color/layers.cpp", "color/matching.cpp", "film/burn.cpp", "film/photograph.cpp", "filters/blur.cpp",
             "filters/convolution.cpp", "filters/distance_transform.cpp", "filters/edges.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/morphology.cpp", "filters/repair.cpp", "filters/restoration.cpp",
             "masks/foreground.cpp", "masks/selection.cpp", "masks/sky_segmentation.cpp", "painting/glyphs.cpp", "painting/hatching.cpp", "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp",
-            "painting/stippling.cpp", "print/copying.cpp", "print/proof.cpp", "relief/erosion.cpp", "relief/measurement.cpp", "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp",
+            "painting/stippling.cpp", "patterns/ornament.cpp", "print/copying.cpp", "print/proof.cpp", "relief/erosion.cpp", "relief/measurement.cpp", "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp",
             "video/glitch.cpp", "video/playback.cpp", "warping/meshes.cpp", "warping/pixel_sort.cpp", "warping/resampling.cpp", "warping/strokes.cpp"
         ], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
@@ -446,21 +445,21 @@ let layouts: [Target] = [
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
-        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["climate.json", "fields/ornament.json", "fields/paper.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json", "weather.json"],
+        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["climate.json", "fields/ornament.json", "fields/paper.json", "fields/preparation.metal", "fields/section.json", "fields/symmetry.json", "weather.json"],
         sources: ["color/spectra.cpp", "fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SimulationLayout", dependencies: ["EffectsLayout", "SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/simulation",
-        exclude: ["cells.metal", "fluids", "growth", "library.mm", "particles", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["water/ocean.cpp", "waves.cpp"],
+        exclude: ["cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles/neighbors.metal", "particles/system.metal", "particles/system.mm", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["followed_rows.cpp", "growth/reaction.cpp", "particles/look.cpp", "particles/neighbors.cpp", "particles/solver.cpp", "water/ocean.cpp", "waves.cpp"],
         publicHeadersPath: ".", cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["chains.metal", "compositing.metal", "contours.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
+        exclude: ["chains.metal", "compositing.metal", "contours.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
         sources: ["areas.cpp", "contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ViewportLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/viewport",
-        exclude: ["lines.metal", "marks.metal", "measures.metal", "model.metal", "terrain.metal", "tones.metal", "visibility.metal"], sources: ["lines.cpp", "model.cpp", "surfaces.cpp", "terrain.cpp"],
+        exclude: ["lines.metal", "marks.metal", "measures.metal", "model.metal", "terrain.metal", "textures.metal", "tones.metal", "visibility.metal"], sources: ["lines.cpp", "model.cpp", "surfaces.cpp", "terrain.cpp"],
         publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
 ]

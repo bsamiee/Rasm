@@ -2,7 +2,6 @@
 
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -121,6 +120,7 @@ struct Material_host {
         case field_basis_piece:
             return Field_site(held.unit.within, at.time, at.shutter);
         case field_basis_frame:
+        case field_basis_side:
             return textures.placed(at, basis);
         }
     }
@@ -276,13 +276,12 @@ template <typename... Type>
     const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_has_points)]],
     const device uint* slots [[buffer(material_slots_buffer), function_constant(material_has_points)]]) {
     const Bake_pixel texel{region};
-    const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].object}; };
+    const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
     const auto past = [&] { return Stage_history{history, texel.index}; };
     const auto run = [&]() __attribute__((always_inline)) {
         const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
         const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
-        const float2 extent = float2(region.extent.x, region.extent.y) * region.texel;
-        const Material_host<decltype(pages)> host{held, surfaces, region, {pictures, extent}, texel, pages};
+        const Material_host<decltype(pages)> host{held, surfaces, region, {pictures, size_of(region)}, texel, pages};
         const Field_site at(whole ? whole_piece(held) : held.site);
         fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
             const uint place = read.step().result;

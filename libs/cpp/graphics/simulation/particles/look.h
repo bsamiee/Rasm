@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct simulation_particle_look {
+typedef struct SUBJECT(light) simulation_particle_look {
     packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light on a particle it sends back");
     float emissivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light of a black body it gives off as it is hot");
     packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light it gives off whatever its temperature");
@@ -31,7 +31,7 @@ typedef struct simulation_particle_look {
     uint16_t picture MEANING("Place in the caller's pictures, for a picture or an outline");
 } simulation_particle_look;
 
-typedef struct simulation_particle_sight {
+typedef struct SUBJECT(light) simulation_particle_sight {
     simulation_domain domain;
     shading_camera_view view MEANING("Camera as the shutter closes");
     shading_camera_view opened MEANING("Camera as the shutter opens, that of the close where it stands still. Particles at rest then streak as it moves");
@@ -67,7 +67,7 @@ PRESET simulation_particle_look simulation_particle_look_ember = {
 
 #pragma clang assume_nonnull begin
 
-typedef struct simulation_particle_drawing {
+typedef struct SUBJECT(light) simulation_particle_drawing {
     const field_node* _Nullable fields MEANING("Fields the looks follow, as in the design");
     size_t field_count;
     const field_node* looks MEANING("A simulation_particle_look for each source, the last for all that follow");
@@ -96,6 +96,10 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Turns the particles of a state into sprites for effect_sprites_plan, lit and placed by a camera") size_t simulation_particle_sprites_plan(
     const simulation_particle_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Counts the pictures and volumes the looks read, 0 for looks the plan refuses, and names the first of them. Each takes the role as far past "
+                         "simulation_particle_sprites_role_pictures as its place") size_t
+simulation_particle_sprites_pictures_read(const simulation_particle_drawing* drawing, field_picture_slot* _Nullable slots, size_t count);
 
 #ifdef __cplusplus
 }

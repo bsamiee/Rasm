@@ -22,9 +22,9 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_page_space : uin
 } vector_page_space;
 
 typedef struct vector_page {
-    packed_float3 origin MEANING("Point of its space at the corner of the page");
-    packed_float3 across MEANING("Meters to the right on the page for a unit along each axis of that space");
-    packed_float3 down MEANING("Meters down the page for a unit along each axis of that space");
+    packed_float3 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Point of its space at the corner of the page");
+    packed_float3 across PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Distance to the right on the page for a unit along each axis of that space");
+    packed_float3 down PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Distance down the page for a unit along each axis of that space");
     float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Length on the page of a unit of the drawing, which places along a stroke are measured in");
     vector_page_space space MEANING("Where the page lies");
     paper_tooth tooth MEANING("Height of its face, laid along the first of those ways");

@@ -3,6 +3,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { parseXml, XmlElement } from '@rgrove/parse-xml';
 import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Json5, Xml } from 'effect/encoding';
+import { XcodeTestPlan } from '#/test-plan';
 import { Xcconfig } from '#/xcconfig';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -58,10 +59,6 @@ const decodeProject = Schema.decodeUnknownEffect(
         'build-settings': BuildSettings,
     }),
 );
-const Coverage = Schema.Struct({ codeCoverage: Schema.optionalKey(Schema.Boolean) }).pipe(Schema.optionalKey);
-const decodeTestPlan = Schema.decodeUnknownEffect(
-    Schema.Struct({ defaultOptions: Coverage, configurations: NxWorkspace.listOf(Schema.Struct({ options: Coverage })), testTargets: NxWorkspace.listOf(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean) })) }),
-);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -86,8 +83,9 @@ const plistValues = (text: string, key: string) =>
 const readSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, projectDefaults: ReadonlyMap<string, { readonly configuration: string; readonly installed: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>> }>) {
     const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
     const entries = (yield* NxWorkspace.listOptional(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
-    const place = (reference: string) => Xcconfig.locate(posix.dirname(container), reference.replace(/^container:/v, ''));
-    const buildables = (parents: readonly Xml.Element[]) => parents.flatMap(Xml.children('BuildableReference')).flatMap(({ attributes: { ReferencedContainer: containerPath, BlueprintIdentifier: target } }) => (containerPath !== undefined && target !== undefined ? [{ container: place(containerPath), target }] : []));
+    const base = posix.dirname(container);
+    const buildables = (parents: readonly Xml.Element[]) =>
+        parents.flatMap(Xml.children('BuildableReference')).flatMap(({ attributes: { ReferencedContainer: containerPath, BlueprintIdentifier: target } }) => (containerPath !== undefined && target !== undefined ? [{ container: Xcconfig.locate(base, containerPath.replace(/^container:/v, '')), target }] : []));
     return yield* Effect.forEach(
         entries,
         Effect.fnUntraced(function* (entry) {
@@ -99,18 +97,20 @@ const readSchemes = Effect.fnUntraced(function* (workspaceRoot: string, containe
             const selectBuildables = (flag: string) => buildables(buildEntries.filter(({ attributes }) => attributes[flag] === 'YES'));
             const testables = buildables(descend(root, 'TestAction', 'Testables', 'TestableReference').filter(({ attributes }) => attributes['skipped'] !== 'YES'));
             const plans = yield* Effect.forEach(
-                descend(root, 'TestAction', 'TestPlans', 'TestPlanReference').flatMap(({ attributes }) => Array.fromNullishOr(attributes['reference']).map((reference) => ({ file: place(reference), default: attributes['default'] === 'YES' }))),
+                XcodeTestPlan.references(base, descend(root, 'TestAction', 'TestPlans', 'TestPlanReference')),
                 Effect.fnUntraced(function* (plan) {
                     const text = yield* NxWorkspace.readOptional(resolve(workspaceRoot, plan.file)).pipe(Effect.mapError(failWith(plan.file, 'unreadable')));
                     const { defaultOptions, configurations, testTargets } = yield* decodeJson5(
                         plan.file,
                         Option.getOrElse(text, () => '{}'),
-                        decodeTestPlan,
+                        XcodeTestPlan.decode,
                     );
                     return {
                         ...plan,
                         name: stemOf(plan.file),
-                        entries: testTargets.filter(({ enabled }) => enabled !== false).map(({ target }) => ({ container: place(target.containerPath), target: target.identifier })),
+                        entries: XcodeTestPlan.targets(base, testTargets)
+                            .filter(({ row }) => row.enabled !== false)
+                            .map(Struct.get('entry')),
                         ...([defaultOptions, ...configurations.map(Struct.get('options'))].some((options) => options?.codeCoverage === true) && { codeCoverage: true }),
                     };
                 }),

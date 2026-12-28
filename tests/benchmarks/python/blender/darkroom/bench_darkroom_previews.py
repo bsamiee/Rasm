@@ -5,7 +5,7 @@ from functools import partial
 import bpy
 
 from rasm.addons.addon import Addon
-from rasm.addons.previews import PreviewKey
+from rasm.addons.icons import PreviewKey
 from rasm.blender_host.plugin import Extension
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.writes import write

@@ -30,7 +30,7 @@ constexpr constant float occlusion_sector_angle = M_PI_F / float(occlusion_secto
 extern "C" {
 #endif
 
-typedef struct metal_occlusion_parameters {
+typedef struct SUBJECT(light) metal_occlusion_parameters {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Farthest surface that hides light") USUAL(0.1F, 3.0F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth given to a surface seen from one side") USUAL(0.05F, 1.0F);
     float power PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Exponent on the light that arrives. 1 is physical") USUAL(1.0F, 3.0F);
@@ -40,13 +40,13 @@ typedef struct metal_occlusion_parameters {
     uint32_t frame;
 } metal_occlusion_parameters;
 
-typedef struct metal_occlusion_filter {
+typedef struct SUBJECT(light) metal_occlusion_filter {
     float smoothing PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance over which neighbors share light. 0 ignores distance");
     float normal_power PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Sharpness of the limit at a change of direction") USUAL(2.0F, 64.0F);
     uint32_t stride PARAMETER(parameter_unit_pixel, 0, 64, "Pixels between samples. 0 passes the input through") USUAL(1, 4);
 } metal_occlusion_filter;
 
-typedef struct metal_contact_parameters {
+typedef struct SUBJECT(light) metal_contact_parameters {
     float bias PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth behind a surface where its shadow starts");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth behind a surface where its shadow ends");
     float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the steps. 1 keeps them even") USUAL(1.0F, 3.0F);
@@ -85,6 +85,30 @@ struct Blocker {
 };
 
 struct Dark {};
+
+struct Depth_shade {
+    shading_camera_view view;
+    metal::texture2d<float, metal::access::read> surfaces;
+    float bias;
+
+    auto operator()(const float3 point) const -> float {
+        const auto compared = [&] {
+            const Projected at = camera_pixel(view, float4(point, 1.0F));
+            const float2 foot = at.point - 0.5F;
+            const float2 phase = metal::fract(foot);
+            const auto lit = [&](const uint corner) {
+                const uint2 offset(corner & 1U, corner >> 1U);
+                const int2 texel = int2(metal::floor(foot)) + int2(offset);
+                const float2 share = metal::mix(1.0F - phase, phase, float2(offset));
+                const bool inside = metal::all(texel >= 0 && texel < int2(texture_extent(surfaces)));
+                return share.x * share.y * float(!inside || at.depth <= view.depth(surfaces.read(uint2(texel)).r) + bias);
+            };
+            const auto summed = [&](const auto... corner) { return (... + lit(corner)); };
+            return present(at.point) ? summed(0U, 1U, 2U, 3U) : 1.0F;
+        };
+        return metal::is_null_texture(surfaces) ? 1.0F : compared();
+    }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -30,8 +30,6 @@ struct Particle_fields {
 
     auto picture(const uint slot) const { return within.picture(slot); }
 
-    auto volume(const uint slot) const { return within.volume(slot); }
-
     auto placed(const Field_site at, const field_basis basis) const -> Field_site { return within.placed(at, basis); }
 
     auto surface(const uint number) const { return within.surface(number); }
@@ -41,6 +39,8 @@ struct Particle_fields {
         return within.measured(map, otherwise);
     }
 };
+
+static inline auto textures_of(const thread Particle_fields& host) -> Field_textures { return host.within.textures; }
 
 struct Row_words {
     uint words[simulation_particle_record_bytes / sizeof(uint)];
@@ -364,7 +364,7 @@ inline auto glowing(const float temperature) -> float3 {
         const Cradle cradle = entry + 1U < births.entries ? emitted() : handed();
         const Particle_rows held = rows_at(frame, rows, frame.sources[cradle.source]);
         const auto born = [&](const simulation_particle_birth birth) {
-            return with<&simulation_particle::number>(Particle_births{birth, branch(cradle.seed, number)}.born(cradle.origin, cradle.source), number);
+            return with<&simulation_particle::number>(Particle_births{birth, branch(cradle.seed, number), frame.flat != 0U}.born(cradle.origin, cradle.source), number);
         };
         const simulation_particle early = born(row_record<Row_words>(held.first).at<simulation_particle_birth>(cradle.birth));
         const simulation_particle made = born(held.taken(held.first, early, cradle.shape).record.at<simulation_particle_birth>(cradle.birth));

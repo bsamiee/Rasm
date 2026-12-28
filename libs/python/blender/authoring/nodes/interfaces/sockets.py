@@ -22,9 +22,9 @@ from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.socket_types import base_socket, declared_type, DefaultInput, StructureType
 from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.declarations import writable_members
 from rasm.nodes.trees.editing import new_group, new_node
-from rasm.nodes.trees.sockets import interface_sockets, socket_at
-from rasm.nodes.trees.writes import writable_members
+from rasm.nodes.trees.links import interface_sockets, socket_at
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 
@@ -324,4 +324,4 @@ def meaning(metadata: tuple[object, ...], /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fixed", "NodeInput", "PanelToggle", "Socket"]
+__all__ = ["Fixed", "NodeInput", "PanelToggle", "Socket", "value_types"]

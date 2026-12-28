@@ -1,20 +1,8 @@
 internal import CustomDump
 internal import Foundation
-internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-private struct SharedVisit: CaseResource {
-    static let isSharedByCases = true
-    private static let visits = Atomic(0)
-
-    let number: Int
-
-    static func provide(_: Void, to body: @Sendable (Self) async throws -> Void) async throws { try await body(Self(number: visits.add(1, ordering: .relaxed).newValue)) }
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -28,19 +16,23 @@ private struct SharedVisit: CaseResource {
         expectNoDifference(entries.map(\.lastPathComponent), [name])
     }
 
-    @Test(Scoped<SharedVisit>(()), arguments: [1, 2]) func casesOfOneTestReadOneSharedResource(_: Int) throws { #expect(try SharedVisit.current.number == 1) }
-
-    @Test func aFolderGoesWithTheBodyThatFails() async throws {
-        let (folders, provided) = AsyncStream<URL>.makeStream()
+    @Test func aNestedFolderGoesWithTheBodyThatFails() async throws {
+        let outer = try TemporaryFolder.current.url
+        let marker = outer.appending(component: "outer")
+        try Data([1]).write(to: marker)
+        let test = try #require(Test.current)
         await #expect(throws: Refusal.self) {
-            try await TemporaryFolder.provide(.temporaryDirectory) { folder in
-                try Data().write(to: folder.url.appending(component: "left"))
-                provided.yield(folder.url)
+            try await Scoped<TemporaryFolder>(outer).provideScope(for: test, testCase: Test.Case.current) {
+                let inner = try TemporaryFolder.current.url
+                #expect(inner != outer)
+                try Data([2]).write(to: inner.appending(component: "inner"))
                 throw Refusal()
             }
         }
-        let folder = try #require(await folders.first { _ in true })
-        #expect(throws: CocoaError.self) { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) }
+        #expect(try TemporaryFolder.current.url == outer)
+        #expect(try Data(contentsOf: marker) == Data([1]))
+        let entries = try FileManager.default.contentsOfDirectory(at: outer, includingPropertiesForKeys: nil)
+        expectNoDifference(entries.map(\.lastPathComponent), [marker.lastPathComponent])
     }
 
     @Test(.socketFolder) func aSocketPathHoldsANameOfSixtyBytes() throws {

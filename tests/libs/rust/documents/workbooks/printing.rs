@@ -1,5 +1,4 @@
 use core::assert_matches;
-use core::convert::Infallible;
 use std::io::{Cursor, Read};
 
 use calamine::{Data, Dimensions, Reader, Xlsx};
@@ -19,6 +18,29 @@ use crate::errors::Failure;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
+fn sparse_print_titles_keep_an_empty_spacer_inside_the_header() -> Result<(), Failure> {
+    let page = Page { area: Dimensions::new((0, 0), (5, 2)), repeated_rows: 4, printable_height_points: 75.0, scale_percent: 100 };
+    let mut sheet = Sheet::new("Register");
+    sheet.set_value(0, 0, "Register");
+    sheet.set_value(1, 1, "Survey");
+    sheet.set_row_height(2, Length::Pt(5.0));
+    sheet.set_value(3, 0, "Mark");
+    sheet.set_value(4, 0, "A");
+    sheet.set_value(5, 0, "B");
+    let layout = Pagination::new(page, &[14.0; 6], [])?;
+    layout.set_ods_print_ranges(&mut sheet);
+    let mut book = WorkBook::new_empty();
+    book.push_sheet(sheet);
+    let xml = write_fods_buf(&mut book, Vec::new())?;
+    let text = std::str::from_utf8(&xml).map_err(std::io::Error::other)?;
+    let parsed = Document::parse(text)?;
+    assert!(parsed.descendants().any(|node| node.has_tag_name("table-header-rows")));
+    let restored = read_fods_buf(&xml)?;
+    assert_eq!(restored.sheet(0).value(4, 0), &spreadsheet_ods::Value::from("A"));
+    Ok(())
+}
+
+#[test]
 fn paginates_offset_rows_and_persists_the_actual_excel_print_settings() -> Result<(), Failure> {
     let page = Page { area: Dimensions::new((8, 2), (17, 6)), repeated_rows: 2, printable_height_points: 33.0, scale_percent: 50 };
     let heights = [12.0, 18.0, 12.0, 9.0, 12.0, 18.0, 27.0, 9.0, 15.0, 18.0];
@@ -28,7 +50,7 @@ fn paginates_offset_rows_and_persists_the_actual_excel_print_settings() -> Resul
 
     sheet.set_name("Observations")?.write(8, 2, "Sampling campaign")?;
     let columns = ["Run", "Accepted", "Mean", "Uncertainty", "Notes"].map(|title| TableColumn::new().set_header(title));
-    let samples = (10..=17).map(|run| Ok::<_, Infallible>([Data::Int(run), Data::Bool(run.rem_euclid(2) == 0)]));
+    let samples = (10..=17).map(|run| Ok::<_, !>([Data::Int(run), Data::Bool(run.rem_euclid(2) == 0)]));
     let (sheet, table_area) = table(sheet, (9, 2), (Table::new().set_name("Samples"), &columns), samples).map_err(WorkbooksError::from)?;
     assert_eq!(table_area, Dimensions::new((9, 2), (17, 6)));
     let mut workbook = Workbook::new();
@@ -49,11 +71,7 @@ fn paginates_offset_rows_and_persists_the_actual_excel_print_settings() -> Resul
     let setup = elements("pageSetup").next();
     assert_eq!(setup.and_then(|setup| setup.attribute("scale")), Some("50"));
     assert_eq!(setup.and_then(|setup| setup.attribute("fitToHeight")), None);
-    assert_eq!(elements("brk").map(|node| (node.attribute("id"), node.attribute("man"))).collect::<Vec<_>>(), [
-        (Some("12"), Some("1")),
-        (Some("14"), Some("1")),
-        (Some("16"), Some("1")),
-    ]);
+    assert_eq!(elements("brk").map(|node| (node.attribute("id"), node.attribute("man"))).collect::<Vec<_>>(), [(Some("12"), Some("1")), (Some("14"), Some("1")), (Some("16"), Some("1")),]);
     let row = elements("row").find(|row| row.attribute("r") == Some("12"));
     assert_eq!(row.and_then(|row| row.attribute("ht")), Some("9"));
     Ok(())
@@ -93,8 +111,7 @@ fn a_single_page_uses_native_xlsx_heights_without_inheriting_other_sheet_setting
     assert_eq!(layout.pages().collect::<Vec<_>>(), [0..=2]);
     sheet.set_name("Export")?.write_column(0, 0, ["a", "b", "c"])?;
     let mut workbook = Workbook::new();
-    workbook.add_worksheet().set_name("Original")?.write_column(0, 0, ["a", "b", "c"])?
-        .set_repeat_rows(0, 0)?.set_page_breaks(&[2])?.set_row_hidden(1)?;
+    workbook.add_worksheet().set_name("Original")?.write_column(0, 0, ["a", "b", "c"])?.set_repeat_rows(0, 0)?.set_page_breaks(&[2])?.set_row_hidden(1)?;
     workbook.push_worksheet(sheet);
 
     let bytes = workbook.save_to_buffer()?;
@@ -102,9 +119,10 @@ fn a_single_page_uses_native_xlsx_heights_without_inheriting_other_sheet_setting
     let previous = Document::parse(&previous)?;
     assert_eq!(previous.descendants().find(|node| node.has_tag_name("brk")).and_then(|node| node.attribute("id")), Some("2"));
     let row = |sheet: &Document<'_>, number| {
-        sheet.descendants().find(|node| node.has_tag_name("row") && node.attribute("r") == Some(number)).map(|node| {
-            (node.attribute("ht").map(str::to_owned), node.attribute("hidden").map(str::to_owned))
-        })
+        sheet
+            .descendants()
+            .find(|node| node.has_tag_name("row") && node.attribute("r") == Some(number))
+            .map(|node| (node.attribute("ht").map(str::to_owned), node.attribute("hidden").map(str::to_owned)))
     };
     assert_eq!(row(&previous, "2").and_then(|(_, hidden)| hidden).as_deref(), Some("1"));
 

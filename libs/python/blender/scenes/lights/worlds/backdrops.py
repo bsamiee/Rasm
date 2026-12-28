@@ -1,6 +1,7 @@
-"""Define native lighting, camera, reflection, and transmission backdrop sources."""
+"""What a world shows to light, camera, reflection and transmission rays, with the sky models it can show and the angles of their suns."""
 
 from enum import Enum
+from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
@@ -11,12 +12,34 @@ from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.lights.photometry import TEMPERATURE
-from rasm.lights.worlds.atmosphere import Sky, SKY_FIELDS, SKY_TYPE
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.interfaces.controls import item_key
 from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+SOLAR_ANGLES: Final = ("sun_elevation", "sun_rotation")
+
+SKY_FIELDS: Final = MappingProxyType(
+    dict.fromkeys(("SINGLE_SCATTERING", "MULTIPLE_SCATTERING"), (*SOLAR_ANGLES, "sun_disc", "sun_size", "sun_intensity", "altitude", "air_density", "aerosol_density", "ozone_density"))
+    | {"PREETHAM": ("sun_direction", "turbidity"), "HOSEK_WILKIE": ("sun_direction", "turbidity", "ground_albedo")}
+)
+
+SKY: Final = MappingProxyType({
+    name: prop
+    for name in dict.fromkeys(name for fields in SKY_FIELDS.values() for name in fields)
+    if isinstance(prop := bpy.types.ShaderNodeTexSky.bl_rna.properties[name], bpy.types.FloatProperty | bpy.types.BoolProperty)
+})
+
+
+class Sky(bpy.types.PropertyGroup):
+    """Atmosphere and sun settings declared from the native Sky Texture."""
+
+    sun_disc: bool
+    sun_elevation: float
+    sun_rotation: float
+    sun_size: float
+    __annotations__ = {name: redeclared(prop) for name, prop in SKY.items()}
 
 
 class BackdropSource(Enum):
@@ -47,6 +70,8 @@ class RaySlot(Enum):
         path = Expr(kind=bpy.types.ShaderNodeLightPath, socket=self.value)
         return path * path.at("Is Reflection Ray") if self is RaySlot.GLOSSY else path
 
+
+SKY_TYPE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sky_type", bpy.types.EnumProperty).prop
 
 MODES: Final = enum_items((*SKY_TYPE.enum_items, *((source.name, *source.value) for source in BackdropSource)))
 
@@ -89,7 +114,18 @@ class Environment(bpy.types.PropertyGroup):
     transmission: Annotated[Backdrop, bpy.props.PointerProperty(type=Backdrop, name="Transmission")]
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SKY_DEFAULT: Final = SKY_TYPE.default
+
+SUN_SIZE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sun_size", bpy.types.FloatProperty).prop
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def angular_sky(model: str, /) -> bool:
+    """Returns whether this native model uses solar angles and supports a disc."""
+    return "sun_disc" in SKY_FIELDS.get(model, ())
 
 
 def active_slots(environment: Environment) -> tuple[tuple[RaySlot, Backdrop], ...]:

@@ -13,6 +13,7 @@ import { ToolCalls } from '#/session/tool-calls';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
 const COLLATOR = new Intl.Collator(undefined, { numeric: true });
 const VARIABLES = /(?<=^|\0)(?<name>[^\0=]+)=(?<value>[^\0]*)/gv;
 
@@ -42,14 +43,19 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
             const paths = yield* Effect.fromOption(Option.all({ binary, home }), () => ModError.of({ _tag: 'Unconfigured', ...(Array.isReadonlyArrayNonEmpty(missing) && { missing }) }, 'bash environment'));
             return { ...paths, variables, launch: read('CLAUDE_ENV_FILE') };
         }).pipe(Effect.provideContext(context), Effect.cachedWithTTL(lasting));
+
+        // --- [STARTUP_FILES]
+
         const dialectCache = yield* Cache.makeWith(
             Effect.fnUntraced(function* (sources: readonly { readonly file: string; readonly mtime: Option.Option<Date> }[]) {
                 const [{ binary, variables }, shell] = yield* Effect.all([settings, parser], { concurrency: 'unbounded' });
                 const lines = yield* Effect.forEach(sources, ({ file }) => Effect.fromResult(CommandLine.join(['.', file])));
-                const file = path.join(startups, `${yield* random.uuidV7()}.sh`);
-                const startup = Option.map(Array.head(lines), () => file);
-                yield* Option.match(startup, { onNone: () => Effect.void, onSome: (source) => fs.writeFileString(source, lines.join('\n')) });
-                return { startup, dialect: yield* shell.probeDialect({ binary, environment: variables, ...Record.getSomes({ startup }) }) };
+                const startupFile = yield* random.uuidV7().pipe(
+                    Effect.map((id) => path.join(startups, `${id}.sh`)),
+                    Effect.tap((file) => fs.writeFileString(file, lines.join('\n'))),
+                    Effect.when(Effect.succeed(lines.length > 0)),
+                );
+                return { startupFile, dialect: yield* shell.probeDialect({ binary, environment: variables, ...Record.getSomes({ startupFile }) }) };
             }),
             { capacity: 1, timeToLive: lasting },
         );
@@ -70,14 +76,17 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
             });
             return yield* Cache.get(dialectCache, [...(Array.isReadonlyArrayNonEmpty(snapshots) ? [Array.max(snapshots, BY_MTIME)] : []), ...Option.toArray(envFile), ...hooks]);
         });
+
+        // --- [COMMANDS]
+
         const shell = Effect.fnUntraced(function* (agentId?: string) {
             const agents = agentId === undefined ? [] : yield* engine.agent.list();
             const cwd = agents.find(({ id }) => id === agentId)?.cwd ?? (yield* engine.session.cwd());
             const environment = Effect.map(readDialect, ({ dialect }) => ({ dialect, cwd }));
             const command = Effect.fnUntraced(function* (script: Script) {
                 const stmt = yield* Effect.fromOption(script.simpleCommand, () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'one simple command is taken, with no list, pipeline, &, negation, leading assignment or compound statement' }));
-                const [{ binary, variables }, { startup }] = yield* Effect.all([settings, readDialect]);
-                const prelude = yield* Effect.forEach(Option.toArray(startup), (file) => Effect.fromResult(CommandLine.join(['.', file])));
+                const [{ binary, variables }, { startupFile }] = yield* Effect.all([settings, readDialect]);
+                const prelude = yield* Effect.forEach(Option.toArray(startupFile), (file) => Effect.fromResult(CommandLine.join(['.', file])));
                 const text = [...prelude, `exec ${script.source.slice(script.tree.start(stmt))}`].join('\n');
                 return ChildProcess.make(binary, ['-c', script.isRedacted ? Redacted.make(text) : text], { cwd, env: variables, extendEnv: false, stdin: 'ignore' });
             });
@@ -122,7 +131,6 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
 const lasting = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -18,7 +18,7 @@ typedef struct Film_grain {
                                  "take the faintest light, so they carry the shadows of a negative");
 } Film_grain;
 
-typedef struct Picture_grain {
+typedef struct SUBJECT(pattern) Picture_grain {
     metal_table_texture scan MEANING("Normal scores of a scanned grain as large as the picture, none to draw crystals");
     Film_grain grain;
     Film_granularity crystals MEANING("Crystals of the stock the picture is made of");

@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_caustics {
+typedef struct SUBJECT(light) effect_caustics {
     simd_float4 across MEANING("Half turns of four waves over a point to the right");
     simd_float4 down MEANING("The same over a point downward");
     simd_float4 phase MEANING("Half turns they have run");

@@ -40,6 +40,10 @@ struct LogEntryTests {
         expectNoDifference(updates, [640, 0])
     }
 
+    @Test(arguments: [([LogEntry.Level.debug, .info, .notice], "debug"), ([.notice, .info], "info"), ([.notice, .fault], "default")]) func streamsTheMostVerboseLevelRequested(
+        levels: [LogEntry.Level], expected: String
+    ) { expectNoDifference(LogEntry.Filter.matching(levels: Set(levels)).streamedLevel, expected) }
+
     @Test(arguments: [1, 3, 10]) func historyStopsAtItsLimitAcrossEmptyAndPartialPages(limit: Int) throws {
         let start = Date.testEpoch
         let rows = [-1, 0, 1, 6, 7].map { offset in

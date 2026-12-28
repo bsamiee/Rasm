@@ -49,9 +49,9 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_board_edge {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -127,10 +127,10 @@ inline auto material_board_edge::operator()(const Surface_state held) const -> S
         return flute.pitch > 0.0F ? walled() : before;
     });
     const Dual<2> inside = max(-depth, depth - thickness);
-    const Dual<2> lined = coverage(found.liners);
-    const Dual<2> waved = coverage(found.mediums) * (1.0F - lined);
+    const Dual<2> lined = shape_coverage(found.liners);
+    const Dual<2> waved = shape_coverage(found.mediums) * (1.0F - lined);
     const Dual<2> open = 1.0F - lined - waved;
-    const float within = coverage(inside).value;
+    const float within = shape_coverage(inside).value;
     const auto browned = with<&metal_surface_properties::base>(held.surface, float4(float3(medium), held.surface.base.a));
     const auto solid = phase_mixed(held.surface, browned, safe_div(waved.value, lined.value + waved.value));
     const auto behind = with<&metal_surface_properties::roughness>(browned, 1.0F);

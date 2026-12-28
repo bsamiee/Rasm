@@ -4,7 +4,7 @@
 #include <functional>
 #include <string_view>
 
-#include "graphics/shading/fields/chain.h"
+#include "graphics/shading/fields/field.h"
 
 #pragma clang assume_nonnull begin
 

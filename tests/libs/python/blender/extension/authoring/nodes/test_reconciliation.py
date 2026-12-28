@@ -19,15 +19,14 @@ from rasm.image_data.pixels import read_pixels
 from rasm.nodes.expressions.values import Expr, vector_math
 from rasm.nodes.expressions.zones import Closure
 from rasm.nodes.geometry.attributes import POSITION
-from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import End, Graph, INPUTS, Link, Node
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Fixed, Socket
-from rasm.nodes.settings.curves import CurvePoints
+from rasm.nodes.settings.curves import ColorRamp, ColorStop, CurvePoints
 from rasm.nodes.settings.images import GeneratedImageSettings
-from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints

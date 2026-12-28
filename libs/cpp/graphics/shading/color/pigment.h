@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "spectra.h"
@@ -13,7 +13,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct metal_pigment {
+typedef struct SUBJECT(color) metal_pigment {
     packed_float3 color COLOR("Color of an opaque film of this substance alone in a binder of index 1.5, linear Rec.709. Used where no band is measured");
     float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 2.0e+6F, "Light turned back per meter of the undiluted substance, in green light and a binder of index 1.5") USUAL(5.0e+3F, 1.5e+6F);
     float index PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Refractive index of its grains, which decides how much a binder hides them, 0 where unknown") USUAL(1.4F, 3.0F);
@@ -22,7 +22,7 @@ typedef struct metal_pigment {
     float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Reflectance measured on that opaque film in each band, shortest first, 0 throughout for a color alone")[metal_spectral_bands];
 } metal_pigment;
 
-typedef struct metal_colorant {
+typedef struct SUBJECT(color) metal_colorant {
     metal_pigment pigment;
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of the substance in a volume of dry film");
     float grind PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Doublings of its grains from the size that was measured, finer below 0") USUAL(-3.0F, 5.0F);
@@ -30,7 +30,7 @@ typedef struct metal_colorant {
 
 ROWS(metal_colorant);
 
-typedef struct metal_dissolved_colorant {
+typedef struct SUBJECT(color) metal_dissolved_colorant {
     float oxidized PARAMETER(
         parameter_unit_per_meter, 0.0F, 1.0e+7F, "Light absorbed per meter of melt in each band, shortest first, at a share of 1 with its ion fully oxidized")[metal_spectral_bands];
     float reduced PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "The same with its ion fully reduced")[metal_spectral_bands];

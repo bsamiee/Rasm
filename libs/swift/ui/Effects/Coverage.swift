@@ -258,7 +258,7 @@ extension Coverage {
             return .following(Following(shape, at: Self.knots(from: 0, to: Float(max(feather, 0)) * side) { share in pow(share, Float(max(1, power))) }))
         case (.roundedRectangle(let center, let halfExtent, let radius, let feather), nil):
             let half = SIMD2(Float(max(halfExtent.width, 0)), Float(max(halfExtent.height, 0))) * size
-            let outline = metal_field_instruction_parameters.roundedBox(half: half, corner: min(Float(max(radius, 0)) * side / max(half.min(), .leastNormalMagnitude), 1))
+            let outline = metal_field_instruction_parameters.roundedBox(half: half, corner: min(Float(max(radius, 0)) * side / max(half.min(), .leastNormalMagnitude), 1), smoothness: 1)
             let edge = 0.5 * Float(max(feather, 0)) * side
             let shape = Field.shape([field_figure(shape: outline, carried: 0)], at: place(center))
             return .following(Following(shape, at: Self.knots(from: -edge, to: edge) { share in 1 - share.eased }))
@@ -295,7 +295,7 @@ extension Coverage {
         return .picture(picture, fit: fit.placed, across: side, down: side, lanes: lane..<(lane + 1))
     }
 
-    fileprivate static func knots(from start: Float, to end: Float, _ value: (Float) -> Float) -> [FieldResponse.Knot] {
+    internal static func knots(from start: Float, to end: Float, _ value: (Float) -> Float) -> [FieldResponse.Knot] {
         let steps = end > start ? 8 : 1
         return (0...steps).map { step in
             let share = Float(step) / Float(steps)
@@ -316,7 +316,7 @@ extension Varying {
 }
 
 extension Float {
-    fileprivate var eased: Self {
+    internal var eased: Self {
         let share = Swift.min(Swift.max(self, 0), 1)
         return share * share * (3 - 2 * share)
     }

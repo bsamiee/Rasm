@@ -1,0 +1,70 @@
+diff --git a/lib/coreBundle.js b/lib/coreBundle.js
+index 80b5e95..148ec09 100644
+--- a/lib/coreBundle.js
++++ b/lib/coreBundle.js
+@@ -10468,7 +10468,6 @@ function removeProcessHandlersIfNeeded() {
+ }
+ async function launchProcess(options) {
+   const stdio = options.stdio === "pipe" ? ["ignore", "pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"];
+-  options.log(`<launching> ${options.command} ${options.args ? options.args.join(" ") : ""}`);
+   const spawnOptions = {
+     // On non-windows platforms, `detached: true` makes child process a leader of a new
+     // process group, making it possible to kill child process tree with `.kill(-pid)` command.
+@@ -10480,7 +10479,14 @@ async function launchProcess(options) {
+     windowsHide: options.windowsHide,
+     stdio
+   };
+-  const spawnedProcess = childProcess.spawn(options.command, options.args || [], spawnOptions);
++  let spawnedProcess;
++  try {
++    options.log(`<launching> ${options.command} ${options.args ? options.args.join(" ") : ""}`);
++    spawnedProcess = childProcess.spawn(options.command, options.args || [], spawnOptions);
++  } catch (error) {
++    await removeFolders(options.tempDirectories);
++    throw error;
++  }
+   const cleanup = async () => {
+     options.log(`[pid=${spawnedProcess.pid || "N/A"}] starting temporary directories cleanup`);
+     const errors = await removeFolders(options.tempDirectories);
+@@ -36183,7 +36189,6 @@ Run "${buildPlaywrightCLICommand(sdkLanguage, "install " + name)}"` : "";
+       }
+       async validateHostRequirementsForExecutablesIfNeeded(executables, sdkLanguage) {
+         if (getAsBooleanFromENV("PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS")) {
+-          process.stderr.write("Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.\n");
+           return;
+         }
+         const errors = [];
+@@ -42706,10 +42711,18 @@ var init_browserType = __esm({
+         let transport = void 0;
+         let browserProcess = void 0;
+         const exitPromise = new ManualPromise();
+-        const { launchedProcess, gracefullyClose, kill } = await progress2.race(launchProcess({
++        let amendedEnv;
++        try {
++          progress2.signal.throwIfAborted();
++          amendedEnv = this.amendEnvironment(env, prepared.userDataDir, isPersistent, options);
++        } catch (error) {
++          await removeFolders(prepared.tempDirectories);
++          throw error;
++        }
++        const launching = launchProcess({
+           command: prepared.executable,
+           args: prepared.browserArguments,
+-          env: this.amendEnvironment(env, prepared.userDataDir, isPersistent, options),
++          env: amendedEnv,
+           handleSIGINT,
+           handleSIGTERM,
+           handleSIGHUP,
+@@ -42733,7 +42746,11 @@ var init_browserType = __esm({
+             if (browserProcess && browserProcess.onclose)
+               browserProcess.onclose(exitCode, signal);
+           }
+-        }));
++        });
++        const { launchedProcess, gracefullyClose, kill } = await progress2.race(launching).catch((error) => {
++          launching.then(({ kill }) => kill()).catch(() => {});
++          throw error;
++        });
+         async function closeOrKill(timeout) {
+           let timer;
+           try {

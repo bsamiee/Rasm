@@ -7,8 +7,8 @@
 #include "air.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/stars.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -18,15 +18,15 @@ enum { effect_sky_most_stars = 1048576 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_sky_star {
+typedef struct SUBJECT(light) effect_sky_star {
     packed_float3 direction MEANING("Unit direction toward it at the equator and equinox of 2000. x points to that equinox and z to the north pole");
     float magnitude PARAMETER(parameter_unit_one, -5.0F, 25.0F, "Brightness to the eye above the air. A star 2.5 less is ten times brighter. -1.46 for Sirius") USUAL(-1.5F, 9.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 1000.0F, 60000.0F, "Temperature of its face, which gives its color") USUAL(3000.0F, 20000.0F);
 } effect_sky_star;
 
-typedef struct effect_sky_night {
-    metal_packed_float3x3 turn MEANING("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
-    uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_stars, "Stars in the list given. 0 draws at random as many as the sky holds down to the faintest");
+typedef struct SUBJECT(light) effect_sky_night {
+    metal_packed_float3x3 turn SUPPLIED("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
+    uint32_t count SUPPLIED("Stars in the list given, up to effect_sky_most_stars. 0 draws at random as many as the sky holds down to the faintest");
     float faintest PARAMETER(parameter_unit_one, -1.0F, 10.9F, "Magnitude of the faintest star drawn at random. 6.5 is where the eye ends, with 8,800 stars over the whole sky") USUAL(4.0F, 9.0F);
     float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those that lie along the Milky Way") USUAL(0.2F, 0.5F);
     float gain PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Light every star gains") USUAL(0.0F, 6.0F);
@@ -35,7 +35,7 @@ typedef struct effect_sky_night {
     float twinkle PARAMETER(parameter_unit_stop, 0.0F, 8.0F, "Swing of a star's light at the zenith, more toward the horizon") USUAL(0.0F, 2.0F);
     float twinkle_rate PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Swings each second") USUAL(1.0F, 30.0F);
     float twinkle_color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Parting of the swings of red and blue for each depth of air past the first");
-    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time as the shutter closes, which twinkling follows");
+    float time SUPPLIED("Seconds on the clock of the picture as the shutter closes, which twinkling follows");
     float shutter PARAMETER(parameter_unit_second, 0.0F, 3600.0F, "Time it was open. The turning Earth draws stars into trails, and twinkling averages out") USUAL(0.0F, 30.0F);
     float airglow PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light of the upper air overhead, which grows toward the horizon") USUAL(5.0e-5F, 5.0e-4F);
     float zodiacal PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Sunlight on dust between the planets, along their plane a quarter turn from the sun") USUAL(1.0e-4F, 2.0e-4F);
@@ -85,6 +85,23 @@ constexpr constant metal::float3x3 galactic_axes(
     float3(-0.0548755604F, -0.8734370902F, -0.4838350155F), float3(0.4941094279F, -0.4448296300F, 0.7469822445F), float3(-0.8676661490F, -0.1980763734F, 0.4559837762F));
 constexpr constant float3 ecliptic_pole(0.0F, -0.3977772F, 0.9174821F);
 constexpr constant metal::array<float, 7> star_temperatures{{3000.0F, 3900.0F, 5300.0F, 6000.0F, 7300.0F, 10000.0F, 25000.0F}};
+
+// --- [TWINKLING]
+
+[[gnu::noinline]] static inline auto star_swing(const float time, const float rate, const uint key, const float parting) -> float3 {
+    const auto phase = lattice_at(time, rate);
+    const float2 step(parting, 0.0F);
+    const float middle = perlin_noise(phase, key);
+    return parting == 0.0F ? float3(middle) : float3(perlin_noise(phase.shifted(-step), key), middle, perlin_noise(phase.shifted(step), key));
+}
+
+template <typename Stars>
+[[gnu::always_inline]] static inline auto star_twinkle(const Stars stars, const float time, const uint key, const float air) -> float3 {
+    constexpr float depth_power = 11.0F / 12.0F;
+    const float swing = stars.twinkle * metal::powr(air, depth_power) * metal::rsqrt(1.0F + 2.0F * stars.twinkle_rate * stars.shutter);
+    const float deviation = swing / noise_reach;
+    return metal::exp2(swing * star_swing(time, stars.twinkle_rate, key, stars.twinkle_color * (air - 1.0F)) - 0.5F * M_LN2_F * deviation * deviation);
+}
 
 // --- [LIGHT]
 

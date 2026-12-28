@@ -1,10 +1,11 @@
-"""Fingerprint preview content and its dependencies across Blender data-blocks."""
+"""Whether a preview still shows its source: fingerprints of what it is drawn from, and the revisions of a scene."""
 
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import nullcontext
 from functools import cache, partial
-from itertools import chain, product, takewhile
+from itertools import chain, count, product, takewhile
 import math
-from typing import overload
+from typing import Final, overload
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -13,15 +14,18 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.compositing.effects.inputs import inputs_of
+from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, RnaOwner, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.records import Capture, Snapshot
+from rasm.image_data.color import working_space
 from rasm.image_data.pixels import read_pixels
-from rasm.nodes.trees.links import endpoints
+from rasm.nodes.trees.keys import runtime_properties
+from rasm.nodes.trees.links import endpoints, interface_sockets
 from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash, ContentHash
@@ -32,13 +36,86 @@ from rasm.records.iterables import reachable
 type Elements[T] = bpy.types.bpy_prop_collection[T]
 type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect
 
+
+class PreviewState(msgspec.Struct, frozen=True, kw_only=True):
+    """Current scene and effect inputs without deep graph or image reads."""
+
+    revision: int
+    scene_uid: int
+    frame: float
+    slot: int | None
+    color_config: tuple[str, ...]
+    view_settings: tuple[Value, ...]
+    active_effect_sockets: tuple[tuple[str, bool, bool, int, tuple[tuple[str, Value], ...]], ...]
+
+
+class SceneRevisions:
+    """Per-registration scene revisions advanced by preview invalidation events."""
+
+    __slots__ = ("_baseline", "_clock", "_scenes")
+
+    def __init__(self) -> None:
+        """Starts with no scene updates."""
+        self._clock = count(1)
+        self._baseline = 0
+        self._scenes: dict[int, int] = {}
+
+    def revision(self, scene: bpy.types.Scene, /) -> int:
+        """Returns the last revision affecting the scene."""
+        return self._scenes.get(scene.session_uid, self._baseline)
+
+    def advance(self, scene: bpy.types.Scene | None = None, /) -> None:
+        """Invalidates one scene or all scenes after a file or history event."""
+        match scene:
+            case None:
+                self._baseline = next(self._clock)
+                self._scenes.clear()
+            case _:
+                self._scenes[scene.session_uid] = next(self._clock)
+
+    def fingerprint(self, scene: bpy.types.Scene, /, *, slot: int | None = None) -> PreviewState:
+        """Reads direct scene state and its latest revision for a preview cache key."""
+        display = scene.display_settings
+        view = scene.view_settings
+        colorspace = bpy.data.colorspace
+        working = working_space()
+        render_image = scene.render_image
+        active_slot = slot if slot is not None else (render_image.render_slots.active_index if render_image is not None and render_image.render_slots.active is not None else None)
+        view_tuple: tuple[Value, ...] = (
+            display.display_device,
+            display.emulation,
+            view.view_transform,
+            view.look,
+            view.exposure,
+            view.gamma,
+            view.use_curve_mapping,
+            view.use_white_balance,
+            view.white_balance_temperature,
+            view.white_balance_tint,
+        )
+        active_effects = tuple(effect_socket_summary(entry) for entry in scene.compositor_effects if entry.enable_for_preview or entry.enable_for_render)
+        return PreviewState(
+            revision=self.revision(scene),
+            scene_uid=scene.session_uid,
+            frame=scene.frame_current_final,
+            slot=active_slot,
+            color_config=(colorspace.ocio_config_source, colorspace.ocio_config_path, working.name, working.interop_id or ""),
+            view_settings=view_tuple,
+            active_effect_sockets=active_effects,
+        )
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @overload
 def content_fingerprint(owner: Subject, *, weighted: bool = False, before_modifier: Option[str] = NOTHING) -> Outcome[Option[ContentHash]]: ...
+
+
 @overload
 def content_fingerprint(owner: tuple[Subject, ...], *, weighted: bool = False, before_modifier: Option[str] = NOTHING) -> Outcome[tuple[Option[ContentHash], ...]]: ...
+
+
 def content_fingerprint(
     owner: Subject | tuple[Subject, ...], *, weighted: bool = False, before_modifier: Option[str] = NOTHING
 ) -> Outcome[Option[ContentHash]] | Outcome[tuple[Option[ContentHash], ...]]:
@@ -66,7 +143,7 @@ def content_fingerprint(
 
         return accumulated(captures).bind(combined_parts)
 
-    def references(struct: RnaOwner, values: Mapping[str, Value]) -> Iterable[bpy.types.ID | None]:
+    def references(struct: RnaOwner, values: Mapping[str, object]) -> Iterable[bpy.types.ID | None]:
         """Returns each block the captured values reference once, in first-seen order, `None` standing for an external file."""
 
         def blocks(path: str, value: object) -> Iterable[bpy.types.ID | None]:
@@ -233,10 +310,14 @@ def content_fingerprint(
                 if isinstance(descriptor.prop, bpy.types.CollectionProperty)
                 else descriptor.read(struct)
             ),
-            valued=Some(valued),
+            valued=valued,
             inactive=True,
         )
-        captured = catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, BlenderReason.REFUSED, block)).map(lambda tree: (tree, references(block, tree)))
+        captured = (
+            catch(native.tree, exception=ReferenceError)()
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, block))
+            .map(lambda tree: (tree, references(block, {joined(owner, name): value for owner, held in tree.rows for name, value in held.rows})))
+        )
         bones = (
             (msgspec.msgpack.encode(tuple((bone.path_from_id(), option.of_optional(bone.parent).map(lambda parent: parent.path_from_id()).to_optional()) for bone in block.bones)),)
             if isinstance(block, bpy.types.Armature)
@@ -261,7 +342,7 @@ def content_fingerprint(
     def effect(entry: bpy.types.SceneCompositorEffect) -> Outcome[Option[ContentHash]]:
         return sealed(
             entry,
-            map(capture, inputs_of(entry).to_option().to_list()),
+            map(capture, runtime_properties(entry, "inputs").to_option().to_list()),
             (msgspec.msgpack.encode((entry.enable_for_render, entry.enable_for_preview)),),
             needs=option.of_optional(entry.node_group).to_list(),
         )
@@ -313,6 +394,29 @@ def content_fingerprint(
             return accumulated(hashed((subject,) if weighted else subject) for subject in owner)
 
 
+def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, bool, bool, int, tuple[tuple[str, Value], ...]]:
+    """Reads an effect's live inputs by native interface identifier."""
+    group = entry.node_group
+    sockets = (
+        tuple(
+            (socket.identifier, value)
+            for socket in interface_sockets(group, "INPUT")
+            for value in runtime_properties(entry, f"inputs.{socket.identifier}")
+            .bind(lambda held: Descriptor.resolve(held, "value", bpy.types.Property).map(lambda descriptor, held=held: descriptor.read(held)))
+            .to_option()
+            .to_list()
+        )
+        if group is not None
+        else ()
+    )
+    return entry.name, entry.enable_for_render, entry.enable_for_preview, group.session_uid if group is not None else 0, sockets
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+REVISIONS: Final = Resource[SceneRevisions](made=lambda _addon: nullcontext(SceneRevisions()))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Subject", "content_fingerprint"]
+__all__ = ["REVISIONS", "PreviewState", "SceneRevisions", "Subject", "content_fingerprint"]

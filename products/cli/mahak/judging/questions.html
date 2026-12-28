@@ -46,8 +46,9 @@
         const at = (id) => document.getElementById(id);
       const study = JSON.parse(at("study").textContent);
       const rooms = Object.keys(study.questions);
+      const kept = (room) => `${study.study} ${room}`;
       const drafts = Object.fromEntries(
-        rooms.map((room) => [room, { ...study.questions[room].started, ...JSON.parse(localStorage.getItem(room) ?? "{}") }]),
+        rooms.map((room) => [room, { ...study.questions[room].started, ...JSON.parse(localStorage.getItem(kept(room)) ?? "{}") }]),
       );
       const view = { room: rooms[0], full: false, marking: null };
 
@@ -59,7 +60,7 @@
       const sideOf = (name) => name.split(/[-.]/u)[0];
       const draft = () => drafts[view.room];
       const keep = () => {
-        localStorage.setItem(view.room, JSON.stringify(draft()));
+        localStorage.setItem(kept(view.room), JSON.stringify(draft()));
         progress();
       };
       const changed = () => {
@@ -364,7 +365,7 @@
         const saved = JSON.parse(await target.files[0].text());
         rooms.filter((room) => room in saved.drafts).forEach((room) => {
           drafts[room] = saved.drafts[room];
-          localStorage.setItem(room, JSON.stringify(drafts[room]));
+          localStorage.setItem(kept(room), JSON.stringify(drafts[room]));
         });
         go(rooms.find((room) => !done(room)));
       };

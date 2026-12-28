@@ -1,3 +1,4 @@
+
 using System.Drawing;
 using System.Numerics;
 using MaterialStudio.Editing;
@@ -78,7 +79,7 @@ internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, Seq<
 
     private static Seq<string> Aging(MaterialRecord record)
         => record.Parameters.Bind(static parameter => parameter switch {
-            MaterialParameter.Number { Unit: parameter_unit.year, Name: nameof(material_growth.age) or nameof(material_fading.years) } => Seq(parameter.Name),
+            MaterialParameter.Number { Unit: parameter_unit.year, Name:  nameof(material_growing_years.age) or nameof(material_fading.years) } => Seq(parameter.Name),
             MaterialParameter.Part part => MaterialListing.Current.Record(part.Record).ToSeq().Bind(Aging).Map(path => $"{part.Name}.{path}"),
             MaterialParameter.Valued or MaterialParameter.Rows or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response => Seq<string>(),
         });

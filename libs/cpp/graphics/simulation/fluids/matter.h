@@ -4,7 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct simulation_air {
+typedef struct SUBJECT(motion) simulation_air {
     float temperature PARAMETER(parameter_unit_kelvin, 1.0F, 6000.0F, "Temperature of what fills the box at rest") USUAL(250.0F, 310.0F);
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1e-3F, 20000.0F, "Its mass per volume, 1.2 for air and 1000 for water") USUAL(1.0F, 1000.0F);
     float oxygen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Its mass share of oxygen, 0.232 for air");
@@ -12,7 +12,7 @@ typedef struct simulation_air {
         USUAL(0.0F, 0.001F);
 } simulation_air;
 
-typedef struct simulation_matter {
+typedef struct SUBJECT(motion) simulation_matter {
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature");
     float fuel PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mass share of the gas that can still burn");
     float smoke PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 1000.0F, "Mass of smoke, dust or dye per volume") USUAL(0.0F, 0.01F);
@@ -20,7 +20,7 @@ typedef struct simulation_matter {
     packed_float3 color TINT("Color of the smoke. 1 leaves it as its medium states");
 } simulation_matter;
 
-typedef struct simulation_matter_rates {
+typedef struct SUBJECT(motion) simulation_matter_rates {
     float temperature PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly the temperature changes") USUAL(0.0F, 200.0F);
     float fuel PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly the fuel changes") USUAL(0.0F, 200.0F);
     float smoke PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly the smoke changes") USUAL(0.0F, 200.0F);
@@ -30,9 +30,9 @@ typedef struct simulation_matter_rates {
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_supply : uint32_t {
     simulation_supply_toward MEANING("Matter inside reaches the values, each at its rate"),
-    simulation_supply_added MEANING(
-        "Each value times its rate is added every second. The temperature is then a rise, and fuel and burned gas are counted against gas as heavy as the air at rest, so a burner gives "
-        "the same mass however thin its own flame has made the gas there")
+    simulation_supply_added
+    MEANING("Each value times its rate is added every second. The temperature is then a rise, and fuel and burned gas are counted against gas as heavy as the air at rest, so a burner gives "
+            "the same mass however thin its own flame has made the gas there")
 } simulation_supply;
 
 static_assert(sizeof(simulation_air) == 16U && alignof(simulation_air) == 4U);

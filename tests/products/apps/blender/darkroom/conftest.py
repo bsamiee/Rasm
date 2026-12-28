@@ -5,23 +5,15 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import bpy
-import numpy
-from numpy.typing import NDArray
-import OpenImageIO
 import PyOpenColorIO
 import pytest
 
 from rasm.addons.addon import Addon
-from rasm.blender_host.compositing import EffectPlacement
+from rasm.blender_host.compositing import EffectPlacement, EffectPreparation
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane
-from rasm.compositing.effects.records import Stage
-from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.values import Value
-from rasm.rasters.frames import Raster
-from rasm.rasters.sampling.integration import Precision
-from rasm.records.fields import Identifier
 from rasm.render.queues.commands import QueueRun
 from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.inventory import RenderQueue
@@ -38,32 +30,22 @@ pytest_plugins = ("rasm.blender_host.addons", "rasm.blender_host.compositing")
 
 
 @pytest.fixture(scope="session")
-def offered(extension: Extension) -> SceneEffects:
-    """Returns the installed effect catalog."""
-    catalog: SceneEffects = extension.module("catalog").effect_chain.rows
-    return catalog
+def offered(extension: Extension) -> EffectCommands:
+    """Returns the commands over the installed effect catalog."""
+    commands: EffectCommands = extension.module("catalog").effect_chain.commands
+    return commands
 
 
 @pytest.fixture(scope="session")
-def place_effect(extension: Extension, addon: Addon, offered: SceneEffects) -> EffectPlacement:
+def place_effect(extension: Extension, addon: Addon, offered: EffectCommands) -> EffectPlacement:
     """Places installed effects on the live scene supplied by the case."""
     return EffectPlacement(extension, addon, offered)
 
 
 @pytest.fixture
-def build_stage(
-    extension: Extension, addon: Addon, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene
-) -> Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage]:
-    """Creates a CPU preparation stage for the test's scene and raster."""
-    frames = extension.module(Raster.__module__)
-    stage: type[Stage] = extension.vendored(Stage)
-    default_precision = extension.vendored(Precision)()
-
-    def built(plane: NDArray[numpy.float32], values: Mapping[Identifier, Value], precision: Precision | None, /) -> Stage:
-        raster = frames.Raster(bounds=frames.Rectangle(), shape=plane.shape[:2])
-        return stage(addon=addon, values=values, config=ocio_config, image=OpenImageIO.ImageBuf(plane), rasters=(raster, raster), scene=camera_scene, precision=precision or default_precision)
-
-    return built
+def prepare_effect(extension: Extension, addon: Addon, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene) -> EffectPreparation:
+    """Works installed effects out over planes of pixels."""
+    return EffectPreparation(extension, addon, camera_scene, ocio_config)
 
 
 @pytest.fixture
@@ -93,7 +75,7 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
             paths.render_output_directory = str(source.parent)
             assert bpy.ops.wm.save_userpref() == {"FINISHED"}
-            assert settled(call_operator(addon.name(bpy.types.Operator, row.dispatching.key), {"scope": scope.name})) == {"FINISHED"}
+            assert settled(call_operator(addon.name(bpy.types.Operator, row.send.key), {"scope": scope.name})) == {"FINISHED"}
             preparing = state.preparing
             assert preparing is not None
             _, process = preparing
@@ -112,7 +94,7 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
 @pytest.fixture
 def motion_scene(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]]:
     """Animates an orthographic emission target with camera cuts and enables temporal delivery."""
-    settings = settled(extension.module("render.temporal").temporal_denoise.settings.read(addon, camera_scene))
+    settings = settled(extension.module("rasm.render.queues.temporal").temporal_denoise.settings.read(addon, camera_scene))
     settings.enabled, settings.value, settings.max_weight, settings.tolerance = (True, 1.0, 0.25, 0.125)
     samples = dict(enumerate(((30, 30, 0.25), (29, 31, 0.30), (32, 30, 0.50), (34, 34, 0.65), (31, 34, 0.35), (31, 31, 0.44), (34, 29, 0.20), (32, 32, 0.30), (30, 33, 0.60), (33, 32, 0.75)), start=1))
     camera = camera_scene.camera

@@ -1,6 +1,6 @@
 """Loads of water and salt that cross the edges between faces, and pass between surfaces as attributes under one prefix."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from enum import auto, IntEnum
 from functools import reduce
 from typing import Annotated, Final, Self, TYPE_CHECKING
@@ -8,8 +8,8 @@ from typing import Annotated, Final, Self, TYPE_CHECKING
 import bpy
 import msgspec.structs
 
-from rasm.materials.weathering.attributes import geometry_attribute
 from rasm.nodes.expressions.conditions import compare, switch
+from rasm.nodes.expressions.matrices import invert_matrix, transform_direction
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math
 from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, named_attribute, store_named_attribute
 from rasm.nodes.geometry.meshes import EdgeFaces, next_edge_value, separate_geometry
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 ZERO: Final = math("ADD", 0.0, 0.0)
+_ATTRIBUTE_OUTPUTS: Final[Mapping[type[bpy.types.NodeSocket], str]] = {bpy.types.NodeSocketFloat: "Fac", bpy.types.NodeSocketVector: "Vector", bpy.types.NodeSocketColor: "Color"}
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -151,6 +152,17 @@ class Crossing(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def geometry_attribute(name: str, kind: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, /) -> Expr:
+    """Reads a geometry attribute as the socket type it feeds, zero where the geometry lacks it."""
+    return Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": "GEOMETRY", "attribute_name": name}, socket=_ATTRIBUTE_OUTPUTS[kind], socket_type=kind)
+
+
+def placed_normal(frame: Expr, socket: str = "True Normal", /) -> Expr:
+    """Carries the normal of the geometry through a frame, whose change of area over that of volume is its length."""
+    normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket=socket, socket_type=bpy.types.NodeSocketVector)
+    return transform_direction(normal, Expr.of(bpy.types.FunctionNodeTransposeMatrix, invert_matrix(frame), socket_type=bpy.types.NodeSocketMatrix))
 
 
 def prefixed(prefix: Input, suffix: str, /) -> Expr:

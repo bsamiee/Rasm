@@ -69,6 +69,32 @@
             "variety": 0.8,
             "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass"
         },
+        "meadow_grass": {
+            "base": "ryegrass",
+            "leaf": { "form": { "length": 0.15, "bow": 0.03 } },
+            "heap": { "share": 3.0, "depth": 0.03, "seed": 41 },
+            "source": "Barnard 2009, Coventry University, 3.3.1: 600 readings under a 30 cm disc beside a public path in summer, 7 to 15 cm high where nobody walks. The share is a choice"
+        },
+        "plantain": {
+            "leaf": "plantain",
+            "heap": { "share": 0.5, "least": 0.45, "depth": 0.004, "draping": 0.6, "blades": 7, "disorder": 3.1416, "clustering": { "reach": [0.3, 0.3, 0.0], "contrast": 1.0 }, "seed": 42 },
+            "curl": 0.15,
+            "lift": 0.2,
+            "turned": 0.0,
+            "porosity": 0.2,
+            "variety": 0.4,
+            "source": "Plantago major in flat rosettes. Their share, their leaves and how these rise are choices"
+        },
+        "clover": {
+            "leaf": "clover",
+            "heap": { "share": 0.9, "least": 0.55, "depth": 0.02, "draping": 0.3, "blades": 1, "disorder": 3.1416, "clustering": { "reach": [0.35, 0.35, 0.0], "contrast": 1.6 }, "seed": 43 },
+            "curl": 0.1,
+            "lift": 0.1,
+            "turned": 0.0,
+            "porosity": 0.2,
+            "variety": 0.4,
+            "source": "Trifolium repens, each leaf on a stalk from a creeping stem. Its share and its patches are choices"
+        },
         "seedling": {
             "leaf": "seed_leaf",
             "heap": { "share": 0.4, "least": 0.6, "depth": 0.006, "draping": 0.3, "blades": 5, "disorder": 3.1416, "clustering": { "reach": [0.4, 0.4, 0.0], "contrast": 1.6 }, "seed": 7 },
@@ -94,8 +120,9 @@
             "turned": 0.0,
             "porosity": 0.2,
             "variety": 0.3,
-            "source": "Green Wall Image 1, a Boston ivy wall: tips down, each blade held off the wall and lapping the one below. Stand-off of 20 to 150 mm by eye"
-        }
+            "source": "Green Wall Image 1, a Boston ivy wall: tips down, each blade held off the wall and lapping the one below. The thinnest of five covers of 10 to 95 cm in Sternberg, Viles and Cathersides 2010, Table 1"
+        },
+        "old_ivy_cover": { "base": "ivy_cover", "heap": { "share": 4.5, "depth": 0.05, "standoff": 0.4, "disorder": 0.7, "seed": 44 }, "lift": 0.4, "source": "Sternberg, Viles and Cathersides 2010, Table 1: ivy on five old walls under 10, 20, 24, 45 and 95 cm deep. This is the fourth. Its share is a choice" }
     },
     "material_piece": {
         "needle_pair": {
@@ -308,6 +335,16 @@
         "straw": { "debris": [{ "name": "straw", "base": "oat_straw" }], "age": 0.2, "source": "Assumed: straw strewn over a fifth of the ground" },
         "grass": { "leaves": [{ "name": "blade", "base": "ryegrass" }], "age": 0.05, "moisture": 0.0, "synonyms": ["turf", "lawn"], "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass, blades of 1 to 6 mm" },
         "sparse_grass": { "base": "grass", "leaves": { "blade": { "heap": { "share": 1.2, "clustering": { "reach": [0.25, 0.25, 0.0], "contrast": 1.2 }, "seed": 26 } } }, "source": "Assumed: a worn lawn, by eye" },
+        "meadow": { "base": "grass", "leaves": [{ "name": "blade", "base": "meadow_grass" }], "synonyms": ["long grass", "rough grass"], "source": "Barnard 2009, Coventry University, 3.3.1: 600 readings under a 30 cm disc beside a public path in summer" },
+        "clover_lawn": {
+            "base": "grass",
+            "leaves": [
+                { "name": "blade", "heap": { "share": 3.0 } },
+                { "name": "clover", "base": "clover", "heap": { "share": 1.8 } }
+            ],
+            "synonyms": ["clover in a lawn"],
+            "source": "Assumed: the shares of clover and grass"
+        },
         "seedlings": { "leaves": [{ "name": "seedling", "base": "seedling" }], "source": "Assumed: weeds sprouting in patches, by eye" },
         "wood_chips": { "debris": [{ "name": "chip", "base": "pine_chip" }], "age": 0.05, "synonyms": ["wood mulch"], "source": "studies/evidence/masonry/ground.md [07]: landscape mulch, pieces of 4 to 20 mm" },
         "bark_mulch": {
@@ -322,6 +359,90 @@
         "moss_shoots": { "debris": [{ "name": "shoot", "base": "moss_shoot" }], "source": "studies/evidence/masonry/ground.md [07]: leaves of Polytrichum of 6 to 12 mm" },
         "reindeer_lichen": { "debris": [{ "name": "branch", "base": "reindeer_lichen" }], "source": "Assumed: cushions of Cladonia, by eye" },
         "poplar_leaves": { "leaves": [{ "name": "poplar", "base": "poplar" }], "age": 0.05, "moisture": 0.0, "source": "Cut-out photograph Kaiserbold_cutout_leaves_fallen_001, 37 leaves" },
-        "ivy_wall": { "leaves": [{ "name": "ivy", "base": "ivy_cover" }], "moisture": 0.0, "synonyms": ["climbing ivy", "green wall"], "source": "Green Wall Image 1, a Boston ivy wall" }
+        "ivy_wall": { "leaves": [{ "name": "ivy", "base": "ivy_cover" }], "moisture": 0.0, "synonyms": ["climbing ivy", "green wall"], "source": "Green Wall Image 1, a Boston ivy wall" },
+        "old_ivy_wall": { "base": "ivy_wall", "leaves": [{ "name": "ivy", "base": "old_ivy_cover" }], "synonyms": ["overgrown wall"], "source": "Sternberg, Viles and Cathersides 2010, Table 1: 45 cm deep" }
+    },
+    "chains": {
+        "grass_path": {
+            "width": 6.0,
+            "synonyms": ["desire path", "footpath through grass", "trodden grass"],
+            "source": "Barnard 2009, Coventry University, 3.3.1: 600 readings under a 30 cm disc beside a public path in summer. Grass 1.5 to 2 cm high where it holds in the middle, 3 to 4 cm a meter to one side and 6 to 7 to the other, 7 to 15 past 2 to 3 m. Plantain and clover stand where it is 1.5 to 6 cm high. The width of the bare strip, wider in winter, and the shares are choices",
+            "fields": {
+                "bare": { "stage": "field_shape", "figures": [{ "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-3.0, 0.0] } }, "first": [0.15, 40.0, 0.0, 0.0] } }] },
+                "trodden": { "stage": "field_shape", "figures": [{ "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-2.7, 0.0] } }, "first": [0.3, 40.0, 0.0, 0.0] } }] }
+            },
+            "stages": [
+                { "stage": "material_bed", "base": "pasture_soil" },
+                {
+                    "stage": "material_litter",
+                    "base": "meadow",
+                    "leaves": [
+                        {
+                            "name": "blade",
+                            "heap": {
+                                "stature": {
+                                    "field": "trodden",
+                                    "knots": [
+                                        [0.0, 0.16],
+                                        [0.4, 0.32],
+                                        [1.0, 0.59],
+                                        [2.2, 1.0]
+                                    ],
+                                    "blend": "linear"
+                                },
+                                "clustering": {
+                                    "rich": {
+                                        "field": "bare",
+                                        "knots": [
+                                            [0.0, 0.0],
+                                            [0.2, 2.5],
+                                            [1.15, 1.5],
+                                            [2.35, 1.0]
+                                        ],
+                                        "blend": "linear"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "name": "plantain",
+                            "base": "plantain",
+                            "heap": {
+                                "clustering": {
+                                    "rich": {
+                                        "field": "bare",
+                                        "knots": [
+                                            [0.05, 0.0],
+                                            [0.25, 1.0],
+                                            [0.7, 1.0],
+                                            [1.2, 0.0]
+                                        ],
+                                        "blend": "linear"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "name": "clover",
+                            "base": "clover",
+                            "heap": {
+                                "clustering": {
+                                    "rich": {
+                                        "field": "bare",
+                                        "knots": [
+                                            [0.15, 0.0],
+                                            [0.5, 1.0],
+                                            [0.9, 1.0],
+                                            [1.4, 0.0]
+                                        ],
+                                        "blend": "linear"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
     }
 }

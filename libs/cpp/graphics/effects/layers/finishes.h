@@ -34,7 +34,7 @@ enum { effect_layer_foil_orders = 2 };
 
 // --- [FOIL]
 
-typedef struct effect_foil_relief {
+typedef struct SUBJECT(relief) effect_foil_relief {
     packed_float2 lines MEANING("Radians of a wave over a unit of the figure, along each axis");
     float cross_lines MEANING("Radians of a second wave over a unit, along the other axis alone");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the lines and the lozenges") USUAL(-1.5707963F, 1.5707963F);
@@ -52,7 +52,7 @@ typedef struct effect_foil_relief {
     float tiled MEANING("Turns by which one lozenge differs from the next at most");
 } effect_foil_relief;
 
-typedef struct effect_layer_foil {
+typedef struct SUBJECT(light) effect_layer_foil {
     effect_foil_relief relief MEANING("How the grooves turn from place to place");
     metal_grating grating;
     packed_float2 hues PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of the rainbow it shows, from violet at 0 to red at 1");
@@ -67,7 +67,7 @@ typedef struct effect_layer_foil {
 
 // --- [FLAKES]
 
-typedef struct effect_layer_flake {
+typedef struct SUBJECT(pattern) effect_layer_flake {
     packed_float3 color MEANING("Reflectance of a flake, linear Rec.709");
     float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on their light, 0 for no flakes") USUAL(0.0F, 1.0F);
     float glint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that flashes as a facet does. The rest shines from every side, as a printed star");
@@ -91,7 +91,7 @@ typedef struct effect_layer_finish {
 
 // --- [SWEEP]
 
-typedef struct effect_layer_sweep {
+typedef struct SUBJECT(light) effect_layer_sweep {
     packed_float3 color MEANING("Light of the band, linear Rec.709");
     float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Way the band has come, outside the layer at both ends");
     packed_float2 heading MEANING("Unit direction it moves in, right and down");
@@ -217,7 +217,7 @@ struct Layer_finish {
         const float pixel = at.site.pixel / side;
         const auto spiked = rotation(flake.spike_angle);
         const float spread = flake.spike * flake.glint > 0.0F ? flake.spike_reach : 0.0F;
-        const auto read = element_scatter<&effect_layer_finish::flakes>(elements, at.site.middle(), float2(side));
+        const auto read = elements.scatter(__builtin_offsetof(effect_layer_finish, flakes), at.site.middle(), float2(side));
         const auto reach = [=](const float size, const float, const Scatter_lattice lattice) {
             return metal::min(metal::max(size, metal::max(size, M_SQRT2_F * pixel) * spread), 2.0F * lattice.cell);
         };

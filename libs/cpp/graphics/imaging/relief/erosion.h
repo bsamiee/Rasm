@@ -14,7 +14,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct imaging_erosion_storm {
+typedef struct SUBJECT(relief) imaging_erosion_storm {
     packed_float2 drift PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");
     packed_float2 slant PARAMETER(parameter_unit_one,
         -100.0F,
@@ -33,7 +33,7 @@ typedef struct imaging_erosion_storm {
     float storms PARAMETER(parameter_unit_one, 0.0F, 1.0e6F, "Storms alike that follow one another, 0 for none") USUAL(1.0F, 1000.0F);
 } imaging_erosion_storm;
 
-typedef struct imaging_erosion_ground {
+typedef struct SUBJECT(relief) imaging_erosion_ground {
     float scale PARAMETER(
         parameter_unit_meter, 0.0F, 1.0F, "Size of the finest relief that steers water and loose matter, near 2.7 mm for a film of water that levels what is finer, 0 for every texel")
         USUAL(0.001F, 0.01F);

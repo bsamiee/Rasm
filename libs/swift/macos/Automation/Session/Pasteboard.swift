@@ -121,9 +121,8 @@ extension Pasteboard {
                     case (true, .ask), (true, .alwaysDeny): .withheld
                     case (true, .default) where name == .general: .withheld
                     case (true, .default), (true, .alwaysAllow):
-                        try await Task.withDeadline(in: remaining()) { () async throws(AutomationError) in
-                            try await Self.content(of: Change(name: name, count: changeCount), access: accessBehavior)
-                        } ?? .withheld
+                        try await Task.withDeadline(in: remaining()) { () async throws(AutomationError) in try await Self.content(of: Change(name: name, count: changeCount), access: accessBehavior) }
+                            ?? .withheld
                     @unknown default: .withheld
                     }
                 return try await (content, patterns ?? [], file)

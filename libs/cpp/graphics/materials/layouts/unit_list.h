@@ -76,7 +76,7 @@ typedef struct material_unit_site {
 
 typedef struct material_unit_search {
     packed_float3 low MEANING("Corner of the region on the wall");
-    packed_float2 cell MEANING("Sides of a square that is searched at once, no wider than the smallest unit");
+    packed_float2 cell MEANING("Sides of a square that is searched at once");
     uint32_t across MEANING("Axis the squares run along, 0 to 2");
     uint32_t up MEANING("Axis the rows of squares are stacked along");
     uint32_t region;
@@ -101,7 +101,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing :
 
 typedef struct material_unit_measure {
     material_unit_listing listing;
-    packed_float3 smallest MEANING("Least sides of an uncut unit, each with the narrowest joint beside it. Of a cell, the sides of the squares it is searched in");
+    packed_float3 square MEANING("Sides of the squares the list is searched in");
     packed_float3 largest MEANING("Longest sides of a unit");
     packed_float3 low MEANING("Corner of what the layout fills on the wall, minus infinity where it runs on");
     packed_float3 high;

@@ -57,3 +57,18 @@ extension Flicker_removal: ImageKernel {
         [try ImageGPU.pass(self, into: target, matching: [source], sampling: [levels, steady])]
     }
 }
+
+extension Antialias {
+    public func plan(of picture: any MTLTexture, keeping kept: (any MTLTexture)? = nil, into smooth: any MTLTexture) -> Pass.Plan {
+        let reading: [imaging_antialiasing_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .kept: kept.map { .texture($0) }]
+        return Pass.Plan(imaging_antialiasing_plan, self, reading: reading, writing: [.smooth: .texture(smooth)], library: .imaging)
+    }
+}
+
+extension imaging_debanding: SingleImageKernel {
+    public static let function = "imaging_deband"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require([deband.radius, deband.threshold, deband.dither, deband.step].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
+    }
+}

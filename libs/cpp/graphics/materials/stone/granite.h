@@ -10,7 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_crystal_grain {
+typedef struct SUBJECT(pattern) material_crystal_grain {
     float mottle PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of tone inside a crystal") USUAL(0.0F, 0.6F);
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between tones across the crystal, 0 for a crystal of one tone");
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Specks at 0, soft clouds at 1");
@@ -19,7 +19,7 @@ typedef struct material_crystal_grain {
     float width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the crystal those strings take");
 } material_crystal_grain;
 
-typedef struct material_crystal_planes {
+typedef struct SUBJECT(relief) material_crystal_planes {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the planes, 0 for none");
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of that distance over its mean, 0 for planes in rank");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of an opened plane");
@@ -28,13 +28,13 @@ typedef struct material_crystal_planes {
     float turn PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Turn of the lattice from one side of a plane to the other");
 } material_crystal_planes;
 
-typedef struct material_crystal_tint {
+typedef struct SUBJECT(color) material_crystal_tint {
     packed_float3 rim COLOR("Color where the crystal stopped growing, linear Rec.709");
     packed_float3 core COLOR("Color at its nucleus");
     float zoning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean weight of the core, each crystal zoning outward from it by its own amount");
 } material_crystal_tint;
 
-typedef struct material_granite_mineral {
+typedef struct SUBJECT(color) material_granite_mineral {
     material_constituent body MEANING("Substance of the crystal, in the color of its rim");
     packed_float3 core COLOR("Color at its nucleus");
     float zoning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean weight of that color, each crystal zoning outward from it by its own amount");
@@ -54,7 +54,7 @@ typedef struct material_granite_phase {
     material_granite_mineral mineral MEANING("What they are made of");
 } material_granite_phase;
 
-typedef struct ROLE(substance, 0.3F) material_granite {
+typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_granite {
     material_slabs slabs;
     material_flow_rows motions MEANING("Motions of the rock after it grew, oldest first");
     material_vein_rows veins MEANING("Aplite, quartz and healed joints that cross the grown rock, oldest first");

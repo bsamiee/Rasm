@@ -1,81 +1,37 @@
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImageConvolution: Sendable {
-    public let size: SIMD2<Int32>
-    public let origin: SIMD2<Int32>
-    public let across: metal_wrap_mode_code
-    public let down: metal_wrap_mode_code
-    public let weights: [Float]
+@MemberwiseInit(.public) public struct ImageCorrelation: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Filter: Equatable, Sendable {
+        public var size: SIMD2<Int>
+        public var weights: [Float]
+        public var first: SIMD2<Int>? = nil
 
-    public init(size: SIMD2<Int32>, weights: [Float], origin: SIMD2<Int32>? = nil, across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp) throws(RenderingError) {
-        try RenderingError.require(size.x > 0 && size.y > 0 && Int(size.x) * Int(size.y) == weights.count && weights.allSatisfy(\.isFinite), .parameters)
-        self.size = size
-        self.origin = origin ?? SIMD2(-(size.x / 2), -(size.y / 2))
-        self.across = across
-        self.down = down
-        self.weights = weights
-    }
+        public var transposed: Self {
+            let turned = weights.indices.map { at in weights[at % size.y * size.x + at / size.y] }
+            return Self(size: SIMD2(size.y, size.x), weights: turned, first: first.map { corner in SIMD2(corner.y, corner.x) })
+        }
 
-    private init(window: SIMD2<Int32>, origin: SIMD2<Int32>, across: metal_wrap_mode_code, down: metal_wrap_mode_code, weights: [Float]) {
-        self.size = window
-        self.origin = origin
-        self.across = across
-        self.down = down
-        self.weights = weights
-    }
-
-    public var transposed: Self {
-        get throws(RenderingError) {
-            let columns = Int(size.x)
-            let rows = Int(size.y)
-            let transpose = min(rows, columns) == 1 ? weights : weights.indices.map { weights[($0 % rows) * columns + $0 / rows] }
-            return try .init(size: SIMD2(size.y, size.x), weights: transpose, origin: SIMD2(origin.y, origin.x), across: down, down: across)
+        fileprivate var record: imaging_correlation_filter {
+            let corner = first ?? SIMD2(-(size.x / 2), -(size.y / 2))
+            return .init(width: UInt32(clamping: size.x), height: UInt32(clamping: size.y), left: Int32(clamping: corner.x), top: Int32(clamping: corner.y))
         }
     }
 
-    var window: Convolution { Convolution(width: UInt32(size.x), height: UInt32(size.y), origin_x: origin.x, origin_y: origin.y, across: across, down: down) }
+    public var filters: [Filter]
+    public var joining: imaging_correlation_joining = .sum
+    public var gain: Float = 1
+    public var across: metal_wrap_mode_code = .clamp
+    public var down: metal_wrap_mode_code = .clamp
+}
 
-    var tile: MTLSize? {
-        let (width, height) = size.x == 1 && size.y > 1 ? (8, 32) : (32, 8)
-        let capacity = Int(convolution_tile_bytes) / MemoryLayout<SIMD4<Float>>.stride
-        return (width + Int(size.x) - 1) * (height + Int(size.y) - 1) <= capacity ? MTLSize(width: width, height: height, depth: 1) : nil
-    }
-
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try sweep(weights: target.device.buffer(copying: weights.span), into: target, reading: source)]
-    }
-
-    func sweep(weights: any MTLBuffer, into target: any MTLTexture, reading source: any MTLTexture, function: String? = nil, parameters: Pass.Argument? = nil) throws(RenderingError) -> Pass {
-        let taps = Int(size.x) * Int(size.y)
-        try RenderingError.requireDisjoint([source], from: target)
-        try RenderingError.require(taps <= Convolution.tapLimit, .capacity(taps, limit: Convolution.tapLimit))
-        try ImageGPU.requireWork(weights.length / MemoryLayout<Float>.stride, into: target)
-        try RenderingError.require(Int(origin.x) + target.width + Int(size.x) - 1 <= Int(Int32.max) && Int(origin.y) + target.height + Int(size.y) - 1 <= Int(Int32.max), .parameters)
-        let group = tile
-        let extent = MTLSize(width: target.width, height: target.height, depth: 1)
-        return ImageGPU.kernel(
-            function ?? "imaging_correlation", into: target, reading: [source], buffers: [parameters ?? .value(window), nil, .buffer(weights)], grid: .threads(extent, threadsPerThreadgroup: group))
-    }
-
-    static func sharingWindow(_ filters: [Self]) -> [Self] {
-        let low = filters.reduce(SIMD2(repeating: Int32.max)) { held, filter in pointwiseMin(held, filter.origin) }
-        let high = filters.reduce(SIMD2(repeating: Int32.min)) { held, filter in pointwiseMax(held, filter.origin &+ filter.size) }
-        return filters.map { filter in filter.laid(in: high &- low, from: low) }
-    }
-
-    private func laid(in window: SIMD2<Int32>, from corner: SIMD2<Int32>) -> Self {
-        let first = origin &- corner
-        let taps = (0..<window.y).flatMap { row in (0..<window.x).map { column in SIMD2(column, row) &- first } }
-        let laid = taps.map { tap in all(tap .>= 0) && all(tap .< size) ? weights[Int(tap.y) * Int(size.x) + Int(tap.x)] : 0 }
-        return Self(window: window, origin: corner, across: across, down: down, weights: laid)
-    }
-
-    public static func restoringDetail(
+public enum ImageDetail {
+    public static func restored(
         of source: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into target: any MTLTexture, isDenoised: Bool = false
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target, sampling: [reference, estimate])
@@ -85,16 +41,32 @@ public struct ImageConvolution: Sendable {
                 constants: [Int(residual_constant_denoised): .uint32(isDenoised ? 1 : 0)])
         ]
     }
+}
 
-    public static func adaptiveSharpen(
-        _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
-    ) throws(RenderingError) -> [Pass] {
-        try Adaptive_sharpen_parameters(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound).passes(from: source, into: target)
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ImageCorrelation {
+    public func plan(of picture: any MTLTexture, into answer: any MTLTexture) -> Pass.Plan {
+        let (records, weights) = (filters.map(\.record), filters.flatMap(\.weights))
+        return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) { [joining, gain, across, down] request, storage, size, refusal in
+            unsafe records.withUnsafeBufferPointer { records in
+                unsafe weights.withUnsafeBufferPointer { weights in
+                    let correlation = unsafe imaging_correlation(
+                        filters: records.baseAddress.unsafelyUnwrapped, filter_count: records.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count, joining: joining, gain: gain,
+                        across: across, down: down)
+                    return unsafe withUnsafePointer(to: correlation) { correlation in unsafe imaging_correlation_plan(correlation, request, storage, size, refusal) }
+                }
+            }
+        }
     }
 }
 
 extension Adaptive_sharpen_parameters: SingleImageKernel {
     public static let function = "imaging_sharpen"
+
+    public init(luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85) {
+        self.init(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
+    }
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require([light.rgb.x, light.rgb.y, light.rgb.z, amount, radius, onset, ceiling].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)

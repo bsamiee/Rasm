@@ -70,7 +70,7 @@ public:
         static_cast<void>(reach(0U, sorted_.size()));
     }
 
-    auto all() const -> std::span<const Quadratic> { return sorted_; }
+    auto all() const [[clang::lifetimebound]] -> std::span<const Quadratic> { return sorted_; }
 
     template <typename State>
     auto over(double low, double high, State held, const auto& step) const -> State {
@@ -204,7 +204,10 @@ auto spread_of(std::span<const Quadratic> edges) -> vector_area {
         const auto angle = reach > 0x1p-20 * mean ? 0.5 * std::atan2(skew, 0.5 * (across - down)) : 0.0;
         const auto side = [](double variance) static { return std::sqrt(12 * std::max(variance, 0.0)); };
         return vector_area{
-            .middle = packed(origin + middle), .along = packed({std::cos(angle), std::sin(angle)}), .size = packed({side(mean + reach), side(mean - reach)}), .covered = static_cast<float>(first.x)
+            .middle = packed(origin + middle),
+            .along = packed(simd_double2{std::cos(angle), std::sin(angle)}),
+            .size = packed(simd_double2{side(mean + reach), side(mean - reach)}),
+            .covered = static_cast<float>(first.x)
         };
     };
     return first.x > 0 ? described() : vector_area{.middle = packed(origin), .along = {1, 0}, .size = {0, 0}, .covered = 0};
@@ -351,7 +354,7 @@ struct Hatcher {
     std::span<const Quadratic> outline;
     vector_fill_rule rule;
     simd_double2 heading{std::cos(double{hatch.family.angle}), std::sin(double{hatch.family.angle})};
-    Ruled_line base{.origin = simd_double(simd_float2(hatch.family.origin)), .heading = heading};
+    Ruled_line base{.origin = simd_double(simd_float2(hatch.family.origin)) + simd_double2{hatch.start[0], hatch.start[1]}, .heading = heading};
     Draws draws{.seed = hatch.seed};
     double spacing{static_cast<double>(hatch.family.spacing)};
 
@@ -377,10 +380,7 @@ struct Hatcher {
         return std::ranges::fold_left(lengths(), 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
     }
 
-    auto pitch() const -> double {
-        constexpr auto overlap = 0.85;
-        return std::max(overlap * double{hatch.family.marks.length}, 1.0) * spacing;
-    }
+    auto pitch() const -> double { return double{hatch_pitch(hatch.family.marks)} * spacing; }
 
     auto most() const -> double {
         const auto run = along().length();
@@ -415,7 +415,7 @@ struct Hatcher {
         const auto last = std::floor((drawn.high - phase + reach) / pitch());
         return std::views::indices(std::max(static_cast<std::int64_t>(last - first) + 1, std::int64_t{0})) | std::views::transform([&](std::int64_t turn) {
             const auto cell = first + static_cast<double>(turn);
-            const auto index = draws.word(row, Lane::path) + static_cast<std::uint32_t>(static_cast<std::int64_t>(cell) + hatch.family.repeat);
+            const auto index = draws.word(row, Lane::path) + static_cast<std::uint32_t>(static_cast<std::int64_t>(cell));
             const auto strayed = [&](Lane lane) { return double{marks.jitter} * (draws.unit(index, lane) - 0.5); };
             const auto center = phase + (cell + strayed(Lane::along)) * pitch();
             const auto length = half * (1 - double{marks.shortening} * draws.unit(index, Lane::length));
@@ -436,7 +436,7 @@ struct Hatcher {
 
     static auto draw(Path_record& made, const Bent_line& line, const Interval& piece) -> void {
         made.verbs.push_back(vector_verb_move);
-        made.points.push_back(packed(line.at(piece.low)));
+        made.points.append_range(std::array{packed(line.at(piece.low))});
         follow(made, line, piece.low, piece.high);
     }
 
@@ -475,7 +475,7 @@ struct Hatcher {
 
     auto line_at(double number, double middle) const -> Ruled_line {
         const auto row = row_of(number);
-        const auto turned = double{hatch.family.marks.leaning} * (2 * draws.unit(row, Lane::turn) - 1) + double{hatch.drift} * draws.drift((number + hatch.family.line) / 10, Lane::drift);
+        const auto turned = double{hatch.family.marks.leaning} * (2 * draws.unit(row, Lane::turn) - 1) + double{hatch.drift} * draws.drift(number / 10, Lane::drift);
         const auto place = spacing * (number + double{hatch.family.marks.unevenness} * (draws.unit(row, Lane::row) - 0.5));
         const auto angle = double{hatch.family.angle} + turned;
         const simd_double2 way{std::cos(angle), std::sin(angle)};
@@ -551,7 +551,7 @@ struct Hatcher {
         });
     }
 
-    auto row_of(double number) const -> std::uint32_t { return static_cast<std::uint32_t>(static_cast<std::int64_t>(number) + hatch.family.line); }
+    static auto row_of(double number) -> std::uint32_t { return static_cast<std::uint32_t>(static_cast<std::int64_t>(number)); }
 };
 
 auto ruled(const vector_hatch& hatch, std::uint32_t row) -> std::expected<void, scheduling_refusal> {

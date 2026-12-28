@@ -11,9 +11,9 @@
 #include "graphics/imaging/color/gain_maps.h"
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/imaging/filters/edges.h"
-#include "graphics/imaging/filters/finishing.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
+#include "graphics/imaging/filters/restoration.h"
 #include "graphics/imaging/painting/hatching.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/video/glitch.h"
@@ -31,7 +31,7 @@ typedef struct effect_image {
     shading_color_encoding encoding MEANING("Form of the colors of the picture, premultiplied");
 } effect_image;
 
-typedef struct effect_grade {
+typedef struct SUBJECT(tone) effect_grade {
     uint32_t count PARAMETER(parameter_unit_one,
         0U,
         color_program_limit_steps,
@@ -42,12 +42,12 @@ typedef struct effect_display {
     Display_view view MEANING("How the display is looked at. Its imaging_display follows the record");
 } effect_display;
 
-typedef struct effect_mosaic {
+typedef struct SUBJECT(pattern) effect_mosaic {
     float block PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of a tile, evened out so whole tiles fill the layer") USUAL(4.0F, 64.0F);
     imaging_mosaic_setting setting MEANING("Joint, rim and lamp of the tiles. The first color of the effect fills the joints");
 } effect_mosaic;
 
-typedef struct effect_glyph_mosaic {
+typedef struct SUBJECT(pattern) effect_glyph_mosaic {
     float pitch PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of the cell of a glyph, evened out so whole cells fill the layer") USUAL(6.0F, 64.0F);
     float follow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which a glyph turns along the edge it lies on");
     uint32_t tinted PARAMETER(parameter_unit_one, 0U, 1U, "1 to draw glyphs in the first color of the effect, 0 in the color of the picture under them");
@@ -355,7 +355,7 @@ template <typename Layer, typename Element>
     const Glitch glitch = with<&Glitch::light>(record, Light_weights{packed_float3(luminance_weights(gamut_of(site.encoding)))});
     const float2 extent = site.extent() / site.pixel;
     const float2 point = site.centered() / site.pixel;
-    const auto read = element_scatter<&Glitch::blocks>(elements, site.middle(), site.pixel * glitch.scale(extent));
+    const auto read = elements.scatter(__builtin_offsetof(Glitch, blocks), site.middle(), site.pixel * glitch.scale(extent));
     const auto field = shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
     const auto drag = [&](const float2 place) { return field(place + 0.5F * extent, 1.0F); };
     const auto tap = [&](const float2 place) {

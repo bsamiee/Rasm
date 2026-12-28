@@ -44,7 +44,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_ki
     effect_precipitation_kind_graupel MEANING("Flakes grown over with frozen droplets into small, round pellets")
 } effect_precipitation_kind;
 
-typedef struct effect_precipitation_streak {
+typedef struct SUBJECT(form) effect_precipitation_streak {
     float longest PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Length at which a streak is cut. The greatest leaves all that a drop falls while the shutter is open") USUAL(0.05F, 1.0F);
     float tail_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a streak where the exposure begins over that where it ends");
     float tail_opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cover where the exposure begins");
@@ -53,7 +53,7 @@ typedef struct effect_precipitation_streak {
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius over which the rim fades");
 } effect_precipitation_streak;
 
-typedef struct effect_precipitation {
+typedef struct SUBJECT(motion) effect_precipitation {
     effect_precipitation_streak streak;
     float count PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Drops for each one that the rainfall holds") USUAL(0.25F, 4.0F);
     float width PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Width of a drop over the one the rainfall gives it") USUAL(0.5F, 3.0F);
@@ -127,7 +127,7 @@ typedef struct effect_precipitation_air {
 static_assert(sizeof(effect_precipitation_streak) == 24U && alignof(effect_precipitation_streak) == 4U);
 static_assert(sizeof(effect_precipitation) == 92U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 52U);
 static_assert(sizeof(effect_precipitation_population) == 144U && alignof(effect_precipitation_population) == 4U && __builtin_offsetof(effect_precipitation_population, velocity) == 72U);
-static_assert(sizeof(effect_precipitation_frame) == 656U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, streak) == 544U);
+static_assert(sizeof(effect_precipitation_frame) == 648U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, streak) == 544U);
 static_assert(sizeof(effect_precipitation_air) == 220U && alignof(effect_precipitation_air) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -147,7 +147,7 @@ MEANING("Width of what falls from the width of the water in it. Graupel weighs n
 
 #ifndef __METAL_VERSION__
 
-typedef struct effect_precipitation_scene {
+typedef struct SUBJECT(form) effect_precipitation_scene {
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
     const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
     metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
@@ -157,7 +157,7 @@ typedef struct effect_precipitation_scene {
     shading_camera_view view MEANING("Camera of the picture drawn, with y up, in meters");
     shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, so drops fall alike on both sides of a border. A lens without pixels for a picture by itself");
     shading_camera_view shelter MEANING("Camera that looks along the fall, its lens sized to the picture of its depth");
-    uint32_t lamp_count;
+    uint32_t lamp_count COUNTS("lamps");
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_precipitation_scene;
 

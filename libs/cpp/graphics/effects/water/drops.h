@@ -38,7 +38,7 @@ typedef struct effect_drop {
     float speed MEANING("Speed down the pane, in m/s");
 } effect_drop;
 
-typedef struct effect_drops_stroke {
+typedef struct SUBJECT(form) effect_drops_stroke {
     packed_float2 from PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Start of a stroke across the pane, from its upper left corner");
     packed_float2 to PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "End of it");
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the hand, blade or breath") USUAL(0.01F, 0.5F);
@@ -46,8 +46,8 @@ typedef struct effect_drops_stroke {
     float breathed PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Fog it leaves") USUAL(0.0F, 10.0F);
 } effect_drops_stroke;
 
-typedef struct effect_drops {
-    packed_float3 facing MEANING("Unit normal of the wet side, y up. The eye looks out through the pane");
+typedef struct SUBJECT(form) effect_drops {
+    packed_float3 facing PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit normal of the wet side, y up. The eye looks out through the pane");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Sides of the pane") USUAL(0.1F, 2.0F);
     packed_float2 contact PARAMETER(parameter_unit_radian, 0.05F, 3.0F, "Angle at which the edge of a drop draws back, and at which it moves on. Far apart on dirty glass, close on waxed")
         USUAL(0.2F, 1.9F);
@@ -98,17 +98,17 @@ typedef struct effect_drops_frame {
 
 static_assert(sizeof(effect_drop) == 24U && alignof(effect_drop) == 4U && sizeof(effect_drops_stroke) == 28U && alignof(effect_drops_stroke) == 4U);
 static_assert(sizeof(effect_drops) == 64U && alignof(effect_drops) == 4U && __builtin_offsetof(effect_drops, retention) == 28U);
-static_assert(sizeof(effect_drops_frame) == 164U && alignof(effect_drops_frame) == 4U && __builtin_offsetof(effect_drops_frame, across) == 124U);
+static_assert(sizeof(effect_drops_frame) == 160U && alignof(effect_drops_frame) == 4U && __builtin_offsetof(effect_drops_frame, across) == 124U);
 
 #ifndef __METAL_VERSION__
 
-typedef struct effect_drops_scene {
+typedef struct SUBJECT(form) effect_drops_scene {
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
     const effect_drops_stroke* _Nullable strokes MEANING("Strokes of a hand, a wiper or a breath in that time");
     shading_weather_storm storm MEANING("Weather that strikes the pane. The inner side of a window, drawn over the outer, takes a spell without rain or wind");
     effect_drops drops;
     packed_float4 part PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Upper left corner and sides of what the picture shows of the pane, all 0 for the whole");
-    uint32_t stroke_count;
+    uint32_t stroke_count COUNTS("strokes");
     float elapsed PARAMETER(parameter_unit_second, 0.0F, 0.1F, "Time since the step before. 0 draws the pane as it stands, as every tile of one picture does") USUAL(0.008F, 0.05F);
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_drops_scene;

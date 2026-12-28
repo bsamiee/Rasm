@@ -15,13 +15,13 @@ typedef struct simulation_growth_ground {
     const float* _Nullable opening MEANING("Seconds at which each cell opens to growth, as the arrival of another growth does. Null opens all at the start");
 } simulation_growth_ground;
 
-typedef struct simulation_growth_tip {
+typedef struct SUBJECT(pattern) simulation_growth_tip {
     packed_float3 position PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Where it starts in the scene");
     packed_float3 heading MEANING("Direction it sets out in. 0 leaves that to what draws it");
     float time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "When it starts");
 } simulation_growth_tip;
 
-typedef struct simulation_growth_girth {
+typedef struct SUBJECT(pattern) simulation_growth_girth {
     float tip PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Radius of a growing tip");
     float widest PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Radius no branch grows beyond");
     float power PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Radii raised to this power add up at a fork. 2 keeps the area of the cut, as trees do, and 3 the effort of the flow, as vessels do")

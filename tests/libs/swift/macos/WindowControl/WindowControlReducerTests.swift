@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
@@ -7,6 +8,7 @@ internal import Foundation
 internal import Keyboard
 internal import OrderedCollections
 internal import Pointer
+internal import Processes
 internal import PropertyBased
 internal import Tagged
 internal import Testing
@@ -41,7 +43,9 @@ private func resize(_ phase: GesturePhase, to cursor: CGPoint) -> DesktopEvent {
 
 private func cursor(_ offset: CGVector) -> CGPoint { CGPoint(x: 600 + offset.dx, y: 500 + offset.dy) }
 
-private func menu(_ phase: GesturePhase, at offset: CGVector = .zero) -> DesktopEvent { .input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: phase, cursorLocation: cursor(offset)))) }
+private func menu(_ phase: GesturePhase, at offset: CGVector = .zero) -> DesktopEvent {
+    .input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: phase, cursorLocation: cursor(offset))))
+}
 
 private func pointing(_ offset: CGVector) -> DesktopEvent { .input(.pointerMoved(location: cursor(offset), timestamp: .zero)) }
 
@@ -64,12 +68,19 @@ struct WindowControlReducerTests {
         let commands: [WindowCommand] =
             [.place(.half(.down)), .display(.next), .arrange(.tile()), .arrange(.cascade), .place(.undo), .place(.initial), halves] + [PlacementPreset.topRight, .center].map(\.command)
         await propertyCheck(
-            input: Gen.int(in: 0...8).array(of: 1...12),
+            input: Gen.int(in: 0...(commands.count - 1)).array(of: 1...12),
             perform: { choices in
                 var state = DesktopFixtures.makeState(windows: quarters)
-                var sent = state.windows.mapValues(\.frame)
-                choices.forEach { choice in sent.merge(state.reduce(.execute(command: commands[choice])).written) { _, latest in latest } }
-                expectNoDifference(state.windows.mapValues(\.frame), sent)
+                var shown = state.windows.mapValues(\.frame)
+                choices.forEach { choice in
+                    let before = state
+                    state.reduce(.execute(command: commands[choice])).flatMap(\.writes).forEach { request in
+                        let landed = request.targetFrame.offsetBy(dx: 1, dy: -2)
+                        shown[.init(rawValue: request.windowID)] = landed
+                        _ = state.settle(request, with: .applied(landed), from: before)
+                    }
+                    expectNoDifference(state.windows.mapValues(\.frame), shown)
+                }
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -81,10 +92,17 @@ struct WindowControlReducerTests {
         expectNoDifference(state.windows[1]?.frame, frame)
     }
 
-    @Test func aWindowTooWideForItsHalfStaysOnTheScreen() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1)])
-        let writes = state.reduce(.execute(command: PlacementPreset.rightHalf.command)).flatMap(\.writes)
-        expectNoDifference(writes.map { write in write.placement?.frame(accepting: CGSize(width: 1_200, height: 1_040)) }, [CGRect(x: 720, y: 40, width: 1_200, height: 1_040)])
+    @Test(arguments: [true, false]) func undoRemembersOnlyTheFrameTheApplicationAccepted(accepted: Bool) throws {
+        let before = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: standing)])
+        var state = before
+        let request = try #require(state.reduce(.execute(command: PlacementPreset.rightHalf.command)).flatMap(\.writes).first)
+        let fitted = CGRect(x: 720, y: 40, width: 1_200, height: 1_040)
+        expectNoDifference(request.targetFrame, right)
+        expectNoDifference(request.placement?.frame(accepting: fitted.size), fitted)
+        _ = state.settle(request, with: accepted ? .applied(fitted) : .failure(.refused), from: before)
+        expectNoDifference(state.windows[1]?.frame, accepted ? fitted : standing)
+        expectNoDifference(state.managed[1]?.history?.appliedFrame, accepted ? fitted : nil)
+        expectNoDifference(state.reduce(.execute(command: .place(.undo))).written, accepted ? [1: standing] : [:])
     }
 
     @Test(arguments: [([false], left), ([false, false], right), ([false, false, false, false], left), ([false, false, true], left), ([true], screen)] as [([Bool], CGRect)])
@@ -107,13 +125,28 @@ struct WindowControlReducerTests {
         expectNoDifference(frames, [left, right, screen, left])
     }
 
-    @Test func aWindowNumberHandedToAnotherAppBringsNothingOfTheOldWindow() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
-        _ = state.reduce(.execute(command: halves))
-        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 7, pid: 200, frame: standing)))
+    @Test(arguments: [(200, 7, 1), (100, 8, 1), (100, 7, 2)] as [(pid_t, Int32, UInt64)]) func aReusedNumberRejectsTheOldTargetAndItsLateFrame(pid: pid_t, connection: Int32, started: UInt64) throws {
+        let instance = UUID()
+        let original = DesktopFixtures.makeWindow(id: 7).with { window in
+            (window.instance, window.ownerConnection, window.tabGroupID, window.process) = (instance, 7, "original", ProcessInstance(pid: 100, started: 1))
+        }
+        let before = DesktopFixtures.makeState(windows: [original])
+        var state = before
+        let stale = try #require(state.reduce(.execute(command: halves, target: .instance(id: instance))).flatMap(\.writes).first)
+        let record = WindowRecord(id: 7, ownerPID: pid, bounds: standing, ownerConnection: connection, isOrderedIn: true, spaceIDs: [10])
+        let identity = WindowIdentity(ownerPID: pid, process: ProcessInstance(pid: pid, started: started), title: nil, role: nil, subrole: nil, tabGroupID: nil, documentURL: nil)
+        let replacement = WindowSnapshot(record, owned: ("Editor", "com.example.Editor", false), known: identity, on: DesktopFixtures.primaryDisplay, in: state)
+        _ = state.reduce(.windowObserved(replacement))
+        let current = try #require(state.windows[7])
+        #expect(current.instance != nil && current.instance != instance && current.creationRank != original.creationRank)
+        expectNoDifference(current.title, "")
+        expectNoDifference(current.tabGroupID, nil)
+        expectNoDifference(current.process, identity.process)
+        expectNoDifference(state.reduce(.execute(command: .system(command: .close), target: .instance(id: instance))), [])
         _ = state.reduce(.execute(command: .place(.undo), target: .window(id: 7)))
         expectNoDifference(state.windows[7]?.frame, standing)
         _ = state.reduce(.execute(command: halves, target: .window(id: 7)))
+        expectNoDifference(state.settle(stale, with: .applied(screen), from: before), .cancelled)
         expectNoDifference(state.windows[7]?.frame, left)
     }
 
@@ -162,13 +195,20 @@ struct WindowControlReducerTests {
         expectNoDifference(effects, [.performSystemCommand(windowID: 2, pid: 102, command: .minimize), .performSystemCommand(windowID: 3, pid: 103, command: .minimize)])
     }
 
-    @Test func movesWindowToNextDisplayProportionallyAndUpdatesSpaceID() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 5, frame: left)])
-
-        _ = state.reduce(.execute(command: .display(.next)))
+    @Test func aTransferUsesTheFrameObservedOnTheDestinationDisplay() throws {
+        let before = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 5, frame: left)])
+        var state = before
+        let request = try #require(state.reduce(.execute(command: .display(.next))).flatMap(\.writes).first)
+        let requested = CGRect(x: 1_920, y: 40, width: 720, height: 860)
+        let actual = CGRect(x: 1_920, y: 40, width: 800, height: 860)
+        let landed = WindowRecord(id: 5, ownerPID: 100, bounds: actual, spaceIDs: [20])
+        expectNoDifference(request.targetFrame, requested)
+        expectNoDifference(state.settle(request, with: .applied(requested), from: before, confirmingArrival: landed), nil)
         expectNoDifference(state.windows[5]?.displayID, 2)
         expectNoDifference(state.windows[5]?.spaceID, 20)
-        expectNoDifference(state.windows[5]?.frame, CGRect(x: 1_920, y: 40, width: 720, height: 860))
+        expectNoDifference(state.windows[5]?.frame, actual)
+        expectNoDifference(state.managed[5]?.history?.appliedFrame, actual)
+        expectNoDifference(state.managed[5]?.history?.undoStack, [left])
     }
 
     @Test func transitioningDisplayDoesNotAdoptAnotherDisplaysSpace() {
@@ -405,20 +445,31 @@ struct WindowControlReducerTests {
     // --- [BACKLOG]
 
     @Test(.timeLimit(.minutes(1))) func aBusyReaderStillGetsTheEndOfEachDrag() async {
-        let drag = { (window: WindowSnapshot.ID, phase: GesturePhase, x: CGFloat) in DesktopEvent.input(.dragHover(DesktopFixtures.hover(window, at: CGPoint(x: x, y: 0), phase: phase))) }
-        let events = [drag(1, .began, 0), drag(1, .changed, 1), drag(1, .ended, 2), drag(2, .began, 3), drag(2, .changed, 4), drag(2, .changed, 5), drag(2, .ended, 6)]
-        let (source, continuation) = AsyncStream<DesktopEvent>.makeStream()
+        let window = WindowRecord(id: 1, ownerPID: 100, bounds: standing)
+        let events = [Duration.zero, .seconds(1)].flatMap { start in
+            let grip = DragGrip(window: window, origin: corner, beganAt: start)
+            return [GesturePhase.began, .changed, .changed, .ended].enumerated().map { step, phase in
+                DesktopEvent.input(.dragHover(DragHoverEvent(grip: grip, cursor: CGPoint(x: 200 + step, y: 200), phase: phase)))
+            }
+        }
         let queued = Deferred<Void, Never>()
-        let coalesced = source.coalesced(
+        let coalesced = events.async.coalesced(
             by: { event in
                 (event == events.last ? queued : nil)?.resolve()
                 return event.coalescingKey
-            }, limit: 256)
-        events.forEach { event in continuation.yield(event) }
-        continuation.finish()
-        _ = await queued.outcome()
-        let received = await coalesced.reduce(into: []) { received, event in received.append(event) }
-        expectNoDifference(received, [events[0], events[2], events[3], events[5], events[6]])
+            }, limit: 3)
+        let received = await Array(
+            coalesced.map { event in
+                _ = await queued.outcome()
+                return event
+            })
+        expectNoDifference(received, [events[0], events[2], events[3], events[4], events[6], events[7]])
+        let input = Broadcast<DesktopEvent>()
+        let surviving = input.desktopEvents(2, onDrop: { count in #expect(count == 6) }, mapping: \.self)
+        events.forEach(input.yield)
+        input.finish()
+        let afterLoss = await Array(surviving)
+        expectNoDifference(afterLoss, [.interactionCancelled, events[6], events[7]])
     }
 
     @Test(arguments: [("Saved", 1, 1), ("Nothing to undo here", 1, 2), ("Nothing to undo here", 0, 0)]) func aMessageStaysAsLongAsItTakesToReadUnlessMessagesAreOff(

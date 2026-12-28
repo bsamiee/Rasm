@@ -1,28 +1,68 @@
-"""Queue preparation processes and cached observations in a Blender session."""
+"""How a queue goes, as a Blender session last read it: its preparation, what refused it, and its run."""
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 import datetime
+from pathlib import Path
+from queue import SimpleQueue
 import subprocess
+from threading import Thread
 from typing import Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import seq
+from expression import Error, identity, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
-from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.files import RecordFile
-from rasm.render.queues.records import PrepareArguments, Refused, REFUSED_DECODER
+from rasm.datablocks.errors import bpy_call
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.files import RecordFile, remove_folder
 from rasm.render_jobs.queues.files import QueueFiles, RunFile, Watched
 from rasm.render_jobs.queues.progress import Liveness
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.targets import JobFile, Renderon, Submission, SUBMISSION_DECODER
+from rasm.render_jobs.workers.targets import JobFile, Renderon, Submission, SUBMISSION_DECODER, Target
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Refused(msgspec.Struct, frozen=True, kw_only=True):
+    """Fault messages `prepare` stopped on."""
+
+    messages: tuple[str, ...]
+
+    @classmethod
+    def preparation(cls, code: int | None, /) -> Self:
+        """Describes a preparation process that ended without a receipt."""
+        message = "Preparation stopped" if code is None else Fault.of(Reason.FAILED, RunCommand.PREPARE, code, member="process exited before recording a result")[0].message
+        return cls(messages=(message,))
+
+
+REFUSED_DECODER: Final = msgspec.json.Decoder(Refused)
+
+
+class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
+    """Plan key and target `prepare` command reads."""
+
+    plan: str
+    target: Target
+    source: str | None = None
+    output_directory: str | None = None
+
+    @property
+    def capture(self) -> Option[Path]:
+        """Location of the captured file beside the authored blend."""
+        return option.of_optional(self.source).map(lambda source: Path(source).absolute().with_name(f".{self.plan}") / Path(source).name)
+
+    def staging(self, source: Path, /) -> Path:
+        """Job snapshots staged at the same depth as their published locations."""
+        return source.absolute().parent / "snapshots" / f".{self.plan}"
+
+    def released(self) -> Outcome[None]:
+        """Removes the captured blend and its temporary directory."""
+        folders = (*(file.parent for file in self.capture.to_list()), *(self.staging(Path(source)) for source in option.of_optional(self.source).to_list()))
+        return accumulated(map(remove_folder, folders)).map(lambda _: None)
 
 
 class Observed(msgspec.Struct, frozen=True, kw_only=True):
@@ -47,10 +87,10 @@ class Observed(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class QueueState:
-    """Last queue observation, its native timer, and the preparation process with guaranteed cleanup on exit/cancel."""
+    """Last queue observation, the read under way, and the preparation process with guaranteed cleanup on exit/cancel."""
 
     def __init__(self, addon: Addon) -> None:
-        """Start with the queue's local files and no pending preparation or timer."""
+        """Start with the queue's local files and no pending preparation or read."""
         self.addon = addon
         access = "--online-mode" if bpy.app.online_access else "--offline-mode"
         self.host = HostCommands(
@@ -61,7 +101,9 @@ class QueueState:
             logs=addon.log.handler,
         )
         self.observed: Option[Observed] = NOTHING
-        self.watching: Callable[[], float | None] | None = None
+        self.observe: Callable[[], Outcome[float | None]] = lambda: Ok(None)
+        self.reading: tuple[SimpleQueue[Outcome[Option[Observed]]], Option[tuple[str, int]]] | None = None
+        self.ended: Option[tuple[str, int]] = NOTHING
         self.preparing: tuple[PrepareArguments, subprocess.Popen[bytes]] | None = None
 
     def started(self, arguments: PrepareArguments, process: subprocess.Popen[bytes]) -> None:
@@ -95,9 +137,9 @@ class QueueState:
             case None:
                 return Ok(NOTHING)
 
-    def refused(self, plan: str, refusal: Refused, /) -> Outcome[Refused]:
+    def refused(self, plan: str, refusal: Refused, /, *, timeout: datetime.timedelta = datetime.timedelta(seconds=30)) -> Outcome[Refused]:
         """Record why the plan could not be prepared."""
-        return RecordFile(path=self.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).write(refusal).map(lambda _: refusal)
+        return RecordFile(path=self.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).write(refusal, timeout=timeout).map(lambda _: refusal)
 
     def exited(self) -> Option[tuple[str, int]]:
         """Release an exited process and return the plan and exit status."""
@@ -108,17 +150,24 @@ class QueueState:
             case _:
                 return NOTHING
 
-    @property
-    def timer(self) -> Option[Callable[[], float | None]]:
-        """Active Blender timer for this queue."""
-        return option.of_optional(self.watching).filter(bpy.app.timers.is_registered)
+    def read(self, observation: Callable[[], Outcome[Option[Observed]]], /) -> None:
+        """Runs a read on a thread of its own, which nothing waits for, so a drive that went away never holds Blender."""
+        answer = SimpleQueue[Outcome[Option[Observed]]]()
+        self.reading = answer, self.ended
+        Thread(target=lambda: answer.put(bpy_call(self.host.files.folder, observation).bind(identity)), daemon=True).start()
+
+    def step(self) -> Outcome[float | None]:
+        """Goes on with what is observed."""
+        return self.observe()
+
+    def watch(self, observe: Callable[[], Outcome[float | None]], /) -> None:
+        """Observes on Blender's main loop until the step answers `None`, once however often it is asked for."""
+        self.observe = observe
+        self.addon.scheduler.repeat(self.step, after=1.0)
 
     def close(self) -> Outcome[None]:
-        """Cancel pending preparation and unregister the progress timer."""
-        cancelled = self.cancel()
-        seq.iter(bpy.app.timers.unregister)(self.timer.to_list())
-        self.watching = None
-        return cancelled.map(lambda _: None)
+        """Cancel pending preparation."""
+        return self.cancel().map(lambda _: None)
 
     @classmethod
     @contextmanager
@@ -130,17 +179,20 @@ class QueueState:
         finally:
             addon.log.faults(state.close())
 
-    def watched(self, tick: Callable[[], float | None]) -> None:
-        """Start the progress timer if it is idle."""
-        if self.timer.is_none():
-            bpy.app.timers.register(tick, first_interval=1.0, persistent=True)
-            self.watching = tick
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def no_trailing(command: str, trailing: tuple[str, ...]) -> Outcome[None]:
+    """Refuses trailing arguments a command takes none of."""
+    return Error(Fault.of(Reason.OUTSIDE, command, trailing, member="no trailing arguments")) if trailing else Ok(None)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 QUEUES: Final = Resource[QueueState](made=QueueState.held)
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Observed", "QueueState"]
+__all__ = ()

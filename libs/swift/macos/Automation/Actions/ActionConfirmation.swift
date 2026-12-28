@@ -110,25 +110,27 @@ extension ActionStep.Delivery {
                 case .posting, .pixels, .value, .position: nil
                 }
             let missing = ActionStep.StepOutcome(proof: .unanswered, observationFailure: .noChangeSeen)
-            let textChange: ActionStep.StepOutcome.Evidence.Change? =
+            let textChange: Result<ActionStep.StepOutcome.Evidence.Change?, AutomationError>? =
                 switch (found, textCheck) {
-                case (nil, let before?): await textState()?.change(from: before, ignoringSelection: ignoringFocusAndSelection)
+                case (nil, let before?): await textState().map { $0?.change(from: before, ignoringSelection: ignoringFocusAndSelection) }
                 case (.some, _), (nil, nil): nil
                 }
-            return switch (found, textChange, shot) {
-            case (let evidence?, _, _): ActionStep.StepOutcome(proof: .change, evidence: evidence)
-            case (nil, let change?, _): ActionStep.StepOutcome(proof: .change, evidence: ActionStep.StepOutcome.Evidence(ref: await session.number(of: target.control), change: change))
-            case (nil, nil, let shot?):
-                switch await Result(catching: { () async throws(AutomationError) in
-                    try await AutomationError.catching { try await clock.sleep(for: readBack.pixels != nil ? environment.policy.inputTiming.settle : .zero) }
-                    return try await drawn(shot)
-                }) {
-                case .success(let evidence?): ActionStep.StepOutcome(proof: .change, evidence: evidence)
-                case .success(nil): missing
-                case .failure(let failure): ActionStep.StepOutcome(proof: .unanswered, observationFailure: failure)
+            let observed: ActionStep.StepOutcome =
+                switch (found, textChange, shot) {
+                case (let evidence?, _, _): .init(proof: .change, evidence: evidence)
+                case (nil, .success(let change?)?, _): .init(proof: .change, evidence: .init(ref: await session.number(of: target.control), change: change))
+                case (nil, _, let shot?):
+                    switch await Result(catching: { () async throws(AutomationError) in
+                        try await AutomationError.catching { try await clock.sleep(for: readBack.pixels != nil ? environment.policy.inputTiming.settle : .zero) }
+                        return try await drawn(shot)
+                    }) {
+                    case .success(let evidence?): .init(proof: .change, evidence: evidence)
+                    case .success(nil): missing
+                    case .failure(let failure): .init(proof: .unanswered, observationFailure: failure)
+                    }
+                case (nil, _, nil): missing
                 }
-            case (nil, nil, nil): missing
-            }
+            return observed.with { $0.observationFailure = AutomationError([$0.observationFailure, textChange?[case: \.failure]]) }
         case .value(let element, let attribute, let before, let after, let increment, let emptyAllowsNewline):
             let matches = { @Sendable (value: AttributeScalar?) in value.states(after, within: increment, emptyAllowsNewline: emptyAllowsNewline) }
             let read = { @Sendable () async throws(AutomationError) -> AttributeScalar? in
@@ -232,7 +234,7 @@ extension ActionStep.Delivery {
 
     // --- [TEXT_STATE]
 
-    func textState() async -> TextState? {
+    func textState() async -> Result<TextState?, AutomationError> {
         await Result { () async throws(AutomationError) -> TextState? in
             let selected: Element? =
                 switch target.control {
@@ -263,7 +265,7 @@ extension ActionStep.Delivery {
                     }
                 }
             }
-        }[case: \.success].flatMap(\.self)
+        }
     }
 }
 

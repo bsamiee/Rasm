@@ -13,6 +13,14 @@ public enum SurfaceAppearance: Equatable, Sendable {
     case headlit(shade: Float = 0.35)
     case toned(SurfaceTones)
     case measured(SurfaceMeasure, ColorScale, under: SurfaceShade? = nil)
+    case exposed(SurfaceExposure, ColorScale, pace: Int = 1)
+
+    var exposure: SurfaceExposure? {
+        switch self {
+        case .plain, .headlit, .toned, .measured: nil
+        case .exposed(let exposure, _, _): exposure
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct SurfaceTones: Sendable {
@@ -49,7 +57,9 @@ extension viewport_relief: Equatable { public static func == (lhs: Self, rhs: Se
     public var points: Points
     public var normals: (any MTLTexture)? = nil
     public var identities: (any MTLTexture)? = nil
+    public var tint: (any MTLTexture)? = nil
     public var color: (any MTLTexture)? = nil
+    public var light: (any MTLTexture)? = nil
     public var camera: Camera
     public var pixel: Float = 1
     public var colors: [SIMD4<Float>] = []
@@ -105,6 +115,11 @@ extension SurfacePicture {
             let light = try shade.map { shade throws(RenderingError) in (shade: shade, measured: try measured(.light(shade.light), graph: &graph)) }
             let colored = try scale.pass(values, covering: .y, lit: light.map { light in (light.measured.values, light.shade.levels) }, into: picture)
             return [read] + [light?.measured.pass].compactMap(\.self) + [colored]
+        case .exposed(_, let scale, _):
+            switch light {
+            case let light?: return [try scale.pass(light, covering: .y, into: picture)]
+            case nil: throw .unmet(.requiredInput)
+            }
         }
     }
 
@@ -120,7 +135,10 @@ extension SurfacePicture {
         var table = tones.record
         (table.camera, table.light) = (try camera.view(of: picture), try direction(SIMD3(Double(towards.x), Double(towards.y), Double(towards.z))))
         table.colors = UInt32(clamping: colors.count)
-        let inputs = reading([SurfaceRole(viewport_tone_role.table): tones.table, SurfaceRole(viewport_tone_role.color): color, SurfaceRole(viewport_tone_role.measure): measured?.values])
+        let inputs = reading([
+            SurfaceRole(viewport_tone_role.table): tones.table, SurfaceRole(viewport_tone_role.color): color, SurfaceRole(viewport_tone_role.measure): measured?.values,
+            SurfaceRole(viewport_tone_role.tint): tint
+        ])
         let plan = Pass.Plan(reading: inputs, writing: [SurfaceRole(viewport_tone_role.picture): .texture(picture)], library: Self.library) { [table, colors] request, storage, size, refusal in
             unsafe colors.withUnsafeBufferPointer { colors in
                 unsafe withUnsafePointer(to: viewport_toning(table: table, colors: colors.baseAddress)) { toning in unsafe viewport_tone_plan(toning, request, storage, size, refusal) }
@@ -173,7 +191,7 @@ extension SurfacePicture {
         return surface.merging(own) { _, own in own }.mapValues { texture in texture.map { texture in .texture(texture) } }
     }
 
-    private func plane(_ format: MTLPixelFormat, _ label: String, graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    func plane(_ format: MTLPixelFormat, _ label: String, graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         try graph.texture(SurfacePlanes.descriptor(format, width: points.texture.width, height: points.texture.height, usage: [.shaderRead, .shaderWrite]), label: label)
     }
 }

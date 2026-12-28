@@ -5,10 +5,10 @@ from typing import Annotated, override
 import msgspec
 
 from rasm.materials.forming.fields import Courses, deviate, patches, profile, ruggedness
-from rasm.materials.forming.processes import Length, number, Offset, Place, Process, Share, Substance, SurfaceState
+from rasm.materials.forming.processes import Length, Offset, Place, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.textures import WhiteNoise
-from rasm.nodes.expressions.values import clamp, combine_xyz, Input, math, mix, positive, vector_math
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -29,11 +29,10 @@ class Lifts(Process, frozen=True, kw_only=True):
     width: Annotated[Length, msgspec.Meta(description="Width of that line", extra={"usual": (0.001, 0.02)})] = 0.004
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Finds the lift each place was poured in, and how far below its top."""
-        seed = held.object + self.seed
         height = held.site["Y"] + ruggedness(combine_xyz(held.site["X"]), self.reach, 0.5, seed=seed) * self.slump
-        lifts = Courses(pitch=number(self.height), departure=math("MULTIPLY", math("MULTIPLY", self.height, self.variation), 0.45), seed=seed)
+        lifts = Courses(pitch=self.height, departure=self.height * self.variation * 0.45, seed=seed)
         lift = lifts.at(height)
         above, below = lifts.edge(lift + 1.0) - height, height - lifts.edge(lift)
         batch = deviate(WhiteNoise().node(combine_xyz(lift, seed, 3.0), socket="Value")) * self.tone
@@ -59,13 +58,13 @@ class WoodGrain(Process, frozen=True, kw_only=True):
     tone: Annotated[Toning, msgspec.Meta(description="Change of tone on late wood, or on the paste it touched", extra={"usual": (-0.8, 0.3)})] = -0.08
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Cuts each piece from a log of its own, whose years part around its knots."""
-        seed, own = held.object + self.seed, held.draw(self.seed, 1.0)
+        own = held.draw(seed, 1.0)
         breadth = math("MINIMUM", held.half_extent["Y"], 0.2)
         point = held.within + combine_xyz((own["Red"] - 0.5) * 40.0)
         heart = point["Y"] - (own["Green"] - 0.5) * breadth * 2.4 + ruggedness(combine_xyz(point["X"], own["Blue"] * 9.0), 0.6, 0.45, seed=seed, octaves=3.0) * self.waver
-        deep = math("MULTIPLY", self.crown, 0.3) + own["Blue"] * self.crown + abs(held.within["X"] + own["Green"] * 2.0 - 1.0) * self.taper
+        deep = self.crown * 0.3 + own["Blue"] * self.crown + abs(held.within["X"] + own["Green"] * 2.0 - 1.0) * self.taper
 
         cell = math("FLOOR", point["X"] / self.spacing)
         marks = WhiteNoise(noise_dimensions="4D").node(combine_xyz(cell, own["Green"] * 64.0), seed)
@@ -85,7 +84,7 @@ class WoodGrain(Process, frozen=True, kw_only=True):
         wood = mix(inside * present, season, tight)
         thread = ruggedness(point / combine_xyz(60.0, 1.0, 1.0), self.fiber, 0.5, seed=seed + 3.0, octaves=2.0) * self.fibers * 0.4
         printed = held.toned(math("EXPONENT", wood * self.tone))
-        return printed.raised((wood - 0.3 + thread) * self.relief, math("MULTIPLY", self.ring, 0.4), deviation=math("MULTIPLY", math("ABSOLUTE", self.relief), 0.3))
+        return printed.raised((wood - 0.3 + thread) * self.relief, self.ring * 0.4, deviation=math("ABSOLUTE", self.relief) * 0.3)
 
 
 class Formwork(Process, frozen=True, kw_only=True):
@@ -102,16 +101,15 @@ class Formwork(Process, frozen=True, kw_only=True):
     spread: Annotated[Length, msgspec.Meta(description="Size of an oiled place", extra={"usual": (0.02, 0.4)})] = 0.1
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Tones each panel as one and each seam along its length, then raises what the seams let through."""
-        seed = held.object + self.seed
         soft = math("MAXIMUM", held.step, held.joint_width * 0.35)
         seam = profile(held.edge_distance, (soft * -0.5, soft * 0.5))
-        rough = ruggedness(held.site, math("MULTIPLY", self.breaks, 0.2), 0.6, seed=seed + 1.0)
+        rough = ruggedness(held.site, self.breaks * 0.2, 0.6, seed=seed + 1.0)
         whole = patches(ruggedness(held.site, self.breaks, 0.55, seed=seed), self.fin_share, 0.4)
         leaked = math("EXPONENT", math("MINIMUM", held.edge_distance, 0.0) / self.leakage) * clamp(0.7 + ruggedness(held.site, 0.3, 0.5, seed=seed + 2.0) * 0.4)
         oiled = patches(ruggedness(held.stock / combine_xyz(1.0, 2.5, 1.0), self.spread, 0.6, seed=seed + 3.0), self.release, 1.2)
-        panel = deviate(held.draw(self.seed, 1.0)["Red"]) * self.batch
+        panel = deviate(held.draw(seed, 1.0)["Red"]) * self.batch
         struck = held.toned(math("EXPONENT", panel + leaked * self.leak + oiled * self.stain))
         return struck.raised(seam * whole * positive(1.0 + rough * 0.35) * self.fin, 0.001, deviation=0.0001)
 
@@ -133,16 +131,16 @@ class Ties(Process, frozen=True, kw_only=True):
     recess: Annotated[Length, msgspec.Meta(description="Depth of a plug behind the face", extra={"usual": (0.0, 0.01)})] = 0.004
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Sinks a cone at each place of the grid, and stands mortar in the share of them that was filled."""
-        seed, pitch = held.object + self.seed, combine_xyz(self.along, self.up, 1.0)
+        pitch = combine_xyz(self.along, self.up, 1.0)
         point = vector_math("SUBTRACT", held.site, self.origin)
         cell = vector_math("FLOOR", point / pitch + (0.5, 0.5, 0.0))
         marks = combine_xyz(cell["X"], cell["Y"], seed)
         off = combine_xyz(*(WhiteNoise(noise_dimensions="4D").node(marks, stream) - 0.5 for stream in (1.0, 2.0))) * self.stray * 2.0
         away = point - cell * pitch - off
         inward = self.radius - vector_math("LENGTH", combine_xyz(away["X"], away["Y"]))
-        wall = positive(math("MULTIPLY", self.radius, math("SUBTRACT", 1.0, self.taper)))
+        wall = positive(self.radius * (1.0 - self.taper))
         filled = WhiteNoise(noise_dimensions="4D").node(marks, 3.0) < self.plugged
         floor = mix(filled, self.depth, math("MAXIMUM", self.recess, 0.0002))
         sunk = clamp(inward / (wall * floor / self.depth + 0.0002)) * (inward > 0.0) * floor

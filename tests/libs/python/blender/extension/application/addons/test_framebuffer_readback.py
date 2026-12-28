@@ -4,9 +4,8 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 import numpy
 
-from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
+from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.offscreen import Offscreen
-from rasm.addons.drawing.state import depth_tested
 from rasm.addons.rectangles import Rect
 from rasm.testing.outcomes import settled
 

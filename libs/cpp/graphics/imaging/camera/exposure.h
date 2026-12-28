@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct imaging_shutter {
+typedef struct SUBJECT(motion) imaging_shutter {
     float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+6F, "Time from the first light to the last") USUAL(1.25e-4F, 30.0F);
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that time the blades take to open, 0 for an electronic shutter");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that time the blades take to close");
@@ -13,7 +13,7 @@ typedef struct imaging_shutter {
     packed_float2 readout LANES("across", "down") PARAMETER(parameter_unit_second, -60.0F, 60.0F, "Time from the first column and row to the last, 0 where all are read at once") USUAL(0.0F, 0.03F);
 } imaging_shutter;
 
-typedef struct imaging_exposure {
+typedef struct SUBJECT(tone) imaging_exposure {
     imaging_shutter shutter;
     float sensitivity PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "ISO speed of the sensor or the film") USUAL(50.0F, 25600.0F);
     float transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the glass passes, by which a T-stop differs from the f-number") USUAL(0.6F, 0.95F);
@@ -36,9 +36,8 @@ PRESET imaging_shutter imaging_shutter_cine = {.seconds = 1.0F / 48.0F, .opening
 
 // --- [BLADES]
 
-MEANING("Shares of the time the blades take to open and to close, and the share of the light they pass over all of it")
-
-static inline packed_float3 imaging_shutter_blades(const imaging_shutter shutter) {
+MEANING("Shares of the time the blades take to open and to close, and the share of the light they pass over all of it") static inline packed_float3 imaging_shutter_blades(
+    const imaging_shutter shutter) {
     const float moving = shutter.opening + shutter.closing;
     const float held = moving > 1.0F ? 1.0F / moving : 1.0F;
     const packed_float3 blades = {held * shutter.opening, held * shutter.closing, 1.0F - 0.5F * held * moving};
@@ -78,9 +77,8 @@ static inline float imaging_shutter_share(const imaging_shutter shutter, const f
     return light / blades.z;
 }
 
-MEANING("First and last second at which any pixel gathers the light between two shares of it, from the pictured moment")
-
-static inline packed_float2 imaging_shutter_span(const imaging_shutter shutter, const packed_float2 light) {
+MEANING("First and last second at which any pixel gathers the light between two shares of it, from the pictured moment") static inline packed_float2 imaging_shutter_span(
+    const imaging_shutter shutter, const packed_float2 light) {
     const packed_float2 middle = {0.5F, 0.5F};
     const float across = 0.5F * (__builtin_fabsf(shutter.readout.x) + __builtin_fabsf(shutter.readout.y));
     const packed_float2 span = {imaging_shutter_moment(shutter, light.x, middle) - across, imaging_shutter_moment(shutter, light.y, middle) + across};

@@ -14,7 +14,7 @@ enum { material_most_sides = 12, material_most_bars = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fasteners {
+typedef struct SUBJECT(pattern) material_fasteners {
     material_section head MEANING("Section of the head, its washer and the sheet it dishes from the middle out, over the radius");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the washer, 0 for a sheet held by hidden clips") USUAL(0.005F, 0.015F);
     float spacing PARAMETER(parameter_unit_meter, 0.01F, 10.0F, "Distance between supports along the ribs") USUAL(0.6F, 1.8F);
@@ -29,7 +29,7 @@ typedef struct material_fasteners {
 #endif
 } material_fasteners;
 
-typedef struct ROLE(finish, 1.0F) material_profile {
+typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_profile {
     material_section section MEANING("Section of one rib in meters");
     material_fasteners fasteners;
     float sheet_length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length a sheet covers along its ribs, 0 for one without end laps") USUAL(1.0F, 12.0F);
@@ -54,7 +54,7 @@ typedef struct ROLE(finish, 1.0F) material_profile {
     STAGE
 } material_profile;
 
-typedef struct ROLE(finish, 0.2F) material_stamping {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_stamping {
     material_section section MEANING("Section across an outline, outside at its right, over the gauge");
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Size that section is formed at: height of a lug or thickness of the sheet cut through, 0 for a plain sheet") USUAL(0.0005F, 0.006F);
     material_fixings rows MEANING("Where the shapes stand on the sheet");
@@ -81,7 +81,7 @@ typedef struct ROLE(finish, 0.2F) material_stamping {
     STAGE
 } material_stamping;
 
-typedef struct ROLE(substance, 0.1F) material_mesh {
+typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mesh {
     material_interlacing strands MEANING("Wires, bars or bonds of the mesh and the order they cross in");
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the wire strands are cut from, 0 for strands of one sheet") USUAL(0.0F, 10.0F);
 #ifdef __METAL_VERSION__
@@ -90,7 +90,7 @@ typedef struct ROLE(substance, 0.1F) material_mesh {
     STAGE
 } material_mesh;
 
-typedef struct ROLE(finish, 0.1F) material_weld {
+typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_weld {
     material_section crown MEANING("Section across the bead over its width, dipping beside it where the toes are undercut");
     material_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
     material_heat_tint tint MEANING("Color the arc left beside the bead, its heat starting to fall from the toe");
@@ -121,7 +121,6 @@ typedef struct ROLE(finish, 0.1F) material_weld {
 
 #include "finishes.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"

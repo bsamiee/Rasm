@@ -67,9 +67,7 @@ public struct ParameterizedAttribute<Input: Sendable, Value: Sendable>: Sendable
 
     package func value(passing input: Input, on target: Element) throws(AccessibilityError) -> Value? { try value(passing: input, reading: target.rawValue, on: target, requiringValue: false) }
 
-    package func observation(
-        passing input: Input, on target: Element, projecting project: @Sendable (Value) -> AttributeValue<Element>?
-    ) throws(AccessibilityError) -> AttributeObservation<Element> {
+    package func observation(passing input: Input, on target: Element, projecting project: @Sendable (Value) -> AttributeValue<Element>?) throws(AccessibilityError) -> AttributeObservation<Element> {
         let (status, raw) = try target.rawValue.answer(to: name, passing: encode(input, target), call: call)
         switch (status, raw) {
         case (.success, nil): return .missing

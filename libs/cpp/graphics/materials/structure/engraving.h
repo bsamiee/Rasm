@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.05F) material_engraving {
+typedef struct ROLE(finish, 0.05F) SUBJECT(relief) material_engraving {
     material_tool_marks_rows tools
         MEANING("Tools in the order they cut, pointed, round or flat, each with its burr and the deepest it goes. The feed steps the passes that clear what is wider than the edge, "
                 "and a tool that stays straight across the line counts its depth from the ground, so a later one finishes what an earlier one cleared");

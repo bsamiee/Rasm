@@ -5,7 +5,7 @@ import { OriginPolicy } from '@rasm/http/policy/origin';
 import { RpcError } from '@rasm/rpc/errors';
 import { PeerRegistry } from '@rasm/rpc/transport/peer-registry';
 import { withCircuitBreaker } from '@rasm/rpc/with-circuit-breaker';
-import { Arbitrary, Array, Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Function, HashMap, Layer, Logger, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Stream, Struct } from 'effect';
+import { Arbitrary, Array, Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Function, HashMap, Layer, Logger, Number, Option, Predicate, Queue, Ref, References, Schedule, Schema, Scope, Stream, Struct } from 'effect';
 import { HttpClient, HttpRouter, HttpServer } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { CircuitBreaker } from 'effect/persistence';
@@ -184,7 +184,7 @@ it.live(
             );
             assert.match(line, /\bpeer=phone\b/v);
             assert.notMatch(line, /requests|sent-in-the-query/v);
-        }).pipe(Effect.provide(Logger.layer([Logger.map(Logger.formatLogFmt, (text) => Queue.offerUnsafe(lines, text))])));
+        }).pipe(Effect.provide(Logger.layer([Logger.map(Logger.formatLogFmt, (text) => Queue.offerUnsafe(lines, text))])), Effect.provideService(References.MinimumLogLevel, 'Debug'));
     }),
 );
 

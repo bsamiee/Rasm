@@ -23,13 +23,13 @@ typedef struct shader_glyph_tile {
     float weight MEANING("Texels the outline grows");
 } shader_glyph_tile;
 
-typedef struct shader_glyph_halo {
+typedef struct SUBJECT(form) shader_glyph_halo {
     float radius MEANING("Texels from the edge at which the glow ends");
     float falloff MEANING("Times the glow halves over that radius");
     float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius after which it fades to nothing");
 } shader_glyph_halo;
 
-typedef struct shader_glyph_solid {
+typedef struct SUBJECT(form) shader_glyph_solid {
     simd_float4 face;
     simd_float4 wall;
     simd_float4 outline;
@@ -105,36 +105,7 @@ typedef struct shader_radial_gauge {
     uint32_t colors;
 } shader_radial_gauge;
 
-// --- [STROKES]
-
-typedef struct shader_stroke_vertex {
-    simd_float2 at;
-    float radius;
-    float along;
-} shader_stroke_vertex;
-
-typedef struct shader_stroke_piece {
-    uint32_t track;
-    uint32_t vertex_index MEANING("First vertex of the segment, all bits set for the quad that resolves the track");
-} shader_stroke_piece;
-
-typedef struct shader_stroke_track {
-    simd_float4 color;
-    simd_float4 highlight;
-    simd_float2 origin;
-    simd_float2 size;
-    simd_uint2 vertices;
-    simd_float2 arrow MEANING("Half the width and half the length of the arrow, 0 for none");
-    simd_float2 tilt MEANING("Lean of the pen on the page, 1 where it lies flat");
-    float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length drawn");
-    float spacing;
-    float pulse_length MEANING("Pixels of a pulse, 0 for none");
-    float pulse_phase;
-    float pulse_feather;
-    float arrow_apex;
-    float pressure_radius MEANING("Radius drawn at full pressure, 0 for even color");
-    uint32_t reserved[3];
-} shader_stroke_track;
+// --- [FLOW]
 
 typedef struct shader_flow_emission {
     simd_float2 extent;
@@ -176,9 +147,6 @@ static_assert(sizeof(shader_reveal_slot) == 12U && alignof(shader_reveal_slot) =
 static_assert(sizeof(shader_glyph_reveal) == 36U && alignof(shader_glyph_reveal) == 4U);
 static_assert(sizeof(shader_group_reveal) == 20U && alignof(shader_group_reveal) == 4U);
 static_assert(sizeof(shader_radial_gauge) == 72U && alignof(shader_radial_gauge) == 8U);
-static_assert(sizeof(shader_stroke_vertex) == 16U && alignof(shader_stroke_vertex) == 8U);
-static_assert(sizeof(shader_stroke_piece) == 8U && alignof(shader_stroke_piece) == 4U);
-static_assert(sizeof(shader_stroke_track) == 112U && alignof(shader_stroke_track) == 16U);
 static_assert(sizeof(shader_flow_emission) == 24U && alignof(shader_flow_emission) == 8U);
 static_assert(sizeof(shader_flow_particle) == 32U && alignof(shader_flow_particle) == 8U);
 static_assert(sizeof(shader_flow_step) == 8U && alignof(shader_flow_step) == 4U);

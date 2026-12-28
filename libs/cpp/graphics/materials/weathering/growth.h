@@ -10,7 +10,7 @@ enum { material_community_layers = 4, material_lobe_splits = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_tone {
+typedef struct SUBJECT(age) material_tone {
     packed_float3 color COLOR("Color of a hiding layer, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face") USUAL(0.3F, 0.95F);
 #ifdef __METAL_VERSION__
@@ -18,7 +18,7 @@ typedef struct material_tone {
 #endif
 } material_tone;
 
-typedef struct material_deposit {
+typedef struct SUBJECT(age) material_deposit {
     material_tone fresh MEANING("The layer as it forms");
     material_tone aged MEANING("What it turns to");
     material_tone dried MEANING("Aged matter where it dries out");
@@ -39,7 +39,7 @@ typedef struct material_deposit {
 #endif
 } material_deposit;
 
-typedef struct material_crust {
+typedef struct SUBJECT(age) material_crust {
     nucleation_sites sites MEANING("Mounds the layer grows in, their growth following that of the layer");
     float relief PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Height of a mound over its radius") USUAL(0.0F, 0.6F);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Most a mound rises, over the thickness of the layer it draws from") USUAL(0.5F, 4.0F);
@@ -51,7 +51,7 @@ typedef struct material_crust {
     float renewal PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in which rain renews the skin between mounds, 0 where it stays");
 } material_crust;
 
-typedef struct material_lobes {
+typedef struct SUBJECT(age) material_lobes {
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of a lobe of the margin, each splitting in two as the colony widens, 0 for a plain margin") USUAL(0.0005F, 0.01F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance behind the front over which lobes stay apart before they grow together") USUAL(0.001F, 0.03F);
     float gap PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Ground left bare between two lobes at the front, over their width") USUAL(0.05F, 0.4F);
@@ -61,7 +61,7 @@ typedef struct material_lobes {
 #endif
 } material_lobes;
 
-typedef struct ROLE(wear, 0.5F) material_growth {
+typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_growth {
     material_deposit matter MEANING("What grows or settles");
     material_fronts fronts MEANING("Its cause and how it spreads, the dose being years");
     material_crust crust MEANING("Texture of its skin");
@@ -106,7 +106,7 @@ static_assert(sizeof(material_deposit) == 104U && sizeof(material_crust) == 52U 
 
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import type { AutomationToolkit } from '@rasm/automation-tools/toolkit';
 import { Action } from '@rasm/macos-automation/action';
-import { Installation } from '@rasm/macos-automation/application/installation';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import { Array, Deferred, Effect, Fiber, Formatter, Option, Record, Ref, Result, Schema, Struct } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
@@ -13,9 +13,7 @@ const decodeSteps = Schema.decodeUnknownEffect(Schema.Struct({ steps: Schema.Str
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { instance, open } = FakeApplication;
-const command = { name: 'do javascript', code: 'miscdosc', parameters: [] };
 const pasteboard = Action.Pasteboard.make({ locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' } });
-const dictionary = Installation.ScriptingDictionary.make({ suite: [], command: [command], class: [], 'record-type': [], 'value-type': [], enumeration: [] });
 const listed = Effect.fnUntraced(function* (toolkit?: NonNullable<Parameters<typeof AutomationToolkit.layerNoDeps>[0]>) {
     const { client } = yield* open({ toolkit });
     return Record.fromIterableBy((yield* client.listTools()).tools, Struct.get('name'));
@@ -99,7 +97,7 @@ it.effect.each([
     { from: 'the options', options: { toolkit: { script: { description: 'Evaluates Sketchbook JavaScript', run: ({ application }, code) => Effect.succeed({ result: Option.some(`${application.name}: ${code}`), written: Result.succeed([]) }) } } }, result: 'Sketchbook: opacity("layer 3")' },
     {
         from: 'the target dictionary',
-        options: { client: { dictionary: () => Effect.succeed(Installation.ScriptingDictionary.make({ ...dictionary, script: Option.some(command) })), execute: ({ arguments: parameters }) => Effect.succeed({ reply: parameters, written: Result.succeed([]) }) } },
+        options: { client: { execute: (request) => Effect.succeed({ reply: request.arguments, written: Result.succeed([]) }) } },
         result: { direct: 'opacity("layer 3")' },
     },
 ] satisfies readonly { readonly from: string; readonly options: NonNullable<Parameters<typeof open>[0]>; readonly result: Schema.Json }[])('passes code unchanged to the script of $from', ({ options, result }) =>
@@ -109,10 +107,10 @@ it.effect.each([
     }),
 );
 
-it.effect('refuses code for a target whose dictionary has no script command', () =>
+it.effect('preserves the native refusal when executing the target’s script command', () =>
     Effect.gen(function* () {
-        const { call } = yield* targeted({ client: { dictionary: () => Effect.succeed(dictionary) } });
-        assert.strictEqual((yield* Effect.flip(call('execute_script', { code: '1 + 1' }))).message, 'No script command in the dictionary of Sketchbook, candidates: do javascript');
+        const { call } = yield* targeted({ client: { execute: () => AutomationError.of({ _tag: 'absent' }, 'Sketchbook script command') } });
+        assert.strictEqual((yield* Effect.flip(call('execute_script', { code: '1 + 1' }))).message, 'Sketchbook script command absent');
     }),
 );
 

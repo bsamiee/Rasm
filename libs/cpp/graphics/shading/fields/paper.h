@@ -16,7 +16,7 @@
 
 typedef enum paper_tooth_limit : uint32_t { paper_tooth_limit_crossings = 8U } paper_tooth_limit;
 
-typedef struct paper_tooth {
+typedef struct SUBJECT(relief) paper_tooth {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Standard deviation of the height the felt and the fibers leave, 0 for a face without them") USUAL(0.0F, 0.0001F);
     packed_float2 size PARAMETER(parameter_unit_meter, 1.0e-6F, 0.05F, "Longest distance between the hollows along the sheet and across it, unlike where fibers lie one way") LANES("along", "across")
         USUAL(0.00005F, 0.003F);

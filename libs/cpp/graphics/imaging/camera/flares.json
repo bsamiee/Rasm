@@ -3,7 +3,12 @@
         "classic": {
             "title": "Classic",
             "source": "Estimated, a glow, a star, a streak, a halo and seven ghosts",
-            "flare": { "dust": { "scale_x": 1.0, "scale_y": 1.0, "octaves": { "roughness": 0.5, "lacunarity": 2.0 }, "dimensions": 3, "basis": "perlin", "perlin": { "fractal": "fbm", "gain": 1.0 } }, "reflected": 1.0, "elements": 5 },
+            "flare": {
+                "lens": { "pupil": { "iris": { "blades": 6, "rotation": 1.0471976, "roundness": 0.0, "squeeze": 1.0, "circumradius": 1.0 }, "axial_color": 0.055 } },
+                "dust": { "scale_x": 1.0, "scale_y": 1.0, "octaves": { "roughness": 0.5, "lacunarity": 2.0 }, "dimensions": 3, "basis": "perlin", "perlin": { "fractal": "fbm", "gain": 1.0 } },
+                "reflected": 1.0,
+                "elements": 5
+            },
             "elements": [
                 { "shape": "glow", "copies": 1, "colors": { "first": 0, "count": 2 }, "light": [2.639, 2.639, 2.639], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.0533, "softness": 0.0178 },
                 { "shape": "star", "copies": 1, "colors": { "first": 2, "count": 2 }, "light": [1.231, 1.231, 1.231], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.5, "falloff": 2.0, "rays": 30.0, "sharpness": 3.0 },
@@ -40,11 +45,18 @@
         },
         "phone": {
             "title": "Phone against the sun",
-            "source": "Blahnik and Voelker, Zeiss 2016, figure 1.12. Spacing and light estimated",
-            "flare": { "reflected": 1.0, "elements": 2 },
+            "source": "Blahnik and Voelker, Zeiss 2016, figure 1.12. Pitch, turn, size and stretch read from the picture within 10 of its pixels, light and the fade beyond the first ring estimated",
+            "flare": { "lens": { "pupil": { "iris": { "blades": 8, "rotation": 0.0, "roundness": 1.0, "squeeze": 1.0, "circumradius": 1.0 }, "axial_color": 0.0 } }, "reflected": 1.0, "elements": 2 },
             "elements": [
                 { "shape": "glow", "copies": 1, "light": [1.6, 1.8, 2.0], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.05, "softness": 0.02 },
-                { "shape": "opening", "copies": 49, "light": [0.12, 0.02, 0.04], "first": 1.0, "last": 1.0, "spacing": 1.0, "pitch": 0.12, "growth": 0.8, "size": 0.012, "softness": 0.01 }
+                { "shape": "opening", "copies": 25, "light": [0.3, 0.1, 0.15], "first": 1.0, "last": 1.0, "spacing": 1.0, "pitch": 0.2, "growth": 0.35, "size": 0.062, "softness": 0.025, "colors": { "first": 0, "count": 5 }, "turn": -0.1 }
+            ],
+            "colors": [
+                [1.0, 1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0, 0.6],
+                [1.0, 1.0, 1.0, 0.2],
+                [1.0, 1.0, 1.0, 0.0]
             ]
         }
     }

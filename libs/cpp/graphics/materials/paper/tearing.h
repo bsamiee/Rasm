@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.3F) material_tearing {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
     field_stroke path MEANING("Line the sheet was torn along. What lies to its right stays");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet torn out where a label, tape or a hand pulled, 0 for none");
     float size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance from one such place to the next across the fibers") USUAL(0.01F, 0.3F);
@@ -34,7 +34,7 @@ typedef struct ROLE(wear, 0.3F) material_tearing {
 
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"

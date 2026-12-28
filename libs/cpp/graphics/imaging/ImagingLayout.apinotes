@@ -25,7 +25,6 @@ Tags:
     - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
     - { Name: Dither_tile, EnumKind: CFClosedEnum }
     - { Name: Palette_limit, EnumKind: CFClosedEnum }
-    - { Name: Code_curve_code, EnumKind: CFClosedEnum }
     - { Name: Threshold_code, EnumKind: CFClosedEnum }
     - { Name: Tone_curve_white, EnumKind: CFClosedEnum }
     - { Name: film_stock_code, EnumKind: CFClosedEnum }
@@ -42,12 +41,8 @@ Tags:
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
     - { Name: Video_drive, EnumKind: CFClosedEnum }
-    - { Name: Glyph_coloring_code, EnumKind: CFClosedEnum }
-    - { Name: imaging_glyph_role, EnumKind: CFClosedEnum }
-    - { Name: imaging_mosaic_arrangement, EnumKind: CFClosedEnum }
-    - { Name: imaging_mosaic_role, EnumKind: CFClosedEnum }
     - { Name: Gradient_kind_code, EnumKind: CFClosedEnum }
-    - { Name: Grid_pattern_code, EnumKind: CFClosedEnum }
+    - { Name: imaging_ornament_color, EnumKind: CFClosedEnum }
     - { Name: Bolt_limit, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_domain_code, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_limit, EnumKind: CFClosedEnum }
@@ -69,7 +64,8 @@ Enumerators:
     - { Name: jpeg_color_code_ratio411, SwiftName: yCbCr411 }
     - { Name: jpeg_color_code_ratio410, SwiftName: yCbCr410 }
     - { Name: lens_face_limit, SwiftName: Lens_prescription.maximumFaces }
-    - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
+    - { Name: imaging_defocus_detail_limit, SwiftName: imaging_defocus.detailLimit }
+    - { Name: convolution_tap_limit, SwiftName: imaging_correlation.tapLimit }
     - { Name: imaging_blur_most_reads, SwiftName: imaging_blur_frame.mostReads }
     - { Name: film_stock_code_vision3_500t, SwiftName: vision3Tungsten500 }
     - { Name: film_stock_code_vision3_250d, SwiftName: vision3Daylight250 }

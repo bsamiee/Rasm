@@ -330,7 +330,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
 
 const isStartingRoute = Schema.is(StartingRoute);
 const isProven = Schema.is(Action.StepOutcome.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']));
-const isUncertain = AutomationError.hasReason('cancelled', 'circuitOpen', 'ended', 'unanswered', 'unansweredMayHaveRun', 'unresponsive');
+const isUncertain = AutomationError.hasReason('atCapacity', 'cancelled', 'circuitOpen', 'deadlineExpired', 'ended', 'pastReplyDeadline', 'unanswered', 'unansweredMayHaveRun', 'unresponsive');
 const isStoredKind = Schema.is(StoredKind);
 const subjectOf = Condition.matchOrElse({ value: (condition): readonly string[] => [condition._tag, condition.at] }, ({ _tag }) => [_tag]);
 const isSameShape = Schema.toEquivalence(InterfaceSnapshot.fields.controls.value.mapFields(Struct.omit(['label', 'options', 'opens'])));

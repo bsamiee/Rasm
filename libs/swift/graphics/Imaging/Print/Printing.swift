@@ -67,20 +67,23 @@ public import ShadingLayout
     public var head: Print_head? = nil
     public var setter: Plate_setter? = nil
     public var exposedRows: Int = 0
+    public var slack: Float = 0.5
+    public var interval: Float = 0
+    public var motion: motion_field = .init()
 
     // --- [PLANS]
 
-    public func plan(of picture: (any MTLTexture)? = nil, reading held: [print_role: any MTLTexture] = [:], writing planes: [print_role: any MTLTexture], window: SIMD2<Int>? = nil) -> Pass.Plan {
+    public func plan(of picture: (any MTLTexture)? = nil, reading held: [print_role: any MTLTexture] = [:], writing planes: [print_role: any MTLTexture], window: SIMD2<Int>? = nil, on stream: Pass.Plan.Stream? = nil) -> Pass.Plan {
         let reading = held.merging([picture].compactMap(\.self).map { (.picture, $0) }) { stated, _ in stated }
         let drawn = [print_role.picture, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
         let shown = planes.first { role, _ in role.rawValue >= print_role.bare_sheet.rawValue && role != .inks }?.value ?? drawn
-        return Pass.Plan(size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, library: .imaging) {
+        return Pass.Plan(size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) {
             [self] request, storage, size, refusal in
             let arena = RecordArena()
             let proof = unsafe Print_proof(
                 process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), columns: UInt32(clamping: drawn?.width ?? 1),
                 rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(), setter: arena.list([setter].compactMap(\.self)), lamp: lamp,
-                sheet: sheet.whole(in: arena))
+                sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
             return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
     }

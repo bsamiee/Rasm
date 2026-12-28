@@ -1,16 +1,16 @@
 #pragma once
 
-#include "chain.h"
 #include "control.h"
 #include "field.h"
-#include "figures.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "noise.h"
+#include "ornament.h"
 #include "pictures.h"
-#include "pressing.h"
 #include "scatter.h"
+#include "section.h"
+#include "shapes.h"
 #include "values.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -26,7 +26,8 @@
     APPLY(shape) \
     APPLY(stroke) \
     APPLY(noise) \
-    APPLY(scatter)
+    APPLY(scatter) \
+    APPLY(ornament)
 
 #define FIELD_KIND(name) field_kind_##name,
 #define FIELD_TYPE_AFTER(name) , field_##name
@@ -94,8 +95,18 @@ struct Field_textures {
     }
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
-        const float3 share(1.0F / metal::max(size, FLT_MIN), 1.0F);
-        return basis == field_basis_frame ? Field_site(at.location() * share, at.time, at.shutter) : at;
+        const float2 whole = metal::max(size, FLT_MIN);
+        const auto shown = [&](const float3 origin, const float3 share) { return Field_site(with<&Field_site::point>(at, at.point - origin).location() * share, at.time, at.shutter); };
+        switch (basis) {
+        case field_basis_site:
+        case field_basis_stock:
+        case field_basis_piece:
+            return at;
+        case field_basis_frame:
+            return shown(float3(0.0F), float3(1.0F / whole, 1.0F));
+        case field_basis_side:
+            return shown(float3(0.5F * size, 0.0F), float3(1.0F / metal::min(whole.x, whole.y)));
+        }
     }
 };
 
@@ -335,5 +346,8 @@ struct Scatter_fields {
         return bilinear(stream, metal::saturate(at(place).point.xy / metal::max(host.extent(), FLT_MIN)) * float2(texture_extent(stream))).xy;
     }
 };
+
+template <typename Types, typename Host>
+Scatter_fields(const device void*, Types, Host, Field_site, metal::float2x3, uint) -> Scatter_fields<Types, Host>;
 
 #endif

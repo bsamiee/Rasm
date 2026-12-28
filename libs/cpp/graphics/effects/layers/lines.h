@@ -17,7 +17,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_layer_wave {
+typedef struct SUBJECT(form) effect_layer_wave {
     packed_float4 turns MEANING("Waves in a turn around the middle, along the outline, in one sweep across the rectangle and through the width of the line");
     packed_float2 heading MEANING("Unit direction of the sweep, right and down");
     float period PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Widths of the line from one wave to the next along the outline, which holds a whole number of them. 0 counts by the turns")
@@ -31,7 +31,7 @@ typedef struct effect_layer_wave {
     float split MEANING("Turns the wave of red runs behind green, and blue ahead") USUAL(0.0F, 0.35F);
 } effect_layer_wave;
 
-typedef struct effect_layer_line {
+typedef struct SUBJECT(form) effect_layer_line {
     effect_layer_wave wave;
     packed_float4 across MEANING("Rectangle a sweep crosses, as origin and size in points. The region itself where it is empty");
     packed_float2 width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across the line at the rest of its wave and at the crest. Lengths in widths count the second") USUAL(0.0F, 16.0F);

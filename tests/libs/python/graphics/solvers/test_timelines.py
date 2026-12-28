@@ -17,7 +17,7 @@ from rasm.bindings.values import Records
 from rasm.solvers.library import SolverLibrary
 from rasm.solvers.simulations import Frame
 from rasm.solvers.timelines import Settings, Timeline
-from rasm.testing.declarations import listed
+from rasm.testing.listings import listed
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------

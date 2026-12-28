@@ -2,7 +2,7 @@
 
 #include "cordage.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -12,7 +12,7 @@ enum { material_bar_cords = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(substance, 0.3F) material_netting {
+typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_netting {
     material_cord_rows cords MEANING("Twine, cord or braid the net is made of, and those that mend it. The first is the one it is tied from");
     material_course_rows knot MEANING("Courses of the cords through a knot, across, down and up in thicknesses of the cord. None where bars are braided or twisted into each other");
     material_strand_stretch_rows stretches MEANING("Stretches of single bars cut out, or mended with another cord");
@@ -41,8 +41,8 @@ typedef struct ROLE(substance, 0.3F) material_netting {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"

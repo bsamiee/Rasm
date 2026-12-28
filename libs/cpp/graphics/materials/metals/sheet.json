@@ -97,6 +97,24 @@
             },
             "gauge": 0.00046
         },
+        "broad_corrugated": {
+            "source": "Lysaght Custom Orb: 762 mm cover over 10 corrugations 16 mm deep, 0.42 mm steel before its zinc, side laps of 1.5 corrugations, end laps of at least 150 mm, screws through the crests. Bends and the 1.2 m between supports are estimates",
+            "base": "corrugated",
+            "section": {
+                "corners": [
+                    { "height": -0.0032, "radius": 0.02 },
+                    { "place": 0.0381, "height": 0.0192, "radius": 0.02 }
+                ]
+            },
+            "sheet_length": 6.0,
+            "sheet_width": 0.762,
+            "end_lap": 0.15,
+            "side_lap": 0.1143,
+            "pitch": 0.0762,
+            "gauge": 0.00047,
+            "fasteners": { "base": "crest_screws", "spacing": 1.2 },
+            "seed": 13
+        },
         "trapezoidal": {
             "section": {
                 "corners": [

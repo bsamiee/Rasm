@@ -1,8 +1,8 @@
 #pragma once
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paper.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -26,7 +26,7 @@ typedef enum Paper_limit { paper_limit_folds = 64U, paper_limit_curls = 8U, pape
 
 // --- [MARKS]
 
-typedef struct Paper_marks {
+typedef struct SUBJECT(age) Paper_marks {
     Scattered_marks scattered;
     float height PARAMETER(parameter_unit_meter, -0.02F, 0.02F, "Height a mark stands over the sheet, below 0 for a dent") USUAL(0.0F, 1.0e-3F);
     float browning PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning inside a mark") USUAL(0.0F, 3.0F);
@@ -41,7 +41,7 @@ ROWS(Paper_marks);
 
 // --- [STOCK]
 
-typedef struct Paper_stock {
+typedef struct SUBJECT(color) Paper_stock {
     metal_sampled_spectrum reflectance MEANING("Reflectance of a thick stack of the bare sheet");
     packed_float3 dye PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Optical density of the stock's own dye, 0 for the sheet as measured") LANES("red", "green", "blue");
     float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.001F, 2.0F, "Weight of a square meter of the sheet") USUAL(0.04F, 0.35F);
@@ -61,7 +61,7 @@ typedef struct Paper_stock {
 
 // --- [ROWS]
 
-typedef struct Paper_curl {
+typedef struct SUBJECT(form) Paper_curl {
     packed_float2 from PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Line the sheet bends at, from the sheet's center. What lies to its left turns up") LANES("across", "down");
     packed_float2 to PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "End of that line") LANES("across", "down");
     packed_float2 radius PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Radius of the bend at either end of that line. Two values turn a corner up as a cone") LANES("from", "to");
@@ -70,7 +70,7 @@ typedef struct Paper_curl {
 
 ROWS(Paper_curl);
 
-typedef struct Paper_waves {
+typedef struct SUBJECT(form) Paper_waves {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the height, the height of one wrinkle, or half the depth of a flute") USUAL(0.0F, 2.0e-3F);
     float width PARAMETER(parameter_unit_meter, 1.0e-4F, 1.0F, "Distance between waves");
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of a wave, 0 for flutes that run evenly across the sheet");
@@ -82,7 +82,7 @@ ROWS(Paper_waves);
 
 // --- [PRESSING]
 
-typedef struct Paper_plate_mark {
+typedef struct SUBJECT(relief) Paper_plate_mark {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the plate from the sheet's center") LANES("across", "down");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width and height of the plate, 0 for none") LANES("width", "height");
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the plate on the sheet");
@@ -92,7 +92,7 @@ typedef struct Paper_plate_mark {
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tooth it pressed flat");
 } Paper_plate_mark;
 
-typedef struct Paper_rubbing {
+typedef struct SUBJECT(age) Paper_rubbing {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Distance between the tracks of a baren, spoon or bone folder, 0 for none") USUAL(1.0e-3F, 4.0e-3F);
     float swing PARAMETER(parameter_unit_meter, 1.0e-3F, 0.5F, "Radius of the arcs the hand rubbed in") USUAL(0.02F, 0.08F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Depth of a track") USUAL(0.0F, 4.0e-5F);
@@ -101,7 +101,7 @@ typedef struct Paper_rubbing {
 
 // --- [LOSS]
 
-typedef struct Paper_burn {
+typedef struct SUBJECT(age) Paper_burn {
     packed_float4 sides PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth burned away from each edge") LANES("left", "top", "right", "bottom");
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of a hole burned through, from the sheet's center") LANES("across", "down");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean radius of that hole, 0 for none");
@@ -117,14 +117,14 @@ typedef struct Paper_burn {
     float flake_lift PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height to which the edges of a flake curl") USUAL(0.0F, 1.5e-3F);
 } Paper_burn;
 
-typedef struct Paper_age {
+typedef struct SUBJECT(age) Paper_age {
     packed_float3 color COLOR("Color white paper takes after one unit of browning");
     float yellowing PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning of the whole sheet by its own acid");
     float edge PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning added at the edges, where air and light reach first");
     float edge_reach PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Distance over which that fades");
 } Paper_age;
 
-typedef struct Paper_punches {
+typedef struct SUBJECT(form) Paper_punches {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Radius of a filing hole, 0 for none");
     float spacing PARAMETER(parameter_unit_meter, 1.0e-3F, 0.5F, "Distance between holes down the left edge");
     float inset PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance of the holes from the left edge");
@@ -133,7 +133,7 @@ typedef struct Paper_punches {
 
 // --- [SHEET]
 
-typedef struct Paper_sheet {
+typedef struct SUBJECT(relief) Paper_sheet {
     packed_float2 size PARAMETER(parameter_unit_meter, 1.0e-4F, 100.0F, "Width and height of the whole sheet") LANES("width", "height");
     uint32_t fold_count SUPPLIED("Rows of Sheet_crease that follow this record in the same buffer, in the order of folding");
     uint32_t curl_count SUPPLIED("Rows of Paper_curl after them");
@@ -166,7 +166,7 @@ typedef struct Whole_sheet {
     Paper_marks_rows marks MEANING("Stains, drops, runs, pleats, ridges, bubbles and specks, in the order they came to the sheet");
 } Whole_sheet;
 
-typedef struct Imaging_sheet_light {
+typedef struct SUBJECT(relief) Imaging_sheet_light {
     Sheet_light light;
     float texel_size PARAMETER(parameter_unit_meter, 1.0e-7F, 0.1F, "Width of sheet one pixel shows");
     float highest PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Height of the tallest flap or fold over the sheet around it, for which shadows are sought. 0 for none");

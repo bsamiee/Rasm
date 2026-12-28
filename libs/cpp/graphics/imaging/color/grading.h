@@ -1,9 +1,9 @@
 #pragma once
 
 #include "graphics/imaging/masks/selection.h"
+#include "graphics/shading/color/transfers.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "transfers.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
@@ -12,6 +12,10 @@
 #include "measures.h"
 #include "records.h"
 #include "tone.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,6 +50,11 @@ typedef struct Imaging_exposure {
     packed_float3 stops MEANING("Stops of light added to red, green and blue");
 } Imaging_exposure;
 
+typedef struct Imaging_transfer {
+    shading_transfer curve;
+    uint32_t inverted MEANING("1 turns codes into light, 0 light into codes");
+} Imaging_transfer;
+
 typedef struct Primary_parameters {
     packed_float3 offset;
     float anchor;
@@ -62,10 +71,28 @@ typedef struct Primary_parameters {
     float preserve_hue MEANING("Share of the hue a power on each channel keeps");
 } Primary_parameters;
 
-typedef enum __attribute__((enum_extensibility(closed))) Grading_limit : uint32_t { grading_limit_zones = 16U } Grading_limit;
+typedef struct SUBJECT(color) imaging_tone_zone {
+    float red PARAMETER(parameter_unit_one, 0.01F, 1.99F, "Light of the zone in red, darker below 1 and brighter above") USUAL(0.5F, 1.5F);
+    float green PARAMETER(parameter_unit_one, 0.01F, 1.99F, "The same in green") USUAL(0.5F, 1.5F);
+    float blue PARAMETER(parameter_unit_one, 0.01F, 1.99F, "The same in blue") USUAL(0.5F, 1.5F);
+    float master PARAMETER(parameter_unit_one, 0.01F, 1.99F, "The same in all three, after them") USUAL(0.5F, 1.5F);
+    float start PARAMETER(parameter_unit_one, -10.0F, 10.0F, "Level where the zone starts, and the middle of the midtones. Stops from middle gray in the linear style, codes in the others");
+    float width PARAMETER(parameter_unit_one, -10.0F, 10.0F, "Levels the zone takes, and for shadows and highlights the level where it is whole");
+} imaging_tone_zone;
+
+typedef struct SUBJECT(color) imaging_tone_zones {
+    imaging_tone_zone blacks;
+    imaging_tone_zone shadows;
+    imaging_tone_zone midtones;
+    imaging_tone_zone highlights;
+    imaging_tone_zone whites;
+    float contrast PARAMETER(parameter_unit_one, 0.01F, 1.99F, "Steepness of the scale about middle gray, eased off toward both ends") USUAL(0.5F, 1.5F);
+} imaging_tone_zones;
+
+enum { imaging_tone_table_width = 9, imaging_tone_table_rows = 24 };
 
 typedef struct Tone_parameters {
-    metal_table_texture zones;
+    metal_table_texture zones MEANING("Curves of the zones, as imaging_tone_zones_table writes them");
     Grading_style_parameters style;
     uint32_t zone_count;
 } Tone_parameters;
@@ -93,7 +120,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Imaging_selective_view 
     imaging_selective_view_matte MEANING("The selection alone, as light")
 } Imaging_selective_view;
 
-typedef struct Imaging_selective_grade {
+typedef struct SUBJECT(color) Imaging_selective_grade {
     packed_float4 tint MEANING("Light the selection is mixed toward, its share in the last channel");
     float turn MEANING("Turns the hue moves");
     float chroma PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factor on chroma") USUAL(0.0F, 2.0F);
@@ -116,7 +143,7 @@ typedef struct Imaging_color_move {
     packed_float3 reach MEANING("Oklab distance at which the change has faded, in lightness, in chroma and across hue. Infinity takes all of an axis along");
 } Imaging_color_move;
 
-typedef struct Imaging_color_moves {
+typedef struct SUBJECT(color) Imaging_color_moves {
     uint32_t count
         MEANING("Moves that follow, each applied to what the ones before it left. Two colors never change places. Where a reach is far shorter than its way, a color stops short of its goal");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the change");
@@ -127,7 +154,7 @@ typedef struct Ink_change {
     float black MEANING("Density added to every channel");
 } Ink_change;
 
-typedef struct Selective_color_parameters {
+typedef struct SUBJECT(color) Selective_color_parameters {
     metal_table_texture families MEANING("One texel for each hue family, its ink change, and in the second row its center in turns, ascending, where 0 is magenta and 1/6 is red");
     uint32_t count MEANING("Hue families, 0 to change neutrals alone");
     Ink_change whites;
@@ -164,21 +191,59 @@ typedef struct Ramp_parameters {
 } Ramp_parameters;
 
 static_assert(sizeof(Grading_style_parameters) == 84U && alignof(Grading_style_parameters) == 4U);
-static_assert(sizeof(Imaging_exposure) == 12U && alignof(Imaging_exposure) == 4U);
+static_assert(sizeof(Imaging_exposure) == 12U && alignof(Imaging_exposure) == 4U && sizeof(Imaging_transfer) == 236U && alignof(Imaging_transfer) == 4U);
 static_assert(sizeof(Primary_parameters) == 92U && alignof(Primary_parameters) == 4U);
+static_assert(sizeof(imaging_tone_zone) == 24U && alignof(imaging_tone_zone) == 4U && sizeof(imaging_tone_zones) == 124U && alignof(imaging_tone_zones) == 4U);
 static_assert(sizeof(Tone_parameters) == 96U && alignof(Tone_parameters) == 8U);
 static_assert(sizeof(Rgb_curve_parameters) == 96U && alignof(Rgb_curve_parameters) == 8U);
 static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_parameters) == 8U);
 static_assert(sizeof(Imaging_hue_space) == 4U && sizeof(Imaging_selective_view) == 4U && sizeof(Imaging_color_moves_limit) == 4U);
 static_assert(sizeof(Imaging_selective_grade) == 160U && alignof(Imaging_selective_grade) == 4U);
 static_assert(sizeof(Imaging_color_move) == 36U && alignof(Imaging_color_move) == 4U && sizeof(Imaging_color_moves) == 8U && alignof(Imaging_color_moves) == 4U);
-static_assert(sizeof(Grading_limit) == 4U && alignof(Grading_limit) == 4U);
 static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
 static_assert(sizeof(Selective_color_parameters) == 104U && alignof(Selective_color_parameters) == 8U);
 static_assert(sizeof(Wheels_parameters) == 84U && alignof(Wheels_parameters) == 4U);
 static_assert(sizeof(Ramp_parameters) == 40U && alignof(Ramp_parameters) == 8U);
 
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET imaging_tone_zones imaging_tone_zones_linear SOURCE("OpenColorIO, GradingTone, linear style") = {
+    .blacks = {1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 4.0F},
+    .shadows = {1.0F, 1.0F, 1.0F, 1.0F, 2.0F, -7.0F},
+    .midtones = {1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 8.0F},
+    .highlights = {1.0F, 1.0F, 1.0F, 1.0F, -2.0F, 9.0F},
+    .whites = {1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 8.0F},
+    .contrast = 1.0F
+};
+
+PRESET imaging_tone_zones imaging_tone_zones_log SOURCE("OpenColorIO, GradingTone, logarithmic style") = {
+    .blacks = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.4F},
+    .shadows = {1.0F, 1.0F, 1.0F, 1.0F, 0.5F, 0.0F},
+    .midtones = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.6F},
+    .highlights = {1.0F, 1.0F, 1.0F, 1.0F, 0.3F, 1.0F},
+    .whites = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.5F},
+    .contrast = 1.0F
+};
+
+PRESET imaging_tone_zones imaging_tone_zones_video SOURCE("OpenColorIO, GradingTone, video style") = {
+    .blacks = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.4F},
+    .shadows = {1.0F, 1.0F, 1.0F, 1.0F, 0.6F, 0.0F},
+    .midtones = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.7F},
+    .highlights = {1.0F, 1.0F, 1.0F, 1.0F, 0.2F, 1.0F},
+    .whites = {1.0F, 1.0F, 1.0F, 1.0F, 0.5F, 0.5F},
+    .contrast = 1.0F
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+[[gnu::nothrow]] MEANING("Writes the curves of the zones that change anything to rows of imaging_tone_table_width texels, imaging_tone_table_rows at most, and gives the zone_count of Tone_parameters")
+uint32_t imaging_tone_zones_table(imaging_tone_zones zones, Grading_style_code style, packed_float4* _Nonnull texels);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
 
 #ifdef __METAL_VERSION__
 template <bool Inverse>
@@ -295,7 +360,7 @@ template <typename Table>
 [[gnu::always_inline]] inline auto tone_zones_from(const float3 color, const Tone_parameters parameters, const Table zones) -> float3 {
     const auto graded = [&] {
         const float3 encoded = styled<false>(parameters.style, color);
-        const float3 result = fold(Steps<grading_limit_zones>(metal::min(parameters.zone_count, zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
+        const float3 result = fold(Steps<imaging_tone_table_rows / 4>(metal::min(parameters.zone_count, zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
             const uint row = 4U * zone;
             return zone_curve(zone_curve(held, table_lanes(zones, row + uint3(0U, 1U, 2U))), table_lanes(zones, uint3(row + 3U)));
         });
@@ -401,6 +466,8 @@ inline auto selective_color_from(const float3 color, const Selective_color_param
 inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters) -> float3 { return selective_color_from(color, parameters, parameters.families); }
 
 inline auto exposure_applied(const float3 color, const Imaging_exposure exposure) -> float3 { return color * metal::exp2(float3(exposure.stops)); }
+
+inline auto transferred(const float3 color, const Imaging_transfer step) -> float3 { return transfer_applied(color, step.curve, step.inverted != 0U); }
 
 inline auto primary_applied(const float3 color, const Primary_parameters parameters) -> float3 {
     const float3 power = float3(parameters.power);

@@ -10,6 +10,7 @@
 
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
@@ -33,24 +34,21 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32
 } viewport_paper;
 
 typedef struct viewport_mark {
-    hatch_family family
-        MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern and their pen in points. Its line and repeat are those at the origin of the plane the marks lie on");
+    hatch_family family MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern and their pen in points");
     packed_float4 ink;
     uint32_t material MEANING("Material marked, viewport_every_surface for each");
     uint32_t cut MEANING("Cutting plane whose surfaces are marked, counted from 1, 0 for surfaces no plane opened, viewport_every_surface for all");
-    int32_t lines MEANING("Numbers of the lines through the origin on the planes that face across and up of the frame, as the family holds that of the frame")[2];
-    int32_t repeats MEANING("Numbers of the repeats that begin there. A new start of a pattern that grows moves by lines and repeats its largest step divides")[2];
 } viewport_mark;
 
-typedef struct viewport_marks {
+typedef struct SUBJECT(form) viewport_marks {
     shading_camera_view camera;
-    viewport_plane frame MEANING("Plane the marks lie on. Their pattern starts at its origin");
+    viewport_plane frame MEANING("Plane the marks lie on. A plan works it out from the first sheet");
     viewport_paper paper;
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the picture, so a finer picture draws the same marks") USUAL(0.25F, 1.0F);
     float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Length of one unit of the pattern, in points on the screen") USUAL(0.000001F, 1.0F);
     float least PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points below which a unit of the pattern grows by its next step. 0 keeps one size at every distance") USUAL(0.0F, 32.0F);
     float growth PARAMETER(parameter_unit_one, 2.0F, INFINITY, "Whole number a unit grows by at each step, so that lines stay where they are") USUAL(2.0F, 10.0F);
-    float steps PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Steps a unit may grow by, infinity for any number. A pattern moved by a repeat of its last step looks the same at every one");
+    float steps PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Steps a unit may grow by, infinity for as many as the view asks for");
     float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least share of the wider step across a pixel the narrower one counts for, so marks stay apart at a glancing angle") USUAL(0.1F, 0.5F);
     float sharpness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Power by which one plane of the frame gives way to the next on a turning surface. 0 changes at once") USUAL(0.0F, 16.0F);
     float softness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Units of the pattern over which an edge of a mark fades") USUAL(0.0F, 0.5F);
@@ -66,17 +64,27 @@ typedef struct viewport_marks {
 } viewport_marks;
 
 #ifndef __METAL_VERSION__
-typedef struct viewport_marking {
+typedef struct viewport_sheet {
+    double origin MEANING("Place in the world the patterns on it start at, however far that lies from the view")[3];
+    double across MEANING("Unit direction to the right on the sheet")[3];
+    double up MEANING("Unit direction up the sheet, square to the one across")[3];
+} viewport_sheet;
+
+typedef struct SUBJECT(form) viewport_marking {
     viewport_marks marks;
     const viewport_mark* _Nonnull rows;
-    const viewport_plane* _Nullable cuts MEANING("Planes of the section, for marks that lie in each cut");
-    uint32_t cut_count;
+    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut. None for marks on the picture");
+    double scene MEANING("Place in the world that positions and the camera are measured from, which has to lie beside the view")[3];
+    double visible PARAMETER(parameter_unit_meter, 0.0, INFINITY, "Height of the view at what it looks at, which bounds how far a pattern grows. 0 where every start lies beside the view");
+    uint32_t sheet_count;
     uint32_t reserved;
 } viewport_marking;
+
+static_assert(sizeof(viewport_sheet) == 72U && alignof(viewport_sheet) == 8U);
 #endif
 
-static_assert(sizeof(viewport_mark) == 164U && alignof(viewport_mark) == 4U);
-static_assert(__builtin_offsetof(viewport_mark, ink) == 124U && __builtin_offsetof(viewport_mark, material) == 140U);
+static_assert(sizeof(viewport_mark) == 140U && alignof(viewport_mark) == 4U);
+static_assert(__builtin_offsetof(viewport_mark, ink) == 116U && __builtin_offsetof(viewport_mark, material) == 132U);
 static_assert(sizeof(viewport_marks) == 304U && alignof(viewport_marks) == 4U);
 static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 232U && __builtin_offsetof(viewport_marks, ground) == 256U);
 
@@ -84,6 +92,11 @@ static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_off
 
 #ifdef __METAL_VERSION__
 namespace viewport {
+
+static inline auto whole_power(const uint base, const uint exponent) -> uint {
+    constexpr uint bits = 7U;
+    return fold(Steps<bits>(), uint2(1U, base), [&](const uint bit, const uint2 held) { return uint2((exponent >> bit & 1U) != 0U ? held.x * held.y : held.x, held.y * held.y); }).x;
+}
 
 template <typename Plate>
 [[gnu::always_inline]] static inline auto held_apart(const float2 point, const metal::float2x2 step, const viewport_marks marks, const Plate plate) -> float4 {
@@ -93,16 +106,17 @@ template <typename Plate>
     const float pixel = metal::max(0.5F * (sides.x - sides.y), marks.aspect * wide);
     const float ratio = metal::max(marks.growth, 2.0F);
     const float level = metal::clamp(metal::log2(metal::max(marks.least / marks.pixel * pixel / marks.unit, FLT_MIN)) / metal::log2(ratio), 0.0F, metal::floor(marks.steps));
-    const auto drawn = [&](const float size) {
-        const metal::float2x2 across = step * (1.0F / size);
+    const auto drawn = [&](const float held) {
+        const float grown = metal::powr(ratio, held);
+        const metal::float2x2 across = step * (1.0F / (marks.unit * grown));
         const float reach = metal::length(across[0]) + metal::length(across[1]);
         const float spread = metal::max(safe_div(marks.softness, reach, 1.0F), 1.0F);
-        return plate(point / size, across * spread, int(metal::round(metal::min(size / marks.unit, 0x1p30F))));
+        return plate(point / (marks.unit * grown), across * spread, grown, whole_power(uint(ratio), uint(marks.steps - held)));
     };
-    const float size = marks.unit * metal::powr(ratio, metal::floor(level));
-    const float share = metal::smoothstep(0.0F, 1.0F, metal::fract(level));
-    const float4 fine = drawn(size);
-    return share > 0.0F ? metal::mix(fine, drawn(size * ratio), share) : fine;
+    const float finer = metal::floor(level);
+    const float share = metal::smoothstep(0.0F, 1.0F, level - finer);
+    const float4 fine = drawn(finer);
+    return share > 0.0F ? metal::mix(fine, drawn(finer + 1.0F), share) : fine;
 }
 
 template <typename Mark>
@@ -118,24 +132,26 @@ template <typename Mark>
     return sharpness > 0.0F && peak > FLT_MIN ? blended() : mark(facing.x == peak ? 0U : facing.y == peak ? 1U : 2U);
 }
 
-static inline auto started(const viewport_mark mark, const uint axis, const int grown, const float pixel) -> hatch_family {
-    const int2 first = axis < 2U ? int2(mark.lines[axis], mark.repeats[axis]) : int2(mark.family.line, mark.family.repeat);
-    return with<&hatch_family::line, &hatch_family::repeat, &hatch_family::pen>(mark.family, first.x / grown, first.y / grown, mark.family.pen / pixel);
-}
-
 template <typename Records>
-[[gnu::always_inline]] static inline auto marked(const viewport_marks marks, const Records rows, constant viewport_plane* const cuts, const Surface surface, const uint2 pixel, const float darkness)
-    -> float4 {
+[[gnu::always_inline]] static inline auto marked(
+    const viewport_marks marks, const Records rows, constant viewport_plane* const cuts, constant hatch_start* const starts, const Surface surface, const uint2 pixel, const float darkness) -> float4 {
     const bool cut = marks.paper == viewport_paper_cut && surface.identity.cut > 0U;
     const viewport_plane sheet = cut ? viewport_plane(cuts[surface.identity.cut - 1U]) : marks.frame;
     const metal::float3x3 frame(float3(sheet.across), float3(sheet.up), sheet.normal());
-    const auto laid = [&](const uint axis, const float2 point, const metal::float2x2 step) {
-        return held_apart(point, step, marks, [&](const float2 at, const metal::float2x2 across, const int grown) {
+    const auto laid = [&](const uint side, const float2 point, const metal::float2x2 step) {
+        return held_apart(point, step, marks, [&](const float2 at, const metal::float2x2 across, const float grown, const uint parts) {
             return fold(Steps<viewport_most_marks>(marks.count), premultiply(float4(marks.ground)), [&](const uint index, const float4 held) {
                 const viewport_mark mark = rows[index];
                 const bool chosen = (mark.material == viewport_every_surface || mark.material == surface.identity.material) && (mark.cut == viewport_every_surface || mark.cut == surface.identity.cut);
                 const auto inked = [&] {
-                    return source_over(held, premultiply(float4(mark.ink), hatch_coverage(started(mark, axis, grown, marks.pixel), at, across, darkness, branch(marks.seed, index))));
+                    return source_over(held,
+                        premultiply(float4(mark.ink),
+                            hatch_coverage(with<&hatch_family::pen>(mark.family, mark.family.pen / marks.pixel),
+                                at,
+                                across,
+                                darkness,
+                                branch(marks.seed, index),
+                                hatch_grown(starts[side * marks.count + index], grown, parts))));
                 };
                 return chosen ? inked() : held;
             });
@@ -146,7 +162,7 @@ template <typename Records>
             const float3 held = way * frame;
             return axis == 0U ? held.yz : axis == 1U ? held.xz : held.xy;
         };
-        return laid(axis, project(surface.position - float3(sheet.origin)), metal::float2x2(project(surface.across), project(surface.down)));
+        return laid(cut ? 2U + surface.identity.cut : axis, project(surface.position - float3(sheet.origin)), metal::float2x2(project(surface.across), project(surface.down)));
     };
     const auto shown = [&] { return laid(2U, marks.pixel * shading::sample_position(pixel) * float2(1.0F, -1.0F), metal::float2x2(float2(marks.pixel, 0.0F), float2(0.0F, -marks.pixel))); };
     switch (marks.paper) {

@@ -8,7 +8,7 @@ import { CoreFoundation } from '@rasm/darwin/core-foundation';
 import { Ffi } from '@rasm/darwin/ffi';
 import { Launchd } from '@rasm/darwin/launchd';
 import { Processes } from '@rasm/darwin/processes';
-import { DateTime, Duration, Effect, FileSystem, Layer, Option, Record, Stream, Struct } from 'effect';
+import { DateTime, Duration, Effect, FileSystem, Layer, Option, Record, Stream } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -46,6 +46,15 @@ const activate =
         return 0;
     };
 
+const descriptors = (open: ReturnType<Launchd['Service']['activate']>) =>
+    Effect.map(open, (result) => Option.map(result, (listeners) => listeners.map(({ fd, transfer }) => {
+        transfer();
+        return fd;
+    })));
+
+const activateSockets = (job: Option.Option.Value<Effect.Success<Launchd['Service']['current']>>) =>
+    Effect.map(Effect.all(Record.map(job.sockets, (socket) => descriptors(socket.activate))), Record.getSomes);
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', (suite) => {
@@ -67,7 +76,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
                 Option.map(job.address, ({ host, port }) => ({ host: String(host), port })),
                 { host: '127.0.0.1', port: 8765 },
             );
-            assert.deepStrictEqual(job.sockets, {});
+            assert.deepStrictEqual(yield* activateSockets(job), {});
         }),
     );
 
@@ -141,7 +150,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
             const listed = Int32Array.of(19, 27);
             vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation(activate(native, listed));
             const freed = vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
-            assertSome(yield* launchd.activate('Web'), [19, 27]);
+            assertSome(yield* descriptors(launchd.activate('Web')), [19, 27]);
             assert.deepStrictEqual(freed.mock.calls, [[native.ffi.getRawPointer(listed)]]);
         }),
     );
@@ -171,9 +180,9 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
             vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
             const called = vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...rest) => activate(native, name === 'Admin' ? Int32Array.of(19, 27) : Int32Array.of(31))(name, ...rest));
             const { launchd } = yield* launchJob(() => ({ 'demo.plist': { ...JOB, Sockets: { Admin: { SockServiceName: '81' }, Web: { SockServiceName: '80' } } } }));
-            const first = yield* launchd.current;
-            const second = yield* launchd.current;
-            assert.deepStrictEqual(Option.map(first, Struct.get('sockets')), Option.some({ Admin: [19, 27], Web: [31] }));
+            const first = yield* Effect.flatMap(launchd.current, Effect.fromOption);
+            const second = yield* Effect.flatMap(launchd.current, Effect.fromOption);
+            assert.deepStrictEqual(yield* activateSockets(first), { Admin: [19, 27], Web: [31] });
             assert.strictEqual(second, first);
             assert.strictEqual(called.mock.calls.length, 2);
         }),
@@ -185,8 +194,8 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
             const native = yield* Ffi;
             vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
             vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...rest) => (name === 'Second' ? activate(native, Int32Array.of(19))(name, ...rest) : constants.errno.ESRCH));
-            const { sockets } = yield* current(() => ({ 'demo.plist': { ...JOB, Sockets: { First: { SockPathName: '/var/run/first' }, Second: { SockPathName: '/var/run/second' } } } }));
-            assert.deepStrictEqual(sockets, { Second: [19] });
+            const job = yield* current(() => ({ 'demo.plist': { ...JOB, Sockets: { First: { SockPathName: '/var/run/first' }, Second: { SockPathName: '/var/run/second' } } } }));
+            assert.deepStrictEqual(yield* activateSockets(job), { Second: [19] });
         }),
     );
 });

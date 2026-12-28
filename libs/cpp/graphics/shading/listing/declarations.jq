@@ -98,14 +98,16 @@ def member($records; $enumerations; $scalars; $fields; $held): ($held and ($fiel
             per_piece: ($notes.per_piece | if . then true else null end), names: (if $notes.surface != null then "surface" elif $notes.word != null then "word" else $notes.entry[0] end)}
             | if .scalar == "float32" and ($notes | unstated) and ($operands | not) then error("states no limits") else . end
         elif $record != null then if $notes == {} and ($operands | not) and ($record.fields | bare and any(.[]; $scalars[.type].scalar == "float32")) then error("holds bare numbers and states no meaning") else ($notes | limits(null)) + {kind: "part", part: $type} end
-        else error("holds a \($type), which has no complete declaration") end)
+        else error("holds a \($type), neither a scalar of parameter.h nor a record declared in full") end)
     + (if $notes.supplied != null then {supplied: true} else {} end) + (if $notes.counts != null then {counts: $notes.counts[0]} else {} end);
 
 def paths: split("\n") - [""];
 
-def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>[^:]*):(?<line>\\d+):(?:.*\\} (?<type>\\w+);|(?<indent> +)\"(?<key>[^\"]+)\".*)$")) as $place ({homes: {}, stated: {}};
+def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>[^:]*):(?<line>\\d+):(?:.*\\} (?<type>\\w+);|(?<indent> +)\"(?<key>[^\"]+)\".*)$")) as $place ({homes: {}, lines: {}};
     if $place.type != null then .homes[$place.type] = $place.path
-    else (if $place.indent | length == 4 then .record = $place.key else . end) | .stated[if $place.indent | length == 4 then .record else "\(.record).\($place.key)" end] = "\($place.path):\($place.line)" end);
+    else (if $place.indent | length == 4 then .key = $place.key else . end) | .lines[$place.path][if $place.indent | length == 4 then .key else "\(.key).\($place.key)" end] = $place.line end);
+
+def stated_at($documents; $lines): reduce ($documents[] | .path as $path | .content | to_entries[] | .key as $record | ($record, (.value | objects | keys[] | "\($record).\(.)")) | {key: ., $path, line: ($lines[$path][.] // $lines[$path][$record] // 1)}) as $stated ({}; .[$stated.key] = "\($stated.path):\($stated.line)");
 
 def accepted(faults): [faults] | unique | if . == [] then . else map("\(.)\n") | add | halt_error end;
 
@@ -119,7 +121,7 @@ def book($given; joined): $given.documents as $documents | {own: ($given.own | p
     operations: [declared("FunctionDecl")[].name],
     codes: [$enumerations.parameter_unit.cases[].notes.ucum[0]],
     homes: $places.homes,
-    stated: $places.stated,
+    stated: stated_at($documents; $places.lines),
     own: $named.own,
     chosen: (reduce ($documents[] | select(.path | owned($named)) | .content | to_entries[]) as $stated ({}; .[$stated.key] += ($stated.value | keys? // []))),
     packages: ($given.packages | paths),
@@ -128,7 +130,7 @@ def book($given; joined): $given.documents as $documents | {own: ($given.own | p
     documents: (reduce $documents[].content as $document ({}; . * $document) | with_entries(select($records[.key] != null)))
 } | .homes as $homes | .chosen as $chosen | .documents as $documents | .fields = (
     def members($name; $supplied): ($records[$name] // error("\($name) has no complete declaration")) as $record
-        | [$record.fields[] | select(.name != "reserved" and .pointer == 0 and (.type | IN("uint64_t", "size_t") | not)) | (if $supplied then .notes.supplied //= [""] else . end) | . as $field
+        | [$record.fields[] | select(.name != "reserved" and .pointer == 0 and (.type | IN("uint64_t", "size_t", "double") | not)) | (if $supplied then .notes.supplied //= [""] else . end) | . as $field
             | {key: .name, value: (try member($records; $enumerations; $scalars; $record.fields; $documents[$name] == null) catch {refused: "\($homes[$name]):\($field.line): error: \($name).\($field.name) \(.)"})}] | from_entries;
     def reached($name; $supplied): if has($name) then . else members($name; $supplied) as $members
         | .[$name] = $members | reduce (($members[] | select($supplied or (.supplied | not)) | .part // empty), ($documents[$name] // {} | .. | objects | .stage? | strings | select($records[.] != null))) as $part (.; reached($part; $supplied)) end;

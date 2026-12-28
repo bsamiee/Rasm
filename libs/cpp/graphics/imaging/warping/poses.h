@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Warp_shake {
+typedef struct SUBJECT(motion) Warp_shake {
     packed_float2 amplitude MEANING("Deviation of the place of the picture right and down, in short sides. It rarely strays past three of them");
     float rotation PARAMETER(parameter_unit_radian, 0.0F, 6.2831853F, "Deviation of its turn about its middle") USUAL(0.0F, 0.03F);
     float zoom PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Deviation of its size, in doublings") USUAL(0.0F, 0.07F);
@@ -52,9 +52,8 @@ static inline float warp_trembled(const Warp_shake shake, const uint32_t lane, c
     return warp_blended(warp_shaken(shake, lane, shake.sway, seconds), warp_shaken(shake, lane + 4U, shake.tremor, seconds), shake.tremble);
 }
 
-MEANING("Way the picture moves at a time, right and down in short sides, then the cosine and sine of its turn over its size")
-
-static inline packed_float4 warp_shake_pose(const Warp_shake shake, const double seconds) {
+MEANING("Way the picture moves at a time, right and down in short sides, then the cosine and sine of its turn over its size") static inline packed_float4 warp_shake_pose(
+    const Warp_shake shake, const double seconds) {
     const float angle = shake.rotation * warp_blended(warp_trembled(shake, 2U, seconds), warp_shaken(shake, 0U, shake.sway, seconds), shake.coupling);
     const float scale = __builtin_exp2f(-shake.zoom * warp_trembled(shake, 3U, seconds));
     const packed_float4 pose = {

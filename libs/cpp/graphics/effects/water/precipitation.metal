@@ -1,5 +1,4 @@
 #include "graphics/effects/scene.h"
-#include "graphics/effects/volumes/shade.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
@@ -7,6 +6,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "graphics/shading/visibility.h"
 #include "precipitation.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -339,7 +339,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const bool parallel = camera.lens.kind == shading_camera_projection_orthographic;
     const uint near = parallel ? 1U : 1U + uint(facing[faces.y] > seam * greatest) + uint(facing[faces.z] > seam * greatest);
     const uint sheets = frame.sheets + 1U;
-    const Depth_shade above{frame.shelter, shelter, 0.0F};
+    const shading::Depth_shade above{frame.shelter, shelter, 0.0F};
 
     const auto opened = [&](const uint group) __attribute__((always_inline)) {
         const uint population = group / (near * sheets);

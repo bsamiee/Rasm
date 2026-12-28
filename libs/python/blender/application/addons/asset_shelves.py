@@ -2,21 +2,20 @@
 
 from collections.abc import Callable
 from functools import partial, wraps
-from typing import Literal, TYPE_CHECKING
+from typing import Literal, override, TYPE_CHECKING
 
 import bpy
-from expression import option
+from expression import Ok, option
 
 from rasm.addons.addon import Addon
-from rasm.addons.layout.items import Content, drawing, Keyed
-from rasm.addons.operators.calls import OperatorCall, PopupTarget
-from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType, polled
+from rasm.addons.layout.items import Content, drawing
+from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind
+from rasm.addons.operators.operator import Call, Operator, OperatorType, polled
 from rasm.addons.operators.results import OperatorResult
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.conditions import Condition
-from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -25,7 +24,7 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class AssetShelf(Keyed, frozen=True, kw_only=True):
+class AssetShelf(PopupClass, frozen=True, kw_only=True):
     """Shelf of assets in an editor, or in a popover while no editor is stated.
 
     `filters` names the types of data-block shown, and `assets` tests each asset. `activate` runs on a click and `drag` on a drag, `False` refusing one.
@@ -44,21 +43,18 @@ class AssetShelf(Keyed, frozen=True, kw_only=True):
     condition: Condition | None = None
 
     @property
-    def target(self) -> PopupTarget:
-        """Shelf as buttons and shortcuts open it."""
-        return PopupTarget.shelf(self.key)
+    @override
+    def kind(self) -> PopupKind:
+        """Opens as a popover."""
+        return PopupKind.SHELF
 
-    @property
-    def popup(self) -> OperatorCall:
-        """Opens the shelf at the pointer from a shortcut."""
-        return OperatorCall(self.target)
-
+    @override
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires the click and drag operators and what the menu reaches, then the shelf class."""
-        return (*declared_by((self.activate, self.drag, *self.menu)), Interface(lambda: drawing(addon, self.menu).map(partial(self._class, addon))))
+        return (*declared_by((self.activate, self.drag, *self.menu)), Interface(lambda: Ok((self._class(addon),))))
 
-    def _class(self, addon: Addon, menu: Draw[BpyStruct], /) -> tuple[type[bpy.types.AssetShelf]]:
-        name, assets, active = self.target.idname(addon), self.assets, self.active
+    def _class(self, addon: Addon, /) -> type[bpy.types.AssetShelf]:
+        name, assets, active, menu = self.target.idname(addon), self.assets, self.active, drawing(addon, self.menu)
 
         def asset_poll(_cls: type[bpy.types.AssetShelf], asset: bpy.types.AssetRepresentation | None) -> bool:
             return asset is not None and (assets is None or assets(asset))
@@ -82,7 +78,7 @@ class AssetShelf(Keyed, frozen=True, kw_only=True):
             **({} if self.preview_size is None else {"bl_default_preview_size": self.preview_size}),
             **polled(self.condition),
         }
-        return (type(name, (bpy.types.AssetShelf,), members),)
+        return type(name, (bpy.types.AssetShelf,), members)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

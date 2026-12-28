@@ -39,7 +39,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_burn_role 
     MEANING("Light the film lets through, 1 for no film, with the share of film in alpha. Another picture shows through the hole where its light is laid under by that share")
 } imaging_film_burn_role;
 
-typedef struct Imaging_film_burn_lamp {
+typedef struct SUBJECT(age) Imaging_film_burn_lamp {
     packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Hottest place of the lamp from the middle of the frame");
     float beam PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+5F, "Deviation of the lamp's spot on the film") USUAL(500.0F, 1.0e+4F);
     float pace PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Speed of the burn against the clock") USUAL(0.25F, 8.0F);
@@ -53,7 +53,7 @@ typedef struct Imaging_film_burn_lamp {
     float unevenness_size PARAMETER(parameter_unit_micrometer, 10.0F, 1.0e+5F, "Size of those places");
 } Imaging_film_burn_lamp;
 
-typedef struct Imaging_film_burn_dyes {
+typedef struct SUBJECT(age) Imaging_film_burn_dyes {
     packed_float3 failing PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Heat at which half of the cyan, magenta and yellow dye is gone");
     packed_float3 residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each dye that no heat takes");
     float crusting PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of that heat from crust to crust") USUAL(0.0F, 0.5F);
@@ -63,7 +63,7 @@ typedef struct Imaging_film_burn_dyes {
     float streaks PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the brown in streaks that run toward the hottest place") USUAL(0.0F, 0.6F);
 } Imaging_film_burn_dyes;
 
-typedef struct Imaging_film_burn_blisters {
+typedef struct SUBJECT(pattern) Imaging_film_burn_blisters {
     float boiling PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the first blisters rise");
     float bursting PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the last wall between two blisters has broken");
     float size PARAMETER(parameter_unit_micrometer, 1.0F, 5000.0F, "Median diameter of the largest blisters") USUAL(30.0F, 400.0F);
@@ -76,7 +76,7 @@ typedef struct Imaging_film_burn_blisters {
     float crumbling PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of that net") USUAL(0.0F, 1.0F);
 } Imaging_film_burn_blisters;
 
-typedef struct Imaging_film_burn_emulsion {
+typedef struct SUBJECT(age) Imaging_film_burn_emulsion {
     float loosening PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the emulsion comes off the base inside a thin dark line, where blisters crowd and their walls thicken");
     float melting PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the emulsion melts and its blisters press against each other");
     float clearing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the melted emulsion that runs off and leaves clear base");
@@ -89,7 +89,7 @@ typedef struct Imaging_film_burn_emulsion {
     float grain PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Density of the grain a softened emulsion shows");
 } Imaging_film_burn_emulsion;
 
-typedef struct Imaging_film_burn_support {
+typedef struct SUBJECT(age) Imaging_film_burn_support {
     float softening PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the film softens and buckles. It leaves focus there, and has settled back by the heat of the first blisters");
     float swelling PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Height the softened film swells out of focus") USUAL(0.0F, 500.0F);
     float defocus PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Blur for each um out of focus, the reciprocal of the f-number");
@@ -113,7 +113,7 @@ typedef struct Imaging_film_burn {
     Imaging_film_burn_support support;
 } Imaging_film_burn;
 
-typedef struct Imaging_film_burning {
+typedef struct SUBJECT(age) Imaging_film_burning {
     double seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot at which the picture is seen");
     double before PARAMETER(
         parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot in the picture drawn before this one, whose burn goes on here. A time after this one makes the burn from its start");

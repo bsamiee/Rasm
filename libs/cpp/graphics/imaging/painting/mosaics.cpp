@@ -215,7 +215,6 @@ auto directions(Plan& plan, const Commission& order, const Outlined& outlined) -
 }
 
 auto along_rows(Plan& plan, const Commission& order, const Outlined& outlined, const scheduling_resource& tesserae) -> Resource {
-    const auto& work = order.work;
     const auto grid = Stripe_grid::over(order.whole.extent[0], order.whole.extent[1], 2.0F * order.laying.half_extent.y, order.finer);
     const auto solved = stripes(plan, solved_rows(order.work), grid, directions(plan, order, outlined), order.supplied(plan, imaging_mosaic_role_detail), {.outlines = outlined.outlines});
     return plan.run({.function = "imaging_mosaic_rows"}, tesserae, order.reads({solved.stripes, solved.waves}));
@@ -350,8 +349,10 @@ auto planned(const imaging_mosaic& work, const scheduling_request& request) -> s
         };
         const auto colors =
             plan.run({.function = "imaging_mosaic_colors"}, laid.table, set({table(imaging_mosaic_role_glasses), table(imaging_mosaic_role_borders), laid.tesserae, laid.contours, sums}));
-        plan.output({.function = "imaging_mosaic"}, as_role(imaging_mosaic_role_shown, order.image), set({order.picture, laid.pieces, laid.edges, colors}));
-        plan.output({.function = "imaging_mosaic_surface"}, as_role(imaging_mosaic_role_surface, plan.picture(scheduling_format_rgba16_float)), set({laid.pieces, laid.edges, colors}));
+        const auto wanted = [&](imaging_mosaic_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
+        plan.output({.function = "imaging_mosaic"},
+            std::array{wanted(imaging_mosaic_role_shown, scheduling_format_any), wanted(imaging_mosaic_role_surface, scheduling_format_rgba16_float)},
+            set({order.picture, laid.pieces, laid.edges, colors}));
         return std::move(plan);
     });
 }

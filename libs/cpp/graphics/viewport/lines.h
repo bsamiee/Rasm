@@ -96,7 +96,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_field : uint32
     viewport_field_attribute MEANING("Number each vertex carries")
 } viewport_field;
 
-typedef struct viewport_level {
+typedef struct SUBJECT(form) viewport_level {
     viewport_plane plane MEANING("Plane a distance is taken from");
     packed_float4 light MEANING("Point of a lamp with w at 1, or the direction toward a far light with w at 0");
     viewport_field field;
@@ -109,7 +109,7 @@ typedef struct viewport_level {
 
 // --- [DRAWING]
 
-typedef struct viewport_lines {
+typedef struct SUBJECT(form) viewport_lines {
     uint32_t bodies PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Bodies drawn");
     uint32_t edges MEANING("Edges of all bodies");
     uint32_t triangles MEANING("Triangles of all bodies");
@@ -130,7 +130,7 @@ typedef struct viewport_lines {
 } viewport_lines;
 
 #ifndef __METAL_VERSION__
-typedef struct viewport_drawing {
+typedef struct SUBJECT(form) viewport_drawing {
     viewport_lines lines;
     viewport_section section;
     const viewport_pen* pens;

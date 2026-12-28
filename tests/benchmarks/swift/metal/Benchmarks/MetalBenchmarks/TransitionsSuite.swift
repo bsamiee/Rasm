@@ -83,10 +83,10 @@ internal func registerTransitions() {
         return TransitionMaps(sourceDepth: depths[0], destinationDepth: depths[1])
     }
 
-    [32, 192].forEach { count in
-        registerMetalWorkload("ShardTransition.encode", tags: ["shards": "\(count)"]) { resolution async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            return crossing(try await ShardTransition(count: count, seed: 7).prepare(on: surfaces.device), on: surfaces, reading: TransitionMaps())
-        }
+    [UInt32(8), 16].forEach { radials in
+        let pane = PictureTransition<effect_transition_shatter>.breakingPane.with { pane in pane.geometry.cracks.radials = radials }
+        register(pane, ["preset": "breakingPane", "radials": "\(radials)"])
     }
+
+    register(PictureTransition<effect_transition_shatter>.blast, ["preset": "blast"])
 }

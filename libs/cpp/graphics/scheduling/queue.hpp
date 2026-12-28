@@ -274,8 +274,6 @@ public:
 
     auto device() const -> id<MTLDevice>;
 
-    auto compiler() const -> id<MTL4Compiler>;
-
     auto memory() const -> Memory;
 
     auto usage() const -> scheduling_usage;

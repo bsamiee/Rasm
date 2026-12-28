@@ -145,20 +145,28 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
             Match.orElse(element),
         );
         const { shots = [], captures = [], opened = Effect.succeed([]), ...drawn } = subject;
-        yield* Effect.forkScoped(duration === undefined ? Effect.void : reportElapsed(duration));
+        yield* duration === undefined ? Effect.void : Effect.forkScoped(reportElapsed(duration));
         const captured = yield* Effect.forEach(
             shots,
-            Effect.fnUntraced(function* ({ snapshot: { instance, state: before }, source }, index) {
+            Effect.fnUntraced(function* ({ snapshot: { instance, state }, source }, index) {
                 const recorded = UndefinedOr.map(movie, (url) => ({ movie: ShownImages.movieUrl(url, index) }));
                 const mode: Capture['mode'] = duration === undefined ? { _tag: 'still', annotations: labels, text } : { _tag: 'recording', keyFrameLimit: keyFrameLimit ?? keyFrames, duration, ...recorded };
-                const { frames, ...outcome } = yield* client.capture({ instance, source, longestSide: Option.some(longestSide), mode });
-                const current = Option.flatMap(yield* Effect.option(client.instances.get), (instances) => instances.get(instance));
-                const state = Option.match(current, { onNone: () => before, onSome: Struct.get('state') });
-                return { instance, frames: yield* ShownImages.show(source, frames, { instance, state, before }), ...outcome, ...(frames.some(Result.isSuccess) && recorded) };
+                const capture = client.capture({ instance, source, longestSide: Option.some(longestSide), mode });
+                const { frames, ...outcome } = yield* shots.length === 1 ? capture : capture.pipe(Effect.orElseSucceed((failure): typeof Capture.Outcome.Type => ({ frames: [Result.fail(AutomationError.classify(failure))] })));
+                return { instance, before: state, source, frames, ...outcome, ...(frames.some(Result.isSuccess) && recorded) };
             }),
             { concurrency: 'unbounded' },
         );
-        return { captures: [...captures, ...captured], elements: yield* opened, ...drawn, ...(yield* hostState(captured.map(Struct.get('instance')))) } satisfies Shown;
+        const listed = yield* Array.isReadonlyArrayEmpty(captured) ? Effect.succeedNone : Effect.option(client.instances.get);
+        const shown = yield* Effect.forEach(
+            captured,
+            Effect.fnUntraced(function* ({ instance, before, source, frames, ...outcome }) {
+                const latest = Option.flatMap(listed, (instances) => instances.get(instance));
+                const state = Option.match(latest, { onNone: () => before, onSome: Struct.get('state') });
+                return { instance, frames: yield* ShownImages.show(source, frames, { instance, state, before }), ...outcome };
+            }),
+        );
+        return { captures: [...captures, ...shown], elements: yield* opened, ...drawn, ...(yield* hostState(shown.map(Struct.get('instance')))) } satisfies Shown;
     }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

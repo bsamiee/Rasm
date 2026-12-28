@@ -1,4 +1,4 @@
-"""Project liquid onto a receiver and follow its runoff."""
+"""Tools that stain a surface: what a source throws straight onto it, and what runs down it from there."""
 
 from math import pi
 from typing import Annotated
@@ -7,12 +7,11 @@ import bpy
 import msgspec.structs
 
 from rasm.materials.surfaces.inputs import Factor
-from rasm.materials.weathering.deposition import accumulated
-from rasm.materials.weathering.events import Crossing, Fate, Load, Packet, Received, ZERO
+from rasm.materials.weathering.events import Crossing, Fate, Load, Packet, placed_normal, Received, ZERO
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, multiply_matrices, transform_point
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.expressions.values import boolean_math, clamp, Expr, float_to_integer, Input, math, positive, vector_math
+from rasm.nodes.expressions.values import boolean_math, clamp, Expr, float_to_integer, Input, math, mix, positive, vector_math
 from rasm.nodes.expressions.zones import foreach_zone, repeat_zone
 from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, named_attribute, POSITION, store_named_attribute
 from rasm.nodes.geometry.meshes import (
@@ -248,7 +247,7 @@ def flown(emitters: Expr, packet: Packet, release: Release, discharge: Discharge
 
 def guided(landed: Expr, packet: Packet, film: Film, site: Site, /) -> tuple[Expr, Expr, Expr, Expr]:
     """Divides each landing among the guide curves in reach, and returns what no guide took and the receiver with the wet and the dried part of the strokes the rest paints."""
-    support = switch(compare("GREATER_THAN", film.support, 0.0), site.radius * 0.5, math("MULTIPLY", film.support, site.scale))
+    support = switch(compare("GREATER_THAN", film.support, 0.0), site.radius * 0.5, film.support * site.scale)
     cyclic = Expr.of(bpy.types.GeometryNodeInputSplineCyclic, socket_type=bpy.types.NodeSocketBool)
     bore = Expr.of(bpy.types.GeometryNodeInputRadius)
     routes = separate_geometry(object_geometry(film.guides, site.frame), boolean_math("NOT", cyclic), domain="CURVE")
@@ -319,11 +318,42 @@ def washed(mesh: Expr, arrivals: Expr, film: Film, gravity: Input, site: Site, /
         mesh, left = capture_attribute(mesh, "FACE", {"moving": wet - kept, "peak": math("MAXIMUM", held.peak, wet - kept), "kept": held.kept + kept})
         return Wash(mesh=mesh, **left)
 
-    steps = float_to_integer(positive(math("MULTIPLY", film.travel, site.scale)) / stride, rounding_mode="CEILING")
+    steps = float_to_integer(positive(film.travel * site.scale) / stride, rounding_mode="CEILING")
     return repeat_zone(steps, Wash(mesh=mesh, moving=face["Arrived"], peak=face["Arrived"], kept=ZERO), advanced)
 
 
-# --- [GROUP]
+# --- [GROUPS]
+
+
+def accumulated(geometry: Expr, attribute: Input, coverage: Expr, /) -> Expr:
+    """Covers part of what an attribute leaves bare."""
+    return store_named_attribute(geometry, attribute, mix(clamp(coverage), named_attribute(attribute), 1.0))
+
+
+@node_group(bpy.types.GeometryNodeTree, members={"is_tool": True, "is_modifier": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.deposit"})
+def deposition(
+    geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
+    source: Annotated[Input, bpy.types.NodeSocketObject],
+    reach: Annotated[Input, bpy.types.NodeSocketVectorTranslation],
+    attribute: Annotated[Input, bpy.types.NodeSocketString],
+    *,
+    blocker: Annotated[Input, bpy.types.NodeSocketObject] = None,
+    source_mask: Annotated[Input, bpy.types.NodeSocketString] = "",
+    amount: Annotated[Input[float], bpy.types.NodeSocketFloatFactor] = 1.0,
+    falloff: Annotated[Input[float], bpy.types.NodeSocketFloatFactor] = 0.0,
+    incidence: Annotated[Input[float], bpy.types.NodeSocketFloatFactor] = 0.0,
+) -> Expr:
+    """Accumulate directional exposure with source masking, occlusion and optional receiving incidence."""
+    receiver = self_object_transform()
+    frame = combine_transform(translation=-transform_point((0.0, 0.0, 0.0), receiver))
+    offset = vector_math("SCALE", reach, -1.0)
+    position = transform_point(POSITION, multiply_matrices(frame, receiver))
+    hit = raycast(object_geometry(source, frame), position, offset, named_attribute(source_mask, default=1.0))
+    shield = raycast(object_geometry(blocker, frame), position, offset, INDEX)
+    visible = boolean_math("AND", hit, boolean_math("OR", boolean_math("NOT", shield), shield.at("Hit Distance") > hit.at("Hit Distance") * (1.0 - 1e-5)))
+    facing = clamp(vector_math("DOT_PRODUCT", vector_math("NORMALIZE", placed_normal(receiver, "Normal")), vector_math("NORMALIZE", offset)))
+    received = clamp(amount) * clamp(hit.at("Attribute")) * (1.0 - clamp(falloff) * hit.at("Hit Distance") / vector_math("LENGTH", offset))
+    return accumulated(geometry, attribute, switch(visible, 0.0, received * mix(incidence, 1.0, facing)))
 
 
 @node_group(bpy.types.GeometryNodeTree, members={"is_tool": True, "is_modifier": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.runoff"})
@@ -368,8 +398,8 @@ def runoff(
         frame=frame,
         scale=scale,
         pitch=math("MAXIMUM", discharge.resolution, 1e-5),
-        radius=positive(math("MULTIPLY", film.width, scale)),
-        intake=positive(math("MULTIPLY", film.intake, scale)),
+        radius=positive(film.width * scale),
+        intake=positive(film.intake * scale),
         absorption=positive(film.uptake) * clamp(named_attribute(film.uptake_mask, default=1.0)),
         blockers=object_geometry(release.blocker, frame),
     )
@@ -398,4 +428,4 @@ def runoff(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Discharge", "Film", "Release", "runoff"]
+__all__ = ["Discharge", "Film", "Release", "deposition", "runoff"]

@@ -6,7 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
@@ -20,7 +20,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_joint {
+typedef struct SUBJECT(joints) material_joint {
     float recess PARAMETER(parameter_unit_meter, -0.02F, 0.2F, "Depth behind the faces it meets, overfilled below 0") USUAL(0.0F, 0.01F);
     float hollow PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Further depth at the middle, a bead below 0") USUAL(-0.005F, 0.005F);
     float fullness PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Exponent of the hollow: 1 a V, 2 round, more flatter");
@@ -32,14 +32,14 @@ typedef struct material_joint {
 #endif
 } material_joint;
 
-typedef struct ROLE(join, 1.0F) material_joint_filler {
+typedef struct ROLE(join, 1.0F) SUBJECT(joints) material_joint_filler {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the joint the second surface fills");
     uint32_t joint WORD("Joint it fills, every joint where none is stated");
     material_joint section MEANING("Shape of its face and how deep that lies");
     JOIN
 } material_joint_filler;
 
-typedef struct ROLE(finish, 0.5F) material_pointing {
+typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
     material_mix mortar;
     material_joint joint;
     float missing PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Share of the joint its mortar fell out of") USUAL(0.0F, 0.1F);

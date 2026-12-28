@@ -3,7 +3,7 @@
 #include "fibers.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -46,8 +46,8 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(form) material_hairs {
 #ifdef __METAL_VERSION__
 
 #include "cloth.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

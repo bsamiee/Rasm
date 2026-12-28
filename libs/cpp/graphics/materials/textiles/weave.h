@@ -10,9 +10,9 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -30,7 +30,7 @@ enum { material_float_yarns = 32 };
 
 // --- [YARN_SYSTEMS]
 
-typedef struct material_yarns {
+typedef struct SUBJECT(pattern) material_yarns {
     material_yarn yarn;
     float pitch PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Distance from one yarn to the next") USUAL(0.0002F, 0.003F);
     float count_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of log yarn count between threads, measured in length per unit mass") USUAL(0.0F, 0.35F);
@@ -48,7 +48,7 @@ typedef struct material_yarns {
 
 ROWS(material_yarns);
 
-typedef struct material_selvage {
+typedef struct SUBJECT(form) material_selvage {
     float width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the cloth from its left edge at the origin to its right one, 0 for cloth without edges") USUAL(0.1F, 3.0F);
     float fringe PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of weft left standing past the outermost end, 0 where the shuttle turned back into the cloth") USUAL(0.0F, 0.02F);
     uint32_t rib PARAMETER(parameter_unit_one, 0, 32, "Ends and picks that rise together at the edge, 1 for plain weave and 2 for a basket edge, 0 for the weave of the cloth");
@@ -58,7 +58,7 @@ typedef struct material_selvage {
 
 // --- [WEAVE]
 
-typedef struct ROLE(substance, 0.02F) material_weave {
+typedef struct ROLE(substance, 0.02F) SUBJECT(pattern) material_weave {
     material_yarns warp MEANING("Yarns along y");
     material_yarns weft MEANING("Yarns along x");
     material_yarns_rows creel MEANING("Further yarns the orders name");

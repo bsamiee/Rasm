@@ -21,7 +21,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES, StructureType
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
-from rasm.nodes.trees.writes import recalled, remembered, writable_members
+from rasm.nodes.trees.declarations import recalled, remembered, writable_members
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.iterables import grouped
@@ -156,7 +156,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
         """Removes the items the last write found no declaration for, which a rollback could not bring back."""
         stored = self.stored or ()
         self._remove(binding.identifier for binding in stored if binding.address is None)
-        self.node[self.slot] = msgspec.json.encode(tuple(binding for binding in stored if binding.address is not None))
+        remembered(self.node, self.slot, tuple(binding for binding in stored if binding.address is not None), None)
 
     def _remove(self, dropped: Iterable[str], /) -> None:
         seq.iter(lambda held: self.items.remove(self.live[held]))(dropped)

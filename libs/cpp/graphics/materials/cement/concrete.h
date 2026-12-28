@@ -4,7 +4,7 @@
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -21,7 +21,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_cement {
+typedef struct SUBJECT(form) material_cement {
     float water PARAMETER(parameter_unit_one, 0.2F, 1.2F, "Weight of water over that of cement, less leaving a darker, closer and harder paste") USUAL(0.35F, 0.65F);
     float hydration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cement that set before the face dried out, low where it was left uncured") USUAL(0.5F, 0.9F);
     float dryness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of its water the skin lost before it set, below 0 where water rose to it and left weak pale fines") USUAL(-0.4F, 0.25F);
@@ -30,7 +30,7 @@ typedef struct material_cement {
 #endif
 } material_cement;
 
-typedef struct material_batch {
+typedef struct SUBJECT(variation) material_batch {
     packed_float3 tint TINT("Color of its paste over that of the matrix");
     float share SHARE("Lifts, or sheets where the wall was poured at once, cast from it");
     uint32_t name WORD("Name of the batch");
@@ -38,7 +38,7 @@ typedef struct material_batch {
 
 ROWS(material_batch);
 
-typedef struct ROLE(substance, 1.5F) material_concrete {
+typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     material_matrix matrix MEANING("Hardened paste at half its weight of water with four fifths of the cement set, its skin what the form closed over the sand, as smooth as its lining, its relief "
                                    "that of the face a tear leaves");
     material_cement cement;

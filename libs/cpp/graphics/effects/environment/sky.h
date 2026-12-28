@@ -20,7 +20,7 @@ enum { shader_sky_most_samples = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct shader_sky_medium {
+typedef struct SUBJECT(light) shader_sky_medium {
     simd_float3 ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light the ground sends back");
     simd_float3 rayleigh PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light the air scatters along a meter at sea level. 5.8e-6, 13.6e-6 and 33.1e-6 on Earth");
     simd_float3 ozone PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light ozone takes along a meter where it is densest");
@@ -32,7 +32,7 @@ typedef struct shader_sky_medium {
     float aerosol_asymmetry PARAMETER(parameter_unit_one, -0.99F, 0.99F, "Lean of light scattered by haze") USUAL(0.7F, 0.9F);
 } shader_sky_medium;
 
-typedef struct shader_sky_air {
+typedef struct SUBJECT(light) shader_sky_air {
     shader_sky_medium medium;
     simd_float3 irradiance PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, INFINITY, "Light of the sun above the air");
     simd_float3 sun MEANING("Unit direction toward the sun, y up");

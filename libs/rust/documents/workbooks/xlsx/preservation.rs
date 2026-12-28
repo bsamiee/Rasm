@@ -15,14 +15,11 @@ pub fn append<D>(sheet: &mut WorksheetMut<'_>, table: &str, source: &Range<D>) -
 where D: CellType + DataType {
     let (top, left) = source.start().unwrap_or_default();
     let mut rows = (top..=u32::MAX).zip(source.rows());
-    rows.next().map_or(Ok(None), |(row, header)| {
+    rows.next().map_or(Ok(None), |(header_row, header)| {
         let columns = (left..=u32::MAX)
             .zip(header)
             .map(|(column, data)| {
-                data.get_string().filter(|name| !name.trim().is_empty()).ok_or_else(|| WorkbooksError::Header {
-                    row,
-                    source: DeError::Custom(format!("column {column} needs a nonempty text header")),
-                })
+                data.get_string().filter(|name| !name.trim().is_empty()).ok_or_else(|| WorkbooksError::Header { row: header_row, source: DeError::Custom(format!("column {column} needs a nonempty text header")) })
             })
             .collect::<Result<Vec<_>, _>>()?;
         let values = rows.flat_map(|(row, values)| (left..=u32::MAX).zip(values).map(move |(column, data)| encode((row, column), data))).collect::<Result<Vec<_>, _>>()?;
@@ -60,9 +57,7 @@ fn encode(at @ (row, column): (u32, u32), data: &impl DataType) -> Result<CellVa
 
 // --- [CALCULATION]
 
-pub fn replace_ranges<'source, D>(
-    book: &mut Workbook, ranges: impl IntoIterator<Item = (&'source str, (u32, u32), &'source Range<D>)>,
-) -> Result<(), WorkbooksError>
+pub fn replace_ranges<'source, D>(book: &mut Workbook, ranges: impl IntoIterator<Item = (&'source str, (u32, u32), &'source Range<D>)>) -> Result<(), WorkbooksError>
 where D: 'source + CellType + DataType {
     let system = book.engine().config.date_system;
     let epoch = date_to_serial_for(DateSystem::Excel1900, &try_serial_to_date_for(system, 0.0).map_err(IoError::from)?);
@@ -71,9 +66,13 @@ where D: 'source + CellType + DataType {
 }
 
 pub fn revise<'source, D>(
-    source: Arc<[u8]>, options: XlsxRecalculateOptions, ranges: impl IntoIterator<Item = (&'source str, (u32, u32), &'source Range<D>)>,
+    source: Arc<[u8]>,
+    options: XlsxRecalculateOptions,
+    ranges: impl IntoIterator<Item = (&'source str, (u32, u32), &'source Range<D>)>,
 ) -> Result<XlsxRecalculateResult, WorkbooksError>
-where D: 'source + CellType + DataType {
+where
+    D: 'source + CellType + DataType,
+{
     let mut ranges = ranges.into_iter().filter(|&(_, _, range)| !range.is_empty()).peekable();
     match ranges.peek() {
         None => recalculate_xlsx_bytes(&source, options).map_err(WorkbooksError::from),
@@ -86,9 +85,7 @@ where D: 'source + CellType + DataType {
     }
 }
 
-fn replacements<'range, D>(
-    (system, epoch): (DateSystem, f64), sheet: &'range str, (top, left): (u32, u32), data: &'range Range<D>,
-) -> impl Iterator<Item = Result<XlsxCellEdit, WorkbooksError>>
+fn replacements<'range, D>((system, epoch): (DateSystem, f64), sheet: &'range str, (top, left): (u32, u32), data: &'range Range<D>) -> impl Iterator<Item = Result<XlsxCellEdit, WorkbooksError>>
 where D: CellType + DataType {
     let (source_row, source_column) = data.start().unwrap_or_default();
     data.cells().map(move |(down, across, data)| {
@@ -97,7 +94,7 @@ where D: CellType + DataType {
         let (row, col) = u32::try_from(target.0).and_then(|row| u32::try_from(target.1).map(|col| (row, col))).map_err(|source| WorkbooksError::Coordinate { cell: target, source })?;
         let write = |error| with_cell_context(error, sheet, row, col);
         let value = Value::from_cell((source_row + down, source_column + across), data)?.excel().map_err(write)?;
-        let date = |serial: f64| {
+        let serial_date = |serial: f64| {
             let serial = serial - epoch;
             validate_excel_serial(system, serial).map(|()| XlsxCellContent::Number(serial)).map_err(|error| with_cell_context(error, sheet, row, col))
         };
@@ -106,14 +103,11 @@ where D: CellType + DataType {
             Value::Number(value) => Ok(XlsxCellContent::Number(value)),
             Value::Text(value) => Ok(XlsxCellContent::Text(value.to_owned())),
             Value::Boolean(value) => Ok(XlsxCellContent::Boolean(value)),
-            Value::DateTime(value) => date(excel_date(value).map_err(write)?.to_excel()),
-            Value::Date(value) => date(excel_date(value).map_err(write)?.to_excel()),
+            Value::DateTime(value) => serial_date(excel_date(value).map_err(write)?.to_excel()),
+            Value::Date(value) => serial_date(excel_date(value).map_err(write)?.to_excel()),
             Value::Time(value) => Ok(XlsxCellContent::Number(excel_date(value).map_err(write)?.to_excel())),
             Value::Duration(value) => Ok(XlsxCellContent::Number(value.div_duration_f64(DAY))),
-            Value::Error(error) => Err(IoError::Unsupported {
-                feature: "literal error edit".to_owned(),
-                context: format!("{sheet} row {row}, column {col}, {error}"),
-            }),
+            Value::Error(error) => Err(IoError::Unsupported { feature: "literal error edit".to_owned(), context: format!("{sheet} row {row}, column {col}, {error}") }),
             Value::Empty => Ok(XlsxCellContent::Clear),
         }?;
         Ok(XlsxCellEdit { sheet: sheet.to_owned(), row, col, content })

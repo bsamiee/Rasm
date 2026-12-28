@@ -22,23 +22,20 @@ fn aliases_and_associations_share_the_unicode_file_specification() -> Result<(),
     let page = structure.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
     let stamp: Timestamp = "2026-10-09T10:11:12Z".parse()?;
     let payload = b"payload\0".repeat(42);
-    let document = add(
-        &document,
-        [
-            Embedding {
-                filename: "資料.pdf",
-                bytes: payload.clone(),
-                names: &["b", "étude"],
-                associated_with: &[Scope::Document, Scope::Page(0)],
-                relationship: Some(b"CustomSource"),
-                media_type: Some(b"application/pdf"),
-                description: Some("原稿"),
-                modified: Some(stamp),
-                ..
-            },
-            Embedding { filename: "資料.pdf", bytes: b"another attachment".to_vec(), associated_with: &[Scope::Page(0)], .. },
-        ],
-    )?;
+    let document = add(&document, [
+        Embedding {
+            filename: "資料.pdf",
+            bytes: payload.clone(),
+            names: &["b", "étude"],
+            associated_with: &[Scope::Document, Scope::Page(0)],
+            relationship: Some(b"CustomSource"),
+            media_type: Some(b"application/pdf"),
+            description: Some("原稿"),
+            modified: Some(stamp),
+            ..
+        },
+        Embedding { filename: "資料.pdf", bytes: b"another attachment".to_vec(), associated_with: &[Scope::Page(0)], .. },
+    ])?;
     let document = Document::new(document.bytes().to_vec(), None)?;
     let files = read(&document)?;
     assert_eq!(files.len(), 2);
@@ -57,20 +54,20 @@ fn aliases_and_associations_share_the_unicode_file_specification() -> Result<(),
     assert_eq!(files[1].locations, [associated(page)]);
     assert_eq!(files[1].files.first().bytes()?.as_ref(), b"another attachment");
 
-    let reduced = remove(&document, |attachment| attachment.locations.contains(&Location::Name("b".to_owned())))?;
-    let files = read(&reduced)?;
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].locations, [associated(page)]);
-    assert_eq!(files[0].files.first().bytes()?.as_ref(), b"another attachment");
+    let reduced = remove(&document, |entry| entry.locations.contains(&Location::Name("b".to_owned())))?;
+    let remaining = read(&reduced)?;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].locations, [associated(page)]);
+    assert_eq!(remaining[0].files.first().bytes()?.as_ref(), b"another attachment");
     Ok(())
 }
 
 #[test]
 fn repeated_default_names_preserve_every_distinct_file() -> Result<(), Failure> {
     let document = raw_pdf([b""])?;
-    let file = |text: &str| Embedding { filename: "資料.csv", bytes: text.as_bytes().to_vec(), .. };
-    let document = add(&document, [file("first")])?;
-    let document = add(&document, [file("second"), file("third")])?;
+    let embedding = |text: &str| Embedding { filename: "資料.csv", bytes: text.as_bytes().to_vec(), .. };
+    let document = add(&document, [embedding("first")])?;
+    let document = add(&document, [embedding("second"), embedding("third")])?;
     let files = read(&document)?;
     let contents = files.iter().map(|file| Ok((file.locations.as_slice(), file.files.first().name.as_deref(), file.files.first().bytes()?.into_owned()))).collect::<Result<Vec<_>, Failure>>()?;
     assert_eq!(contents, [
@@ -116,10 +113,11 @@ fn existing_payload_has_distinct_association_roles_without_losing_its_name() -> 
 #[test]
 fn a_portfolio_round_trips_custom_columns_typed_cells_and_sort_order() -> Result<(), Failure> {
     let document = raw_pdf([b""])?;
-    let document = add(&document, [
-        Embedding { filename: "surface.pdf", bytes: document.bytes().to_vec(), names: &["面"], .. },
-        Embedding { filename: "material.csv", bytes: b"alloy,mass\n6061,42".to_vec(), .. },
-    ])?;
+    let document = add(&document, [Embedding { filename: "surface.pdf", bytes: document.bytes().to_vec(), names: &["面"], .. }, Embedding {
+        filename: "material.csv",
+        bytes: b"alloy,mass\n6061,42".to_vec(),
+        ..
+    }])?;
     let mut settings = Collection::default();
     settings.initial_document = Some("面".to_owned());
     settings.view = "T".to_owned();
@@ -144,7 +142,10 @@ fn a_portfolio_round_trips_custom_columns_typed_cells_and_sort_order() -> Result
     assert_eq!(collection.initial_document, settings.initial_document);
     assert_eq!(collection.sort, settings.sort);
     assert_eq!(collection.schema.iter().map(|field| (field.key.as_str(), field.subtype.as_str(), field.order, field.editable)).collect::<Vec<_>>(), [
-        ("Name", "F", Some(0), false), ("Mass", "N", Some(1), false), ("Subject", "S", Some(2), true), ("Reviewed", "D", Some(3), false),
+        ("Name", "F", Some(0), false),
+        ("Mass", "N", Some(1), false),
+        ("Subject", "S", Some(2), true),
+        ("Reviewed", "D", Some(3), false),
     ]);
     let stored = engine.collection_items()?;
     assert_eq!(stored[0].name, "material.csv");
@@ -160,12 +161,13 @@ fn a_portfolio_round_trips_custom_columns_typed_cells_and_sort_order() -> Result
 
 #[test]
 fn an_association_in_a_direct_property_dictionary_is_discovered_and_removed() -> Result<(), Failure> {
-    let document = raw_pdf([b"/AF /Asset BDC EMC"])?;
-    let mut structure = document.structure()?.clone();
+    let mut structure = raw_pdf([b"/AF /Asset BDC EMC"])?.structure()?.clone();
     let page = structure.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
     let stream = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"source metadata".to_vec()))?;
     let specification = dictionary! { "Type" => "Filespec", "F" => text_string("source.txt"), "AFRelationship" => "Source", "EF" => dictionary! { "F" => stream } };
-    structure.get_dictionary_mut(page)?.set("Resources", dictionary! { "Properties" => dictionary! { "Asset" => dictionary! { "MCAF" => vec![Object::Dictionary(specification)], "Auxiliary" => "Preserved" } } });
+    structure
+        .get_dictionary_mut(page)?
+        .set("Resources", dictionary! { "Properties" => dictionary! { "Asset" => dictionary! { "MCAF" => vec![Object::Dictionary(specification)], "Auxiliary" => "Preserved" } } });
     let mut bytes = Vec::new();
     structure.save_to(&mut bytes)?;
     let document = Document::new(bytes, None)?;
@@ -174,11 +176,11 @@ fn an_association_in_a_direct_property_dictionary_is_discovered_and_removed() ->
     assert_eq!(files[0].locations, [Location::Associated { object: page, path: vec![Step::Key(b"Resources"), Step::Key(b"Properties"), Step::Key(b"Asset")], property: b"MCAF" }]);
     assert_eq!(files[0].files.first().bytes()?.as_ref(), b"source metadata");
     let reduced = remove(&document, |_| true)?;
-    let document = reduced.structure()?;
-    let resources = document.get_dict_in_dict(document.get_dictionary(page)?, b"Resources")?;
-    let properties = document.get_dict_in_dict(resources, b"Properties")?;
-    assert_eq!(document.get_dict_in_dict(properties, b"Asset")?.get(b"Auxiliary")?.as_name()?, b"Preserved");
-    assert!(!document.has_object(stream));
+    let retained = reduced.structure()?;
+    let resources = retained.get_dict_in_dict(retained.get_dictionary(page)?, b"Resources")?;
+    let properties = retained.get_dict_in_dict(resources, b"Properties")?;
+    assert_eq!(retained.get_dict_in_dict(properties, b"Asset")?.get(b"Auxiliary")?.as_name()?, b"Preserved");
+    assert!(!retained.has_object(stream));
     Ok(())
 }
 
@@ -186,16 +188,13 @@ fn an_association_in_a_direct_property_dictionary_is_discovered_and_removed() ->
 fn authored_attachment_annotation_places_the_same_file_on_a_page() -> Result<(), Failure> {
     let document = raw_pdf([b""])?;
     let page = document.structure()?.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
-    let added = add(
-        &document,
-        [Embedding {
-            filename: "physical-sample.txt",
-            bytes: b"notes".to_vec(),
-            names: &["notes"],
-            annotations: &[Marker { page: 0, area: Rect::new(10.0, 20.0, 30.0, 40.0), icon: Some(b"Paperclip"), .. }],
-            ..
-        }],
-    )?;
+    let added = add(&document, [Embedding {
+        filename: "physical-sample.txt",
+        bytes: b"notes".to_vec(),
+        names: &["notes"],
+        annotations: &[Marker { page: 0, area: Rect::new(10.0, 20.0, 30.0, 40.0), icon: Some(b"Paperclip"), .. }],
+        ..
+    }])?;
     let files = read(&added)?;
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].locations, [Location::Name("notes".to_owned()), Location::Annotation { page: 0, index: 0 }]);
@@ -209,8 +208,7 @@ fn authored_attachment_annotation_places_the_same_file_on_a_page() -> Result<(),
 
 #[test]
 fn removing_a_tagged_attachment_detaches_the_object_reference_and_parent_entry() -> Result<(), Failure> {
-    let document = raw_pdf([b""])?;
-    let mut structure = document.structure()?.clone();
+    let mut structure = raw_pdf([b""])?.structure()?.clone();
     let page = structure.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
     let stream = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"source".to_vec()))?;
     let specification = structure.try_add_object(dictionary! { "Type" => "Filespec", "F" => text_string("source"), "EF" => dictionary! { "F" => stream } })?;
@@ -241,18 +239,17 @@ fn removing_a_tagged_attachment_detaches_the_object_reference_and_parent_entry()
     structure.save_to(&mut bytes)?;
     let document = Document::new(bytes, None)?;
     let reduced = remove(&document, |_| true)?;
-    let structure = reduced.structure()?;
-    assert!(!structure.has_object(attachment));
-    assert!(!structure.has_object(stream));
-    assert_eq!(structure.get_dictionary(tag)?.get(b"K")?.as_array()?[0].as_dict()?.get(b"Obj")?.as_reference()?, other);
-    assert_eq!(structure.get_dict_in_dict(structure.get_dictionary(root)?, b"ParentTree")?.get(b"Nums")?.as_array()?, &[Object::Integer(8), Object::Reference(tag)]);
+    let retained = reduced.structure()?;
+    assert!(!retained.has_object(attachment));
+    assert!(!retained.has_object(stream));
+    assert_eq!(retained.get_dictionary(tag)?.get(b"K")?.as_array()?[0].as_dict()?.get(b"Obj")?.as_reference()?, other);
+    assert_eq!(retained.get_dict_in_dict(retained.get_dictionary(root)?, b"ParentTree")?.get(b"Nums")?.as_array()?, &[Object::Integer(8), Object::Reference(tag)]);
     Ok(())
 }
 
 #[test]
 fn indexed_and_annotated_filespecs_keep_their_distinct_uses() -> Result<(), Failure> {
-    let document = raw_pdf([b""])?;
-    let mut structure = document.structure()?.clone();
+    let mut structure = raw_pdf([b""])?.structure()?.clone();
     let page = structure.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
     let stream = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"embedded".to_vec()))?;
     let specification = structure.try_add_object(dictionary! { "Type" => "Filespec", "UF" => text_string("データ"), "EF" => dictionary! { "F" => stream } })?;
@@ -273,9 +270,9 @@ fn indexed_and_annotated_filespecs_keep_their_distinct_uses() -> Result<(), Fail
 
     let reduced = remove(&document, |_| true)?;
     assert!(read(&reduced)?.is_empty());
-    let structure = reduced.structure()?;
-    assert_eq!(structure.get_page_annotations(page)?.len(), 1);
-    assert_eq!(structure.get_dict_in_dict(structure.catalog()?, b"Names")?.get(b"Auxiliary")?.as_name()?, b"Preserved");
-    assert!(!structure.has_object(stream));
+    let retained = reduced.structure()?;
+    assert_eq!(retained.get_page_annotations(page)?.len(), 1);
+    assert_eq!(retained.get_dict_in_dict(retained.catalog()?, b"Names")?.get(b"Auxiliary")?.as_name()?, b"Preserved");
+    assert!(!retained.has_object(stream));
     Ok(())
 }

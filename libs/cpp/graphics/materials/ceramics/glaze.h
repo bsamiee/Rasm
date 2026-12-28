@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/fronts.h"
@@ -32,7 +32,7 @@ typedef struct SUBJECT(light) material_glaze {
     float spread PARAMETER(parameter_unit_kelvin, 0.0F, 200.0F, "Standard deviation of that heat between pieces") USUAL(0.0F, 30.0F);
     float reduction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that firing starved of air");
     float reoxidized PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Depth air turned back as the kiln cooled, which bleaches a copper red where it lies thin") USUAL(0.0F, 0.0003F);
-    float stray PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the weight of its oxides between pieces") USUAL(0.0F, 0.3F);
+    float stray PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the weight of its oxides between pieces") USUAL(0.0F, 0.5F);
 #ifdef __METAL_VERSION__
     auto drawn(const uint piece) const -> float2;
     auto reached(const uint piece, const float clay) const -> float;
@@ -63,7 +63,7 @@ struct Glaze_mixture {
         return with<&Glaze_mixture::oxidized, &Glaze_mixture::reduced>(*this, poured(oxidized, 0.0F), poured(reduced, 1.0F));
     }
 
-    [[gnu::always_inline]] auto operator()(const Surface_state, const Dual<2> thickness) const -> Film_mixture {
+    [[gnu::always_inline]] auto operator()(const Dual<2> thickness) const -> Film_mixture {
         const Dual<2> depth = max(thickness - laid, 0.0F);
         const float starved = reduction * metal::max(1.0F - safe_div(reoxidized, depth.value, 1.0F), 0.0F);
         const Pigment glass = mix(oxidized, reduced, starved);
@@ -119,7 +119,7 @@ template <typename Overglaze>
     };
     const bool crawled = metal::min(crawling.sites.spacing, crawling.sites.speed) > 0.0F;
     const Film_laying drawn_back = crawled ? with<&Film_laying::margin>(laying, min(laying.margin, -crawling(raw, 1.0F).depth)) : laying;
-    return fired(kelvin, bare.age).over(bare, drawn_back, glass, topped);
+    return melt.film.thickness > 0.0F ? fired(kelvin, bare.age).applied(bare, drawn_back, glass, topped).shown() : bare;
 }
 
 #endif

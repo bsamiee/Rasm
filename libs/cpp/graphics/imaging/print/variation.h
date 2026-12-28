@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Film_variation {
+typedef struct SUBJECT(variation) Film_variation {
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the film as a share of its thickness");
     float width PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance between changes across the direction");
     float length PARAMETER(parameter_unit_meter, 1.0e-5F, 10.0F, "Distance between changes along the direction");
@@ -28,7 +28,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Mark_shape : uint32_t {
     mark_shape_run MEANING("Water that ran down and stopped in a bead")
 } Mark_shape;
 
-typedef struct Scattered_marks {
+typedef struct SUBJECT(variation) Scattered_marks {
     Mark_shape shape;
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Mean distance between marks, 0 for none") USUAL(0.0F, 0.2F);
     float clear PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the area left clear between bursts of marks, 0 spreads them evenly");

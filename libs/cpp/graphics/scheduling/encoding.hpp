@@ -153,9 +153,6 @@ struct Command_slot {
 // --- [WORK]
 
 struct Work {
-    std::vector<Access> touched{};
-    std::shared_ptr<Timing> timing{};
-    bool tried{};
     simd_ulong3 extent{1U, 1U, 1U};
     simd_ulong3 grain{extent};
     simd_ulong3 finest{grain};
@@ -163,6 +160,9 @@ struct Work {
     std::function<double(simd_ulong3)> amount{[](simd_ulong3) static { return 0.0; }};
     std::function<std::expected<void, Failure>(Command_slot&, std::span<const Storage>, simd_ulong3, simd_ulong3)> encode{};
     std::function<void(id<MTL4CommandQueue>)> enqueue{};
+    std::vector<Access> touched{};
+    std::shared_ptr<Timing> timing{};
+    bool tried{};
 
     auto priced() const -> double;
 };

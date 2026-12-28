@@ -109,13 +109,16 @@ it.effect('reports that an application hid, except while a call launches it', ()
     ),
 );
 
-it.effect('keeps the target of a process whose crash report is pending, and reports its exit', () =>
+it.effect('clears a crashed target immediately and keeps its identity for the final exit report', () =>
     withSupervisor((settle) =>
         Effect.gen(function* () {
             const { happen, next } = yield* targeted(settle);
             const exited = { _tag: 'exited', termination: { _tag: 'signal', signal: 11, reportPending: true } } as const;
             yield* happen(2, exited);
-            assert.deepStrictEqual(yield* next, { target: Option.some({ application: installation, instance: instance.instance }), reported: [notice(exited)] });
+            assert.deepStrictEqual(yield* next, { target: Option.none(), reported: [notice(exited)] });
+            const final = { _tag: 'exited', termination: { _tag: 'signal', signal: 11 } } as const;
+            yield* happen(3, final);
+            assert.deepStrictEqual(yield* next, { target: Option.none(), reported: [notice(final)] });
         }),
     ),
 );

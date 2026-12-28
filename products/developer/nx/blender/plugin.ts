@@ -12,10 +12,8 @@ import { Pyproject } from '#/pyproject';
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
 const THREADS = { suite: 11, session: 2 } as const;
 const RENDERED = { gpuBackend: 'auto', minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } as const;
-const SUITES = {
-    test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', sessions: 1, channels: ['gpu', 'display'] } } },
-    bench: { mode: 'bench', runs: 'benchmarks', configurations: { gpu: { ...RENDERED, debugCycles: true, channels: ['gpu'] } }, ui: { viewport: { ...RENDERED, mode: 'viewport', channels: ['gpu', 'display'] } } },
-} as const;
+const BENCHMARKS = { gpu: { ...RENDERED, debugCycles: true, channels: ['gpu'] }, viewport: { ...RENDERED, mode: 'viewport', channels: ['gpu', 'display'] } } as const;
+const SUITES = { test: 'tests', bench: 'benchmarks' } as const;
 const PATTERNS = posix.join('**', `{${Struct.keys(SUITES).join(',')}}_*.py`);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,7 +26,7 @@ const Options = Schema.Struct({
     testSupport: Schema.optionalKey(NxWorkspace.Root),
     testsRoot: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('tests'))),
     storeUrl: BlenderManifest.extensionsPlatform,
-    suites: Schema.Record(NxWorkspace.Root, Schema.Struct({ manifest: NxWorkspace.Root, ui: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    suites: Schema.Record(NxWorkspace.Root, NxWorkspace.Root).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -50,7 +48,7 @@ const plugin = Plugin({
         const suiteDirs = (file: string) => {
             const dir = posix.dirname(file);
             const mirrored = NxWorkspace.isContained(posix.relative(testsRoot, dir)) ? [] : [posix.join(testsRoot, dir)];
-            return testSupport === undefined ? [] : Array.dedupe([...mirrored, ...Record.keys(Record.filter(suites, ({ manifest }) => manifest === file))]).filter((entry) => entry !== dir);
+            return testSupport === undefined ? [] : Array.dedupe([...mirrored, ...Record.keys(Record.filter(suites, (manifest) => manifest === file))]).filter((entry) => entry !== dir);
         };
         const dirs = Array.dedupe([...missed.map((file) => posix.dirname(file)), ...missed.flatMap(suiteDirs)]);
         const globs = [posix.join('**', BlenderManifest.lockFile), ...dirs.map((dir) => globIn(dir, PATTERNS))] as const;
@@ -98,22 +96,15 @@ const plugin = Plugin({
                         .map((group) => ({ group, files: (suiteFiles.get(dir) ?? []).filter((each) => posix.basename(each).startsWith(`${group}_`)).length }))
                         .filter(({ files }) => files > 0)
                         .map(({ group, files }) => {
-                            const { mode, runs, configurations, ui } = SUITES[group];
                             const suitePackage = owners.get(dir)?.name;
                             const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, ...[support, ...suiteDeps].flatMap(NxWorkspace.filesIn), ...lockInputs(workspace)];
-                            const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), mode, ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
-                            const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
-                            const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
-                            const target = { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs };
+                            const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
+                            const description = `Runs Blender host ${SUITES[group]} against ${file} built by ${packTarget}`;
+                            const target = { executor: executor('test-host'), dependsOn, inputs: sharedInputs };
                             const sessions = Number.clamp(Math.trunc(Number.min(context.parallel, THREADS.suite) / THREADS.session), { minimum: 1, maximum: files });
                             return group === 'bench'
-                                ? Plugin.bench(context, { ...target, weight: context.cores, description })
-                                : {
-                                      verb: SUITES[group].verb,
-                                      platforms,
-                                      randomSeed: { flags: ['--hypothesis-seed', '--randomly-seed'] },
-                                      target: { ...target, options: { ...sharedOptions, sessionThreads: THREADS.session }, weight: sessions * THREADS.session, ...('ui' in sharedConfigs && { parallelism: false }), metadata: { description } } satisfies TargetConfiguration,
-                                  };
+                                ? Plugin.bench(context, { ...target, options: { ...sharedOptions, mode: 'bench' }, configurations: BENCHMARKS, weight: context.cores, description })
+                                : { verb: 'test-host', platforms, channels: ['gpu' as const], randomSeed: { flags: ['--hypothesis-seed', '--randomly-seed'] }, target: { ...target, options: { ...sharedOptions, sessions }, weight: sessions * THREADS.session, metadata: { description } } satisfies TargetConfiguration };
                         });
                 });
             const hostMetadata = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });

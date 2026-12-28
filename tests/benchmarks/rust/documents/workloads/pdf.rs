@@ -364,7 +364,9 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             [1_000_u32, 100_000],
             |count| Id::new("pdf-paths", "rectangles", Size::new(u64::from(count), "paths")),
             Plan::new,
-            |plan| paths(&plan.document, 0..plan.document.page_count(), None, TOLERANCE).and_then(|pages| pages.iter().map(rasm_pdf::extraction::geometry::Paths::elements).collect::<Result<Vec<_>, _>>()),
+            |plan| {
+                paths(&plan.document, 0..plan.document.page_count(), None, TOLERANCE).and_then(|pages| pages.iter().map(rasm_pdf::extraction::geometry::Paths::elements).collect::<Result<Vec<_>, _>>())
+            },
             |plan, traced| {
                 let (count, area) = traced
                     .as_ref()

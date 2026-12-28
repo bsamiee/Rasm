@@ -10,6 +10,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus
@@ -23,7 +25,11 @@ enum { convolution_tap_limit = 1U << 14U, convolution_tile_bytes = 1U << 14U };
 
 enum { convolution_direct_taps = 1U << 6U, convolution_block_limit = 1U << 12U, convolution_line_samples = 1U << 9U, convolution_lane_samples = 1U << 4U };
 
-enum { convolution_constant_side MEANING("Samples along a line of a tile, 256 or 512"), residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back") };
+enum {
+    convolution_constant_side MEANING("Samples along a line of a tile, 256 or 512"),
+    convolution_constant_joining,
+    residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back")
+};
 
 enum : uint32_t { imaging_deconvolution_most_taps = 255U, imaging_deconvolution_most_rounds = 16U };
 
@@ -41,7 +47,7 @@ typedef enum convolution_lanes : uint32_t {
     convolution_lanes_all MEANING("All four, of either sign. Coverage spreads by the mean of the three lanes of the spread")
 } convolution_lanes;
 
-typedef struct imaging_convolution {
+typedef struct SUBJECT(quality) imaging_convolution {
     uint32_t width MEANING("Columns of the spread. The pixel itself stands on column width / 2");
     uint32_t height;
     metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
@@ -60,7 +66,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_r
     imaging_deconvolution_role_restored
 } imaging_deconvolution_role;
 
-typedef struct imaging_restoring_filter {
+typedef struct SUBJECT(quality) imaging_restoring_filter {
     uint32_t width PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Columns of the spread. The pixel itself stands on column width / 2");
     uint32_t height PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Rows of the spread. The pixel itself stands on row height / 2");
     float noise PARAMETER(parameter_unit_one, 0.000001F, 1.0F, "Power of the noise against that of the picture. Detail the spread passed more weakly than this stays blurred") USUAL(0.001F, 0.01F);
@@ -68,7 +74,7 @@ typedef struct imaging_restoring_filter {
         parameter_unit_one, 0.0F, 1000.0F, "Times the noise counts more at one cycle for each pixel, by the square of the frequency, as pictures hold less fine detail than coarse") USUAL(0.0F, 60.0F);
 } imaging_restoring_filter;
 
-typedef struct imaging_deconvolution {
+typedef struct SUBJECT(quality) imaging_deconvolution {
     imaging_restoring_filter filter;
     float overshoot PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times the range of light within the spread by which a restored pixel may pass it. 0 leaves no ringing and keeps points of light dim")
         USUAL(0.1F, 1.0F);
@@ -95,20 +101,31 @@ typedef struct imaging_fourier_lines {
     float sense MEANING("1 into frequencies, -1 back, without a scale");
 } imaging_fourier_lines;
 
-typedef struct Convolution {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_correlation_joining : uint32_t {
+    imaging_correlation_joining_sum MEANING("Sum of all filters in all four lanes, of either sign"),
+    imaging_correlation_joining_strongest MEANING("Greatest size that any filter finds in red, green and blue. Coverage is 1"),
+    imaging_correlation_joining_norm MEANING("Root of the sum of the squares of what they find, the same way")
+} imaging_correlation_joining;
+
+typedef struct imaging_correlation_filter {
     uint32_t width;
     uint32_t height;
-    int32_t origin_x MEANING("Column of the first tap from the pixel it lights");
-    int32_t origin_y MEANING("Row of the first tap from the pixel it lights");
+    int32_t left MEANING("Column of the first tap from the pixel it answers for");
+    int32_t top MEANING("Row of the first tap from the pixel it answers for");
+} imaging_correlation_filter;
+
+typedef struct imaging_correlation_window {
+    imaging_correlation_filter filter MEANING("Window all the filters share. A smaller one lies in it with taps of 0 around its own");
+    uint32_t count;
+    float gain;
     metal_wrap_mode_code across;
     metal_wrap_mode_code down;
-} Convolution;
+} imaging_correlation_window;
 
-static_assert(sizeof(Convolution) == 24U && alignof(Convolution) == 4U);
+static_assert(sizeof(imaging_correlation_filter) == 16U && sizeof(imaging_correlation_window) == 32U && alignof(imaging_correlation_window) == 4U);
 static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution) == 4U);
 static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
 static_assert(sizeof(imaging_fourier_lines) == 8U && alignof(imaging_fourier_lines) == 4U);
-static_assert(__builtin_offsetof(Convolution, origin_x) == 8U && __builtin_offsetof(Convolution, across) == 16U);
 static_assert(sizeof(imaging_restoring_filter) == 16U && alignof(imaging_restoring_filter) == 4U);
 static_assert(sizeof(imaging_deconvolution) == 36U && alignof(imaging_deconvolution) == 4U);
 
@@ -121,40 +138,29 @@ static_assert(sizeof(imaging_deconvolution) == 36U && alignof(imaging_deconvolut
 [[gnu::nothrow]] size_t imaging_deconvolution_plan(
     const imaging_deconvolution* _Nonnull deconvolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_correlation_role : uint32_t { imaging_correlation_role_picture, imaging_correlation_role_answer } imaging_correlation_role;
+
+typedef struct imaging_correlation {
+    const imaging_correlation_filter* _Nonnull filters;
+    size_t filter_count;
+    const float* _Nonnull weights MEANING("Taps row by row, filter after filter");
+    size_t weight_count;
+    imaging_correlation_joining joining;
+    float gain MEANING("Factor on the answer");
+    metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
+    metal_wrap_mode_code down;
+} imaging_correlation;
+
+[[gnu::nothrow]] MEANING("Passes that weigh the neighbors of each pixel by the taps of filters. A lone filter whose rows are multiples of one row runs along rows, then along columns") size_t
+imaging_correlation_plan(const imaging_correlation* _Nonnull correlation, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 #ifdef __cplusplus
 }
 #endif
 #else
 namespace convolution {
 
-constexpr constant uint tile_texels = uint(convolution_tile_bytes) / sizeof(float4);
-
 static inline auto weighed(const float3 weight) -> float4 { return float4(weight, (weight.r + weight.g + weight.b) / 3.0F); }
-
-template <typename Fold>
-[[gnu::always_inline]] inline auto windowed(
-    threadgroup float4* const tile, const Convolution window, const metal::texture2d<float, metal::access::read> input, const uint2 position, const uint2 local, const uint2 size, const Fold folded)
-    -> float4 {
-    const uint2 span = size + uint2(window.width, window.height) - 1U;
-    const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
-    const auto seen = [&](const uint2 origin) {
-        return [&, first = int2(origin) + int2(window.origin_x, window.origin_y)](
-                   const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
-    };
-    const auto shared = [&] {
-        const auto read = seen(position - local);
-        const uint lanes = size.x * size.y;
-        const uint lane = local.y * size.x + local.x;
-        const uint texels = span.x * span.y;
-        each(Steps<tile_texels>((texels + lanes - 1U - lane) / lanes), [&](const uint turn) {
-            const uint index = lane + turn * lanes;
-            tile[index] = read(uint2(index % span.x, index / span.x));
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return folded([&](const uint2 tap) { return tile[(local.y + tap.y) * span.x + local.x + tap.x]; });
-    };
-    return ulong(span.x) * span.y <= tile_texels ? shared() : folded(seen(position));
-}
 
 // --- [SHADER_TYPES] --------------------------------------------------------------------
 

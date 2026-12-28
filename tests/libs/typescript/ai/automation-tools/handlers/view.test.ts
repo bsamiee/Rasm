@@ -3,6 +3,7 @@ import { assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import { Array, Effect, Fiber, Number, Option, Queue, Ref, Result, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { TestClock } from 'effect/testing';
@@ -235,12 +236,22 @@ it.effect.each([
     }),
 );
 
-it.effect('shows the windows of a document in whatever application has it open, and refuses a document none has', () =>
+it.effect('keeps the windows of a document when another process fails to capture it, and refuses a document none has', () =>
     Effect.gen(function* () {
-        const { call, list, sources, view } = yield* viewing();
-        yield* list([showing({ ...window, document: 'file:///synthetic/board.sketch' }, { ...window, number: 8, document: 'file:///synthetic/other.sketch' })]);
-        yield* view({ of: 'document', id: 'file:///synthetic/board.sketch' });
-        assert.deepStrictEqual(yield* sources, [{ _tag: 'windows', numbers: [7] }]);
+        const id = 'file:///synthetic/board.sketch';
+        const first = showing({ ...window, document: id }, { ...window, number: 8, document: 'file:///synthetic/other.sketch' });
+        const second = Instance.Watched.make({ ...showing({ ...window, number: 9, document: id }), instance: Instance.fields.instance.make('321@654') });
+        const { call } = yield* open({
+            running: [first, second],
+            client: { capture: (request) => request.instance === second.instance ? AutomationError.of({ _tag: 'noBackingStore' }, 'window 9') : Effect.succeed({ frames: [Result.succeed({ ...frame, windows: request.source._tag === 'windows' ? request.source.numbers : [] })] }) },
+        });
+        const { value, content } = yield* call('view', { of: 'document', id });
+        const result = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ instance: Schema.String, frames: Schema.NonEmptyArray(Schema.JsonObject) })))(value['captures']);
+        assert.deepStrictEqual(result.map(({ instance: owner, frames: [image] }) => [owner, image['windows'], image['$error']]), [
+            [first.instance, [7], undefined],
+            [second.instance, undefined, { _tag: 'AutomationError', reason: 'noBackingStore', values: [], message: 'window 9 no backing store' }],
+        ]);
+        assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
         assert.strictEqual((yield* Effect.flip(call('view', { of: 'document', id: 'file:///synthetic/none.sketch' }))).message, 'file:///synthetic/none.sketch not open');
     }),
 );

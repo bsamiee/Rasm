@@ -14,5 +14,6 @@
         "wet": { "base": "settled", "density": 380.0, "repose": [0.7, 1.15], "drifting": 0.1, "color": [0.72, 0.74, 0.77], "sparkle": 0.0 },
         "windblown": { "base": "fresh", "density": 260.0, "drifting": 2.0, "drift": 1.6, "raggedness": 0.45, "relief": 0.3 }
     },
+    "effect_ground_light": {},
     "effect_ground": { "street": { "soil": "asphalt", "snow": "fresh", "turbidity": 8.0 }, "pavement": { "base": "street", "soil": "paving" }, "field": { "base": "street", "soil": "loam", "snow": "windblown", "turbidity": 40.0 }, "yard": { "base": "street", "soil": "gravel", "turbidity": 20.0 } }
 }

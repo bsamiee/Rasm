@@ -39,7 +39,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_ground_weather_r
     effect_ground_weather_role_settled MEANING("What lies on each place: how wet its face is, then millimeters of film, of standing water and of snow")
 } effect_ground_weather_role;
 
-typedef struct effect_ground_soil {
+typedef struct SUBJECT(form) effect_ground_soil {
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Open share of the ground, which darkens as water fills it") USUAL(0.02F, 0.45F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth that has to soak before water runs off") USUAL(0.001F, 0.1F);
     float seepage PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 10000.0F, "Water that drains away through soaked ground. 0 for concrete, 10 for loam, 200 for sand") USUAL(0.0F, 200.0F);
@@ -50,7 +50,7 @@ typedef struct effect_ground_soil {
     uint32_t seed SEED("Draw of the hollows");
 } effect_ground_soil;
 
-typedef struct effect_ground_snow {
+typedef struct SUBJECT(form) effect_ground_snow {
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 10.0F, 917.0F, "Mass of a cubic meter as it lies. 60 fresh, 200 settled, 400 old") USUAL(50.0F, 400.0F);
     packed_float2 repose PARAMETER(parameter_unit_radian, 0.0F, 1.5707963F, "Slope at which it starts to slide, and slope that holds none") USUAL(0.4F, 1.2F);
     float drifting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Snow a strong wind moves from exposed places to the lee, over what fell") USUAL(0.0F, 1.5F);
@@ -64,14 +64,14 @@ typedef struct effect_ground_snow {
     float facets PARAMETER(parameter_unit_per_square_meter, 0.0F, 1.0e8F, "Facets that could flash on a square meter") USUAL(1.0e3F, 1.0e6F);
 } effect_ground_snow;
 
-typedef struct effect_ground {
+typedef struct SUBJECT(form) effect_ground {
     effect_ground_soil soil;
     effect_ground_snow snow;
     float turbidity PARAMETER(parameter_unit_per_meter, 0.0F, 1000.0F, "Light standing water loses along a meter to what it stirred up") USUAL(1.0F, 100.0F);
 } effect_ground;
 
-typedef struct effect_ground_light {
-    packed_float3 direction MEANING("Unit direction toward the sun, y up");
+typedef struct SUBJECT(form) effect_ground_light {
+    packed_float3 direction PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction toward the sun, y up");
     packed_float3 sun PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that a white matte face turned to the sun takes from it alone");
     packed_float3 sky PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value that face takes from the whole sky alone");
 } effect_ground_light;
@@ -110,13 +110,13 @@ typedef struct effect_ground_weather_frame {
 static_assert(sizeof(effect_ground_soil) == 32U && alignof(effect_ground_soil) == 4U);
 static_assert(sizeof(effect_ground_snow) == 56U && alignof(effect_ground_snow) == 4U && __builtin_offsetof(effect_ground_snow, color) == 32U);
 static_assert(sizeof(effect_ground) == 92U && sizeof(effect_ground_light) == 36U && sizeof(effect_ground_spell) == 52U);
-static_assert(sizeof(effect_ground_weather_frame) == 720U && alignof(effect_ground_weather_frame) == 8U && __builtin_offsetof(effect_ground_weather_frame, ground) == 528U);
+static_assert(sizeof(effect_ground_weather_frame) == 712U && alignof(effect_ground_weather_frame) == 8U && __builtin_offsetof(effect_ground_weather_frame, ground) == 528U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
 
-typedef struct effect_ground_weather_scene {
+typedef struct SUBJECT(form) effect_ground_weather_scene {
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
     metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     shading_weather_storm storm;

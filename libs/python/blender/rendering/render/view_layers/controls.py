@@ -8,16 +8,16 @@ import operator
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Ok, Option, option
+from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout, separator
-from rasm.addons.layout.properties import properties, Property
-from rasm.addons.layout.tables import SettingsTable, Table, TableRow
+from rasm.addons.layout.presets import PresetList
+from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.tables import Table, TableRow
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
@@ -25,7 +25,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
@@ -41,8 +41,8 @@ from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.view_layers.collections import Extent, restrict_collection, RESTRICTIONS, split_layers
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
-from rasm.render.view_layers.selection import layer_listing, layer_of, rename_layers, render_alone, spread, used
-from rasm.render.view_layers.tags import colors, LAYER_TAG, LayerTag, Palette, Role, SATURATION, VALUE
+from rasm.render.view_layers.line_art import DRAWINGS, INKS, LineArt
+from rasm.render.view_layers.selection import colors, layer_listing, layer_of, LAYER_TAG, LayerTag, Palette, rename_layers, render_alone, rendered_layers, Role, SATURATION, spread, VALUE
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -130,7 +130,7 @@ class Restricting(bpy.types.PropertyGroup):
 @Operator.of()
 def view_layer_solo(call: Call) -> Outcome[OperatorResult]:
     """Render active view layer alone."""
-    return context_member(call.context, bpy.types.ViewLayer).map(lambda layer: Finished() if render_alone(layer) else Cancelled(reason=f"{layer.name} renders alone"))
+    return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: render_alone(layer).map(lambda changed: Finished() if changed else Cancelled(reason=f"{layer.name} renders alone")))
 
 
 @Operator.of(Renaming)
@@ -209,7 +209,7 @@ def view_layer_paste(call: Call[Pasting]) -> Outcome[OperatorResult]:
             case PasteScope.ACTIVE:
                 return (active,)
             case PasteScope.USED:
-                return used(scene)
+                return rendered_layers(scene)
             case PasteScope.ALL:
                 return tuple(scene.view_layers)
 
@@ -297,10 +297,23 @@ def freestyle_copy(call: Call) -> Outcome[OperatorResult]:
     """Copy active layer Freestyle settings and line sets to other used layers."""
 
     def copied(scene: bpy.types.Scene, active: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
-        others = tuple(layer for layer in used(scene) if layer != active)
+        others = tuple(layer for layer in rendered_layers(scene) if layer != active)
         return Freestyle.read(active).bind(lambda held: spread(held, others, Freestyle.read, operator.eq, partial(_freestyle_written, call.addon), "Used view layers match Freestyle settings"))
 
     return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(copied)
+
+
+# --- [LINE_ART]
+
+
+def _line_art_read(addon: Addon, context: bpy.types.Context) -> Outcome[Option[LineArt]]:
+    """Reads the line drawing of the scene in context, Nothing before one is drawn."""
+    namespace = addon.manifest.id
+    return context_member(context, bpy.types.Scene).bind(lambda scene: LineArt.drawing(scene, namespace).map(lambda drawing: LineArt.read(drawing, namespace).map(Some)).default_value(Ok(NOTHING)))
+
+
+def _line_art_drawn(addon: Addon, context: bpy.types.Context, drawing: LineArt) -> Outcome[OperatorResult]:
+    return context_member(context, bpy.types.Scene).bind(lambda scene: drawing.write(scene, addon.manifest.id)).map(lambda _: Finished())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -314,7 +327,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     materials: tuple[LayerMaterial, ...] = (Clay(), ShaderAovs())
     attachment: ClassVar[Attachment[LayerTag]] = LAYER_TAG
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (LAYER_TAG, LINE_STYLES)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (LAYER_TAG, LINE_STYLES, DRAWINGS, INKS)
 
     # --- [COMMANDS]
 
@@ -365,10 +378,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         return Panel(
             key="layer_overrides",
-            items=(
-                SettingsTable(scope=ViewLayers(), settings=("use", "material_override", "world_override", "samples", *surfaces, "cycles.use_denoising")),
-                SettingsTable(scope=Scenes(), settings=("cycles.samples",)),
-            ),
+            items=(Table.settings(ViewLayers(), ("use", "material_override", "world_override", "samples", *surfaces, "cycles.use_denoising")), Table.settings(Scenes(), ("cycles.samples",))),
             default_closed=True,
         )
 
@@ -383,6 +393,17 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Freestyle presets, and the active layer's settings copied to the others."""
         presets = layer_listing(Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle)), Freestyle.read, operator.eq, _freestyle_written)
         return Panel(key="freestyle", items=(Layout(presets, Button(self.copy_freestyle), prerequisites=(self,)),), default_closed=True)
+
+    @cached_property
+    def line_art(self) -> Panel:
+        """Line drawings of the scene as presets, each a set of pens. Applying one draws the scene, or gives its drawing other pens."""
+        presets = PresetList(
+            preset=Preset(key="line_art", decoder=msgspec.json.Decoder(LineArt), stock={"Technical Drawing": LineArt()}),
+            current=lambda addon, context: _line_art_read(addon, context).bind(lambda held: held.to_result_with(lambda: Fault.of(Reason.ABSENT, context.scene, member="line drawing"))),
+            apply=_line_art_drawn,
+            matches=lambda addon, context, values: _line_art_read(addon, context).map(lambda held: tuple(held == Some(value) for value in values)),
+        )
+        return Panel(key="line_art", items=(Layout(presets, prerequisites=(self,)),), default_closed=True)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

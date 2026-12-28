@@ -7,13 +7,13 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/control.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #include "motif.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
@@ -34,10 +34,10 @@ constexpr constant float heat_hurst = 0.7F;
 
 // --- [CLAY]
 
-typedef struct material_clay {
+typedef struct SUBJECT(form) material_clay {
     uint32_t name WORD("Name a lot or a figure finds it by");
     material_mix body MEANING("Fines, sand and grit it was mixed of, with the color, pores and hardness it fires to where its tint and its pores are 1");
-    packed_float3 band TINT("Color of the thin band between its rim and a heart starved of air, over that of the rim, black for none");
+    packed_float3 band TINT("Color of the pale band around a heart or a flash that starved of air and burned clean again, over that of the clay beside it, black for none");
     field_response tint TINT("Color a firing in clean air gives it over that color, by the kelvin it reached") FOLLOWS(parameter_unit_kelvin, 800.0F, 2000.0F);
     field_response starved TINT("Color a firing starved of air gives it over that color, by the kelvin it reached") FOLLOWS(parameter_unit_kelvin, 800.0F, 2000.0F);
     field_response pores PARAMETER(
@@ -67,7 +67,7 @@ typedef struct material_clay {
 
 ROWS(material_clay);
 
-typedef struct material_clay_figure {
+typedef struct SUBJECT(color) material_clay_figure {
     material_motif motif MEANING("Drawing it follows, the whole face where that follows no field");
     uint32_t clay WORD("Clay it was filled or coated with, none for a stamp or a mold that shaped the body alone");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth that clay reaches into the raw body, worn through where more than that is gone") USUAL(0.0005F, 0.006F);
@@ -80,7 +80,7 @@ typedef struct material_clay_figure {
 
 ROWS(material_clay_figure);
 
-typedef struct material_perforations {
+typedef struct SUBJECT(form) material_perforations {
     material_fixings holes MEANING("Where they were pierced, none for solid stock");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width and height of each opening") USUAL(0.01F, 0.05F);
     float corner PARAMETER(parameter_unit_meter, 0.0F, 0.25F, "Radius at the corners of each opening, half its width for a round one") USUAL(0.0F, 0.02F);
@@ -90,7 +90,7 @@ typedef struct material_perforations {
 
 // --- [KILN]
 
-typedef struct material_fired_lot {
+typedef struct SUBJECT(variation) material_fired_lot {
     uint32_t name WORD("Lot or kind of piece in the layout it answers for. The first entry named after either fires a piece, and the first of all where none is");
     uint32_t clay WORD("Clay it was made of, the first where none is named");
     uint32_t forming WORD("Way it was shaped, the first where none is named");
@@ -108,7 +108,7 @@ typedef struct material_fired_lot {
 
 ROWS(material_fired_lot);
 
-typedef struct material_flame {
+typedef struct SUBJECT(color) material_flame {
     material_piece_selection pieces MEANING("Pieces and sides it came by");
     material_patches licked MEANING("Places it reached on such a side, their share the mean over all of them");
     float between PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that variation that lies between pieces, 0 where it reached every one alike and 1 where it reached each wholly or not at all")
@@ -126,7 +126,7 @@ typedef struct material_flame {
 
 ROWS(material_flame);
 
-typedef struct material_kiss_marks {
+typedef struct SUBJECT(pattern) material_kiss_marks {
     material_piece_selection pieces MEANING("Pieces others lay across in the setting, and the sides they touched");
     float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width each one covered, 0 where none lay on another") USUAL(0.04F, 0.12F);
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from one to the next, 0 where they touched") USUAL(0.06F, 0.25F);
@@ -134,9 +134,9 @@ typedef struct material_kiss_marks {
     float skew PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Standard deviation of their turn from straight across") USUAL(0.0F, 0.1F);
 } material_kiss_marks;
 
-typedef struct material_kiln {
+typedef struct SUBJECT(color) material_kiln {
     material_fired_lot_rows lots MEANING("What each lot of the layout was made of, how it was shaped and its place in the fire");
-    float temperature PARAMETER(parameter_unit_kelvin, 800.0F, 2000.0F, "Peak in the middle of the setting, held for three hours. Each doubling of that time tells like 11 K more")
+    float temperature PARAMETER(parameter_unit_kelvin, 800.0F, 2000.0F, "Peak in the middle of the setting, held for three hours. Four times as long tells like 10 K more")
         USUAL(1100.0F, 1500.0F) PER_PIECE;
     float gradient PARAMETER(parameter_unit_kelvin_difference, -500.0F, 500.0F, "Heat from the foot of the setting to its top") USUAL(0.0F, 120.0F) PER_PIECE;
     float drift PARAMETER(parameter_unit_kelvin_difference, 0.0F, 300.0F, "Standard deviation of heat across one face") USUAL(0.0F, 40.0F);
@@ -181,7 +181,7 @@ struct Kiln_heat {
     Dual<2> temperature;
     Dual<2> reduction;
     Dual<2> skin MEANING("Share that still has the face it was fired with");
-    float band MEANING("How far the place lies in the band between rim and heart");
+    float band MEANING("How far the place lies in the band around a heart or a flash");
     Dual<2> ashed MEANING("Share the flame that left most ash reached");
     uint flame;
 };
@@ -242,8 +242,11 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         Dual<2> heat;
         Dual<2> air = 1.0F;
         Dual<2> ashed;
+        float band = 0.0F;
         uint flame = 0U;
     };
+
+    const auto bordered = [](const Dual<2> share) { return metal::max(4.0F * share.value * (1.0F - share.value) - math_tau * share.variance, 0.0F); };
 
     const Opened_body body = Opened_body::of(held);
     const Dual<2> face = 1.0F - body.deeper(0.0F, metal::max(rind, finest_relief));
@@ -260,7 +263,13 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         const auto met = [&] {
             const Dual<2> share = flame.reach(held.element, held.stock, stream) * (1.0F - covered) * (1.0F - body.deeper(0.0F, metal::max(flame.depth, finest_relief)));
             const bool glazed = flame.ash > 0.0F && share.value > before.ashed.value;
-            return Fire{before.heat + share * flame.heat, before.air * (1.0F - share * flame.reduction), glazed ? share : before.ashed, glazed ? index : before.flame};
+            return Fire{
+                before.heat + share * flame.heat,
+                before.air * (1.0F - share * flame.reduction),
+                glazed ? share : before.ashed,
+                before.band + bordered(share) * flame.reduction,
+                glazed ? index : before.flame
+            };
         };
         return flame.pieces.holds(held.unit, stream) ? met() : before;
     });
@@ -271,7 +280,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         piece.temperature + uneven + rimmed + fire.heat - covered * kissed.heat,
         1.0F - fire.air * (1.0F - core * heart) * (1.0F - piece.lot.reduction),
         1.0F - body.deeper(0.0F, finest_relief),
-        4.0F * core.value * (1.0F - core.value) * heart,
+        metal::min(fire.band + bordered(core) * heart, 1.0F),
         fire.ashed,
         fire.flame
     };

@@ -13,8 +13,7 @@ from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.lighting_design.solar import SunPosition
-from rasm.lights.worlds.atmosphere import SKY, Sky, SKY_DEFAULT, SKY_FIELDS
-from rasm.lights.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
+from rasm.lights.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot, SKY, Sky, SKY_DEFAULT, SKY_FIELDS
 from rasm.nodes.expressions.values import Expr, Input, mix
 from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.settings.images import FileImage

@@ -177,4 +177,4 @@ def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ItemSettings", "NodeContent", "NodeSettings", "SocketMap"]
+__all__ = ["EditorSettings", "ItemSettings", "NodeContent", "NodeSettings", "SocketMap"]

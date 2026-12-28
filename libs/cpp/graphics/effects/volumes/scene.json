@@ -3,21 +3,20 @@
         "smoke": {
             "synonyms": ["oil smoke", "stage smoke"],
             "amount": 0.0002,
-            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.7, "alpha": 0.0 }, "second": { "asymmetry": -0.2, "alpha": 0.0 }, "share": 0.15 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 4000.0, "exponent": 1.4, "albedo": [0.96, 0.96, 0.96] } },
+            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.7 }, "second": { "asymmetry": -0.2 }, "share": 0.15 }, "smoke": { "extinction": 4000.0, "exponent": 1.4, "albedo": [0.96, 0.96, 0.96] } },
             "tint": [1.0, 1.0, 1.0],
-            "dyeing": 0.0,
             "air": 293.0,
             "fire": "gas"
         },
         "soot": {
             "base": "smoke",
+            "source": "https://doi.org/10.1002/1099-1018(200009/10)24:5<227::AID-FAM742>3.0.CO;2-9",
             "synonyms": ["black smoke"],
             "amount": 0.0005,
-            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.6, "alpha": 0.0 }, "second": { "asymmetry": 0.0, "alpha": 0.0 }, "share": 0.0 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 10000.0, "exponent": 1.0, "albedo": [0.2, 0.2, 0.2] } },
-            "source": "https://doi.org/10.1002/1099-1018(200009/10)24:5<227::AID-FAM742>3.0.CO;2-9"
+            "medium": { "phase": { "first": { "asymmetry": 0.6 }, "share": 0.0 }, "smoke": { "extinction": 10000.0, "exponent": 1.0, "albedo": [0.2, 0.2, 0.2] } }
         },
-        "steam": { "base": "smoke", "amount": 0.004, "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.85, "alpha": 0.0 }, "second": { "asymmetry": -0.1, "alpha": 0.0 }, "share": 0.05 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 300.0, "exponent": 0.0, "albedo": [1.0, 1.0, 1.0] } } },
-        "dust": { "base": "smoke", "amount": 0.001, "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.75, "alpha": 0.0 }, "second": { "asymmetry": -0.15, "alpha": 0.0 }, "share": 0.1 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 600.0, "exponent": 0.3, "albedo": [0.86, 0.76, 0.6] } } },
+        "steam": { "base": "smoke", "amount": 0.004, "medium": { "phase": { "first": { "asymmetry": 0.85 }, "second": { "asymmetry": -0.1 }, "share": 0.05 }, "smoke": { "extinction": 300.0, "exponent": 0.0, "albedo": [1.0, 1.0, 1.0] } } },
+        "dust": { "base": "smoke", "amount": 0.001, "medium": { "phase": { "first": { "asymmetry": 0.75 }, "second": { "asymmetry": -0.15 }, "share": 0.1 }, "smoke": { "extinction": 600.0, "exponent": 0.3, "albedo": [0.86, 0.76, 0.6] } } },
         "wisps": {
             "base": "smoke",
             "synonyms": ["incense", "cigarette smoke", "smoke from a wick"],
@@ -31,28 +30,29 @@
             "noise_cells": 128
         },
         "haze": { "base": "smoke", "synonyms": ["hazer"], "amount": 1e-5 },
-        "ink": {
-            "base": "smoke",
-            "synonyms": ["dye"],
-            "amount": 0.05,
-            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.0, "alpha": 0.0 }, "second": { "asymmetry": 0.0, "alpha": 0.0 }, "share": 0.0 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 1500.0, "exponent": 0.0, "albedo": [0.0, 0.0, 0.0] } },
-            "tint": [0.02, 0.05, 0.16],
-            "dyeing": 1.0
-        },
-        "fog": {
-            "base": "smoke",
-            "amount": 1.0,
-            "medium": {
-                "code": "droplets",
-                "phase": { "first": { "asymmetry": 0.0, "alpha": 0.0 }, "second": { "asymmetry": 0.0, "alpha": 0.0 }, "share": 0.0 },
-                "emission": [0.0, 0.0, 0.0],
-                "droplets": { "diameter": 1e-5, "content": 5e-5, "liquid_density": 1000.0, "liquid_ior": 1.333, "liquid_absorption": [0.0, 0.0, 0.0] }
-            }
-        },
+        "ink": { "base": "smoke", "synonyms": ["dye"], "amount": 0.05, "medium": { "phase": { "first": { "asymmetry": 0.0 }, "share": 0.0 }, "smoke": { "extinction": 1500.0, "exponent": 0.0, "albedo": [0.0, 0.0, 0.0] } }, "tint": [0.02, 0.05, 0.16], "dyeing": 1.0 },
+        "fog": { "amount": 1.0, "medium": { "code": "droplets", "droplets": { "diameter": 1e-5, "content": 5e-5, "liquid_density": 1000.0, "liquid_ior": 1.333 } }, "tint": [1.0, 1.0, 1.0], "air": 293.0, "fire": "gas" },
         "candle": { "base": "soot", "form": "flame", "amount": 1.0, "flame": "candle", "fire": "wax" },
         "gas_jet": { "base": "candle", "flame": "gas_jet", "fire": "gas" },
         "torch": { "base": "candle", "flame": "torch" },
         "campfire": { "base": "candle", "flame": "campfire", "fire": "wood" },
         "bonfire": { "base": "candle", "flame": "bonfire", "fire": "wood" }
+    },
+    "effect_volume_view": {
+        "standard": {
+            "synonyms": ["preview"],
+            "march": { "samples": 64, "octaves": 4, "growth": 1.0, "cutoff": 0.003 },
+            "up": [0.0, 1.0, 0.0],
+            "froxels": { "reach": 0.0, "growth": 2.0 },
+            "slices": 64,
+            "pixels": 8,
+            "shadow_samples": 8,
+            "shadow_growth": 1.5,
+            "cells": 32,
+            "stored": 1,
+            "near_samples": 4,
+            "refractivity": 0.00027
+        },
+        "finished": { "base": "standard", "synonyms": ["still", "final"], "march": { "samples": 256 }, "shadow_samples": 32, "cells": 64, "near_samples": 16 }
     }
 }

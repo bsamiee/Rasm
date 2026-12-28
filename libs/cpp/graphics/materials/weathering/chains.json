@@ -1,27 +1,44 @@
 {
     "chains": {
+        "aged_face": {
+            "synonyms": ["old face", "aged under a roof"],
+            "width": 2.4,
+            "fields": {
+                "span": { "stage": "field_value", "value": 0.0 },
+                "damp": { "stage": "field_value", "value": { "field": "span" } },
+                "foot": { "stage": "field_value", "value": 1.5, "unit": "meter" },
+                "thickness": { "stage": "field_value", "value": 0.215, "unit": "meter" },
+                "lightfastness": { "stage": "field_value", "value": 0.0 },
+                "years": { "stage": "material_setting", "base": "years", "span": { "field": "span" } },
+                "damp_years": { "stage": "material_setting", "base": "years", "span": { "field": "damp" } },
+                "rain": { "stage": "material_setting", "base": "rain", "span": { "field": "span" } },
+                "drying": { "stage": "material_setting", "base": "drying", "span": { "field": "damp" } },
+                "frost": { "stage": "material_setting", "base": "frost", "span": { "field": "span" } },
+                "light": { "stage": "material_setting", "base": "light", "span": { "field": "span" } },
+                "fallout": { "stage": "material_setting", "base": "fallout", "span": { "field": "span" } }
+            },
+            "stages": [
+                { "stage": "material_rising_damp", "base": "old_wall", "foot": { "field": "foot" }, "wall": { "thickness": { "field": "thickness" }, "evaporation": { "field": "drying" }, "season": { "field": "drying", "lane": "z" } }, "years": { "field": "damp_years" }, "dry": { "field": "damp_years", "lane": "y" } },
+                { "stage": "material_frost_damage", "base": "soft_brick", "frosts": { "field": "frost" }, "years": { "field": "years" } },
+                { "stage": "material_dust", "base": "open_ledge", "fall": { "field": "fallout", "lane": "z" }, "rains": { "field": "rain", "lane": "y" }, "washed": { "field": "rain", "lane": "z" }, "years": { "field": "years" } },
+                { "stage": "material_fading", "base": "sunlit", "lightfastness": { "field": "lightfastness" }, "brightness": { "field": "light" }, "filtered": { "field": "light", "lane": "y" }, "sun": 0.0, "years": { "field": "years" } }
+            ]
+        },
         "aged_wall": {
             "synonyms": ["old wall", "weathered wall"],
             "width": 2.4,
             "fields": {
-                "years": { "stage": "material_setting", "base": "years" },
-                "damp_years": { "stage": "material_setting", "base": "years" },
-                "frosts": { "stage": "material_setting", "base": "frosts" },
-                "dust": { "stage": "material_setting", "base": "dust" },
-                "light": { "stage": "material_setting", "base": "light" },
-                "season": { "stage": "material_setting", "base": "drying_season" },
-                "drying": { "stage": "material_setting", "base": "drying" },
-                "drying_behind": { "stage": "material_setting", "base": "drying_behind" },
-                "since_damp": { "stage": "material_setting", "base": "past" },
-                "rains": { "stage": "material_setting", "base": "rains" },
-                "washed": { "stage": "material_setting", "base": "washed" }
+                "span": { "stage": "field_value", "value": 0.0 },
+                "damp": { "stage": "field_value", "value": { "field": "span" } },
+                "foot": { "stage": "field_value", "value": 1.5, "unit": "meter" },
+                "thickness": { "stage": "field_value", "value": 0.215, "unit": "meter" },
+                "lightfastness": { "stage": "field_value", "value": 0.0 },
+                "years": { "stage": "material_setting", "base": "years", "span": { "field": "span" } },
+                "storm": { "stage": "material_setting", "base": "storm", "span": { "field": "span" } }
             },
             "stages": [
-                { "stage": "material_weathering", "base": "wall_rain" },
-                { "stage": "material_rising_damp", "base": "old_wall", "wall": { "evaporation": [{ "field": "drying" }, { "field": "drying_behind" }], "season": { "field": "season" } }, "dry": { "field": "since_damp" }, "years": { "field": "damp_years" } },
-                { "stage": "material_frost_damage", "base": "soft_brick", "frosts": { "field": "frosts" } },
-                { "stage": "material_dust", "base": "open_ledge", "fall": { "field": "dust" }, "rains": { "field": "rains" }, "washed": { "field": "washed" }, "years": { "field": "years" } },
-                { "stage": "material_fading", "base": "sunlit", "brightness": { "field": "light" }, "sun": 0.0, "years": { "field": "years" } }
+                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": { "field": "storm" }, "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" } }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
+                { "chain": "aged_face", "fields": { "span": "span", "damp": "damp", "foot": "foot", "thickness": "thickness", "lightfastness": "lightfastness" } }
             ]
         }
     }

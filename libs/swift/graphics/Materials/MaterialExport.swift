@@ -56,22 +56,35 @@ private struct PackedPicture {
             values.indices.forEach { texel in
                 let light = source.property == .emission && source.index < 3 ? white.map { white in white > 0 ? values[texel].w / white : 0 } ?? 1 : 1
                 let share = min(max(values[texel][source.index] * light * source.gain + source.offset, 0), 1)
-                let shown = !source.isEncoded ? share : share <= 0.003_130_8 ? 12.92 * share : 1.055 * powf(share, 1 / 2.4) - 0.055
+                let shown = source.isEncoded ? share.encodedSRGB : share
                 samples[start + texel * count + place] = UInt16((shown * full).rounded())
             }
         }
     }
 
     func encoded(stating fields: [(String, String)], texel: Float) throws(RenderingError) -> Data {
-        let (count, bits) = (sources.count, file.depth == .sixteen ? 16 : 8)
-        let pixels = file.depth == .sixteen ? samples.withUnsafeBytes { bytes in unsafe Data(bytes) } : Data(samples.map(UInt8.init(truncatingIfNeeded:)))
-        let alpha: CGImageAlphaInfo = count == 4 ? .last : .none
-        let order: CGImageByteOrderInfo = file.depth == .sixteen ? .order16Little : .orderDefault
-        let space = file.isColor ? CGColorSpace(name: CGColorSpace.sRGB) : count == 1 ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB()
+        let isDeep = file.depth == .sixteen
+        let pixels = isDeep ? samples.withUnsafeBytes { bytes in unsafe Data(bytes) } : Data(samples.map(UInt8.init(truncatingIfNeeded:)))
+        return try PackedRaster(pixels: pixels, width: size.width, height: size.height, channels: sources.count, bits: isDeep ? 16 : 8, isColor: file.isColor).png(stating: fields, texel: texel)
+    }
+}
+
+struct PackedRaster {
+    let pixels: Data
+    let width: Int
+    let height: Int
+    let channels: Int
+    let bits: Int
+    let isColor: Bool
+
+    func png(stating fields: [(String, String)], texel: Float) throws(RenderingError) -> Data {
+        let alpha: CGImageAlphaInfo = channels == 4 ? .last : .none
+        let order: CGImageByteOrderInfo = bits == 16 ? .order16Little : .orderDefault
+        let space = isColor ? CGColorSpace(name: CGColorSpace.sRGB) : channels == 1 ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB()
         let image = space.flatMap { space in
             CGDataProvider(data: pixels as CFData).flatMap { provider in
                 unsafe CGImage(
-                    width: size.width, height: size.height, bitsPerComponent: bits, bitsPerPixel: count * bits, bytesPerRow: size.width * count * bits / 8, space: space,
+                    width: width, height: height, bitsPerComponent: bits, bitsPerPixel: channels * bits, bytesPerRow: width * channels * bits / 8, space: space,
                     bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue | order.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
             }
         }
@@ -121,7 +134,7 @@ extension MaterialBake {
             OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes)))
         }
         let described = try RenderingError.bridging(as: { .exportFailed($0) }) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
-        let stated = [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil, omitting: Set(properties))
+        let stated = [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil) { property in !properties.contains(property) }
         let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))
         try await file.write(to: url, linesAtOnce: linesAtOnce) { lines async throws(RenderingError) in
             let band = try await band(lines, of: properties)
@@ -173,15 +186,15 @@ extension MaterialBake {
             return (property: property, texture: try library.device.texture(descriptor))
         }
         try await write(Window(planes: textures.map { held in Plane(held.property, into: held.texture) }, first: .init(x: 0, y: UInt32(lines.lowerBound))))
-        return PropertyBand(lines: lines, width: domain.width, values: Dictionary(uniqueKeysWithValues: textures.map { held in (held.property, held.texture.texels) }))
+        return PropertyBand(lines: lines, width: domain.width, values: Dictionary(uniqueKeysWithValues: textures.map { held in (held.property, held.texture.texels(slice: 0)) }))
     }
 }
 
 extension MTLTexture {
-    fileprivate var texels: [SIMD4<Float>] {
+    func texels(slice: Int) -> [SIMD4<Float>] {
         var texels = [SIMD4<Float>](repeating: .zero, count: width * height)
         texels.withUnsafeMutableBytes { bytes in
-            unsafe bytes.baseAddress.map { first in unsafe getBytes(first, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0) }
+            unsafe bytes.baseAddress.map { first in unsafe getBytes(first, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, bytesPerImage: 0, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, slice: slice) }
         }
         return texels
     }
@@ -212,8 +225,8 @@ extension MaterialFindings {
         }
     }
 
-    fileprivate func fields(over domain: MaterialProgram.Domain, white: Float?, omitting written: Set<material_property> = []) -> [(String, String)] {
-        let kept = channels.values.filter { channel in channel.isStored && !written.contains(channel.property) }
+    func fields(over domain: MaterialProgram.Domain, white: Float?, where isStated: (material_property) -> Bool = { _ in true }) -> [(String, String)] {
+        let kept = channels.values.filter { channel in channel.isStored && isStated(channel.property) }
         let stated = kept.sorted { one, other in one.property.rawValue < other.property.rawValue }.map { channel in
             (channel: channel, lanes: (0..<channel.lanes).map { lane in constant(channel.property, lane: lane) })
         }

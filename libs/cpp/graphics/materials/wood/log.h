@@ -11,7 +11,6 @@
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -42,7 +41,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_wood : uint32_
 
 // --- [ANATOMY]
 
-typedef struct material_rays {
+typedef struct SUBJECT(pattern) material_rays {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance from one ray to the next along a line around the stem, 0 for none") USUAL(0.0001F, 0.01F);
     float height PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Median height along the stem") USUAL(0.0003F, 0.05F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Median width around the stem") USUAL(0.00001F, 0.0005F);
@@ -53,7 +52,7 @@ typedef struct material_rays {
 #endif
 } material_rays;
 
-typedef struct material_log_anatomy {
+typedef struct SUBJECT(pattern) material_log_anatomy {
     packed_float3 heartwood COLOR("Mean color of planed heartwood, linear Rec.709");
     packed_float3 sapwood COLOR("Mean color of planed sapwood");
     packed_float3 extractive COLOR("Color of wood soaked in extractives");
@@ -108,7 +107,7 @@ typedef struct material_log_anatomy {
 
 // --- [GROWTH]
 
-typedef struct material_branch {
+typedef struct SUBJECT(form) material_branch {
     float height PARAMETER(
         parameter_unit_meter, -1000.0F, 1000.0F, "Place up the stem where one limb leaves the pith, unread where whorls repeat. Boards cut with no scatter count it along their length")
         USUAL(-1.5F, 1.5F);
@@ -125,7 +124,7 @@ typedef struct material_branch {
 
 ROWS(material_branch);
 
-typedef struct material_branches {
+typedef struct SUBJECT(pattern) material_branches {
     material_branch_rows limbs MEANING("Whorls that grew by chance and limbs that stand where the maker put them, in every tree");
     packed_float3 color COLOR("Color of branch wood soaked in resin");
     float stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a knot that resin soaks, half as much at its middle");
@@ -135,7 +134,7 @@ typedef struct material_branches {
     float bark PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Bark a loose knot keeps") USUAL(0.0003F, 0.002F);
 } material_branches;
 
-typedef struct material_years {
+typedef struct SUBJECT(pattern) material_years {
     material_rhythm rhythm MEANING("Years on years, thickness and extent in mean years");
     material_variation latewood MEANING("Share of latewood");
     material_variation extractives MEANING("Load of extractives");
@@ -145,7 +144,7 @@ typedef struct material_years {
     float youth_reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Growth over which that extra width falls to a third") USUAL(0.02F, 0.12F);
 } material_years;
 
-typedef struct material_stem {
+typedef struct SUBJECT(form) material_stem {
     material_years years MEANING("Good and bad years");
     material_fold swells MEANING("Undulation of the bark while it grew");
     material_branches branches;
@@ -157,7 +156,7 @@ typedef struct material_stem {
     float sweep_span PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Height over which it strays") USUAL(0.3F, 4.0F);
 } material_stem;
 
-typedef struct material_buds {
+typedef struct SUBJECT(pattern) material_buds {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between buds over the bark, 0 for none") USUAL(0.004F, 0.03F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the places that hold one");
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the dimple a bud leaves in every year") USUAL(0.001F, 0.01F);
@@ -172,7 +171,7 @@ typedef struct material_buds {
     float stretch PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Length of a dimple along the stem over its width, 1 for a round eye and 2 to 4 for the pillows of pommele") USUAL(1.0F, 4.0F);
 } material_buds;
 
-typedef struct material_fibers {
+typedef struct SUBJECT(pattern) material_fibers {
     float bundle PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Width of the widest bundle of fibers") USUAL(0.0003F, 0.003F);
     float length PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Length of a bundle, and of the run a vessel keeps before it weaves aside") USUAL(0.01F, 0.2F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the contrast between bundles, 1 where it drifts smoothly, 0.4 for a ragged one and 4 for bundles of one size alone")
@@ -197,7 +196,7 @@ typedef struct material_fibers {
 #endif
 } material_fibers;
 
-typedef struct material_log_grain {
+typedef struct SUBJECT(pattern) material_log_grain {
     material_fold waves MEANING("Waves of the fibers, short along the stem for curl");
     material_buds buds;
     material_fibers fibers;
@@ -207,7 +206,7 @@ typedef struct material_log_grain {
 
 // --- [DEFECTS]
 
-typedef struct material_shakes {
+typedef struct SUBJECT(age) material_shakes {
     uint32_t count PARAMETER(parameter_unit_one, 0U, 32U, "Splits that run outward from the pith, and from the middle of every knot, 0 for sound wood");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Median distance they run in the stem, a knot scaling it by its growth") USUAL(0.02F, 0.3F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Halvings and doublings that distance reaches either side of the median") USUAL(0.0F, 1.5F);
@@ -218,7 +217,7 @@ typedef struct material_shakes {
 #endif
 } material_shakes;
 
-typedef struct material_borers {
+typedef struct SUBJECT(age) material_borers {
     packed_float3 dust COLOR("Color of the dust packed behind them");
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Median width of a tunnel") USUAL(0.0008F, 0.006F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Halvings and doublings their widths reach either side of the median") USUAL(0.0F, 0.5F);
@@ -229,7 +228,7 @@ typedef struct material_borers {
     float sapwood PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Wood they keep to: sapwood alone at 1, heartwood alone at -1, both at 0");
 } material_borers;
 
-typedef struct material_log_stain {
+typedef struct SUBJECT(age) material_log_stain {
     packed_float3 color COLOR("Color of the wood it soaked");
     packed_float3 border COLOR("Color of the line it ends on");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stem it reached, 0 for none");
@@ -252,7 +251,7 @@ typedef struct material_log_defects {
     material_log_stain stain MEANING("Mineral streak, blue stain or spalting");
 } material_log_defects;
 
-typedef struct ROLE(substance, 0.3F) material_log {
+typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_log {
     material_log_anatomy wood;
     material_stem stem;
     material_log_grain grain;

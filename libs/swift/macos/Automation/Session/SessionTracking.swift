@@ -75,27 +75,12 @@ extension ApplicationSession {
 
     // --- [EVENTS]
 
-    func eventReports() async -> AsyncStream<EventReceipt>? {
+    func eventReports() async throws(AutomationError) -> AsyncStream<EventReceipt>? {
         await register()
         return switch observer {
         case .success(let registered)? where registered.receives(.eventProcessed): eventReceipts.stream()
+        case .failure(let failure)?: throw failure
         default: nil
-        }
-    }
-
-    nonisolated func delivered(_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, in reports: AsyncStream<EventReceipt>?, clock: some Clock<Duration>) async throws(AutomationError) -> Bool {
-        switch (proving, reports) {
-        case (let proving?, let reports?):
-            let receipt = await Task.withDeadline(in: policy.messagingTimeout, clock: clock) { () async -> EventReceipt? in
-                await reports.first { report in proving.userData.contains(report.userData) && report.stateID == proving.stateID }
-            }
-            return switch receipt {
-            case .some(.some): true
-            case _ where Task.isCancelled: throw .cancelled
-            case .some(nil): throw .system(.noSuchProcess)
-            case nil: throw AutomationError.unansweredMayHaveRun
-            }
-        case (nil, _), (_, nil): return false
         }
     }
 
@@ -666,8 +651,15 @@ extension ApplicationSession {
 
     func activate(_ consent: ForegroundConsent, clock: some Clock<Duration>) async throws(AutomationError) -> ActivationState {
         try requireOpen()
+        let expiry = clock.now.advanced(by: policy.messagingTimeout)
         let pid = instance.process.pid
         try await foregroundGrant.permit(pid, consent)
+        func requireTime() throws(AutomationError) {
+            switch clock.now {
+            case ..<expiry: ()
+            default: throw .unanswered
+            }
+        }
         func isFront() throws(AutomationError) -> Bool {
             try requireOpen()
             let front = try AutomationError.catching { try ProcessSerial.front() }
@@ -681,26 +673,31 @@ extension ApplicationSession {
         switch (active, hidden) {
         case (true, false): break
         default:
+            try requireTime()
             activation.active = active
             let signals = try activationMessages(frontmost: true)
             switch hidden {
             case true where !instance.application.unhide(): throw .refused
-            case true: _ = await Task.withDeadline(in: policy.messagingTimeout, clock: clock) { [instance] in await instance.wait(for: \.isHidden, equals: false) }
+            case true: _ = await Task.withDeadline(in: clock.now.duration(to: expiry), clock: clock) { [instance] in await instance.wait(for: \.isHidden, equals: false) }
             case false: ()
             }
-            try requireOpen()
-            refresh()
-            let frontWindow = InstanceState.Window.front(among: windows(blocking: false))
-            let fronted = (serial ?? ProcessSerial.of(pid)).map { target in Result { () throws(WindowServerError) in try target.bringForward(showing: frontWindow) } }
-            switch fronted {
-            case .success?: ()
-            case .failure(let error)? where error != .absent && error[case: \.windowServer]?.code != .notImplemented: throw AutomationError(error)
-            case nil, .failure?: try await AutomationError.catching { try await instance.activate(unhide: false) }
-            }
-            updates.continuation.yield()
             switch try isFront() {
             case true: ()
-            case false: _ = try await next({ $0.signal?.frontmost }, in: signals, clock: clock)
+            case false:
+                try requireTime()
+                refresh()
+                let frontWindow = InstanceState.Window.front(among: windows(blocking: false))
+                let fronted = (serial ?? ProcessSerial.of(pid)).map { target in Result { () throws(WindowServerError) in try target.bringForward(showing: frontWindow) } }
+                switch fronted {
+                case .success?: ()
+                case .failure(let error)? where error != .absent && error[case: \.windowServer]?.code != .notImplemented: throw AutomationError(error)
+                case nil, .failure?: try await AutomationError.catching { try await instance.activate(unhide: false) }
+                }
+                updates.continuation.yield()
+                switch try isFront() {
+                case true: ()
+                case false: _ = try await next({ $0.signal?.frontmost }, in: signals, clock: clock, within: clock.now.duration(to: expiry))
+                }
             }
         }
         _ = await update(reconciling: false)
@@ -756,9 +753,10 @@ extension ApplicationSession {
         return try await target.access(call: call, mapping: AutomationError.init, observing: { $0.accessibilityFailure }) { raw throws(AutomationError) in try body(control.map { _ in raw }) }
     }
 
-    @concurrent public nonisolated func scriptingDictionary() async throws(AutomationError) -> ScriptingDictionary {
+    @concurrent public nonisolated func scriptingDictionary(within limit: Duration? = nil) async throws(AutomationError) -> ScriptingDictionary {
+        let deadline = ContinuousClock.now.advanced(by: limit ?? policy.foregroundHoldLimit)
         try await requireOpen()
-        return try await AutomationError.catching { try await dictionaries.dictionary(of: instance) }
+        return try await AutomationError.catching { try await dictionaries.dictionary(of: instance, by: deadline) }
     }
 
     @concurrent public nonisolated func execute(
@@ -779,24 +777,27 @@ extension ApplicationSession {
         let limit = deadline ?? policy.foregroundHoldLimit
         let expires = ContinuousClock.now.advanced(by: limit)
         try await requireOpen()
-        let (dictionary, command) = try await AutomationError.catching {
-            try await dictionaries.command(query, taking: Set(arguments.keys), of: instance, prompting: true, by: expires)
-        }
+        let (dictionary, command) = try await AutomationError.catching { try await dictionaries.command(query, taking: Set(arguments.keys), of: instance, prompting: true, by: expires) }
         func status(prompting: Bool) async throws(AutomationError) -> Permission.Status {
             try await requireOpen()
-            return try await AutomationError.catching {
-                try await instance.automationStatus(eventClass: command.eventClass, eventID: command.eventID, prompting: prompting, by: expires)
-            }
+            return try await AutomationError.catching { try await instance.automationStatus(eventClass: command.eventClass, eventID: command.eventID, prompting: prompting, by: expires) }
         }
-        switch try await status(prompting: false) {
+        let initial = try await status(prompting: false)
+        let access: Permission.Status
+        switch initial {
         case .notDetermined:
             await emit(.consenting(granted: nil))
-            let granted = try await status(prompting: true) == .granted
-            await emit(.consenting(granted: granted))
-        case .granted, .denied, .restricted: ()
+            access = try await status(prompting: true)
+            await emit(.consenting(granted: access == .granted))
+        case .granted, .denied, .restricted: access = initial
+        }
+        try AutomationError.catching(access.requireAutomation)
+        switch ContinuousClock.now {
+        case ..<expires: ()
+        default: throw .pastReplyDeadline(limit)
         }
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
-            try await foregroundGrant.holding(excluding: { [instance] in instance.isAlive && instance.application.isEqual($0) }) { () async throws(AutomationError) in
+            try await foregroundGrant.holding(excluding: { [instance] in instance.application.isEqual($0) && instance.isAlive }) { () async throws(AutomationError) in
                 try await requireOpen()
                 return try await AutomationError.catching { try await dictionary.send(command, arguments, to: instance, by: expires) }
             }

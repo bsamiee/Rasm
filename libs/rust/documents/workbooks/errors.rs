@@ -1,4 +1,3 @@
-use core::convert::Infallible;
 use core::num::TryFromIntError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,12 +66,11 @@ pub enum RowError<E> {
     Write(#[from] WorkbooksError),
 }
 
-impl From<RowError<Infallible>> for WorkbooksError {
-    fn from(error: RowError<Infallible>) -> Self {
-        match error {
+impl From<RowError<!>> for WorkbooksError {
+    fn from(value: RowError<!>) -> Self {
+        match value {
             RowError::Write(error) => error,
             RowError::Source { source, .. } => match source {},
         }
     }
 }
-

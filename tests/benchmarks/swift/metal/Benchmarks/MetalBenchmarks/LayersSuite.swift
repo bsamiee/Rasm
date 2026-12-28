@@ -116,6 +116,17 @@ private let gauges = [Float(0.35), 1.6].map { value in
         ["value": "\(value)"], answer: changes(light: 0.7...1.4, detail: 0.6...1.1, touched: 0.02...0.7, balance: 0.4...1.4))
 }
 
+private let sheet: EffectCase = {
+    let cell = Resolution.fullHD.part(from: 0, spanning: 1 / 8)
+    let cards = (0..<64).map { index in cell.offsetBy(dx: CGFloat(index % 8) * cell.width, dy: CGFloat(index / 8) * cell.height).insetBy(dx: cell.width / 4, dy: cell.height / 5) }
+    return EffectCase(RegionSheet(groups: cards.map { card in RegionGroup(SurfaceRegion(card), style: RegionStyle(styles: [.fill(.white)])) }), ["groups": "\(cards.count)"]) { source, output in
+        [
+            Claim("share of texels a card fills", output.share { texel in texel.rgb.min() > 0.999 }, in: 0.299...0.301),
+            Claim("share of texels changed", output.share(differingFrom: source), in: 0.299...0.301)
+        ]
+    }
+}()
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerLayers() { registerEffects(glasses + bodies + lights + foils + finishes + joints + ants + outlined + gauges) }
+internal func registerLayers() { registerEffects(glasses + bodies + lights + foils + finishes + joints + ants + outlined + gauges + [sheet]) }

@@ -12,8 +12,7 @@ import PyOpenColorIO
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
-from rasm.rasters.color.identifiers import named_space
-from rasm.rasters.color.processors import called, color_space
+from rasm.rasters.color.processors import called, color_space, named_space
 from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------

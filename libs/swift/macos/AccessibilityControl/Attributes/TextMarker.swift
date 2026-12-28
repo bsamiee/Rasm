@@ -5,6 +5,7 @@ internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
 internal import Foundation
+internal import OrderedCollections
 internal import Processes
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -152,9 +153,7 @@ extension AXUIElement {
         }
     }
 
-    package func textViaMarkers() throws(AccessibilityError) -> String? {
-        try unprotected { () throws(AccessibilityError) in try fullTextMarkerRange().flatMap(text(in:)) }.flatMap(\.self)
-    }
+    package func textViaMarkers() throws(AccessibilityError) -> String? { try unprotected { () throws(AccessibilityError) in try fullTextMarkerRange().flatMap(text(in:)) }.flatMap(\.self) }
 
     fileprivate func text(in range: AXTextMarkerRange) throws(AccessibilityError) -> String? { try projectedValue(.stringForTextMarkerRange, passing: range, projecting: \.text) }
 
@@ -214,8 +213,7 @@ extension AXUIElement {
             case (nil, _) where available.contains(.attributedStringForTextMarkerRange):
                 try whole.get().flatMap { full throws(AccessibilityError) in
                     switch visible {
-                    case nil:
-                        return try projectedValue(.attributedStringForTextMarkerRange, passing: full, projecting: \.attributedText).map { ($0, nil, full) }
+                    case nil: return try projectedValue(.attributedStringForTextMarkerRange, passing: full, projecting: \.attributedText).map { ($0, nil, full) }
                     case let range?:
                         let indices = try documentRange.get()
                         let span = indices.map { range.clamped(to: 0..<$0.count) } ?? range
@@ -304,9 +302,9 @@ extension AXUIElement {
                         switch try markerCoordinates.get() {
                         case let indices? where span == 0..<indices.count: return whole
                         case let indices? where convertsMarkers && span.upperBound <= indices.count:
-                            do throws(AccessibilityError) { return try exactMarkerRange(for: span, in: whole, at: indices) } catch where error.cause == .accessibility(AccessibilityStatus(.notEnoughPrecision)) {
-                                return nil
-                            }
+                            do throws(AccessibilityError) { return try exactMarkerRange(for: span, in: whole, at: indices) } catch
+                                where error.cause == .accessibility(AccessibilityStatus(.notEnoughPrecision))
+                            { return nil }
                         default: return nil
                         }
                     }

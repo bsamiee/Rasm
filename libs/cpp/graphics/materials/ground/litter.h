@@ -6,7 +6,7 @@
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/control.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -27,7 +27,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fallen_leaf {
+typedef struct SUBJECT(form) material_fallen_leaf {
     material_leaf leaf MEANING("The leaf as it left its tree, a needle or a blade of grass being one without side veins");
     material_heap heap MEANING("How many lie there, and how they lie on one another");
     field_response fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its green gone, by the years since it fell. That of the leaf where it holds no point")
@@ -57,7 +57,7 @@ typedef struct material_fallen_leaf {
 
 ROWS(material_fallen_leaf);
 
-typedef struct material_debris {
+typedef struct SUBJECT(form) material_debris {
     material_piece piece MEANING("Twig, scrap of bark, chip, straw or husk");
     material_matrix matrix MEANING("What it is made of, its figure drawn along the piece");
     material_heap heap MEANING("How many lie there, and how they lie on one another");
@@ -75,7 +75,7 @@ typedef struct material_debris {
 
 ROWS(material_debris);
 
-typedef struct ROLE(wear, 0.5F) material_litter {
+typedef struct ROLE(wear, 0.5F) SUBJECT(pattern) material_litter {
     material_fallen_leaf_rows leaves MEANING("Kinds of leaf, needle and grass, each with its own share of the ground");
     material_debris_rows debris MEANING("Kinds of twig, bark, chip and straw among them");
     float age PARAMETER(parameter_unit_year, 0.0F, 100.0F, "Years since the first of them fell, those on top having come last") USUAL(0.0F, 3.0F);
@@ -262,7 +262,7 @@ inline auto material_litter::operator()(const Surface_state ground) const -> Sur
                                    .with<&Surface_state::moisture>(max(ground.moisture.field(), Dual<2>(moisture * soaked)));
     const auto laying = [&](const uint index, const Laying held) {
         const bool spread = index < spreads;
-        const Heaped piece = spread ? heap_of(index).typical(reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
+        const Heaped piece = spread ? heap_of(index).typical(ground.stock, reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
         const float portion = spread ? hidden_area * left(index) / load : 0.0F;
         const Fallen fallen{moisture, age, reach_of(piece.kind).seen(ground.stock), portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN)};
         const auto laid = [&] { return chosen(piece.kind, [&](const device auto& matter) { return matter.over(held.state, piece, fallen); }); };

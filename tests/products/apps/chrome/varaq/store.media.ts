@@ -95,7 +95,9 @@ const showPanel = (drive?: (panel: Frame, page: Page) => Promise<unknown>) => as
             Effect.promise(async () => {
                 const url = address(site);
                 await tab.goto(url);
-                await tab.evaluate("document.fonts.load('1em Inter Variable')");
+                await tab.evaluate(async () => {
+                    await document.fonts.ready;
+                });
                 await tab.bringToFront();
                 await expect.poll(() => switcher.previewedUrls()).toContain(url);
             }),

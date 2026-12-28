@@ -4,7 +4,7 @@ from functools import partial
 from pathlib import Path
 
 import bpy
-from expression import NOTHING, Some
+from expression import Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -12,26 +12,25 @@ import PyOpenColorIO
 import pytest
 
 from rasm.addons.addon import Addon
-from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.screens.areas import AreaQuery
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane, use_cycles
-from rasm.compositing.effects.inputs import entered
-from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.luts.baking import selected
-from rasm.compositing.operations.blending import blended
+from rasm.compositing.color.baking import ColorChain
+from rasm.compositing.effects.declaration import Entry
+from rasm.compositing.operations.blending import Blend, BlendMask
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
-from rasm.image_data.color.management import display_view, working_space
+from rasm.image_data.color import display_view, working_space
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import Reason
+from rasm.rasters.files.luts import corrections, LutFormat
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.render import RenderCall
 from rasm.testing.outcomes import refused, settled
@@ -45,7 +44,7 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
     extension: Extension, addon: Addon, ocio_config: PyOpenColorIO.Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Installed film views and runtime `apply_film_stock` preserve the gray ramp and each stock's color character."""
-    install = extension.module("color.looks").film_install
+    install = extension.module("looks.commands").film_install
     monkeypatch.setenv("BLENDER_USER_DATAFILES", str(tmp_path))
     folder = install.folder.resolve()
     assert folder.parent == tmp_path.resolve(), folder
@@ -87,19 +86,17 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extensi
     """Film selection reaches the active stack and a proof strip brackets the active exposure inside its domain."""
     comparison = extension.module("review.image_editor").comparison
 
-    assert settled(call_operator(addon.name(bpy.types.Operator, extension.module("color.looks").apply_film_stock.key), {"stock": "Film Silver"})) == {"FINISHED"}
-    film_mod = extension.module("effects.formation.film")
-    film = film_mod.film_stock
-    film_entries = tuple(film.entries(addon, camera_scene))
-    assert len(film_entries) == 1
-    developed = settled(film.read(addon, film_entries[0])).record
+    assert settled(call_operator(addon.name(bpy.types.Operator, extension.module("looks.commands").apply_film_stock.key), {"stock": "Film Silver"})) == {"FINISHED"}
+    film_mod = extension.module("rasm.compositing.effects.film.stocks")
+    (placed,) = place_effect.on(camera_scene).entries(film_mod.film_stock)
+    developed = settled(placed.read()).record
     assert developed.negative.density == pytest.approx(film_mod.STOCKS["Film Silver"].negative.density)
 
-    exposure = extension.module("effects.grade.exposure")
+    exposure = extension.module("rasm.compositing.effects.color.exposure")
     entry = place_effect(camera_scene, exposure.exposure, values={"stops": 0.5})
     camera_scene.compositor_effects.active = entry
     stepped = settled(comparison.stepped(addon, camera_scene))
-    strip = settled(extension.module("review.comparison").STRIP.bound(addon)).struct(camera_scene)
+    strip = settled(extension.module("rasm.review.comparison").STRIP.bound(addon)).struct(camera_scene)
     low, high = stepped.domain
     assert stepped.candidates(strip.count, strip.spread)[strip.count // 2] == pytest.approx(0.5)
     spread = 2 * (high - low) / stepped.span(1.0)
@@ -107,91 +104,80 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extensi
     assert (clamped[0], clamped[-1]) == pytest.approx((low, high))
 
 
-def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_formation(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene
-) -> None:
-    """`selected` keeps render-enabled plain-blend pointwise entries, reports `OUTSIDE` faults for non-pointwise/mixed entries, and `closing` omits scene view when `Formation` is present."""
-    luts = extension.module(selected.__module__)
+def test_color_chain_takes_the_effects_one_lut_can_hold(extension: Extension, addon: Addon, offered: EffectCommands, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
+    """A chain takes each effect running in renders that colors pixels by themselves, at any opacity, says why others are left out, and ends in the scene's view unless an effect forms the picture."""
+    exposure = extension.module("rasm.compositing.effects.color.exposure").exposure
+    neutral = extension.module("rasm.compositing.effects.color.tone").neutral
+    view_transform = extension.module("rasm.compositing.effects.color.display").view_transform
+    chain = extension.vendored(ColorChain)(catalog=offered.catalog, forming=view_transform)
 
-    exposure_mod = extension.module("effects.grade.exposure")
-    display_mod = extension.module("effects.formation.display")
-    tone_mod = extension.module("effects.formation.tone")
-    masks = extension.module(blended.__module__)
+    exposed = place_effect(camera_scene, exposure, values={"stops": 1.0})
+    place_effect(camera_scene, exposure, values={"stops": 2.0}).enable_for_render = False
+    mixed = place_effect(camera_scene, exposure, values={"stops": 1.0, "blend_opacity": 0.5})
+    masks = extension.vendored(Blend)(masks=(extension.vendored(BlendMask)(),))
+    masked = settled(place_effect.on(camera_scene).place(extension.vendored(Entry)(exposure.record(), blend=masks))).owner
+    local = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").local_exposure)
+    toned = place_effect(camera_scene, neutral)
 
-    exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 1.0})
-    disabled_exp = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 2.0})
-    disabled_exp.enable_for_render = False
+    steps = chain.steps(addon, camera_scene)
+    assert set(steps.entries) == {exposed, mixed, toned}
+    assert {name for fault in steps.left for name in (masked.name, local.name) if name in fault.message} == {masked.name, local.name}
+    assert steps.view == extension.vendored(display_view)(camera_scene)
+    assert msgspec.structs.replace(chain, kinds=frozenset({neutral.kind})).steps(addon, camera_scene).entries == (toned,)
 
-    mixed_exp = place_effect(camera_scene, exposure_mod.exposure, values={extension.module(entered.__module__).path_key(masks.BLEND, masks.OPACITY): 0.5})
-    spatial_entry = place_effect(camera_scene, extension.module("effects.grade.local_exposure").local_exposure)
-    neutral_entry = place_effect(camera_scene, tone_mod.neutral)
-
-    kept, faults = luts.selected(offered, addon, camera_scene, NOTHING)
-    assert kept == (exp_entry, neutral_entry)
-    assert all(fault.reason is extension.vendored(Reason).OUTSIDE for fault in faults)
-    assert {fault.subject for fault in faults} == {mixed_exp.name, spatial_entry.name}
-
-    tone_only, tone_faults = luts.selected(offered, addon, camera_scene, Some(frozenset({tone_mod.neutral.kind})))
-    assert tone_only == (neutral_entry,)
-    assert tone_faults == ()
-
-    without_formation = luts.closing(offered, addon, camera_scene, (exp_entry, neutral_entry), formation_kind=display_mod.view_transform.kind)
-    assert without_formation == Some(extension.vendored(display_view)(camera_scene))
-
-    formation_entry = place_effect(camera_scene, display_mod.view_transform)
-    with_formation = luts.closing(offered, addon, camera_scene, (exp_entry, formation_entry), formation_kind=display_mod.view_transform.kind)
-    assert with_formation == NOTHING
+    place_effect(camera_scene, view_transform)
+    assert chain.steps(addon, camera_scene).view is None
 
 
 @pytest.mark.usefixtures("sampler")
-def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch
+def test_tone_response_charts_the_running_tone_mapper_and_is_asked_for_once(
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`ToneResponse` charts placed tone entries through its public `chart`/`fed`/`Job` flow and refuses a config without the scene-linear role."""
-    tone_mod = extension.module("effects.formation.tone")
-    neutral_entry = place_effect(camera_scene, tone_mod.neutral)
-
-    signal = extension.vendored(RedrawSignal)()
-    response_row = extension.module("color.looks").tone_response
-    attachment = response_row.attachment
-
+    """A screen that shows the chart asks for one of its scene, the same one until an effect changes, and none without a tone mapper or a scene-linear role."""
+    neutral = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").neutral)
     manager = bpy.context.window_manager
     assert manager is not None
-    assert manager.windows
     window = manager.windows[0]
     editors = extension.vendored(AreaQuery)(space=type(window.screen.areas[0].spaces[0]))
-    settled(attachment.read(addon, window.screen)).shown = True
+    response = msgspec.structs.replace(extension.module("looks.commands").tone_response, editors=editors)
 
-    assert settled(response_row.chart(addon)) == NOTHING
-    jobs = settled(response_row.fed(signal, editors, addon, bpy.context))
-    assert len(jobs) == 1
-    settled(jobs[0].run())
+    assert settled(response.requests(addon, bpy.context)) == {}
+    settled(response.attachment.read(addon, window.screen)).shown = True
+    asked = settled(response.requests(addon, bpy.context))
+    assert tuple(asked) == (camera_scene.session_uid,)
+    assert settled(response.requests(addon, bpy.context)) == asked
 
-    shown = settled(response_row.chart(addon))
-    chart = shown.value
+    chart = settled(response.plot(addon, *next(iter(asked.items()))))
     assert chart.caption == ("Tone Response",)
-    assert len(chart.labels) == len(response_row.levels)
+    levels = numpy.array([label.y for label in chart.labels], dtype=numpy.float32)
+    assert len(levels) == len(response.levels)
+    assert numpy.all(numpy.diff(levels) > 0.0)
 
-    label_ys = numpy.array([label.y for label in chart.labels], dtype=numpy.float32)
-    assert numpy.all(numpy.diff(label_ys) > 0.0)
-    assert settled(response_row.fed(signal, editors, addon, bpy.context)) == ()
+    with monkeypatch.context() as raw:
+        raw.setattr(PyOpenColorIO, "GetCurrentConfig", PyOpenColorIO.Config.CreateRaw)
+        refused(response.requests(addon, bpy.context), extension.vendored(RasterReason).INVALID_SPACE)
+    settled(place_effect.on(camera_scene).remove(neutral.name))
+    assert settled(response.requests(addon, bpy.context)) == {}
 
-    monkeypatch.setattr(PyOpenColorIO, "GetCurrentConfig", PyOpenColorIO.Config.CreateRaw)
-    refused(response_row.fed(signal, editors, addon, bpy.context), extension.vendored(RasterReason).INVALID_SPACE)
 
-    monkeypatch.undo()
-    settled(offered.removed(addon, camera_scene, neutral_entry.name))
-    assert settled(response_row.fed(signal, editors, addon, bpy.context)) == ()
+def test_exported_correction_reads_back_as_the_values_of_its_effect(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, tmp_path: Path) -> None:
+    """The command writes the correction an effect holds to a file of the chosen format."""
+    module, path = extension.module("rasm.compositing.effects.color.cdl"), tmp_path / "grade.cc"
+    entry = place_effect(camera_scene, module.cdl, values={"saturation": 1.5})
+    chosen = next(row.name for row in LutFormat.writable() if row.extension == "cc")
+    assert settled(call_operator(addon.name(bpy.types.Operator, "export_cdl"), {"filepath": str(path), "name": entry.name, "format": chosen})) == {"FINISHED"}
+    ((_, correction),) = settled(corrections(path))
+    assert correction.getSat() == pytest.approx(1.5)
 
 
 def test_saved_look_returns_every_effect_and_shows_other_programs_the_same_picture(
-    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config, tmp_path: Path
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config, tmp_path: Path
 ) -> None:
     """One file gives an emptied scene its effects back, and as a table takes scene light to the picture this scene shows. It names the grain it cannot hold."""
-    look_files, path = extension.module("color.looks").look_files, tmp_path / "dusk.clf"
-    exposed = place_effect(camera_scene, extension.module("effects.grade.exposure").exposure, values={"stops": 1.0})
-    toned = place_effect(camera_scene, extension.module("effects.grade.tonal_zones").tonal_zones, values={"contrast": 1.2})
-    place_effect(camera_scene, extension.module("effects.grade.film_grain").film_grain, values={"strength": 0.05})
+    look_files, path = extension.module("looks.commands").look_files, tmp_path / "dusk.clf"
+    exposed = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").exposure, values={"stops": 1.0})
+    toned = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.primary").tonal_zones, values={"contrast": 1.2})
+    place_effect(camera_scene, extension.module("rasm.compositing.effects.film.grain").film_grain, values={"strength": 0.05})
     assert settled(look_files.write(addon, camera_scene, path)) == ("Film Grain",)
 
     light = numpy.asarray(((0.18, 0.18, 0.18), (0.5, 0.2, 0.08), (0.04, 0.25, 0.7), (2.0, 1.0, 0.5)), dtype=numpy.float32)
@@ -203,9 +189,10 @@ def test_saved_look_returns_every_effect_and_shows_other_programs_the_same_pictu
     assert_pixels_close(table, shown, rtol=0.0, atol=1e-2, label="look-table")
 
     saved = settled(look_files.of(addon, camera_scene)).effects
-    for held in offered.owned(addon, camera_scene):
-        settled(offered.removed(addon, camera_scene, held.entry.name))
-    assert settled(look_files.give(addon, bpy.context, settled(look_files.read(addon, path)))) == ()
+    effects = place_effect.on(camera_scene)
+    for held in effects.entries():
+        settled(effects.remove(held.owner.name))
+    settled(look_files.give(addon, camera_scene, settled(look_files.read(path))))
     assert settled(look_files.of(addon, camera_scene)).effects == saved
 
 
@@ -216,7 +203,7 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_patches_thro
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Fitting a ColorChecker transformed by a known 3x3 matrix recovers its exact inverse, and writing it into `ChannelMixer` restores reference patches in the compositor."""
-    mixer = extension.module("effects.grade.channel_mixer")
+    mixer = extension.module("rasm.compositing.effects.color.primary")
     chart = PublishedChart.COLORCHECKER_CLASSIC
     reference = numpy.asarray(settled(chart.values(ocio_config)), dtype=numpy.float64)
 
@@ -234,17 +221,17 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     """Metering writes absolute stops. Agreed viewport readings beyond the dead band step gain at the configured speed."""
     metering = extension.module("review.metering")
 
-    exposure_mod = extension.module("effects.grade.exposure")
-    tone_mod = extension.module("effects.formation.tone")
+    exposure_mod = extension.module("rasm.compositing.effects.color.exposure")
+    tone_mod = extension.module("rasm.compositing.effects.color.tone")
     auto_exposure = metering.auto_exposure
 
     assert exposure_mod.exposure.title in str(refused(call_operator(addon.name(bpy.types.Operator, metering.meter_exposure.key), {}), BlenderReason.REFUSED, cause=RuntimeError)[0].cause)
 
     exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 0.0})
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
-    place_effect(camera_scene, extension.module("effects.grade.local_exposure").local_exposure)
+    place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").local_exposure)
 
-    assert auto_exposure.viewport_entries(addon, camera_scene) == (neutral_entry,)
+    assert auto_exposure.chain.steps(addon, camera_scene).entries == (neutral_entry,)
 
     settings = settled(auto_exposure.attachment.read(addon, camera_scene))
     settings.bias = 0.5
@@ -278,7 +265,7 @@ def test_frames_follow_render_slots_and_history_view_includes_exposure(
     extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path
 ) -> None:
     """Two native renders keep their own scope pixels and clipped shares of the written file in their slots."""
-    frames, scopes, history = extension.module("review.frames"), extension.module("review.scopes"), extension.module("review.image_editor").history
+    frames, scopes, history = extension.module("rasm.review.frames"), extension.module("rasm.review.readings"), extension.module("review.image_editor").history
     render = extension.module("catalog").effect_chain.render
     request = extension.vendored(RenderCall)()
     camera = camera_scene.camera
@@ -304,7 +291,7 @@ def test_frames_follow_render_slots_and_history_view_includes_exposure(
     area.type = "IMAGE_EDITOR"
     editor = area.spaces.active
     assert isinstance(editor, bpy.types.SpaceImageEditor)
-    exposure = extension.module("effects.grade.exposure")
+    exposure = extension.module("rasm.compositing.effects.color.exposure")
     base_view = settled(history.view(addon, camera_scene))
 
     def expect_slot(stops: float, high: float) -> None:

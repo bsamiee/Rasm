@@ -22,13 +22,13 @@ typedef enum __attribute__((flag_enum)) Ink_measurement_flags : uint32_t {
     ink_measurement_flags_metal = 1U << 5U
 } Ink_measurement_flags;
 
-typedef struct Ink_fluorescence {
+typedef struct SUBJECT(light) Ink_fluorescence {
     metal_sampled_spectrum excitation MEANING("Share of incident energy absorbed by the fluorescent pigment at each wavelength");
     metal_sampled_spectrum emission MEANING("Relative energy emitted at each wavelength after excitation");
     float efficiency PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the absorbed energy emitted toward the viewing side by a full film");
 } Ink_fluorescence;
 
-typedef struct Ink_metal {
+typedef struct SUBJECT(light) Ink_metal {
     packed_float3 facing REFLECTANCE("Color of the flakes, leaf or foil seen head on");
     packed_float3 edge REFLECTANCE("Color of them seen along the sheet");
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a full film that flakes, leaf or foil cover, 0 for an ink without them");
@@ -37,7 +37,7 @@ typedef struct Ink_metal {
         USUAL(0.04F, 0.16F);
 } Ink_metal;
 
-typedef struct Print_ink {
+typedef struct SUBJECT(color) Print_ink {
     metal_sampled_spectrum printed MEANING("Reflectance of one full film as measured, with any light it gives off, or of the opaque ink where no sheet is given");
     metal_sampled_spectrum sheet MEANING("Reflectance of the bare sheet under that film, left out for an opaque ink");
     packed_float3 density PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Optical density added to the measured film in red, green and blue light, below 0 for a paler print");

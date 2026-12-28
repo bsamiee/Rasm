@@ -43,31 +43,32 @@ private func shieldedFromSignals<Value>(_ body: () throws -> Value) throws -> Va
     return try body()
 }
 
-private struct Gate: ~Copyable {
-    let path: FilePath
-    private let end: OwnedFileDescriptor
-
-    init() throws {
-        let path = try TemporaryFolder.current.path.appending(UUID().uuidString)
-        _ = try fileCall { unsafe path.withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
-        let end = OwnedFileDescriptor(try FileDescriptor.open(path, .readWrite, options: .closeOnExec))
-        self.path = path
-        self.end = end
-    }
-
-    func open() throws { _ = try end.descriptor.writeAll("\n".utf8) }
-}
-
-private struct HeldChild: ~Copyable {
+private final class HeldChild: Sendable {
     let process: ProcessInstance
     let exit: Deferred<ProcessExit, Never>
-    let gate: Gate
+    private let input: Mutex<OwnedFileDescriptor?>
 
     init(_ script: String = "exit 3", environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false) throws {
-        let gate = try Gate()
+        let (reading, writing) = try FileDescriptor.pipe(options: .closeOnExec)
+        let reader = OwnedFileDescriptor(reading)
+        let writer = OwnedFileDescriptor(writing)
+        _ = try fileCall { fcntl(writer.descriptor.rawValue, F_SETNOSIGPIPE, 1) }
         (process, exit) = try ProcessInstance.spawn(
-            executable: "/bin/sh", arguments: ["-c", #"read -r _ < "$0"; "# + script, gate.path.string], environment: environment, workingDirectory: workingDirectory, createSession: createSession)
-        self.gate = gate
+            executable: "/bin/sh", arguments: ["-c", "read -r input || exit 1; " + script], environment: environment, workingDirectory: workingDirectory, createSession: createSession,
+            input: reader.descriptor)
+        input = Mutex(writer)
+    }
+
+    func send(_ line: String = "") throws { _ = try input.withLock { writer in try writer?.descriptor.writeAll("\(line)\n".utf8) } }
+
+    func closeAndWait() {
+        input.withLock { writer in writer = nil }
+        _ = exit.wait()
+    }
+
+    func finish() async {
+        input.withLock { writer in writer = nil }
+        await withTaskCancellationShield { _ = await exit.outcome() }
     }
 }
 
@@ -134,6 +135,7 @@ private struct HeldChild: ~Copyable {
 
     @Test func listsAChildInEachScopeThatHoldsItUntilItEnds() async throws {
         let held = try HeldChild()
+        defer { await held.finish() }
         let (child, own) = (held.process, try ProcessInstance.current())
         let scopes: [ProcessInstance.Scope] = [.everyone, .user(), .children(of: own), .group(of: own), .opening("/dev/null")]
         let isListed = { try scopes.map { scope in try ProcessInstance.all(in: scope).contains(child) } }
@@ -141,7 +143,7 @@ private struct HeldChild: ~Copyable {
         expectNoDifference(try [.user(geteuid() + 1), .children(of: child)].map { scope in try ProcessInstance.all(in: scope).contains(child) }, [false, false])
         let executable = try child.executable()
         expectNoDifference(try ProcessInstance.all(in: .children(of: own)) { path in path == executable }.contains(child), true)
-        try held.gate.open()
+        try held.send()
         _ = try await child.waitForExit()
         expectNoDifference(try isListed(), [false, false, false, false, false])
     }
@@ -156,7 +158,8 @@ private struct HeldChild: ~Copyable {
         let (readEnd, writeEnd) = try FileDescriptor.pipe()
         let reader = OwnedFileDescriptor(readEnd)
         let writer = OwnedFileDescriptor(writeEnd)
-        let held = try HeldChild(#"echo "$NAME" > stated"#, environment: ["NAME": "a=b"], workingDirectory: folder, createSession: createSession)
+        let held = try HeldChild(#"echo "$NAME $input" > stated"#, environment: ["NAME": "a=b"], workingDirectory: folder, createSession: createSession)
+        defer { await held.finish() }
         #expect((getsid(held.process.pid) == held.process.pid) == createSession)
         try writer.close()
         let pipe = reader.descriptor.chunks()
@@ -165,24 +168,24 @@ private struct HeldChild: ~Copyable {
             return await Result { () async throws(Errno) in try await chunks.next(isolation: #isolation) }
         }
         expectNoDifference(end, .success(nil))
-        try held.gate.open()
-        _ = await held.exit.outcome()
-        expectNoDifference(try String(contentsOf: folder.appending("stated").url, encoding: .utf8), "a=b\n")
+        try held.send("from stdin")
+        let status = try await held.exit.value()
+        expectNoDifference(status, .exited(.exited(0), detail: []))
+        expectNoDifference(try String(contentsOf: folder.appending("stated").url, encoding: .utf8), "a=b from stdin\n")
     }
 
-    @Test func leavesOutAProcessThatEndsWhileTheListIsRead() throws {
+    @Test func leavesOutAProcessThatEndsWhileTheListIsRead() async throws {
         let first = try HeldChild()
+        defer { await first.finish() }
         let second = try HeldChild()
-        let children = [(first.process, first.exit), (second.process, second.exit)]
+        defer { await second.finish() }
+        let children = [first, second]
         let program = try first.process.executable()
         let listed = try ProcessInstance.all(in: .user()) { path in
-            children.forEach { process, exit in
-                kill(process.pid, SIGKILL)
-                _ = exit.wait()
-            }
+            children.filter { !$0.exit.isResolved }.forEach { child in child.closeAndWait() }
             return path == program
         }
-        expectNoDifference(Set(listed.dropFirst()).intersection(children.map(\.0)), [])
+        expectNoDifference(Set(listed.dropFirst()).intersection(children.map(\.process)), [])
     }
 
     @Test func readsAKernelListWholeThoughItGrew() throws {
@@ -199,10 +202,11 @@ private struct HeldChild: ~Copyable {
 
     @Test func waitsForTheStatusAChildEndsWith() async throws {
         let held = try HeldChild()
+        defer { await held.finish() }
         let child = held.process
         let exit = Task.immediate { await Result(catching: child.waitForExit) }
         #expect(!child.hasExited)
-        try held.gate.open()
+        try held.send()
         let ended = await exit.value
         expectNoDifference(ended, .success(.exited(.exited(3), detail: [])))
         #expect(child.hasExited)
@@ -210,6 +214,7 @@ private struct HeldChild: ~Copyable {
 
     @Test func waitsForTheSignalThatEndsAChildUntilItIsCancelled() async throws {
         let held = try HeldChild()
+        defer { await held.finish() }
         let child = held.process
         let (cancelled, exit) = (Task.immediate { await Result(catching: child.waitForExit) }, Task.immediate { await Result(catching: child.waitForExit) })
         cancelled.cancel()
@@ -217,20 +222,23 @@ private struct HeldChild: ~Copyable {
         expectNoDifference(abandoned, .failure(.canceled))
         try child.signal(SIGKILL)
         let ended = await exit.value
-        extendLifetime(held)
         expectNoDifference(ended, .success(.exited(.signaled(SIGKILL), detail: [])))
     }
 
     @Test func readsTheStatusOfAnotherProcessesChild() async throws {
-        let gate = try Gate()
-        let parent = Configuration(executable: .path("/bin/sh"), arguments: ["-c", #"(read -r _ < "$0"; exit 3) & echo $!; wait"#, gate.path.string])
+        let (reading, writing) = try FileDescriptor.pipe(options: .closeOnExec)
+        let reader = OwnedFileDescriptor(reading)
+        let writer = OwnedFileDescriptor(writing)
+        let parent = Configuration(
+            executable: .path("/bin/sh"), arguments: ["-c", "/bin/sh -c 'echo $$; read -r _ && exit 3' <&$0 & wait", String(reading.rawValue)],
+            platformOptions: .session(shutDownWithin: .zero).spawning(inheriting: [reader.descriptor]))
         let ended = try await parent.lines { lines async throws(ProcessError) in
             var lines = lines.makeAsyncIterator()
             let line = try await lines.next(isolation: #isolation)
             return try await ProcessError.catching {
                 let process = try ProcessInstance(of: line.flatMap { line in pid_t(line) } ?? 0)
                 let exit = Task.immediate { await Result(catching: process.waitForExit) }
-                try gate.open()
+                _ = try writer.descriptor.writeAll("\n".utf8)
                 return try await exit.value.get()
             }
         }
@@ -238,10 +246,13 @@ private struct HeldChild: ~Copyable {
     }
 
     @Test(arguments: [SIGTERM, SIGINT, SIGHUP, SIGUSR2]) func aSignalItsParentBlocksOrIgnoresEndsAChild(signal: Int32) async throws {
-        let child = try shieldedFromSignals { try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["5"]) }
-        try child.process.signal(signal)
-        let ended = await child.exit.outcome()
-        expectNoDifference(ended, .success(.exited(.signaled(signal), detail: [])))
+        await #expect(processExitsWith: .success) { [signal] in
+            let child = try shieldedFromSignals { try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["5"]) }
+            defer { await withTaskCancellationShield { _ = await child.exit.outcome() } }
+            try child.process.signal(signal)
+            let ended = await child.exit.outcome()
+            expectNoDifference(ended, .success(.exited(.signaled(signal), detail: [])))
+        }
     }
 
     @Test func aChildNobodyCollectedYetHasEnded() async throws {
@@ -285,15 +296,10 @@ private struct HeldChild: ~Copyable {
 
     // --- [IDENTITY]
 
-    @Test func aReadThatOutlivesItsProcessIsRefused() throws {
+    @Test func aReadThatOutlivesItsProcessIsRefused() async throws {
         let held = try HeldChild()
-        let (process, exit) = (held.process, held.exit)
-        #expect(throws: Errno.noSuchProcess) {
-            try process.read { () throws(Errno) in
-                kill(process.pid, SIGKILL)
-                _ = exit.wait()
-            }
-        }
+        defer { await held.finish() }
+        #expect(throws: Errno.noSuchProcess) { try held.process.read { held.closeAndWait() } }
     }
 
     @Test(arguments: [("42@123456", ProcessInstance(pid: 42, started: 123_456)), ("0@123", nil), ("42", nil), ("abc@123", nil), ("42@1@2", nil)]) func readsBackItsTextAndRefusesMalformedText(

@@ -81,12 +81,8 @@ struct InputTimeline: ~Copyable {
 
     let source: CGEventSource
     let events: [TimedEvent]
-    let partials: [(index: Int, edge: ActionStep.Edge, clickState: Int64)]
+    let partials: [(contact: InputContact, clickState: Int64)]
     let dwellAfterLastEvent: Duration
-
-    init(source: CGEventSource, events: [TimedEvent], partials: [(index: Int, edge: ActionStep.Edge, clickState: Int64)], dwellAfterLastEvent: Duration = .zero) {
-        (self.source, self.events, self.partials, self.dwellAfterLastEvent) = (source, events, partials, dwellAfterLastEvent)
-    }
 }
 
 extension InputTimeline {
@@ -307,9 +303,7 @@ extension Input<ActionStep.Sample> {
         let entered = try proximity(.down, path.first?.at, .zero)
         let left = try proximity(.up, path.last?.at, generated.last?.offset ?? .zero)
         let added = Modifier.allCases.filter { modifier in modifiers.contains(modifier) && !strokes.contains { $0.code == modifier.key.code } }
-        return try bracket(
-            added, holding: [], around: entered + generated + left, edges: edges, source: source,
-            releasingAfter: isStationaryHover ? (starts.last ?? .zero) + hold : .zero)
+        return try bracket(added, holding: [], around: entered + generated + left, edges: edges, source: source, releasingAfter: isStationaryHover ? (starts.last ?? .zero) + hold : .zero)
     }
 
     private func bracket(

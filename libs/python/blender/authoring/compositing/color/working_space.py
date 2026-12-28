@@ -16,14 +16,15 @@ from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.effects.inputs import interface_input, read_value
-from rasm.compositing.sequencer.strips import sequencer_compositor_groups
+from rasm.compositing.strips import sequencer_compositor_groups
 from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.interfaces.controls import Part, parts
-from rasm.nodes.settings.ramps import ColorRamp
-from rasm.nodes.trees.sockets import interface_sockets
+from rasm.nodes.settings.curves import ColorRamp
+from rasm.nodes.trees.keys import runtime_properties
+from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, completed, converted_value, Outcome
 from rasm.records.transactions import commit
@@ -60,7 +61,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             def converted(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor) -> Outcome[bool]:
                 entries = ((entry, entry.node_group) for entry in scene.compositor_effects if entry.node_group is not None)
                 holders = (
-                    partial(interface_input, entry, socket.identifier)
+                    partial(runtime_properties, entry, "inputs", socket.identifier)
                     for entry, group in chain(entries, sequencer_compositor_groups(scene))
                     for socket in interface_sockets(group)
                     if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor)
@@ -71,7 +72,9 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
                 with ExitStack() as rollback:
                     writes = completed(
-                        read_value(owner)
+                        Descriptor
+                        .resolve(owner, ("value",), bpy.types.Property)
+                        .map(lambda descriptor, owner=owner: descriptor.read(owner))
                         .bind(lambda value: converted_value(tuple[float, float, float, float], owner, value))
                         .bind(recolor)
                         .bind(lambda value: holder().bind(lambda live: write(live, {"value": value}, scope=rollback)).map(bool))

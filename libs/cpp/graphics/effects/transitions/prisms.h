@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
+#include "fronts.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
@@ -216,11 +217,21 @@ template <uint Columns_per_boundary = 3U, typename Pictures, typename Wait>
         };
         return lamp.depth > 0.0F && direction.z > 0.0F && point.z < heights.y && blocked() ? lamp.depth : 0.0F;
     };
-    const auto shown = [&](const Traced<Prism> found, const float3 view, const auto print) {
-        const auto picture = [&](const float2 uv, const metal::float2x2 steps) { return found.hit.face == 1U ? pictures.second(uv, steps) : pictures.first(uv, steps); };
+    const auto shown = [&](const Traced<Prism> found, const float3 view, const auto print) -> Sheet_layer {
         const float crowd = metal::any(form.count > 1.0F) ? metal::saturate((-away - found.point.z) / (-away - wall)) : 0.0F;
-        const float shade = occluded(found.point, found.solid.center.xy);
-        return lit(scene, found.hit.face == 2U ? float4(scene.stock.edge.rgb, 1.0F) : print(picture), found.hit.normal, view, 1.0F - shade, 1.0F - light.shadow * crowd);
+        const Sheet_view seen{
+            .normal = found.hit.normal,
+            .ways = sheet_ways(form.heading, form.upright(float2(-found.solid.facing.y, found.solid.facing.x)), float3(form.across(), 0.0F)),
+            .toward = view,
+            .opacity = 1.0F - left(scene.camera.dissolve, at.progress),
+            .sun = 1.0F - occluded(found.point, found.solid.center.xy),
+            .sky = 1.0F - light.shadow * crowd
+        };
+        return print([&](const float2 uv, const metal::float2x2 steps) -> Sheet_layer {
+            const auto bare = [&] { return found.hit.face == 1U ? pictures.second(uv, steps) : float4(scene.stock.edge.rgb, 1.0F); };
+            return found.hit.face == 0U ? sheet_layer(scene, at, uv, steps, seen, pictures)
+                                        : Sheet_layer{.color = lit(scene, bare(), seen.normal, seen.toward, seen.sun, seen.sky), .passing = float4(0.0F)};
+        });
     };
     const float perspective = Eye_ray::clear_of(settings.lift + form.swing - form.apothem, scene.camera.perspective / at.side);
     const Eye_ray sight = Eye_ray::through(at, perspective, at.jitter);
@@ -228,11 +239,13 @@ template <uint Columns_per_boundary = 3U, typename Pictures, typename Wait>
     const float receiver = floored ? (1.0F - bottom / sight.point.y) / perspective : wall;
     const Ray falling = sight.falling(1.0F + heights.y + away);
     const Traced<Prism> found = visible(falling, float2(heights.y, metal::clamp(receiver, heights.x, heights.y)));
+    const bool met = found.hit.met() && found.point.z >= receiver;
+    const Sheet_layer sheet = met ? shown(found, sight.toward(), [&](const auto picture) { return printed(at, perspective, found, picture); }) : Sheet_layer{};
     const auto background = [&] {
         const float3 beyond = sight.at(receiver);
         const float4 ground = settings.ground;
         const float4 behind = source_over(ground.a < 1.0F ? metal::mix(pictures.first(at.uv), pictures.second(at.uv), at.progress) : float4(0.0F), premultiply(ground));
-        const float4 stood = dimmed(behind, occluded(beyond, float2(INFINITY)));
+        const float4 stood = dimmed(behind, sheet.left * occluded(beyond, float2(INFINITY)));
         const auto reflected = [&] {
             const float3 flip(1.0F, -1.0F, 1.0F);
             const auto reflected_point = [&](const float3 point) { return float3(point.x, 2.0F * bottom - point.y, point.z); };
@@ -246,12 +259,11 @@ template <uint Columns_per_boundary = 3U, typename Pictures, typename Wait>
                 return printed(at, perspective, source, picture);
             };
             const auto seen = [&] { return shown(image, -metal::normalize(bounced.direction), print); };
-            return image.hit.met() ? source_over(stood, seen() * fresnel_schlick(metal::saturate(-sight.toward().y), settings.mirror)) : stood;
+            return image.hit.met() ? source_over(stood, seen().color * fresnel_schlick(metal::saturate(-sight.toward().y), settings.mirror)) : stood;
         };
         return floored && beyond.z > heights.x ? reflected() : stood;
     };
-    const bool met = found.hit.met() && found.point.z >= receiver;
-    return met ? shown(found, sight.toward(), [&](const auto picture) { return printed(at, perspective, found, picture); }) : background();
+    return sheet.before(background);
 }
 
 template <typename Pictures>

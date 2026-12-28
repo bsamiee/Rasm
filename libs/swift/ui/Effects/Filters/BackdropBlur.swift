@@ -18,7 +18,8 @@ public import SwiftUI
     public var withoutTransparency: Self { with { backdrop in backdrop.isSolid = true } }
 
     private func steps(in context: EffectContext) -> EffectChain {
-        let surface = ColorStep.fill(context.perceived((tint ?? context.themeColor(\.surface)).opacity(isSolid ? 1 : tintOpacity)), in: .sceneLinear())
+        let light = context.perceived(tint ?? context.themeColor(\.surface))
+        let surface = ColorStep.fill(light.withAlpha(light.alpha * Double(isSolid ? 1 : tintOpacity)), in: .sceneLinear())
         return isSolid
             ? EffectChain { Grade([surface]) }
             : EffectChain {

@@ -1,8 +1,9 @@
 #pragma once
 
-#include "convolution.h"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/keying.h"
+#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -12,6 +13,8 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/random/hash.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus
@@ -25,6 +28,8 @@ enum { line_profile_taps = 64, line_trace_taps = 32, edge_trace_tile = 16, edge_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [EDGES]
+
 typedef struct imaging_edge_source {
     imaging_measure measure MEANING("Quantity whose changes count as edges. A hue is a point on a circle as wide as the color is strong, so a gray lies in its middle and red stays beside magenta");
     Light_weights light MEANING("Shares of the channels in light, for the measures that read it");
@@ -35,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_trace_role
     imaging_edge_trace_role_edges MEANING("White along every edge, one pixel wide, and black elsewhere")
 } imaging_edge_trace_role;
 
-typedef struct imaging_edge_trace {
+typedef struct SUBJECT(pattern) imaging_edge_trace {
     imaging_edge_source source MEANING("Quantity whose steps are edges, any but a hue");
     float deviation PARAMETER(parameter_unit_pixel, 0.5F, 64.0F, "Standard deviation of the softening under which finer detail shows no edge") USUAL(1.0F, 3.0F);
     float low PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step, in the unit of the measure, that carries on an edge already begun") USUAL(0.02F, 0.2F);
@@ -43,35 +48,51 @@ typedef struct imaging_edge_trace {
     uint32_t rounds PARAMETER(parameter_unit_one, 0U, 64U, "Times faint edges are followed on from those that began one, each time across a tile of 16 pixels. 0 for the latter alone") USUAL(1U, 8U);
 } imaging_edge_trace;
 
-typedef struct imaging_edge_filters {
-    Convolution window MEANING("Window all the filters share. A smaller filter lies in it with taps of 0 around its own");
-    uint32_t count MEANING("Filters, whose taps together stay within the limit of one convolution");
-    uint32_t strongest MEANING("1 for the strongest answer of the filters, 0 for the root of the sum of their squares");
-    float gain;
-} imaging_edge_filters;
+// --- [CONTOURS]
 
-typedef struct imaging_outline_marks {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_contour_kind : uint32_t {
+    imaging_contour_kind_mask MEANING("A picture that is the line itself, wherever any of its colors lies above the limit"),
+    imaging_contour_kind_fraction MEANING("Numbers in red that differ from one thing to the next, stored as fractions. They take no limit"),
+    imaging_contour_kind_unsigned MEANING("The same stored as integers from 0 up"),
+    imaging_contour_kind_signed MEANING("The same stored as integers of either sign"),
+    imaging_contour_kind_crease MEANING("Normals, whose surfaces meet in a crease where they turn by more than the limit"),
+    imaging_contour_kind_silhouette MEANING("Depth in meters in red, where a surface ends in front of another")
+} imaging_contour_kind;
+
+typedef struct imaging_contour_mark {
+    imaging_contour_kind kind;
+    float limit MEANING("Light for a mask, radians for a crease, and for a silhouette the bend in depth as a share of the depth itself");
+} imaging_contour_mark;
+
+typedef struct SUBJECT(pattern) imaging_contour_line {
+    packed_float4 color MEANING("Linear light, premultiplied");
+    float width PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the line, and the most a width in meters may take") USUAL(1.0F, 12.0F);
+    float meters PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width in the scene at the depth of the mark, 0 for a width in pixels alone") USUAL(0.0F, 0.05F);
+    float alignment PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each, 1 for the farther one");
+    float wobble PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "How far the line strays from its edge") USUAL(0.0F, 6.0F);
+    float breaks PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the line left as gaps");
+    float spacing PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Distance from one stray or gap to the next") USUAL(4.0F, 64.0F);
+    uint32_t seed MEANING("Another number gives other strays and gaps");
+} imaging_contour_line;
+
+typedef struct SUBJECT(pattern) imaging_contour_sheet {
+    shading_camera_lens lens MEANING("Lens the depth is seen through, for widths in meters and for silhouettes");
+    imaging_canvas canvas MEANING("Lengths and time the fields are read in. Their third length is the depth of the mark in meters, so a line can thin or fade with it");
+    packed_float4 paper MEANING("Light under the lines where no picture lies there, premultiplied");
+    float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture under the lines that stays");
+} imaging_contour_sheet;
+
+typedef struct imaging_contour_search {
+    float light MEANING("Light above which a mask is a line");
     float crease MEANING("Cosine of the angle between two normals below which their surfaces meet in a crease");
-    float step MEANING("Bend in depth, as a share of the depth itself, from which a surface ends in front of another");
+    float bend MEANING("Bend in depth, as a share of the depth itself, from which a surface ends in front of another");
     uint32_t orthographic MEANING("1 where depth is seen without perspective");
-} imaging_outline_marks;
+    uint32_t stroke MEANING("Number of the stroke that searches, counted from 1. It leaves what an earlier one marked");
+} imaging_contour_search;
 
-typedef struct imaging_outlines {
-    metal_varying_parameters pixels MEANING("Width of the line in pixels, and the most a width in meters may take");
-    float alignment MEANING("Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each, 1 for the farther one");
-    float near MEANING("Meters within which a line takes the end of its taper. A deeper one reads the taper at near / depth");
-    float meters MEANING("Width in the scene, 0 for a width in pixels alone");
-    shading_camera_pose camera MEANING("View the scene is seen from, for a width in meters");
-    float wobble MEANING("Pixels a line strays from its edge");
-    float breaks MEANING("Share of a line left as gaps");
-    float spacing MEANING("Pixels from one stray or gap to the next");
-    int32_t seed;
-    float narrowing MEANING("Share by which a line narrows where its mark is faint");
-    float faded MEANING("Share of the picture under the lines taken away");
-    uint32_t reserved;
-} imaging_outlines;
+// --- [LINES]
 
-typedef struct Coherent_lines {
+typedef struct SUBJECT(pattern) imaging_coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
     Light_weights light MEANING("Shares of the channels in the light a line stands out by");
@@ -80,21 +101,32 @@ typedef struct Coherent_lines {
     float softness MEANING("Rise in that difference from paper to full ink");
     float coherence MEANING("Reach of the smoothing each way along a line in line widths, 0 to keep every break");
     float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
-} Coherent_lines;
+    imaging_structure structure MEANING("How the directions along which lines join are gathered, where no form is supplied");
+} imaging_coherent_lines;
 
 typedef struct Edge_matte {
     Threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
     float reach MEANING("Width each way over which the slope is measured, 0 for none");
 } Edge_matte;
 
+// --- [SHARPNESS]
+
+typedef struct Adaptive_sharpen_parameters {
+    Light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
+    float amount;
+    float radius MEANING("Pixels to the neighbors compared");
+    float onset MEANING("Contrast at which the gain starts to fall");
+    float ceiling MEANING("Contrast that stays as it is");
+} Adaptive_sharpen_parameters;
+
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
 static_assert(sizeof(imaging_edge_trace) == 32U && alignof(imaging_edge_trace) == 4U);
-static_assert(sizeof(imaging_edge_filters) == 36U && alignof(imaging_edge_filters) == 4U);
-static_assert(sizeof(imaging_outline_marks) == 12U && alignof(imaging_outline_marks) == 4U);
-static_assert(sizeof(imaging_outlines) == 192U && alignof(imaging_outlines) == 8U);
-static_assert(__builtin_offsetof(imaging_outlines, alignment) == 16U && __builtin_offsetof(imaging_outlines, camera) == 28U);
-static_assert(sizeof(Coherent_lines) == 64U && alignof(Coherent_lines) == 4U);
+static_assert(sizeof(imaging_contour_line) == 44U && alignof(imaging_contour_line) == 4U && __builtin_offsetof(imaging_contour_line, width) == 16U);
+static_assert(sizeof(imaging_contour_sheet) == 108U && alignof(imaging_contour_sheet) == 4U && __builtin_offsetof(imaging_contour_sheet, canvas) == 72U);
+static_assert(__builtin_offsetof(imaging_contour_sheet, paper) == 88U && sizeof(imaging_contour_search) == 20U && alignof(imaging_contour_search) == 4U);
+static_assert(sizeof(imaging_coherent_lines) == 72U && alignof(imaging_coherent_lines) == 4U && __builtin_offsetof(imaging_coherent_lines, structure) == 64U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
+static_assert(sizeof(Adaptive_sharpen_parameters) == 28U && alignof(Adaptive_sharpen_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -102,12 +134,48 @@ static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 [[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(
     const imaging_edge_trace* _Nonnull trace, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_coherent_lines_role : uint32_t {
+    imaging_coherent_lines_role_picture,
+    imaging_coherent_lines_role_form MEANING("Structure tensor of another form for the lines to join along"),
+    imaging_coherent_lines_role_drawing
+} imaging_coherent_lines_role;
+
+[[gnu::nothrow]] MEANING("Passes that draw where a picture is darker than its surroundings, as lines that join along its form") size_t imaging_coherent_lines_plan(
+    const imaging_coherent_lines* _Nonnull lines, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+typedef enum __attribute__((enum_extensibility(open))) imaging_contour_role : uint32_t {
+    imaging_contour_role_drawing MEANING("The lines over what lies under them"),
+    imaging_contour_role_depth MEANING("Meters to what each place shows, in red. It tells the nearer side of an edge from the farther one, and widths in meters need it"),
+    imaging_contour_role_under MEANING("Picture under the lines"),
+    imaging_contour_role_guide MEANING("Picture of the first mark. Those of the others take the roles after it, then come those the fields read, stroke by stroke")
+} imaging_contour_role;
+
+typedef struct imaging_contour_stroke {
+    imaging_contour_line line;
+    uint32_t marks MEANING("Marks it follows, taken from the list after those of the strokes before it");
+    const void* _Nullable fields MEANING("Chain field_graph_lower wrote for controls of the line, read at the middle of the mark. Null where the line is even");
+} imaging_contour_stroke;
+
+typedef struct imaging_contours {
+    const imaging_contour_stroke* _Nonnull strokes MEANING("Each keeps what it marks from those after it, and lies over them");
+    size_t stroke_count;
+    const imaging_contour_mark* _Nonnull marks;
+    size_t mark_count;
+    imaging_contour_sheet sheet;
+} imaging_contours;
+
+[[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") size_t imaging_contours_plan(
+    const imaging_contours* _Nonnull contours, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 #ifdef __cplusplus
 }
 #endif
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [MATTES]
+
 template <typename Read>
 [[gnu::always_inline]] inline auto edge_matted(const Read read, const float2 at, const Edge_matte edge) -> float4 {
     const auto slope = [&]() __attribute__((always_inline)) {
@@ -118,5 +186,39 @@ template <typename Read>
         return metal::length(10.0F * float2(across(float2(1.0F, 0.0F)), across(float2(0.0F, 1.0F))) + 3.0F * float2(down + up, down - up)) / 16.0F;
     };
     return matted(edge.matte, edge.reach > 0.0F ? slope() : 0.0F, read(at).a);
+}
+
+// --- [SHARPNESS]
+
+template <typename Read>
+[[gnu::always_inline]] static inline auto sharpened_detail(const float4 center, const Adaptive_sharpen_parameters settings, const Read read) -> float4 {
+    struct Ring {
+        float3 low;
+        float3 high;
+        float3 detail;
+    };
+
+    const auto sharpened = [&] {
+        constexpr float2 isotropic(0.2F, 0.05F);
+        const float3 rgb = unpremultiply(center).rgb;
+        const auto straight = [&](const float2 offset) __attribute__((always_inline)) {
+            const float4 tap = read(offset);
+            return metal::mix(rgb, unpremultiply(tap).rgb, metal::saturate(tap.a / center.a));
+        };
+        const auto ring = [&](const float2 first) {
+            const metal::float4x3 taps(straight(first), straight(-first), straight(float2(-first.y, first.x)), straight(float2(first.y, -first.x)));
+            const float3 low = metal::min(metal::min(taps[0], taps[1]), metal::min(taps[2], taps[3]));
+            const float3 high = metal::max(metal::max(taps[0], taps[1]), metal::max(taps[2], taps[3]));
+            return Ring{metal::min(rgb, low), metal::max(rgb, high), 4.0F * rgb - taps * float4(1.0F)};
+        };
+        const Ring cross = ring(float2(settings.radius, 0.0F));
+        const Ring corners = ring(float2(settings.radius));
+        const float3 low = 0.5F * (cross.low + metal::min(cross.low, corners.low));
+        const float3 high = 0.5F * (cross.high + metal::max(cross.high, corners.high));
+        const float contrast = settings.light(high - low) / metal::max(1.0F, metal::abs(settings.light(rgb)));
+        const float gain = settings.amount * (settings.ceiling > settings.onset ? 1.0F - metal::smoothstep(settings.onset, settings.ceiling, contrast) : float(contrast <= settings.onset));
+        return float4(center.a * metal::clamp(rgb + gain * (isotropic.x * cross.detail + isotropic.y * corners.detail), low, high), center.a);
+    };
+    return center.a > 0.0F && settings.amount != 0.0F && settings.radius > 0.0F ? sharpened() : center;
 }
 #endif

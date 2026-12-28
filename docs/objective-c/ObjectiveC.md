@@ -92,18 +92,18 @@ public:
     explicit Pending(Handler handler)
         : handler_{handler} {}
 
-    auto claim() -> Handler _Nullable {
+    auto claim() -> std::optional<Handler> {
         const std::scoped_lock held{gate_};
-        return std::exchange(handler_, nil);
+        return std::exchange(handler_, std::nullopt);
     }
 
 private:
     std::mutex gate_;
-    Handler _Nullable handler_;
+    std::optional<Handler> handler_;
 };
 ```
 
-- `const auto deliver = pending->claim(); deliver != nil ? deliver(snapshot, nil) : void();` calls the handler at most once
+- `std::ranges::for_each(pending->claim(), [&](const auto& deliver) { deliver(snapshot, nil); })` calls the handler at most once
 - Handlers that cancel or complete again find the slot empty, as the claim ends before the call
 - Copy borrowed bytes before scheduling the delivery. A timeout or a cancellation ends the wait alone, and a reader can still be using the buffer
 - Handlers Swift imports as `async` owe exactly one call. Cancellation then delivers an error where a plain handler could stay silent

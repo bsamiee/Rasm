@@ -108,8 +108,7 @@ package final class ChunkReader: Sendable {
         case 0: return nil
         default:
             var chunk = Data(count: length)
-            chunk.count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in
-                try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor, buffer.baseAddress, buffer.count) }
+            chunk.count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor, buffer.baseAddress, buffer.count) }
             }
             return chunk.isEmpty ? nil : chunk
         }

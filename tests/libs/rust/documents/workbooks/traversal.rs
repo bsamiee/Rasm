@@ -36,9 +36,7 @@ const PRIORITY: FieldId = FieldId(Uuid::from_u128(24));
 const AVAILABLE: FieldId = FieldId(Uuid::from_u128(25));
 const REQUESTED: FieldId = FieldId(Uuid::from_u128(26));
 
-fn labels(values: impl IntoIterator<Item = i64>) -> LiteralValue {
-    LiteralValue::Array(values.into_iter().map(|value| vec![LiteralValue::Int(value)]).collect())
-}
+fn labels(values: impl IntoIterator<Item = i64>) -> LiteralValue { LiteralValue::Array(values.into_iter().map(|value| vec![LiteralValue::Int(value)]).collect()) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -47,10 +45,7 @@ fn labels(values: impl IntoIterator<Item = i64>) -> LiteralValue {
 #[case::indexed(true)]
 fn matches_keep_frontier_order_and_sort_each_key_bucket(#[case] indexed: bool) -> Result<(), Failure> {
     let relation = Relation { via: vec![Link::Forward(LINKS), Link::Match { from: SOURCE, to: TARGET }], filter: Filter::default(), sort: Vec::new() };
-    let mut nodes = Sheet::new("Nodes", [
-        (LINKS, Field::new("Links", FieldKind::Link { sheet: NODES, many: true })),
-        (SOURCE, Field::new("Source", FieldKind::Text)),
-    ]);
+    let mut nodes = Sheet::new("Nodes", [(LINKS, Field::new("Links", FieldKind::Link { sheet: NODES, many: true })), (SOURCE, Field::new("Source", FieldKind::Text))]);
     indexed.then(|| nodes.fields.insert(MATCHED, Field::new("Labels", FieldKind::Lookup { relation: relation.clone(), field: LABEL })));
     let catalog = Sheet::new("Catalog", [(TARGET, Field::new("Key", FieldKind::Text)), (LABEL, Field::new("Label", FieldKind::Integer))]);
     let mut workspace = Workspace::new([(WORKBOOK, Workbook::new("Catalog", [(NODES, nodes), (CATALOG, catalog)]))])?;
@@ -58,12 +53,10 @@ fn matches_keep_frontier_order_and_sort_each_key_bucket(#[case] indexed: bool) -
     workspace.edit(|draft| {
         draft.insert(NODES, ROOT, [])?;
         draft.insert(NODES, BLANK, [(SOURCE, LiteralValue::Empty)])?;
-        [(BLUE, "blue"), (RED, "red"), (OTHER_BLUE, "blue"), (UNMATCHED, "green")].into_iter().try_for_each(|(id, key)| {
-            draft.insert(NODES, id, [(SOURCE, LiteralValue::Text(key.into()))])
-        })?;
-        [(THIRD, "blue", 3), (SECOND, "red", 2), (FIRST, "blue", 1)].into_iter().try_for_each(|(id, key, label)| {
-            draft.insert(CATALOG, id, [(TARGET, LiteralValue::Text(key.into())), (LABEL, LiteralValue::Int(label))])
-        })?;
+        [(BLUE, "blue"), (RED, "red"), (OTHER_BLUE, "blue"), (UNMATCHED, "green")].into_iter().try_for_each(|(id, key)| draft.insert(NODES, id, [(SOURCE, LiteralValue::Text(key.into()))]))?;
+        [(THIRD, "blue", 3), (SECOND, "red", 2), (FIRST, "blue", 1)]
+            .into_iter()
+            .try_for_each(|(id, key, label)| draft.insert(CATALOG, id, [(TARGET, LiteralValue::Text(key.into())), (LABEL, LiteralValue::Int(label))]))?;
         draft.insert(CATALOG, EMPTY, [(LABEL, LiteralValue::Int(0))])?;
         draft.set_links(ROOT, LINKS, [BLUE, RED, OTHER_BLUE, BLANK, UNMATCHED])
     })?;
@@ -109,16 +102,8 @@ fn finite_self_link_paths_revisit_records_and_deduplicate_a_diamond() -> Result<
 
 #[test]
 fn cross_workbook_relations_recalculate_on_order_changes_and_removed_hops() -> Result<(), Failure> {
-    let prioritized = Relation {
-        via: vec![Link::Forward(LINKS), Link::Forward(INVENTORY)],
-        filter: Filter::default(),
-        sort: vec![Sort { field: PRIORITY, descending: false, blanks_first: false }],
-    };
-    let requests_by_offer = Relation {
-        via: vec![Link::Reverse(INVENTORY), Link::Reverse(LINKS)],
-        filter: Filter::default(),
-        sort: Vec::new(),
-    };
+    let prioritized = Relation { via: vec![Link::Forward(LINKS), Link::Forward(INVENTORY)], filter: Filter::default(), sort: vec![Sort { field: PRIORITY, descending: false, blanks_first: false }] };
+    let requests_by_offer = Relation { via: vec![Link::Reverse(INVENTORY), Link::Reverse(LINKS)], filter: Filter::default(), sort: Vec::new() };
     let requests = Sheet::new("Requests", [
         (LINKS, Field::new("Suppliers", FieldKind::Link { sheet: CATALOG, many: true })),
         (MATCHED, Field::new("Offers by priority", FieldKind::Lookup { relation: prioritized.clone(), field: LABEL })),
@@ -128,22 +113,16 @@ fn cross_workbook_relations_recalculate_on_order_changes_and_removed_hops() -> R
     let offers = Sheet::new("Offers", [
         (LABEL, Field::new("Label", FieldKind::Integer)),
         (WEIGHT, Field::new("Weight", FieldKind::Integer)),
-        (PRIORITY, Field::new("Priority", FieldKind::Formula(Formula {
-            expression: "=-WEIGHT".into(),
-            bindings: [("WEIGHT".into(), WEIGHT)].into(),
-        }))),
+        (PRIORITY, Field::new("Priority", FieldKind::Formula(Formula { expression: "=-WEIGHT".into(), bindings: [("WEIGHT".into(), WEIGHT)].into() }))),
         (REQUESTED, Field::new("Request count", FieldKind::Count(requests_by_offer.clone()))),
     ]);
-    let mut workspace = Workspace::new([
-        (WORKBOOK, Workbook::new("Purchasing", [(NODES, requests)])),
-        (EXTERNAL, Workbook::new("Supply", [(CATALOG, suppliers), (OFFERS, offers)])),
-    ])?;
+    let mut workspace = Workspace::new([(WORKBOOK, Workbook::new("Purchasing", [(NODES, requests)])), (EXTERNAL, Workbook::new("Supply", [(CATALOG, suppliers), (OFFERS, offers)]))])?;
     workspace.edit(|draft| {
         [ROOT, BLANK].into_iter().try_for_each(|record| draft.insert(NODES, record, []))?;
         [BLUE, RED].into_iter().try_for_each(|record| draft.insert(CATALOG, record, []))?;
-        [(FIRST, 1, 1), (SECOND, 2, 1), (THIRD, 3, 3)].into_iter().try_for_each(|(record, label, weight)| {
-            draft.insert(OFFERS, record, [(LABEL, LiteralValue::Int(label)), (WEIGHT, LiteralValue::Int(weight))])
-        })?;
+        [(FIRST, 1, 1), (SECOND, 2, 1), (THIRD, 3, 3)]
+            .into_iter()
+            .try_for_each(|(record, label, weight)| draft.insert(OFFERS, record, [(LABEL, LiteralValue::Int(label)), (WEIGHT, LiteralValue::Int(weight))]))?;
         draft.set_links(ROOT, LINKS, [BLUE, RED])?;
         draft.set_links(BLANK, LINKS, [BLUE])?;
         draft.set_links(BLUE, INVENTORY, [FIRST])?;
@@ -203,10 +182,7 @@ fn deleting_the_required_target_restricts_or_accepts_the_entire_batch() -> Resul
     required.required = true;
     let requests = Sheet::new("Requests", [(LINKS, required)]);
     let suppliers = Sheet::new("Suppliers", [(LABEL, Field::new("Label", FieldKind::Integer))]);
-    let mut workspace = Workspace::new([
-        (WORKBOOK, Workbook::new("Purchasing", [(NODES, requests)])),
-        (EXTERNAL, Workbook::new("Supply", [(CATALOG, suppliers)])),
-    ])?;
+    let mut workspace = Workspace::new([(WORKBOOK, Workbook::new("Purchasing", [(NODES, requests)])), (EXTERNAL, Workbook::new("Supply", [(CATALOG, suppliers)]))])?;
     let inverse = Link::Reverse(LINKS).into();
     workspace.edit(|draft| {
         draft.insert(NODES, ROOT, [])?;

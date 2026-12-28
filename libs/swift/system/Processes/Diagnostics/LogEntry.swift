@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AsyncAlgorithms
 internal import Concurrency
 public import Darwin
 internal import Dispatch
@@ -91,7 +92,11 @@ extension LogEntry: Decodable {
 
 extension LogEntry.Source {
     fileprivate func predicate(_ filter: LogEntry.Filter) throws(ProcessError) -> NSPredicate {
-        let executable = try executable
+        let executable: URL? =
+            switch (self, filter) {
+            case (.process, .matching): nil
+            default: try self.executable
+            }
         let subsystem = { (identifier: String) in
             NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), identifier + ".")
         }
@@ -115,7 +120,7 @@ extension LogEntry.Source {
     private var executable: URL? {
         get throws(ProcessError) {
             switch self {
-            case .process(let instance): do { return try instance.executable().url } catch .noSuchProcess, .noSuchFileOrDirectory { return nil } catch { throw .system(error) }
+            case .process(let instance): do { return try instance.executable().url } catch .noSuchFileOrDirectory { return nil } catch { throw .system(error) }
             case .executable(let url): return try ProcessError.catching { try FileError.ifPresent(url, url.canonical) }
             case .subsystem: return nil
             }
@@ -157,7 +162,9 @@ extension LogEntry {
                             let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, Self.written(since: start)])
                             let entries = try store.getEntries(
                                 at: store.position(date: start), matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + [end].compacted().map(written(since:))))
-                            return entries.prefix { entry in end.map { end in entry.date < end } ?? true }.compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
+                            return entries.lazy.prefix { entry in !Task.isCancelled && (end.map { end in entry.date < end } ?? true) }.compactMap { entry in
+                                (entry as? OSLogEntryLog).map(Self.init(_:))
+                            }
                         }
                     } ?? []
                 }
@@ -166,28 +173,59 @@ extension LogEntry {
 
     private static func written(since date: Date) -> NSPredicate { NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), date]) }
 
-    static func newest(
-        _ limit: Int, since earliest: Date, before end: Date? = nil, until latest: Date, over span: Duration, _ read: (Date, Date?) throws(any Error) -> [Self]
+    static func newest<Page: Sequence<Self>>(
+        _ limit: Int, since earliest: Date, before end: Date? = nil, until latest: Date, over span: Duration, _ read: (Date, Date?) throws(any Error) -> Page
     ) throws(any Error) -> [Self] {
         try Task.checkCancellation()
         let start = max(earliest, (end ?? latest).addingTimeInterval(-max(1, span / .seconds(1))))
         let found = Array(try read(start, end).suffix(limit).reversed())
+        try Task.checkCancellation()
         return found.count == limit || start == earliest ? found : try found + newest(limit - found.count, since: earliest, before: start, until: latest, over: span * 2, read)
     }
 
     // --- [STREAM]
 
     public static func follow(_ source: Source, matching filter: Filter = .notable, _ body: (Update) async throws(ProcessError) -> Void) async throws(ProcessError) {
+        switch source {
+        case .process(let instance): try ProcessError.catching(instance.requireLive)
+        case .subsystem, .executable: break
+        }
         let predicate = try source.predicate(filter).predicateFormat
         let log = Configuration(executable: .path("/usr/bin/log"), arguments: ["stream", "--style", "ndjson", "--level", filter.streamedLevel, "--predicate", predicate])
-        try await log.lines { lines throws(ProcessError) in
-            try await lines.forEach { line throws(ProcessError) in
-                switch try ProcessError.catching({ try Update(streamed: line) }) {
-                case let update?: try await body(update)
-                case nil: ()
-                }
+        func deliver(_ line: String) async throws(ProcessError) {
+            try ProcessError.checkCancellation()
+            let update = try ProcessError.catching { try Update(streamed: line) }
+            switch (source, update) {
+            case (_, nil): ()
+            case (.process(let instance), .entry(let entry)?) where entry.processIdentifier != instance.pid || entry.date < instance.startDate: ()
+            case (_, let update?): try await body(update)
             }
         }
+        switch source {
+        case .subsystem, .executable: try await log.lines { lines async throws(ProcessError) in try await lines.forEach(deliver) }
+        case .process(let instance):
+            let records = AsyncThrowingChannel<String, any Error>()
+            async let _ = stream(log, untilExitOf: instance, to: records)
+            try await ProcessError.catching {
+                try await records.prefix { _ in try instance.presence() == .living }.forEach { line in try await deliver(line) }
+                try Task.checkCancellation()
+            }
+        }
+    }
+
+    private static func stream(_ log: Configuration, untilExitOf instance: ProcessInstance, to records: AsyncThrowingChannel<String, any Error>) async {
+        do throws(ProcessError) {
+            try await Task.race(
+                { () async throws(ProcessError) in
+                    try await log.lines { lines async throws(ProcessError) in
+                        try await lines.forEach { line async throws(ProcessError) in
+                            try ProcessError.checkCancellation()
+                            await records.send(line)
+                        }
+                    }
+                }, against: { await Result(catching: instance.waitForExit).map { _ in () }.mapError(ProcessError.system) })
+            records.finish()
+        } catch where Task.isCancelled { records.finish() } catch { records.fail(error) }
     }
 }
 
@@ -204,10 +242,10 @@ extension LogEntry.Update {
 }
 
 extension LogEntry.Filter {
-    fileprivate var streamedLevel: String {
+    var streamedLevel: String {
         switch self {
         case .notable: LogEntry.Level.debug.codes.streamed
-        case .matching(let levels, _): (levels.min { first, second in first.codes.type.rawValue < second.codes.type.rawValue } ?? .fault).codes.streamed
+        case .matching(let levels, _): (levels.contains(.debug) ? LogEntry.Level.debug : levels.contains(.info) ? .info : .notice).codes.streamed
         }
     }
 }
@@ -215,9 +253,11 @@ extension LogEntry.Filter {
 extension LogEntry.Source {
     fileprivate func store(since earliest: Date) throws(any Error) -> (store: OSLogStore, floor: Date) {
         switch self {
-        case .process(let instance) where instance == (try ProcessInstance.current()): (try OSLogStore(scope: .currentProcessIdentifier), earliest)
-        case .process(let instance): (try .local(), max(earliest, instance.startDate))
-        case .executable, .subsystem: (try .local(), earliest)
+        case .process(let instance):
+            let store = try instance.pid == getpid() ? OSLogStore(scope: .currentProcessIdentifier) : OSLogStore.local()
+            try instance.requireLive()
+            return (store, max(earliest, instance.startDate))
+        case .executable, .subsystem: return (try .local(), earliest)
         }
     }
 }

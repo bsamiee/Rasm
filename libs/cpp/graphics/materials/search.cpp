@@ -50,27 +50,27 @@ struct Search_index {
     };
 
     struct Member {
-        const material_stage* _Nullable part;
+        const Definition* _Nullable part;
         std::array<Text, 2U> texts;
     };
 
     struct Look {
         std::string title;
-        std::string laying;
-        std::string design;
-        std::string family;
-        material_role role;
-        float width;
-        const material_stage* _Nullable stage;
-        const char* _Nullable record;
-        const char* _Nullable preset;
-        const char* _Nullable source;
-        std::size_t entry;
+        std::string laying{};
+        std::string design{};
+        std::string family{};
+        material_role role{material_role_substance};
+        float width{};
+        const Definition* _Nullable stage{};
+        const char* _Nullable record{};
+        const char* _Nullable preset{};
+        const char* _Nullable source{};
+        std::size_t entry{};
         std::vector<Text> texts;
     };
 
     std::shared_ptr<const Catalog> catalog;
-    std::map<const material_stage*, std::vector<Member>> members;
+    std::map<const Definition*, std::vector<Member>> members;
     std::vector<Look> looks;
     std::set<std::string> general;
     std::set<std::uint32_t> bodies;
@@ -87,10 +87,10 @@ struct Search_result {
     };
 
     const Search_index::Look* look;
-    std::vector<Answer> answers;
-    std::vector<float> named;
-    std::string design;
-    float score;
+    std::vector<Answer> answers{};
+    std::vector<float> named{};
+    std::string design{};
+    float score{};
 };
 
 }
@@ -327,35 +327,26 @@ auto weight_of(material_answer_kind kind) -> float {
 
 // --- [INDEX]
 
-auto part_of(const std::map<std::string_view, const material_stage*>& stages, const material_parameter& parameter) -> const material_stage* _Nullable {
-    const bool holds = parameter.kind == material_parameter_kind_part || parameter.kind == material_parameter_kind_rows;
-    const auto found = holds && parameter.part != nullptr ? stages.find(parameter.part) : stages.end();
-    return found != stages.end() ? found->second : nullptr;
-}
-
-auto part_at(const std::map<std::string_view, const material_stage*>& stages, const material_stage& stage, std::string_view place) -> const material_stage* _Nullable {
-    return std::ranges::fold_left(
-        place | std::views::split('.'), &stage, [&](const material_stage* _Nullable held, const auto& step)->const material_stage* _Nullable {
+auto title_at(const Definition& stage, std::string_view place, const char* preset) -> std::string {
+    const auto* const part = std::ranges::fold_left(
+        place | std::views::split('.'), &stage, [](const Definition* _Nullable held, const auto& step) static->const Definition* _Nullable {
             const std::string_view token{step};
-            const auto parameters = held != nullptr ? viewed(held->parameters, held->parameter_count) : std::span<const material_parameter>{};
+            const auto parameters = held != nullptr ? std::span<const material_parameter>{held->parameters} : std::span<const material_parameter>{};
             const auto found = std::ranges::find(parameters, token.substr(0U, token.find('[')), [](const material_parameter& parameter) static { return std::string_view{parameter.name}; });
-            return found != parameters.end() ? part_of(stages, *found) : nullptr;
+            return found != parameters.end() ? held->parts[static_cast<std::size_t>(found - parameters.begin())] : nullptr;
         });
+    const auto look = part != nullptr ? part->preset(preset) : std::nullopt;
+    return look ? look->title : preset;
 }
 
-auto title_of(const material_stage* _Nullable part, const char* preset) -> std::string {
-    const auto looks = part != nullptr ? viewed(part->presets, part->preset_count) : std::span<const material_preset>{};
-    const auto found = std::ranges::find(looks, std::string_view{preset}, [](const material_preset& look) static { return std::string_view{look.name}; });
-    return found != looks.end() ? found->title : preset;
-}
-
-auto members_of(Lexicon& lexicon, const std::map<std::string_view, const material_stage*>& stages, const material_stage& stage) -> std::vector<Search_index::Member> {
-    return viewed(stage.parameters, stage.parameter_count) | std::views::filter([](const material_parameter& parameter) static {
-        return (parameter.flags & material_parameter_flags_supplied) == 0U;
-    }) | std::views::transform([&](const material_parameter& parameter) {
+auto members_of(Lexicon& lexicon, const Definition& stage) -> std::vector<Search_index::Member> {
+    return std::views::zip(stage.parameters, stage.parts) | std::views::filter([](const auto& row) static {
+        return (std::get<0U>(row).flags & material_parameter_flags_supplied) == 0U;
+    }) | std::views::transform([&](const auto& row) {
+        const auto& [parameter, part] = row;
         const auto place = std::format("{}{}", parameter.name, parameter.count > 0U || parameter.kind == material_parameter_kind_rows ? "[0]" : "");
         return Search_index::Member{
-            .part = part_of(stages, parameter),
+            .part = part,
             .texts{lexicon.text(material_answer_kind_control, parameter.title, place), lexicon.text(material_answer_kind_meaning, parameter.meaning, place)},
         };
     }) | std::ranges::to<std::vector>();
@@ -369,7 +360,7 @@ auto source_of(Lexicon& lexicon, const char* _Nullable source) -> std::vector<Se
     return source != nullptr ? std::vector{lexicon.text(material_answer_kind_source, source)} : std::vector<Search_index::Text>{};
 }
 
-auto look_of(Lexicon& lexicon, const std::map<std::string_view, const material_stage*>& stages, const material_stage& stage, const material_preset& preset) -> Search_index::Look {
+auto look_of(Lexicon& lexicon, const Definition& record, const material_stage& stage, const material_preset& preset) -> Search_index::Look {
     const auto laying = std::format(R"({{ "stage": "{}", "base": "{}" }})", stage.name, preset.name);
     std::vector<Search_index::Text> texts{
         lexicon.text(material_answer_kind_name, preset.title),
@@ -382,9 +373,7 @@ auto look_of(Lexicon& lexicon, const std::map<std::string_view, const material_s
         return !std::string_view{entry.place}.empty();
     }) | std::views::transform([&](const material_entry& entry) {
         const auto place = std::format("formed[0].{}", entry.place);
-        const std::array<std::string, 2U> titles{
-            entry.base != nullptr ? title_of(part_at(stages, stage, entry.place), entry.base) : std::string{}, entry.name != nullptr ? std::string{entry.name} : std::string{}
-        };
+        const std::array<std::string, 2U> titles{entry.base != nullptr ? title_at(record, entry.place, entry.base) : std::string{}, entry.name != nullptr ? std::string{entry.name} : std::string{}};
         return titles | std::views::filter([](const std::string& title) static { return !title.empty(); }) | std::views::transform([&](const std::string& title) {
             return lexicon.text(material_answer_kind_look, title, place);
         }) | std::ranges::to<std::vector>();
@@ -397,11 +386,10 @@ auto look_of(Lexicon& lexicon, const std::map<std::string_view, const material_s
         .family = std::string_view{preset.family}.empty() ? stage.family : preset.family,
         .role = stage.role,
         .width = stage.width,
-        .stage = &stage,
+        .stage = &record,
         .record = stage.name,
         .preset = preset.name,
         .source = preset.source,
-        .entry = 0U,
         .texts = std::move(texts),
     };
 }
@@ -417,11 +405,8 @@ auto look_of(Lexicon& lexicon, const material_chain& chain) -> Search_index::Loo
         .family = chain.family,
         .role = chain.role,
         .width = chain.width,
-        .stage = nullptr,
         .record = chain.name,
-        .preset = nullptr,
         .source = chain.source,
-        .entry = 0U,
         .texts = std::move(texts),
     };
 }
@@ -431,15 +416,7 @@ auto look_of(Lexicon& lexicon, const material_search_entry& entry, std::size_t n
     texts.append_range(viewed(entry.terms, entry.term_count) | std::views::transform([&](const char* term) { return lexicon.text(material_answer_kind_name, term); }));
     return {
         .title = entry.name,
-        .laying = {},
         .design = entry.text != nullptr ? entry.text : "",
-        .family = {},
-        .role = material_role_substance,
-        .width = 0.0F,
-        .stage = nullptr,
-        .record = nullptr,
-        .preset = nullptr,
-        .source = nullptr,
         .entry = number,
         .texts = std::move(texts),
     };
@@ -457,14 +434,14 @@ auto general_families(std::span<const material_stage> stages) -> std::set<std::s
 
 auto index_of(std::shared_ptr<const Catalog> catalog, std::span<const material_search_entry> entries) -> std::shared_ptr<const Search_index> {
     const std::span<const material_stage> listed{catalog->stages};
-    const auto stages = listed | std::views::transform([](const material_stage& stage) static { return std::pair{std::string_view{stage.name}, &stage}; }) | std::ranges::to<std::map>();
     Lexicon lexicon{};
-    auto members = listed | std::views::transform([&](const material_stage& stage) { return std::pair{&stage, members_of(lexicon, stages, stage)}; }) | std::ranges::to<std::map>();
+    auto members = catalog->records | std::views::transform([&](const Definition& record) { return std::pair{&record, members_of(lexicon, record)}; }) | std::ranges::to<std::map>();
     auto looks = std::views::enumerate(entries)
                  | std::views::transform([&](const auto& row) { return look_of(lexicon, std::get<1U>(row), static_cast<std::size_t>(std::get<0U>(row)) + 1U); })
                  | std::ranges::to<std::vector>();
-    std::ranges::for_each(listed | std::views::filter([](const material_stage& stage) static { return is_shown(stage.role); }), [&](const material_stage& stage) {
-        looks.append_range(viewed(stage.presets, stage.preset_count) | std::views::transform([&](const material_preset& preset) { return look_of(lexicon, stages, stage, preset); }));
+    std::ranges::for_each(std::views::zip(catalog->records, listed) | std::views::filter([](const auto& pair) static { return is_shown(std::get<1U>(pair).role); }), [&](const auto& pair) {
+        const auto& [record, stage] = pair;
+        looks.append_range(record.presets | std::views::transform([&](const material_preset& preset) { return look_of(lexicon, record, stage, preset); }));
     });
     looks.append_range(catalog->histories | std::views::transform([&](const material_chain& chain) { return look_of(lexicon, chain); }));
     auto bodies = listed
@@ -570,14 +547,14 @@ public:
     Control_answers(const Search_index& index [[clang::lifetimebound]], const Query& query [[clang::lifetimebound]])
         : index_{index}, query_{query} {}
 
-    auto over(const material_stage& stage) [[clang::lifetimebound]] -> const std::vector<Search_result::Answer>& {
+    auto over(const Definition& stage) [[clang::lifetimebound]] -> const std::vector<Search_result::Answer>& {
         const auto [found, fresh] = known_.try_emplace(&stage, query_.get().words.size());
         auto& held = found->second;
         return fresh ? (held = gathered(stage)) : held;
     }
 
 private:
-    auto gathered(const material_stage& stage) -> std::vector<Search_result::Answer> {
+    auto gathered(const Definition& stage) -> std::vector<Search_result::Answer> {
         return std::ranges::fold_left(
             index_.get().members.at(&stage), none(), [this](std::vector<Search_result::Answer> best, const Search_index::Member& member) { return better(std::move(best), within(member)); });
     }
@@ -611,7 +588,7 @@ private:
 
     std::reference_wrapper<const Search_index> index_;
     std::reference_wrapper<const Query> query_;
-    std::map<const material_stage*, std::vector<Search_result::Answer>> known_{};
+    std::map<const Definition*, std::vector<Search_result::Answer>> known_{};
 };
 
 // --- [MATCHES]
@@ -623,13 +600,7 @@ auto answered_by(const Search_index& index, const Query& query, Control_answers&
         return held;
     };
     const auto count = query.words.size();
-    Search_result start{
-        .look = &look,
-        .answers = look.stage != nullptr ? placed(controls.over(*look.stage)) : std::vector<Search_result::Answer>(count),
-        .named = std::vector<float>(count),
-        .design = {},
-        .score = 0.0F
-    };
+    Search_result start{.look = &look, .answers = look.stage != nullptr ? placed(controls.over(*look.stage)) : std::vector<Search_result::Answer>(count), .named = std::vector<float>(count)};
     return std::ranges::fold_left(
         look.texts | std::views::filter([&](const Search_index::Text& text) { return touches(query, text); }), std::move(start), [&](Search_result held, const Search_index::Text& text) {
             const auto reading = read(index, query, text);
@@ -737,9 +708,7 @@ auto ranked(const Search_index& index, const Query& query, float least) -> std::
 auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std::u32string> typed, float least) -> std::unique_ptr<material_matches> {
     const auto query = query_of(*index, typed);
     const auto every = [&] {
-        auto results = index->looks
-                       | std::views::transform([](const Search_index::Look& look) static { return Search_result{.look = &look, .answers = {}, .named = {}, .design = {}, .score = 1.0F}; })
-                       | std::ranges::to<std::vector>();
+        auto results = index->looks | std::views::transform([](const Search_index::Look& look) static { return Search_result{.look = &look, .score = 1.0F}; }) | std::ranges::to<std::vector>();
         return std::pair{std::move(results), std::vector<double>{}};
     };
     auto [results, weights] = query.words.empty() ? every() : ranked(*index, query, least);

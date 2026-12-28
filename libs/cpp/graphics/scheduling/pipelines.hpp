@@ -82,8 +82,6 @@ public:
 
     auto device() const -> id<MTLDevice>;
 
-    auto compiler() const -> id<MTL4Compiler> { return compiler_; }
-
     auto add(id<MTLLibrary> library) -> std::expected<void, Failure>;
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;
@@ -112,7 +110,6 @@ private:
         -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state>;
-    auto renew_archives() -> void;
 
     id<MTL4Compiler> compiler_;
     std::filesystem::path folder_;
@@ -121,7 +118,6 @@ private:
     std::vector<id<MTLLibrary>> libraries_{};
     std::shared_ptr<Compilation> compilation_;
     std::set<std::filesystem::path> read_archives_{};
-    std::filesystem::path staged_archive_{};
     mutable std::mutex lock_{};
     std::mutex saving_{};
 };

@@ -1,9 +1,10 @@
-"""Native compositor copies, evaluated inputs, and private prefix capture."""
+"""Private copies of a compositor and the prefix of it that runs first, and the picture that enters an effect."""
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import cache, partial, reduce
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Self, TYPE_CHECKING
 
 import bpy
@@ -11,12 +12,13 @@ from expression import Error, Ok, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.camera_inputs import CameraFrame
+from rasm.compositing.effects.declaration import needs_preparation
 from rasm.compositing.effects.entries import EXECUTING
-from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
+from rasm.compositing.effects.graphs import CameraFrame
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.preparation.stacks import StageTarget
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
@@ -30,17 +32,19 @@ from rasm.nodes.expressions.values import combine_color, Expr, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import INPUTS
 from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import endpoints, links_of, new_link
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.trees.keys import KeyedTree, runtime_properties
+from rasm.nodes.trees.links import endpoints, links_of, new_link, socket_at
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.color.processors import color_space
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.rasters.files.buffers import pixels
+from rasm.rasters.files.images import ImageFile
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.files import exr_format, file_output
-from rasm.render.capture.results import intermediate, listed
+from rasm.render.capture.results import listed, RENDERS
 from rasm.render.capture.slots import private_slot
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.render import rendered_scenes
@@ -48,6 +52,7 @@ from rasm.render.files.nodes import FileItem, FileItems
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -65,11 +70,11 @@ class Authored(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, entry: bpy.types.SceneCompositorEffect) -> Outcome[Self]:
         """Reads an entry's group and inputs."""
-        return inputs_of(entry).bind(Snapshot.capture).map(lambda inputs: cls(entry=entry, group=entry.node_group, inputs=inputs))
+        return runtime_properties(entry, "inputs").bind(Snapshot.capture).map(lambda inputs: cls(entry=entry, group=entry.node_group, inputs=inputs))
 
     def assigned(self) -> Outcome[None]:
         """Points the entry at the group, then applies the input snapshot."""
-        return write(self.entry, {"node_group": self.group}).bind(lambda _: inputs_of(self.entry)).bind(lambda found: self.inputs.apply(found).outcome)
+        return write(self.entry, {"node_group": self.group}).bind(lambda _: runtime_properties(self.entry, "inputs")).bind(lambda found: self.inputs.apply(found).outcome)
 
 
 class StagedScene:
@@ -92,7 +97,7 @@ class StagedScene:
 
         def private(scene: bpy.types.Scene) -> None:
             scope.enter_context(listed(EXECUTING[self.addon], scene))
-            scope.enter_context(intermediate(self.addon, scene))
+            scope.enter_context(RENDERS[self.addon].hidden(scene))
             SceneFrame.preserve(scope, scene)
             unwrap(write(scene.render, {"use_render_cache": False, "use_lock_interface": True}, scope=scope))
 
@@ -153,8 +158,9 @@ class StagedScene:
             ).keyed("capture_file_geometry"),
         )
 
-    @staticmethod
-    def resolved(entry: bpy.types.SceneCompositorEffect, path: tuple[bpy.types.CompositorNodeGroup, ...], *, scope: ExitStack | None = None) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
+    def resolved(
+        self, entry: bpy.types.SceneCompositorEffect, path: tuple[bpy.types.CompositorNodeGroup, ...], *, scope: ExitStack | None = None
+    ) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
         """Resolves an instance path, optionally copying each group on that path for mutation."""
 
         def reached_tree(owners: tuple[Owner, ...], tree: bpy.types.NodeTree) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
@@ -172,7 +178,7 @@ class StagedScene:
 
             return done.bind(entered)
 
-        return reduce(step, path, grouped(entry).bind(partial(reached_tree, (entry,))))
+        return reduce(step, path, KeyedTree.used_by(entry, self.addon.manifest.id).bind(lambda keys: reached_tree((entry,), keys.tree)))
 
     def active(self, staged: tuple[Preparation, ...]) -> Outcome[tuple[Preparation, ...]]:
         """Selects the targets whose parent execution controls and preparation gate hold in evaluated native inputs."""
@@ -183,20 +189,19 @@ class StagedScene:
                 return self.scene.evaluated_get(bpy.context.evaluated_depsgraph_get())
 
         def enabled(target: Preparation) -> Outcome[bool]:
-            entry, (path, _, record, gates) = target
-            gate = record.record.prepared_when
+            entry, (path, effect, record, gates) = target
 
-            def at(owner: tuple[bpy.types.CompositorNodeGroup, ...]) -> Outcome[Mapping[Identifier, Value]]:
+            def at(owner: tuple[bpy.types.CompositorNodeGroup, ...]) -> Outcome[Mapping[Identifier, Value | EditorSettings]]:
                 return self.resolved(entry, owner).bind(lambda found: self.values(found[0], evaluated().compositor_effects[entry.name], found[1]))
 
-            outcomes = (at(owner).bind(lambda values: accumulated(value(values, bool, key) for key in keys).map(all)) for owner, keys in gates.items())
+            outcomes = (at(owner).bind(lambda values: accumulated(converted_value(bool, key, values.get(key, True)) for key in keys).map(all)) for owner, keys in gates.items())
             return option.of_optional(next((held for held in outcomes if held != Ok(True)), None)).default_with(
-                lambda: Ok(True) if gate is None else at(path).bind(lambda values: value(values, bool, gate))
+                lambda: at(path).bind(lambda values: effect.filled(record, values)).map(lambda held: needs_preparation(held.record))
             )
 
         return accumulated(enabled(target) for target in staged).map(lambda enabled: tuple(target for target, held in zip(staged, enabled, strict=True) if held))
 
-    def values(self, owners: tuple[Owner, ...], reading: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Mapping[Identifier, Value]]:
+    def values(self, owners: tuple[Owner, ...], reading: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Mapping[Identifier, Value | EditorSettings]]:
         """Reads target sockets through their native group-input ancestry to evaluated entry values."""
         target = owners[-1]
 
@@ -209,7 +214,9 @@ class StagedScene:
                     match endpoints(links[0]):
                         case bpy.types.NodeGroupInput(), outlet, _, _:
                             return (
-                                interface_input(reading, outlet.identifier).bind(lambda held: Descriptor.resolve(held, "value", bpy.types.Property).map(lambda descriptor: descriptor.read(held)))
+                                runtime_properties(reading, "inputs", outlet.identifier).bind(
+                                    lambda held: Descriptor.resolve(held, "value", bpy.types.Property).map(lambda descriptor: descriptor.read(held))
+                                )
                                 if isinstance(owner, bpy.types.SceneCompositorEffect)
                                 else owner.inputs[outlet.identifier]
                             )
@@ -226,14 +233,16 @@ class StagedScene:
 
         match target:
             case bpy.types.SceneCompositorEffect():
-                return captured(self.addon, reading).map(valued)
+                keys = KeyedTree.of(tree, self.addon.manifest.id)
+                shown = tuple(key for key in keys.sockets.inputs if key != COLOR_INPUT.key)
+                return accumulated(keys.value(reading, key).map(lambda held, key=key: (key, held)) for key in shown).map(dict[Identifier, Value | EditorSettings])
             case bpy.types.CompositorNodeGroup():
                 sockets = {socket.identifier: socket for socket in target.inputs}
                 return accumulated(
                     read(socket).map(lambda val: (key, val))
                     for key, identifier in KeyedTree.of(tree, self.addon.manifest.id).sockets.inputs.items()
                     if key != COLOR_INPUT.key and (socket := sockets.get(identifier)) is not None
-                ).map(dict[Identifier, Value])
+                ).map(dict[Identifier, Value | EditorSettings])
 
     @contextmanager
     def held(self) -> Generator[ExitStack]:
@@ -317,6 +326,49 @@ def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]
     copy = tree.copy
     failed = partial(Fault.of, Reason.FAILED, copy)
     return remove_on_exit(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
+
+
+# --- [CAPTURE]
+
+
+def captured_input(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str) -> Outcome[ImageFile]:
+    """Renders the entry input of the original group through isolated groups into an owned EXR in its captured encoding."""
+    with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
+        entries = tuple(scene.compositor_effects)
+        selected_at = entries.index(entry)
+        for index, item in enumerate(entries):
+            unwrap(write(item, {"enable_for_render": item.enable_for_preview if index < selected_at else item == entry}, scope=selected))
+        staging = StagedScene(addon, scene)
+        path = Path(directory, "entering.exr")
+
+        def captured_tree(tree: bpy.types.NodeTree, linear: PyOpenColorIO.ColorSpace) -> Outcome[None]:
+            def output(tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, target: bpy.types.Node) -> Outcome[None]:
+                return (
+                    FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
+                    .apply(target, addon.manifest.id, None, selected)
+                    .bind(lambda _: write(target, file_output(path.parent, "", exr_format(linear.getName()))))
+                    .bind(lambda _: socket_at(target.inputs, 0))
+                    .bind(lambda inlet: new_link(tree, socket, inlet))
+                    .map(lambda _: None)
+                )
+
+            return (
+                KeyedTree
+                .of(tree, addon.manifest.id)
+                .socket(INPUTS, COLOR_INPUT.key, output=True)
+                .bind(lambda socket: new_node(tree, bpy.types.CompositorNodeOutputFile).bind(partial(output, tree, socket)))
+            )
+
+        def read(_: object) -> Outcome[ImageFile]:
+            image = OpenImageIO.ImageBuf(str(path))
+            return pixels(image).map(lambda values: ImageFile(pixels=values, colorspace=space, header=image.spec()))
+
+        return (
+            color_space(staging.config, PyOpenColorIO.ROLE_SCENE_LINEAR)
+            .bind(lambda linear: staging.isolated(selected).bind(lambda _: staging.resolved(entry, (), scope=selected)).bind(lambda found: captured_tree(found[1], linear)))
+            .bind(lambda _: call_operator(bpy.ops.render.render, {}))
+            .bind(read)
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

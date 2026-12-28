@@ -1,14 +1,13 @@
 #pragma once
 
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "section.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
@@ -27,7 +26,7 @@ constexpr constant uint interlaced_ways_limit = 64U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_crossing {
+typedef struct SUBJECT(pattern) material_crossing {
     uint32_t first ENTRY("ways", "Way whose strands are followed");
     uint32_t second ENTRY("ways", "Way they cross. A pair of ways no row names lies as it was laid, the later over the earlier");
     uint32_t over PARAMETER(parameter_unit_one, 0, 64, "Strands of the second way one of the first passes over in a row");
@@ -41,7 +40,7 @@ typedef struct material_crossing {
 
 ROWS(material_crossing);
 
-typedef struct material_interlaced_way {
+typedef struct SUBJECT(pattern) material_interlaced_way {
     material_section section MEANING("Section across a strand over its width, none for one known by its cover alone");
     material_section path MEANING("Course of a strand along one wavelength, its place and its bend both over that wavelength, none for one the crossings alone bend");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of a strand, 0 for no strands this way") USUAL(0.0002F, 0.01F);
@@ -74,7 +73,7 @@ typedef struct material_interlaced_way {
 
 ROWS(material_interlaced_way);
 
-typedef struct material_interlacing {
+typedef struct SUBJECT(pattern) material_interlacing {
     material_interlaced_way_rows ways MEANING("Ways the strands run, in the order they are laid. One alone makes an expanded or a linked sheet");
     material_crossing_rows crossings MEANING("Order in which pairs of ways pass over and under each other");
     float level PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the way between two crossings a strand runs level");

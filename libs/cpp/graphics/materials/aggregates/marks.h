@@ -9,7 +9,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -23,7 +22,7 @@ enum { material_mark_halvings = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.2F) material_marks {
+typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
     material_clustering clustering;
     float share PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Area under all of them over the area struck, past 1 where they land on each other and 0 for none") USUAL(0.01F, 4.0F);
     float size PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Length of the largest") USUAL(0.0001F, 0.1F);

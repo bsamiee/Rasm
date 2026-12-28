@@ -17,7 +17,7 @@ typedef enum material_bark_part : uint32_t { material_bark_part_scale, material_
 
 // --- [STEM]
 
-typedef struct material_girth {
+typedef struct SUBJECT(form) material_girth {
     float radius PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Radius of the wood at the foot of the stem") USUAL(0.02F, 1.0F);
     float taper PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Radius lost over height, 0 for bark alike at every height") USUAL(0.003F, 0.03F);
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the foot from the origin of the material down the stem");
@@ -45,7 +45,7 @@ typedef struct material_girth {
 
 // --- [FACES]
 
-typedef struct material_bark_scales {
+typedef struct SUBJECT(relief) material_bark_scales {
     material_rhythm rhythm MEANING("Layers of cork laid down one under another, a thickness of 0 for bark in one layer");
     material_variation shade MEANING("Change of the depth of color from layer to layer");
     material_fold shedding MEANING("Depth to which scales have fallen, its wavelength running around the stem and its hinge along it");
@@ -57,7 +57,7 @@ typedef struct material_bark_scales {
 #endif
 } material_bark_scales;
 
-typedef struct material_bark_plates {
+typedef struct SUBJECT(relief) material_bark_plates {
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height and width of the largest plate or sheet that falls, 0 for bark that drops none") USUAL(0.01F, 0.6F);
     float least PARAMETER(parameter_unit_one, 0.1F, 1.0F, "Smallest plate over the largest") USUAL(0.3F, 0.8F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of its outline over half its width") USUAL(0.05F, 0.35F);
@@ -74,7 +74,7 @@ typedef struct material_bark_plates {
 #endif
 } material_bark_plates;
 
-typedef struct material_bark_face {
+typedef struct SUBJECT(relief) material_bark_face {
     material_matrix skin MEANING("Weathered face");
     material_tone fresh MEANING("Face the bark above has just left");
     material_tone turned MEANING("What that face turns to before it weathers to the skin");
@@ -83,7 +83,7 @@ typedef struct material_bark_face {
     material_bark_plates plates MEANING("Plates and sheets that fall whole, each baring a face of its own age");
 } material_bark_face;
 
-typedef struct material_bark_rings {
+typedef struct SUBJECT(relief) material_bark_rings {
     material_rhythm rhythm MEANING("Scars of fallen leaves or bands of cork that circle the stem one above another, a thickness of 0 for none");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of a ring along the stem") USUAL(0.003F, 0.03F);
     float rise PARAMETER(parameter_unit_meter, -0.02F, 0.02F, "Height it stands, a groove below 0") USUAL(-0.003F, 0.003F);
@@ -96,7 +96,7 @@ typedef struct material_bark_rings {
 
 // --- [WOUNDS]
 
-typedef struct material_bark_wound {
+typedef struct SUBJECT(age) material_bark_wound {
     material_silhouette drawing MEANING("What a knife drew, upright as it was cut. A wound that states none is an oval");
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the wound to the right and down the stem from the origin of the material, unread where wounds are scattered");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height and width it was cut to, or thickness of the branch that broke there, a drawing keeping its own width") USUAL(0.01F, 1.0F);
@@ -121,7 +121,7 @@ typedef struct material_bark_wound {
 
 ROWS(material_bark_wound);
 
-typedef struct material_bark_stripping {
+typedef struct SUBJECT(age) material_bark_stripping {
     material_bark_face mother MEANING("Layer the cork was stripped from, which dries, darkens and lays new cork beneath it");
     float height PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height above the foot up to which the bark was stripped, 0 for a stem left alone") USUAL(0.0F, 3.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Time since it was stripped") USUAL(0.0F, 12.0F);
@@ -132,7 +132,7 @@ typedef struct material_bark_stripping {
 #endif
 } material_bark_stripping;
 
-typedef struct material_bark_peeling {
+typedef struct SUBJECT(age) material_bark_peeling {
     material_detachment loss MEANING("Where a dead stem has let go of its bark and the ledges it leaves in, an age and a share of 0 for bark that holds");
     float inner PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the bark between the thick bark and the wood") USUAL(0.002F, 0.015F);
 #ifdef __METAL_VERSION__
@@ -144,7 +144,7 @@ typedef struct material_bark_peeling {
 
 // --- [DAMP]
 
-typedef struct material_bark_damp {
+typedef struct SUBJECT(age) material_bark_damp {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its open pores water keeps filled on the shaded side at the foot, 0 for a dry stem");
     float pull PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that water the side decides, 0 for a stem as damp all around") USUAL(0.3F, 1.0F);
     float north PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Place of the shaded side around the stem, to the right from the origin of the material");
@@ -154,7 +154,7 @@ typedef struct material_bark_damp {
 #endif
 } material_bark_damp;
 
-typedef struct ROLE(substance, 1.0F) material_bark {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bark {
     material_girth girth MEANING("Growth of the stem, which decides at every height whether its bark is smooth or thick and how wide and deep it has split");
     material_bark_face smooth MEANING("Bark of a young stem, which stretches around it until it splits");
     material_bark_face rough MEANING("Thick bark of an old stem");

@@ -8,7 +8,7 @@ import manifest from '#/package.json' with { type: 'json' };
 main()(
     AutomationToolkit.serve({
         description: manifest.description,
-        instructions: 'Set `action` to `open` in `applications` to select a target. Reuse the returned `handle`. Use `inspect` to read the interface. Pass an element reference as `at` in an `act` step or as `of` in `view`. When `applications` returns `drivenBy`, use the named server.',
+        instructions: 'Use `applications` to list running apps. Set `action` to `open` with a listed instance ID to select that exact process, or with a name to allow launch. Use the server named by `drivenBy`. Reuse the returned `handle`. Pass an `inspect` reference as `at` in `act` or as `of` in `view`. An `early` reply leaves the call pending. Check later notices for its `finished` result before repeating a step.',
         registrations: AutomationToolkit.layer(),
     }),
 );

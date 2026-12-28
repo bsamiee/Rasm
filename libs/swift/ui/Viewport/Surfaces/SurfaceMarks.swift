@@ -1,4 +1,4 @@
-public import Effects
+internal import Effects
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
@@ -90,27 +90,34 @@ extension SurfaceMarks.Row {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension viewport_plane {
+    fileprivate var sheet: viewport_sheet {
+        viewport_sheet(
+            origin: (Double(origin.x), Double(origin.y), Double(origin.z)), across: (Double(across.x), Double(across.y), Double(across.z)), up: (Double(up.x), Double(up.y), Double(up.z)))
+    }
+}
+
 extension SurfaceMarks {
     func plan(over surface: SurfacePicture, toned light: (any MTLTexture)?, into ink: any MTLTexture) throws(RenderingError) -> Pass.Plan? {
         let camera = surface.camera
         let drawn = rows.compactMap { row in
             (row.material.map(surface.number) ?? viewport_every_surface).map { material in
-                viewport_mark(family: row.family, ink: row.ink, material: material, cut: row.faces.number, lines: (0, 0), repeats: (0, 0))
+                viewport_mark(family: row.family, ink: row.ink, material: material, cut: row.faces.number)
             }
         }
-        let cuts = surface.cuts.map { plane in plane.record(in: camera) }
-        let origin = SIMD3<Double>(Double(record.frame.origin.x), Double(record.frame.origin.y), Double(record.frame.origin.z))
+        let sheets = [plane?.sheet ?? record.frame.sheet] + surface.cuts.map(\.sheet)
+        let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight)
         var marks = record
         (marks.camera, marks.pixel, marks.count) = (try camera.view(of: ink), surface.pixel, UInt32(clamping: drawn.count))
-        marks.frame = plane.map { plane in plane.record(in: camera) } ?? viewport_plane(origin: packed_float3(camera.scene(origin)), across: record.frame.across, up: record.frame.up)
         marks.weights = tone.measure == nil ? record.weights : packed_float3(x: 1, y: 0, z: 0)
         return drawn.isEmpty
             ? nil
             : Pass.Plan(reading: surface.reading([SurfaceRole(viewport_mark_role.tone): light]), writing: [SurfaceRole(viewport_mark_role.picture): .texture(ink)], library: SurfacePicture.library) {
                 [marks] request, storage, size, refusal in
                 unsafe drawn.withUnsafeBufferPointer { rows in
-                    unsafe cuts.withUnsafeBufferPointer { cuts in
-                        let marking = unsafe viewport_marking(marks: marks, rows: rows.baseAddress.unsafelyUnwrapped, cuts: cuts.baseAddress, cut_count: UInt32(cuts.count), reserved: 0)
+                    unsafe sheets.withUnsafeBufferPointer { sheets in
+                        let marking = unsafe viewport_marking(
+                            marks: marks, rows: rows.baseAddress.unsafelyUnwrapped, sheets: sheets.baseAddress, scene: scene, visible: visible, sheet_count: UInt32(sheets.count), reserved: 0)
                         return unsafe withUnsafePointer(to: marking) { marking in unsafe viewport_mark_plan(marking, request, storage, size, refusal) }
                     }
                 }

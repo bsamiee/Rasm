@@ -114,6 +114,7 @@ extension Log_curve_parameters {
 extension Dynamic_range_parameters { public static let standard = Self(white: 203, peak: 1000) }
 
 extension shading_transfer {
+    public static let linear = Self()
     public static let sRGB = power(2.4, offset: 0.055)
     public static let acescct = logarithmic(.acescct)
 
@@ -235,12 +236,6 @@ extension imaging_edge_source { public init(_ measure: imaging_measure) { self.i
 extension Lens_focus {
     public init(focalLength: Float, fNumber: Float, sensorHeight: Float, at distance: Float, tilt: SIMD2<Float> = .zero, curvature: Float = 0) {
         self.init(focal_length: focalLength, f_number: fNumber, sensor_height: sensorHeight, distance: distance, tilt: tilt, curvature: curvature)
-    }
-}
-
-extension Defocus_radius {
-    public init(through lens: Lens, sharp zone: SIMD2<Float> = .zero, strength: SIMD2<Float> = .one, scale: Float = 1, least: Float = 0, limit: Float) {
-        self.init(scale: .init(coverage: .init(), value: scale, least: least), lens: lens, zone: zone, strength: strength, limit: limit, reserved: 0)
     }
 }
 

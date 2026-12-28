@@ -17,17 +17,17 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
-from rasm.addons.image_editor.viewers import reveal_render, shown_image
+from rasm.addons.icons import PreviewKey, PREVIEWS
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.previews import PreviewKey, PREVIEWS
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.screens.arrangements import EditorState
+from rasm.addons.screens.image_editor import reveal_render, shown_image
 from rasm.datablocks.ids.blocks import remove_ids, rename_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.image_data.images import load_image, read_image
 from rasm.image_data.settings import ImageSettings
 from rasm.rasters.color.viewing import converted_image, DisplayView
@@ -38,11 +38,10 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume, picture_hash
-from rasm.render.capture.results import Queued, RENDER_ORIGINS, ResultRead
-from rasm.render.capture.slots import held_renders, holds_picture, RENDER_SLOTS, shown_render, shown_slot
+from rasm.render.capture.results import Queued, RENDERS, ResultRead
+from rasm.render.capture.slots import holds_picture, shown_slot
 from rasm.render.execution.slots import RENDER_HISTORY
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
-from rasm.render.previews.queue import PreviewFeed, PreviewQueue
+from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
 from rasm.review.stored_renders import RenderFiles, RenderOrigin, StoredRender, StoredRenders
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -116,7 +115,7 @@ class RenderHistory:
 
         def produced() -> Option[ContentHash]:
             space = context_member(context, bpy.types.SpaceImageEditor).to_option()
-            return space.bind(lambda editor: option.of_optional(shown_render(self.addon, context.scene, editor))).bind(lambda number: option.of_optional(self._keys.get(number)))
+            return space.bind(lambda editor: option.of_optional(RENDERS[self.addon].shown(context.scene, editor))).bind(lambda number: option.of_optional(self._keys.get(number)))
 
         return shown_image(context.space_data).bind(self._tagged).or_else_with(produced).bind(self.stored.get)
 
@@ -131,7 +130,7 @@ class RenderHistory:
 
         def confirmed(render: StoredRender) -> Outcome[bool]:
             slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: shown_slot(context.scene, space))
-            return slot.map(lambda pair: holds_picture(*pair, render.picture)).default_value(Ok(value=True))
+            return slot.map(lambda pair: holds_picture(*pair, render.picture)).default_value(Ok(True))
 
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
         same = self.shown(context).to_result_with(missing).bind(confirmed)
@@ -200,7 +199,7 @@ class RenderHistory:
             render = StoredRender(key=key, picture=picture, space=space, raw=raw, sample=completed.sample, size=(spec.full_width, spec.full_height), origin=origin)
 
             def linked(held: StoredRender) -> StoredRender:
-                numbers = held_renders(self.addon)
+                numbers = RENDERS[self.addon].held
                 self._keys = {number: known for number, known in self._keys.items() if number in numbers} | ({} if completed.number is None else {completed.number: held.key})
                 self.addon.log.faults(self.stored.trim(capacity, origin))
                 return held
@@ -239,7 +238,7 @@ class RenderHistory:
 
     def release(self, gone: frozenset[ContentHash], /) -> Outcome[Option[str]]:
         """Lets go of the icon, image and frame of each render that is gone, and redraws what lists the others."""
-        seq.iter(lambda key: self._opened.pop(key, None))(gone)
+        seq.iter(self._opened.__delitem__)(self._opened.keys() & gone)
         images = tuple(image for image, tag in self.images.blocks(self.addon.manifest.id) if tag.content in gone)
         PreviewQueue.invalidate(self.addon, feed=self.pictures)
         return combined(accumulated(PREVIEWS[self.addon].dropped(key.hex()) for key in gone), remove_ids(images), self.changed.fired()).map(lambda *_: NOTHING)
@@ -270,7 +269,7 @@ def _write_picture(render: CompletedRender, path: Path, /) -> Outcome[Path]:
 
 @contextmanager
 def _history(addon: Addon, /) -> Generator[RenderHistory]:
-    def released(gone: frozenset[ContentHash]) -> Outcome[Option[str]]:
+    def released(gone: frozenset[ContentHash], /) -> Outcome[Option[str]]:
         return history.release(gone)
 
     with ExitStack() as scope:
@@ -283,7 +282,7 @@ def _history(addon: Addon, /) -> Generator[RenderHistory]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.renewed, prerequisites=(RENDER_HISTORY, RENDER_ORIGINS, RENDER_SLOTS, PREVIEWS, PreviewQueue(), RenderHistory.images))
+HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.renewed, prerequisites=(RENDER_HISTORY, RENDERS, PREVIEWS, PreviewQueue(), RenderHistory.images))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -7,8 +7,7 @@ from rasm.mahak.rendering.prints import printed
 from rasm.mahak.rendering.shaders import designed, Shaders
 from rasm.mahak.subjects.captures import Captures
 from rasm.mahak.subjects.catalog import Subject
-from rasm.mahak.subjects.designs import Design
-from rasm.mahak.subjects.maps import Maps
+from rasm.mahak.subjects.surfaces import Design, Maps
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

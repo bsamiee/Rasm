@@ -1,1 +1,1 @@
-"""Shared test assertions over settled and refused outcomes."""
+"""Fixtures, assertions and measurements that suites and benchmarks of more than one package share."""

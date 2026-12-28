@@ -10,6 +10,16 @@ public protocol ImageKernel: ShaderRecord {}
 
 public protocol SingleImageKernel: ImageKernel {}
 
+public struct ImageColorTable: Sendable {
+    public let count: Int
+    public let texture: any MTLTexture
+
+    public init(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) {
+        count = samples.count
+        texture = try ImageGPU.table(samples, on: device, rowWidth: rowWidth)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ShaderBundle { public static let imaging = Self(.module, digest: shaderInterfaceDigest) }
@@ -65,11 +75,6 @@ package enum ImageGPU {
     static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
         try RenderingError.requireMatchingExtent(inputs, target, sampling: tables, type: type)
         try RenderingError.requireDisjoint(inputs + tables, from: target)
-    }
-
-    static func requireWork(_ samples: Int, into target: any MTLTexture, limit: Int = dispatchWorkLimit) throws(RenderingError) {
-        let work = samples.multipliedReportingOverflow(by: target.width * target.height * target.arrayLength)
-        try RenderingError.require(!work.overflow && work.partialValue <= limit, .capacity(work.partialValue, limit: limit))
     }
 
     // --- [KERNELS]

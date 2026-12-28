@@ -1,7 +1,6 @@
 #pragma once
 
 #include "graphics/imaging/print/sheet_light.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -9,7 +8,6 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/optics.h"
 #else
 #include "graphics/scheduling/plan.h"
@@ -25,19 +23,6 @@ enum { mosaic_constant_summed, imaging_mosaic_margin = 4, imaging_mosaic_lanes =
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Mosaic_finish {
-    float grout;
-    float bevel;
-    packed_float2 light;
-} Mosaic_finish;
-
-typedef struct Mosaic_sites {
-    float pitch;
-    metal_noise_source_parameters cells;
-    metal_seed_parameters seed;
-    Mosaic_finish finish;
-} Mosaic_sites;
-
 // --- [ARRANGEMENTS]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_arrangement : uint32_t {
@@ -47,20 +32,20 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_arrangem
     imaging_mosaic_arrangement_drawing MEANING("The regions of a picture of numbers, as glass between leads")
 } imaging_mosaic_arrangement;
 
-typedef struct imaging_mosaic_cuts {
+typedef struct SUBJECT(pattern) imaging_mosaic_cuts {
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cell in which the site of a piece lies away from the middle, 0 for a regular grid");
     float exponent PARAMETER(parameter_unit_one, 0.25F, INFINITY, "Exponent of the distance that divides the ground between two sites, 2 for straight cuts") USUAL(1.0F, 4.0F);
     float wander PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far a cut strays from its course, in pieces") USUAL(0.0F, 0.3F);
     metal_seed_parameters seed;
 } imaging_mosaic_cuts;
 
-typedef struct imaging_mosaic_fitting {
+typedef struct SUBJECT(pattern) imaging_mosaic_fitting {
     float settled PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way each round moves a tessera to the middle of the room it has");
     float fitted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which it takes the size of that room, 0 to keep the size its row or point gave it");
     float slack PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share by which it may be cut larger than its size to close a gap. What remains is mortar") USUAL(0.0F, 0.3F);
 } imaging_mosaic_fitting;
 
-typedef struct imaging_mosaic_rows {
+typedef struct SUBJECT(pattern) imaging_mosaic_rows {
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in tesserae") USUAL(0.0F, 0.5F);
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it");
     float hand PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the form is taken to have where nothing shows it");
@@ -72,7 +57,7 @@ typedef struct imaging_mosaic_rows {
     float ground PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Detail where all four channels are 0");
 } imaging_mosaic_rows;
 
-typedef struct imaging_mosaic_leading {
+typedef struct SUBJECT(joints) imaging_mosaic_leading {
     float line PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width of the line drawn between regions, whose middle a raised or raked joint follows. 0 where regions touch") USUAL(0.0F, 0.01F);
     uint32_t across PARAMETER(parameter_unit_one, 0U, 1U, "1 where regions go on over the right edge at the left one, as those of a repeat do");
     uint32_t down PARAMETER(parameter_unit_one, 0U, 1U, "1 where they go on over the lower edge at the upper one");
@@ -106,14 +91,14 @@ typedef struct imaging_mosaic_sum {
 
 // --- [SETTING]
 
-typedef struct imaging_mosaic_face {
+typedef struct SUBJECT(light) imaging_mosaic_face {
     packed_float2 lean PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Slope these faces are set at, its rise to the right and down") USUAL(-0.5F, 0.5F);
     float facing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way they turn from there to mirror the lamp to the viewer from where it hung when they were set");
     float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the slope from one face to the next") USUAL(0.0F, 0.3F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of these faces") USUAL(0.1F, 0.6F);
 } imaging_mosaic_face;
 
-typedef struct imaging_mosaic_setting {
+typedef struct SUBJECT(variation) imaging_mosaic_setting {
     packed_float3 grout COLOR("Linear color of the joint");
     float covering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that color over the pieces beside the joint, 0 for a joint in their own");
     float joint PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width of the joint between two faces, added to any joint the pattern leaves") USUAL(0.0F, 0.005F);
@@ -136,7 +121,7 @@ typedef struct imaging_mosaic_setting {
 
 // --- [WORK]
 
-typedef struct imaging_mosaic {
+typedef struct SUBJECT(pattern) imaging_mosaic {
     imaging_mosaic_arrangement arrangement MEANING("Read where the caller holds no pieces of their own");
     float size PARAMETER(parameter_unit_short_side, 0.0F, 8.0F, "Height of a piece, which for a tessera runs across its row") USUAL(0.001F, 0.08F);
     float proportion PARAMETER(parameter_unit_one, 0.0625F, 16.0F, "Width of a piece over that height, which for a tessera runs along its row") USUAL(0.5F, 2.0F);
@@ -178,9 +163,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_role : u
     imaging_mosaic_role_shown MEANING("The finished mosaic, premultiplied with the coverage of the picture")
 } imaging_mosaic_role;
 
-static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
-static_assert(sizeof(Mosaic_sites) == 160U && alignof(Mosaic_sites) == 4U);
-static_assert(__builtin_offsetof(Mosaic_sites, seed) == 132U);
 static_assert(
     sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fitting) == 12U && sizeof(imaging_mosaic_leading) == 12U && sizeof(imaging_mosaic_rows) == 52U && sizeof(imaging_mosaic_sum) == 32U);
 static_assert(sizeof(imaging_mosaic_laying) == 100U && alignof(imaging_mosaic_laying) == 4U && __builtin_offsetof(imaging_mosaic_laying, cuts) == 52U);
@@ -197,27 +179,6 @@ static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __buil
 }
 #endif
 #else
-static inline auto mosaic_finish_reach(const Mosaic_finish finish) -> float { return 0.5F * finish.grout + metal::max(finish.bevel, finish.grout > 0.0F ? 0.5F : 0.0F); }
-
-static inline auto cell_seam(const float2 local, const float2 period) -> float3 {
-    const float2 edge = (0.5F - metal::abs(local)) * period;
-    return edge.x < edge.y ? float3(edge.x, metal::sign(local.x), 0.0F) : float3(edge.y, 0.0F, metal::sign(local.y));
-}
-
-template <typename Grout>
-static inline auto tiled_color(const float4 source, const float4 mean, const Grout grout, const float3 edge, const Mosaic_finish finish) -> float4 {
-    const float beyond = edge.x - 0.5F * finish.grout;
-    const float mortar = finish.grout > 0.0F ? metal::saturate(0.5F - beyond) : 0.0F;
-    const float rim = finish.bevel > 0.0F ? 1.0F - metal::smoothstep(0.0F, finish.bevel, beyond) : 0.0F;
-    const float exposure = (1.0F - mortar) * rim * metal::dot(edge.yz, float2(finish.light));
-    const float3 tile = unpremultiply(mean).rgb * metal::exp2(exposure);
-    const auto joint = [&] {
-        const float4 pigment = grout();
-        return metal::mix(tile, pigment.rgb, mortar * pigment.a);
-    };
-    return associated(float4(mortar > 0.0F ? joint() : tile, source.a));
-}
-
 // --- [PIECES]
 
 struct Mosaic_piece {

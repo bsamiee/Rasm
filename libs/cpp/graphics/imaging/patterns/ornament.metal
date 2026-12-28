@@ -9,13 +9,8 @@
 
 [[kernel]] void imaging_ornament(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    constant imaging_ornament_picture& stated [[buffer(0)]],
-    const device uchar* rows [[buffer(1)]],
-    const device imaging_ornament_pulse* pulses [[buffer(2)]]) {
+    constant imaging_ornament_picture& picture [[buffer(0)]],
+    const device uchar* rows [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const imaging_ornament_picture picture = stated;
-    const Ornament ornament = Ornament::in(rows);
-    const Ornament_sample laid = ornament(picture.strap, ornament_place(transform(picture.frame), shading::sample_position(position)));
-    const float light = ornament_light(picture, ornament, laid, pulses);
-    output.write(ornament_painted(picture, laid, light, [&](const imaging_ornament_color entry) { return colors.read(uint2(uint(entry), 0U)); }), position);
+    output.write(ornament_painted(picture, Ornament::in(rows), shading::sample_position(position), [&](const uint entry) { return colors.read(uint2(entry, 0U)); }), position);
 }

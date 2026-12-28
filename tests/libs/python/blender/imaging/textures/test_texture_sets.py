@@ -11,13 +11,12 @@ import pytest
 
 from rasm.rasters.analysis.texture import height_slope
 from rasm.records.progress import run_steps
+from rasm.testing.listings import material_listing
 from rasm.testing.outcomes import settled
-from rasm.testing.shaders import material_listing
-from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.listing import Listing
 from rasm.textures.materials.maps import MaterialMaps, Window
 from rasm.textures.materials.profiles import TextureProfile
-from rasm.textures.materials.texture_sets import Area, TextureSet
+from rasm.textures.materials.texture_sets import Area, MapKind, TextureSet
 
 DEPTH, SIZE = 0.006, (1.0, 0.5)
 

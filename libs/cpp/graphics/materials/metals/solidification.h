@@ -13,7 +13,7 @@ enum { material_pool_waves = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.1F) material_grain_structure {
+typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_grain_structure {
     material_crystal_habit habit MEANING("Size, spread, outline and arms of a crystal. Side branches feather the border between its bright flank and its dull one");
     material_crystals growth MEANING("Lie of the crystals and the way they gather");
     material_dendrite dendrite MEANING("Ridges the arms leave, a ridge of 0 for smooth crystals");
@@ -30,7 +30,7 @@ typedef struct ROLE(finish, 0.1F) material_grain_structure {
     STAGE
 } material_grain_structure;
 
-typedef struct ROLE(finish, 0.3F) material_pool {
+typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_pool {
     material_grain_structure crystals MEANING("Crystals it sets into, seen where it has set");
     packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the pool");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Width and height of the pool, cut away outside, 0 for metal without a rim");
@@ -70,7 +70,6 @@ typedef struct ROLE(finish, 0.3F) material_pool {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
@@ -210,7 +209,7 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
 
 // --- [POOL]
 
-static inline auto rippled(const Dual<2> turns, const float height) -> Dual<2> { return (Profile<Sine_shape>{}(turns)-0.5F) * (2.0F * height); }
+static inline auto rippled(const Dual<2> turns, const float height) -> Dual<2> { return Profile<Sine_shape>{}(turns) * (2.0F * height) - height; }
 
 inline auto material_pool::waved(const Dual_vector<2, 2> place) const -> Dual<2> {
     constexpr float gravity = 9.80665F;

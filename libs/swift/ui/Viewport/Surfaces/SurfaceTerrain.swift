@@ -1,10 +1,7 @@
-public import Effects
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
 public import ViewportLayout
-public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

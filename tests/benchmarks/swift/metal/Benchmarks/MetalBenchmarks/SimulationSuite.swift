@@ -30,7 +30,7 @@ private let radiances = [4, 6].map { levels in
         answer: changes(light: 0.05...8, detail: 0...1.5, balance: 0.02...8))
 }
 
-private let growth = EffectCase(ReactionDiffusion(cells: 1_080), at: .running, answer: changes(light: 0.1...2, detail: 0.1...1.5, touched: 0.3...1, balance: nil))
+private let growth = EffectCase(Reaction(space: SimulationSpace(cells: 1_080)), at: .running, answer: changes(light: 0.1...2, detail: 0.1...1.5, touched: 0.3...1, balance: nil))
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

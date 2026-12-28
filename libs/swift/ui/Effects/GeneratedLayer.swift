@@ -100,7 +100,7 @@ internal enum GeneratedLayer {
 }
 
 extension metal_field_instruction_parameters {
-    internal static func roundedBox(half: SIMD2<Float>, corner: Float) -> Self { Self(operation: .box, frame: .identity, first: SIMD4(half.x, half.y, corner, 0), second: .zero) }
+    internal static func roundedBox(half: SIMD2<Float>, corner: Float, smoothness: Float = 0) -> Self { Self(operation: .box, frame: .identity, first: SIMD4(half.x, half.y, corner, smoothness), second: .zero) }
 
     internal var reach: SIMD2<Float> { SIMD2(first.x, first.y) }
 

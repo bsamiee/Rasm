@@ -26,7 +26,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_ground_cover_rol
     effect_ground_cover_role_sunlight MEANING("Share of the sun's light that reaches each place of the picture, as the sky's picture gives it. Without it nothing stands in its way")
 } effect_ground_cover_role;
 
-typedef struct effect_ground_plant {
+typedef struct SUBJECT(form) effect_ground_plant {
     packed_float3 colors REFLECTANCE("Share of light a blade sends back at its root, a third and two thirds of its height, and at its tip")[4];
     packed_float3 passed TINT("Light that comes through a blade, over the light it sends back") USUAL(0.0F, 1.5F);
     packed_float3 head_color REFLECTANCE("Share of light its seed head sends back");
@@ -44,7 +44,7 @@ typedef struct effect_ground_plant {
     float share SHARE("Plants of this kind among all");
 } effect_ground_plant;
 
-typedef struct effect_ground_cover {
+typedef struct SUBJECT(form) effect_ground_cover {
     packed_float2 corner PARAMETER(parameter_unit_meter, -1.0e6F, 1.0e6F, "Least corner of the field along x and z");
     packed_float2 area PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Sides of the field along x and z") USUAL(1.0F, 200.0F);
     float density PARAMETER(parameter_unit_per_square_meter, 0.0F, 1.0e6F, "Plants on a square meter") USUAL(50.0F, 20000.0F);
@@ -89,13 +89,13 @@ static_assert(sizeof(effect_ground_cover_frame) == 312U && alignof(effect_ground
 
 #ifndef __METAL_VERSION__
 
-typedef struct effect_ground_cover_scene {
+typedef struct SUBJECT(form) effect_ground_cover_scene {
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
     const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
     shading_weather_storm storm;
     effect_ground_cover cover;
     effect_ground_snow snow MEANING("Snow that lies on the plants as on the ground beneath them");
-    uint32_t plant_count;
+    uint32_t plant_count COUNTS("plants");
     metal_packed_float4x4 clip MEANING("World to the clip space of the picture and its depth");
     packed_float3 eye MEANING("Place of the eye in the world, in meters");
     effect_ground_light light;

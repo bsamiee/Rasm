@@ -62,9 +62,9 @@ public enum Key: Codable, Hashable, Sendable {
 
         package static let glyphs: [Int: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { special in special.codes.glyph.map { glyph in (glyph, special) } })
         public static let byCode: [CGKeyCode: Self] = Dictionary(uniqueKeysWithValues: allCases.map { special in (special.codes.key, special) })
-        static let characters: [Character: Self] = Dictionary(
-            uniqueKeysWithValues: [("\r\n", .return), ("\n", .return), ("\r", .return), ("\t", .tab)]
-                + allCases.compactMap { special in special.mapping.function.map { event in (Character(event.unicodeScalar), special) } })
+        fileprivate static let separators: [Character: Self] = ["\r\n": .return, "\n": .return, "\r": .return, "\t": .tab]
+        fileprivate static let characters = separators.merging(
+            allCases.compactMap { special in special.mapping.function.map { event in (Character(event.unicodeScalar), special) } }, uniquingKeysWith: { separator, _ in separator })
 
         private var mapping: (key: Int, glyph: Int?, function: NSEvent.SpecialKey?) {
             switch self {
@@ -139,7 +139,7 @@ public enum Key: Codable, Hashable, Sendable {
     public static let keypad: Set<CGKeyCode> = Set(
         [
             kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5, kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9,
-            kVK_ANSI_KeypadDecimal, kVK_ANSI_KeypadDivide, kVK_ANSI_KeypadEquals, kVK_ANSI_KeypadMinus, kVK_ANSI_KeypadMultiply, kVK_ANSI_KeypadPlus
+            kVK_ANSI_KeypadDecimal, kVK_ANSI_KeypadDivide, kVK_ANSI_KeypadEquals, kVK_ANSI_KeypadMinus, kVK_ANSI_KeypadMultiply, kVK_ANSI_KeypadPlus, kVK_JIS_KeypadComma
         ].map { code in CGKeyCode(code) })
 
     public var followsLayout: Bool {
@@ -187,7 +187,7 @@ public enum Key: Codable, Hashable, Sendable {
 
     public static func typing(_ text: String, maxUTF16ChunkLength: Int = 20) -> [Self] {
         let limit = max(1, maxUTF16ChunkLength)
-        return text.chunked(on: { Key.Special.characters[$0] }).flatMap { special, run -> [Self] in
+        return text.lazy.chunked(on: { Key.Special.separators[$0] }).flatMap { special, run -> [Self] in
             switch special {
             case let special?: return run.map { _ in special.stroke }
             case nil:
@@ -217,10 +217,14 @@ public enum Key: Codable, Hashable, Sendable {
     @Init(label: "_") public var modifiers: Set<Modifier> = []
 
     public init?(event: NSEvent, functionHeld: Bool = false) {
-        switch SystemShortcut(event: event, functionHeld: functionHeld) {
-        case let shortcut?:
-            let typed = event.characters(byApplyingModifiers: event.modifierFlags.intersection(.command)).flatMap { text in text.count == 1 ? text.first : nil }
-            self.init(Key.Special.byCode[shortcut.keyCode].map(Key.special) ?? typed.map { character in Key(character) } ?? .code(shortcut.keyCode), shortcut.modifiers)
+        switch SystemShortcut(event: event, functionHeld: functionHeld)?.chord {
+        case let chord?:
+            switch chord.key {
+            case .code(let code) where !Key.keypad.contains(code):
+                let typed = event.characters(byApplyingModifiers: event.modifierFlags.intersection(.command))
+                self.init(typed.flatMap { text in text.count == 1 ? text.first.map(Key.init) : nil } ?? chord.key, chord.modifiers)
+            default: self = chord
+            }
         case nil: return nil
         }
     }

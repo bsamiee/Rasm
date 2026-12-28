@@ -34,7 +34,7 @@ typedef struct effect_plane {
     float level;
 } effect_plane;
 
-typedef struct effect_ripples {
+typedef struct SUBJECT(relief) effect_ripples {
     uint32_t count PARAMETER(parameter_unit_one, 0, warp_most_rows, "Ripples that follow the record");
     uint32_t pinned MEANING("1 holds the edges of the picture still, 0 lets them ride the waves");
 } effect_ripples;
@@ -44,7 +44,7 @@ typedef struct effect_sort {
     effect_plane headings MEANING("Ways the runs follow, in rows behind the record, each as long as it is sure. 0 wide for straight lines");
 } effect_sort;
 
-typedef struct effect_emboss {
+typedef struct SUBJECT(relief) effect_emboss {
     packed_float2 facing MEANING("Unit direction, right and down, in which a rise in light turns bright");
     float strength MEANING("Light added for each unit of that rise, below 0 to press in") USUAL(0.0F, 4.0F);
     float gray PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's color that gives way to the middle");

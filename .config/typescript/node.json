@@ -13,6 +13,7 @@
         "../../libs/typescript/macos/darwin/**/*.ts",
         "../../libs/typescript/messaging/schema-registry/**/*.ts",
         "../../libs/typescript/network/ssh/**/*.ts",
+        "../../libs/typescript/system/files/**/*.ts",
         "../../libs/typescript/terminal/**/*.ts",
         "../../plugins/*/*/sidecars/**/*.js",
         "../../plugins/shared/*/skills/*/scripts/*.ts",

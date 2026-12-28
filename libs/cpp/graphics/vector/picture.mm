@@ -11,14 +11,11 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <set>
 #include <span>
-#include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -41,10 +38,10 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::Executor;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
+using graphics::scheduling::Lent;
 using graphics::scheduling::Operation;
 using graphics::scheduling::refused;
 using graphics::scheduling::reported;
-using graphics::scheduling::required;
 using graphics::scheduling::Storing;
 using graphics::scheduling::valid;
 using graphics::scheduling::viewed;
@@ -79,20 +76,6 @@ struct Prepared_views {
     }
 };
 
-struct Bound_slot {
-    scheduling_stage stage;
-    std::size_t index;
-    id<MTLBuffer> _Nullable buffer;
-    std::size_t offset;
-};
-
-struct Tile_draw {
-    id<MTLRenderPipelineState> state;
-    std::vector<Bound_slot> slots;
-    NSUInteger corners;
-    NSUInteger tiles;
-};
-
 }
 
 struct vector_picture {
@@ -100,7 +83,6 @@ struct vector_picture {
     id<MTLBuffer> drawing;
     std::vector<id<MTLTexture>> images;
     std::optional<Prepared_views> prepared{};
-    std::map<std::tuple<std::string, bool, std::array<std::uint32_t, sizeof(vector_attachments) / sizeof(std::uint32_t)>>, id<MTLRenderPipelineState>> pipelines{};
 };
 
 namespace {
@@ -115,21 +97,6 @@ struct Preparing {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto role_bit = [](std::size_t role) static { return std::uint64_t{1} << role; };
-
-auto storing_of(const vector_picture& picture) -> Storing {
-    const auto memory = picture.executor.queue().memory();
-    return {.device = memory.device, .host = memory.host};
-}
-
-auto kept(auto objects) -> id<NSObject> {
-    return static_cast<id<NSObject>>([^{
-        static_cast<void>(objects);
-    } copy]);
-}
-
-auto hand(void* _Nullable* _Nullable retained, id<NSObject> _Nullable held) -> void {
-    std::ranges::for_each(borrowed(retained), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
-}
 
 // --- [DRAWING]
 
@@ -180,11 +147,6 @@ auto operation_of(const vector_picture& picture, std::span<const std::byte> plan
     return {.record = plan.data(), .resources = resources, .reached = picture.images | std::ranges::to<std::vector<id<MTLAllocation>>>()};
 }
 
-auto drawn(const vector_picture& picture, const Prepared_views& views, std::array<std::uint32_t, 2> extent, std::uint64_t wanted, bool blended = false)
-    -> std::expected<std::vector<std::byte>, Failure> {
-    return planned(picture, views, {.width = extent[0], .height = extent[1], .wanted = wanted}, blended);
-}
-
 // --- [PREPARATION]
 
 auto started(vector_picture& picture, const vector_preparation& stated) -> Preparing {
@@ -211,7 +173,7 @@ auto opened(Preparing& preparing) -> std::expected<void, Failure> {
     return asked().and_then(counted_again).and_then([&](std::vector<std::byte> stated) {
         plan = std::move(stated);
         finished = !names(plan_of(plan), vector_picture_role_counts);
-        auto storing = storing_of(picture);
+        Storing storing{.memory = picture.executor.queue().memory()};
         std::ranges::for_each(resources_of(plan_of(plan)) | std::views::filter([](const scheduling_resource& content) static { return content.role == vector_picture_role_counts; }),
             [&](const scheduling_resource& content) { views.resources[content.role].resource = storing.room<std::byte>(content.bytes, MTLResourceStorageModeShared); });
         return storing.outcome;
@@ -238,7 +200,8 @@ auto advanced(const Executor& executor, std::span<Preparing> preparing) -> std::
 auto compiled(const Executor& executor, std::span<const vector_preparation> stated) -> std::expected<void, Failure> {
     const auto plan = [](const vector_preparation& given) static {
         const auto& views = *given.picture->prepared;
-        return drawn(*given.picture, views, views.page(), given.wanted != 0U ? given.wanted : role_bit(vector_picture_role_color));
+        const auto [width, height] = views.page();
+        return planned(*given.picture, views, {.width = width, .height = height, .wanted = given.wanted != 0U ? given.wanted : role_bit(vector_picture_role_color)});
     };
     return traverse(stated, plan).and_then([&](const std::vector<std::vector<std::byte>>& plans) {
         auto resources = stated | std::views::transform([](const vector_preparation& given) static { return given.picture->prepared->resources; }) | std::ranges::to<std::vector>();
@@ -298,175 +261,22 @@ auto writable(const vector_picture& picture, std::span<const id<MTLTexture>> tar
             {.holds = std::ranges::all_of(given, apart), .reason = "a result overlaps an image of a paint"}});
 }
 
-auto draw(vector_picture& picture, const vector_results& results, std::invocable<std::span<const Operation>> auto perform) -> std::expected<void, Failure> {
-    const auto [color, inks, later_inks, coverage, distance, multichannel_distance, stroke, identity] = results;
+auto draw(vector_picture& picture, const vector_results* _Nullable results, std::invocable<std::span<const Operation>> auto perform) -> std::expected<void, Failure> {
+    const bool blended = results == nullptr;
+    const auto [color, inks, later_inks, coverage, distance, multichannel_distance, stroke, identity] = blended ? vector_results{} : *results;
     const std::array<id<MTLTexture>, result_count> targets{color, inks, later_inks, coverage, distance, multichannel_distance, stroke, identity};
-    return writable(picture, targets).and_then([&] { return views_of(picture); }).and_then([&](const Prepared_views& views) {
+    return (blended ? std::expected<void, Failure>{} : writable(picture, targets)).and_then([&] { return views_of(picture); }).and_then([&](const Prepared_views& views) {
         auto resources = views.resources;
         std::ranges::transform(targets, resources.begin(), [](id<MTLTexture> target) static { return Bound{.resource = target}; });
-        const auto wanted = std::ranges::fold_left(
+        const auto given = std::ranges::find_if(targets, [](id<MTLTexture> target) static { return target != nil; });
+        const auto [width, height] = blended ? views.page() : std::array{static_cast<std::uint32_t>((*given).width), static_cast<std::uint32_t>((*given).height)};
+        const auto filled = std::ranges::fold_left(
             std::views::indices(targets.size()) | std::views::filter([&](std::size_t role) { return targets[role] != nil; }) | std::views::transform(role_bit), std::uint64_t{}, std::bit_or{});
-        const id<MTLTexture> first = *std::ranges::find_if(targets, [](id<MTLTexture> target) static { return target != nil; });
-        return drawn(picture, views, {static_cast<std::uint32_t>(first.width), static_cast<std::uint32_t>(first.height)}, wanted).and_then([&](const std::vector<std::byte>& plan) {
+        const auto wanted = blended ? role_bit(vector_picture_role_color) : filled;
+        return planned(picture, views, {.width = width, .height = height, .wanted = wanted}, blended).and_then([&](const std::vector<std::byte>& plan) {
             const auto operation = operation_of(picture, plan, resources);
             return std::invoke(perform, std::span{&operation, 1UZ});
         });
-    });
-}
-
-// --- [BLENDING]
-
-auto pipeline(vector_picture& picture, const scheduling_pass& pass, const vector_attachments& attachments, bool latest) -> std::expected<id<MTLRenderPipelineState>, Failure> {
-    const auto& queue = picture.executor.queue();
-    const auto spelled = [](const char* name) static {
-        NSString* const made = @(name);
-        return made;
-    };
-    const auto colored = [&](auto* descriptor) {
-        std::ranges::for_each(std::views::indices(NSUInteger{vector_color_limit}), [&](NSUInteger index) {
-            descriptor.colorAttachments[index].pixelFormat = static_cast<MTLPixelFormat>(std::span{attachments.color_formats}[index]);
-            descriptor.colorAttachments[index].writeMask = index == 0U ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
-        });
-        descriptor.rasterSampleCount = std::max(attachments.sample_count, 1U);
-        descriptor.label = spelled(pass.function);
-    };
-    const auto earlier = [&](NSError* __autoreleasing* error) {
-        const auto found = [&](const char* name) { return [queue.library(name) newFunctionWithName:spelled(name)]; };
-        MTLRenderPipelineDescriptor* const descriptor = [MTLRenderPipelineDescriptor new];
-        colored(descriptor);
-        descriptor.vertexFunction = found(pass.draw->vertex);
-        descriptor.fragmentFunction = found(pass.function);
-        descriptor.depthAttachmentPixelFormat = static_cast<MTLPixelFormat>(attachments.depth_format);
-        descriptor.stencilAttachmentPixelFormat = static_cast<MTLPixelFormat>(attachments.stencil_format);
-        return [queue.device() newRenderPipelineStateWithDescriptor:descriptor error:error];
-    };
-    const auto recent = [&](NSError* __autoreleasing* error) {
-        const auto found = [&](const char* name) {
-            MTL4LibraryFunctionDescriptor* const function = [MTL4LibraryFunctionDescriptor new];
-            function.library = queue.library(name);
-            function.name = spelled(name);
-            return function;
-        };
-        MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
-        colored(descriptor);
-        descriptor.vertexFunctionDescriptor = found(pass.draw->vertex);
-        descriptor.fragmentFunctionDescriptor = found(pass.function);
-        return [queue.compiler() newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:error];
-    };
-    const std::tuple key{std::string{pass.function}, latest, std::bit_cast<std::array<std::uint32_t, sizeof(vector_attachments) / sizeof(std::uint32_t)>>(attachments)};
-    const auto known = picture.pipelines.find(key);
-    const auto make = [&] {
-        const bool present = queue.library(pass.function) != nil && queue.library(pass.draw->vertex) != nil;
-        NSError* error = nil;
-        const id<MTLRenderPipelineState> made = !present ? nil : latest ? recent(&error) : earlier(&error);
-        return required<id<MTLRenderPipelineState>>(made, error, "no pipeline for these attachments").transform([&](id<MTLRenderPipelineState> state) {
-            picture.pipelines.emplace(key, state);
-            return state;
-        });
-    };
-    return known != picture.pipelines.end() ? std::expected<id<MTLRenderPipelineState>, Failure>{known->second} : make();
-}
-
-auto tile_draws(vector_picture& picture, const Prepared_views& views, const scheduling_plan& plan, const vector_attachments& attachments, bool latest)
-    -> std::expected<std::vector<Tile_draw>, Failure> {
-    auto storing = storing_of(picture);
-    const auto buffers = resources_of(plan) | std::views::transform([&](const scheduling_resource& content)->id<MTLBuffer> _Nullable {
-        const bool own = content.kind == scheduling_resource_kind_buffer;
-        return !own ? nil : content.source == scheduling_source_scratch ? storing.room<std::byte>(content.bytes) : static_cast<id<MTLBuffer>>(views.resources[content.role].resource);
-    }) | std::ranges::to<std::vector<id<MTLBuffer>>>();
-    const auto slot = [&](const scheduling_argument& argument) {
-        const bool stated = argument.kind == scheduling_argument_kind_record;
-        const id<MTLBuffer> named = argument.resource != 0U ? buffers[argument.resource - 1U] : nil;
-        return Bound_slot{
-            .stage = argument.stage,
-            .index = argument.slot,
-            .buffer = stated ? storing.copy(viewed(static_cast<const std::byte*>(argument.bytes), argument.size)) : named,
-            .offset = stated ? 0U : argument.offset
-        };
-    };
-    const auto placed = [&](const scheduling_pass& pass) -> std::expected<Tile_draw, Failure> {
-        return pass.draw == nullptr ? failure(Cause::unsupported, "a pass of the blend draws nothing") : pipeline(picture, pass, attachments, latest).transform([&](id<MTLRenderPipelineState> state) {
-            return Tile_draw{
-                .state = state, .slots = viewed(pass.arguments, pass.argument_count) | std::views::transform(slot) | std::ranges::to<std::vector>(), .corners = pass.grid[0], .tiles = pass.grid[1]
-            };
-        });
-    };
-    return traverse(viewed(plan.passes, plan.pass_count), placed).and_then([&](std::vector<Tile_draw> draws) { return storing.outcome.transform([&] { return std::move(draws); }); });
-}
-
-auto encode(const vector_picture& picture, const Prepared_views& views, std::span<const Tile_draw> draws, auto encoder, const auto& bind) -> id<MTLDepthStencilState> {
-    const auto [width, height] = views.page();
-    const id<MTLDepthStencilState> untested = [picture.executor.queue().device() newDepthStencilStateWithDescriptor:[MTLDepthStencilDescriptor new]];
-    [encoder setDepthStencilState:untested];
-    [encoder setViewport:MTLViewport{.originX = 0.0, .originY = 0.0, .width = static_cast<double>(width), .height = static_cast<double>(height), .znear = 0.0, .zfar = 1.0}];
-    [encoder setCullMode:MTLCullModeNone];
-    [encoder setTriangleFillMode:MTLTriangleFillModeFill];
-    std::ranges::for_each(draws, [&](const Tile_draw& draw) {
-        [encoder setRenderPipelineState:draw.state];
-        std::ranges::for_each(draw.slots | std::views::filter([](const Bound_slot& slot) static { return slot.buffer != nil; }), bind);
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0U vertexCount:draw.corners instanceCount:draw.tiles];
-    });
-    return untested;
-}
-
-auto buffers_of(std::span<const Tile_draw> draws) -> std::vector<id<MTLBuffer>> {
-    return draws
-           | std::views::transform(&Tile_draw::slots)
-           | std::views::join
-           | std::views::transform([](const Bound_slot& slot) static { return graphics::scheduling::filled(slot.buffer); })
-           | std::views::join
-           | std::ranges::to<std::vector<id<MTLBuffer>>>();
-}
-
-auto encoded(const vector_picture& picture, const Prepared_views& views, std::span<const Tile_draw> draws, id<MTLRenderCommandEncoder> encoder) -> std::expected<id<NSObject>, Failure> {
-    std::ranges::for_each(picture.images, [&](id<MTLTexture> image) { [encoder useResource:image usage:MTLResourceUsageRead stages:MTLRenderStageFragment]; });
-    const auto untested = encode(picture, views, draws, encoder, [&](const Bound_slot& slot) {
-        slot.stage == scheduling_stage_vertex ? [encoder setVertexBuffer:slot.buffer offset:slot.offset atIndex:slot.index]
-                                              : [encoder setFragmentBuffer:slot.buffer offset:slot.offset atIndex:slot.index];
-    });
-    return kept(std::tuple{std::vector(draws.begin(), draws.end()), picture.images, untested});
-}
-
-auto encoded(const vector_picture& picture, const Prepared_views& views, std::span<const Tile_draw> draws, id<MTL4RenderCommandEncoder> encoder) -> std::expected<id<NSObject>, Failure> {
-    const auto device = picture.executor.queue().device();
-    const auto most = std::ranges::fold_left(
-        draws | std::views::transform(&Tile_draw::slots) | std::views::join, 0UZ, [](std::size_t held, const Bound_slot& slot) static { return std::max(held, slot.index + 1U); });
-    const auto table = [&](MTLRenderStages) {
-        MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
-        slots.maxBufferBindCount = most;
-        NSError* error = nil;
-        const id<MTL4ArgumentTable> made = [device newArgumentTableWithDescriptor:slots error:&error];
-        return required<id<MTL4ArgumentTable>>(made, error, "no argument table", Cause::out_of_memory);
-    };
-    const auto resident = [&] {
-        NSError* error = nil;
-        const id<MTLResidencySet> made = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
-        return required<id<MTLResidencySet>>(made, error, "no residency set", Cause::out_of_memory);
-    };
-    constexpr std::array stages{MTLRenderStageVertex, MTLRenderStageFragment};
-    return traverse(stages, table).and_then([&](const std::vector<id<MTL4ArgumentTable>>& tables) {
-        return resident().transform([&](id<MTLResidencySet> set) {
-            std::ranges::for_each(buffers_of(draws), [&](id<MTLBuffer> buffer) { [set addAllocation:buffer]; });
-            std::ranges::for_each(picture.images, [&](id<MTLTexture> image) { [set addAllocation:image]; });
-            [set commit];
-            [encoder.commandBuffer useResidencySet:set];
-            std::ranges::for_each(std::views::zip(tables, stages), [&](const auto& row) { [encoder setArgumentTable:std::get<0>(row) atStages:std::get<1>(row)]; });
-            const auto untested = encode(picture, views, draws, encoder, [&](const Bound_slot& slot) {
-                [tables[slot.stage == scheduling_stage_vertex ? 0U : 1U] setAddress:slot.buffer.gpuAddress + slot.offset atIndex:slot.index];
-            });
-            return kept(std::tuple{std::vector(draws.begin(), draws.end()), tables, set, untested});
-        });
-    });
-}
-
-auto blend(vector_picture& picture, const vector_attachments& attachments, id<NSObject> encoder) -> std::expected<id<NSObject>, Failure> {
-    const bool latest = [encoder conformsToProtocol:@protocol(MTL4RenderCommandEncoder)];
-    return views_of(picture).and_then([&](const Prepared_views& views) {
-        return drawn(picture, views, views.page(), role_bit(vector_picture_role_color), true)
-            .and_then([&](const std::vector<std::byte>& plan) { return tile_draws(picture, views, plan_of(plan), attachments, latest); })
-            .and_then([&](const std::vector<Tile_draw>& draws) {
-                return latest ? encoded(picture, views, draws, static_cast<id<MTL4RenderCommandEncoder>>(encoder)) : encoded(picture, views, draws, static_cast<id<MTLRenderCommandEncoder>>(encoder));
-            });
     });
 }
 
@@ -508,38 +318,24 @@ auto vector_picture_prepare(const vector_preparation* _Nullable pictures, size_t
 }
 
 auto vector_picture_draw(
-    vector_picture* picture, const vector_results* results, scheduling_commands* _Nullable commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error) noexcept
+    vector_picture* picture, const vector_results* _Nullable results, scheduling_commands* _Nullable commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
         const auto& executor = picture->executor;
+        const bool passing = commands != nullptr && commands->attachments != nullptr;
         id<NSObject> held = nil;
-        const auto run = [&](std::span<const Operation> operations) { return executor.run(operations); };
-        const auto record = [&](std::span<const Operation> operations) {
-            return valid({{.holds = retained != nullptr || [commands->current conformsToProtocol:@protocol(MTLCommandBuffer)],
-                             .reason = "commands other than a Metal 3 command buffer need a place for what they retain"}})
-                .and_then([&] {
-                    const auto written = executor.record(operations, *commands);
-                    held = written.retained;
-                    return written.outcome;
-                });
+        const auto perform = [&](std::span<const Operation> operations) {
+            const auto written = commands != nullptr ? executor.record(operations, *commands) : Lent{.outcome = executor.run(operations)};
+            held = written.retained;
+            return written.outcome;
         };
-        const auto outcome = commands == nullptr ? draw(*picture, *results, run) : draw(*picture, *results, record);
-        hand(retained, held);
+        const auto outcome = valid({{.holds = (results == nullptr) == passing, .reason = "a picture is drawn into textures, or into an open render pass and nothing else"},
+                                       {.holds = !passing || commands->attachments->color_formats[0] != 0U, .reason = "a picture is drawn into the first color attachment of a pass"},
+                                       {.holds = commands == nullptr || retained != nullptr || [commands->current conformsToProtocol:@protocol(MTLCommandBuffer)],
+                                           .reason = "commands other than a Metal 3 command buffer need a place for what they retain"}})
+                                 .and_then([&] { return draw(*picture, results, perform); });
+        std::ranges::for_each(borrowed(retained), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
         return outcome;
-    });
-}
-
-auto vector_picture_blend(
-    vector_picture* picture, const vector_attachments* attachments, METAL_OBJECT(NSObject) encoder, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error) noexcept
-    -> scheduling_status {
-    return reported(error, [&] {
-        const bool earlier = [encoder conformsToProtocol:@protocol(MTLRenderCommandEncoder)];
-        const auto blended = valid({{.holds = earlier || [encoder conformsToProtocol:@protocol(MTL4RenderCommandEncoder)], .reason = "a picture is blended into an open render encoder"},
-                                       {.holds = earlier || retained != nullptr, .reason = "a Metal 4 encoder needs a place for what it retains"},
-                                       {.holds = attachments->color_formats[0] != 0U, .reason = "a picture is blended over the first color attachment"}})
-                                 .and_then([&] { return blend(*picture, *attachments, encoder); });
-        hand(retained, blended.value_or(nil));
-        return blended.transform([](id<NSObject>) static {});
     });
 }
 

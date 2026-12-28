@@ -10,18 +10,17 @@ from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.compositing.color.displays import scene_view
+from rasm.compositing.effects.color.exposure import gain
+from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
-from rasm.review.comparison import ComparisonLayout
-from rasm.review.viewer import HistoryBrowser
+from rasm.review.comparison import ComparisonLayout, EffectComparison
+from rasm.review.frames import Frames
+from rasm.review.proof import SoftProof
+from rasm.review.readings import Scopes
+from rasm.review.viewer import HistoryBrowser, hold_original
 
 from ..catalog import effect_chain
-from ..effects.grade.exposure import gain
-from .comparison import EffectComparison
-from .frames import Frames
-from .proof import SoftProof
-from .scopes import Scopes
-from .viewer import hold_original
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -43,10 +42,10 @@ scopes: Final = Scopes(frames=frames)
 proof: Final = SoftProof(frames=frames)
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=exposed)
 comparison: Final = EffectComparison(
-    rows=effect_chain.rows,
+    catalog=effect_chain.catalog,
     tiles=effect_chain.tiles,
     looks=effect_chain.stack_editor.looks,
-    apply=lambda addon, context, look: effect_chain.stack_editor.applied_look(addon, context, look, 100).map(lambda _: None),
+    apply=lambda addon, context, look: context_member(context, bpy.types.Scene).bind(lambda scene: effect_chain.stack_editor.apply_look(addon, scene, look)).map(lambda _: None),
 )
 declarations: Final = (
     frames,

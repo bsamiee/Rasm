@@ -1,0 +1,139 @@
+"""What the last edit of a tree declared, kept in the tree so the next edit tells a person's changes from its own."""
+
+from collections.abc import Iterable, Mapping
+from contextlib import ExitStack
+from typing import Literal
+
+import bpy
+from expression import Ok, option
+from expression.extra.result import catch
+import msgspec
+import numpy
+
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.ownership import property_identifier
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import differing
+from rasm.records.faults import completed, Outcome
+from rasm.records.fields import Identifier
+from rasm.records.hashes import ContentHash
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Side = Literal["INPUT", "OUTPUT", "PANEL", "TOGGLE"]
+type Wire = tuple[Identifier, str, Identifier, str]
+
+
+class DeclaredItem(msgspec.Struct, frozen=True, omit_defaults=True):
+    """Interface item by side and key, with the identifier Blender gave it, its panel, its members and the curve or ramp drawn in it."""
+
+    side: Side
+    key: Identifier
+    identifier: str | int = ""
+    parent: Identifier | None = None
+    members: dict[str, Value] = {}
+    drawn: ContentHash | None = None
+
+    @property
+    def address(self) -> tuple[Side, Identifier]:
+        """Side and key, which tell a panel, its checkbox, an input and an output of one key apart."""
+        return self.side, self.key
+
+
+class DeclaredTree(msgspec.Struct, frozen=True, omit_defaults=True):
+    """Members, interface items and links of a tree, links by node key and socket identifier, with the hash of the whole declaration."""
+
+    digest: ContentHash | None = None
+    members: dict[str, Value] = {}
+    items: tuple[DeclaredItem, ...] = ()
+    links: tuple[Wire, ...] | None = None
+
+
+class DeclaredNode(msgspec.Struct, frozen=True, omit_defaults=True):
+    """Members, frame and socket values of a node by socket identifier, with the hash of its declaration and whether its key came from what it held."""
+
+    digest: ContentHash | None = None
+    derived: bool = True
+    parent: Identifier | None = None
+    members: dict[str, Value] = {}
+    inputs: dict[str, Value] = {}
+    outputs: dict[str, Value] = {}
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [RECORDS]
+
+
+def last_declared[T](holder: bpy.types.NodeTree | bpy.types.Node, namespace: str, form: type[T], /) -> T:
+    """Reads what the last edit under a namespace declared of a tree or node, a blank record where no edit left one this release reads."""
+    return recalled(holder, property_identifier(namespace, "declared"), form) or form()
+
+
+def declare(holder: bpy.types.NodeTree | bpy.types.Node, namespace: str, record: DeclaredTree | DeclaredNode, rollback: ExitStack | None, /) -> Outcome[bool]:
+    """Stores what an edit declared, a rollback putting the earlier record back."""
+    return remembered(holder, property_identifier(namespace, "declared"), record, rollback)
+
+
+def recalled[T](holder: bpy.types.ID | bpy.types.Node, slot: str, form: type[T], /) -> T | None:
+    """Reads the record a custom property holds, `None` where it holds none of this form."""
+    return option.of_optional(holder.get(slot)).bind(lambda held: catch(msgspec.msgpack.Decoder(form).decode, exception=msgspec.DecodeError)(held).to_option()).to_optional()
+
+
+def remembered(holder: bpy.types.ID | bpy.types.Node, slot: str, record: object, rollback: ExitStack | None, /) -> Outcome[bool]:
+    """Stores a changed record under a custom property, which a rollback puts back or removes."""
+    prior, encoded = holder.get(slot), msgspec.msgpack.encode(record, enc_hook=numpy.generic.item)
+
+    def restore() -> None:
+        match prior:
+            case None:
+                holder.pop(slot, None)
+            case _:
+                holder[slot] = prior
+
+    def stored(_: None) -> bool:
+        if rollback is not None:
+            rollback.callback(restore)
+        return True
+
+    return Ok(False) if encoded == prior else bpy_call(slot, holder.__setitem__, slot, encoded).map(stored)
+
+
+# --- [MEMBERS]
+
+
+def restated(owner: BpyStruct, before: Mapping[str, Value], now: Mapping[str, Value], /) -> dict[str, Value]:
+    """Members a declaration writes: those it changes, and those it repeats and no one else has changed since."""
+    edited = differing(owner, before)
+    return {path: value for path, value in now.items() if path not in edited or before[path] != value}
+
+
+def withdrawn(owner: BpyStruct, before: Mapping[str, Value], now: Mapping[str, Value], /) -> tuple[str, ...]:
+    """Members an earlier declaration wrote and this one leaves open, those someone has changed since left out."""
+    dropped = {path: value for path, value in before.items() if path not in now}
+    edited = differing(owner, dropped)
+    return tuple(path for path in dropped if path not in edited)
+
+
+def native_defaults(struct: BpyStruct, paths: Iterable[str], /) -> dict[str, Value]:
+    """Default Blender declares for each member, those it declares none for left out."""
+    properties = rna_definition(struct).properties
+    scalars = bpy.types.BoolProperty | bpy.types.EnumProperty | bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types.StringProperty
+    return {path: prop.default for path in paths if isinstance(prop := properties.get(path), scalars)}
+
+
+def writable_members(struct: BpyStruct, /) -> dict[str, Value]:
+    """Copies every member a rollback can write back, the name left out."""
+    return {descriptor.path: descriptor.read(struct) for descriptor in Descriptor.saved(struct) if not descriptor.prop.is_readonly}
+
+
+def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:
+    """Report whether any member changed after all edits succeed."""
+    return completed(changes).map(any)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()

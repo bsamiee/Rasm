@@ -8,12 +8,15 @@ from typing import Annotated, Final
 
 from expression import Error, Ok, option
 import msgspec
+from opentelemetry import trace
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, make_folder, RecordFile
+from rasm.records.files import atomic_write, make_folder, RecordFile, Update
 from rasm.records.structs import Case
 from rasm.render_jobs.queues.files import QueueFile, QueueFiles, RunFile
 from rasm.render_jobs.queues.inventory import Job, RENDER_QUEUE_DECODER, RenderQueue
+from rasm.render_jobs.queues.progress import Progress
+from rasm.render_jobs.queues.traces import span_of, under_trace
 from rasm.render_jobs.workers.commands import HostCommands, Program, RunCommand
 from rasm.render_jobs.workers.processes import attended, last_words, shell_line, spawn, text_lines
 from rasm.render_jobs.workers.supervision import Run, RunSettings
@@ -52,12 +55,13 @@ class Machine(msgspec.Struct, frozen=True, kw_only=True):
         return self.launch(run, host).bind(lambda started: started())
 
     def launch(self, run: Run, host: HostCommands) -> Outcome[Callable[[], Outcome[None]]]:
-        """Starts as `start` does and answers at once, with what waits for its result, so one machine that is away holds up no other."""
+        """Starts as `start` does and answers at once, with what waits for its result, so one machine that is away holds up no other. It writes to the trace that first submitted the run."""
         there = msgspec.structs.replace(host, binary=self.blender or host.binary)
         folder = run.file.folder
-        if not self.command:
-            return there.supervise(run, output=folder / RunFile.SUPERVISORS).map(lambda _: lambda: Ok(None))
-        program = shell_line(there.argv(RunCommand.SUPERVISE, run), host.environment or {})
+        with under_trace(run.file.progress.read().map(lambda held: held.trace).default_value(None)):
+            if not self.command:
+                return there.supervise(run, output=folder / RunFile.SUPERVISORS).map(lambda _: lambda: Ok(None))
+            program = shell_line(there.argv(RunCommand.SUPERVISE, run), host.environment or {})
         argv = (*self.command, f"cd {shlex.quote(str(folder))} && {{ nohup {program} >>{RunFile.SUPERVISORS} 2>&1 </dev/null & }}")
         return spawn(argv).map(lambda child: partial(attended, argv, child, lambda _: Ok(None), text_lines, owned=False))
 
@@ -81,8 +85,14 @@ class MachinePool(Case, frozen=True, kw_only=True):
         return files.record(queue).bind(lambda file: self.start(file, host))
 
     def resume(self, file: QueueFile, host: HostCommands) -> "Outcome[Submission]":
-        """Goes on with a stopped, failed or edited queue on these machines, whoever sent it and wherever it was stopped."""
-        return file.resume().bind(lambda _: self.start(file, host))
+        """Goes on with a stopped, failed or edited queue on these machines, whoever sent it and wherever it was stopped. The current span links to the one that first submitted it."""
+
+        def resumed(update: Update[Progress]) -> "Outcome[Submission]":
+            if (submitted := span_of(update.after.trace)).is_valid:
+                trace.get_current_span().add_link(submitted)
+            return self.start(file, host)
+
+        return file.resume().bind(resumed)
 
     def start(self, file: QueueFile, host: HostCommands) -> "Outcome[Submission]":
         """Has every machine take part in a saved queue."""

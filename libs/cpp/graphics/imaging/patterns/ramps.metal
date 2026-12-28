@@ -147,10 +147,3 @@ INSTANTIATE("stripe_layer", kernel, ramp_layer, Stripe_layer);
         color_field_shade(shading::sample_position(position) / extent, extent / metal::min(extent.x, extent.y), parameters.falloff, parameters.hue, noise, points.get_width() / 2U, site, color);
     output.write(premultiply(painted), position);
 }
-
-[[kernel]] void grid_layer(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant Grid_layer& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const auto color = [&](const uint index) { return colors.read(uint2(index, 0U)); };
-    output.write(grid_shade(parameters, color(0U), color(1U), color(2U), transform(parameters.frame) * float3(shading::sample_position(position), 1.0F)), position);
-}

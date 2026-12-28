@@ -12,7 +12,9 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant uint tile_side [[function_constant(convolution_constant_side)]];
+constant uint correlation_joining [[function_constant(convolution_constant_joining)]];
 constant uint residual_denoised [[function_constant(residual_constant_denoised)]];
+constexpr constant uint tile_texels = uint(convolution_tile_bytes) / sizeof(float4);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,26 +27,68 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     return fall.x * fall.x * fall.y * fall.y;
 }
 
+template <typename Fold>
+[[gnu::always_inline]] inline auto windowed(threadgroup float4* const tile,
+    const imaging_correlation_window window,
+    const metal::texture2d<float, metal::access::read> input,
+    const uint2 position,
+    const uint2 local,
+    const uint2 size,
+    const Fold folded) -> float4 {
+    const uint2 span = size + uint2(window.filter.width, window.filter.height) - 1U;
+    const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
+    const auto seen = [&](const uint2 origin) {
+        return [&, first = int2(origin) + int2(window.filter.left, window.filter.top)](
+                   const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
+    };
+    const auto shared = [&] {
+        const auto read = seen(position - local);
+        const uint lanes = size.x * size.y;
+        const uint lane = local.y * size.x + local.x;
+        const uint texels = span.x * span.y;
+        each(Steps<tile_texels>((texels + lanes - 1U - lane) / lanes), [&](const uint turn) {
+            const uint index = lane + turn * lanes;
+            tile[index] = read(uint2(index % span.x, index / span.x));
+        });
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return folded([&](const uint2 tap) { return tile[(local.y + tap.y) * span.x + local.x + tap.x]; });
+    };
+    return ulong(span.x) * span.y <= tile_texels ? shared() : folded(seen(position));
+}
+
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [TAPS]
 
-[[kernel]] void imaging_correlation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_correlation_taps(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant Convolution& window [[buffer(0)]],
-    const device float* weights [[buffer(2)]],
+    constant imaging_correlation_window& window [[buffer(0)]],
+    const device float* weights [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
-    threadgroup float4 tile[convolution::tile_texels];
-    const uint2 position = grid_position();
-    const auto summed = [&](const auto read) {
-        return fold(Steps<uint(convolution_tap_limit)>(window.width * window.height), float4(0.0F), [&](const uint tap, const float4 sum) {
-            return metal::fma(read(uint2(tap % window.width, tap / window.width)), float4(weights[tap]), sum);
-        });
+    struct Answers {
+        float4 sum;
+        float3 held;
     };
-    output.write(convolution::windowed(tile, window, input, position, local, size, summed), position);
+
+    threadgroup float4 tile[tile_texels];
+    const uint2 position = grid_position();
+    const uint width = window.filter.width;
+    const uint taps = width * window.filter.height;
+    const bool summed = correlation_joining == uint(imaging_correlation_joining_sum);
+    const bool strongest = correlation_joining == uint(imaging_correlation_joining_strongest);
+    const auto answered = [&](const auto read) {
+        const Answers all = fold(Steps<uint(convolution_tap_limit)>(window.count * taps), Answers{float4(0.0F), float3(0.0F)}, [&](const uint index, const Answers state) {
+            const uint tap = index % taps;
+            const float4 sum = metal::fma(read(uint2(tap % width, tap / width)), float4(weights[index]), state.sum);
+            const auto joined = [&] { return Answers{float4(0.0F), strongest ? metal::max(state.held, metal::abs(sum.rgb)) : metal::fma(sum.rgb, sum.rgb, state.held)}; };
+            return summed || tap + 1U < taps ? Answers{sum, state.held} : joined();
+        });
+        return summed ? window.gain * all.sum : float4(window.gain * (strongest ? all.held : metal::fast::sqrt(all.held)), 1.0F);
+    };
+    output.write(windowed(tile, window, input, position, local, size, answered), position);
 }
 
 // --- [RESIDUALS]

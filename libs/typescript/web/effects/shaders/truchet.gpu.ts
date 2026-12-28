@@ -1,15 +1,15 @@
 import { d, std } from 'typegpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Truchet = Program.field({
+const Truchet = program({
     params: { width: 0.12, softness: 0.01, bands: 1, seed: 0, flow: 0.6, beads: 1, contrast: 0.6 },
     moves: ['flow'],
     domain: { scale: 7 },
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         const cell = std.floor(p);
         const chance = Random.hash(d.vec3f(cell, params.seed));

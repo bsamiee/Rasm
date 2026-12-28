@@ -265,8 +265,11 @@ private struct SettingsSidebar: View {
                         Section {
                             ForEach(group.value.results) { result in row(result, highlighted: visibleHighlight == result.id).tag(result.id) }
                         } header: {
-                            isSearching ? Text("^[\(results.count) result](inflect: true)", bundle: .module) : nil
-                            group.value.header.flatMap { header in header.isEmpty ? nil : header }
+                            switch (isSearching, group.value.header) {
+                            case (true, _): Text("^[\(results.count) result](inflect: true)", bundle: .module)
+                            case (false, let header?) where !header.isEmpty: VStack(alignment: .leading) { header }
+                            case (false, _): EmptyView()
+                            }
                         }
                     }
                 }.listStyle(.sidebar).overlay { ids.isEmpty ? ContentUnavailableView.search(text: text) : nil }.onChange(of: visibleHighlight, initial: true) { _, highlight in

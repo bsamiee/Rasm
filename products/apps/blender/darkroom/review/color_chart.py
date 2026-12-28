@@ -7,19 +7,20 @@ from typing import Final
 from bl_ui.space_image import IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
+from expression import Ok
 
 from rasm.addons.icons import TurnedIcons
 from rasm.addons.layout.buttons import Button
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import EditorRegion
+from rasm.compositing.effects.color.primary import channel_mixer, ChannelMixer
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import combined, Outcome
 from rasm.review.calibration.charts import Calibrated, ChartCalibration
 from rasm.review.calibration.editing import ChartEditing
 
 from ..catalog import effect_chain
-from ..effects.grade.channel_mixer import ChannelMixer
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -35,9 +36,8 @@ def apply_calibration(call: Call) -> Outcome[OperatorResult]:
 
     def calibrated(notes: Calibrated, scene: bpy.types.Scene) -> Outcome[OperatorResult]:
         red, green, blue = notes.calibration.color_matrix
-        return effect_chain.rows.assigned(call.addon, scene, ChannelMixer(red=red, green=green, blue=blue)).map(
-            lambda entry: Finished(reports=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}")))
-        )
+        corrected = effect_chain.commands.on(call.addon, scene).change(channel_mixer, lambda _: Ok(ChannelMixer(red=red, green=green, blue=blue)))
+        return corrected.map(lambda held: Finished(reports=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {held.owner.name}"))))
 
     return combined(calibration.fitting(call), context_member(call.context, bpy.types.Scene)).bind(calibrated)
 

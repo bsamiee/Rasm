@@ -1,8 +1,9 @@
-"""Compositor clocks, noise streams, shutter poses, and motion trails."""
+"""Clocks, shutters and waves an effect moves by, noise that changes with them, and the trail motion leaves."""
 
-from math import floor
+from enum import auto, Enum
+from math import floor, tau
 from types import MappingProxyType
-from typing import Annotated, Final, Self
+from typing import Annotated, Final, Self, TYPE_CHECKING
 
 import bpy
 from expression import Ok
@@ -10,20 +11,24 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.addons.addon import Addon
-from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs, entry_values
+from rasm.compositing.effects.declaration import DerivedInputs
 from rasm.compositing.operations.coordinates import dimensions
 from rasm.datablocks.animation import curves
-from rasm.datablocks.animation.curves import Animation, Keyframes
+from rasm.datablocks.animation.curves import Keyframes
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import menu_switches, switch
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.rasters.arithmetic import periodic
+from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Count, Identifier, NonNegative
+
+if TYPE_CHECKING:
+    from rasm.compositing.effects.entries import PlacedEffect
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -59,9 +64,13 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
     def clock(self, frame: float, rate_fps: float) -> float:
         """Returns clock units at held scene `frame` under `rate_fps` scene frames per second, from a clock holding values."""
+        return self.elapsed(self.held(frame), rate_fps)
+
+    def elapsed(self, frames: float, rate_fps: float) -> float:
+        """Returns clock units that pass in `frames` under `rate_fps` scene frames per second, from a clock holding values."""
         match self.speed:
             case float() | int() as speed:
-                return speed * self.held(frame) / rate_fps
+                return speed * frames / rate_fps
             case bound:
                 raise TypeError(f"speed reads {bound.kind.__name__}, not a value")
 
@@ -102,34 +111,56 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         """Pose input key of a socket at one shutter endpoint."""
         return item_key("pose", side, key)
 
-    def posed(self, addon: Addon, scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[dict[Identifier, Value]]:
-        """Returns the scene shutter with both endpoint poses held at the entry's input values."""
-        return entry_values(addon, entry, (socket.key for socket in self.sockets), lambda _key, val: Ok(val)).map(
-            lambda values: {**Shutter.of(scene).values, **{self.key(side, key): val for side in range(2) for key, val in values.items()}}
+    def posed(self, placed: "PlacedEffect", /) -> Outcome[dict[Identifier, Value]]:
+        """Returns the scene shutter with both endpoint poses held at the values the effect has now."""
+        shown = frozenset(socket.key for socket in self.sockets)
+        return placed.values().map(
+            lambda values: {
+                **Shutter.of(placed.scene).values,
+                **{self.key(side, key): value for side in range(2) for key, value in values.items() if key in shown and not isinstance(value, EditorSettings)},
+            }
         )
 
-    def keyed(self, addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation, ...]]:
-        """Keys every pose component at its socket channel sampled at both fractional shutter endpoints of every rendered frame."""
+    def keyed(self, placed: "PlacedEffect", /) -> Outcome[dict[Identifier, Keyframes]]:
+        """Keys every pose at what its input holds when the shutter opens and closes, on each frame of the scene."""
+        scene = placed.scene
         frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
-        lengths = curves.sample(scene.render, "motion_blur_shutter", frames)
         opening = Shutter.of(scene).opening
 
-        def baked(sampled_lengths: NDArray[numpy.float64], keys: KeyedTree) -> Outcome[tuple[Animation, ...]]:
-            moments = tuple((numpy.asarray(frames) + (opening + side) * sampled_lengths).tolist() for side in range(2))
-            sources = {socket.key: keys.bound(entry, socket.key) for socket in self.sockets}
+        def baked(lengths: NDArray[numpy.float64]) -> Outcome[dict[Identifier, Keyframes]]:
+            moments = tuple((numpy.asarray(frames) + (opening + side) * lengths).tolist() for side in range(2))
 
-            def sampled(source: BpyStruct, target: str, side: int) -> Outcome[Animation]:
-                return curves.sample(source, "value", moments[side]).map(lambda values: Animation(path=f"{target}.value", source=Keyframes(frames=frames, values=values)))
+            def sampled(socket: Socket, side: int) -> Outcome[tuple[Identifier, Keyframes]]:
+                values = placed.input(socket.key).bind(lambda source: curves.sample(source, "value", moments[side]))
+                return values.map(lambda held: (self.key(side, socket.key), Keyframes(frames=frames, values=held)))
 
-            return accumulated(
-                combined(
-                    sources[socket.key], keys.bound(entry, self.key(side, socket.key)).bind(lambda target: path_from_id(target).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member="value")))
-                ).bind(lambda source, path: sampled(source, path, side))
-                for socket in self.sockets
-                for side in range(2)
-            )
+            return accumulated(sampled(socket, side) for socket in self.sockets for side in range(2)).map(dict[Identifier, Keyframes])
 
-        return combined(lengths, KeyedTree.used_by(entry, addon.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
+        return curves.sample(scene.render, "motion_blur_shutter", frames).bind(baked) if self.sockets else Ok({})
+
+
+class WaveForm(Enum):
+    """Rise and fall within one wave."""
+
+    SINE = auto()
+    SAW = auto()
+    TRIANGLE = auto()
+
+
+class Oscillation(msgspec.Struct, frozen=True, kw_only=True):
+    """Shape of each wave, and its travel while the clock runs."""
+
+    form: Annotated[Input[WaveForm], msgspec.Meta(description="Rise and fall within one wave")] = WaveForm.SINE
+    steps: Annotated[Input[int], msgspec.Meta(ge=0, description="Hard steps each wave is cut into, smooth at 0")] = 0
+    phase: Annotated[Input[float], msgspec.Meta(description="Shift along the wave, one wave per turn", extra={"unit": "rad"})] = 0.0
+    clock: Clock = Clock(speed=0.0)
+
+    def levels(self, *places: Expr) -> tuple[Expr, ...]:
+        """Height from 0 to 1 at places counted in waves."""
+        moved = tuple(place + (math("DIVIDE", self.phase, tau) - self.clock.time()) for place in places)
+        cases = {form: tuple(periodic(kind, place, array_api) for place in moved) for form, kind in ((WaveForm.SINE, "SIN"), (WaveForm.SAW, "SAW"), (WaveForm.TRIANGLE, "TRI"))}
+        smooth = menu_switches(self.form, cases)
+        return tuple(switch(self.steps, level, math("MINIMUM", math("FLOOR", level * math("ADD", self.steps, 1.0)) / self.steps, 1.0)) for level in smooth)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -146,7 +177,8 @@ def held_frame(frame: Input[float], hold: Input[float], /) -> Expr:
     return math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
 
 
-timing: Final = DerivedInputs(of=lambda _addon, scene, _entry: Ok({RATE.key: rate(scene)}), sockets=(RATE,), reads=((bpy.types.RenderSettings, FPS_PROP), (bpy.types.RenderSettings, FPS_BASE_PROP)))
+timing: Final = DerivedInputs(of=lambda placed: Ok({RATE.key: rate(placed.scene)}), sockets=(RATE,), reads=((bpy.types.RenderSettings, FPS_PROP), (bpy.types.RenderSettings, FPS_BASE_PROP)))
+
 
 # --- [NOISE]
 
@@ -200,6 +232,7 @@ shutter: Final = DerivedInputs(
     reads=tuple((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in ("motion_blur_shutter", "motion_blur_position")),
 )
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LENGTH", "OPENING", "RATE", "Clock", "Shutter", "ShutterPoses", "hashed", "origin", "rate", "shutter", "timing", "trailed"]
+__all__ = ["LENGTH", "OPENING", "RATE", "Clock", "Oscillation", "Shutter", "ShutterPoses", "WaveForm", "hashed", "origin", "rate", "shutter", "timing", "trailed"]

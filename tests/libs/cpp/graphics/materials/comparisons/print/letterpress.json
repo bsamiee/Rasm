@@ -5,8 +5,17 @@
         "families": ["relief print"],
         "formed": [
             { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.1 },
-            { "stage": "print_process", "base": "letterpress" },
-            { "stage": "paper_sheet", "size": [0.13, 0.17] }
+            { "stage": "print", "base": "letterpress", "sheet": { "paper": { "size": [0.13, 0.17] } } }
+        ]
+    },
+    {
+        "name": "macaque-card",
+        "medium": "print",
+        "families": ["relief print"],
+        "source": "A card printed deep into thick cotton, as studios print today. Depth of the bite and weight of the card are choices",
+        "formed": [
+            { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.034, "corner": [0.006, 0.006] },
+            { "stage": "print", "base": "letterpress", "process": { "stock": { "weight": 0.6 } }, "plates": [{ "name": "black", "press": { "bite": 0.0003 } }], "sheet": { "paper": { "size": [0.085, 0.055] } } }
         ]
     }
 ]

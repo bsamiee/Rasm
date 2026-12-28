@@ -1,56 +1,48 @@
-import { Effect, Layer, Option, Predicate, Record, References, Stdio, String, Struct, Tracer } from 'effect';
-import { Headers, HttpTraceContext } from 'effect/http';
+import { Context, Effect, Layer, Predicate, Stdio, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { traceEnvironment } from '#/trace-environment';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TRACE]
+const inherit = (defaults: ChildProcess.CommandOptions, stdinIsTerminal: Effect.Effect<boolean>) =>
+    Effect.fnUntraced(function* (target: ChildProcess.Command) {
+        const variables = yield* Effect.cached(Effect.map(Effect.context(), traceEnvironment));
+        const terminal = yield* Effect.cached(stdinIsTerminal);
+        const prepare = (command: ChildProcess.Command, { from, to }: ChildProcess.PipeOptions = {}): Effect.Effect<ChildProcess.Command> =>
+            ChildProcess.isPipedCommand(command)
+                ? Effect.zipWith(prepare(command.left, { from: command.options.from ?? 'stdout', to }), prepare(command.right, { from, to: command.options.to ?? 'stdin' }), (left, right) => ChildProcess.pipeTo(left, right, command.options))
+                : Effect.gen(function* () {
+                      const receivesStdin = to !== undefined && ChildProcess.parseFdName(to) === undefined;
+                      const forwarded = from === undefined || from === 'stderr' || from === 'all' ? from : (ChildProcess.parseFdName(from) ?? 'stdout');
+                      const overridden = Struct.keys(defaults).filter(
+                          (key) => command.options[key] !== undefined || (key === 'extendEnv' && command.options.env !== undefined) || (key === 'stdin' && receivesStdin) || ((key === 'stdout' || key === 'stderr') && (forwarded === key || forwarded === 'all') && bypassesPipe(defaults[key])),
+                      );
+                      const options = { ...command.options, ...Struct.omit(defaults, overridden) };
+                      const { env, extendEnv = env === undefined, stdin, detached } = options;
+                      const source = Predicate.hasProperty(stdin, 'stream') ? stdin.stream : stdin;
+                      const attached = detached === undefined && !receivesStdin && (source === 'inherit' || source === 0 ? yield* terminal : Predicate.isNumber(source));
+                      return ChildProcess.make(command.command, command.args, { ...options, ...(attached && { detached: false }), ...(extendEnv && { extendEnv, env: { ...(yield* variables), ...env } }) });
+                  });
+        return yield* prepare(target);
+    });
 
-const hasExternalAncestor = (span: Tracer.AnySpan): boolean => span._tag === 'ExternalSpan' || Option.exists(span.parent, hasExternalAncestor);
-
-const current = Effect.all({ parent: Effect.serviceOption(Tracer.ParentSpan), tracer: Tracer.Tracer, baggage: HttpTraceContext.CurrentBaggage });
-const carriers = {
-    TRACEPARENT: ({ parent, tracer }: Effect.Success<typeof current>) =>
-        parent.pipe(
-            Option.filter((span) => tracer !== Tracer.nativeTracer || hasExternalAncestor(span)),
-            Option.flatMap((span) => Headers.get(HttpTraceContext.toHeaders(span), 'traceparent')),
-        ),
-    BAGGAGE: ({ baggage }: Effect.Success<typeof current>) => Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), String.isNonEmpty),
+const bypassesPipe = (output: ChildProcess.CommandOptions['stdout']) => {
+    const stream = Predicate.hasProperty(output, 'stream') ? output.stream : output;
+    return stream === 'ignore' || stream === 'inherit' || Predicate.isNumber(stream);
 };
-const traceContext = current.pipe(
-    Effect.map((sources) => Record.getSomes(Record.map(carriers, (carry) => carry(sources)))),
-    Effect.when(Effect.zipWith(References.TracerEnabled, Tracer.DisablePropagation, (enabled, disabled) => enabled && !disabled)),
-    Effect.map(Option.getOrElse(Record.empty<string, string>)),
-);
-
-// --- [COMMANDS]
-
-const inherit = (command: ChildProcess.Command, defaults: ChildProcess.CommandOptions, stdinIsTerminal: Effect.Effect<boolean>): Effect.Effect<ChildProcess.Command> =>
-    ChildProcess.isPipedCommand(command)
-        ? Effect.zipWith(inherit(command.left, defaults, stdinIsTerminal), inherit(command.right, { ...defaults, ...(ChildProcess.parseFdName(command.options.to ?? 'stdin') === undefined && { stdin: undefined }) }, stdinIsTerminal), (left, right) => ChildProcess.pipeTo(left, right, command.options))
-        : Effect.gen(function* () {
-              const ownOptions = Struct.keys(defaults).filter((option) => command.options[option] !== undefined || (option === 'extendEnv' && command.options.env !== undefined));
-              const options = { ...command.options, ...Struct.omit(defaults, ownOptions) };
-              const { env, extendEnv = env === undefined, stdin, detached } = options;
-              const source = Predicate.hasProperty(stdin, 'stream') ? stdin.stream : stdin;
-              const attached = detached === undefined && (source === 'inherit' || source === 0 ? yield* stdinIsTerminal : Predicate.isNumber(source));
-              return ChildProcess.make(command.command, command.args, { ...options, ...(attached && { detached: false }), ...(extendEnv && { extendEnv, env: { ...(yield* traceContext), ...env } }) });
-          });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ProcessInheritance = {
-    variables: Struct.keys(carriers),
-    layer: (options: ChildProcess.CommandOptions = {}) =>
-        Layer.effect(
-            ChildProcessSpawner.ChildProcessSpawner,
-            Effect.map(Effect.all([ChildProcessSpawner.ChildProcessSpawner, Effect.serviceOption(Stdio.Stdio)]), ([spawner, stdio]) => {
-                const stdinIsTerminal = Option.match(stdio, { onNone: () => Effect.succeed(true), onSome: Struct.get('stdinIsTerminal') });
-                return ChildProcessSpawner.make((command) => Effect.flatMap(inherit(command, options, stdinIsTerminal), spawner.spawn));
-            }),
-        ),
-};
+const inheritProcess = (defaults: ChildProcess.CommandOptions = {}) =>
+    Layer.effect(
+        ChildProcessSpawner.ChildProcessSpawner,
+        Effect.gen(function* () {
+            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const prepare = inherit(defaults, Context.getOrUndefined(yield* Effect.context(), Stdio.Stdio)?.stdinIsTerminal ?? Effect.succeed(true));
+            return ChildProcessSpawner.make((command) => Effect.flatMap(prepare(command), spawner.spawn));
+        }),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ProcessInheritance };
+export { inheritProcess };

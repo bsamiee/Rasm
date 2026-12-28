@@ -29,26 +29,12 @@ const THIRD: RecordId = RecordId(Uuid::from_u128(15));
 const SEVERITY: FieldId = FieldId(Uuid::from_u128(17));
 
 fn workspace() -> Result<Workspace, ModelError> {
-    let count = FieldKind::Rollup {
-        relation: Link::Reverse(PROJECT).into(),
-        formula: Formula { expression: "=SUM(Severity)".into(), bindings: [("Severity".to_owned(), SEVERITY)].into() },
-    };
-    let projects = Sheet::new("Projects", [
-        (NAME, Field::new("Project", FieldKind::Text)),
-        (NOTES, Field::new("Notes", FieldKind::Text)),
-        (COUNT, Field::new("Total severity", count)),
-    ]);
-    let incidents = Sheet::new("Incidents", [
-        (PROJECT, Field::new("Project", FieldKind::Link { sheet: PROJECTS, many: false })),
-        (SEVERITY, Field::new("Severity", FieldKind::Integer)),
-    ]);
-    let mut workspace = Workspace::new([
-        (PORTFOLIO, Workbook::new("Portfolio", [(PROJECTS, projects)])),
-        (REPORTS, Workbook::new("Risk register", [(INCIDENTS, incidents)])),
-    ])?;
+    let count = FieldKind::Rollup { relation: Link::Reverse(PROJECT).into(), formula: Formula { expression: "=SUM(Severity)".into(), bindings: [("Severity".to_owned(), SEVERITY)].into() } };
+    let projects = Sheet::new("Projects", [(NAME, Field::new("Project", FieldKind::Text)), (NOTES, Field::new("Notes", FieldKind::Text)), (COUNT, Field::new("Total severity", count))]);
+    let incidents = Sheet::new("Incidents", [(PROJECT, Field::new("Project", FieldKind::Link { sheet: PROJECTS, many: false })), (SEVERITY, Field::new("Severity", FieldKind::Integer))]);
+    let mut workspace = Workspace::new([(PORTFOLIO, Workbook::new("Portfolio", [(PROJECTS, projects)])), (REPORTS, Workbook::new("Risk register", [(INCIDENTS, incidents)]))])?;
     workspace.edit(|edit| {
-        [(NORTH, "North"), (EAST, "East"), (WEST, "West"), (SOUTH, "South")].into_iter()
-            .try_for_each(|(id, name)| edit.insert(PROJECTS, id, [(NAME, Text(name.to_owned()))]))?;
+        [(NORTH, "North"), (EAST, "East"), (WEST, "West"), (SOUTH, "South")].into_iter().try_for_each(|(id, name)| edit.insert(PROJECTS, id, [(NAME, Text(name.to_owned()))]))?;
         [(FIRST, NORTH), (SECOND, NORTH), (THIRD, EAST)].into_iter().try_for_each(|(id, project)| {
             edit.insert(INCIDENTS, id, [(SEVERITY, Int(1))])?;
             edit.link(id, PROJECT, project)
@@ -126,10 +112,7 @@ fn manual_order_and_schema_changes_rebind_with_stable_anchors() -> Result<(), Fa
     })?;
     let delta = live.update(&data, &changes)?;
     assert_eq!(delta.removed.iter().copied().collect::<Vec<_>>(), [WEST]);
-    assert_eq!(delta.placements, [
-        Placement { record: arrived, before: Some(NORTH), inserted: true },
-        Placement { record: SOUTH, before: Some(arrived), inserted: false },
-    ]);
+    assert_eq!(delta.placements, [Placement { record: arrived, before: Some(NORTH), inserted: true }, Placement { record: SOUTH, before: Some(arrived), inserted: false },]);
     place(&mut displayed, &delta)?;
     assert_eq!(displayed, [SOUTH, arrived, NORTH, EAST]);
 
@@ -147,11 +130,7 @@ fn manual_order_and_schema_changes_rebind_with_stable_anchors() -> Result<(), Fa
 fn missed_and_unrelated_change_receipts_use_the_current_workspace() -> Result<(), Failure> {
     let mut data = workspace()?;
     let mut fork = data.clone();
-    let view = View {
-        filter: Filter::Compare { field: NAME, comparison: Comparison::StartsWith, value: Text("S".into()) },
-        fields: Some(vec![NAME]),
-        ..View::default()
-    };
+    let view = View { filter: Filter::Compare { field: NAME, comparison: Comparison::StartsWith, value: Text("S".into()) }, fields: Some(vec![NAME]), ..View::default() };
     let mut live = view.live(&data, PROJECTS)?;
     data.edit(|edit| edit.set(NORTH, NAME, Text("Southwest".into())))?;
     let unrelated = fork.edit(|edit| edit.set(EAST, NAME, Text("Southeast".into())))?;

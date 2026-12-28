@@ -50,10 +50,11 @@ extension ApplicationSession {
         let notifications = condition.notifications
         let expires = clock.now.advanced(by: deadline)
         let polling = AsyncTimerSequence(interval: max(.milliseconds(10), min(timeout, deadline / 4)), clock: clock).map { _ in () }
-        let host = switch condition {
-        case .focused where target.receiver != process: notices(of: .focusedUIElementChanged)
-        default: AsyncStream<Void> { $0.finish() }
-        }
+        let host =
+            switch condition {
+            case .focused where target.receiver != process: notices(of: .focusedUIElementChanged)
+            default: AsyncStream<Void> { $0.finish() }
+            }
         let read = { @Sendable () async throws(AutomationError) -> Bool in
             let remaining = clock.now.duration(to: expires)
             let limit: Duration =

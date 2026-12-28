@@ -1,22 +1,22 @@
-import { Combiner, Data, Effect, Option, Struct } from 'effect';
+import { Combiner, Data, Effect, HashMap, Iterable, Option, Predicate } from 'effect';
 import { Parameter } from '#/evaluation/parameter';
 import { Scope } from '#/evaluation/scope';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const scopeReducer = Option.makeReducer(Combiner.make((left: Scope, right: Scope) => left.join(right)));
+const scopes = Option.makeReducer(Combiner.make((left: Scope, right: Scope) => left.join(right)));
 const succeeded = Parameter.of('0');
 const failed = Parameter.of('1');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type End = 'zero' | 'nonzero' | 'returns' | 'exits' | `${'breaks' | 'continues'} ${number}`;
+type End = 'zero' | 'nonzero' | 'returns' | 'exits' | { readonly _tag: 'breaks' | 'continues'; readonly level: number };
 
-class ControlFlow extends Data.Class<{ readonly ends: ReadonlyMap<End, Scope> }> {
-    static readonly none = new ControlFlow({ ends: new Map() });
+class ControlFlow extends Data.Class<{ readonly ends: HashMap.HashMap<End, Scope> }> {
+    static readonly none = new ControlFlow({ ends: HashMap.empty() });
 
     static of(end: End, scope: Scope): ControlFlow {
-        return new ControlFlow({ ends: new Map([[end, scope]]) });
+        return new ControlFlow({ ends: HashMap.make([end, scope]) });
     }
 
     static succeed(scope: Scope): ControlFlow {
@@ -27,68 +27,69 @@ class ControlFlow extends Data.Class<{ readonly ends: ReadonlyMap<End, Scope> }>
         return ControlFlow.of('nonzero', scope.withStatus(status));
     }
 
-    static decide(truth: Option.Option<boolean>, scope: Scope): ControlFlow {
-        return Option.match(truth, { onNone: () => ControlFlow.join([ControlFlow.succeed(scope), ControlFlow.fail(scope)]), onSome: (holds) => (holds ? ControlFlow.succeed(scope) : ControlFlow.fail(scope)) });
-    }
-
     static unknownStatus(scope: Scope): ControlFlow {
-        return ControlFlow.decide(Option.none(), scope);
+        return ControlFlow.join([ControlFlow.succeed(scope), ControlFlow.fail(scope)]);
     }
 
-    static join(flows: readonly ControlFlow[]): ControlFlow {
-        const [only = ControlFlow.none, ...others] = flows.filter(({ ends }) => ends.size > 0);
-        const merged = () =>
-            Map.groupBy(
-                [only, ...others].flatMap(({ ends }) => [...ends]),
-                ([end]) => end,
-            )
-                .entries()
-                .map(([end, reached]) => [end, reached.map(([, scope]) => scope).reduce((left, right) => left.join(right))] as const);
-        return others.length === 0 ? only : new ControlFlow({ ends: new Map(merged()) });
+    static decide(truth: Option.Option<boolean>, scope: Scope): ControlFlow {
+        return Option.match(truth, { onNone: () => ControlFlow.unknownStatus(scope), onSome: (holds) => (holds ? ControlFlow.succeed(scope) : ControlFlow.fail(scope, failed)) });
+    }
+
+    static fromStatus(scope: Scope): ControlFlow {
+        return Option.match(scope.succeeded, { onNone: () => ControlFlow.unknownStatus(scope), onSome: (holds) => ControlFlow.of(holds ? 'zero' : 'nonzero', scope) });
+    }
+
+    // --- [SCOPES]
+
+    static join(flows: Iterable<ControlFlow>): ControlFlow {
+        return Iterable.reduce(flows, ControlFlow.none, (left, right) => (HashMap.isEmpty(left.ends) ? right : new ControlFlow({ ends: HashMap.reduce(right.ends, left.ends, (ends, scope, end) => HashMap.modifyAt(ends, end, (prior) => scopes.combine(prior, Option.some(scope)))) })));
     }
 
     reach(...ends: readonly End[]): Option.Option<Scope> {
-        return scopeReducer.combineAll(ends.map((end) => Option.fromUndefinedOr(this.ends.get(end))));
+        return scopes.combineAll(ends.length === 0 ? Iterable.map(HashMap.values(this.ends), Option.some) : ends.map((end) => HashMap.get(this.ends, end)));
     }
 
-    map(change: (scope: Scope) => Scope): ControlFlow {
-        return new ControlFlow({ ends: new Map(this.ends.entries().map(([end, scope]) => [end, change(scope)])) });
+    map(change: (scope: Scope, end: End) => Scope): ControlFlow {
+        return new ControlFlow({ ends: HashMap.map(this.ends, change) });
     }
 
-    // --- [ENDS]
+    // --- [TRANSITIONS]
 
-    route(arms: Readonly<Partial<Record<End, (scope: Scope) => ControlFlow>>>): ControlFlow {
-        return ControlFlow.join([...this.ends].map(([end, scope]) => arms[end]?.(scope) ?? ControlFlow.of(end, scope)));
+    route(arms: Readonly<Partial<Record<Extract<End, string>, (scope: Scope) => ControlFlow>>>): ControlFlow {
+        return ControlFlow.join(Iterable.map(this.ends, ([end, scope]) => (Predicate.isString(end) ? arms[end]?.(scope) : undefined) ?? ControlFlow.of(end, scope)));
+    }
+
+    without(...ends: readonly End[]): ControlFlow {
+        return new ControlFlow({ ends: HashMap.removeMany(this.ends, ends) });
     }
 
     follow<E, R>(next: (scope: Scope) => Effect.Effect<ControlFlow, E, R>, ...ends: readonly End[]): Effect.Effect<ControlFlow, E, R> {
-        const others = [...this.ends].filter(([end]) => !ends.includes(end));
-        const left = new ControlFlow({ ends: new Map(others) });
-        return Option.match(this.reach(...ends), { onNone: () => Effect.succeed(this), onSome: (scope) => (others.length === 0 ? next(scope) : Effect.map(next(scope), (flow) => ControlFlow.join([left, flow]))) });
+        return Option.match(this.reach(...ends), {
+            onNone: () => Effect.succeed(this),
+            onSome: (scope) => {
+                const remaining = this.without(...ends);
+                return HashMap.isEmpty(remaining.ends) ? next(scope) : Effect.map(next(scope), (flow) => ControlFlow.join([remaining, flow]));
+            },
+        });
     }
 
     branch<E, R>(zero: (scope: Scope) => Effect.Effect<ControlFlow, E, R>, nonzero: (scope: Scope) => Effect.Effect<ControlFlow, E, R>): Effect.Effect<ControlFlow, E, R> {
-        const unmet = Option.match(this.reach('nonzero'), { onNone: () => Effect.succeed(ControlFlow.none), onSome: nonzero });
-        const met = this.route({ nonzero: () => ControlFlow.none }).follow(zero, 'zero');
-        return this.ends.has('nonzero') ? Effect.zipWith(met, unmet, (first, second) => ControlFlow.join([first, second])) : met;
+        const follow = (end: End, arm: typeof zero) => Option.match(HashMap.get(this.ends, end), { onNone: () => Effect.succeed(ControlFlow.none), onSome: arm });
+        return Effect.zipWith(follow('zero', zero), follow('nonzero', nonzero), (met, unmet) => ControlFlow.join([this.without('zero', 'nonzero'), met, unmet]));
     }
 
     negate(): ControlFlow {
         return this.route({ zero: (scope) => ControlFlow.fail(scope, failed), nonzero: ControlFlow.succeed });
     }
 
-    settleStatus(...ends: readonly End[]): ControlFlow {
-        return this.route(Struct.Record(ends, settle));
+    settleStatus(end: End): ControlFlow {
+        return Option.match(HashMap.get(this.ends, end), { onNone: () => this, onSome: (scope) => ControlFlow.join([this.without(end), ControlFlow.fromStatus(scope)]) });
     }
 
     contain(outer: Scope): ControlFlow {
-        return ControlFlow.join([...this.ends.values()].map((scope) => settle(scope).map(({ status }) => outer.withStatus(status))));
+        return ControlFlow.join(Iterable.map(HashMap.values(this.ends), ({ status }) => ControlFlow.fromStatus(outer.withStatus(status))));
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const settle = (scope: Scope): ControlFlow => Option.match(scope.succeeded, { onNone: () => ControlFlow.unknownStatus(scope), onSome: (holds) => ControlFlow.of(holds ? 'zero' : 'nonzero', scope) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

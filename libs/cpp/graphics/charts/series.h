@@ -36,7 +36,7 @@ typedef struct chart_series {
     uint32_t reserved;
 } chart_series;
 
-typedef struct chart_buckets {
+typedef struct SUBJECT(form) chart_buckets {
     float size MEANING("Values across that one bucket covers, a power of 2");
     float first MEANING("Number of the first bucket. Bucket n begins at n times the size, wherever the chart is panned");
     uint32_t count PARAMETER(parameter_unit_one, 1U, chart_most_buckets, "Buckets of each series");
@@ -60,7 +60,7 @@ typedef struct chart_bucket {
     uint32_t present MEANING("Rows that hold a number");
 } chart_bucket;
 
-typedef struct chart_band {
+typedef struct SUBJECT(form) chart_band {
     chart_frame frame;
     chart_page page;
     chart_buckets buckets;
@@ -82,9 +82,8 @@ static_assert(sizeof(chart_band) == 280U && alignof(chart_band) == 8U && __built
 
 #ifndef __METAL_VERSION__
 
-MEANING("Buckets over a frame, none wider than so many units of its page. Those that begin beside the frame carry the line in and out")
-
-static inline chart_buckets chart_buckets_over(const chart_frame frame, const float page) {
+MEANING("Buckets over a frame, none wider than so many units of its page. Those that begin beside the frame carry the line in and out") static inline chart_buckets chart_buckets_over(
+    const chart_frame frame, const float page) {
     const float length = frame.layout == chart_layout_round ? __builtin_fabsf(frame.sweep) * __builtin_fmaxf(frame.extent.x, frame.extent.y) : __builtin_fabsf(frame.extent.x);
     const float low = __builtin_fminf(frame.across.lowest, frame.across.highest);
     const float high = __builtin_fmaxf(frame.across.lowest, frame.across.highest);
@@ -94,21 +93,15 @@ static inline chart_buckets chart_buckets_over(const chart_frame frame, const fl
     return buckets;
 }
 
-MEANING("Most parts gaps cut one line into")
+MEANING("Most parts gaps cut one line into") static inline uint32_t chart_series_runs(const chart_buckets buckets) { return buckets.count / 2U + 2U; }
 
-static inline uint32_t chart_series_runs(const chart_buckets buckets) { return buckets.count / 2U + 2U; }
-
-MEANING("Joints of one line among those of all")
-
-static inline vector_ribbon_path chart_series_path(const chart_buckets buckets, const uint32_t line) {
+MEANING("Joints of one line among those of all") static inline vector_ribbon_path chart_series_path(const chart_buckets buckets, const uint32_t line) {
     const uint32_t joints = buckets.count * chart_joints_per_bucket;
     const vector_ribbon_path path = {line * joints, joints, 0U};
     return path;
 }
 
-MEANING("Eye that sees lines where the page lies, for vector_ribbon_slot_view")
-
-static inline vector_ribbon_view chart_page_view(const chart_page page, const float nearest) {
+MEANING("Eye that sees lines where the page lies, for vector_ribbon_slot_view") static inline vector_ribbon_view chart_page_view(const chart_page page, const float nearest) {
     const float right = __builtin_hypotf(page.extent.x * page.clip.rows[0].x, page.extent.y * page.clip.rows[0].y);
     const float down = __builtin_hypotf(page.extent.x * page.clip.rows[1].x, page.extent.y * page.clip.rows[1].y);
     const vector_ribbon_view view = {page.clip, page.extent, 0.5F * __builtin_fmaxf(right, down), nearest, 0U};
@@ -127,9 +120,9 @@ typedef struct chart_series_drawing {
 
 static_assert(sizeof(chart_series_drawing) == 136U && alignof(chart_series_drawing) == 8U);
 
-[[gnu::nothrow]] MEANING(
-    "Passes that reduce series to a few samples for each bucket and draw the same pixels as all of them. The columns stay where they are, so the caller keeps their memory on the GPU") size_t
-    chart_series_plan(const chart_series_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that reduce series to a few samples for each bucket and draw the same pixels as all of them. The columns stay where they are, so the caller keeps their memory on the GPU") size_t
+chart_series_plan(const chart_series_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

@@ -1,112 +1,109 @@
-"""Scene and camera member snapshots held while compositor entries are installed."""
+"""Scene and camera settings effects hold while they are in use, given back once the last of them is gone."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
+from itertools import starmap
 
 import bpy
-from expression import Ok, Option, Some
+from expression import Ok, Some
 import msgspec
 
-from rasm.addons.addon import Addon
+from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.records.faults import Outcome
-from rasm.records.fields import Identifier
-from rasm.records.transactions import commit
-from rasm.render.cameras import settings
+from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.transactions import commit, unwrap
+from rasm.render.cameras import views
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Held = Snapshot | tuple[Snapshot, Snapshot, int]
-
 
 class Holds(msgspec.Struct, frozen=True, kw_only=True):
-    """Scene and camera values held while an entry exists, the scene values stated or derived from the scene, the prior scene values restored once the last entry goes."""
+    """Settings an effect needs on its scene and on the cameras that scene renders, stated or read from the scene."""
 
     scene: Snapshot | Callable[[bpy.types.Scene], Outcome[Snapshot]] = Snapshot.of(bpy.types.Scene, {})
     cameras: Snapshot = Snapshot.of(bpy.types.Camera, {})
 
-    def held(self, scene: bpy.types.Scene, /) -> Outcome[Snapshot]:
-        """Returns the scene values held over `scene`, stated or derived."""
+    def needed(self, scene: bpy.types.Scene, /) -> Outcome[Snapshot]:
+        """Returns the scene settings the effect needs."""
         return Ok(self.scene) if isinstance(self.scene, Snapshot) else self.scene(scene)
+
+
+class HeldSetting(msgspec.Struct, frozen=True, kw_only=True):
+    """Setting effects hold: what they asked for, and what the scene held before and after the write."""
+
+    path: str
+    wanted: Value
+    before: Value
+    after: Value
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def holding(addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[RecordProperty[dict[Identifier, Held]], Option[dict[Identifier, Held]]]]:
-    """Scene hold receipts, including prior-only receipts saved by earlier versions."""
-    store = RecordProperty.of(addon.manifest.id, "held", msgspec.msgpack.Decoder(dict[Identifier, Held]))
-    return store.read(scene).map(lambda values: (store, values))
+def hold_settings(scene: bpy.types.Scene, namespace: str, holds: Iterable[Holds], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
+    """Brings the settings held on a scene to what the effects in use need.
 
+    A setting nothing needs anymore returns to its earlier value. One a person changed meanwhile stays as they left it, held or not.
 
-def hold(addon: Addon, scene: bpy.types.Scene, key: Identifier, holds: Holds, *, scope: ExitStack | None = None) -> Outcome[None]:
-    """Installs scene and camera requirements with reversible writes under the caller's placement scope."""
+    Returns:
+        Whether a setting changed.
+    """
+    store = RecordProperty.of(namespace, "held_settings", msgspec.msgpack.Decoder(tuple[HeldSetting, ...]))
 
-    def applied(store: RecordProperty[dict[Identifier, Held]], stored: Option[dict[Identifier, Held]]) -> Outcome[None]:
-        previous = stored.default_value({})
-        position = 1 + max((receipt[2] for receipt in previous.values() if not isinstance(receipt, Snapshot)), default=0)
-        with ExitStack() as rollback:
+    def read(paths: Iterable[str]) -> Outcome[dict[str, Value]]:
+        return Snapshot.capture(scene, Some(Snapshot.of(bpy.types.Scene, dict.fromkeys(paths, None)).selection(scene)), inactive=True).map(lambda held: held.values)
 
-            def changed(wanted: Snapshot) -> Outcome[None]:
-                selection = Some(wanted.selection(scene))
+    def stored(held: tuple[HeldSetting, ...]) -> Outcome[None]:
+        return store.write(scene, held) if held else store.remove(scene).map(lambda _: None)
 
-                def written(prior: Snapshot) -> Outcome[None]:
-                    rollback.callback(lambda: addon.log.faults(prior.apply(scene).outcome))
-                    rollback.callback(lambda: addon.log.faults(stored.map(lambda value: store.write(scene, value)).default_with(lambda: store.remove(scene).map(lambda _: None))))
-                    return (
-                        wanted
-                        .apply(scene)
-                        .outcome.bind(lambda _: Snapshot.capture(scene, selection, inactive=True))
-                        .bind(lambda values: store.write(scene, previous | {key: (prior, values, position)}))
-                    )
+    def settled(needs: tuple[Snapshot, ...], prior: tuple[HeldSetting, ...]) -> Outcome[bool]:
+        wanted = {path: value for need in needs for path, value in need.values.items()}
+        held = {setting.path: setting for setting in prior}
 
-                return Snapshot.capture(scene, selection, inactive=True).bind(written)
+        def write(live: dict[str, Value]) -> Outcome[bool]:
+            untouched = frozenset(path for path, setting in held.items() if live.get(path) == setting.after)
+            returned = {path: setting.before for path, setting in held.items() if path not in wanted and path in untouched}
+            asked = {path: value for path, value in wanted.items() if path in live and (path not in held or (held[path].wanted != value and path in untouched))}
+            if not returned and not asked and held.keys() <= wanted.keys():
+                return Ok(False)
 
-            scene_values = Ok(None) if key in previous else holds.held(scene).bind(changed)
-            return commit(scene_values.bind(lambda _: settings.required(holds.cameras, scene, addon.manifest.id, scope=rollback, report=addon.log.faults)), rollback, scope)
+            def kept(after: dict[str, Value]) -> tuple[HeldSetting, ...]:
+                fresh = (HeldSetting(path=path, wanted=value, before=held[path].before if path in held else live[path], after=after[path]) for path, value in asked.items())
+                return (*fresh, *(setting for path, setting in held.items() if path in wanted and path not in asked))
 
-    return Ok(None) if holds == Holds() else holding(addon, scene).bind(lambda pair: applied(*pair))
-
-
-def release(addon: Addon, scene: bpy.types.Scene, key: Identifier, /, *, scope: ExitStack | None = None) -> Outcome[None]:
-    """Releases a scene hold, carrying prior values into later owners and preserving subsequent edits."""
-
-    def removed(store: RecordProperty[dict[Identifier, Held]], receipts: dict[Identifier, Held], held: Held) -> Outcome[None]:
-        prior, installed, position = (held, None, 0) if isinstance(held, Snapshot) else held
-        before = prior.values
-        after = installed.values if installed is not None else {}
-        remaining = {owner: receipt for owner, receipt in receipts.items() if owner != key}
-        later = tuple(
-            (owner, receipt, receipt[0].values)
-            for owner, receipt in sorted(remaining.items(), key=lambda item: 0 if isinstance(item[1], Snapshot) else item[1][2])
-            if not isinstance(receipt, Snapshot) and receipt[2] > position
-        )
-        successors = {path: owner for owner, _, held_before in reversed(later) for path in held_before if path in before}
-        updated: dict[Identifier, Held] = remaining | {
-            owner: (
-                Snapshot.of(
-                    bpy.types.Scene, {**held_before} | {path: before[path] for path in held_before if successors.get(path) == owner and held_before[path] == after.get(path, held_before[path])}
-                ),
-                receipt[1],
-                receipt[2],
-            )
-            for owner, receipt, held_before in later
-        }
-
-        def restored(current: Snapshot) -> Outcome[None]:
-            actual = current.values
-            change = Snapshot.of(
-                bpy.types.Scene, {path: value for path, value in before.items() if path not in successors and (installed is None or (path in after and path in actual and actual[path] == after[path]))}
-            )
             with ExitStack() as rollback:
-                rollback.callback(lambda: addon.log.faults(current.apply(scene).outcome))
-                rollback.callback(lambda: addon.log.faults(store.write(scene, receipts)))
-                return commit(change.apply(scene).outcome.bind(lambda _: store.write(scene, updated)), rollback, scope)
+                rollback.callback(lambda: unwrap(combined(Snapshot.of(bpy.types.Scene, live).apply(scene).outcome, stored(prior)).map(lambda *_: None)))
+                written = Snapshot.of(bpy.types.Scene, returned | asked).apply(scene).outcome
+                return commit(written.bind(lambda _: read(asked)).bind(lambda after: stored(kept(after))).map(lambda _: True), rollback, scope)
 
-        return Snapshot.capture(scene, Some(prior.selection(scene)), inactive=True).bind(restored)
+        return read((*held, *wanted)).bind(write) if held or wanted else Ok(False)
 
-    return holding(addon, scene).bind(lambda pair: pair[1].map(lambda receipts: removed(pair[0], receipts, receipts[key]) if key in receipts else Ok(None)).default_value(Ok(None)))
+    needs = accumulated(hold.needed(scene) for hold in holds)
+    return combined(needs, store.read(scene).map(lambda found: found.default_value(()))).bind(settled)
+
+
+def hold_cameras(namespace: str, holds: Mapping[bpy.types.Scene, Iterable[Holds]], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
+    """Brings the settings held on cameras to what the effects of every scene need, all together, as scenes share cameras.
+
+    Returns:
+        Whether the needs changed.
+    """
+    store = RecordProperty.of(namespace, "held_cameras", msgspec.msgpack.Decoder(Snapshot))
+    needs = {scene: Snapshot.of(bpy.types.Camera, {path: value for hold in held for path, value in hold.cameras.values.items()}) for scene, held in holds.items()}
+
+    def stored(scene: bpy.types.Scene, need: Snapshot | None) -> Outcome[None]:
+        return store.remove(scene).map(lambda _: None) if need is None or not need.tree.rows else store.write(scene, need)
+
+    def applied(prior: tuple[Snapshot | None, ...]) -> Outcome[bool]:
+        if all((need.tree.rows == () and held is None) or need == held for need, held in zip(needs.values(), prior, strict=True)):
+            return Ok(False)
+        with ExitStack() as rollback:
+            rollback.callback(lambda: unwrap(accumulated(starmap(stored, zip(needs, prior, strict=True)))))
+            required = views.released(namespace, scope=rollback).bind(lambda _: accumulated(views.required(need, scene, namespace, scope=rollback) for scene, need in needs.items()))
+            return commit(required.bind(lambda _: accumulated(starmap(stored, needs.items()))).map(lambda _: True), rollback, scope)
+
+    return accumulated(store.read(scene).map(lambda found: found.to_optional()) for scene in needs).bind(applied)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

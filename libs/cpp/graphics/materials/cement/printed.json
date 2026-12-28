@@ -35,26 +35,7 @@
             "stray": 0.003,
             "drag": { "amplitude": 0.0009, "wavelength": 0.011, "stretch": 4.0 },
             "seed": 4,
-            "paste": {
-                "aggregate": {
-                    "base": "concrete",
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                { "opening": 0.01, "passing": 1.0 },
-                                { "opening": 0.006, "passing": 0.62 },
-                                { "opening": 0.003, "passing": 0.3 },
-                                { "opening": 0.0015, "passing": 0.1 },
-                                { "opening": 0.0008, "passing": 0.0 }
-                            ]
-                        },
-                        "volume": 0.4,
-                        "film": 0.0004,
-                        "seed": 41
-                    }
-                },
-                "exposure": { "hold": 0.2, "hold_spread": 0.1 }
-            }
+            "paste": { "aggregate": { "base": "concrete", "packing": { "grading": "fine_gravel", "volume": 0.4, "film": 0.0004, "seed": 41 } }, "exposure": { "hold": 0.2, "hold_spread": 0.1 } }
         },
         "bladed": {
             "base": "walled",

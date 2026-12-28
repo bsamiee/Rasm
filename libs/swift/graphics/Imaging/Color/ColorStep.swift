@@ -225,6 +225,13 @@ extension ColorStep {
         return Self(record, members)
     }
 
+    public static func zones(_ zones: imaging_tone_zones, style: Grading_style_parameters = .linear) -> Self {
+        let width = Int(imaging_tone_table_width)
+        var texels = [SIMD4<Float>](repeating: .zero, count: width * Int(imaging_tone_table_rows))
+        let count = texels.withUnsafeMutableBufferPointer { texels in unsafe imaging_tone_zones_table(zones, style.style, texels.baseAddress.unsafelyUnwrapped) }
+        return Self(Tone_parameters(zones: .init(), style: style, zone_count: count), tables: [(\.zones, ColorTable(width: width, texels: Array(texels.prefix(4 * width * Int(count)))))])
+    }
+
     public static func vignette(
         _ strength: Float = 0.45, reach: Float = 2.2, color: PerceptualColor = .black, center: SIMD2<Float> = SIMD2(repeating: 0.5), roundness: Float = 1, highlights: Float = 0, barrel: Float = 0,
         _ members: FieldMember<Lens_vignette>...
@@ -391,7 +398,7 @@ extension ColorStep {
 
     public static func quantized(
         levels: Float = 6, amount: Float = 0.85, by pattern: Dither_parameters = .init(.threshold_code_sequence, period: 1), thresholds: ColorTable = .empty, evenness: Float = 0, keptHue: Float = 0,
-        curve: Code_curve = .sRGB, in space: imaging_working_space = .stored, _ members: FieldMember<Quantized>...
+        curve: shading_transfer = .sRGB, in space: imaging_working_space = .stored, _ members: FieldMember<Quantized>...
     ) -> Self {
         let record = Quantized(
             max_code: min(max(levels, 2), 65_536) - 1, amount: max(amount, 0), evenness: min(max(evenness, 0), 1), kept_hue: min(max(keptHue, 0), 1), curve: curve, mixture: 0, dither: pattern)

@@ -52,7 +52,7 @@ typedef struct chart_lattice {
     chart_cell cell;
 } chart_lattice;
 
-typedef struct chart_isolines {
+typedef struct SUBJECT(form) chart_isolines {
     float origin MEANING("Value of a heavy line");
     float interval PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rise from one line to the next, in decades on a logarithmic scale. 0 for no lines");
     float every PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Lines from one heavy line to the next") USUAL(4.0F, 10.0F);
@@ -60,7 +60,7 @@ typedef struct chart_isolines {
     packed_float4 ink MEANING("Straight linear color");
 } chart_isolines;
 
-typedef struct chart_scaled {
+typedef struct SUBJECT(form) chart_scaled {
     chart_frame frame;
     chart_lattice lattice;
     value_scale scale;
@@ -82,7 +82,7 @@ typedef struct chart_scaled {
     hatch_family hatch;
 } chart_scaled;
 
-typedef struct chart_cells {
+typedef struct SUBJECT(form) chart_cells {
     chart_column values MEANING("Numbers of the cells, row after row");
     uint32_t columns PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Cells in a row");
     uint32_t left MEANING("Column of the picture that takes the first cell, so a new column of a ring lands at its place");
@@ -113,7 +113,7 @@ typedef struct chart_bin {
     uint32_t most;
 } chart_bin;
 
-typedef struct chart_binning {
+typedef struct SUBJECT(form) chart_binning {
     chart_lattice lattice;
     chart_column across;
     chart_column up;
@@ -123,7 +123,7 @@ typedef struct chart_binning {
     chart_statistic statistic MEANING("What the picture of the cells holds");
 } chart_binning;
 
-typedef struct chart_crowding {
+typedef struct SUBJECT(form) chart_crowding {
     packed_float2 handover PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rows in a cell at which marks begin to give way to it, and at which they are gone. Marks stay where both are 0");
     float thinning PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Opacity a mark divides by for each neighbor in its cell") USUAL(0.0F, 1.0F);
 } chart_crowding;

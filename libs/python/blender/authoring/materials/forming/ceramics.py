@@ -6,7 +6,7 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import allotted, bodies, deviate, gathered, patches, profile, ruggedness, strands
+from rasm.materials.forming.fields import allotted, bodies, deviate, gathered, likened, patches, profile, ruggedness, strands
 from rasm.materials.forming.processes import Amount, Layer, Length, number, Offset, Process, Share, Substance, SurfaceState, Temperature
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
@@ -53,13 +53,13 @@ class Forming(Process, frozen=True, kw_only=True):
     gape: Annotated[Length, msgspec.Meta(description="Width of a drying crack", extra={"usual": (0.0002, 0.001)})] = 0.0006
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Folds, scores, sands and cracks each piece in its own place of the stock."""
-        seed, stock = held.object + self.seed, held.stock
+        stock = held.stock
         folds, tool = self.creases, self.marks
         swelling = ruggedness(stock, self.reach, self.raggedness, seed=seed) * self.swell
 
-        bent = stock + combine_xyz(y=ruggedness(stock, math("MULTIPLY", folds.distance, 2.0), seed=seed + 1.0, octaves=2.0) * folds.distance * 0.5)
+        bent = stock + combine_xyz(y=ruggedness(stock, folds.distance * 2.0, seed=seed + 1.0, octaves=2.0) * folds.distance * 0.5)
         lines = abs(ruggedness(bent / combine_xyz(folds.stretch, 1.0, 1.0), folds.distance, 0.45, seed=seed + 2.0, octaves=3.0)) * folds.distance * 0.3
         folded = patches(ruggedness(stock, self.reach, 0.5, seed=seed + 3.0), folds.share, 0.8)
         crease = positive(1.0 - lines * 2.0 / folds.width) ** 1.5 * folded * folds.depth
@@ -67,17 +67,17 @@ class Forming(Process, frozen=True, kw_only=True):
         strokes = strands(stock, tool.length, tool.width, tool.share, stray=tool.stray, seed=seed + 4.0)
         scored = reduce(lambda total, stroke: total + stroke.pressure * mix(stroke.marks["Red"], 0.3, 1.0), strokes, number(0.0)) * tool.depth
 
-        dried = held.draw(self.seed, 5.0)
+        dried = held.draw(seed, 5.0)
         across = vector_math("DOT_PRODUCT", held.within, combine_xyz(math("COSINE", dried["Green"] * tau), math("SINE", dried["Green"] * tau)))
         split = abs(across + ruggedness(stock, 0.03, 0.6, seed=seed + 6.0) * 0.004)
         gash = positive(1.0 - split * 2.0 / self.gape) * (dried["Red"] < self.cracked) * self.gape * 3.0
 
-        lost, sunk, _ = gathered(bodies(stock, self.pit, self.pits, raggedness=0.3, seed=seed + 7.0), math("MULTIPLY", self.pit, 0.1))
-        stuck, proud, shade = gathered(bodies(stock, self.grain, self.sand, halvings=1, seed=seed + 8.0), math("MULTIPLY", self.grain, 0.15))
+        lost, sunk, _ = gathered(bodies(stock, self.pit, self.pits, raggedness=0.3, seed=seed + 7.0), self.pit * 0.1)
+        stuck, proud, shade = gathered(bodies(stock, self.grain, self.sand, halvings=1, seed=seed + 8.0), self.grain * 0.15)
         sanded = Substance.of(self.sand_color, 0.75).toned(mix(shade, 0.6, 1.3)).over(held.body, stuck * (1.0 - lost))
         shaped = msgspec.structs.replace(held, body=sanded).raised(swelling, self.reach, deviation=self.swell)
-        marked = shaped.raised(crease * -1.0 - gash, folds.width, deviation=math("MULTIPLY", folds.depth, 0.2)).raised(scored * -1.0, tool.width, deviation=math("MULTIPLY", tool.depth, 0.3))
-        return marked.raised(sunk * -0.8, self.pit, deviation=math("MULTIPLY", self.pit, 0.02)).raised(proud * 0.6, self.grain, deviation=math("MULTIPLY", self.grain, 0.05))
+        marked = shaped.raised(crease * -1.0 - gash, folds.width, deviation=folds.depth * 0.2).raised(scored * -1.0, tool.width, deviation=tool.depth * 0.3)
+        return marked.raised(sunk * -0.8, self.pit, deviation=self.pit * 0.02).raised(proud * 0.6, self.grain, deviation=self.grain * 0.05)
 
 
 class Lot(msgspec.Struct, frozen=True, kw_only=True):
@@ -121,26 +121,19 @@ class Firing(Process, frozen=True, kw_only=True):
     lots: tuple[Lot, ...] = (Lot(weight=0.76), Lot(weight=0.17, heat=-45.0, tint=(1.18, 1.1, 0.96, 1.0)), Lot(weight=0.07, heat=95.0, tint=(0.92, 0.9, 0.95, 1.0)))
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Finds the heat each place reached, and answers it in the heart first and then in the skin."""
-        seed = held.object + self.seed
-        draws, flicker = held.draw(self.seed, 1.0), held.draw(self.seed, 2.0)
+        draws, flicker = held.draw(seed, 1.0), held.draw(seed, 2.0)
         place = ruggedness(held.center, self.gathering, 0.5, seed=seed + 3.0, octaves=2.0)
-        apart = math("SQRT", math("SUBTRACT", 1.0, math("POWER", self.likeness, 2.0)))
-
-        def ranked(own: Expr, /) -> Expr:
-            """Uniform rank of a piece, drawn toward those around it."""
-            return 1.0 / (1.0 + math("EXPONENT", (place * self.likeness + deviate(own) * apart) * -1.702))
-
-        read = allotted(ranked(draws["Red"]), (lot.weight for lot in self.lots))
+        read = allotted(likened(draws["Red"], place, self.likeness), (lot.weight for lot in self.lots))
         lot, warmer = read(map(float, range(len(self.lots)))), read(lot.heat for lot in self.lots)
         tint = read(lot.tint for lot in self.lots) * math("EXPONENT", deviate(draws["Blue"]) * read(lot.stray for lot in self.lots))
 
         axis = held.within / held.half_extent
         length = axis["X"] * (flicker["Red"] - 0.5) * self.ends
         across = ruggedness(held.stock, 0.05, 0.6, seed=seed + 4.0) * self.drift
-        reached = deviate(ranked(draws["Green"])) * self.spread + warmer + self.temperature
-        licked = patches(ruggedness(held.stock, self.flame.reach, 0.55, seed=seed + 5.0) + deviate(flicker["Green"]) * 0.6, 0.5, math("MULTIPLY", self.flame.front, 4.0))
+        reached = deviate(likened(draws["Green"], place, self.likeness)) * self.spread + warmer + self.temperature
+        licked = patches(ruggedness(held.stock, self.flame.reach, 0.55, seed=seed + 5.0) + deviate(flicker["Green"]) * 0.6, 0.5, self.flame.front * 4.0)
         scorched = math("EXPONENT", math("MINIMUM", held.edge_distance, 0.0) / self.margin) * self.rim
         surface_heat = reached + length + across + scorched + licked * (flicker["Blue"] < self.flame.share) * self.flame.heat
 
@@ -153,7 +146,7 @@ class Firing(Process, frozen=True, kw_only=True):
             held, body=starved, lot=lot, heat=surface_heat, pores=held.pores * (1.0 - closed * 0.85), hardness=clamp(held.hardness + (surface_heat - self.maturity) / self.range * 0.12)
         )
         crown = positive(1.0 - vector_math("DOT_PRODUCT", axis, axis) * 0.5) * clamp((reached - self.maturity) / self.range) * self.bow
-        return fired.coated(Layer(substance=shown, thickness=number(self.skin), hiding=math("MULTIPLY", self.skin, 0.25))).raised(crown)
+        return fired.coated(Layer(substance=shown, thickness=number(self.skin), hiding=number(self.skin * 0.25))).raised(crown)
 
     def _tinted(self, clay: Substance, heat: Expr, tint: Expr, /) -> Substance:
         """Clay in the color and gloss a heat leaves, passing through its own color at maturity."""
@@ -181,15 +174,14 @@ class Glaze(Process, frozen=True, kw_only=True):
     pinhole: Annotated[Length, msgspec.Meta(description="Diameter of the largest", extra={"usual": (0.0002, 0.002)})] = 0.0009
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Levels a film over the relief it meets, so it is deep in what lies low and thin on what stands proud."""
-        seed = held.object + self.seed
         rim = math("EXPONENT", math("MINIMUM", held.edge_distance, 0.0) / self.margin) * self.thinning
         laid = positive(1.0 + ruggedness(held.stock, 0.03, 0.4, seed=seed, octaves=2.0) * self.unevenness) * (1.0 - rim) * self.thickness
-        inside = 1.0 - profile(held.edge_distance, (0.0, math("MULTIPLY", self.margin, 0.3)))
+        inside = 1.0 - profile(held.edge_distance, (0.0, self.margin * 0.3))
         film = math("MINIMUM", positive(laid + held.hollow * self.leveling), self.pool) * inside * self.cover
-        glass = Layer(substance=Substance.of(self.color, self.roughness, ior=self.ior), thickness=film, hiding=number(0.001), clear=number(1.0) - self.clouding)
-        mouth, sunk, _ = gathered(bodies(held.stock, self.pinhole, self.pinholes, halvings=1, seed=seed + 2.0), math("MULTIPLY", self.pinhole, 0.2))
+        glass = Layer.of(self.color, self.roughness, film, 0.001, ior=self.ior, clear=1.0 - self.clouding)
+        mouth, sunk, _ = gathered(bodies(held.stock, self.pinhole, self.pinholes, halvings=1, seed=seed + 2.0), self.pinhole * 0.2)
         return held.glazed(glass).carved(mouth * sunk * 2.0, self.pinhole)
 
 

@@ -40,9 +40,9 @@ public:
     };
 
     struct State {
-        id<MTLBuffer> _Nullable particles{};
-        id<MTLBuffer> _Nullable order{};
-        id<MTLBuffer> _Nullable store{};
+        id<MTLBuffer> particles{};
+        id<MTLBuffer> order{};
+        id<MTLBuffer> store{};
         std::vector<std::shared_ptr<const Lease>> leases{};
     };
 
@@ -118,8 +118,8 @@ auto Particles::stepped(Step& step, const Scene& scene, const State& before) con
         resources[simulation_particles_role_before].resource = before.particles;
         resources[simulation_particles_role_order_before].resource = before.order;
         resources[simulation_particles_role_store_before].resource = before.store;
-        std::ranges::for_each(std::views::zip(slots, resources | std::views::drop(simulation_particles_role_pictures)), [](const auto& pair) static {
-            const auto& [slot, bound] = pair;
+        std::ranges::for_each(std::views::zip(slots, resources | std::views::drop(simulation_particles_role_pictures)), [](auto pair) static {
+            auto& [slot, bound] = pair;
             bound.resource = (__bridge id<MTLTexture>)slot.texture;
         });
         std::ranges::for_each(std::views::repeat(scene.design->air, scene.design->air ? 1 : 0), [&](const std::shared_ptr<const Track<Fluid>>& air) {

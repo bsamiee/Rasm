@@ -393,9 +393,7 @@ public struct GraphEdge<Label: View>: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CGRect {
-    func overlaps(_ other: CGRect) -> Bool { !isNull && !other.isNull && minX <= other.maxX && maxX >= other.minX && minY <= other.maxY && maxY >= other.minY }
-}
+extension CGRect { func overlaps(_ other: CGRect) -> Bool { !isNull && !other.isNull && minX <= other.maxX && maxX >= other.minX && minY <= other.maxY && maxY >= other.minY } }
 
 extension Path {
     mutating func addLines(_ vertices: [CGPoint], cornerRadius: CGFloat, preserving required: Set<CGPoint> = []) {
@@ -517,10 +515,11 @@ public enum GraphEdgeRouter: Sendable {
             let stitched: [CGPoint] = anchors.adjacentPairs().flatMap { from, to -> [CGPoint] in [from, CGPoint(x: to.x, y: from.y)] }
             return [request.start] + stitched + [entry, request.end]
         }
-        let vertices = switch (request.relays.isEmpty, usesEdgeNormals) {
-        case (true, true): request.orthogonalVertices()
-        default: throughAnchors
-        }
+        let vertices =
+            switch (request.relays.isEmpty, usesEdgeNormals) {
+            case (true, true): request.orthogonalVertices()
+            default: throughAnchors
+            }
         return collapseCollinear(vertices, preserving: Set(request.relays))
     }
 

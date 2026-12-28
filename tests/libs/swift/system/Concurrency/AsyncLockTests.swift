@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
 internal import Synchronization
@@ -35,7 +36,12 @@ internal import Testing
         let executor = ManualExecutor()
         let holder = Task.immediate { try await lock.withLock { () async throws(CancellationError) in try await held.value() } }
         let waiting = (0..<5).map { turn in
-            Task(executorPreference: executor) { await Result { () async throws(Refusal) in try await lock.withLock { () async throws(Refusal) in log.withLock { entries in entries.append(turn) } } } }
+            Task(executorPreference: executor) {
+                await Result { () async throws(Refusal) in
+                    try await lock.withLock { () async throws(Refusal) in log.withLock { entries in entries.append(turn) } }
+                    return turn
+                }
+            }
         }
         executor.runUntilIdle()
         [0, 2, 4].forEach { turn in waiting[turn].cancel() }
@@ -43,9 +49,10 @@ internal import Testing
         expectNoDifference(log.withLock(\.self), [])
         held.resolve()
         try await holder.value
-        executor.runUntilIdle()
+        executor.release()
+        let outcomes = await Array(waiting.async.map { await $0.value })
         expectNoDifference(log.withLock(\.self), [1, 3])
-        await #expect(throws: Refusal.cancelled) { try await waiting[0].value.get() }
+        expectNoDifference(outcomes, [.failure(.cancelled), .success(1), .failure(.cancelled), .success(3), .failure(.cancelled)])
     }
 
     @Test func aFailingBodyPassesTheLockOn() async throws {
@@ -71,6 +78,7 @@ internal import Testing
         releases[1].resolve()
         try await holders[1].value
         [0, 2].forEach { turn in releases[turn].resolve() }
+        try await holders[0].value
         try await holders[2].value
         expectNoDifference(entered.withLock(\.self), [0, 1, 2])
     }

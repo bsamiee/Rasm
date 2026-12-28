@@ -9,7 +9,7 @@ import sys
 from threading import Event
 
 import msgspec
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 import pytest
 
 from rasm.records.faults import Reason
@@ -61,12 +61,26 @@ def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCom
 
     assert sent.away == ("sh -c 'echo no route to host >&2; exit 255': no route to host · exit status 255",)
     assert sent.queue is not None
-    assert (sent.queue.path.parent, settled(sent.queue.read())) == (folder, (queue, Progress()))
+    assert (sent.queue.path.parent, settled(sent.queue.inventory.read()), settled(sent.queue.progress.read()).machines) == (folder, queue, {})
     assert msgspec.json.decode(msgspec.json.encode(sent), type=Submission) == sent
     printed = _printed(sent.queue, 2)
     assert {msgspec.json.decode(base64.b64decode(record), type=Run) for record, _, _ in printed} == {Run(queue=sent.file, settings=target.settings)}
     assert {trace.split("-")[1] for _, trace, _ in printed} == {f"{span.get_span_context().trace_id:032x}"}
     assert sorted(rest for _, _, rest in printed) == ["/show/color config.ocio None", "/show/color config.ocio render 02"]
+
+
+def test_a_resumed_run_goes_on_in_the_trace_that_submitted_it(supervisor: HostCommands, make_job: partial[Job], make_queue: partial[RenderQueue]) -> None:
+    """Whoever resumes it links to that trace, so a render is one trace however often it stopped."""
+    tracer, pool = TracerProvider(shutdown_on_exit=False).get_tracer("suite"), MachinePool()
+    with tracer.start_as_current_span("submit") as submitted:
+        sent = settled(pool.submit(make_queue(jobs=(make_job(),)), supervisor))
+    assert sent.queue is not None
+    with tracer.start_as_current_span("resume") as resumed:
+        settled(pool.resume(sent.queue, supervisor))
+    first = submitted.get_span_context()
+    assert isinstance(resumed, ReadableSpan)
+    assert [link.context.span_id for link in resumed.links] == [first.span_id]
+    assert {trace.split("-")[1] for _, trace, _ in _printed(sent.queue, 2)} == {f"{first.trace_id:032x}"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")

@@ -32,7 +32,7 @@ typedef enum __attribute__((enum_extensibility(closed))) film_light_code : uint3
 
 // --- [PROCESSING]
 
-typedef struct Film_development {
+typedef struct SUBJECT(tone) Film_development {
     film_image_code image MEANING("Crystals that take the dye. The other choice than the stock's own is a cross process");
     float push PARAMETER(parameter_unit_one, -2.0F, 4.0F, "Longer development, shorter below 0, in stops") USUAL(-1.0F, 2.0F);
     float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time in the developer, 0 for the published one");
@@ -44,12 +44,12 @@ typedef struct Film_development {
     packed_float3 tone COLOR("Light a unit of image passes beyond its own color, 1 for an image that was not toned");
 } Film_development;
 
-typedef struct Film_lamp {
+typedef struct SUBJECT(light) Film_lamp {
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 25000.0F, "Color temperature, 0 for the light the stock is balanced for") USUAL(2000.0F, 10000.0F);
     Film_spectrum spectrum MEANING("Measured relative power, used in place of the temperature where it holds values");
 } Film_lamp;
 
-typedef struct Film_stage {
+typedef struct SUBJECT(tone) Film_stage {
     Film_stock stock MEANING("Stock exposed here, one without layers to leave the stage out");
     float crystal_size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Size of the crystals against their stock's, as a narrower gauge shows them larger") USUAL(0.5F, 3.0F);
     float halation_size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Size of the halo against its stock's") USUAL(0.5F, 3.0F);
@@ -61,7 +61,7 @@ typedef struct Film_stage {
     Film_development development;
 } Film_stage;
 
-typedef struct Film_printing {
+typedef struct SUBJECT(tone) Film_printing {
     packed_float3 points PARAMETER(parameter_unit_one, -25.0F, 25.0F, "Red, green and blue printer lights over the timed ones, 12 points to a stop");
     float timing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the exposure and color error of a gray card that the printer lights correct");
     float tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the drift from gray between shadows and highlights that the printer or scanner corrects");
@@ -69,7 +69,7 @@ typedef struct Film_printing {
     float enlargement PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Size of the print over the film it is made from, by which the frame of the print is larger") USUAL(1.0F, 20.0F);
 } Film_printing;
 
-typedef struct Film_projection {
+typedef struct SUBJECT(light) Film_projection {
     Film_lamp lamp MEANING("Light the last stage is seen by");
     float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's color the eye takes for white");
     float stops PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Light over the one that shows a clear base as white");
@@ -95,14 +95,14 @@ typedef struct Film_spread {
     uint32_t vertical;
 } Film_spread;
 
-typedef struct Film_exposure {
+typedef struct SUBJECT(tone) Film_exposure {
     film_light_code light MEANING("What the picture holds: a color, the exposure of each layer, or a slice for each wavelength with the reflectance or the radiant exposure in J/(m2 um)");
     float shortest PARAMETER(parameter_unit_micrometer, 0.3F, 1.0F, "Wavelength of the first slice");
     float interval PARAMETER(parameter_unit_micrometer, 0.0F, 0.1F, "Step between slices");
     float flicker PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Exposure of this frame over the others, in stops") USUAL(-0.1F, 0.1F);
 } Film_exposure;
 
-typedef struct Film_finish {
+typedef struct SUBJECT(tone) Film_finish {
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the film's own color and tone, 0 keeps the color of the picture and takes the texture of the film alone");
 } Film_finish;
 

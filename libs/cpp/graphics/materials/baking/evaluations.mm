@@ -149,7 +149,7 @@ auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expecte
     constexpr auto longest = 2048.0F;
     const auto& bounds = recorder.domain.bounds;
     const auto& [origin, texel, turn] = bounds.placement;
-    const simd_float2 whole = texel * simd_float2{static_cast<float>(bounds.width), static_cast<float>(bounds.height)};
+    const simd_float2 whole = recorder.domain.size();
     const simd_float4 stated{turn.x, turn.y, turn.z, turn.w};
     const bool turned = stated.w * stated.w < simd_length_squared(stated);
     const auto corner = [&](float across, float down) {
@@ -171,7 +171,7 @@ auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expecte
         const auto rows = side(size.y);
         const simd_float2 pitch = size / simd_float2{static_cast<float>(columns), static_cast<float>(rows)};
         const auto levels = reduced ? static_cast<std::size_t>(std::bit_width(std::max(columns, rows))) : 1UZ;
-        return scheduling::texture(recorder.storing.device, {.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(columns, rows, 1U), .levels = levels}).transform([&](id<MTLTexture> texture) {
+        return scheduling::texture(recorder.storing.memory, {.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(columns, rows, 1U), .levels = levels}).transform([&](id<MTLTexture> texture) {
             return Plane{
                 .grid = {.origin = {least.x + 0.5F * pitch.x, least.y + 0.5F * pitch.y, origin.z}, .across = {pitch.x, 0.0F, 0.0F}, .down = {0.0F, pitch.y, 0.0F}, .extent = {size.x, size.y}},
                 .region = region,
@@ -237,7 +237,7 @@ auto Evaluations::keep_stage(const Node& node, const Followed_stage& followed) -
     auto stated = settled(graph({}), followed.settled, node.made);
     const auto guided = parts_of(definition, stated, {}, {}) | std::views::transform([&](const Part& part) { return guides_of(part, stated); }) | std::views::join | std::ranges::to<std::vector>();
     return with_made_lists(definition, std::move(stated), node.place).and_then([&](const Record_bytes& record) {
-        return uploaded(library.device(), record).and_then([&](id<MTLBuffer> made) {
+        return uploaded(library.queue->memory(), record).and_then([&](id<MTLBuffer> made) {
             auto& stage = stages_.emplace_back(Stage{.record = made});
             std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
                 const auto texture = borrowed(got<field_picture_slot>(record.at(held.at)).texture);
@@ -343,7 +343,7 @@ auto Evaluations::follow() -> void {
     const auto followers = std::views::zip(stages_, plan.stages) | std::views::filter([&](const auto& entry) { return prepared_ && texels_ > 0U && !std::get<1>(entry).controls.empty(); });
     std::ranges::for_each(followers, [&](const auto& entry) {
         auto& [stage, followed] = entry;
-        stage.following = recorder.storing.kept([&] { return uploaded(recorder.storing.device, followed_record(followed, addresses, sample_size_ * texels_, measured)); });
+        stage.following = recorder.storing.kept([&] { return uploaded(recorder.storing.memory, followed_record(followed, addresses, sample_size_ * texels_, measured)); });
     });
 }
 

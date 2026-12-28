@@ -72,7 +72,7 @@ extension InputRoute {
 
     private struct DeliveryState<Instant: InstantProtocol> {
         var start: Instant
-        var sent = 0
+        var flags: CGEventFlags = []
         var posted = 0
         var pending: OrderedDictionary<InputTimeline.Control, CGEvent> = [:]
         var stopped: AutomationError?
@@ -117,8 +117,7 @@ extension InputRoute {
             let pending: [Terminal] = terminals.withLock { held in exchange(&held, with: []) }
             return withTaskCancellationShield {
                 pending.compactMap { terminal -> AutomationError? in
-                    let result: Result<Void, AutomationError> =
-                        CGEvent(withDataAllocator: nil, data: terminal.data as CFData).map { deliver($0, terminal.id) } ?? .failure(.refused)
+                    let result: Result<Void, AutomationError> = CGEvent(withDataAllocator: nil, data: terminal.data as CFData).map { deliver($0, terminal.id) } ?? .failure(.refused)
                     return switch result {
                     case .success: nil
                     case .failure(let error): error
@@ -190,16 +189,15 @@ extension InputRoute {
         }
         let closed = opened.flatMap { target -> AutomationError? in
             do throws(AutomationError) {
-                switch target.process.hasExited {
-                case true: return nil
-                case false where try ProcessSerial.frontPID == target.pid: return nil
-                case false:
-                    let before = try beforeTransient?.get() ?? []
-                    let remaining = try transients(target)
-                    return switch remaining.isSubset(of: before) {
-                    case true: withTaskCancellationShield { activateWindow(target, false) }
-                    case false: nil
+                let before: Set<CGWindowID>? =
+                    switch target.process.hasExited {
+                    case true: nil
+                    case false where try ProcessSerial.frontPID == target.pid: nil
+                    case false: try beforeTransient?.get() ?? []
                     }
+                return try before.flatMap { previous throws(AutomationError) in
+                    let remaining = try transients(target)
+                    return remaining.isSubset(of: previous) ? withTaskCancellationShield { activateWindow(target, false) } : nil
                 }
             } catch { return error }
         }
@@ -209,11 +207,11 @@ extension InputRoute {
     // --- [DELIVERY]
 
     func post<Proof: Sendable>(
-        _ input: consuming sending InputTimeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, expected: (window: WindowRecord, process: ProcessInstance)? = nil, activation: WindowActivation? = nil,
-        landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
+        _ input: consuming sending InputTimeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, expected: (window: WindowRecord, process: ProcessInstance)? = nil,
+        activation: WindowActivation? = nil, landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
         onActivated: (WindowActivation, Bool) async throws(AutomationError) -> Void = { _, _ in }, beforePrimaryInput: () async throws(AutomationError) -> Void = {},
-        beforeStroke: () async throws(AutomationError) -> Void = {}, matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof, onReleased: (InputTimeline.Control) -> Void = { _ in },
-        onPosted: (Release?) -> Void = { _ in }
+        beforeStroke: () async throws(AutomationError) -> Void = {}, matching verify: ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof,
+        onReleased: (InputTimeline.Control) -> Void = { _ in }, onPosted: (Release?) -> Void = { _ in }
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, restored: AutomationError?) {
         let (source, timeline, dwell) = (input.source, input.events, input.dwellAfterLastEvent)
         func conflict(_ transition: InputTimeline.Transition?) -> AutomationError? {
@@ -314,33 +312,28 @@ extension InputRoute {
                         onReleased(control)
                     case .update, nil: ()
                     }
-                    delivery.sent += 1
+                    delivery.flags = sample.event.flags
                 }
                 try AutomationError.checkCancellation()
                 try await Self.pace(clock, until: clock.now.advanced(by: dwell))
             } catch { delivery.stopped = error }
-            let (sent, posted, stopped, pending) = (delivery.sent, delivery.posted, delivery.stopped, delivery.pending)
-            let flags = timeline.prefix(sent).last?.event.flags ?? []
-            let releasingFlags = pending.keys.reversed().lazy.reductions(flags) { flags, control in flags.subtracting(control.modifier) }.dropFirst()
+            let (posted, stopped, pending) = (delivery.posted, delivery.stopped, delivery.pending)
+            let releasingFlags = pending.keys.reversed().lazy.reductions(delivery.flags) { flags, control in flags.subtracting(control.modifier) }.dropFirst()
             let terminals = zip(pending.reversed(), releasingFlags).enumerated().compactMap { index, pair -> Release.Terminal? in
                 let (held, flags) = pair
-                return held.key.release(from: held.value, source: source, flags: flags)?.data.map { data in Release.Terminal(control: held.key, id: id(timeline.count + 1 + index), data: data as Data) }
+                return held.key.release(from: held.value, source: source, flags: flags)?.data.map { data in Release.Terminal(control: held.key, id: id(timeline.count + 1 + index), data: data as Data)
+                }
             }
             let incomplete = terminals.count == pending.count ? [] : [AutomationError.refused]
             let release = terminals.isEmpty ? nil : Release(stateID: sourceState, terminals: terminals, deliver: deliver)
-            let restoredInput = stopped.flatMap { _ in release?.post() }
             switch stopped {
-            case nil: onPosted(release)
-            case .some: ()
+            case let error?: return (.failure(error), posted, (incomplete + (release?.post() ?? [])).map(Optional.some))
+            case nil:
+                onPosted(release)
+                let proving = (0..<posted).last.map { (userData: id(0)...id($0), stateID: stateID) }
+                let proof = await Result { () async throws(AutomationError) -> Proof in try await verify(proving) }
+                return (proof, posted, incomplete.map(Optional.some))
             }
-            let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = (0..<posted).last.map { (id(0)...id($0), stateID) }
-            let proof = await Result { () async throws(AutomationError) -> Proof in
-                switch stopped {
-                case let stopped?: throw stopped
-                case nil: try await verify(proving)
-                }
-            }
-            return (proof, posted, (incomplete + (restoredInput ?? [])).map(Optional.some))
         }
         let (proof, posted, extra): (Result<Proof, AutomationError>, Int, [AutomationError?]) =
             switch activated.value {
@@ -402,6 +395,7 @@ extension InputRoute {
         }
         let process: ProcessInstance =
             switch expected {
+            case let expected? where expected.process.pid != receiver: throw .notOpen(nearest: nil)
             case let expected? where expected.process.hasExited: throw .system(.noSuchProcess)
             case let expected?: expected.process
             case nil: try AutomationError.catching { try ProcessInstance(of: receiver) }
@@ -412,7 +406,8 @@ extension InputRoute {
             case nil: throw .absent
             }
         let stamps: [(CGEventField, Int64)] = [
-            (.eventTargetUnixProcessID, Int64(receiver)), (field, Int64(number)), (.mouseEventWindowUnderMousePointer, Int64(number)), (.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, Int64(number))
+            (.eventTargetUnixProcessID, Int64(receiver)), (field, Int64(number)), (.mouseEventWindowUnderMousePointer, Int64(number)),
+            (.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, Int64(number))
         ]
         return Target(process: process, window: described, stamps: stamps, version: version)
     }

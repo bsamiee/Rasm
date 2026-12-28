@@ -17,6 +17,7 @@
 #include "graphics/imaging/analysis/sorting.hpp"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -46,7 +47,6 @@ using scheduling::within;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto inch = 0.0254F;
-constexpr auto texels_per_row = 4.0F;
 constexpr auto longest_side = 16384.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -136,8 +136,10 @@ auto printable(std::span<const Print_plate> plates, float side) -> std::expected
     return each_row(plates, [side](const Print_plate& plate, std::uint32_t row) {
         return within("plates.screen.lattice.columns", plate.screen.lattice.columns, plate.screen.ruling > 0.0F ? 1.0 : 0.0, double{screen_tile_side}, row)
             .and_then([&] {
-                const float finest = longest_side / texels_per_row * plate.screen.lattice.aspect * inch / side;
-                return within("plates.screen.ruling", plate.screen.ruling, 0.0, plate.screen.layout == screen_layout_form ? double{finest} : greatest_finite, row);
+                const auto rows = screen_stripes(plate.screen, 1.0F, 0U);
+                const float solved = side / rows.spacing * imaging_stripes_texels(imaging_stripes_crowded(rows));
+                const bool follows = plate.screen.layout == screen_layout_form && plate.screen.ruling > 0.0F;
+                return within("plates.screen.ruling", plate.screen.ruling, 0.0, follows ? double{plate.screen.ruling * longest_side / solved} : greatest_finite, row);
             })
             .and_then([&] { return within("plates.screen.grain.rounds", plate.screen.grain.rounds, plate.screen.grain.dot > 0.0F ? 1.0 : 0.0, 32.0, row); })
             .and_then([&] { return within("plates.channel", plate.channel, 0.0, double{plate_limit_count - 1U}, row); });
@@ -181,7 +183,9 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
     return every(within("plate_count", static_cast<double>(shop.plates.size()), 1.0, asks(request.wanted, print_role_chart) ? most_charted : double{plate_limit_count}),
         within("columns", proof.columns, 1.0, double{longest_side}),
         within("rows", proof.rows, 1.0, double{longest_side}),
-        within("process.size", std::min(shop.process.size.x, shop.process.size.y), least_normal, greatest_finite))
+        within("process.size", std::min(shop.process.size.x, shop.process.size.y), least_normal, greatest_finite),
+        within("slack", proof.slack, 0.0, 1.0),
+        within("motion.span", asks(request.held, print_role_motion) ? std::abs(double{proof.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] { return printable(shop.plates, std::max(shop.process.size.x, shop.process.size.y)); })
         .and_then([&] { return asks(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });
 }
@@ -332,17 +336,31 @@ auto one_plane(const Plan& plan, Resource written, std::uint32_t into, Resource 
 
 auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource tones) -> std::vector<Resource> {
     const auto& proof = shop.proof;
-    const float pixel = shop.process.size.x / static_cast<float>(proof.columns);
+    const auto content = plane(scheduling_format_any, proof.columns, proof.rows);
     const auto follows = [](const Print_plate& plate) static { return plate.screen.layout == screen_layout_form && plate.screen.ruling > 0.0F; };
-    const auto stated = [&](std::size_t index) { return screen_stripes(shop.plates[index].screen, pixel, static_cast<std::uint32_t>(index % 4U)); };
+    const auto stated = [&](std::size_t index) {
+        auto rows = screen_stripes(shop.plates[index].screen, shop.process.size.x / static_cast<float>(proof.columns), static_cast<std::uint32_t>(index % 4U));
+        rows.slack = proof.slack;
+        rows.interval = proof.interval;
+        return rows;
+    };
     const float closest = std::ranges::fold_left(std::views::indices(shop.plates.size()) | std::views::filter([&](std::size_t index) { return follows(shop.plates[index]); }),
         std::numeric_limits<float>::infinity(),
         [&](float held, std::size_t index) { return std::min(held, stated(index).spacing); });
+    const auto outlines = plan.supplied(print_role_outlines, content);
+    const auto motion = plan.supplied(print_role_motion, content);
     const auto measured = [&] {
-        const auto held = plan.supplied(print_role_form, plane(scheduling_format_any, proof.columns, proof.rows));
-        return held != Resource::none || picture == Resource::none ? held : form(plan, {{.picture = picture}}, plane(scheduling_format_rgba32_float, proof.columns, proof.rows), 0.5F * closest);
+        return form(plan,
+            {{.picture = plan.supplied(print_role_strokes, content), .source = structure_source_vectors},
+                {.picture = plan.supplied(print_role_positions, content), .source = structure_source_positions},
+                {.picture = plan.supplied(print_role_normals, content)},
+                {.picture = picture}},
+            plane(scheduling_format_rgba32_float, proof.columns, proof.rows),
+            {.deviation = 0.5F * closest, .faint = imaging_structure_faint},
+            outlines);
     };
-    const auto directions = std::isfinite(closest) ? measured() : Resource::none;
+    const auto held = plan.supplied(print_role_form, content);
+    const auto directions = held == Resource::none && std::isfinite(closest) ? measured() : held;
     const auto toned = [&](std::size_t index) {
         const auto tone = plan.scratch(plane(scheduling_format_rgba16_float, proof.columns, proof.rows));
         plan.add(
@@ -350,13 +368,18 @@ auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource to
         return tone;
     };
     const auto solved = std::views::indices(static_cast<std::uint32_t>(screen_tile_fields)) | std::views::transform([&](std::uint32_t field) {
-        const auto plate = std::ranges::find_if(shop.plates, [&](const Print_plate& held) { return follows(held) && held.screen.field == field; });
-        const auto index = static_cast<std::size_t>(std::ranges::distance(shop.plates.begin(), plate));
+        const auto plate = std::ranges::find_if(shop.plates, [&](const Print_plate& other) { return follows(other) && other.screen.field == field; });
         const auto laid = [&] {
+            const auto index = static_cast<std::size_t>(std::ranges::distance(shop.plates.begin(), plate));
             const auto rows = stated(index);
-            const auto finer = static_cast<std::uint32_t>(std::ceil(std::max(texels_per_row / rows.spacing, 1.0F)));
             const bool crowded = std::abs(rows.crowding.x) + std::abs(rows.crowding.y) > 0.0F;
-            return stripes(plan, rows, Stripe_grid::over(proof.columns * finer, proof.rows * finer, rows.spacing * static_cast<float>(finer)), directions, crowded ? toned(index) : Resource::none);
+            const auto pairs = std::to_underlying(print_role_rows) + (2U * field);
+            return stripes(plan,
+                rows,
+                Stripe_grid::over(proof.columns, proof.rows, rows),
+                directions,
+                crowded ? toned(index) : Resource::none,
+                {.outlines = outlines, .motion = motion, .field = proof.motion, .pairs = Stripe_pairs{.stripes = pairs, .waves = pairs + 1U}});
         };
         return plate != shop.plates.end() ? laid() : Solved_stripes{};
     }) | std::ranges::to<std::vector>();

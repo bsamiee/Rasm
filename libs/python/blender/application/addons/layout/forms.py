@@ -15,15 +15,14 @@ import rna_prop_ui
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Content, drawing, Layout, separator
 from rasm.addons.layout.presets import PresetList, settings_command, step_buttons, StepForm
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.panels import DEFAULT_CONTEXT, Panel, Popover
+from rasm.addons.panels import DEFAULT_CONTEXT, Panel
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.definitions import property_definitions
@@ -86,7 +85,6 @@ class Form(msgspec.Struct, frozen=True, dict=True):
                 Layout.row(*step_buttons(commands.restore, 1), align=True),
                 Layout(self._draw_history, prerequisites=(commands.restore, commands.forget)),
             ),
-            at=(Popover(),),
         )
 
     @property
@@ -101,7 +99,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
                 draw(line, context, data, addon)
 
         def built(addon: Addon) -> Outcome[tuple[Content, ...]]:
-            return combined(self.host_reader(addon), buttons.drawn(addon)).map(lambda read, draw: (partial(shown, read, draw),))
+            return self.host_reader(addon).map(lambda read: (partial(shown, read, drawing(addon, (buttons,))),))
 
         return Layout(build=built, prerequisites=(*self.prerequisites, buttons))
 
@@ -133,21 +131,18 @@ class Form(msgspec.Struct, frozen=True, dict=True):
 
     def declarations(self, addon: Addon, /) -> Outcome[Declarations]:
         """Acquires what the controls reach."""
-        return self._fields(addon).map(declared_by)
-
-    def _fields(self, addon: Addon, /) -> Outcome[tuple[Content, ...]]:
-        return self.attachment.bound(addon).map(lambda attached: fields(attached.form, self.attachment.key, self.controls))
+        return self.attachment.bound(addon).map(lambda attached: declared_by(fields(attached.form, self.attachment.key, self.controls)))
 
     # --- [DRAWING]
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the form, its holder and its controls once."""
 
-        def shown(attached: Attached[bpy.types.PropertyGroup], read: HostReader, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
-            seq.iter(lambda host: draw(layout, context, attached.struct(host), held))(read(context, data).to_list())
+        def realized(attached: Attached[bpy.types.PropertyGroup], read: HostReader) -> Draw[BpyStruct]:
+            draw = drawing(addon, fields(attached.form, self.attachment.key, self.controls))
+            return lambda layout, context, data, held: seq.iter(lambda host: draw(layout, context, attached.struct(host), held))(read(context, data).to_list())
 
-        controls = self._fields(addon).bind(partial(drawing, addon))
-        return combined(self.attachment.bound(addon), self.host_reader(addon), controls).map(partial(partial, shown))
+        return combined(self.attachment.bound(addon), self.host_reader(addon)).map(realized)
 
     def _draw_locks(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
         for attached, host in addon.log.to_option(self.held(addon, context)).to_list():
@@ -274,7 +269,7 @@ def fields(struct: type[BpyStruct], key: Identifier, controls: Mapping[str, Call
                 return (folded(key=nested, data=path, items=fields(target, nested, controls)),)
             case bpy.props.CollectionProperty if isinstance(target, type) and issubclass(target, bpy.types.PropertyGroup):
                 listed, item = UIList(key=nested, collection=path), f"{nested}_item"
-                return (listed, folded(key=item, data=listed, items=fields(target, item, controls)))
+                return (listed, folded(key=item, data=listed.selected, items=fields(target, item, controls)))
             case _:
                 return (Property(path),)
 

@@ -10,7 +10,6 @@
 #include "meshes.h"
 #include "strokes.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/chain.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
@@ -83,7 +82,7 @@ typedef struct Warp_lens {
     metal_packed_quaternion turn MEANING("Takes a direction of the result to the source");
 } Warp_lens;
 
-typedef struct Warp_picture {
+typedef struct SUBJECT(form) Warp_picture {
     Warp_map map;
     Warp_reading reading;
     metal_table_texture plane;
@@ -95,7 +94,7 @@ typedef struct Warp_picture {
     uint32_t reserved;
 } Warp_picture;
 
-typedef struct Warp_motion {
+typedef struct SUBJECT(form) Warp_motion {
     Warp_map map;
     float seconds PARAMETER(parameter_unit_second, -1.0e+6F, 1.0e+6F, "Time for which the picture is carried along the motion, below 0 against it");
 #ifdef __METAL_VERSION__
@@ -107,7 +106,7 @@ typedef struct Warp_motion {
     packed_float2 farthest MEANING("Farthest it moves a point, in short sides right and down, 0 where that is not known");
 } Warp_motion;
 
-typedef struct Warp_polar {
+typedef struct SUBJECT(form) Warp_polar {
     Warp_map map;
     packed_float2 center MEANING("Middle, as shares of the width and height");
     packed_float2 held MEANING("Shares of right and down that turn and swell leave alone");
@@ -126,7 +125,7 @@ typedef struct Warp_polar {
     Warp_unrolling unrolling;
 } Warp_polar;
 
-typedef struct Warp_waves {
+typedef struct SUBJECT(form) Warp_waves {
     Warp_map map;
     packed_float2 center MEANING("Middle, as shares of the width and height");
     packed_float2 wavelength MEANING("Least and greatest length of a wave in short sides");
@@ -150,7 +149,7 @@ typedef struct Warp_turbulence {
     metal_seed_parameters seed;
 } Warp_turbulence;
 
-typedef struct Warp_edges {
+typedef struct SUBJECT(form) Warp_edges {
     Warp_map map;
     float band PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of the height each edge takes");
     float curl PARAMETER(parameter_unit_short_side, -10.0F, 10.0F, "Short sides both edges roll toward the middle");
@@ -159,12 +158,12 @@ typedef struct Warp_edges {
 
 // --- [ROWS]
 
-typedef struct Warp_rows {
+typedef struct SUBJECT(form) Warp_rows {
     Warp_map map;
     uint32_t count PARAMETER(parameter_unit_one, 0, warp_most_rows, "Ripples, poles, strokes or faces that follow the record");
 } Warp_rows;
 
-typedef struct Warp_ripple {
+typedef struct SUBJECT(form) Warp_ripple {
     packed_float2 center MEANING("Place of the touch, as shares of the width and height");
     float age PARAMETER(parameter_unit_second, 0.0F, 1.0e+6F, "Time since the touch");
     float amplitude PARAMETER(parameter_unit_short_side, -1.0F, 1.0F, "Short sides a crest pushes the picture outward");
@@ -174,7 +173,7 @@ typedef struct Warp_ripple {
     float light PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Light on a crest, for a caller that shades one");
 } Warp_ripple;
 
-typedef struct Warp_pole {
+typedef struct SUBJECT(form) Warp_pole {
     packed_float2 center MEANING("Place, as shares of the width and height");
     float strength MEANING("Pull at one core radius in short sides, below 0 a push");
     float circulation MEANING("Turn around the pole at one core radius in short sides");

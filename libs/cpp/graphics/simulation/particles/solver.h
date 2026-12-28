@@ -49,7 +49,7 @@ typedef struct simulation_fluid simulation_fluid;
 typedef struct simulation_particle_design {
     simulation_medium medium;
     simulation_particle_overflow overflow;
-    uint32_t flat MEANING("1 for a system in a plane, whose swirls turn within it");
+    uint32_t flat MEANING("1 for a system in the plane across its third axis, whose births fan out and whose swirls turn within it");
     uint32_t seed SEED("Another run of the same design");
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
     const field_node* _Nullable fields MEANING("Fields that controls of the lists below follow, in an order where each reads those before it alone");
@@ -96,6 +96,12 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("One step from the state before it to a fresh one, by which the same design gives the same bytes") size_t simulation_particles_plan(
     const simulation_particle_step* step, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Counts the pictures and volumes a step reads, 0 for one the plan refuses, and names the first of them. Each takes the role as far past simulation_particles_role_pictures as "
+                         "its place") size_t
+simulation_particles_pictures_read(const simulation_particle_step* step, field_picture_slot* _Nullable slots, size_t count);
+
+[[gnu::nothrow]] MEANING("The type of simulation_particle_reading, for a graph whose fields read a particle") const field_type* simulation_particle_reading_type(void);
 
 #ifdef __cplusplus
 }

@@ -18,7 +18,7 @@ enum { material_bead_sizes = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.02F) material_beads {
+typedef struct ROLE(finish, 0.02F) SUBJECT(form) material_beads {
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Diameter of the largest bead") USUAL(0.00004F, 0.001F);
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Area beads and their sockets take, 0 for none") USUAL(0.0F, 0.6F);
     float sunk PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth a bead sank into the film over its diameter") USUAL(0.4F, 0.8F);

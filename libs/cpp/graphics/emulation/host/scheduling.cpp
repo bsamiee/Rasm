@@ -115,7 +115,7 @@ auto bound(const Pass& pass, std::vector<Argument>& arguments) -> std::expected<
     bindings.origin = counts_of(pass.origin);
     std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });
     std::ranges::for_each(pass.kernel.constants, [&](const Constant& constant) { bindings.state(constant.index, constant.value); });
-    std::ranges::for_each(std::views::zip(bindings.textures, pass.textures), [](const auto& bound) static {
+    std::ranges::for_each(std::views::zip(bindings.textures, pass.textures), [](const auto& bound) static -> void {
         const auto& [slot, texture] = bound;
         slot = texture != nil ? &texture.object()->image() : nullptr;
     });
@@ -181,17 +181,16 @@ struct Queue::State {
     scheduling_memory memory;
     std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
     id<MTLDevice> device{shared_device()};
-    id<MTL4Compiler> _Nullable compiler{};
     id<MTLLibrary> library{std::make_shared<MTLLibrary>()};
     id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
     mutable std::mutex lock{};
     std::map<Kernel, Timings> timings{};
     scheduling_usage usage{};
 
-    auto known(const Kernel& kernel) const -> std::optional<const Timings&> {
+    auto known(const Kernel& kernel) -> std::optional<Timings&> {
         const std::unique_lock held{lock};
         const auto found = timings.find(kernel);
-        return found != timings.end() ? std::optional<const Timings&>{found->second} : std::nullopt;
+        return found != timings.end() ? std::optional<Timings&>{found->second} : std::nullopt;
     }
 
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<Timings>, Failure> {
@@ -214,8 +213,6 @@ struct Queue::State {
 auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> { return std::make_shared<Queue>(std::make_shared<State>(opening.memory)); }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->device; }
-
-auto Queue::compiler() const -> id<MTL4Compiler> { return state_->compiler; }
 
 auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
 
@@ -244,7 +241,7 @@ auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputeP
 
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
     const auto add = [&](Demand held, const Pass& pass) {
-        const auto cost = state_->known(pass.kernel).transform([&](const Timings& known) { return known.cost(pass.workload); }).value_or(scheduling_cost{});
+        const auto cost = state_->known(pass.kernel).transform([&](Timings& known) { return known.timing(pass.workload)->read(); }).value_or(scheduling_cost{});
         const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work_of(pass)) : 0.0;
         held.seconds += seconds;
         held.indivisible = std::max(held.indivisible, seconds);

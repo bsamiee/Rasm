@@ -23,7 +23,7 @@ enum { sort_view_run = 1U << 10U, sort_walk_taps = 1U << 8U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Spans_parameters {
+typedef struct SUBJECT(pattern) Spans_parameters {
     imaging_measure measure MEANING("What bounds each run and orders its pixels, taken from linear light");
     shading_color_encoding encoding MEANING("Form of the stored picture");
     Light_weights light;
@@ -75,7 +75,7 @@ typedef enum imaging_sort_pair : uint32_t {
     imaging_sort_pair_headings MEANING("Headings of the frame before, for each cell of four pixels, as long as they are sure")
 } imaging_sort_pair;
 
-typedef struct imaging_sort {
+typedef struct SUBJECT(pattern) imaging_sort {
     Spans_parameters spans;
     const motion_field* _Nullable motion MEANING("What the picture of motion holds. Null for straight lines");
     float hold PARAMETER(
@@ -84,8 +84,8 @@ typedef struct imaging_sort {
     float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time since the frame before");
 } imaging_sort;
 
-[[gnu::nothrow]] MEANING("Passes that sort the pixels of a picture in runs along lines or along a field") size_t
-    imaging_sort_plan(const imaging_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that sort the pixels of a picture in runs along lines or along a field") size_t imaging_sort_plan(
+    const imaging_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

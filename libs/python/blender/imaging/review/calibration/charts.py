@@ -15,29 +15,27 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.forms import Form
 from rasm.addons.layout.items import Content, Layout, separator
-from rasm.addons.layout.properties import Property
-from rasm.addons.operators.file_browser import SaveFile
+from rasm.addons.layout.properties import DataPath, Property
+from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.node_editor import NodeEditor
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks
-from rasm.compositing.luts.baking import Baking, extension, Writing
+from rasm.addons.settings.definitions import PropertyCallbacks
+from rasm.compositing.color.baking import LutFile
 from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.materials.surfaces.color import color_matrix
+from rasm.materials.surfaces.inputs import color_matrix
 from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
-from rasm.rasters.files.luts import LutOutput
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -172,12 +170,11 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return held(chosen.source, "source").bind(fitted)
 
-    def fitting[T: bpy.types.PropertyGroup](self, call: Call[T]) -> Outcome[Calibrated]:
-        """Returns the calling scene's calibration choices with the calibration they fit and its fit."""
+    def fitting[T: bpy.types.PropertyGroup](self, call: Call[T], *, exported: bool = False) -> Outcome[Calibrated]:
+        """Returns the calling scene's calibration choices with the calibration they fit and its fit, to scene-linear colors or those of the export space."""
 
         def fit(chosen: Calibrating) -> Outcome[Calibrated]:
-            space = chosen.space if isinstance(call.properties, Baking | Writing) else PyOpenColorIO.ROLE_SCENE_LINEAR
-            return self.calibrated(call.addon, chosen, reference_space=space)
+            return self.calibrated(call.addon, chosen, reference_space=chosen.space if exported else PyOpenColorIO.ROLE_SCENE_LINEAR)
 
         return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.calibrations.read(call.addon, scene)).bind(fit)
 
@@ -203,8 +200,8 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.fitting(call).bind(lambda found: NodeEditor.of(call.context).bind(lambda chosen: spliced(chosen, found)))
 
-    def filed[T: Baking | Writing](self, written: LutOutput, call: Call[T]) -> Outcome[OperatorResult]:
-        """Writes the chosen direction's calibration to its direction's destination and its inverse to the other through an output, clamped to the unit range when chosen."""
+    def export_calibration(self, call: Call[LutFile]) -> Outcome[OperatorResult]:
+        """Write the calibration and its inverse to two LUT files."""
 
         def exported(made: Calibrated) -> Outcome[OperatorResult]:
             clamp = (PyOpenColorIO.RangeTransform(minInValue=0.0, maxInValue=1.0, minOutValue=0.0, maxOutValue=1.0),) if made.chosen.clamped else ()
@@ -214,20 +211,12 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             targets = {
                 path: PyOpenColorIO.GroupTransform(transforms=[PyOpenColorIO.GroupTransform([transform], direction=direction), *clamp]) for path, direction in zip(call.paths, directions, strict=True)
             }
-            return written.written(targets).map(lambda paths: Finished(reports=(*self.conditioned(made.fit), *(("INFO", f"Wrote {path}") for path in paths))))
+            return LutFile.output(call.properties).written(targets).map(lambda paths: Finished(reports=(*self.conditioned(made.fit), *(("INFO", f"Wrote {path}") for path in paths))))
 
-        return self.fitting(call).bind(exported)
-
-    def bake_calibration_lut(self, call: Call[Baking]) -> Outcome[OperatorResult]:
-        """Bake forward and inverse calibration LUTs."""
-        return self.filed(call.properties.writer(), call)
-
-    def write_calibration(self, call: Call[Writing]) -> Outcome[OperatorResult]:
-        """Write forward and inverse calibration transform files."""
-        return self.filed(call.properties.writer, call)
+        return self.fitting(call, exported=True).bind(exported)
 
     @staticmethod
-    def sided(path: Path, _properties: Baking | Writing) -> tuple[Path, ...]:
+    def sided(path: Path, _settings: LutFile) -> tuple[Path, ...]:
         """Returns the forward and inverse destinations beside a chosen path."""
         return tuple(path.with_stem(f"{path.stem}_{PyOpenColorIO.TransformDirectionToString(direction)}") for direction in DIRECTIONS)
 
@@ -237,25 +226,16 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Operator.of(condition=self.shader)(self.insert_calibration)
 
     @cached_property
-    def baking(self) -> Operator[Baking]:
-        """Command baking the forward and inverse calibration LUTs."""
-        return Operator.of(Baking, invoke=SaveFile[Baking](extensions=extension, destinations=self.sided), options=frozenset())(self.bake_calibration_lut)
-
-    @cached_property
-    def writing(self) -> Operator[Writing]:
-        """Command writing the forward and inverse calibration transform files."""
-        return Operator.of(Writing, invoke=SaveFile[Writing](extensions=extension, destinations=self.sided), options=frozenset())(self.write_calibration)
+    def exporting(self) -> Operator[LutFile]:
+        """Command writing the calibration and its inverse."""
+        return Operator.of(LutFile, invoke=SaveFile[LutFile](extensions=LutFile.extensions, destinations=self.sided), options=frozenset())(self.export_calibration)
 
     # --- [SECTIONS]
 
     @property
     def panel(self) -> Panel:
         """Image editor calibration panel: the shown image's chart, the consumer's actions and the file commands, then the scene's calibration fields."""
-        return Panel(
-            key=KEY,
-            items=(*self.charts.rows, Layout(separator("LINE"), Layout.grid(*self.actions, Button(self.baking), Button(self.writing), align=True)), Form(self.calibrations)),
-            default_closed=True,
-        )
+        return Panel(key=KEY, items=(*self.charts.rows, Layout(separator("LINE"), Layout.grid(*self.actions, Button(self.exporting), align=True)), Form(self.calibrations)), default_closed=True)
 
     @property
     def node_panel(self) -> Panel:
@@ -277,7 +257,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the scene calibration, the matrix group, and the calibration commands."""
-        return (self.calibrations, *color_matrix.group.imported_ownership(), self.inserting, self.baking, self.writing)
+        return (self.calibrations, *color_matrix.group.imported_ownership(), self.inserting, self.exporting)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

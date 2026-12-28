@@ -172,8 +172,7 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
-        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in
-            [port.id: .location(anchor, port.edge.physical(in: layoutDirection), port.tangent)]
+        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection), port.tangent)]
         }.onKeyPress(.escape) {
             switch pending {
             case let pending? where pending.wrappedValue != nil:

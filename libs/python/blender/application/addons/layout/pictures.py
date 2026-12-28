@@ -16,8 +16,8 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, GPU_OBJECTS
 from rasm.addons.drawing.offscreen import Offscreen
 from rasm.addons.drawing.overlays import RedrawTrigger, triggered
+from rasm.addons.icons import PREVIEWS
 from rasm.addons.operators.operator import Draw
-from rasm.addons.previews import PREVIEWS
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.addons.theme import Metrics

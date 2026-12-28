@@ -20,7 +20,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Tailscale repeats a webhook event for 24 hours, so a path that moves loses none while its app deploys
 - `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`
-- Daily runs push and pin flake package `generators`, which links each package code generation builds on Linux
+- Daily runs push and pin flake package `generators`, which links the fonts of every shell and each package code generation builds on Linux
 - Pins keep it in the Nix cache, which drops every other path after 30 days
 - Cloud previews and applies refresh provider state, and their log links the update in Pulumi Cloud
 
@@ -31,7 +31,7 @@ Run `gh workflow run release.yml` to start [Release](../.github/workflows/releas
 1. On macOS, Nx reads the full project graph, including Apple apps, native libraries and Rhino plug-ins
 2. Conventional commits and dependent projects determine versions. Nx pushes the commit and tags together and writes GitHub releases
 3. Tags on the new commit select delivery jobs. A run without a version commit publishes nothing
-4. Each job checks out that commit. Projects sharing a publisher run together on Linux or on macOS when any member needs it
+4. Each job checks out that commit. Projects sharing a publisher run together on Linux, or on macOS when a member packs there alone
 5. `attach` uploads archives to GitHub. CPack adds an archive per supported runner. Projects without archives keep their release notes
 6. `nx-release-publish` sends the selected packages to their registries and store listings. Each channel can finish independently
 
@@ -42,7 +42,9 @@ Projects release independently, except packages that bind one native library. Ea
 - Name a group after the package holding the library, so its tag keeps the form `<project>@<version>`
 - When `nx conformance:check` reports a library tag no group selects, add a group for it and exclude the tag from `independent`
 - Version jobs write one GitHub release per group from the commits of its members
-- Delivery jobs publish a group with `--groups`, as Nx refuses `--projects` for its members
+- Delivery jobs publish with `--projects`, which Nx takes for a group when it names every member
+- `updateDependents` of a group is `auto`, as Nx otherwise publishes each project depending on it in the same job
+- Preview a release on macOS, as Linux gives no version settings to a member it cannot pack
 
 ### [02.1]-[PUBLISHERS]
 

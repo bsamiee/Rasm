@@ -15,7 +15,7 @@ struct BackdropTests {
     @Test func aBackdropKeepsTheSystemsNormalizingFilterAndReplacesTheRest() throws {
         let (root, sampled, tint) = (CALayer(), CABackdropLayer(), CALayer())
         (root.sublayers, sampled.filters) = ([sampled, tint], ["sdrNormalize", "gaussianBlur", "colorSaturate"].compactMap { type in CAFilter(type: type) })
-        root.show(Backdrop(blurRadius: 16, saturation: 1.8))
+        try #require(root.show(Backdrop(blurRadius: 16, saturation: 1.8)))
         let filters = try #require(sampled.filters as? [CAFilter])
         expectNoDifference(filters.map(\.type), ["sdrNormalize", "colorSaturate", "gaussianBlur", "colorBrightness"])
         expectNoDifference(filters[2].value(forKey: "inputRadius") as? Double, 16)
@@ -26,9 +26,9 @@ struct BackdropTests {
     @Test func theSameBackdropShownAgainKeepsItsFilters() throws {
         let (root, sampled) = (CALayer(), CABackdropLayer())
         root.sublayers = [sampled]
-        root.show(Backdrop(blurRadius: 16))
+        try #require(root.show(Backdrop(blurRadius: 16)))
         let first = try #require(sampled.filters as? [CAFilter])
-        root.show(Backdrop(blurRadius: 16))
+        try #require(root.show(Backdrop(blurRadius: 16)))
         let second = try #require(sampled.filters as? [CAFilter])
         expectNoDifference(second.map(ObjectIdentifier.init), first.map(ObjectIdentifier.init))
     }
@@ -54,11 +54,11 @@ struct BackdropTests {
         (root.sublayers, root.bounds) = ([sampled], CGRect(x: 0, y: 0, width: 100, height: 48))
         let backdrop = Backdrop(fade: EdgeInsets(top: 0, leading: 0, bottom: 24, trailing: 0))
         let shown = { try #require(sampled.filters as? [CAFilter]) }
-        root.show(backdrop)
+        try #require(root.show(backdrop))
         let first = try shown()
-        root.show(backdrop)
+        try #require(root.show(backdrop))
         let kept = try shown()
-        root.show(backdrop, isRefitted: true)
+        try #require(root.show(backdrop, isRefitted: true))
         let refitted = try shown()
         expectNoDifference(first.map(\.type), ["colorSaturate", "variableBlur", "colorBrightness"])
         #expect(first[1].value(forKey: "inputMaskImage") != nil)

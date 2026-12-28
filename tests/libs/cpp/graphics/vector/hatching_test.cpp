@@ -95,33 +95,31 @@ TEST_CASE("A solid family covers a plate with a hole and stops on both outlines"
     CHECK_THAT(drawn * static_cast<double>(hatch.family.spacing), Catch::Matchers::WithinRel(area, 1e-3));
 }
 
-TEST_CASE("A hatch started again some lines and repeats away draws the same strokes", "[vector]") {
-    constexpr std::int32_t lines_away = 37;
-    constexpr std::int32_t repeats_away = -11;
+TEST_CASE("A hatch that starts far away draws the same strokes wherever its area is measured from", "[vector]") {
+    static constexpr simd_double2 moved{7.5, -12.25};
+    constexpr simd_double2 start{312000.7, -188000.3};
     const Plate plate{};
-    const vector_hatch hatch{
+    Plate beside{};
+    std::ranges::for_each(beside.points, [](packed_float2& point) static { point = {point.x - static_cast<float>(moved.x), point.y - static_cast<float>(moved.y)}; });
+    vector_hatch hatch{
         .family = {.angle = 0.3F, .spacing = 5, .shift = 2, .marks = {.length = 3, .width = 0.5F, .jitter = 0.5F, .shortening = 0.4F, .unevenness = 0.3F, .leaning = 0.02F, .pressure = {1, 1}}},
         .drift = 0.02F,
         .scatter = {0.05F, 0.05F},
         .bow = 0.01F,
         .same_side = 0.7F,
-        .seed = 5
+        .seed = 5,
+        .start = {start.x, start.y}
     };
-    const auto& family = hatch.family;
-    const float along = (static_cast<float>(repeats_away) * 0.85F * family.marks.length * family.spacing) + (static_cast<float>(lines_away) * family.shift);
-    const float across = static_cast<float>(lines_away) * family.spacing;
-    auto again = hatch;
-    again.family.origin = {(along * std::cos(family.angle)) - (across * std::sin(family.angle)), (along * std::sin(family.angle)) + (across * std::cos(family.angle))};
-    again.family.line = lines_away;
-    again.family.repeat = repeats_away;
-    const auto before = lines_over(plate, hatch);
-    const auto after = lines_over(plate, again);
+    const auto before = Hatched_plate::of(plate, hatch).lines();
+    hatch.start[0] -= moved.x;
+    hatch.start[1] -= moved.y;
+    const auto after = Hatched_plate::of(beside, hatch).lines();
     REQUIRE_FALSE(before.empty());
     REQUIRE(after.size() == before.size());
     std::ranges::for_each(std::views::zip(before, after), [](const auto& pair) static {
         const auto& [first, second] = pair;
-        CHECK(simd_distance(first[0], second[0]) < 1e-2);
-        CHECK(simd_distance(first[1], second[1]) < 1e-2);
+        CHECK(simd_distance(first[0], second[0] + moved) < 1e-2);
+        CHECK(simd_distance(first[1], second[1] + moved) < 1e-2);
     });
 }
 

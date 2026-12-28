@@ -7,7 +7,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -22,7 +22,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_terrazzo_mix {
+typedef struct SUBJECT(pattern) material_terrazzo_mix {
     material_guide figure PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of a figure it fills over the panels, below 0 inside. Where it follows no field it fills panels");
     float outline PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the strip bent around that figure, 0 where the figure meets the floor") USUAL(0.0F, 0.0127F);
     uint32_t kind WORD("Kind of panel it fills, every kind where none is stated. A figure is a panel of this kind");

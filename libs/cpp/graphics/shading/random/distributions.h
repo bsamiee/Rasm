@@ -27,10 +27,13 @@ typedef enum __attribute__((enum_extensibility(closed))) metal_distribution_code
 typedef struct metal_distribution_parameters {
     metal_table_texture table MEANING("Rows of a histogram, each a value and the share of draws below it, ascending");
     metal_distribution_code law MEANING("Fixed draws are all 1");
-    float location MEANING("Mean of a normal or Poisson law, median of a log-normal, scale of a gamma or Weibull, rain in mm/h of a Marshall-Palmer");
-    float spread MEANING("Deviation of a normal law, of the logarithm of a log-normal, exponent of N(>x) of a power, shape of a gamma or Weibull, draw units in a meter of a Marshall-Palmer");
-    float least MEANING("Smallest draw");
-    float most MEANING("Largest draw. A law without an end stops at the rarest rank a draw can have");
+    float location PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Mean of a normal or Poisson law, median of a log-normal, scale of a gamma or Weibull, rain in mm/h of a Marshall-Palmer");
+    float spread PARAMETER(parameter_unit_one,
+        0.0F,
+        INFINITY,
+        "Deviation of a normal law, of the logarithm of a log-normal, exponent of N(>x) of a power, shape of a gamma or Weibull, draw units in a meter of a Marshall-Palmer");
+    float least PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Smallest draw");
+    float most PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Largest draw. A law without an end stops at the rarest rank a draw can have");
     uint32_t reserved;
 } metal_distribution_parameters;
 

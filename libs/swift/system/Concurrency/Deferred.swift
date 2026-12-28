@@ -54,7 +54,9 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
         }
     }
 
-    @available(*, noasync, message: "Await outcome() from asynchronous code") public func wait() -> Result<Success, Failure> {
+    public func wait() async -> Result<Success, Failure> { await withCheckedContinuation { continuation in _ = notify { continuation.resume(returning: $0) } } }
+
+    @available(*, noasync, message: "Await wait() from asynchronous code") public func wait() -> Result<Success, Failure> {
         let resolved = DispatchSemaphore(value: 0)
         notify { _ in resolved.signal() }
         resolved.wait()

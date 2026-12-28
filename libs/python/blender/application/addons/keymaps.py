@@ -14,12 +14,11 @@ from typing import Literal, Protocol, Required, runtime_checkable, TYPE_CHECKING
 from bl_keymap_utils import keymap_hierarchy, platform_helpers
 import bpy
 from expression import Error, Ok, Option, option
-from expression.collections import seq
 from expression.extra.result import catch
 import rna_keymap_ui
 
 from rasm.addons.addon import Addon
-from rasm.addons.operators.calls import OperatorCall, PopupKind, PopupTarget, ResolvedCall
+from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, PopupTarget, ResolvedCall
 from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
@@ -103,7 +102,7 @@ class Chord(_Modifiers, total=False):
     value: "rna_enums.EventValueItems"
 
 
-type Bindings = tuple[tuple[Chord, OperatorCall | OperatorType | OperatorFunction | PopupTarget], ...]
+type Bindings = tuple[tuple[Chord, OperatorCall | OperatorType | OperatorFunction | PopupClass | PopupTarget], ...]
 
 
 class Keymap:
@@ -121,7 +120,7 @@ class Keymap:
 
     @property
     def prerequisites(self) -> Declarations:
-        """The bound operators the add-on declares."""
+        """The bound operators and popups the add-on declares."""
         return declared_by(OperatorCall.of(target) for _, target in self.bindings)
 
     def declarations(self, addon: Addon, /) -> Outcome[Declarations]:
@@ -168,16 +167,20 @@ class Keymap:
             next((found for held in dict.fromkeys(keymap for keymap, _ in pairs) if (found := held.keymap_items.match_event(event)) is not None and (held, found.id) in owned), None)
         )
 
-    def drawn(self, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
-        """Draws user shortcut editors, each under its user keymap."""
+    # --- [DRAWING]
 
-        def editor(row: tuple[bpy.types.KeyConfig, bpy.types.KeyMap, bpy.types.KeyMapItem]) -> None:
-            user, keymap, item = row
-            column = layout.column()
-            column.context_pointer_set("keymap", keymap)
-            rna_keymap_ui.draw_kmi([], user, keymap, item, column, 0)
+    def editors(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
+        """Draws the user's shortcuts with Blender's fields for changing them, as an item of a layout."""
+        for user in _configuration(context, lambda configs: configs.user).to_list():
+            for keymap, item in self.counterparts(context):
+                column = layout.column()
+                column.context_pointer_set("keymap", keymap)
+                rna_keymap_ui.draw_kmi([], user, keymap, item, column, 0)
 
-        seq.iter(editor)((user, keymap, item) for user in _configuration(context, lambda configs: configs.user).to_list() for keymap, item in self.counterparts(context))
+    def hints(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
+        """Draws the keys of the user's shortcuts, as an item of a layout."""
+        for _, item in self.counterparts(context):
+            layout.template_event_from_keymap_item(item, text=item.name, translate=False)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -264,7 +267,7 @@ def resolved(addon: Addon, bindings: Bindings, /) -> Outcome[tuple[Row, ...]]:
         return mac_bindings(bindings_data) if sys.platform == "darwin" else tuple(bindings_data)
 
     def pie(call: OperatorCall) -> bool:
-        return isinstance(call.operator, PopupTarget) and call.operator.kind is PopupKind.PIE
+        return isinstance(call.operator, PopupClass | PopupTarget) and call.operator.kind is PopupKind.PIE
 
     calls = tuple((chord, OperatorCall.of(target)) for chord, target in bindings)
     requires_roles = any(isinstance(chord["type"], MouseButton) or ("value" not in chord and pie(call)) for chord, call in calls)

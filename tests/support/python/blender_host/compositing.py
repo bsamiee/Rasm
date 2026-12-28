@@ -4,44 +4,88 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 
 import bpy
+from expression import Option
 import msgspec
 import numpy
 from numpy.typing import NDArray
+import OpenImageIO
+import PyOpenColorIO
 import pytest
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import passthrough_sockets
-from rasm.compositing.effects.inputs import entered
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Entry
-from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.effects.catalog import SceneEffects
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.rna.values import Value
+from rasm.rasters.frames import Raster
+from rasm.rasters.sampling.integration import Precision
+from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import add_effect
-from rasm.render.previews.objects import CameraPose
 from rasm.render.previews.scene import PreviewScene
+from rasm.render.previews.studio import CameraPose
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class EffectPlacement(msgspec.Struct, frozen=True):
-    """Places effects of an extension's catalog on a scene."""
+    """Places effects of an extension's catalog on a scene, and finds what was placed."""
 
     extension: Extension
     addon: Addon
-    catalog: SceneEffects
+    commands: EffectCommands
+
+    def on(self, scene: bpy.types.Scene, /) -> SceneEffects:
+        """Find the effects of a scene."""
+        return self.commands.on(self.addon, scene)
+
+    def held(self, entry: bpy.types.SceneCompositorEffect, /) -> PlacedEffect:
+        """Find what a scene effect runs."""
+        scene = entry.id_data
+        assert isinstance(scene, bpy.types.Scene)
+        return settled(self.on(scene).find(entry.name))
 
     def __call__(
         self, scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Identifier, Value] | None = None
     ) -> bpy.types.SceneCompositorEffect:
         """Place an effect holding `record`, or what the scene gives it, then set input `values` by key."""
         entry = self.extension.vendored(Entry)(settled(effect.seeded(scene)) if record is None else record)
-        placed = settled(self.catalog.placed(self.addon, scene, effect, entry))
+        placed = settled(self.on(scene).place(entry))
         if values is not None:
-            settled(self.extension.vendored(entered)(self.addon, placed, values))
-        return placed
+            settled(placed.enter(values))
+        assert isinstance(placed.owner, bpy.types.SceneCompositorEffect)
+        return placed.owner
+
+
+class EffectPreparation(msgspec.Struct, frozen=True):
+    """Works a staged effect out over a plane of pixels, outside the compositor."""
+
+    extension: Extension
+    addon: Addon
+    scene: bpy.types.Scene
+    config: PyOpenColorIO.Config
+
+    def __call__(self, effect: CompositorEffect[StagedEffect], plane: NDArray[numpy.float32], values: Mapping[Identifier, Value], precision: Precision | None = None, /) -> Outcome[Option[Prepared]]:
+        """Prepare the effect with these input values by key, every other control at its default."""
+        frames = self.extension.module(Raster.__module__)
+        raster = frames.Raster(bounds=frames.Rectangle(), shape=plane.shape[:2])
+        plain = self.extension.vendored(Entry)(effect.record())
+        held = {**effect.values(plain), **values}
+        stage = self.extension.vendored(Stage)(
+            addon=self.addon,
+            name=effect.title,
+            values=held,
+            config=self.config,
+            image=OpenImageIO.ImageBuf(plane),
+            rasters=(raster, raster),
+            scene=self.scene,
+            precision=self.extension.vendored(Precision)() if precision is None else precision,
+        )
+        return effect.filled(plain, held).bind(lambda entry: entry.record.prepare(stage))
 
 
 class PreviewSampler(msgspec.Struct, frozen=True):
@@ -94,4 +138,4 @@ def sampler(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectPlacement", "PreviewSampler"]
+__all__ = ["EffectPlacement", "EffectPreparation", "PreviewSampler"]

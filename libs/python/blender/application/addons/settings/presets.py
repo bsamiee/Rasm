@@ -93,7 +93,8 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         """Decodes and validates a file using a cache keyed by file identity and timestamps, passing stock records through directly."""
         match source:
             case Path():
-                return revision(source).map(self._read_for).default_with(partial(self._opened, source)).bind(self.validated or Ok)
+                read = revision(source).map(self._read_for).default_with(partial(self._opened, source))
+                return read if self.validated is None else read.bind(self.validated)
             case _:
                 return Ok(source)
 

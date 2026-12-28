@@ -1,10 +1,17 @@
-"""Compositor look-up tables for sampled OCIO transforms."""
+"""Look-up tables in the compositor: transforms sampled into node tables, and files read again once they change."""
 
+import atexit
 from collections.abc import Mapping
+from functools import cache, partial
+import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 from typing import Annotated, Final
 
 import bpy
 from expression import Ok, Some
+from expression.extra.result import catch
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -20,9 +27,22 @@ from rasm.nodes.settings.curves import Points
 from rasm.nodes.settings.images import image_texture
 from rasm.rasters.color.lattices import Lattice, Logarithmic, Rational, Uniform
 from rasm.rasters.color.processors import converted, processor
-from rasm.records.faults import Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class LutSession:
+    """Per-session LUT modification stamps, active OCIO-bypass aliases, and managed temporary alias folder."""
+
+    __slots__ = ("files", "folder")
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.files: dict[str, tuple[tuple[int, int, int, int, int], str]] = {}
+
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -112,6 +132,54 @@ def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, 
     return processor(config, transform_op).map(tables)
 
 
+@cache
+def _session() -> LutSession:
+    base = Path(bpy.app.tempdir) if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
+    folder = TemporaryDirectory(prefix="luts_", dir=base)
+    atexit.register(folder.cleanup)
+    return LutSession(Path(folder.name))
+
+
+def reloaded(path: str, config: PyOpenColorIO.Config, /) -> Outcome[str]:
+    """Returns a resolved LUT path bypassing OCIO's C++ file cache on disk changes via stamp-keyed session aliases without global cache eviction."""
+    resolved, session = Path(bpy.path.abspath(path)).resolve(), _session()
+    name = str(resolved)
+
+    def link_alias(alias: Path) -> Outcome[str]:
+        if alias.exists():
+            return Ok(str(alias))
+        return (
+            catch(os.symlink, exception=OSError)(resolved, alias)
+            .or_else_with(lambda _: catch(os.link, exception=OSError)(resolved, alias))
+            .or_else_with(lambda _: catch(shutil.copy2, exception=OSError)(resolved, alias))
+            .map(lambda _: str(alias))
+            .map_error(partial(Fault.of, Reason.UNWRITABLE, alias))
+        )
+
+    def held(status: os.stat_result) -> Outcome[str]:
+        stamp = (status.st_dev, status.st_ino, status.st_mtime_ns, status.st_ctime_ns, status.st_size)
+        match session.files.get(name):
+            case None:
+                session.files[name] = stamp, name
+                return Ok(name)
+            case previous, active if previous == stamp:
+                return Ok(active)
+            case _, prior_alias:
+                pass
+        config.clearProcessorCache()
+        alias = session.folder / f"{content_hash(LutSession, name, stamp).hex()}{resolved.suffix}"
+
+        def record(active: str) -> str:
+            if prior_alias not in {name, active}:
+                Path(prior_alias).unlink(missing_ok=True)
+            session.files[name] = stamp, active
+            return active
+
+        return link_alias(alias).bind(lambda active: catch(record, exception=OSError)(active).map_error(partial(Fault.of, Reason.UNWRITABLE, alias)))
+
+    return catch(resolved.stat, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, resolved)).bind(held)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TILES", "curved", "latticed", "tabled"]
+__all__ = ["TILES", "curved", "latticed", "reloaded", "tabled"]

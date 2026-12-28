@@ -2,7 +2,7 @@
 
 #include "constituents.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -24,7 +24,7 @@ constexpr constant float wrinkle_spacing = 2.0155F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_tie {
+typedef struct SUBJECT(form) material_tie {
     packed_float2 place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the eyelet, nail, knot or sealed corner");
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance to the next one like it, to the right and down, 0 for one alone. Each comes round with a repeating tile")
         USUAL(0.0F, 2.0F);
@@ -34,7 +34,7 @@ typedef struct material_tie {
 
 ROWS(material_tie);
 
-typedef struct material_taut_line {
+typedef struct SUBJECT(form) material_taut_line {
     packed_float2 from PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point the line starts at, the side slack folds sag away from");
     packed_float2 to PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point it ends at");
 #ifdef __METAL_VERSION__
@@ -44,7 +44,7 @@ typedef struct material_taut_line {
 #endif
 } material_taut_line;
 
-typedef struct material_slack {
+typedef struct SUBJECT(form) material_slack {
     material_taut_line lines MEANING("Two lines pulled tight, the sheet hanging in folds between them")[2];
     float excess PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Length of the sheet between the lines past the distance between them, 0 for a taut one") USUAL(0.0F, 0.05F);
     float carried PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Stretch left along the folds, which crowds them as it grows") USUAL(0.005F, 0.1F);
@@ -58,7 +58,7 @@ typedef struct material_slack {
 
 ROWS(material_slack);
 
-typedef struct ROLE(finish, 0.3F) material_tension {
+typedef struct ROLE(finish, 0.3F) SUBJECT(form) material_tension {
     material_tie_rows ties MEANING("Places that hold the sheet");
     material_slack_rows slacks MEANING("Places where it was left loose");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of the sheet once drawn, which a wrinkle's width follows, 0 for a sheet left alone") USUAL(0.00001F, 0.001F);

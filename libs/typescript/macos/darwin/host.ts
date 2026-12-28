@@ -1,4 +1,4 @@
-import { Context, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Context, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
 import { DarwinNotifications } from '#/notifications';
@@ -18,13 +18,12 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
                 const value = new Int32Array(1);
                 return checkErrno(call('memory', functions.sysctlbyname, name), () => functions.sysctlbyname(name, value, BigUint64Array.of(BigInt(value.byteLength)), null, 0n)).pipe(Effect.map(() => value[0] ?? 0));
             });
+        const thermalRegistration = yield* notifications.register(notify.kOSThermalNotificationPressureLevelName).pipe(Scope.provide(yield* Effect.scope), Effect.cached);
         const readers = {
             memory: Effect.all({ pressure: sysctl('kern.memorystatus_vm_pressure_level').pipe(Effect.flatMap((level) => Ffi.decodeEnum(dispatch_source_memorypressure_flags_t, level, call('memory', functions.sysctlbyname, 'kern.memorystatus_vm_pressure_level')))), freePercentage: sysctl('kern.memorystatus_level') }),
-            thermal: Effect.scoped(
-                notifications.register(notify.kOSThermalNotificationPressureLevelName).pipe(
-                    Effect.flatMap(({ state }) => state),
-                    Effect.flatMap((level) => Ffi.decodeEnum(OSThermalPressureLevel, Number(level), call('thermal', functions.notify_get_state, notify.kOSThermalNotificationPressureLevelName))),
-                ),
+            thermal: thermalRegistration.pipe(
+                Effect.flatMap(({ state }) => state),
+                Effect.flatMap((level) => Ffi.decodeEnum(OSThermalPressureLevel, Number(level), call('thermal', functions.notify_get_state, notify.kOSThermalNotificationPressureLevelName))),
             ),
             loadAdvisory: Effect.gen(function* () {
                 const called = call('loadAdvisory', functions.IOCopySystemLoadAdvisoryDetailed);
@@ -58,30 +57,59 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
                 };
             }).pipe(Effect.scoped),
         };
-        const pressure = Effect.all(Struct.omit(readers, ['power']));
-        const state = Effect.all(readers);
-        const watchState = <A, E>(method: string, names: readonly string[], read: Effect.Effect<A, E>) =>
+        const signals = { memory: Effect.result(readers.memory), thermal: Effect.result(readers.thermal), loadAdvisory: Effect.result(readers.loadAdvisory), lowPowerMode: readers.lowPowerMode };
+        const snapshot = Effect.all(signals);
+        const full = Effect.all({ ...signals, power: readers.power });
+        const report = ({ lowPowerMode, ...levels }: Effect.Success<typeof snapshot>) => {
+            const { memory, thermal, loadAdvisory } = levels;
+            const failures = Record.map(Record.getFailures<string, unknown, PlatformError.PlatformError>(levels), (error) => error.message);
+            return {
+                lowPowerMode,
+                ...(Result.isSuccess(memory) && { memory: memory.success }),
+                ...(Result.isSuccess(thermal) && { thermal: thermal.success }),
+                ...(Result.isSuccess(loadAdvisory) && { loadAdvisory: loadAdvisory.success }),
+                ...(!Record.isEmptyRecord(failures) && { failures }),
+            };
+        };
+        const withPower = ({ power, ...levels }: Effect.Success<typeof full>) => ({ ...report(levels), power });
+        const watchState = <A extends Effect.Success<typeof snapshot>, E>(method: string, names: readonly string[], read: Effect.Effect<A, E>) =>
             Stream.unwrap(
                 Effect.gen(function* () {
-                    const relayName = `${module}/${SecureRandom.uuidV7Unsafe()}`;
-                    const posted = yield* notifications.watch([relayName, ...names]);
-                    yield* Effect.acquireRelease(Effect.sync(() => functions.darwin_low_power_mode_observe(relayName)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(method, functions.darwin_low_power_mode_observe, relayName) }))), (observer) =>
+                    const relay = `${module}/${SecureRandom.uuidV7Unsafe()}`;
+                    const memory = `${relay}/memory`;
+                    const updates: Record.ReadonlyRecord<string, Effect.Effect<Partial<Effect.Success<typeof full>>>> = {
+                        [memory]: Effect.bindTo(signals.memory, 'memory'),
+                        [relay]: Effect.bindTo(signals.lowPowerMode, 'lowPowerMode'),
+                        [notify.kIOSystemLoadAdvisoryNotifyName]: Effect.bindTo(signals.loadAdvisory, 'loadAdvisory'),
+                        [notify.kOSThermalNotificationPressureLevelName]: Effect.bindTo(signals.thermal, 'thermal'),
+                    };
+                    const posted = yield* notifications.watch([memory, relay, ...names]);
+                    yield* Effect.acquireRelease(Effect.sync(() => functions.darwin_low_power_mode_observe(relay)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(method, functions.darwin_low_power_mode_observe, relay) }))), (observer) =>
                         Effect.sync(() => functions.darwin_low_power_mode_stop(observer)),
                     );
-                    yield* notifications.relay(relayName, { _tag: 'MemoryPressure', levels: Struct.keys(dispatch_source_memorypressure_flags_t) });
-                    return read.pipe(Stream.fromEffect, Stream.concat(Stream.mapEffect(posted, () => read)), Stream.changes);
+                    yield* notifications.relay(memory, { _tag: 'MemoryPressure', levels: Struct.keys(dispatch_source_memorypressure_flags_t) });
+                    const initial = yield* read;
+                    const power = Effect.bindTo(readers.power, 'power');
+                    return posted.pipe(Stream.scanEffect(() => initial, (current, name) => Effect.map(updates[name] ?? power, (patch) => ({ ...current, ...patch }))));
                 }),
             );
-        return { ...readers, pressure, state, pressureChanges: watchState('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, notify.kOSThermalNotificationPressureLevelName], pressure), changes: watchState('changes', Record.values(notify), state) };
+        return {
+            ...readers,
+            pressure: Effect.map(snapshot, report),
+            state: Effect.map(full, withPower),
+            pressureChanges: watchState('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, notify.kOSThermalNotificationPressureLevelName], snapshot).pipe(Stream.map(report), Stream.changes),
+            changes: watchState('changes', Record.values(notify), full).pipe(Stream.map(withPower), Stream.changes),
+        };
     }),
 }) {
     static readonly layerNoDeps = Layer.effect(this, this.make);
     static readonly layer = this.layerNoDeps.pipe(Layer.provide([DarwinNotifications.layer, Ffi.layer]));
     static readonly Pressure = Schema.Struct({
-        memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural }),
-        thermal: Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel)),
-        loadAdvisory: Schema.Record(Schema.String, Schema.Literals(Struct.keys(sdk.enumerations.IOSystemLoadAdvisoryLevel))),
+        memory: Schema.optionalKey(Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural })),
+        thermal: Schema.optionalKey(Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel))),
+        loadAdvisory: Schema.optionalKey(Schema.Record(Schema.String, Schema.Literals(Struct.keys(sdk.enumerations.IOSystemLoadAdvisoryLevel)))),
         lowPowerMode: Schema.Boolean,
+        failures: Schema.optionalKey(Schema.Struct(Struct.Record(['memory', 'thermal', 'loadAdvisory'], Schema.optionalKey(Schema.String)))),
     });
 }
 

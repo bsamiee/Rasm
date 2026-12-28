@@ -1,11 +1,10 @@
 """An object read once as it renders, and the texels of its UDIM tiles: where each lies, what it belongs to, and what is painted on it."""
 
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack
-from enum import StrEnum
 from functools import cache, cached_property, partial
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Final, Literal, override, Self
 
 import bpy
 from expression import Error, identity, Ok
@@ -15,14 +14,15 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.evaluation.arrays import member_values
 from rasm.datablocks.evaluation.geometry import attribute_values, evaluated_mesh
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.progress import run_steps
 from rasm.records.transactions import unwrap
-from rasm.textures.geometry import MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Space
+from rasm.textures.geometry import MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Openness, Space
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import Window
 from rasm.textures.materials.programs import Atlas
@@ -35,24 +35,17 @@ _SURFACES: Final = frozenset(("CURVE", "FONT", "MESH", "META", "SURFACE"))
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class SurfaceSpace(StrEnum):
-    """Axes in which the material is patterned over a mesh."""
-
-    OBJECT = "Object"
-    WORLD = "World"
-
-
 class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Top-first planes of one UDIM tile of an object, which nothing writes to once they are read.
 
     - `uv_map`: Layer on the evaluated geometry
     - `corner`: UV under the lower left corner
     - `pitch`: Meters a texel spans on the median of the covered area
-    - `positions`: Points in the chosen frame in meters, coverage in the fourth lane
-    - `charts`: Chart numbers from 1, 0 outside the charts
-    - `slots`: Material slot of each texel counted from 1, 0 outside the charts
+    - `positions`: Points in the chosen frame in meters, coverage in the fourth lane. It is below 0 where a texel past the border of a chart shows the surface go on
+    - `charts`: Chart numbers from 1, 0 where nothing lies
+    - `slots`: Material slot of each texel counted from 1, 0 where nothing lies
     - `mesh`: Principal curvatures in 1/m and scene openness where a reach was supplied
-    - `attributes`: What is painted on the mesh by name, colors in linear Rec.709 with their alpha, 0 outside the charts
+    - `attributes`: What is painted on the mesh by name, each plane formed when it is first asked for. Colors are in linear Rec.709 with their alpha, and it is 0 where nothing lies
     """
 
     receiver: bpy.types.Object
@@ -72,22 +65,95 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
         return rows, columns
 
     @cached_property
-    def atlas(self) -> Callable[[frozenset[int], float | None], Atlas]:
-        """Gives the texels of some material slots at a stated or measured pitch, one object for each choice, as a device keeps its planes for as long as that object lives."""
-        positions, charts, slots, measured = self.positions, self.charts, self.slots, self.pitch
+    def atlas(self) -> Callable[[tuple[frozenset[int], ...], float | None], Atlas]:
+        """Gives the texels at a stated or measured pitch, those of each group of material slots under a number from 1, or without numbers where one group holds them all.
+
+        One group of choices is one value, as a device keeps its planes for as long as that value lives.
+        """
+        positions, charts, slots, measured, last = self.positions, self.charts, self.slots, self.pitch, int(self.slots.max())
         laid = partial(Atlas, uv_map=self.uv_map, given={} if self.mesh is None else {"mesh": self.mesh})
 
         @cache
-        def worn(chosen: frozenset[int], pitch: float | None, /) -> Atlas:
-            held = numpy.isin(slots, [slot + 1 for slot in chosen])
-            spacing = measured if pitch is None else pitch
-            if numpy.array_equal(held, charts > 0):
-                return laid(positions, charts, spacing)
-            covered = positions.copy()
-            covered[..., 3] *= held
-            return laid(covered, charts * held, spacing)
+        def grouped(groups: tuple[frozenset[int], ...], pitch: float | None, /) -> Atlas:
+            numbers = numpy.zeros(last + 1, numpy.uint32)
+            for number, group in enumerate(groups, 1):
+                numbers[[slot + 1 for slot in group]] = number
+            apart = len(groups) > 1 or not numbers[numpy.unique(slots[slots > 0])].all()
+            return laid(positions, charts, measured if pitch is None else pitch, slots=numbers[slots] if apart else None)
 
-        return worn
+        return grouped
+
+
+class _Painted(Mapping[str, Plane]):
+    """Planes by name, each formed when it is first asked for and kept."""
+
+    def __init__(self, names: Iterable[str], form: Callable[[str], Plane], /) -> None:
+        """Takes the names there are and what forms one."""
+        self._names, self._form = tuple(names), cache(form)
+
+    @override
+    def __getitem__(self, name: str) -> Plane:
+        if name not in self._names:
+            raise KeyError(name)
+        return self._form(name)
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._names)
+
+    @override
+    def __len__(self) -> int:
+        return len(self._names)
+
+
+class _Paint(msgspec.Struct, frozen=True, eq=False):
+    """Everything painted on a mesh by the elements that hold it, colors in linear Rec.709.
+
+    - `rows`: Row of the element behind each corner of each triangle, by the domain of that element
+    - `attributes`: Domain and values of each attribute that holds one to four numbers
+    - `groups`: Number of each vertex group
+    - `weights`: Vertex, group and weight, one to a column
+    """
+
+    rows: Mapping[str, NDArray[numpy.int32]]
+    attributes: Mapping[str, tuple[str, NDArray[numpy.float32]]]
+    groups: Mapping[str, int]
+    weights: NDArray[numpy.float64]
+    vertices: int
+
+    @classmethod
+    def of(cls, receiver: bpy.types.Object, mesh: bpy.types.Mesh, rows: Mapping[str, NDArray[numpy.int32]], wanted: Collection[str] | None, /) -> Self:
+        """Copies the attributes of an evaluated mesh and the vertex groups wanted, or all of them where `None` is."""
+        linear = numpy.array([Color(axis).from_scene_linear_to_rec709_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
+
+        def lanes(attribute: bpy.types.Attribute, /) -> NDArray[numpy.float32]:
+            values = attribute_values(attribute)
+            held = values.reshape(len(values), -1).astype(numpy.float32)
+            if isinstance(attribute, bpy.types.FloatColorAttribute | bpy.types.ByteColorAttribute):
+                held[:, :3] = held[:, :3] @ linear
+            return held
+
+        numbers = (item for item in mesh.attributes if item.domain in rows and not item.name.startswith(".") and not isinstance(item, bpy.types.StringAttribute))
+        read = {item.name: (item.domain, lanes(item)) for item in numbers}
+        groups = {group.name: group.index for group in receiver.vertex_groups if wanted is None or group.name in wanted}
+        kept = frozenset(groups.values())
+        weights = [(vertex.index, held.group, held.weight) for vertex in mesh.vertices for held in vertex.groups if held.group in kept] if groups else []
+        return cls(rows, {name: held for name, held in read.items() if held[1].shape[1] <= 4}, groups, numpy.array(weights, numpy.float64).reshape(-1, 3).T, len(mesh.vertices))
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Attributes, then the vertex groups that share the name of none."""
+        return (*self.attributes, *(name for name in self.groups if name not in self.attributes))
+
+    def corners(self, name: str, triangles: NDArray[numpy.integer], /) -> Plane:
+        """Reads what is painted at the three corners of some triangles."""
+        if name in self.attributes:
+            domain, values = self.attributes[name]
+            return values[self.rows[domain][triangles]]
+        vertices, groups, weights = self.weights
+        held, values = groups == self.groups[name], numpy.zeros((self.vertices, 1), numpy.float32)
+        values[vertices[held].astype(numpy.int64), 0] = weights[held]
+        return values[self.rows["POINT"][triangles]]
 
 
 class _Unwrapped(MeshBody, frozen=True, kw_only=True, eq=False):
@@ -101,9 +167,7 @@ class _Unwrapped(MeshBody, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, mesh: bpy.types.Mesh, uv_map: bpy.types.MeshUVLoopLayer, rows: Mapping[str, NDArray[numpy.int32]], stretch: NDArray[numpy.float64], slots: int, /) -> Self:
         """Reads a mesh, a face past the last slot wearing that one as it does in a render."""
-        normals, coordinates = (numpy.empty((len(mesh.loops), lanes), numpy.float32) for lanes in (3, 2))
-        mesh.corner_normals.foreach_get("vector", normals.ravel())
-        uv_map.uv.foreach_get("vector", coordinates.ravel())
+        normals, coordinates = member_values(mesh, "corner_normals", "vector", numpy.float32), member_values(uv_map, "uv", "vector", numpy.float32)
         worn = numpy.clip(rows["slot"], 0, max(slots - 1, 0)).astype(numpy.uint32)
         body = _body(mesh, rows, stretch)
         return cls(positions=body.positions, triangles=body.triangles, normals=normals[rows["CORNER"]], coordinates=coordinates[rows["CORNER"]], slots=worn, frame=stretch)
@@ -135,10 +199,11 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     _origin: NDArray[numpy.float32]
     _placed: NDArray[numpy.float64]
     _mesh: _Unwrapped
-    _painted: Mapping[str, NDArray[numpy.float32]]
+    _paint: _Paint
     _shape: MeshShape
     _scene: MeshScene
-    _sheltered: tuple[float, int, ContentHash] | None
+    _sheltered: tuple[Openness, ContentHash] | None
+    _identities: dict[int, ContentHash] = msgspec.field(default_factory=dict)
 
     @classmethod
     def read(
@@ -148,23 +213,24 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         /,
         *,
         uv_map: str = "",
-        space: SurfaceSpace = SurfaceSpace.OBJECT,
-        attributes: Iterable[str] = (),
+        space: Literal["OBJECT", "WORLD"] = "OBJECT",
         reach: float | None = None,
-        samples: int = 64,
+        error: float = 0.02,
         excluded: Iterable[bpy.types.Object] = (),
+        groups: Collection[str] | None = None,
     ) -> Outcome[Self]:
         """Reads the mesh of an object with its modifiers as they render, its slots, its UV map and what is painted on it.
 
-        Vertex groups count as painted, and a name the mesh lacks is left out. With a `reach` in meters
-        the object is measured among everything else a render shows, apart from what is `excluded`.
+        Vertex groups count as painted, all of them or those named in `groups`, as Blender gives their
+        weights one vertex at a time. With a `reach` in meters the object is measured among everything
+        else a render shows, apart from what is `excluded`, to an `error` in the share of the sky each place sees.
 
         Returns:
-            The object, or the fault of its mesh, its UV map or an attribute that holds no numbers.
+            The object, or the fault of its mesh or its UV map.
         """
         if (scene := context.scene) is None or (layer := context.view_layer) is None:
             return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-        unit, names, left = length_scale(scene.unit_settings), tuple(dict.fromkeys(attributes)), frozenset(excluded)
+        unit, left = length_scale(scene.unit_settings), frozenset(excluded)
 
         def measured() -> Outcome[Self]:
             with ExitStack() as scope:
@@ -186,9 +252,8 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             tiles = body.tiles
             if not tiles:
                 return Error(Fault.of(Reason.ABSENT, receiver, member=f"faces on the UDIM tiles of {held.name}"))
-            whole = space is SurfaceSpace.WORLD
+            whole = space == "WORLD"
             frame = numpy.diag((unit, unit, unit, 1.0)) if whole else _metered(placed, matrix.translation, unit)
-            painted = accumulated(_painted(receiver, mesh, rows, name).map(lambda values, name=name: (name, values)) for name in names)
             made = partial(
                 cls,
                 receiver=receiver,
@@ -200,26 +265,23 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 _origin=numpy.asarray((*matrix.translation, 0.0) if whole else (0.0,) * 4, numpy.float32) * unit,
                 _placed=_split(matrix, Vector(), unit)[1],
                 _mesh=body,
+                _paint=_Paint.of(receiver, mesh, rows, groups),
+                _sheltered=None if reach is None else (Openness(reach=reach, error=error), _surroundings(((body, placed), *around))),
             )
-            return combined(painted, _scene(((body, placed), *around))).map(
-                lambda values, scene: made(
-                    _painted={name: lanes for name, lanes in values if lanes is not None},
-                    _shape=scene[0],
-                    _scene=scene[1],
-                    _sheltered=None if reach is None else (reach, samples, _surroundings(((body, placed), *around))),
-                )
-            )
+            return _scene(((body, placed), *around)).map(lambda held: made(_shape=held[0], _scene=held[1]))
 
         return bpy_call(receiver, measured).bind(identity)
 
     # --- [TEXELS]
 
-    def domain(self, tile: int, shape: tuple[int, int], /) -> Outcome[SurfaceDomain]:
+    def domain(self, tile: int, shape: tuple[int, int], /, *, reach: int = 0) -> Outcome[SurfaceDomain]:
         """Finds the texels of one tile without stopping between its bands."""
-        return run_steps(self.measuring(tile, shape))
+        return run_steps(self.measuring(tile, shape, reach=reach))
 
-    def measuring(self, tile: int, shape: tuple[int, int], /) -> Generator[float, None, Outcome[SurfaceDomain]]:
-        """Finds where every texel of one UDIM tile lies, its chart, its slot, what is painted there and, where a reach was given, how far it is sheltered.
+    def measuring(self, tile: int, shape: tuple[int, int], /, *, reach: int = 0) -> Generator[float, None, Outcome[SurfaceDomain]]:
+        """Finds where every texel of one UDIM tile lies, its chart, its slot and, for an object read among others, how far it is sheltered.
+
+        Texels past the border of a chart, `reach` of them, show the surface where it goes on across the seam.
 
         Returns:
             Planes of `shape` rows and columns, or a fault for a tile without faces.
@@ -230,77 +292,95 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         rows, columns = shape
         corner = _corner(tile)
         charts, slots = numpy.zeros((2, rows, columns), numpy.uint32)
-        positions, mesh = numpy.zeros((rows, columns, 4), numpy.float32), None if self._sheltered is None else numpy.zeros((rows, columns, 4), numpy.float32)
-        painted = {name: numpy.zeros((rows, columns, values.shape[-1]), numpy.float32) for name, values in self._painted.items()}
-        laid = self._shape.atlas(shape, corner=corner)
+        positions, mesh = numpy.zeros((rows, columns, 4), numpy.float32), None if self._sheltered is None else numpy.ones((rows, columns, 4), numpy.float32)
+        laid = self._shape.atlas(shape, corner=corner, reach=reach)
         for window in Window.cut(shape, (max(1, _BAND // columns), columns)):
             band = slice(window.top, window.top + window.height)
             match laid.bind(partial(self._found, window, max(1.0, min(shape) / 1024.0))):
                 case Error(faults):
                     return Error(faults)
-                case Ok((numbers, triangles, shares, points, form)):
-                    covered = numbers > 0
-                    charts[band], slots[band][covered], positions[band][covered] = numbers, self._mesh.slots[triangles] + 1, points + self._origin
-                    for name, values in self._painted.items():
-                        painted[name][band][covered] = (values[triangles] * shares).sum(axis=1)
-                    if mesh is not None:
-                        mesh[band][covered] = form
+                case Ok((sites, numbers, points, form)):
+                    there = sites["coverage"] != 0.0
+                    charts[band], slots[band][there], positions[band][there] = numbers, self._mesh.slots[sites["triangle"][there]] + 1, points + self._origin
+                    if mesh is not None and form is not None:
+                        mesh[band][..., :3] = form
             yield (window.top + window.height) / rows
 
         def described(atlas: MeshAtlas, /) -> Outcome[SurfaceDomain]:
             if not charts.any():
                 return Error(Fault.of(Reason.ABSENT, self.receiver, member=f"faces on UDIM tile {tile}"))
-            for plane in (charts, slots, positions, *painted.values(), *(() if mesh is None else (mesh,))):
+            for plane in (charts, slots, positions, *(() if mesh is None else (mesh,))):
                 plane.setflags(write=False)
             return Ok(
                 SurfaceDomain(
-                    receiver=self.receiver, uv_map=self.uv_map, corner=corner, pitch=atlas.pitch, positions=positions, charts=charts, slots=slots, mesh=mesh, attributes=MappingProxyType(painted)
+                    receiver=self.receiver,
+                    uv_map=self.uv_map,
+                    corner=corner,
+                    pitch=atlas.pitch,
+                    positions=positions,
+                    charts=charts,
+                    slots=slots,
+                    mesh=mesh,
+                    attributes=_Painted(self._paint.names, partial(self._painted, atlas)),
                 )
             )
 
         return laid.bind(described)
 
-    def _found(self, window: Window, finest: float, atlas: MeshAtlas, /) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32], Plane, Plane, Plane | None]]:
-        """Measures the covered texels of one window.
+    def _painted(self, atlas: MeshAtlas, name: str, /) -> Plane:
+        """Forms the plane of one attribute from the corners of the triangle under each texel."""
+        rows, columns = atlas.shape
+        plane = numpy.zeros((rows, columns, self._paint.corners(name, numpy.zeros(1, numpy.int64)).shape[-1]), numpy.float32)
+        for window in Window.cut(atlas.shape, (max(1, _BAND // columns), columns)):
+            sites, _ = unwrap(atlas.sites((window.left, window.top, window.width, window.height)))
+            there = sites["coverage"] != 0.0
+            inner = sites[there]
+            shares = numpy.column_stack((1.0 - inner["weights"].sum(axis=1), inner["weights"]))[..., None]
+            plane[window.top : window.top + window.height][there] = (self._paint.corners(name, inner["triangle"]) * shares).sum(axis=1)
+        plane.setflags(write=False)
+        return plane
+
+    def _found(self, window: Window, finest: float, atlas: MeshAtlas, /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32], Plane, Plane | None]]:
+        """Measures one window.
 
         Returns:
-            Charts of the window, then for each covered texel its triangle, the shares of the three corners, its place, and its curvatures and openness.
+            Sites and charts of the window, the place of each site there is, and curvatures with openness.
         """
+        part = (window.left, window.top, window.width, window.height)
 
-        def measured(sites: NDArray[numpy.void], charts: NDArray[numpy.uint32], /) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32], Plane, Plane, Plane | None]]:
-            inner = sites[charts > 0]
-            weights = inner["weights"]
-            shares = numpy.column_stack((1.0 - weights.sum(axis=1), weights))[..., None]
-            if not len(inner):
-                return Ok((charts, inner["triangle"], shares, numpy.empty((0, 4), numpy.float32), numpy.empty((0, 4), numpy.float32)))
-            return combined(self._scene.positions(inner, space=self._space), Ok(None) if self._sheltered is None else formed(inner, *self._sheltered[:2])).map(
-                lambda points, form: (charts, inner["triangle"], shares, points, form)
-            )
+        def formed(asked: Openness, /) -> Outcome[Plane]:
+            measures = combined(atlas.curvature((finest * atlas.pitch,), part), atlas.openness(self._scene, asked, part))
+            return measures.map(lambda curved, sky: numpy.concatenate((curved[0], sky[0][..., 3:]), axis=-1))
 
-        def formed(sites: NDArray[numpy.void], reach: float, samples: int, /) -> Outcome[Plane]:
-            measures = combined(self._scene.curvature(sites, (finest * atlas.pitch,)), self._scene.openness(sites, reach=reach, samples=samples))
-            return measures.map(lambda curved, sky: numpy.column_stack((curved[0][0], sky[0][:, 3], numpy.ones(len(sites), numpy.float32))))
+        def placed(sites: NDArray[numpy.void], charts: NDArray[numpy.uint32], /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32], Plane, Plane | None]]:
+            points = self._scene.positions(sites[sites["coverage"] != 0.0], space=self._space)
+            return combined(points, Ok(None) if self._sheltered is None else formed(self._sheltered[0])).map(lambda places, form: (sites, charts, places, form))
 
-        return atlas.sites((window.left, window.top, window.width, window.height)).bind(lambda found: measured(*found))
+        return atlas.sites(part).bind(lambda found: placed(*found))
 
     # --- [IDENTITY]
 
     def blank(self, tile: int, /) -> SurfaceDomain:
-        """One texel for each slot on a tile, with what is painted at 0, for what is decided before any texel is measured."""
-        numbers = numpy.array([sorted(slot + 1 for slot in self.tiles[tile])], numpy.uint32)
-        lanes = {name: numpy.zeros((*numbers.shape, values.shape[-1]), numpy.float32) for name, values in self._painted.items()}
+        """One texel for each slot on a tile, with what is painted there as the corners of its triangles hold it, for what is decided before any texel is measured."""
+        there = numpy.flatnonzero(self._there(tile))
+        numbers = numpy.unique(self._mesh.slots[there])[None] + numpy.uint32(1)
+        lanes = _Painted(self._paint.names, lambda name: self._paint.corners(name, there))
         points = numpy.ones((*numbers.shape, 4), numpy.float32)
         return SurfaceDomain(receiver=self.receiver, uv_map=self.uv_map, corner=_corner(tile), pitch=1.0, positions=points, charts=numpy.ones_like(numbers), slots=numbers, attributes=lanes)
 
     def identity(self, tile: int, /) -> ContentHash:
-        """Tells what a bake of one tile reads of the object from what it read before: the faces there with their place, slot and paint, and what shelters them."""
-        mesh = self._mesh
-        local = mesh.coordinates - numpy.asarray(_corner(tile), numpy.float32)
-        there = (local.min(axis=1) < 1.0).all(axis=1) & (local.max(axis=1) > 0.0).all(axis=1)
-        faces = (mesh.positions[mesh.triangles[there]], mesh.normals[there], mesh.coordinates[there], mesh.slots[there], mesh.frame)
-        names = tuple(sorted(self._painted))
-        placed = () if self._space is Space.BODY else (self._placed,)
-        return content_hash(UnwrappedObject, self.uv_map, tile, names, self._sheltered, arrays=(*faces, *placed, *(self._painted[name][there] for name in names)))
+        """Tells what a bake of one tile reads of the object from what it read before: the faces there with their place and slot, and what shelters them. What is painted counts through the design that follows it."""
+        if tile not in self._identities:
+            mesh, there = self._mesh, self._there(tile)
+            faces = (mesh.positions[mesh.triangles[there]], mesh.normals[there], mesh.coordinates[there], mesh.slots[there], mesh.frame)
+            placed = () if self._space is Space.BODY else (self._placed,)
+            self._identities[tile] = content_hash(UnwrappedObject, self.uv_map, tile, self._sheltered, arrays=(*faces, *placed))
+        return self._identities[tile]
+
+    def _there(self, tile: int, /) -> NDArray[numpy.bool_]:
+        """Finds the triangles that reach into a tile."""
+        local = self._mesh.coordinates - numpy.asarray(_corner(tile), numpy.float32)
+        return (local.min(axis=1) < 1.0).all(axis=1) & (local.max(axis=1) > 0.0).all(axis=1)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -315,24 +395,49 @@ def evaluate_as_rendered(scope: ExitStack, scene: bpy.types.Scene, receiver: bpy
             unwrap(write(modifier, {"levels": modifier.render_levels}, scope=scope))
 
 
+def uv_density(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: str = "", /) -> Outcome[float | None]:
+    """Measures the repeats of a UV map along one meter of an object as it stands in the scene.
+
+    Returns:
+        Repeats, `None` for an object without a UV map, or a fault for a named map it lacks.
+    """
+
+    def read(mesh: bpy.types.Mesh, /) -> Outcome[float | None]:
+        active = mesh.uv_layers.active
+        name = uv_map or ("" if active is None else active.name)
+        unit = length_scale(context.scene.unit_settings) if context.scene is not None else 1.0
+        densities = uv_densities(mesh, stretch=numpy.asarray(receiver.matrix_world.to_3x3(), numpy.float64) * unit)
+        return Ok(densities.get(name)) if name in densities or not uv_map else Error(Fault.of(Reason.ABSENT, receiver, member=uv_map))
+
+    with evaluated_mesh(receiver, context.evaluated_depsgraph_get()) as held:
+        return held.bind(read)
+
+
+def uv_densities(mesh: bpy.types.Mesh, /, *, stretch: NDArray[numpy.float64] | None = None) -> dict[str, float]:
+    """Repeats of each UV map along one unit of the mesh, or of the space a 3 by 3 `stretch` maps it into, taken over its whole area."""
+
+    def spread(corners: NDArray[numpy.floating], /) -> float:
+        first, second = (numpy.pad(corners[:, end] - corners[:, 0], ((0, 0), (0, 3 - corners.shape[-1]))) for end in (1, 2))
+        return float(numpy.linalg.norm(numpy.cross(first, second), axis=-1).sum(dtype=numpy.float64))
+
+    rows, places = _corner_rows(mesh), member_values(mesh, "vertices", "co", numpy.float32)
+    area = spread((places if stretch is None else places @ stretch.T)[rows["POINT"]])
+    laid = {layer.name: spread(member_values(layer, "uv", "vector", numpy.float32)[rows["CORNER"]]) for layer in mesh.uv_layers}
+    return {name: (covered / area) ** 0.5 if area > 0.0 and covered > 0.0 else 1.0 for name, covered in laid.items()}
+
+
 # --- [MESHES]
 
 
 def _corner_rows(mesh: bpy.types.Mesh, /) -> Mapping[str, NDArray[numpy.int32]]:
     """Row of the element behind each corner of each triangle, by the domain of that element, and the material slot of each triangle."""
     mesh.calc_loop_triangles()
-    count = len(mesh.loop_triangles)
-    points, corners = numpy.empty((2, count, 3), numpy.int32)
-    faces, slots = numpy.empty((2, count), numpy.int32)
-    for member, rows in (("vertices", points), ("loops", corners), ("polygon_index", faces), ("material_index", slots)):
-        mesh.loop_triangles.foreach_get(member, rows.ravel())
+    points, corners, faces, slots = (member_values(mesh, "loop_triangles", member, numpy.int32) for member in ("vertices", "loops", "polygon_index", "material_index"))
     return {"POINT": points, "CORNER": corners, "FACE": faces[:, None].repeat(3, axis=1), "slot": slots}
 
 
 def _body(mesh: bpy.types.Mesh, rows: Mapping[str, NDArray[numpy.int32]], stretch: NDArray[numpy.float64], /) -> MeshBody:
-    points = numpy.empty((len(mesh.vertices), 3), numpy.float32)
-    mesh.vertices.foreach_get("co", points.ravel())
-    return MeshBody(positions=points, triangles=rows["POINT"].astype(numpy.uint32), frame=stretch)
+    return MeshBody(positions=member_values(mesh, "vertices", "co", numpy.float32), triangles=rows["POINT"].astype(numpy.uint32), frame=stretch)
 
 
 def _slot_materials(evaluated: bpy.types.Object, mesh: bpy.types.Mesh, /) -> tuple[bpy.types.Material | None, ...]:
@@ -340,24 +445,6 @@ def _slot_materials(evaluated: bpy.types.Object, mesh: bpy.types.Mesh, /) -> tup
     chosen = {index: slot.material for index, slot in enumerate(evaluated.material_slots) if slot.link == "OBJECT"}
     worn = (chosen.get(index, mesh.materials[index] if index < len(mesh.materials) else None) for index in range(max(len(evaluated.material_slots), len(mesh.materials))))
     return tuple(held if isinstance(held := None if material is None else material.original, bpy.types.Material) else None for material in worn)
-
-
-def _painted(receiver: bpy.types.Object, mesh: bpy.types.Mesh, rows: Mapping[str, NDArray[numpy.int32]], name: str, /) -> Outcome[NDArray[numpy.float32] | None]:
-    """Reads an attribute or vertex group at each corner of each triangle, colors in linear Rec.709, none for a name the mesh lacks."""
-    attribute, group = mesh.attributes.get(name), receiver.vertex_groups.find(name)
-    if attribute is None:
-        if group < 0:
-            return Ok(None)
-        weights = numpy.fromiter((next((held.weight for held in vertex.groups if held.group == group), 0.0) for vertex in mesh.vertices), numpy.float32, len(mesh.vertices))
-        return Ok(weights[rows["POINT"]][..., None])
-    refused = Error(Fault.of(Reason.OUTSIDE, receiver, f"{attribute.data_type} on {attribute.domain}", member=f"numbers on points, corners or faces for {name}"))
-    if attribute.domain not in rows or isinstance(attribute, bpy.types.StringAttribute):
-        return refused
-    values = attribute_values(attribute)
-    lanes = values.reshape(len(values), -1).astype(numpy.float32)
-    if isinstance(attribute, bpy.types.FloatColorAttribute | bpy.types.ByteColorAttribute):
-        lanes[:, :3] = lanes[:, :3] @ numpy.array([Color(axis).from_scene_linear_to_rec709_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
-    return Ok(lanes[rows[attribute.domain]]) if lanes.shape[1] <= 4 else refused
 
 
 def _corner(tile: int, /) -> tuple[int, int]:
@@ -438,4 +525,4 @@ def _neighbors(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SurfaceDomain", "SurfaceSpace", "UnwrappedObject", "evaluate_as_rendered"]
+__all__ = ["SurfaceDomain"]

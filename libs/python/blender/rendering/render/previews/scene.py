@@ -6,7 +6,7 @@ from functools import partial
 from typing import ClassVar
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, option, Some
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
@@ -29,18 +29,16 @@ from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.rasters.files.buffers import applied
-from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.cameras.framing import framed
-from rasm.render.capture.results import intermediate
+from rasm.render.capture.results import RENDERS
+from rasm.render.execution.engines import ENGINE_SAMPLES
 from rasm.render.execution.render import RenderCall
 from rasm.render.execution.renderers import NativeRenderer, Renderer
-from rasm.render.execution.samples import ENGINE_SAMPLES
 from rasm.render.previews.compositor import compose_preview, RoutedEntry, Staging
-from rasm.render.previews.lighting import PreviewLighting, White
-from rasm.render.previews.objects import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewMesh, SUN_OBJECT, SURFACE_OBJECTS
 from rasm.render.previews.readback import capture, Readback
+from rasm.render.previews.studio import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewLighting, PreviewMesh, SUN_OBJECT, SURFACE_OBJECTS, White
 from rasm.render.resolution.regions import RESOLUTION
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -106,7 +104,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     undone(light, partial(setattr, light, "data", data))
                     return write(light, {"data": held}).map(lambda _: None)
                 case members:
-                    return write(light, members)
+                    return write(light, members).map(lambda _: None)
 
         def surfaced(scene: bpy.types.Scene, shape: PreviewMesh) -> Outcome[None]:
             def shown(pair: tuple[bpy.types.Object, bpy.types.Mesh]) -> Outcome[None]:
@@ -174,7 +172,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def prepared(scene: bpy.types.Scene) -> Outcome[bpy.types.Scene]:
-            release.enter_context(intermediate(addon, scene))
+            release.enter_context(RENDERS[addon].hidden(scene))
             source = staging.source
             width, height = staging.size
             aspect = staging.rasters.map(lambda pair: float(pair[0].step[0] / pair[0].step[1])).default_value(1.0)
@@ -214,7 +212,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             return self.render.rendered(addon, scene, RenderCall())
 
         value = Some(addon.identifier(self.value)) if staging.value else NOTHING
-        with intermediate(addon, staging.source), self.staged(addon, staging) as staged:
+        with RENDERS[addon].hidden(staging.source), self.staged(addon, staging) as staged:
             return staged.bind(lambda scene: capture(addon, render, scene, size=staging.size, value=value))
 
     def sampled(
@@ -227,7 +225,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         viewpoint: CameraPose | bpy.types.Object | None = None,
         working: WorkingSpace | str | None = None,
         time: SceneFrame | None = None,
-        place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene, Option[tuple[Raster, Raster]]], Outcome[None]] | None = None,
+        place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene], Outcome[None]] | None = None,
     ) -> Outcome[NDArray[numpy.float32]]:
         """Renders pixels through entries and those `place` adds, using a camera viewpoint or framing an object, with an optional working-space round trip."""
         channels = pixels.shape[2]

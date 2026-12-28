@@ -26,6 +26,7 @@ final class RetainedModel: Sendable {
     }
 
     let memory = SurfaceMemory()
+    let rays = ModelRays()
     private let state = Mutex(State())
 
     func bodies(of scene: ModelScene, from pose: CameraPose, on device: any MTLDevice) throws(RenderingError) -> ModelBodies {
@@ -64,10 +65,12 @@ final class RetainedModel: Sendable {
         switch bodies.rows(changedSince: held?.bodies) {
         case nil: ()
         case let changed?:
-            try graph.prepare(buffer, onSubmission: { [self] in state.withLock { held in held.written = (buffer, bodies) } }) { graph throws(RenderingError) in
-                let rows = try graph.scratch.allocate(bodies.rows[changed].span)
-                try graph.encode(.copy(from: rows.buffer, to: buffer, size: rows.byteCount, sourceOffset: rows.offset, targetOffset: changed.lowerBound * stride), label: "Viewport.Bodies")
-            }
+            try graph.prepare(
+                buffer, onSubmission: { [self] in state.withLock { held in held.written = (buffer, bodies) } },
+                { graph throws(RenderingError) in
+                    let rows = try graph.scratch.allocate(bodies.rows[changed].span)
+                    try graph.encode(.copy(from: rows.buffer, to: buffer, size: rows.byteCount, sourceOffset: rows.offset, targetOffset: changed.lowerBound * stride), label: "Viewport.Bodies")
+                })
         }
         return buffer
     }
@@ -105,17 +108,19 @@ struct ModelDrawing {
         self.shown = .buffer(shown.buffer, offset: shown.offset)
     }
 
-    private func fullscreen(_ fragment: String, with bindings: [Pass.Binding: Pass.Argument], writing masks: [MTLColorWriteMask], state: RenderState = RenderState()) -> Pass.RenderCommand {
-        command("viewport_fullscreen_vertex", fragment, .primitives(.triangle, vertexCount: 3), fragmentBindings: bindings, writing: masks, state: state)
-    }
+    private func fullscreen(
+        _ fragment: String, with bindings: [Pass.Binding: Pass.Argument], writing masks: [MTLColorWriteMask], isColored: Bool = false, state: RenderState = RenderState()
+    ) -> Pass.RenderCommand { command("viewport_fullscreen_vertex", fragment, .primitives(.triangle, vertexCount: 3), fragmentBindings: bindings, writing: masks, isColored: isColored, state: state) }
 
     private func command(
         _ vertex: String, _ fragment: String, _ draw: Pass.Draw, vertexBindings: [Pass.Binding: Pass.Argument] = [:], fragmentBindings: [Pass.Binding: Pass.Argument],
-        writing masks: [MTLColorWriteMask], state: RenderState = RenderState()
+        writing masks: [MTLColorWriteMask], isColored: Bool = false, state: RenderState = RenderState()
     ) -> Pass.RenderCommand {
         .draw(
-            .functions(vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle), constants: [Int(viewport_section_constant_notched.rawValue): .bool(isNotched)], writeMasks: masks),
-            draw, vertexBindings: vertexBindings, fragmentBindings: fragmentBindings, state: state)
+            .functions(
+                vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle),
+                constants: [Int(viewport_section_constant_notched.rawValue): .bool(isNotched), Int(viewport_section_constant_colored.rawValue): .bool(isColored)], writeMasks: masks), draw,
+            vertexBindings: vertexBindings, fragmentBindings: fragmentBindings, state: state)
     }
 
     // --- [SURFACES]
@@ -129,18 +134,19 @@ struct ModelDrawing {
     func layer(_ index: Int, into planes: SurfacePlanes, on device: any MTLDevice) throws(RenderingError) -> Pass { try surfaces(draws.layers[index], isCut: false, into: planes, on: device) }
 
     private func surfaces(_ draw: Pass.Draw?, isCut: Bool, into planes: SurfacePlanes, on device: any MTLDevice) throws(RenderingError) -> Pass {
-        let written: [MTLColorWriteMask] = [.all, .all, .all, []]
+        let isColored = planes.colors != nil
+        let written: [MTLColorWriteMask] = [.all, .all, .all, [], .all]
         let nearer = RenderState(depthStencil: try device.depthStencilState(camera.order == .reversed ? .greater : .less, writes: true))
-        let caps = try isCut ? self.caps(writing: written, on: device) : []
+        let caps = try isCut ? self.caps(writing: written, isColored: isColored, on: device) : []
         let shown = draw.map { draw in
-            command("viewport_surface_vertex", "viewport_surface_fragment", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: written, state: nearer)
+            command("viewport_surface_vertex", "viewport_surface_fragment", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: written, isColored: isColored, state: nearer)
         }
         let commands: [Pass.RenderCommand] = caps + [shown].compactMap(\.self)
         return .render(descriptor: planes.pass(counting: isCut, empty: empty), label: "Viewport.Surfaces") { commands }
     }
 
-    private func caps(writing written: [MTLColorWriteMask], on device: any MTLDevice) throws(RenderingError) -> [Pass.RenderCommand] {
-        let counted: [MTLColorWriteMask] = [[], [], [], .all]
+    private func caps(writing written: [MTLColorWriteMask], isColored: Bool, on device: any MTLDevice) throws(RenderingError) -> [Pass.RenderCommand] {
+        let counted: [MTLColorWriteMask] = [[], [], [], .all, []]
         let filled = RenderState(depthStencil: try device.depthStencilState(.always, writes: true))
         let open = fullscreen("viewport_section_open", with: [.buffer(0): section], writing: counted)
         let solids = draws.solids.map { draw in
@@ -149,7 +155,7 @@ struct ModelDrawing {
         let curves = draws.curves.map { draw in
             command("viewport_section_curve_vertex", "viewport_section_curve", draw, vertexBindings: vertexInputs, fragmentBindings: [.buffer(1): bodies], writing: counted)
         }
-        return [open, solids, curves, fullscreen("viewport_section_fill", with: fragmentInputs, writing: written, state: filled)].compactMap(\.self)
+        return [open, solids, curves, fullscreen("viewport_section_fill", with: fragmentInputs, writing: written, isColored: isColored, state: filled)].compactMap(\.self)
     }
 
     // --- [LAYERS]
@@ -175,16 +181,19 @@ struct ModelPicture {
     let bodies: ModelBodies
     let buffer: any MTLBuffer
     let shares: ModelShares
+    let rays: SurfaceRays?
     let retained: RetainedModel
     let session: ComputeEffectSession
 
-    func drawn(from pose: CameraPose, width: Int, height: Int, pixel: Float, graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, camera: Camera) {
+    func drawn(
+        from pose: CameraPose, face: Int = 0, width: Int, height: Int, pixel: Float, graph: inout PassGraph
+    ) throws(RenderingError) -> (picture: any MTLTexture, camera: Camera, isRefining: Bool) {
         let (scene, device) = (bodies.scene, session.device)
-        let held = try session.resources(of: SurfacePlanes.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+        let held = try session.resources(of: SurfacePlanes.self, for: (width, height, scene.isColored), in: graph) { allocator throws(RenderingError) in
             let picture = SurfacePlanes.descriptor(.rgba16Float, width: width, height: height, usage: [.shaderRead, .shaderWrite, .renderTarget])
-            let textures = try retained.memory.textures(SurfacePlanes.descriptors(width: width, height: height) + [picture], on: device)
+            let textures = try retained.memory.textures(SurfacePlanes.descriptors(width: width, height: height, isColored: scene.isColored) + [picture], on: device)
             allocator.track(textures.map { texture in texture as any MTLAllocation })
-            return (planes: try SurfacePlanes(textures, on: device), picture: textures[4])
+            return (planes: try SurfacePlanes(textures.dropLast(), on: device), picture: textures[textures.count - 1])
         }
         let draws = ModelDraws(bodies, shared: shares, in: VisibleRegion(pose, aspect: Double(width) / Double(height), cut: style.section))
         let camera = try Camera(pose, width: width, height: height, from: bodies, showing: draws)
@@ -199,20 +208,36 @@ struct ModelPicture {
         }
 
         var picture = SurfacePicture(
-            points: .positions(held.planes.positions), normals: style.isFaceted ? nil : held.planes.normals, identities: held.planes.identities, camera: camera, pixel: pixel,
+            points: .positions(held.planes.positions), normals: style.isFaceted ? nil : held.planes.normals, identities: held.planes.identities, tint: held.planes.colors, camera: camera, pixel: pixel,
             colors: scene.materials.map(\.color), cuts: style.section.planes)
         picture.number = { material in scene.number(of: material) }
-        try picture.encode(style.surface, relief: style.relief, marks: style.marks, into: held.picture, graph: &graph)
+        let isRefining = try lit(&picture, as: surfaces, face: face, graph: &graph)
+        picture = try picture.textured(style.textures, graph: &graph)
+        try picture.encode(rays == nil && style.surface.exposure != nil ? .plain : style.surface, relief: style.relief, marks: style.marks, into: held.picture, graph: &graph)
         switch style.layers.isEmpty {
         case true: ()
         case false:
             let planes = try session.resources(of: LayerPlanes.self, for: (width, height), in: graph) { _ throws(RenderingError) in try LayerPlanes(width: width, height: height, on: device) }
             try graph.encode(drawing.layers(style.layers, of: bodies, behind: held.planes.depth, through: planes, over: held.picture), label: "Viewport.Layers")
         }
-        return (held.picture, camera)
+        return (held.picture, camera, isRefining)
     }
 
-    func seen(through pose: CameraPose, width: Int, height: Int, pixel: Float, graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    private func lit(_ picture: inout SurfacePicture, as surfaces: RetainedModel.Surfaces, face: Int, graph: inout PassGraph) throws(RenderingError) -> Bool {
+        switch (style.surface, rays) {
+        case (.exposed(let exposure, _, let pace), let rays?):
+            let (width, height) = (picture.points.texture.width, picture.points.texture.height)
+            let held = try session.instance(face).resources(of: ModelExposure.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+                try ModelExposure(width: width, height: height, from: allocator)
+            }
+            let isRefining = try held.encode(.init(surfaces: surfaces, exposure: exposure, isFaceted: style.isFaceted), of: picture, through: rays, pace: pace, graph: &graph)
+            picture.light = held.values
+            return isRefining
+        case (.exposed, nil), (.plain, _), (.headlit, _), (.toned, _), (.measured, _): return false
+        }
+    }
+
+    func seen(through pose: CameraPose, width: Int, height: Int, pixel: Float, graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, camera: Camera, isRefining: Bool) {
         let points = style.marks.map(\.record.outline_width).reduce(style.relief.map { relief in max(relief.near_radius, relief.far_radius) } ?? 0, max)
         let faces = LensFaces(around: pose, width: width, height: height, neighbors: Double(points / pixel))
         let picture = try graph.texture(SurfacePlanes.descriptor(.rgba16Float, width: width, height: height), label: "Viewport.Lens")
@@ -221,8 +246,8 @@ struct ModelPicture {
         case let lens?:
             let view = try lens.view(width: width, height: height)
             try graph.encode(Pass.render(into: picture, label: "Viewport.Lens"), label: "Viewport.Lens")
-            _ = try faces.poses.map { face throws(RenderingError) in
-                let flat = try self.drawn(from: face, width: faces.size, height: faces.size, pixel: pixel * Float(faces.scale), graph: &graph)
+            let refining = try faces.poses.enumerated().map { index, face throws(RenderingError) in
+                let flat = try self.drawn(from: face, face: index, width: faces.size, height: faces.size, pixel: pixel * Float(faces.scale), graph: &graph)
                 let bindings = Pass.bindings([flat.picture], buffers: [.value(view), .value(try flat.camera.view(of: flat.picture))])
                 let shown = Pass.render(into: picture, load: .load, label: "Viewport.Lens") {
                     .draw(
@@ -230,8 +255,9 @@ struct ModelPicture {
                         fragmentBindings: bindings)
                 }
                 try graph.encode(shown, label: "Viewport.Lens")
+                return flat.isRefining
             }
-            return picture
+            return (picture, lens, refining.contains(true))
         }
     }
 }
@@ -249,20 +275,23 @@ extension Camera {
 }
 
 extension ModelScene {
-    public func encode(_ style: ModelStyle, from pose: CameraPose, into textures: EffectTextures, in frame: EffectFrame, graph: inout PassGraph) throws(RenderingError) {
+    @discardableResult public func encode(_ style: ModelStyle, from pose: CameraPose, into textures: EffectTextures, in frame: EffectFrame, graph: inout PassGraph) throws(RenderingError) -> Bool {
         let (target, session) = (textures.destination, textures.session)
         let (width, height, pixel) = (target.width, target.height, Float(frame.context.pixelLength))
         let retained = try session.resources(of: RetainedModel.self, for: session.device.registryID, in: graph) { _ in RetainedModel() }
         let bodies = try retained.bodies(of: self, from: pose, on: session.device)
         let buffer = try retained.write(bodies, on: session.device, graph: &graph)
         bodies.numbering.reside(in: &graph)
-        let view = ModelPicture(style: style, bodies: bodies, buffer: buffer, shares: retained.shares(of: bodies, among: style.layers.map(\.subject)), retained: retained, session: session)
-        let picture =
+        let layers = style.layers.map(\.subject)
+        let rays = try style.surface.exposure == nil ? nil : retained.rays.rays(of: bodies, among: layers, on: session.device, graph: &graph)
+        let view = ModelPicture(style: style, bodies: bodies, buffer: buffer, shares: retained.shares(of: bodies, among: layers), rays: rays, retained: retained, session: session)
+        let drawn =
             switch try pose.lens.isRound {
-            case false: try view.drawn(from: pose, width: width, height: height, pixel: pixel, graph: &graph).picture
+            case false: try view.drawn(from: pose, width: width, height: height, pixel: pixel, graph: &graph)
             case true: try view.seen(through: pose, width: width, height: height, pixel: pixel, graph: &graph)
             }
         let mapping = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: frame.context.destination))
-        try graph.encode(ImagePresentation(blend: .disabled).passes(picture, into: target, color: mapping), label: "Viewport.Picture")
+        try graph.encode(ImagePresentation(blend: .disabled).passes(drawn.picture, into: target, color: mapping), label: "Viewport.Picture")
+        return drawn.isRefining
     }
 }

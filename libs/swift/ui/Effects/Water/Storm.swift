@@ -18,6 +18,17 @@ public import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Storm {
+    public init(_ storm: shading_weather_storm, shelter: Shelter? = nil) {
+        let spells = withUnsafeBytes(of: storm.spells) { rows in unsafe Array(rows.bindMemory(to: shading_weather_spell.self).prefix(Int(storm.count))) }
+        self.init(spells, shelter: shelter)
+    }
+
+    public init(raining millimetersPerHour: Float, wind: SIMD3<Float>, as spell: shading_weather_spell = .shower, shelter: Shelter? = nil) {
+        var falling = spell
+        (falling.fall.rate, falling.wind.velocity) = (millimetersPerHour, packed_float3(wind))
+        self.init([falling], shelter: shelter)
+    }
+
     internal func record(raining share: Double = 1) -> shading_weather_storm {
         let falling = spells.map { spell in
             var falling = spell

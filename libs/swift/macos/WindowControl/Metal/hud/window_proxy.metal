@@ -1,5 +1,5 @@
 #include "graphics/effects/transitions/flat.h"
-#include "graphics/effects/transitions/genie.h"
+#include "graphics/effects/transitions/sheets.h"
 #include "graphics/shading/textures.h"
 #include "overlay_surface.h"
 
@@ -75,7 +75,7 @@ struct Leaving_picture {
     Leaving first;
     Clear_picture second = {};
 
-    auto motion(const float2) const -> float4 { return float4(0.0F); }
+    auto motion(const float2, const bool = false, const float = 0.0F) const -> float3 { return float3(0.0F); }
 
     auto depth(const float2, const bool) const -> float { return 1.0F; }
 

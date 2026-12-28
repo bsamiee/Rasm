@@ -98,6 +98,7 @@ struct ZonePreview: Hashable, Sendable {
 struct DragGrip: Hashable, Sendable {
     let window: WindowRecord
     let origin: CGPoint
+    var beganAt: Duration?
     var kind = DragKind.move
     var isModifierDrag = false
     var creationRank: Int?
@@ -185,9 +186,8 @@ struct DragConfirmation: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemWindowCommand {
-    static func switcherShortcuts(on layout: KeyboardLayout?) -> OrderedDictionary<SystemShortcut, Self> {
-        let layouts = [layout].compactMap(\.self)
-        return OrderedDictionary(
+    static func switcherShortcuts(on layouts: [KeyboardLayout]) -> OrderedDictionary<SystemShortcut, Self> {
+        OrderedDictionary(
             allCases.compactMap { command in
                 let binding = command.switcherShortcut
                 return (try? KeyChord(Key(binding.key), binding.modifiers).shortcut(on: layouts)).map { ($0, command) }

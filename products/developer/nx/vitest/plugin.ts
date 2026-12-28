@@ -80,40 +80,36 @@ const plugin = Plugin({
                                           (nearest) => nearest === folder,
                                       ),
                               );
-                              const lent = yield* Effect.filter(
-                                  elsewhere.flatMap((root) =>
-                                      Option.toArray(packageName(root)).flatMap((name) =>
-                                          kinds.map(({ project, owner }) => {
-                                              const substitute = (text: string) => text.replaceAll(owner.root, root).replaceAll(owner.name, name);
-                                              return {
-                                                  ...project,
-                                                  name: substitute(project.name),
-                                                  root,
-                                                  home: substitute(project.home),
-                                                  folders: NxWorkspace.ancestors(posix.join(root, 'package.json')),
-                                                  setup: project.setup.map(substitute).filter((setupFile) => existsSync(join(workspaceRoot, setupFile))),
-                                                  outputs: project.outputs.map(substitute),
-                                              };
-                                          }),
-                                      ),
+                              const candidates = elsewhere.flatMap((root) =>
+                                  Option.toArray(packageName(root)).flatMap((name) =>
+                                      kinds.map(({ project, owner }) => {
+                                          const substitute = (text: string) => text.replaceAll(owner.root, root).replaceAll(owner.name, name);
+                                          return {
+                                              ...project,
+                                              name: substitute(project.name),
+                                              root,
+                                              home: substitute(project.home),
+                                              folders: NxWorkspace.ancestors(posix.join(root, 'package.json')),
+                                              setup: project.setup.map(substitute).filter((setupFile) => existsSync(join(workspaceRoot, setupFile))),
+                                              outputs: project.outputs.map(substitute),
+                                          };
+                                      }),
                                   ),
-                                  (candidate) => Effect.map(Effect.all([match(candidate, candidate.test), match(candidate, candidate.benchmark)], { concurrency: 'unbounded' }), (matches) => matches.some(({ files }) => files.length > 0)),
-                                  { concurrency: 'unbounded' },
                               );
-                              const projects = [...declaredProjects, ...lent];
-                              const projectsByRoot = Array.groupBy(projects, Struct.get('root'));
+                              const matched = yield* Effect.forEach([...declaredProjects, ...candidates], (project) => Effect.all({ bench: match(project, project.benchmark), test: match(project, project.test) }, { concurrency: 'unbounded' }).pipe(Effect.map((matches) => ({ project, ...matches }))), {
+                                  concurrency: 'unbounded',
+                              });
+                              const selected = matched.filter(({ project, bench, test }) => listedRoots.has(project.root) || bench.files.length + test.files.length > 0);
+                              const projectsByRoot = Array.groupBy(selected, ({ project }) => project.root);
                               const triggers = suite.triggers.flatMap((trigger) => Option.toArray(Option.liftPredicate(isAbsolute(trigger) ? relativize(trigger) : normalizePath(trigger), NxWorkspace.isContained)));
                               const roots = new Map(Array.difference(Record.keys(projectsByRoot), NxWorkspace.ancestors(file)).map((root) => [root, root]));
-                              const preparedRoots = yield* Effect.forEach(
-                                  Record.toEntries(projectsByRoot),
-                                  Effect.fnUntraced(function* ([root, group]) {
-                                      const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
-                                      const [benches, tests] = yield* Effect.all([Effect.forEach(group, (project) => match(project, project.benchmark), { concurrency: 'unbounded' }), Effect.forEach(group, (project) => match(project, project.test), { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
-                                      return { root, group, setup, benches, tests, loadedConfigFiles: Array.dedupe([...[...config.evaluated.loaded, ...group.flatMap(Struct.get('loaded'))].filter((configFile) => (findProjectForPath(configFile, roots) ?? root) === root), ...setup]) };
-                                  }),
-                                  { concurrency: 'unbounded' },
-                              );
-                              const projectNodes = preparedRoots.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
+                              const projectNodes = Record.toEntries(projectsByRoot).map(([root, projects]) => {
+                                  const group = projects.map(Struct.get('project'));
+                                  const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
+                                  const loaded = [...config.evaluated.loaded, ...group.flatMap(Struct.get('loaded'))].filter((configFile) => (findProjectForPath(configFile, roots) ?? root) === root);
+                                  const loadedConfigFiles = Array.dedupe([...loaded, ...setup]);
+                                  const benches = projects.map(Struct.get('bench'));
+                                  const tests = projects.map(Struct.get('test'));
                                   const output = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
                                   const { host, platforms, implicitDependencies, ...sections } = readProjectSettings(root);
                                   const dependencyWeights = NxWorkspace.dependencyNames(sections).flatMap((dependency) => Record.toEntries(options.packageWeights ?? {}).flatMap(([pattern, floor]) => (dependency === pattern || dependency.startsWith(`${pattern}/`) ? [floor] : [])));
@@ -183,10 +179,10 @@ const plugin = Plugin({
                                             ]
                                           : []),
                                   ];
-                                  return { root, node: { metadata: { technologies: Array.dedupe(['vitest', ...group.flatMap(Struct.get('providers'))]) }, targets }, tsconfigs: configInput.tsconfigs, installed };
+                                  return { root, node: { metadata: { technologies: Array.dedupe(['vitest', ...group.flatMap(Struct.get('providers'))]) }, targets }, tsconfigs: configInput.tsconfigs, installed, patterns: [...benches, ...tests] };
                               });
                               const nodes = Record.fromIterableWith(projectNodes, ({ root, node }) => [root, node]);
-                              const patterns = preparedRoots.flatMap(({ benches, tests }) => [...benches, ...tests]);
+                              const patterns = projectNodes.flatMap(Struct.get('patterns'));
                               const listings = suite.hasProjects
                                   ? [
                                         ...manifests,
@@ -209,8 +205,8 @@ const plugin = Plugin({
                                   installed: [...config.installed, ...projectNodes.flatMap(Struct.get('installed'))],
                                   sources: [...config.sources, ...projectNodes.flatMap(Struct.get('tsconfigs')).map(escapeGlob)],
                                   listings,
-                                  folders: [...NxWorkspace.ancestors(file), ...projects.flatMap(Struct.get('folders'))],
-                                  environment: ['NODE_ENV', 'ARTIFACTS_DIR', 'CACHE_DIR', 'VITEST_FS_MODULE_CACHE_PATH', ...(projects.some(({ providers }) => providers.length > 0) ? ['CI'] : [])],
+                                  folders: [...NxWorkspace.ancestors(file), ...selected.flatMap(({ project }) => project.folders)],
+                                  environment: ['NODE_ENV', 'ARTIFACTS_DIR', 'CACHE_DIR', 'VITEST_FS_MODULE_CACHE_PATH', ...(selected.some(({ project }) => project.providers.length > 0) ? ['CI'] : [])],
                               };
                           }),
                       });

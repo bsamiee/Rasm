@@ -24,7 +24,7 @@ from rasm.nodes.settings.contents import Membered, NodeContent
 from rasm.nodes.trees.editing import group_tree, node_class
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.hashes import content_hash
+from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -134,6 +134,13 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
             for key, node in sorted(self.nodes.items())
         )
         return content_hash(Graph, encode((self.kind.__name__, self.members, declarations, self.links, self.zones)))
+
+    @cached_property
+    def steps(self) -> Mapping[Identifier, ContentHash]:
+        """Hash of the declaration of each node, its links left out."""
+        contents = {key: content.digest_form for key, content in self.contents.items()}
+        rows = ((key, (node.kind.__name__, node.members, tuple(node.inputs.items()), tuple(node.outputs.items()), contents.get(key), node.parent, node.derived)) for key, node in self.nodes.items())
+        return {key: digest(Node, row) for key, row in rows}
 
 
 class GroupDefinition(NodeContent, frozen=True, kw_only=True):
@@ -308,6 +315,11 @@ def encode(value: object, /) -> bytes:
                 raise TypeError(f"Unsupported graph declaration value {type(obj).__name__}")
 
     return msgspec.msgpack.encode(value, order="deterministic", enc_hook=native)
+
+
+def digest(scope: type[object], *parts: object) -> ContentHash:
+    """Hash of graph declarations, `scope` naming what they declare."""
+    return content_hash(scope, encode(parts))
 
 
 def occurrences(links: Iterable[Link], /) -> Iterable[tuple[Link, int]]:

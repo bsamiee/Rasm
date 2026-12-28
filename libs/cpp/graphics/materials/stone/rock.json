@@ -708,6 +708,36 @@
             "strata": { "marble": { "content": [0.113, 0.0, 0.0] } },
             "inclusions": [{ "name": "flecks", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.0056, "passing": 1.0 }] }, "volume": 0.0078, "shape": { "elongation": 0.7 } }, "mineral": "flecks" }]
         },
+        "breccia_persichina": {
+            "base": "white_marble",
+            "source": "Sizes, skins, paste share by place and colors read by eye and by pixel off the museum's picture of Corsi 420, 145 x 73 mm, https://www.oum.ox.ac.uk/corsi/img/stone/full/420.jpg. Its colors are not calibrated. Free path by Jensen 2001",
+            "minerals": { "calcite": { "body": { "base": "dense", "color": [0.1, 0.093, 0.07] } }, "impurity": { "body": { "base": "dense", "color": [0.062, 0.046, 0.034] }, "laminae": { "contrast": 0.0 } }, "[2]": { "name": "fragments", "body": { "base": "calcite", "color": [0.66, 0.627, 0.475] } } },
+            "mottle": { "size": 0.012, "stretch": 1.0, "contrast": 1.2, "hurst": 0.6 },
+            "strata": { "marble": { "content": [0.3, 0.0, 0.0] } },
+            "inclusions": [
+                {
+                    "name": "fragments",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.021, "passing": 1.0 },
+                                { "opening": 0.008, "passing": 0.6 },
+                                { "opening": 0.003, "passing": 0.3 },
+                                { "opening": 0.001, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "flatness": 0.8, "flatness_spread": 0.15, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.6, "roundness_spread": 0.25 },
+                        "volume": 0.74,
+                        "film": 0.0004,
+                        "patch": 0.2,
+                        "segregation": 0.3
+                    },
+                    "outline": { "amplitude": 0.0002, "wavelength": 0.003, "hurst": 0.6, "ductility": 0.3 },
+                    "mineral": "fragments",
+                    "concentration": 0.97
+                }
+            ]
+        },
         "black_limestone": {
             "source": "Plain black limestone without veins, the ground the black marbles share. Colors, clouds and grain are estimates",
             "layering": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "attitude": { "lean": 0.3008 }, "seed": 3 },
@@ -1100,7 +1130,7 @@
                     "name": "gashes",
                     "base": "hairlines",
                     "fractures": {
-                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.42 }, "spacing": 0.028, "length": 0.09, "aperture": 0.0022, "sheets": 2, "taper": 0.6, "branches": 0, "gathered": 0.2, "band": [0.7, 0.05], "fraying": 0.4, "seed": 12, "depth": 0.0765 },
+                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.42 }, "spacing": 0.028, "length": 0.09, "aperture": 0.0022, "sheets": 2, "taper": 0.6, "branches": 0, "bands": { "share": 0.2, "size": 0.05, "finest": 0.025, "hurst": 0.5, "border": 0.00208, "stretch": 14.0 }, "seed": 12, "depth": 0.0765 },
                         "filling": { "body": { "color": [0.6, 0.59, 0.56] } }
                     }
                 },
@@ -1136,7 +1166,7 @@
                 {
                     "name": "gashes",
                     "base": "hairlines",
-                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.2 }, "spacing": 0.05, "length": 0.07, "taper": 0.6, "branches": 0, "gathered": 0.3, "band": [0.35, 0.09], "fraying": 0.6, "seed": 22, "depth": 0.0595 }, "filling": { "body": { "color": [0.4, 0.35, 0.26] } } }
+                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.2 }, "spacing": 0.05, "length": 0.07, "taper": 0.6, "branches": 0, "bands": { "share": 0.3, "size": 0.09, "finest": 0.045, "hurst": 0.5, "border": 0.00893, "stretch": 3.89 }, "seed": 22, "depth": 0.0595 }, "filling": { "body": { "color": [0.4, 0.35, 0.26] } } }
                 },
                 {
                     "name": "fine_threads",

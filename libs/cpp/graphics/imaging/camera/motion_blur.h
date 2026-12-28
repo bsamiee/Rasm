@@ -23,7 +23,7 @@ enum { imaging_motion_blur_tap_limit = 256, imaging_motion_tile_limit = 64, imag
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct imaging_motion_blur {
+typedef struct SUBJECT(motion) imaging_motion_blur {
     imaging_shutter shutter;
     motion_field motion MEANING("How the picture of motion states it. What the poses of the camera state is left out of it");
     shading_camera_depth depth MEANING("How the picture of depth stores it");

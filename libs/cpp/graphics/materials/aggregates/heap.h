@@ -51,12 +51,14 @@ typedef struct SUBJECT(pattern) material_heap {
     float share PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Area the pieces would take side by side over that of the ground, those that overlap leaving some of it bare") USUAL(0.05F, 6.0F);
     float least PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Length of the shortest over that of the longest") USUAL(0.3F, 0.8F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Depth of the heap they lie in, those that came last on top") USUAL(0.001F, 0.06F);
-    float standoff PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance their stalks hold them off what is beneath, as ivy stands off its wall") USUAL(0.0F, 0.15F);
+    float standoff PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance their stalks hold them off what is beneath, as ivy stands off its wall") USUAL(0.0F, 0.5F);
     float draping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief beneath that a piece bends to follow");
     uint32_t blades PARAMETER(parameter_unit_one, 1, material_heap_blades, "Pieces that spring from one foot, 1 for loose ones");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the pieces point in");
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a piece from it");
     material_guide stature PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length a piece keeps, read at its middle, all of it where it follows no field");
+    material_guide clearance PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of that stand-off it keeps, read at its middle, as it grows with the years of a stem, all of it where it follows no field");
     material_guide lay PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn from that direction, read at the middle of a piece, as where feet, a mower or wind laid it");
     material_clustering clustering MEANING("Crowded places where wind, a kerb or the crown of a tree gathered them");
     uint32_t seed SEED("Draw of the pieces");
@@ -65,10 +67,13 @@ typedef struct SUBJECT(pattern) material_heap {
 
     auto unseen(const Surface_location at, const struct Heap_reach reach) const -> float;
 
-    auto typical(const struct Heap_reach reach, const uint kind) const -> struct Heaped;
+    auto typical(const Surface_location at, const struct Heap_reach reach, const uint kind) const -> struct Heaped;
 
     template <typename Section>
     auto laid(const struct Heap heap, const Surface_location at, const struct Heap_reach reach, const uint kind, const Section section) const -> struct Heap;
+
+private:
+    auto area(const Surface_location at) const -> float;
 #endif
 } material_heap;
 
@@ -97,6 +102,7 @@ struct Heaped {
     float2 heading;
     float size;
     float foot;
+    float standoff;
     float order;
     uint name;
     uint kind;
@@ -193,7 +199,7 @@ inline auto material_piece::broken(const Heaped piece, const Surface_location ow
     const Surface_state beneath, const Surface_state top, const material_heap heap, const Heaped_section lying, const Dual<2> area, const float limpness, const float body) const -> Surface_state {
     constexpr float overhang = 0.004F;
     const Surface_location at = beneath.stock;
-    const Dual<2> resting = beneath.coat * metal::mix(heap.draping, 1.0F, limpness) + heap.standoff + foot * (1.0F - limpness) + lying.rise;
+    const Dual<2> resting = beneath.coat * metal::mix(heap.draping, 1.0F, limpness) + standoff + foot * (1.0F - limpness) + lying.rise;
     const float gap = metal::max(resting.value - beneath.coat.value, 0.0F);
     const float lip = metal::min(0.5F * gap, overhang);
     const float2 moved = lying.drawn + planar_normal(at, lying.edge) * (lip * metal::exp(metal::min(safe_div(lying.edge.value, lip), 0.0F)));
@@ -216,15 +222,30 @@ inline auto material_heap::model(const Heap_reach reach) const -> Boolean_model 
     return {.share = safe_div(share * clustering.ceiling() * M_PI_F * radius * radius, pieces * reach.area), .size = 2.0F * radius, .least = sprung ? 1.0F : least, .stray = farthest / radius - 1.0F};
 }
 
+inline auto material_heap::area(const Surface_location at) const -> float {
+    const Dual<2> kept = stature.stated() ? saturate(stature(at)) : Dual<2>(1.0F);
+    return kept.value * kept.value + kept.variance;
+}
+
 inline auto material_heap::unseen(const Surface_location at, const Heap_reach reach) const -> float {
     const Boolean_model wanted = model(reach);
     const Boolean_model drawn = wanted.within(blades > 1U ? boolean_layer_visits : boolean_visits, at);
-    return share > 0.0F ? share * clustering.crowd(at, branch(seed, 1U)).content.value * (1.0F - reach.seen(at) * safe_div(drawn.share, wanted.share)) : 0.0F;
+    return share > 0.0F ? share * area(at) * clustering.crowd(at, branch(seed, 1U)).content.value * (1.0F - reach.seen(at) * safe_div(drawn.share, wanted.share)) : 0.0F;
 }
 
-inline auto material_heap::typical(const Heap_reach reach, const uint kind) const -> Heaped {
+inline auto material_heap::typical(const Surface_location at, const Heap_reach reach, const uint kind) const -> Heaped {
     constexpr float2 inside(0.45F, 0.15F);
-    return {.point = inside * float2(reach.length, reach.width), .heading = bearing(direction), .size = 0.5F * (1.0F + least), .foot = 0.5F * depth, .name = branch(seed, kind), .kind = kind};
+    const auto here = [&](const material_guide guide, const float otherwise) { return guided(guide, at.point.xy, at.footprint(), otherwise); };
+    const float size = 0.5F * (1.0F + least) * metal::sqrt(area(at));
+    return {
+        .point = inside * size * float2(reach.length, reach.width),
+        .heading = bearing(direction + here(lay, 0.0F)),
+        .size = size,
+        .foot = 0.5F * depth,
+        .standoff = standoff * metal::saturate(here(clearance, 1.0F)),
+        .name = branch(seed, kind),
+        .kind = kind
+    };
 }
 
 template <typename Section>
@@ -234,36 +255,45 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
         uint mask;
     };
 
+    struct Plant {
+        float2 offset;
+        float way;
+        float size;
+        float standoff;
+        uint4 words;
+    };
+
     const bool sprung = blades > 1U;
     const float pixel = at.footprint();
     const float margin = pixel + reach.stray + reach.beyond;
     const bool opaque = reach.seen(at) >= 1.0F;
-    const auto lying = [&](const Heap held, const float2 offset, const float angle, const float size, const float foot, const uint name) {
+    const auto lying = [&](const Heap held, const Plant plant, const float angle, const float size, const float foot, const uint name) {
         const float2 heading = bearing(angle);
-        const float2 point = offset * rotation(heading) + float2(sprung ? 0.0F : 0.5F * size * reach.length, 0.0F);
+        const float2 point = plant.offset * rotation(heading) + float2(sprung ? 0.0F : 0.5F * size * reach.length, 0.0F);
         const float outside = metal::max(metal::abs(point.y) - 0.5F * size * reach.width, metal::max(-point.x, point.x - size * reach.length));
         const auto met = [&] {
-            const Heaped piece{point, heading, size, foot, foot, name, kind, false};
+            const float order = plant.standoff + foot;
+            const Heaped piece{point, heading, size, foot, plant.standoff, order, name, kind, false};
             const Heaped_section seen = section(piece, Dual<2>(point.x), Dual<2>(point.y));
             const float edge = seen.edge.value;
             const Heap near = with<&Heap::edge>(held, metal::min(held.edge, edge));
-            const Heaped ranked = with<&Heaped::order, &Heaped::closed>(piece, sprung ? foot + seen.rise.value : foot, opaque && seen.whole && edge < -pixel - reach.stray);
+            const Heaped ranked = with<&Heaped::order, &Heaped::closed>(piece, sprung ? order + seen.rise.value : order, opaque && seen.whole && edge < -pixel - reach.stray);
             return seen.lies && edge < pixel + reach.stray ? near.laid(ranked) : near;
         };
         return outside < margin ? met() : held;
     };
-    const auto loose = [&](const Heap held, const float2 offset, const float way, const float size, const uint4 words) {
-        const float4 draw = unit_draws(words);
-        return lying(held, offset, way + disorder * (2.0F * draw.y - 1.0F), size, depth * draw.z, words.w);
+    const auto loose = [&](const Heap held, const Plant plant) {
+        const float4 draw = unit_draws(plant.words);
+        return lying(held, plant, plant.way + disorder * (2.0F * draw.y - 1.0F), plant.size, depth * draw.z, plant.words.w);
     };
-    const auto rooted = [&](const Heap held, const float2 offset, const float way, const float size, const uint4 words) {
+    const auto rooted = [&](const Heap held, const Plant plant) {
         const uint count = Steps<material_heap_blades>(blades).count;
         const float step = 2.0F * disorder / float(count);
-        const float distance = metal::length(offset);
+        const float distance = metal::length(plant.offset);
         const auto reached = [&] {
             const float side = 0.5F * reach.width + margin;
             const float arc = distance * distance > side * side + margin * margin ? metal::asin(side / distance) : metal::acos(-margin / distance);
-            const float2 local = offset * rotation(way);
+            const float2 local = plant.offset * rotation(plant.way);
             const float3 axis = metal::precise::atan2(local.y, local.x) + disorder + float3(-math_tau, 0.0F, math_tau);
             const auto before = [&](const float3 limits) {
                 const uint3 ends = uint3(metal::clamp(limits, 0.0F, float(count)));
@@ -275,9 +305,10 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
         const uint active = step > FLT_EPSILON && distance > margin ? reached() : ~0U >> (uint(material_heap_blades) - count);
         const auto next = [&](const uint, const Fan so) -> Fan {
             const uint index = metal::ctz(so.mask);
-            const uint4 own = pcg(uint4(words.w, index, 3U, 0U));
+            const uint4 own = pcg(uint4(plant.words.w, index, 3U, 0U));
             const float4 chance = unit_draws(own);
-            return {lying(so.heap, offset, way - disorder + step * (float(index) + chance.x), size * metal::mix(least, 1.0F, chance.y), depth * chance.z, own.w), so.mask & (so.mask - 1U)};
+            const float angle = plant.way - disorder + step * (float(index) + chance.x);
+            return {lying(so.heap, plant, angle, plant.size * metal::mix(least, 1.0F, chance.y), depth * chance.z, own.w), so.mask & (so.mask - 1U)};
         };
         return fold(Steps<material_heap_blades>(metal::popcount(active)), Fan{held, active}, next).heap;
     };
@@ -289,9 +320,15 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
             const float2 middle = at.point.xy - offset;
             const float breadth = 2.0F * plant.radius;
             const auto standing = [&] {
-                const float way = direction + guided(lay, middle, breadth, 0.0F);
                 const float kept = metal::saturate(guided(stature, middle, breadth, 1.0F));
-                return kept <= 0.0F ? held : sprung ? rooted(held, offset, way, kept, words) : loose(held, offset, way, kept * breadth / reach.length, words);
+                const Plant own{
+                    .offset = offset,
+                    .way = direction + guided(lay, middle, breadth, 0.0F),
+                    .size = sprung ? kept : kept * breadth / reach.length,
+                    .standoff = standoff * metal::saturate(guided(clearance, middle, breadth, 1.0F)),
+                    .words = words
+                };
+                return kept <= 0.0F ? held : sprung ? rooted(held, own) : loose(held, own);
             };
             return plant.draw.y < clustering.accepted(at.shifted(float3(middle - at.point.xy, 0.0F)).widened(0.0F), breadth, branch(seed, 1U)) ? standing() : held;
         };

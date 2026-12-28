@@ -6,6 +6,7 @@ public import Darwin
 internal import Encoding
 public import Files
 public import Foundation
+internal import Synchronization
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -130,9 +131,13 @@ private struct AnalyticsReport {
     }
 }
 
-private struct WrittenFile {
+private struct WrittenFile: Equatable, Sendable {
     let url: URL
-    let at: Date
+    let identity: Stat.Identity
+    let size: Int64
+    let modified: Duration
+
+    init(_ url: URL, _ stat: Stat) { (self.url, identity, size, modified) = (url, stat.identity, stat.size, Duration(stat.st_mtim)) }
 }
 
 private enum TextField: String, CodingKey {
@@ -152,21 +157,40 @@ extension CrashReport {
     private static let dateTime = Date.ISO8601FormatStyle(dateTimeSeparator: .space)
 
     public init?(contentsOf file: URL) throws(FileError) {
-        switch try FileError.ifPresent(file, { try Self.decoded(Data(contentsOf: file, options: .mappedIfSafe), from: file) }) {
-        case let report??: self = report
-        case .some(nil), nil: return nil
+        switch try Self.decoded(from: file) {
+        case let report?: self = report
+        case nil: return nil
         }
     }
 
-    private static func decoded(_ data: Data, from file: URL) throws(any Error) -> Self? {
+    private static func decoded(from file: URL, matching revision: WrittenFile? = nil) throws(FileError) -> Self? {
+        let kind: Kind
         switch (file.pathExtension, Kind(rawValue: file.pathExtension)) {
-        case ("ips", _):
-            let lines = data.split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false)
-            let header = try decoder.decode(AnalyticsReport.Header.self, from: lines[0])
-            return try header.bugType == "309" ? Self(header, decoder.decode(AnalyticsReport.Body.self, from: lines.dropFirst().first ?? Data()), from: file) : nil
-        case (_, let kind?) where kind != .crash: return try Self(kind, text: String(decoding: data.prefix(1 << 14), as: UTF8.self), from: file)
+        case ("ips", _): kind = .crash
+        case (_, let text?) where text != .crash: kind = text
         case (_, _): return nil
         }
+        return try FileError.ifPresent(file) { () throws(any Error) -> Self? in
+            let input = OwnedFileDescriptor(try FileDescriptor.open(file.localPath, .readOnly, options: [.nonBlocking, .closeOnExec]))
+            let stat = try input.descriptor.stat()
+            let opened = WrittenFile(file, stat)
+            let length: Int
+            switch stat.type {
+            case .regular where revision == nil || revision == opened: length = kind == .crash ? Int(opened.size) : min(1 << 14, Int(opened.size))
+            default: return nil
+            }
+            let data = try input.descriptor.readData(fromAbsoluteOffset: 0, length: length)
+            let current = try WrittenFile(file, input.descriptor.stat())
+            switch kind {
+            case _ where current != opened: return nil
+            case _ where data.count != length: throw Errno.ioError
+            case .crash:
+                let lines = data.split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false)
+                let header = try decoder.decode(AnalyticsReport.Header.self, from: lines[0])
+                return try header.bugType == "309" ? Self(header, decoder.decode(AnalyticsReport.Body.self, from: lines.dropFirst().first ?? Data()), from: file) : nil
+            case .hang, .diag, .spin: return try Self(kind, text: String(decoding: data, as: UTF8.self), from: file)
+            }
+        }.flatMap(\.self)
     }
 
     private init?(_ header: AnalyticsReport.Header, _ body: AnalyticsReport.Body, from file: URL) throws(any Error) {
@@ -237,52 +261,76 @@ extension CrashReport {
     // --- [HISTORY]
 
     public static func reports(
-        since earliest: Date = .distantPast, limit: Int = .max, in directories: [URL] = directories, where matches: (Self) -> Bool = { _ in true }
+        since earliest: Date = .distantPast, before latest: Date = .distantFuture, limit: Int = .max, in directories: [URL] = directories, where matches: (Self) -> Bool = { _ in true }
     ) -> (reports: [Self], failures: [FileError]) {
-        let reads = directories.flatMap { directory in files(in: directory, since: earliest) }.compactMap(read)
-        let found = reads.compactMap { read in read[case: \.success] }.filter(matches)
-        return (found.min(count: max(limit, 0)) { first, second in first.date > second.date }, reads.compactMap { read in read[case: \.failure] })
+        let listed = directories.flatMap { directory in files(in: directory, since: earliest, before: latest) }
+        let count = min(max(0, limit), listed.count)
+        return listed.chunks(ofCount: max(1, count)).reduce(into: (reports: [Self](), failures: [FileError]())) { held, files in
+            let reads = files.compactMap(read)
+            let found = reads.compactMap { read in read[case: \.success] }.filter(matches)
+            held.reports = chain(held.reports, found).min(count: count) { first, second in first.date > second.date }
+            held.failures += reads.compactMap { read in read[case: \.failure] }
+        }
     }
 
-    private static func files(in directory: URL, since earliest: Date) -> [Result<WrittenFile, FileError>] {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+    private static func files(in directory: URL, since earliest: Date, before latest: Date = .distantFuture) -> [Result<WrittenFile, FileError>] {
         let listed = Result { () throws(FileError) in
-            try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: .skipsHiddenFiles) } ?? []
+            try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [], options: .skipsHiddenFiles) } ?? []
         }
         return switch listed {
-        case .success(let files): Self.files(among: files, since: earliest)
+        case .success(let files): Self.files(among: files, since: earliest, before: latest)
         case .failure(let failure): [.failure(failure)]
         }
     }
 
-    private static func files(among files: some Sequence<URL>, since earliest: Date) -> [Result<WrittenFile, FileError>] {
+    private static func files(among files: some Sequence<URL>, since earliest: Date, before latest: Date = .distantFuture) -> [Result<WrittenFile, FileError>] {
         files.compactMap { file in
             Result { () throws(FileError) -> WrittenFile? in
-                let values = try FileError.ifPresent(file) { try file.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]) }
-                return values?.contentModificationDate.flatMap { date in values?.isRegularFile == true && date >= earliest ? WrittenFile(url: file, at: date) : nil }
+                switch try file.status(followingLinks: false) {
+                case let stat? where stat.type == .regular:
+                    let written = WrittenFile(file, stat)
+                    let date = Date(timeIntervalSince1970: written.modified / .seconds(1))
+                    return date >= earliest && date < latest ? written : nil
+                default: return nil
+                }
             }.present()
         }
     }
 
     private static func read(_ file: Result<WrittenFile, FileError>) -> Result<Self, FileError>? {
-        file.flatMap { file in Result { () throws(FileError) in try Self(contentsOf: file.url) } }.present()
+        file.flatMap { file in Result { () throws(FileError) in try decoded(from: file.url, matching: file) } }.present()
     }
 
     // --- [STREAM]
 
     public static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, FileError>, FileError> & Sendable {
         let folder = directory.filePath
-        let isWrite: @Sendable (FileEvent) -> Bool = { event in
-            event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: [.itemCreated, .itemRenamed, .itemModified]) && event.path.removingLastComponent() == folder
+        let seen = Mutex<[URL: WrittenFile]>([:])
+        let changed: @Sendable (FileEvent) -> Bool = { event in
+            event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: [.itemCreated, .itemRenamed, .itemModified, .itemRemoved]) && event.path.removingLastComponent() == folder
                 && event.path.lastComponent?.string.first != "."
         }
-        let initial: (seen: [URL: Date], found: [Result<Self, FileError>]) = ([:], [])
-        return FileEvent.events(of: [directory]).reductions(into: initial) { held, batch in
-            let written = batch.needsRescan ? files(in: directory, since: earliest) : files(among: Set(batch.events.lazy.filter(isWrite).map(\.url)), since: earliest)
-            let unseen = written.filter { file in file[case: \.success].map { file in held.seen[file.url] != file.at } ?? true }
-            held.seen.merge(unseen.compactMap { file in file[case: \.success].map { file in (file.url, file.at) } }) { _, latest in latest }
-            held.found = unseen.compactMap(read)
-        }.flatMap(\.found.async)
+        return FileEvent.events(of: [directory]).flatMap { batch in
+            let paths: Set<URL> = batch.needsRescan ? [] : Set(batch.events.lazy.filter(changed).map(\.url))
+            let written = batch.needsRescan ? files(in: directory, since: earliest) : files(among: paths, since: earliest)
+            let current = Set(written.compactMap { file in file[case: \.success]?.url })
+            let unread = seen.withLock { seen in
+                switch batch.needsRescan {
+                case true where !written.contains(where: { file in file[case: \.failure] != nil }): seen = seen.filter { current.contains($0.key) }
+                case false: paths.subtracting(current).forEach { path in seen[path] = nil }
+                case true: break
+                }
+                return written.filter { file in file[case: \.success].map { file in seen[file.url] != file } ?? true }
+            }
+            return unread.async
+        }.compactMap { file in
+            let report = read(file)
+            switch (file, report) {
+            case (.success(let file), .success?): seen.withLock { $0[file.url] = file }
+            default: break
+            }
+            return report
+        }
     }
 }
 
@@ -292,7 +340,14 @@ extension ProcessInstance {
     ) async throws(ProcessError) -> CrashReport {
         let found = try await Task.withDeadline(in: limit, clock: clock) { () async throws(ProcessError) -> CrashReport? in
             try await ProcessError.catching {
-                try await CrashReport.written(since: startDate, in: directory).compactMap { read in read[case: \.success] }.first { report in report.kind == .crash && report.isWritten(by: self) }
+                try await CrashReport.written(since: startDate, in: directory).compactMap { read -> CrashReport? in
+                    switch read {
+                    case .success(let report): return report
+                    case .failure(.cocoa(let error)) where error.filePath == directory.path(percentEncoded: false): throw FileError.cocoa(error)
+                    case .failure(.system(let error, let path)) where path == directory.filePath: throw FileError.system(error, at: path)
+                    case .failure: return nil
+                    }
+                }.first { report in report.kind == .crash && report.isWritten(by: self) }
             }
         }
         return switch found {

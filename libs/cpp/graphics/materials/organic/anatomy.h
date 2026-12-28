@@ -18,7 +18,7 @@ constexpr constant uint row_neighbors = 9U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_regions {
+typedef struct SUBJECT(form) material_regions {
     float belly PARAMETER(parameter_unit_one, -6.0F, 6.0F, "Doublings toward the belly, the flanks and the pits of the limbs, where skin lies loose") USUAL(-2.0F, 2.0F);
     float neck PARAMETER(parameter_unit_one, -6.0F, 6.0F, "Doublings toward the neck") USUAL(-2.0F, 3.0F);
 #ifdef __METAL_VERSION__
@@ -26,7 +26,7 @@ typedef struct material_regions {
 #endif
 } material_regions;
 
-typedef struct material_anatomy {
+typedef struct SUBJECT(form) material_anatomy {
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the spine, from head to tail");
     float spine PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Distance of the spine from the origin");
     float breadth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance either side of the spine over which the back keeps its skin") USUAL(0.02F, 0.5F);
@@ -49,20 +49,21 @@ typedef struct material_anatomy {
 #endif
 } material_anatomy;
 
-typedef struct material_rows {
+typedef struct SUBJECT(form) material_rows {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between rows along the spine and between neighbors of a row, at the spine") USUAL(0.0002F, 0.03F);
     float nesting PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of its length a scale reaches between those of the next row, none for upright rows and 0.5 for diamonds");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row over the one before, in neighbors, 0.5 for diagonal rows");
     float shuffle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift each row draws for itself, in neighbors, so joints across rows never line up");
     float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a member from its place, in its own size");
-    float division PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Length over width a member keeps as its row splits into 2, then 3, 0 for rows that never split") USUAL(0.8F, 2.5F);
+    float division PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Length over width a member keeps as its row splits into 2, then 3, each row at a place of its own, 0 for rows that never split")
+        USUAL(0.8F, 2.5F);
     float squareness PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Outline from round at 0 toward square at 1, lost with the area of members that shrink on the flank");
 #ifdef __METAL_VERSION__
     auto laid() const -> bool { return metal::min(pitch.x, pitch.y) > 0.0F; }
 
     auto around(const struct Skin_place& skin, const uint seed, const float scale = 1.0F) const -> metal::array<struct Row_member, row_neighbors>;
 
-    auto parts(const float width) const -> float { return metal::max(metal::rint(safe_div(pitch.x, pitch.y * width * division)), 1.0F); }
+    auto parts(const float width, const float draw = 0.5F) const -> float { return metal::max(metal::rint(safe_div(pitch.x, pitch.y * width * division) + 0.5F * draw - 0.25F), 1.0F); }
 
     template <typename Size>
     auto nearest(const struct Skin_place& skin, const struct Row_outline outline, const uint seed, const Size size) const -> struct Row_element;
@@ -208,22 +209,24 @@ inline auto material_rows::around(const Skin_place& skin, const uint seed, const
     const float2 local = metal::fma(-block, spaced, point);
     const float2 place = local / spaced;
     const auto width_at = [&](const float column) { return skin.body.widened((block.y + column) * spaced.y); };
-    const auto shifts = collected<3U>([&](const uint index) {
+    const auto drawn = collected<3U>([&](const uint index) {
         const float line = block.x + float(index) - 1.0F;
-        return stagger * line + shuffle * unit_draws(int2(wrapped_index(int(line), repeat.rows()), 0), seed).x;
+        const float2 own = unit_draws(int2(wrapped_index(int(line), repeat.rows()), 0), seed).xy;
+        return float2(stagger * line + shuffle * own.x, own.y);
     });
-    const float home = metal::fract(shifts[1]);
+    const float home = metal::fract(drawn[1].x);
     return collected<row_neighbors>([&](const uint index) {
         const float aside = float(index % 3U) - 1.0F;
-        const float near = parts(width_at(metal::floor(place.y - home) + aside + 0.5F + home));
+        const float near = parts(width_at(metal::floor(place.y - home) + aside + 0.5F + home), drawn[1].y);
         const float step = metal::floor(place.x * near) + float(index / 3U) - 1.0F;
         const float turn = float(step >= near) - float(step < 0.0F);
         const float line = block.x + turn;
-        const float shifted = shifts[uint(turn + 1.0F)];
-        const float before = metal::floor(shifted);
-        const float column = metal::floor(place.y - (shifted - before)) + aside;
-        const float middle = column + 0.5F + (shifted - before);
-        const float count = turn == 0.0F ? near : parts(width_at(middle));
+        const float2 row = drawn[uint(turn + 1.0F)];
+        const float before = metal::floor(row.x);
+        const float shift = row.x - before;
+        const float column = metal::floor(place.y - shift) + aside;
+        const float middle = column + 0.5F + shift;
+        const float count = turn == 0.0F ? near : parts(width_at(middle), row.y);
         const float part = turn < 0.0F ? count - 1.0F : turn > 0.0F ? 0.0F : step;
         const int2 site = repeat.wrapped(int2(int(block.y + column - before), int(line)));
         const uint4 words = hashed(int4(site, int(part), 0), seed);
@@ -305,14 +308,15 @@ inline auto material_rows::nearest(const Skin_place& skin, const Row_outline out
     };
     const Candidate inner = cells[closest([](const Candidate cell) { return cell.radius; }).neighbor];
     const auto abutting = [&] {
-        const Boundary next = closest([&](const Candidate cell) {
-            const float apart = steepness(inner.outward - cell.outward);
-            return safe_div(cell.radius - inner.radius, apart, INFINITY);
-        });
+        const auto apart = [&](const Candidate cell) { return safe_div(cell.radius - inner.radius, steepness(inner.outward - cell.outward), INFINITY); };
+        const Boundary next = closest(apart);
+        const Boundary second = closest([&](const Candidate cell) { return apart(cell) > next.gap ? apart(cell) : INFINITY; });
         const Contour home = contour(inner.member);
         const Contour beside = contour(cells[next.neighbor].member);
+        const Contour behind = contour(cells[second.neighbor].member);
         const auto parting = home.outward - beside.outward;
-        const Dual<2> border = measured(beside.radius - home.radius, parting);
+        const float blend = 0.5F * outline.corner * metal::min(inner.member.half_extent.x, inner.member.half_extent.y);
+        const Dual<2> border = smooth_minimum(measured(beside.radius - home.radius, parting), measured(behind.radius - home.radius, home.outward - behind.outward), blend);
         const Dual<2> rim = measured(exp(0.5F * M_LN2_F * open * (1.0F - 2.0F * nesting - outline.corner * open)) - home.radius, home.outward);
         const bool drawn_back = outline.corner > 0.0F && inner.radius > 0.0F && rim.value < border.value;
         return described(inner.member, home, drawn_back ? rim : border, drawn_back ? home.outward : parting, 0.0F);

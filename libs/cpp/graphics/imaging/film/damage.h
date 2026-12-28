@@ -27,7 +27,7 @@ typedef enum Film_damage_limit : uint32_t {
     film_damage_limit_listed MEANING("Marks a thread group lists before each pixel searches for itself") = 768U
 } Film_damage_limit;
 
-typedef struct Film_marks {
+typedef struct SUBJECT(age) Film_marks {
     film_mark_code shape;
     film_place_code place MEANING("Whether the marks travel with the strip or sit in the gate");
     Film_span span MEANING("Frames the marks are there. One set by hand on the strip lies on the first of them");
@@ -64,7 +64,7 @@ typedef struct Film_marks {
     uint32_t seed SEED("Draw of these marks alone, so they can be dealt again while the others stay");
 } Film_marks;
 
-typedef struct Film_event {
+typedef struct SUBJECT(pattern) Film_event {
     Film_span span;
     float lift PARAMETER(parameter_unit_one, -1.0F, 100.0F, "Marks of every population gained over these frames, as a share of the usual number. -1 leaves none") USUAL(0.0F, 10.0F);
 } Film_event;
@@ -76,7 +76,7 @@ typedef struct Film_point {
     float pressure MEANING("Depth and density against theirs");
 } Film_point;
 
-typedef struct Film_marking {
+typedef struct SUBJECT(age) Film_marking {
     Film_frame frame SUPPLIED("Film the marks lie on, and where the frame lies on it");
     float amount PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Scattered marks against the number each population states") USUAL(0.0F, 2.0F);
     packed_float2 lamp PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Travel of a shadow across the picture for each um of height, the slant of the lamp") USUAL(-2.0F, 2.0F) LANES("across", "down");
@@ -86,7 +86,7 @@ typedef struct Film_marking {
     uint32_t events SUPPLIED("Events that follow the marks. The points of every path follow the events");
 } Film_marking;
 
-typedef struct Film_damage {
+typedef struct SUBJECT(age) Film_damage {
     Film_marking marking;
     packed_float3 fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cyan, magenta and yellow dye lost with age") LANES("cyan", "magenta", "yellow");
     float stain PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Yellow density that age leaves in the gelatin") USUAL(0.0F, 0.3F);
@@ -96,13 +96,13 @@ typedef struct Film_damage {
     uint32_t reserved[3];
 } Film_damage;
 
-typedef struct Film_slip {
+typedef struct SUBJECT(motion) Film_slip {
     int32_t frame MEANING("Frame at which the film slips");
     float distance PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Frames it slips by, 0 for none") USUAL(-1.0F, 1.0F);
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames over which the picture comes back, 0 where nobody frames it again") USUAL(0.0F, 48.0F);
 } Film_slip;
 
-typedef struct Film_gate {
+typedef struct SUBJECT(motion) Film_gate {
     Film_marking marking;
     float opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Size of the opening against the picture. Past 1 the line between frames shows") USUAL(0.9F, 1.1F);
     float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Radius of the corners of the opening");

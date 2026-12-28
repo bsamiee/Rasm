@@ -6,7 +6,7 @@ from functools import cached_property, partial
 from itertools import starmap
 from pathlib import Path
 from types import GenericAlias
-from typing import ClassVar, Final
+from typing import ClassVar, Final, Self
 import zlib
 
 import bpy
@@ -19,21 +19,17 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.effects.inputs import captured, rebased, restored
-from rasm.compositing.effects.presets import applied, recorded, Valued
-from rasm.compositing.effects.records import CompositorRecord, Entry
-from rasm.compositing.luts.files import reloaded, STAMPS
-from rasm.compositing.operations.blending import BLEND, MODE, OPACITY
+from rasm.compositing.color.luts import reloaded
+from rasm.compositing.color.working_space import converted
+from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.panels.fields import holds_file
 from rasm.compositing.previews.rendering import TilePlan
 from rasm.compositing.registration import EffectChain
-from rasm.compositing.stacks.layers import Adjustment, LayerStack, StackLayer
-from rasm.compositing.stacks.store import LayerStackService
-from rasm.datablocks.rna.structs import context_member
+from rasm.compositing.stacks.layers import Adjustment, LayerStack
+from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view, working_space
-from rasm.nodes.interfaces.controls import item_key
+from rasm.image_data.color import display_view, working_space
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import called
 from rasm.rasters.files.luts import LutOutput
@@ -62,16 +58,23 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
     """Effects, layer stack and view that give a scene its look, with the files the effects read."""
 
     working_space: str
-    effects: dict[Name, Valued[Entry[R]]]
-    stack: Valued[LayerStack[R]] | None = None
+    effects: dict[Name, Entry[R]]
+    stack: LayerStack[R] | None = None
     view: SavedView | None = None
     files: dict[str, bytes] = {}
 
     @property
-    def entries(self) -> Iterator[Entry[R]]:
+    def entries(self) -> tuple[Entry[R], ...]:
         """Every effect, those of the layer stack first."""
-        layers = () if self.stack is None else self.stack.structure.layers
-        return (entry for held in (*(layer.effects for layer in layers), tuple(valued.structure for valued in self.effects.values())) for entry in held)
+        layers = () if self.stack is None else self.stack.layers
+        return (*(entry for layer in layers for entry in layer.effects), *self.effects.values())
+
+    def converted(self) -> Outcome[Self]:
+        """Returns the look with its colors in the working space of the open file."""
+        target, config = bpy.data.colorspace.working_space_interop_id, PyOpenColorIO.GetCurrentConfig()
+        return converted((tuple(self.effects.values()), () if self.stack is None else (self.stack,)), self.working_space, target, config).map(
+            lambda held: msgspec.structs.replace(self, working_space=target, effects=dict(zip(self.effects, held[0], strict=True)), stack=next(iter(held[1]), None))
+        )
 
 
 class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -87,77 +90,54 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def decoder(self) -> msgspec.json.Decoder[SceneLook]:
         """Decoder over the records of the effects the chain offers."""
-        return msgspec.json.Decoder(GenericAlias(SceneLook, (self.chain.rows.form,)))
+        return msgspec.json.Decoder(GenericAlias(SceneLook, (self.chain.catalog.form,)))
 
     @property
     def prerequisites(self) -> Declarations:
-        """The chain, and the stamps that notice a changed file."""
-        return self.chain, STAMPS
+        """The chain, whose effects a look holds."""
+        return (self.chain,)
 
     # --- [SCENES]
 
     def of(self, addon: Addon, scene: bpy.types.Scene, /) -> Outcome[SceneLook]:
         """Reads the look a scene has."""
+        effects = self.chain.commands.on(addon, scene)
 
-        def stacked(service: LayerStackService) -> Outcome[Valued[LayerStack] | None]:
-            return (
-                service
-                .head(scene)
-                .to_option()
-                .map(lambda held: combined(service.read(held[1]), captured(addon, held[0])).map(lambda stack, values: Valued(stack, values=values)))
-                .default_value(Ok(None))
-            )
-
-        def joined(effects: dict[Name, Valued[Entry]], stack: Valued[LayerStack] | None) -> Outcome[SceneLook]:
-            look = SceneLook(working_space=bpy.data.colorspace.working_space_interop_id, effects=effects, stack=stack)
+        def joined(held: dict[Name, Entry], stack: LayerStack | None) -> Outcome[SceneLook]:
+            look = SceneLook(working_space=bpy.data.colorspace.working_space_interop_id, effects=held, stack=stack)
             paths = dict.fromkeys(path for entry in look.entries for path in file_fields(entry.record).values())
-            files = accumulated(read_bytes(Path(bpy.path.abspath(path))) for path in paths).map(lambda held: dict(zip(paths, held, strict=True)))
-            view = Ok(None) if self.forms(look) else Snapshot.capture(scene.view_settings).map(lambda held: SavedView(display=scene.display_settings.display_device, settings=held))
-            return combined(files, view).map(lambda held, shown: msgspec.structs.replace(look, files=held, view=shown))
+            files = accumulated(read_bytes(Path(bpy.path.abspath(path))) for path in paths).map(lambda found: dict(zip(paths, found, strict=True)))
+            view = Ok(None) if self.forms(look) else Snapshot.capture(scene.view_settings).map(lambda found: SavedView(display=scene.display_settings.display_device, settings=found))
+            return combined(files, view).map(lambda found, shown: msgspec.structs.replace(look, files=found, view=shown))
 
-        return combined(recorded(self.chain.rows, addon, scene), self.chain.stacks.bound(addon).bind(stacked)).bind(joined)
+        return combined(effects.read(), SceneStacks(effects).find().map(PlacedStack.read).default_value(Ok(None))).bind(joined)
 
     def forms(self, look: SceneLook, /) -> bool:
         """Whether an effect of the look forms the picture for a display, in place of the scene's own view."""
         return self.chain.closing is not None and any(type(entry.record) is self.chain.closing.record for entry in look.entries)
 
-    def give(self, addon: Addon, context: bpy.types.Context, look: SceneLook, /) -> Outcome[tuple[Fault, ...]]:
-        """Gives a scene the look in place of its own, which comes back when a step fails.
+    def give(self, addon: Addon, scene: bpy.types.Scene, look: SceneLook, /) -> Outcome[None]:
+        """Gives a scene the look in place of its own, which comes back when a step fails."""
+        effects = self.chain.commands.on(addon, scene)
+        stacks = SceneStacks(effects)
 
-        Returns:
-            What keeps the look from showing as it was saved.
-        """
-        rows = self.chain.rows
+        def placed(given: SceneLook) -> Outcome[None]:
+            leaving = tuple(held.owner.name for held in effects.entries() if held.owner.name not in given.effects)
+            stack = LayerStack() if given.stack is None else given.stack
+            return (
+                (Ok(None) if given.view is None else shown(scene, given.view))
+                .bind(lambda _: accumulated(map(effects.remove, leaving)))
+                .bind(lambda _: effects.write(given.effects))
+                .bind(lambda _: stacks.write(stack) if stacks.entries() or stack.layers else Ok(False))
+                .map(lambda _: None)
+            )
 
-        def placed(scene: bpy.types.Scene, service: LayerStackService, given: SceneLook) -> Outcome[None]:
-            def stacked(_: object) -> Outcome[None]:
-                match service.head(scene).is_ok(), given.stack:
-                    case False, None:
-                        return Ok(None)
-                    case _, stack:
-                        desired = Valued(LayerStack(())) if stack is None else stack
-                        return (
-                            service
-                            .looked(scene, desired, 100, context)
-                            .bind(lambda _: service.head(scene))
-                            .bind(lambda held: desired.rebased("").map(partial(restored, addon, held[0])).default_value(Ok(False)))
-                            .map(lambda _: None)
-                        )
+        def recovered(prior: SceneLook, faults: tuple[Fault, ...]) -> Outcome[None]:
+            addon.log.faults(placed(prior))
+            return Error(faults)
 
-            leaving = tuple(held.entry.name for held in rows.owned(addon, scene) if held.entry.name not in given.effects)
-            view = Ok(None) if given.view is None else shown(scene, given.view)
-            return view.bind(lambda _: accumulated(rows.removed(addon, scene, name) for name in leaving)).bind(lambda _: applied(rows, addon, scene, given.effects)).bind(stacked)
-
-        def exchanged(scene: bpy.types.Scene, service: LayerStackService) -> Outcome[None]:
-            def recovered(prior: SceneLook, faults: tuple[Fault, ...]) -> Outcome[None]:
-                addon.log.faults(placed(scene, service, prior))
-                return Error(faults)
-
-            return self.of(addon, scene).bind(lambda prior: relinked(addon, look).bind(partial(placed, scene, service)).or_else_with(partial(recovered, prior)))
-
-        held = bpy.data.colorspace.working_space_interop_id
-        differs = () if look.working_space == held else Fault.of(Reason.UNMET, "This file", member=f"the working space {look.working_space} its look was made in, so colors differ")
-        return combined(context_member(context, bpy.types.Scene), self.chain.stacks.bound(addon)).bind(exchanged).map(lambda _: tuple(differs))
+        given = look.converted().bind(partial(relinked, addon))
+        return combined(self.of(addon, scene), given).bind(lambda prior, wanted: placed(wanted).or_else_with(partial(recovered, prior)))
 
     # --- [FILES]
 
@@ -171,12 +151,13 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         view = display_view(scene)
 
         def tabled(look: SceneLook, recipe: bytes) -> Outcome[tuple[str, ...]]:
-            entries, stack = self.pointwise(addon, scene, look)
-            ran = (*(look.effects[entry.name].structure for entry in entries), *(() if stack is None else (entry for layer in stack.structure.layers for entry in layer.effects)))
-            rendered = tuple(entry for entry in look.entries if not any(entry is held.structure and Enabled.RENDER not in held.enables for held in look.effects.values()))
-            titles, left = (tuple(dict.fromkeys(self.title(entry) for entry in rendered if any(entry is held for held in ran) is kept)) for kept in (True, False))
+            single = {name: entry for name, entry in look.effects.items() if self.pointwise(entry) and Enabled.RENDER in (entry.enables or ())}
+            owners, stack = tuple(scene.compositor_effects[name] for name in single), None if look.stack is None else narrowed(look.stack, self.pointwise)
+            ran = (*single.values(), *(() if stack is None else (entry for layer in stack.layers for entry in layer.effects)))
+            rendered = tuple(entry for entry in look.entries if entry.enables is None or Enabled.RENDER in entry.enables)
+            titles, left = (tuple(dict.fromkeys(self.title(entry) for entry in rendered if (entry in ran) is kept)) for kept in (True, False))
             tiles, plan = self.chain.tiles, TilePlan(routed=(), offered=(), stack=stack)
-            sampled = partial(tiles.preview.sampled, addon, scene, entries, place=partial(tiles.place_plan, plan, has_input=True))
+            sampled = partial(tiles.preview.sampled, addon, scene, owners, place=partial(tiles.place_plan, plan, has_input=True))
 
             def formed(values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
                 return Ok(values) if self.forms(look) else view.form(config, values, space)
@@ -200,7 +181,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.of(addon, scene).bind(lambda look: catch(msgspec.json.encode, exception=TypeError)(look).map_error(partial(Fault.of, Reason.UNWRITABLE, path)).bind(partial(tabled, look)))
 
-    def read(self, addon: Addon, path: Path, /) -> Outcome[SceneLook | None]:
+    def read(self, path: Path, /) -> Outcome[SceneLook | None]:
         """Reads the look a file holds, None for a transform file without one."""
         raw = PyOpenColorIO.Config.CreateRaw()
 
@@ -217,23 +198,18 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
             )
 
-        return reloaded(addon, str(path), raw).bind(held)
+        return reloaded(str(path), raw).bind(held)
 
     # --- [TABLES]
 
     def title(self, entry: Entry, /) -> str:
         """Title of the effect of an entry."""
-        return self.chain.rows.offering(type(entry.record)).map(lambda row: row.title).default_value(type(entry.record).__name__)
+        return self.chain.catalog.find(type(entry.record)).map(lambda effect: effect.title).default_value(type(entry.record).__name__)
 
-    def pointwise(self, addon: Addon, scene: bpy.types.Scene, look: SceneLook, /) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], Valued[LayerStack] | None]:
-        """Entries of a scene's look, and the part of its layer stack, that change each pixel by its own color alone."""
-
-        def alone(entry: Entry) -> bool:
-            return not entry.blend.masks and self.chain.rows.offering(type(entry.record)).map(lambda row: row.pointwise).default_value(value=False)
-
-        single = frozenset(name for name, held in look.effects.items() if alone(held.structure))
-        entries = tuple(held.entry for held in self.chain.rows.owned(addon, scene) if held.entry.name in single and held.entry.enable_for_render)
-        return entries, None if look.stack is None else narrowed(look.stack, alone)
+    def pointwise(self, entry: Entry, /) -> bool:
+        """Whether an effect changes each pixel by its own color alone."""
+        plain = entry.blend is None or not entry.blend.masks
+        return plain and self.chain.catalog.find(type(entry.record)).map(lambda effect: effect.pointwise).default_value(value=False)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -265,35 +241,23 @@ def relinked(addon: Addon, look: SceneLook, /) -> Outcome[SceneLook]:
 
     def moved(paths: Mapping[str, str], entry: Entry) -> Entry:
         named = {field: paths.get(path, path) for field, path in file_fields(entry.record).items()}
-        return Entry(msgspec.structs.replace(entry.record, **named), blend=entry.blend) if named else entry
+        return msgspec.structs.replace(entry, _record=msgspec.structs.replace(entry.record, **named)) if named else entry
 
     def renamed(paths: Mapping[str, str]) -> SceneLook:
-        effects = {name: msgspec.structs.replace(held, _structure=moved(paths, held.structure)) for name, held in look.effects.items()}
-        stack = look.stack
-        layers = () if stack is None else tuple(msgspec.structs.replace(layer, _effects=tuple(moved(paths, entry) for entry in layer.effects)) for layer in stack.structure.layers)
-        return msgspec.structs.replace(look, effects=effects, stack=None if stack is None else msgspec.structs.replace(stack, _structure=LayerStack(layers)))
+        layers = () if look.stack is None else tuple(msgspec.structs.replace(layer, _effects=tuple(moved(paths, entry) for entry in layer.effects)) for layer in look.stack.layers)
+        return msgspec.structs.replace(look, effects={name: moved(paths, held) for name, held in look.effects.items()}, stack=None if look.stack is None else LayerStack(layers))
 
     return accumulated(starmap(placed, look.files.items())).map(dict[str, str]).map(renamed)
 
 
-def narrowed(stack: Valued[LayerStack], keeps: Callable[[Entry], bool], /) -> Valued[LayerStack] | None:
-    """The adjustment layers of a stack with the effects a condition keeps and their values, None when no effect is left."""
-
-    def held(layer: StackLayer) -> StackLayer:
-        return msgspec.structs.replace(layer, _effects=tuple(filter(keeps, layer.effects)))
-
-    layers = tuple(layer for layer, _ in stack.structure.composited() if isinstance(layer.source, Adjustment) and not layer.blend.masks and any(map(keeps, layer.effects)))
-    if not layers:
-        return None
-    routes = (
-        route
-        for layer in layers
-        for route in (
-            *((item_key(layer.key, BLEND, socket.key),) * 2 for socket in (MODE, OPACITY)),
-            *zip((place for place, entry in zip(layer.places, layer.effects, strict=True) if keeps(entry)), held(layer).places, strict=True),
-        )
+def narrowed(stack: LayerStack, keeps: Callable[[Entry], bool], /) -> LayerStack | None:
+    """The adjustment layers a stack shows with the effects a condition keeps, None when no effect is left."""
+    layers = tuple(
+        msgspec.structs.replace(layer, _effects=tuple(filter(keeps, layer.effects)))
+        for layer in stack.composited()
+        if isinstance(layer.source, Adjustment) and layer.visible and not layer.blend.masks and any(map(keeps, layer.effects))
     )
-    return Valued(LayerStack(tuple(map(held, layers))), values=None if stack.values is None else rebased(stack.values, *routes))
+    return LayerStack(layers) if layers else None
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

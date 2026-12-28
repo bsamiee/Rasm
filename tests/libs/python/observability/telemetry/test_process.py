@@ -46,6 +46,7 @@ class Scope(Protocol):
         *,
         settings: LogSettings = ...,
         packages: Sequence[str] = ...,
+        export: bool = ...,
         span_processors: Sequence[SpanProcessor] = ...,
         log_record_processors: Sequence[LogRecordProcessor] = ...,
         shutdown_timeout: timedelta = ...,
@@ -186,6 +187,18 @@ def test_an_endpoint_alone_exports_spans(scope: Scope, hosted: Hosted, monkeypat
     envelope = ExportTraceServiceRequest.FromString(request.body)
     assert request.path == "/v1/traces"
     assert [span.name for resource in envelope.resource_spans for held in resource.scope_spans for span in held.spans] == ["render"]
+
+
+def test_a_process_that_may_export_nothing_goes_on_in_the_trace_it_was_started_in(scope: Scope, hosted: Hosted, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """With export off an endpoint the variables state receives nothing, and log lines hold the ids of the parent's trace."""
+    base, received = hosted(lambda _: Answer())
+    monkeypatch.delenv("OTEL_TRACES_EXPORTER")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", base)
+    monkeypatch.setenv("TRACEPARENT", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+    with scope(export=False, shutdown_timeout=timedelta(seconds=5)), trace.get_tracer("suite").start_as_current_span("supervise"):
+        logging.getLogger("suite").info("joined")
+    line = msgspec.json.decode((tmp_path / "suite.log").read_bytes(), type=dict[str, object])
+    assert (line["trace_id"], tuple(received)) == ("4bf92f3577b34da6a3ce929d0e0e4736", ())
 
 
 def test_unwritable_log_folder_raises_oserror(tmp_path: Path) -> None:

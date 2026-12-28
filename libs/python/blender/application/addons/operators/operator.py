@@ -16,9 +16,8 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
-from rasm.addons.registration.declarations import Declarations
-from rasm.addons.settings.definitions import property_definitions
-from rasm.addons.settings.forms import hosted_annotations, PropertyCallbacks, scoped_form, with_callbacks
+from rasm.addons.registration.declarations import Declarations, Keyed
+from rasm.addons.settings.definitions import hosted_annotations, property_definitions, PropertyCallbacks, scoped_form, with_callbacks
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.values import Value
@@ -80,7 +79,7 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
     primary: str | None
 
 
-class OperatorType(msgspec.Struct, frozen=True, kw_only=True):
+class OperatorType(Keyed, frozen=True, kw_only=True):
     """What Blender registers for an operator or macro: its key, text, condition, icon and flags.
 
     Two of one class and key are one operator, so an add-on that reaches one twice registers it once.
@@ -101,15 +100,6 @@ class OperatorType(msgspec.Struct, frozen=True, kw_only=True):
         """Take the label from the words of the key where none is stated."""
         if not self.label:
             msgspec.structs.force_setattr(self, "label", label(self.key))
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        """Whether the other is an operator of this class under the same key."""
-        return type(other) is type(self) and other.key == self.key
-
-    @override
-    def __hash__(self) -> int:
-        return hash((type(self), self.key))
 
     def idname(self, addon: Addon, /) -> str:
         """Return the `category.name` Blender calls the operator by."""
@@ -164,14 +154,11 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
             msgspec.structs.force_setattr(self, "description", " ".join(text.split("\n\n")[0].split()).removesuffix("."))
         super().__post_init__()
 
+    @property
     @override
-    def __eq__(self, other: object) -> bool:
-        """Whether the other runs the same function under the same key, whatever each binds to it."""
-        return isinstance(other, Operator) and other.key == self.key and _code(other.run) == _code(self.run)
-
-    @override
-    def __hash__(self) -> int:
-        return hash((type(self), self.key))
+    def identity(self) -> object:
+        """Key and the function under it, whatever is bound to that."""
+        return self.key, _code(self.run)
 
     @staticmethod
     def of[U: bpy.types.PropertyGroup = bpy.types.PropertyGroup](form: type[U] | None = None, /, **options: Unpack[Options[U]]) -> Callable[[Run[U]], "Operator[U]"]:
@@ -260,7 +247,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
             def seeded(seed: Callable[[T, bpy.types.Event, Addon], Mapping[str, Value]]) -> Outcome[None]:
                 properties = self.properties(operator)
-                return write(properties, {name: value for name, value in seed(properties, event, self.addon).items() if not properties.is_property_set(name)})
+                return write(properties, {name: value for name, value in seed(properties, event, self.addon).items() if not properties.is_property_set(name)}).map(lambda _: None)
 
             def opened(_: None) -> Outcome[Iterable[str] | None]:
                 try:

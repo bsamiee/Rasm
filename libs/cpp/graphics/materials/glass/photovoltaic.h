@@ -17,7 +17,7 @@ typedef enum material_photovoltaic_constituent : uint32_t {
     material_photovoltaic_constituent_backing
 } material_photovoltaic_constituent;
 
-typedef struct material_electrode {
+typedef struct SUBJECT(form) material_electrode {
     packed_float3 color REFLECTANCE("Reflectance of the metal head-on, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the metal");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of a line, 0 for none") USUAL(0.00002F, 0.006F);
@@ -26,11 +26,10 @@ typedef struct material_electrode {
     float overhang PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Length a line runs on past the edge of the cell, below 0 where it stops short") USUAL(-0.002F, 0.02F);
 #ifdef __METAL_VERSION__
     auto line(const Dual<2> across, const Dual<2> along, const float2 extent) const -> Dual<2>;
-    auto surface(const float3 stained = float3(1.0F)) const -> metal_surface_properties;
 #endif
 } material_electrode;
 
-typedef struct material_wafer {
+typedef struct SUBJECT(form) material_wafer {
     metal_conductor absorber MEANING("Measured index and extinction of the crystal or film that takes the light");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness its etched pyramids leave");
     float texture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that meets the wafer twice between etched pyramids, 0 for a flat one");
@@ -49,7 +48,7 @@ typedef struct material_wafer {
 #endif
 } material_wafer;
 
-typedef struct material_module_wear {
+typedef struct SUBJECT(age) material_module_wear {
     float cracked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cells with cracks through the wafer");
     field_star_crack cracks MEANING("Cracks a load on the glass sent through a wafer, its place counted from where it met the cell");
     float opening PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Width such a crack shows") USUAL(0.00002F, 0.0002F);
@@ -62,7 +61,7 @@ typedef struct material_module_wear {
     uint32_t seed SEED("Draw of the wear");
 } material_module_wear;
 
-typedef struct ROLE(substance, 1.0F) material_photovoltaic {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_photovoltaic {
     material_units modules MEANING("Modules and the gaps between them, cells without end where no size is given");
     material_units cells MEANING("Cells and the gaps between them");
     uint32_t columns PARAMETER(parameter_unit_one, 0, 400, "Cells across a module, 0 without end");
@@ -107,8 +106,6 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
     const Dual<2> lines = width < gap ? drawn_in() : Dual<2>(1.0F);
     return gap > 0.0F && width > 0.0F ? lines * shape_coverage(abs(across) - 0.5F * extent.x) * shape_coverage(abs(along) - (0.5F * extent.y + overhang)) : Dual<2>();
 }
-
-inline auto material_electrode::surface(const float3 stained) const -> metal_surface_properties { return metallic_beneath(dielectric_surface(), float3(color) * stained, roughness, 0.0F); }
 
 // --- [CRYSTAL_AND_FILM]
 
@@ -191,7 +188,8 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
     const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
     const auto strung = [&](const Surface_state before, const material_electrode ribbon, const Dual<2> cover, const float3 stained) {
-        return before.replaced(ribbon.surface(passed * stained), cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
+        const auto conductor = metallic_beneath(dielectric_surface(), float3(ribbon.color) * passed * stained, ribbon.roughness, 0.0F);
+        return before.replaced(conductor, cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
     };
     const auto celled = [&] {
         const float side = metal::max(extent.x, extent.y);

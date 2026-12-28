@@ -26,13 +26,15 @@ members = [
     "imaging-stubs",
     "rasm",
     "rasm-bench-cli",
-    "rasm-bench-graphics",
+    "rasm-bench-fonts",
     "rasm-bench-records",
     "rasm-bench-telemetry",
     "rasm-bindings",
     "rasm-bindings-tests",
     "rasm-cli",
     "rasm-cli-tests",
+    "rasm-fonts",
+    "rasm-fonts-tests",
     "rasm-foundry",
     "rasm-foundry-tests",
     "rasm-records",
@@ -42,8 +44,6 @@ members = [
     "rasm-telemetry",
     "rasm-telemetry-tests",
     "rasm-testing",
-    "rasm-typography",
-    "rasm-typography-tests",
     "rasm-visual-effects",
     "rasm-visual-effects-tests",
     "refurb-taraz",
@@ -7741,16 +7741,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "rasm-bench-graphics"
+name = "rasm-bench-fonts"
 version = "0.1.0"
-source = { virtual = "tests/benchmarks/python/libraries/graphics" }
+source = { virtual = "tests/benchmarks/python/typography/fonts" }
 dependencies = [
     { name = "fonttools" },
     { name = "msgspec" },
     { name = "pytest" },
+    { name = "rasm-fonts" },
     { name = "rasm-records" },
     { name = "rasm-testing", extra = ["fonts"] },
-    { name = "rasm-typography" },
     { name = "uharfbuzz" },
 ]
 
@@ -7845,6 +7845,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "rasm-fonts"
+version = "0.1.0"
+source = { editable = "libs/python/typography/fonts" }
+dependencies = [
+    { name = "expression" },
+    { name = "fonttools", extra = ["woff"] },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opentype-sanitizer" },
+    { name = "rasm-records" },
+    { name = "scipy" },
+    { name = "shapely" },
+    { name = "skia-pathops" },
+    { name = "ttfautohint-py" },
+    { name = "ufo2ft" },
+    { name = "ufolib2" },
+    { name = "uharfbuzz" },
+]
+
+[[package]]
+name = "rasm-fonts-tests"
+version = "0.1.0"
+source = { virtual = "tests/libs/python/typography/fonts" }
+dependencies = [
+    { name = "fonttools" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "pytest" },
+    { name = "rasm-fonts" },
+    { name = "rasm-records" },
+    { name = "rasm-testing", extra = ["bench", "fonts"] },
+    { name = "skia-pathops" },
+]
+
+[[package]]
 name = "rasm-foundry"
 version = "0.1.0"
 source = { editable = "products/cli/foundry" }
@@ -7855,8 +7890,8 @@ dependencies = [
     { name = "msgspec" },
     { name = "packaging" },
     { name = "rasm-cli" },
+    { name = "rasm-fonts" },
     { name = "rasm-records" },
-    { name = "rasm-typography" },
     { name = "ufolib2" },
 ]
 
@@ -7866,9 +7901,9 @@ version = "0.1.0"
 source = { virtual = "tests/products/cli/foundry" }
 dependencies = [
     { name = "pytest" },
+    { name = "rasm-fonts" },
     { name = "rasm-foundry" },
     { name = "rasm-testing", extra = ["fonts", "telemetry"] },
-    { name = "rasm-typography" },
     { name = "sysexits" },
 ]
 
@@ -8021,41 +8056,6 @@ telemetry = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-test-utils" },
     { name = "structlog" },
-]
-
-[[package]]
-name = "rasm-typography"
-version = "0.1.0"
-source = { editable = "libs/python/graphics/typography" }
-dependencies = [
-    { name = "expression" },
-    { name = "fonttools", extra = ["woff"] },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opentype-sanitizer" },
-    { name = "rasm-records" },
-    { name = "scipy" },
-    { name = "shapely" },
-    { name = "skia-pathops" },
-    { name = "ttfautohint-py" },
-    { name = "ufo2ft" },
-    { name = "ufolib2" },
-    { name = "uharfbuzz" },
-]
-
-[[package]]
-name = "rasm-typography-tests"
-version = "0.1.0"
-source = { virtual = "tests/libs/python/graphics/typography" }
-dependencies = [
-    { name = "fonttools" },
-    { name = "hypothesis" },
-    { name = "msgspec" },
-    { name = "pytest" },
-    { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["bench", "fonts"] },
-    { name = "rasm-typography" },
-    { name = "skia-pathops" },
 ]
 
 [[package]]

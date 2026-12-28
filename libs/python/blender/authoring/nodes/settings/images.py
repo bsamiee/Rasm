@@ -23,7 +23,7 @@ from rasm.image_data.images import load_image
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.settings.contents import NodeSettings, stamped_mark
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.trees.links import socket_at
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.hashes import ContentHash
 

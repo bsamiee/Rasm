@@ -2,7 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "matrix.h"
@@ -10,7 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -46,7 +46,7 @@ constexpr constant float particle_thinnest = 0.05F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_sieve {
+typedef struct SUBJECT(variation) material_sieve {
     float opening PARAMETER(parameter_unit_meter, 0.000001F, 10.0F, "Width of its holes");
     float passing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the particles' volume that falls through, all of it at the coarsest");
 } material_sieve;
@@ -72,7 +72,7 @@ typedef struct material_grading {
 #endif
 } material_grading;
 
-typedef struct material_particle_shape {
+typedef struct SUBJECT(form) material_particle_shape {
     float flatness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Mean thickness over breadth") USUAL(0.5F, 0.9F);
     float flatness_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
     float elongation PARAMETER(parameter_unit_one, 0.2F, 1.0F, "Mean breadth over length") USUAL(0.6F, 0.9F);
@@ -84,7 +84,7 @@ typedef struct material_particle_shape {
     float breakage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a particle's faces that are broken") USUAL(0.0F, 0.9F);
 } material_particle_shape;
 
-typedef struct material_exposure {
+typedef struct SUBJECT(relief) material_exposure {
     float cut PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of this face below the form, behind which the particles lie whole. A deeper one cuts the same particles further in");
     float recess PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of binder washed from between the particles");
     float fillet PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height and reach of the binder climbing a held particle, half its size at most");
@@ -123,7 +123,7 @@ struct Particle_setting {
 };
 #endif
 
-typedef struct material_rolled_face {
+typedef struct SUBJECT(relief) material_rolled_face {
     float content PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Volume the particles fill at the face over that inside, above 1 where more were sown on and rolled in") USUAL(0.7F, 1.5F);
     float alignment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turn of their thin axes toward the depth of the stock there, in place of the one inside");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth over which both pass into the body, 0 where the face is like the rest") USUAL(0.0F, 0.02F);
@@ -138,7 +138,7 @@ typedef struct material_rolled_face {
 #endif
 } material_rolled_face;
 
-typedef struct material_packing {
+typedef struct SUBJECT(pattern) material_packing {
     material_grading grading;
     material_particle_shape shape;
     float volume PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the body its particles fill, which is their share of any cut face") USUAL(0.1F, 0.75F);
@@ -166,7 +166,7 @@ typedef enum material_grain_color : uint32_t {
     material_grain_color_host MEANING("That of the matter it lies in, tinted")
 } material_grain_color;
 
-typedef struct material_particle_kind {
+typedef struct SUBJECT(form) material_particle_kind {
     material_constituent body MEANING("Substance of the particle, light passing through half its width where the substance lets it");
     material_constituent figure MEANING("Substance of the clouds and veins inside it");
     float rise PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height it stands above the binder worn with it, below 0 for a soft one") USUAL(-0.001F, 0.001F);
@@ -187,7 +187,7 @@ typedef struct material_particle_kind {
 #endif
 } material_particle_kind;
 
-typedef struct material_aggregate_part {
+typedef struct SUBJECT(form) material_aggregate_part {
     uint32_t name WORD("Name of the kind, by which a particle keeps it whatever else joins the list");
     material_particle_kind kind;
     float share SHARE("Particles of the coarsest size that are of this kind");

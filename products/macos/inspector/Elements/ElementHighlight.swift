@@ -1,14 +1,17 @@
 internal import AccessibilityControl
 internal import AppKit
+internal import Applications
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Interface
+internal import Observation
+internal import Processes
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum WindowOwner {
+nonisolated enum WindowOwner: Equatable, Sendable {
     case independent
     case unresolved
     case failed(AccessibilityError)
@@ -21,13 +24,6 @@ enum WindowOwner {
         }
     }
 
-    var isOutsideWindow: Bool {
-        switch self {
-        case .independent: true
-        default: false
-        }
-    }
-
     var issue: String? {
         switch self {
         case .failed(let error): "Unable to resolve containing window · \(error.cause)"
@@ -35,15 +31,14 @@ enum WindowOwner {
         }
     }
 
-    static func read(for element: Element, timeout: Duration) async -> Self {
+    @concurrent static func read(for element: Element, timeout: Duration) async -> Self {
         do throws(AccessibilityError) {
             let (role, window) = try await element.observations(\.role, \.window, timeout: timeout)
             switch (role, window) {
             case (.success(.window), _): return .window(element)
             case (_, .success(let owner)): return .window(owner)
             case (.success(.application), _), (.success(.menuBar), _): return .independent
-            case (.success, .failure(let error)) where error.cause == .null: return .independent
-            case (.success(let role), .failure(let error)) where error.isAbsent && [.menu, .menuItem].contains(role): return .independent
+            case (.success(let role), .failure(let error)) where error.isAbsent && [.menu, .menuItem, .menuBarItem].contains(role): return .independent
             case (_, .failure(let error)) where error.isAbsent: return .unresolved
             case (_, .failure(let error)): return .failed(error)
             }
@@ -51,7 +46,7 @@ enum WindowOwner {
     }
 }
 
-@MainActor final class ElementHighlight {
+@MainActor @Observable final class ElementHighlight {
     private struct Outline: View {
         let bounds: CGRect
 
@@ -62,9 +57,71 @@ enum WindowOwner {
         }
     }
 
-    private var panels: [NSScreen: SurfacePanel<Outline>] = [:]
+    private(set) var id: UUID?
+    @ObservationIgnored private var pending = false
+    @ObservationIgnored private var panels: [NSScreen: SurfacePanel<Outline>] = [:]
 
-    func show(_ quartzBounds: CGRect?, window: CGWindowID? = nil, outsideWindow: Bool = false) {
+    func refresh() {
+        switch id {
+        case nil: id = UUID()
+        case .some: pending = true
+        }
+    }
+
+    func finish(_ token: UUID) {
+        switch (id, pending) {
+        case (token?, true): id = UUID()
+        case (token?, false): id = nil
+        default: break
+        }
+    }
+
+    func draw(_ token: UUID, for element: Element, owner knownOwner: WindowOwner?, host: ProcessInstance?, applications: [RunningApplication], timeout: Duration) async -> ElementSnapshot<Element>? {
+        func requireCurrent() throws(CancellationError) {
+            switch id {
+            case token? where !Task.isCancelled: ()
+            default: throw CancellationError()
+            }
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(90))
+            try requireCurrent()
+            pending = false
+            let deadline = ContinuousClock.now + timeout
+            let owner =
+                switch knownOwner {
+                case let current?: current
+                case nil: await WindowOwner.read(for: element, timeout: timeout)
+                }
+            try requireCurrent()
+            let processes = Set([host, element.process, owner.element?.process].compactMap(\.self))
+            let hidden = processes.contains { process in (applications.first { $0.process == process } ?? (try? RunningApplication(process)))?.isHidden == true }
+            let request = ElementSnapshotRequest(attributes: [.position, .size], details: .window, excludingProtectedContent: true)
+            let snapshot: ElementSnapshot<Element>? =
+                switch hidden {
+                case true: nil
+                case false: try? await element.snapshot(request, priority: .high, timeout: HierarchyCapture.remaining(until: deadline))
+                }
+            try requireCurrent()
+            switch snapshot {
+            case let sample? where sample.canDisclose:
+                let window: CGWindowID? =
+                    switch (sample.window, owner.element) {
+                    case (nil, let window?) where window != element:
+                        try? await window.snapshot(.init(attributes: [], details: .window, excludingProtectedContent: true), priority: .high, timeout: HierarchyCapture.remaining(until: deadline))
+                            .window
+                    default: sample.window
+                    }
+                try requireCurrent()
+                show(sample.frame, window: window, outsideWindow: owner == .independent)
+            case nil: show(nil)
+            default: break
+            }
+            return snapshot
+        } catch { return nil }
+    }
+
+    private func show(_ quartzBounds: CGRect?, window: CGWindowID? = nil, outsideWindow: Bool = false) {
         let frame = quartzBounds.map { $0.applying(.quartzToAppKit) }
         let onScreen = window.map { id in NSWindow.windowNumbers(options: .allApplications)?.contains(NSNumber(value: id)) == true } ?? outsideWindow
         let placements: [(NSScreen, CGRect, CGRect)] =
@@ -91,5 +148,8 @@ enum WindowOwner {
         panels = visible
     }
 
-    func hide() { show(nil) }
+    func hide() {
+        id = nil
+        show(nil)
+    }
 }

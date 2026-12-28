@@ -1,4 +1,5 @@
 public import Effects
+internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Rendering

@@ -5,7 +5,7 @@ import { FontLoader } from '@rasm/typesetting/font/loader';
 import { FontStack } from '@rasm/typesetting/font/stack';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
-import { Array, Effect, Order, Record, Struct } from 'effect';
+import { Array, Effect, ManagedRuntime, Order, Record, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { passage } from '#/passage';
 
@@ -44,13 +44,13 @@ const FONTS = Record.map(
     (file) => readFileSync(new URL(file)),
 );
 
-const openFaces = FontLoader.use((loader) => Effect.all(Record.map(FONTS, (data) => loader.open(data)))).pipe(Effect.provide(FontLoader.layer));
+const FACES = Record.map(FONTS, (data) => FontLoader.use(({ open }) => open(data)));
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/typesetting', () => {
     it('bidirectional shaping over fallback faces', { timeout: 300_000 }, async ({ bench }) => {
-        const { inter, naskh } = await Effect.runPromise(openFaces);
+        const { inter, naskh } = await Effect.all(Struct.pick(FACES, ['inter', 'naskh'])).pipe(Effect.provide(FontLoader.layer), Effect.runPromise);
         const stack = new FontStack({ families: [[inter], [naskh]] });
         await Workload.measure(
             bench,
@@ -78,7 +78,7 @@ describe('@rasm/typesetting', () => {
     });
 
     it('justified multilingual paragraphs with optical margins and kashida', { timeout: 900_000 }, async ({ bench }) => {
-        const { serif, naskh, inter } = await Effect.runPromise(openFaces);
+        const { serif, naskh, inter } = await Effect.all(Struct.pick(FACES, ['serif', 'naskh', 'inter'])).pipe(Effect.provide(FontLoader.layer), Effect.runPromise);
         const buildParagraphs = (texts: readonly string[], breaking: (typeof BREAKING)[keyof typeof BREAKING]) =>
             Effect.forEach(texts, (text) =>
                 Paragraph.of(text, {
@@ -109,7 +109,7 @@ describe('@rasm/typesetting', () => {
     });
 
     it('optical kerning of display text', async ({ bench }) => {
-        const { serif } = await Effect.runPromise(openFaces);
+        const serif = await FACES.serif.pipe(Effect.provide(FontLoader.layer), Effect.runPromise);
         await Workload.measure(
             bench,
             [20, 200].map((length) => {
@@ -151,7 +151,8 @@ describe('@rasm/typesetting', () => {
     });
 
     it('static WOFF2 subsets of a variable face', async ({ bench }) => {
-        const { loader, inter } = await Effect.runPromise(FontLoader.use((service) => Effect.map(service.open(FONTS.inter), (face) => ({ loader: service, inter: face }))).pipe(Effect.provide(FontLoader.layer)));
+        await using runtime = ManagedRuntime.make(FontLoader.layer);
+        const [loader, inter] = await runtime.runPromise(Effect.all([FontLoader, FACES.inter]));
         await Workload.measure(
             bench,
             [1, 9].map((count) => [count, Array.makeBy(count, (index) => 100 * (index + 1))] as const),

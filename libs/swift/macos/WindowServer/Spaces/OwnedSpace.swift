@@ -37,13 +37,17 @@ public struct OwnedSpace: ~Copyable, Sendable {
                 case .complete: return nil
                 case .submitted: return self
                 case .ready where id == 0: throw .init(CGError.illegalArgument)
-                case .ready where SpaceRecord.presence(of: id, on: connection, backend: backend) == false:
-                    state = .complete
-                    return nil
                 case .ready:
-                    try SpaceChange.checkSubmission(removeSkyLightSpace(connection: connection, space: id.rawValue, backend: backend), awaitingObservation: true)
-                    state = .submitted
-                    return self
+                    switch SpaceRecord.presence(of: id, on: connection, backend: backend) {
+                    case nil: throw .unanswered
+                    case false?:
+                        state = .complete
+                        return nil
+                    case true?:
+                        try SpaceChange.checkSubmission(removeSkyLightSpace(connection: connection, space: id.rawValue, backend: backend), awaitingObservation: true)
+                        state = .submitted
+                        return self
+                    }
                 }
             }
         }

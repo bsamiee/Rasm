@@ -45,7 +45,7 @@ public struct Attribute<Value: Sendable, Access: Sendable>: Sendable {
         ) async throws(AccessibilityError) -> Value {
             try await element.reading(priority: priority, timeout: timeout, file: file, line: line) { raw throws(AccessibilityError) in
                 let page = try raw.attributeValues(attribute.name, in: range).required(or: .absent)
-                return try attribute.value(.list(values: page), in: element.client)
+                return try attribute.value(page, in: element.client)
             }
         }
 
@@ -144,7 +144,7 @@ extension Element {
                 array(\.visibleChildren), array(\.sharedFocusElements), array(\.windows), array(\.handles), array(\.splitters), array(\.tabs), array(\.markerUIElements),
                 array(\.columnHeaderUIElements), array(\.columns), array(\.columnTitles), array(\.disclosedRows), array(\.rowHeaderUIElements), array(\.rows), array(\.selectedCells),
                 array(\.selectedColumns), array(\.selectedRows), array(\.visibleCells), array(\.visibleColumns), array(\.visibleRows), array(\.describedBy), array(\.domClassList),
-                array(\.dropEffects), array(\.errorMessageElements), array(\.linkUIElements), array(\.owns), array(\.mathPostscripts), array(\.mathPrescripts)
+                array(\.dropEffects), array(\.errorMessageElements), array(\.linkUIElements), array(\.owns), array(\.mathPostscripts), array(\.mathPrescripts), .userInputLabels
             ]
         }()
 
@@ -512,7 +512,7 @@ extension Element {
         line: UInt = #line
     ) async throws(AccessibilityError) -> [(name: NSAccessibility.Attribute, observation: Result<AttributeValue<Element>, AccessibilityError>)] {
         try await reading(priority: priority, timeout: timeout, file: file, line: line) { raw throws(AccessibilityError) in
-            let reply = try raw.attributes(names, retryingOmissions: retryingOmissions, until: ProcessRequests.deadline).answered()
+            let reply = try raw.attributes(names, recovery: AttributeRecovery(retryingOmissions: retryingOmissions), until: ProcessRequests.deadline).answered()
             return reply.ordered.map { name, _ in
                 let result = Result { () throws(AccessibilityError) -> AttributeValue<Element> in
                     let value = try reply.requiredValue(name)

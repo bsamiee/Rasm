@@ -23,7 +23,7 @@ enum { shader_widest_glass_exit = 4 };
 
 // --- [BODY]
 
-typedef struct shader_glass {
+typedef struct SUBJECT(light) shader_glass {
     shader_illumination room;
     metal_lens_glass lens;
     packed_float3 transmittance MEANING("Color of light that crossed the thickness once");

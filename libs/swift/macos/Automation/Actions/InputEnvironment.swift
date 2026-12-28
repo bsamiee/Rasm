@@ -34,27 +34,29 @@ extension ActionStep {
                 case nil: throw .refused
                 }
             let keyboardType = source.keyboardType
-            let translates = inputs.contains { input in
-                switch input.contact {
-                case .key(.character): true
-                case .button, .hover, .wheel, .key(.code), .key(.special), .text, .modifiers: false
-                }
-            }
+            let translated = inputs.filter { $0.contact.key?.followsLayout == true }
+            let layout: KeyboardLayout.Source? = translated.isEmpty ? nil : translated.contains { !$0.modifiers.isDisjoint(with: [.command, .control]) } ? .selectedOrASCII : .selected
             let points = inputs.contains { input in !input.path.isEmpty || input.contact.wheel != nil }
             let host = await MainActor.run {
                 (
                     displays: points ? Display.screens() : [], doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay),
-                    interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: translates ? KeyboardLayout.current(keyboardType: keyboardType) : nil
+                    interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: layout.map { KeyboardLayout.candidates(from: $0, keyboardType: keyboardType) }
                 )
             }
             let keyRepeat = host.delay > .zero && host.interval > .zero ? (host.delay, host.interval) : nil
             var generator = SystemRandomNumberGenerator()
-            let chunks = try inputs.indexed().map { index, input throws(AutomationError) in
+            let chunks = try inputs.map { input throws(AutomationError) in
                 let events = try input.timeline(
                     doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, among: host.displays) },
-                    layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source, timing: timing)
+                    layout: { character, modifiers in
+                        switch modifiers.isDisjoint(with: [.command, .control]) {
+                        case true: host.keyboard?.primary?.strokes(typing: character, holding: modifiers)
+                        case false: host.keyboard?.layouts.firstNonNil { $0.stroke(forShortcut: character, holding: modifiers) }.map { [$0] }
+                        }
+                    }, clickState: clickState, using: &generator, source: source, timing: timing)
                 let dwell = input.isStationaryHover && (input.modifiers.isEmpty || input.pacing.edge == .down) ? input.pacing.hold : .zero
-                return events.last.map { last in (index: index, edge: input.pacing.edge, events: events, dwell: dwell, end: last.offset + dwell) }
+                let held = input.pacing.edge == .down ? input.contact : nil
+                return events.last.map { last in (held: held, events: events, dwell: dwell, end: last.offset + dwell) }
             }.compactMap(\.self)
             let shifts = chunks.dropLast().reductions(Duration.zero) { shift, chunk in shift + chunk.end + timing.textStrokeSpacing }
             let dwell: Duration =
@@ -63,15 +65,15 @@ extension ActionStep {
                 case let last? where (shifts.last ?? .zero) + last.end > timing.replyLimit: throw .pastReplyDeadline(timing.replyLimit)
                 case let last?: last.dwell
                 }
-            let partials = chunks.compactMap { chunk -> (index: Int, edge: ActionStep.Edge, clickState: Int64)? in
-                chunk.edge.map { edge in
+            let partials = chunks.compactMap { chunk in
+                chunk.held.map { contact in
                     let lastClick = chunk.events.last { sample in
                         switch sample.transition {
                         case .press(.button), .release(.button), .update(.button): true
                         default: false
                         }
                     }
-                    return (chunk.index, edge, lastClick?.event.getIntegerValueField(.mouseEventClickState) ?? clickState)
+                    return (contact: contact, clickState: lastClick?.event.getIntegerValueField(.mouseEventClickState) ?? clickState)
                 }
             }
             let events = zip(chunks, shifts).flatMap { chunk, shift in

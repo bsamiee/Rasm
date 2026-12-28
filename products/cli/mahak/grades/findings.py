@@ -78,7 +78,7 @@ def findings(comparison: Comparison, judges: tuple[Judgment, ...], grades: Mappi
         ),
         key=lambda entry: (*entry[:3], entry[3].judge),
     )
-    opposite = {own.file: other for own, other in comparison.matched}
+    opposite = {own.file: other for own, other in comparison.matching.pairs}
 
     def located(judge: str, difference: Difference, frame: Frame, /, *, checked: bool) -> Outcome[Finding]:
         defect = difference.defect

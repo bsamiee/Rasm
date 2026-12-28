@@ -7,7 +7,6 @@
 #ifdef __METAL_VERSION__
 #include "constituents.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -22,7 +21,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 1.0F) material_crests {
+typedef struct ROLE(wear, 1.0F) SUBJECT(relief) material_crests {
     float wavelength PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance between crests along the way that formed them, 0 for none") USUAL(0.03F, 30.0F) SUBJECT(pattern) PER_PIECE;
     float steepness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of a crest over that distance, falling to 0 where crests die out") USUAL(0.04F, 0.25F) SUBJECT(relief);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way the wind, the water or the flow ran where it follows no drawing") SUBJECT(pattern) PER_PIECE;

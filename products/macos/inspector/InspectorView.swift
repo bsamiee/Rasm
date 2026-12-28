@@ -1,8 +1,8 @@
-internal import AccessibilityControl
 internal import AppKit
 internal import Applications
 internal import Foundation
 internal import Interface
+internal import Privacy
 internal import PrivacyUI
 internal import Processes
 public import SwiftUI
@@ -48,35 +48,35 @@ private struct InspectorView: View {
                     inspection.focus()
                 }.disabled(unavailable || inspection.busy).help("Select the focused element in the chosen app")
                 Toggle(isOn: $inspection.followsFocus) { Label("Follow Focus", systemImage: "viewfinder") }.toggleStyle(.button).disabled(unavailable || inspection.busy && !inspection.followsFocus)
-                    .help("Follow the chosen app’s focus until you read an element’s details")
+                    .help("Track the chosen app’s focus until you select a row or read its details")
                 Button("Pick Pointer", systemImage: "cursorarrow.rays") {
                     treeQuery = ""
                     inspection.pick()
-                }.disabled(!inspection.allowed || inspection.busy).help("Sample the element under the pointer after three seconds")
+                }.disabled(!inspection.allowed || inspection.busy).help(
+                    inspection.pointerScope.map { _ in "Pick within the chosen app after three seconds" } ?? "Pick under the pointer after three seconds")
                 Toggle(isOn: $inspection.highlights) { Label("Highlight", systemImage: "rectangle.dashed") }.toggleStyle(.button).disabled(inspection.selected == nil).help(
-                    "Show the selected element on screen")
-                Button("Copy Branch Metadata XML", systemImage: "doc.on.doc", action: inspection.copyBranchXML).disabled(!inspection.canRead || inspection.busy).help(
-                    "Read two levels of descendants and copy structural XML without labels or values")
+                    "Show the selected element. Hover over a row for a preview while Follow Focus is off.")
+                Button("Copy Branch Metadata XML", systemImage: "doc.on.doc") { [token = inspection.selection] in inspection.copy(.branch, for: token) }.disabled(
+                    !inspection.canRead || inspection.busy
+                ).help("Read two levels of descendants and copy structural XML without labels or values to this Mac")
                 Button("Details", systemImage: "sidebar.right") { showsDetails.toggle() }.help("Show or hide element details")
             }
-        }.task { await inspection.run() }.task(id: inspection.followedProcess) { [process = inspection.followedProcess] in await inspection.followFocus(process) }.task(id: inspection.selection) {
-            [token = inspection.selection] in await inspection.followSelection(token)
-        }.task(id: inspection.exitTarget) {
-            [target = inspection.exitTarget] in await inspection.followExit(target)
-        }.task(id: inspection.highlightID) { [token = inspection.highlightID] in await inspection.updateHighlight(token) }.onDisappear(perform: inspection.close).onChange(of: phase) { _, phase in
+        }.task { await inspection.run() }.task(id: inspection.access) { [token = inspection.access] in await inspection.followAccess(token) }.task(id: inspection.tracking) {
+            [token = inspection.tracking] in await inspection.followFocus(token)
+        }.task(id: inspection.selection) { [token = inspection.selection] in await inspection.followSelection(token) }.task(id: inspection.exitTarget) { [target = inspection.exitTarget] in
+            await inspection.followExit(target)
+        }.task(id: inspection.highlight.id) { [token = inspection.highlight.id] in await inspection.updateHighlight(token) }.onDisappear(perform: inspection.close).onChange(of: phase) { _, phase in
             switch phase {
-            case .active:
-                inspection.accessChanged()
-                inspection.reloadApplications()
-            default: break
+            case .active: inspection.foreground()
+            default: inspection.endHover()
             }
-        }.onChange(of: inspection.source) { _, _ in treeQuery = "" }.onChange(of: inspection.followedProcess) { _, _ in treeQuery = "" }.onChange(of: inspection.highlights) { _, _ in
-            inspection.visibilityChanged()
-        }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in inspection.displayChanged() }.onReceive(
-            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
-        ) { _ in inspection.displayChanged() }.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didHideApplicationNotification), perform: inspection.applicationVisibilityChanged)
-            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnhideApplicationNotification), perform: inspection.applicationVisibilityChanged)
-            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in inspection.displayChanged() }
+        }.onChange(of: inspection.source) { _, _ in treeQuery = "" }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            inspection.displayChanged()
+        }.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)) { _ in inspection.displayChanged() }.onReceive(
+            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didHideApplicationNotification), perform: inspection.applicationVisibilityChanged
+        ).onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnhideApplicationNotification), perform: inspection.applicationVisibilityChanged).onReceive(
+            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+        ) { _ in inspection.displayChanged() }
     }
 
     // --- [APPLICATIONS]
@@ -108,13 +108,20 @@ private struct InspectorView: View {
             }
         }.listStyle(.sidebar).searchable(text: $applicationQuery, placement: .sidebar, prompt: "Find an app").safeAreaInset(edge: .bottom) {
             let access =
-                switch inspection.allowed {
-                case true: (label: "Accessibility Allowed", symbol: "checkmark.circle")
-                case false: (label: "Accessibility Required", symbol: "exclamationmark.circle")
+                switch (inspection.unrestricted, inspection.allowed) {
+                case (true, _): (label: "Accessibility Allowed", symbol: "checkmark.circle")
+                case (false, true): (label: "Chosen App Allowed", symbol: "checkmark.circle")
+                case (false, false): (label: "Accessibility Required", symbol: "exclamationmark.circle")
                 }
             HStack {
                 Label(access.label, systemImage: access.symbol).font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                switch inspection.pointerScope {
+                case .some where inspection.allowed:
+                    Button("Use All Applications", systemImage: "macwindow.on.rectangle") { inspection.open(nil) }.buttonStyle(.borderless).labelStyle(.iconOnly).help(
+                        "Request access to all applications")
+                default: EmptyView()
+                }
                 Button("Refresh Applications", systemImage: "arrow.clockwise", action: inspection.reloadApplications).buttonStyle(.borderless).labelStyle(.iconOnly).help(
                     "Refresh running applications")
             }.padding(12)
@@ -129,9 +136,16 @@ private struct InspectorView: View {
             ContentUnavailableView {
                 Label("Accessibility Access", systemImage: "accessibility")
             } description: {
-                Text("Allow this app in System Settings to read the accessibility hierarchy of running apps.")
+                switch inspection.application {
+                case let application? where inspection.permission != .accessibility: Text("Allow access to \(application.displayName) to inspect its interface.")
+                default: Text("Choose an app to request access to it, or allow access to all applications.")
+                }
             } actions: {
-                PermissionList([.init(AccessibilityClient.permission(), symbol: .system("accessibility"))])
+                PermissionList([.init(inspection.permission, symbol: .system("accessibility"))])
+                switch inspection.permission {
+                case .accessibility: EmptyView()
+                default: Button("Use All Applications") { inspection.open(nil) }
+                }
             }
         case (_, .some):
             VStack(spacing: 0) {
@@ -161,8 +175,8 @@ private struct InspectorView: View {
                 Spacer()
                 Button("Cancel", action: inspection.cancelRequest).keyboardShortcut(.cancelAction)
             }.inspectorStatus()
-        case (false, .failure(let error)?): Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).textSelection(.enabled).inspectorStatus()
-        case (false, .copied(let summary)?): Label(summary, systemImage: "checkmark").textSelection(.enabled).inspectorStatus()
+        case (false, .failure(let error)?): Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).inspectorStatus()
+        case (false, .copied(let summary)?): Label(summary, systemImage: "checkmark").inspectorStatus()
         case (false, nil) where inspection.followsFocus: Label(inspection.focusIssue ?? "Following focus in the chosen app", systemImage: "viewfinder").inspectorStatus()
         case (false, nil): EmptyView()
         }

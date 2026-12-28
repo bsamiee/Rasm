@@ -124,6 +124,17 @@ auto parts_of(const Window& window, Texels side) -> std::vector<Window> {
 
 // --- [DOMAIN]
 
+auto Domain::at_pitch(float pitch) const -> Domain {
+    const auto whole = size();
+    const auto texels = [=](float length) { return std::max(1U, static_cast<std::uint32_t>(std::ceil(length / pitch - 1.0e-3F))); };
+    auto over = bounds;
+    over.width = texels(whole.x);
+    over.height = texels(whole.y);
+    const simd_float2 step = whole / simd_float2{static_cast<float>(over.width), static_cast<float>(over.height)};
+    over.placement.texel = simd_reduce_max(step);
+    return {.bounds = over, .owner = owner, .relief = {.texel_size = step, .across = bounds.across, .down = bounds.down}};
+}
+
 auto Domain::over(const Window& window) const -> Relief_domain {
     const auto wrap = [&](int axis, metal_wrap_mode_code stated) { return window.spans(axis, extent) || stated != metal_wrap_mode_code_periodic ? stated : metal_wrap_mode_code_clamp; };
     return {.texel_size = relief.texel_size, .across = wrap(0, relief.across), .down = wrap(1, relief.down)};
@@ -149,14 +160,12 @@ auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin co
     return {
         .turn = simd_length_squared(simd_float4{turn.x, turn.y, turn.z, turn.w}) > 0.0F ? turn : metal_packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F},
         .origin = place.origin,
-        .texel = place.texel,
         .domain = relief,
         .extent = {.x = bounds.width, .y = bounds.height},
         .first = tile.first,
         .continued = continued,
         .stride = stride,
         .stretch = bounds.stretch,
-        .footprint = footprint,
         .slot = bounds.slot,
         .object = owner.object,
         .instance = owner.instance,

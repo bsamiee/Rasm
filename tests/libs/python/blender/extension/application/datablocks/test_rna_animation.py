@@ -10,7 +10,7 @@ import pytest
 
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation, Driver, FModifier, Keyframes, sample
 from rasm.datablocks.ids import scopes

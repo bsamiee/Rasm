@@ -13,7 +13,7 @@ from rasm.bindings.library import NativeLibrary
 from rasm.bindings.listing import Listing
 from rasm.bindings.values import Records
 from rasm.records.faults import Reason
-from rasm.testing.declarations import listed
+from rasm.testing.listings import listed
 from rasm.testing.outcomes import refused, settled
 
 # --- [VALUES] ---------------------------------------------------------------------------

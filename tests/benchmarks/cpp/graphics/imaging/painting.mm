@@ -17,6 +17,7 @@
 
 extern "C" {
 #include "graphics/imaging/painting/glyphs.h"
+#include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/mosaics.h"
 }
 
@@ -58,6 +59,19 @@ auto laid(const imaging_mosaic& work) {
             .record = std::make_shared<const imaging_mosaic>(work),
             .picture = imaging_mosaic_role_shown,
             .given = {{.role = imaging_mosaic_role_picture, .texel = shaded}},
+            .holds = inked
+        };
+    };
+}
+
+auto brushed(float radius) {
+    return [radius](const benchmark::State&) -> Work {
+        return {
+            .planner = graphics::scheduling::planner_of(imaging_kuwahara_plan),
+            .record = std::make_shared<const imaging_kuwahara>(
+                imaging_kuwahara{.radius = radius, .least = 0.0F, .sharpness = 8.0F, .eccentricity = 1.0F, .uniformity = 0.002F, .hold = 0.0F, .faintest = 0.0F, .strongest = 0.0F, .labeled = 0U}),
+            .picture = imaging_kuwahara_role_finished,
+            .given = {{.role = imaging_kuwahara_role_picture, .texel = shaded}},
             .holds = inked
         };
     };
@@ -116,6 +130,8 @@ auto register_painting(const std::expected<std::shared_ptr<Bench_context>, std::
                 .fitting = {.settled = 1.0F, .fitted = 0.5F, .slack = 0.15F},
                 .setting = lamplit}));
     add("imaging/painting/glyph_page", typeset(6000U));
+    add("imaging/painting/kuwahara/fine", brushed(0.004F));
+    add("imaging/painting/kuwahara/broad", brushed(0.012F));
 }
 
 }

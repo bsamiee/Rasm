@@ -318,11 +318,12 @@ Suites, fixtures, and runs:
 - Run cases that can hang or crash in a child with `await #expect(processExitsWith: .success) { try await GPU.provide(.metal4) { gpu in … } }`
 - Use the `gpu` argument in the child. The parent's task-local `GPU.current` stays in the parent
 - Use `Watchdog(limit:).run { … }` inside the child for blocking work. On expiry it records an issue and terminates the process
-- Tables of refused arguments come from the accepted range (`(0.0...1).valuesOutside`), which holds its neighbors, extremes, infinities and NaN
+- Derive rejected inputs from the public bounds. Include the nearest values on both sides and any nonfinite values the operation must reject
 - Default cases pass Imaging a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
-- Nx stages each result in `$CACHE_DIR/xcode/Results` and moves it to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`
+- Nx stages results in `$CACHE_DIR/xcode/Results` and publishes each run in `.artifacts/swift/<project>/results/<scheme>-<plan>[-<suite>][-<configuration>]/`
+- Open `1.xcresult` for the original run. After a process crash, numbered bundles keep later attempts alongside it. The original failure still fails the run
 - Use `docs/benchmarks/swift.md` for Swift benchmarks
 
 ## [07]-[PUBLISHING]

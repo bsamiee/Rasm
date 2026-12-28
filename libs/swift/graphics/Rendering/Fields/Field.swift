@@ -36,6 +36,7 @@ public struct Field: Hashable, Sendable {
 
 extension field_combination: FieldRecord {}
 extension field_noise: FieldRecord {}
+extension field_ornament: FieldRecord {}
 extension field_picture: FieldRecord {}
 extension field_pressing: FieldRecord {}
 extension field_ramp: FieldRecord {}

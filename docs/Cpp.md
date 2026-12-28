@@ -183,7 +183,7 @@ Functions a manifest calls:
 ### [03.1]-[PUBLISHED_FILES]
 
 `target_interface` reads the package's folder, so a new header or `.metal` needs no manifest edit:
-- Every `.h` enters `HEADERS`, every `.metal` enters `kernels`, and `module.modulemap` with its API notes enters `clang_module`
+- Every `.h` enters `HEADERS`, every `.metal` enters `kernels`, and `module.modulemap` enters `clang_module`
 - Interface libraries publish every `.hpp` in `HEADERS` too, as only their readers can include one
 - In other targets, each `.hpp` belongs to the target whose files include it. Those a kernel or published `.h` includes install with the kernels
 - State a `.hpp` for C++ readers of a target with units through `target_sources(<target> PUBLIC FILE_SET HEADERS … FILES <header>.hpp)`
@@ -304,7 +304,9 @@ Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`
 - An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hpp` takes Objective-C++ in a target with `.mm` units and C++ in others
-- Header units skip the `clang_module` set, which holds the module map and API notes
+- `-Wno-align-mismatch` accepts packed vectors in templates, which drop the alignment of the typedef. Loads from a 4-byte address are safe on x86-64 and arm64
+- Sanitizer presets still stop at a reference to such a vector off its 8-byte boundary. Pass the vector by value there
+- Header units skip the `clang_module` set, which holds the module map
 - `-Wno-empty-translation-unit` accepts shader-only headers, which leave a C unit empty
 - Reuse precompiled headers between targets with the same language and compile options. Give declarations consumed without the SDK their own interface target when that lets C++ consumers use them independently
 - Root `CMakeLists.txt` passes the hash of `.clang-tidy` to clang-tidy, so a config change lints every unit again

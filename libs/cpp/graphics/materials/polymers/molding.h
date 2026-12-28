@@ -3,14 +3,13 @@
 #include "compounds.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -24,7 +23,7 @@
 
 // --- [MOLD]
 
-typedef struct material_mold_component {
+typedef struct SUBJECT(form) material_mold_component {
     packed_float2 position PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Middle of a gate, an ejector pin or a core pin");
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance to the next one like it, to the right and down, 0 for one alone. Each comes round with a repeating tile")
         USUAL(0.0F, 0.2F);
@@ -43,13 +42,13 @@ typedef struct material_mold_component {
 
 ROWS(material_mold_component);
 
-typedef struct material_mold_ribs {
+typedef struct SUBJECT(pattern) material_mold_ribs {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between ribs behind the face, 0 for none") USUAL(0.01F, 0.1F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of a rib at its root") USUAL(0.0005F, 0.003F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction across the ribs");
 } material_mold_ribs;
 
-typedef struct material_mold_split {
+typedef struct SUBJECT(joints) material_mold_split {
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Middle of a parting line");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between parting lines that run on, 0 for one");
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of a line that ends, as around an insert, 0 for lines that run on");
@@ -62,7 +61,7 @@ typedef struct material_mold_split {
 
 // --- [SHOT]
 
-typedef struct material_jetting {
+typedef struct SUBJECT(relief) material_jetting {
     float length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of the thread that shot in before the cavity filled, 0 for a front that spread") USUAL(0.01F, 0.1F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of that thread") USUAL(0.001F, 0.004F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it shot in from its gate");
@@ -71,7 +70,7 @@ typedef struct material_jetting {
     float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the thread's cold skin over that of the face");
 } material_jetting;
 
-typedef struct ROLE(finish, 0.2F) material_molding {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_molding {
     material_mold_component_rows components MEANING("Gates that feed the cavity, pins that push the part out and cores that leave holes, in any order");
     material_mold_ribs ribs;
     material_mold_split split;

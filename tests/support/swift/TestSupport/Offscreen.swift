@@ -80,11 +80,8 @@ extension Offscreen {
         window.contentView = host
         window.orderBack(nil)
         window.layoutIfNeeded()
-        await Task.yield()
         return try await body(window)
     }
-
-    @MainActor public func raster(of window: OffscreenWindow) throws -> Raster<SIMD4<UInt8>> { try raster(of: #require(unsafe window.contentView?.superview, "A closed window has no frame to draw")) }
 
     private func configured(_ view: some View, size: CGSize?) -> some View {
         view.environment(\.colorScheme, colorScheme).environment(\.layoutDirection, layoutDirection).environment(\.dynamicTypeSize, dynamicTypeSize).environment(\.locale, locale).environment(

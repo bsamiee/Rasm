@@ -31,7 +31,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_scrim_measure : 
     effect_scrim_measure_level MEANING("One luminance for the whole layer")
 } effect_scrim_measure;
 
-typedef struct effect_scrim {
+typedef struct SUBJECT(form) effect_scrim {
     packed_float3 tint COLOR("Color of the scrim in linear Rec.709");
     float bound MEANING("Luminance the scrim holds the content under where its color is darker than that, and over where it is lighter");
     packed_float2 opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least and greatest opacity of the scrim");
@@ -50,7 +50,7 @@ typedef struct effect_scrim {
 
 // --- [MAGNIFICATION]
 
-typedef struct effect_loupe {
+typedef struct SUBJECT(form) effect_loupe {
     simd_float4 grid MEANING("Color of the lines between pixels, its opacity in the last lane");
     simd_float4 mark MEANING("Color of the frame around the marked pixel");
     simd_float4 backing MEANING("Color behind what a loupe shows, seen past the edge of the layer and through its clear parts");
@@ -61,7 +61,7 @@ typedef struct effect_loupe {
     uint32_t reserved[3];
 } effect_loupe;
 
-typedef struct effect_loupe_lens {
+typedef struct SUBJECT(form) effect_loupe_lens {
     packed_float2 center MEANING("Point of the layer the loupe looks at");
     packed_float2 anchor MEANING("Point of the layer it shows there");
     packed_float2 marked MEANING("Pixels from the one looked at to the marked one");
@@ -83,7 +83,7 @@ typedef struct effect_level_surface {
     packed_float2 ends MEANING("Points to its left, looking down, at which the surface meets the walls");
 } effect_level_surface;
 
-typedef struct effect_level {
+typedef struct SUBJECT(form) effect_level {
     simd_float4 rim MEANING("Color of the line along the surface");
     effect_level_surface surface;
     packed_float2 lengths PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points from crest to crest of the two waves");
@@ -109,7 +109,7 @@ typedef struct effect_level {
 
 // --- [PROGRESS]
 
-typedef struct effect_front {
+typedef struct SUBJECT(form) effect_front {
     effect_transition_wipe wipe MEANING("When the front passes each place, as in a transition between pictures, with lengths in shares of the short side");
     simd_float4 fill MEANING("Color of what the front has passed");
     simd_float4 crest MEANING("Color of the front and of the grid");
@@ -134,7 +134,7 @@ typedef struct effect_front {
 
 // --- [ATTENTION]
 
-typedef struct effect_spotlight {
+typedef struct SUBJECT(light) effect_spotlight {
     simd_float4 dim MEANING("Color laid over what lies outside");
     simd_float4 rim MEANING("Color of the light just past the outline");
     float feather PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points past the outline over which the outside comes in") USUAL(0.0F, 48.0F);
@@ -149,7 +149,7 @@ typedef struct effect_spotlight {
 
 // --- [ACTIVITY]
 
-typedef struct effect_orb {
+typedef struct SUBJECT(light) effect_orb {
     simd_float4 color;
     simd_float4 ribbon MEANING("Color of the light where two sheets cross");
     packed_float3 bands MEANING("Loudness of low, middle and high tones, which light the core, the middle and the shell");
@@ -176,7 +176,7 @@ static_assert(sizeof(effect_loupe) == 80U && alignof(effect_loupe) == 16U);
 static_assert(sizeof(effect_loupe_lens) == 48U && alignof(effect_loupe_lens) == 4U);
 static_assert(sizeof(effect_level_surface) == 28U && alignof(effect_level_surface) == 4U);
 static_assert(sizeof(effect_level) == 128U && alignof(effect_level) == 16U);
-static_assert(sizeof(effect_front) == 272U && alignof(effect_front) == 16U && __builtin_offsetof(effect_front, progress) == 208U);
+static_assert(sizeof(effect_front) == 224U && alignof(effect_front) == 16U && __builtin_offsetof(effect_front, progress) == 160U);
 static_assert(sizeof(effect_orb) == 112U && alignof(effect_orb) == 16U && __builtin_offsetof(effect_orb, rim) == 64U);
 static_assert(sizeof(effect_spotlight) == 64U && alignof(effect_spotlight) == 16U);
 static_assert(__builtin_offsetof(effect_scrim, softening) == 32U && __builtin_offsetof(effect_scrim, source) == 56U);

@@ -1,39 +1,24 @@
 public import CoreGraphics
 internal import EffectsLayout
-internal import Imaging
-internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
-public import Rendering
+internal import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Starfield: RenderedEffect {
-    @MemberwiseInit(.public) public struct PlacementMasks: Sendable {
-        public var density: (any MTLTexture)? = nil
-        public var size: (any MTLTexture)? = nil
-        public var brightness: (any MTLTexture)? = nil
-        public var attractor: (any MTLTexture)? = nil
+internal enum SkyFunction: String, EffectFunction {
+    case stars = "effect_star_field"
 
-        fileprivate var varying: (density: Bool, size: Bool, gain: Bool, attractor: Bool) { (density != nil, size != nil, brightness != nil, attractor != nil) }
+    var name: String { "\(rawValue)_view" }
+    var textureName: String? { rawValue }
+    var usage: Shader.UsageType { .layerEffect }
+    var dithersColor: Bool { true }
+}
 
-        fileprivate func inputs(for scatter: Scatter?) throws(RenderingError) -> [(Coverage?, (any MTLTexture)?)] {
-            let inputs = Array(zip([scatter?.density.follows, scatter?.size.follows, scatter?.brightness.follows, scatter?.attractor], [density, size, brightness, attractor]))
-            try RenderingError.require(inputs.allSatisfy { field, texture in field?.readsPicture != true || texture != nil }, .requiredInput)
-            try RenderingError.require(inputs.allSatisfy { field, texture in texture == nil || (scatter != nil && field?.readsPicture != false) }, .parameters)
-            return inputs
-        }
-
-        fileprivate static func shared(_ image: (any MTLTexture)?, for scatter: Scatter?) -> Self {
-            func picture(_ coverage: Coverage?) -> (any MTLTexture)? { coverage?.readsPicture == true ? image : nil }
-            return Self(density: picture(scatter?.density.follows), size: picture(scatter?.size.follows), brightness: picture(scatter?.brightness.follows), attractor: picture(scatter?.attractor))
-        }
-    }
-
+@MemberwiseInit(.public) public struct Starfield: DrawnEffect {
     @MemberwiseInit(.public) public struct Clustering: Equatable, Sendable {
         public var places: Scatter
         public var members: Double
@@ -44,14 +29,17 @@ internal import simd
             Self(places: Scatter(spacing: 16 * max(1, radius), size: Varying(radius), density: 1, evenness: 1), members: members, place: place, shape: shape)
         }
 
-        fileprivate func record(in size: CGSize, at time: Double, masks: PlacementMasks) -> shader_scatter {
+        fileprivate var scatter: Scatter {
+            var scatter = places
+            scatter.brightness.value += log2(max(members, 0))
+            return scatter
+        }
+
+        fileprivate func record(in size: CGSize, at time: Double) -> metal_scatter_parameters {
             let side = max(min(size.width, size.height), 1)
             let half = places.effectiveSpacing / 2
             let offset = place.map { place in SIMD2(Float(Double((place.x - 0.5) * size.width / side) - half), Float(Double((place.y - 0.5) * size.height / side) - half)) }
-            var record = places.record(at: time, travel: offset ?? .zero, stream: Self.self, masks: masks.varying)
-            let count = Float(Double(record.elements.gain.value) * members)
-            record.elements.gain.value = count.isFinite ? max(0, count) : 0
-            return record
+            return scatter.record(at: time, travel: offset ?? .zero, stream: Self.self).elements
         }
     }
 
@@ -91,7 +79,7 @@ internal import simd
     public var cloudCover: Double = 0.7
     public var dust: Double = 0
     public var dustAlignment: Double = 1
-    public var dustRange: ClosedRange<Float> = 0.42...0.68
+    public var dustRange: ClosedRange<Float> = 0.17...0.98
     public var extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3)
     public var dimming: Double = 0
 
@@ -114,43 +102,64 @@ internal import simd
         return ramp + [context.resolveColor(nebulaColor, fallback: \.accent)]
     }
 
-    private func record(
-        in size: CGSize, pixels: SIMD2<Float>, context: EffectContext, colors: Int, starMasks: PlacementMasks = .init(), clusterMasks: PlacementMasks = .init()
-    ) -> (stars: shader_scatter, clusters: shader_scatter?, sky: Starfield_layer) {
+    private func record(in frame: EffectFrame, colors: Int) -> effect_star_field {
         func finite(_ value: Double) -> Float { Float(value).isFinite ? Float(value) : 0 }
         func bounded(_ value: Double, _ range: ClosedRange<Float> = 0...Float.greatestFiniteMagnitude) -> Float { min(max(finite(value), range.lowerBound), range.upperBound) }
-        let time = context.time.isFinite ? context.time : 0
+        let time = frame.context.time.isFinite ? frame.context.time : 0
         let exposure = Double(bounded(shutter))
         func drifted(_ seconds: Double) -> SIMD2<Float> { SIMD2(finite(Double(drift.x) * seconds), finite(Double(drift.y) * seconds)) }
-        var scatter = placement(in: size).record(at: time, travel: drifted(time), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: Self.self, masks: starMasks.varying)
-        let centers = clusters?.record(in: size, at: time, masks: clusterMasks)
-        let stated = SIMD2(abs(finite(radiusVariationStops)), abs(finite(brightnessVariationStops)))
-        scatter.elements.variation = pointwiseMax(scatter.elements.variation, stated)
-        scatter.elements.separation = positionJitter.map { jitter in (1 - bounded(jitter, 0...1)) * scatter.elements.spacing } ?? scatter.elements.separation
-        let haloShare = bounded(halo, 0...1)
-        let light = metal_star_parameters(
-            population: metal_population_parameters(elements: scatter.elements, clusters: centers?.elements ?? .init(), cluster: clusters?.shape ?? .init()), instrument: .init(),
-            streak: drifted(exposure), zenith: .init(x: 0, y: finite(view.radians), z: finite(zenith.radians)),
-            extinction: .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z))), flight: finite(flight * exposure), instrument_radius: 0,
-            halo: haloShare, halo_radius: bounded(haloRadius), halo_falloff: bounded(haloFalloff, 1.01...8), spikes: bounded(spikes, 0...(1 - haloShare)), spike_length: bounded(rayLength),
-            spike_width: bounded(rayWidth, .ulpOfOne...Float.greatestFiniteMagnitude), spike_count: Float(min(max(0, points), Int(metal_star_most_spikes))),
-            spike_angle: finite(rotation.radians.remainder(dividingBy: 2 * .pi)), twinkle: abs(finite(twinkle)), twinkle_rate: abs(finite(rate)), twinkle_color: bounded(twinkleColor, 0...1),
-            shutter: Float(exposure), floor: bounded(floor, .leastNormalMagnitude...Float.greatestFiniteMagnitude), crowding: bounded(crowding))
-        let (frame, within) = GeneratedLayer.centered(in: pixels)
-        let sky = Starfield_layer(
-            stars: light, frame: frame, within: within, starColorCount: UInt32(colors - 1),
-            nebula: .field(octaves: Double(bounded(cloudOctaves, 1...Float.greatestFiniteMagnitude)), scale: CGFloat(finite(Double(cloudSize)))), nebulaDensity: bounded(cloudCover, 0...1),
-            nebulaGain: nebula.map { stops in finite(exp2(stops)) } ?? 0, dust: bounded(dust), dimming: bounded(dimming, 0...1), dustBand: dustRange, extinction: extinction,
-            nebulaPower: bounded(nebulaPower), densityAlignment: (bounded(nebulaAlignment, 0...1), bounded(dustAlignment, 0...1)))
-        return (scatter, centers, sky)
+        var field = effect_star_field()
+        field.stars = placement(in: frame.bounds.size).record(at: time, travel: drifted(time), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: Self.self).elements
+        field.stars.variation = pointwiseMax(field.stars.variation, SIMD2(abs(finite(radiusVariationStops)), abs(finite(brightnessVariationStops))))
+        field.stars.separation = positionJitter.map { jitter in (1 - bounded(jitter, 0...1)) * field.stars.spacing } ?? field.stars.separation
+        field.clusters = clusters?.record(in: frame.bounds.size, at: time) ?? field.clusters
+        field.cluster = clusters?.shape ?? field.cluster
+        (field.spread.halo, field.spread.halo_radius, field.spread.halo_falloff) = (bounded(halo, 0...1), bounded(haloRadius), bounded(haloFalloff, 1.01...8))
+        (field.spread.spikes, field.spread.spike_length) = (bounded(spikes, 0...(1 - field.spread.halo)), bounded(rayLength))
+        (field.spread.spike_width, field.spread.spike_count) = (bounded(rayWidth, .ulpOfOne...Float.greatestFiniteMagnitude), Float(min(max(0, points), Int(effect_star_most_spikes))))
+        (field.spread.spike_angle, field.spread.floor) = (finite(rotation.radians.remainder(dividingBy: 2 * .pi)), bounded(floor, .leastNormalMagnitude...Float.greatestFiniteMagnitude))
+        (field.streak, field.flight, field.shutter, field.crowding) = (drifted(exposure), finite(flight * exposure), Float(exposure), bounded(crowding))
+        field.zenith = .init(x: 0, y: finite(view.radians), z: finite(zenith.radians))
+        field.extinction = .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z)))
+        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (abs(finite(twinkle)), abs(finite(rate)), bounded(twinkleColor, 0...1))
+        (field.colors, field.gas_colors, field.gas) = (UInt32(colors - 1), 1, nebula.map { stops in finite(exp2(stops)) } ?? 0)
+        (field.dust, field.dimming) = (bounded(dust), bounded(dimming, 0...1))
+        field.reddening = .init(x: bounded(Double(extinction.x)), y: bounded(Double(extinction.y)), z: bounded(Double(extinction.z)))
+        return field
+    }
+
+    private func members(of field: effect_star_field, in frame: EffectFrame) -> [FieldMember<effect_star_field>] {
+        let side = Float(min(frame.bounds.width, frame.bounds.height))
+        let body = Varying(1, follows: stars.density.follows, least: stars.density.least).amount(in: frame)
+        func clouds(_ draw: UInt32) -> Field {
+            let wavelength = Float(max(cloudSize.isFinite ? cloudSize : 0, 0.001)) * side
+            var noise = field_noise()
+            noise.place = field_placement(basis: .site, origin: .init(x: Float(frame.bounds.width) / 2, y: Float(frame.bounds.height) / 2, z: 0), turn: .init())
+            noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
+            (noise.basis, noise.seed) = (.perlin, stars.seed &+ draw)
+            noise.octaves = metal_octaves_parameters(detail: Float(max(cloudOctaves.isFinite ? cloudOctaves : 1, 1) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+            return Field(noise)
+        }
+        func gathered(_ clouds: Field, over range: ClosedRange<Float>, following alignment: Double, power: Double = 1) -> Following {
+            let level = Following(clouds, at: Coverage.knots(from: range.lowerBound, to: range.upperBound, \.eased), lane: .y).answered
+            let weight = body.scaled(from: 1 - min(max(alignment, 0), 1), to: 1).field
+            return Following(level.combined(.product, with: weight.combined(.power, with: .value(Float(max(power, .ulpOfOne))))))
+        }
+        let (gas, dark) = (clouds(3), clouds(4))
+        let cover = Float(min(max(cloudCover, 0), 1))
+        let shining: [FieldMember<effect_star_field>] = [
+            .varying(\.gas, following: gathered(gas, over: (1 - cover)...1, following: nebulaAlignment, power: nebulaPower).scaled(from: 0, to: Double(field.gas))),
+            .varying(\.gas_color, following: Following(gas, lane: .y))
+        ]
+        let dimmed: [FieldMember<effect_star_field>] = [.varying(\.dust, following: gathered(dark, over: dustRange, following: dustAlignment).scaled(from: 0, to: Double(field.dust)))]
+        return placement(in: frame.bounds.size).members(at: \.stars, in: frame) + (clusters?.scatter.members(at: \.clusters, in: frame) ?? []) + (field.gas > 0 && cover > 0 ? shining : []) + (field.dust > 0 ? dimmed : [])
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let colors = colors(in: frame.context)
-        let drawn = record(in: frame.bounds.size, pixels: SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)), context: frame.context, colors: colors.count)
-        let record = shader_starfield(stars: drawn.stars.coverage, clusters: drawn.clusters?.coverage ?? .init(), sky: drawn.sky, colors: UInt32(colors.count))
+        let field = record(in: frame, colors: colors.count)
         let reach = stars.needsLight || clusters?.places.needsLight == true ? frame.bounds.size : .zero
-        return EffectDraw(ProceduralFunction.starfield, record, colors: colors, images: stars.pictures(in: frame.bounds.size, with: clusters?.places), reach: reach)
+        return EffectDraw(SkyFunction.stars, field, members: members(of: field, in: frame), colors: colors, reach: reach, spread: .zero)
     }
 
     private func placement(in size: CGSize) -> Scatter {
@@ -168,54 +177,9 @@ internal import simd
             return fitted
         } ?? stars
     }
-
-    // --- [ENCODING]
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let pictures = stars.pictures(in: frame.bounds.size, with: clusters?.places)
-        try RenderingError.require(pictures.dropFirst().allSatisfy { $0 == pictures.first }, .requiredInput)
-        try encode(textures, starMasks: .shared(textures.picture, for: stars), clusterMasks: .shared(textures.picture, for: clusters?.places), in: frame, into: &graph)
-    }
-
-    public func encode(
-        _ textures: EffectTextures, starMasks: PlacementMasks = .init(), clusterMasks: PlacementMasks = .init(), in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let source = try textures.content()
-        try textures.destination.requireExtent(of: [source])
-        let starInputs = try starMasks.inputs(for: stars)
-        let clusterInputs = try clusterMasks.inputs(for: clusters?.places)
-        let colors = colors(in: frame.context)
-        let drawn = record(
-            in: frame.bounds.size, pixels: SIMD2(Float(source.width), Float(source.height)), context: frame.context, colors: colors.count, starMasks: starMasks, clusterMasks: clusterMasks)
-        let elementFields = try Self.coverages(
-            drawn.stars, inputs: starInputs, at: \.stars.population.elements, source: source, context: frame.context, session: textures.session.instance(ObjectIdentifier(Self.self)), graph: &graph)
-        let clusterFields =
-            try drawn.clusters.map { record throws(RenderingError) in
-                try Self.coverages(
-                    record, inputs: clusterInputs, at: \.stars.population.clusters, source: source, context: frame.context, session: textures.session.instance(ObjectIdentifier(Clustering.self)),
-                    graph: &graph)
-            } ?? []
-        let table = try GeneratedLayer.table(colors, in: frame.context, for: source.pixelFormat, on: graph.commandQueue.device)
-        try GeneratedLayer.encode(Self.self, over: source, into: textures.destination, context: frame.context, session: textures.session, graph: &graph, composite: .init(alpha: .sourceAtop)) {
-            layer throws(RenderingError) in try drawn.sky.passes(coloring: table, attaching: elementFields + clusterFields, into: layer)
-        }
-    }
-
-    private static func coverages(
-        _ record: shader_scatter, inputs: [(Coverage?, (any MTLTexture)?)], at path: WritableKeyPath<Starfield_layer, metal_scatter_parameters>, source: any MTLTexture, context: EffectContext,
-        session: ComputeEffectSession, graph: inout PassGraph
-    ) throws(RenderingError) -> [(WritableKeyPath<Starfield_layer, metal_table_texture>, (any MTLTexture)?)] {
-        let textures = try GeneratedLayer.coverages(of: record, like: source, context: context, session: session, graph: &graph) { index, field in
-            let (shape, texture) = inputs[index]
-            return (shape.map { _ in field }, texture)
-        }
-        return zip(GeneratedLayer.coverageChannels, textures).map { channel, texture in (path.appending(path: channel).appending(path: \.coverage), texture) }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension shader_scatter { fileprivate var coverage: shader_scatter_coverage { .init(density: density, size: size, gain: gain, attractor: attractor) } }
 
 extension Scatter {
     public static func magnitudes(_ range: ClosedRange<Double>, slope: Double = 0.5, reference: Double = 3) -> Self {

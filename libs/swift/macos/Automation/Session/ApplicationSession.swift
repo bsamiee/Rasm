@@ -285,6 +285,7 @@ public actor ApplicationSession {
     let stepped = Broadcast<Void>()
     let stopping = Broadcast<Void>()
     var closed = false
+    var readyForInteraction: Bool
     var quitSent = false
     var reconciliation = ReconciliationState()
     var arrangement = ArrangementState()
@@ -306,6 +307,7 @@ public actor ApplicationSession {
     var sampling: (began: ContinuousClock.Instant, task: Task<Void, Never>)?
     var sequence = 0
     public internal(set) var state: InstanceState
+    var isPrompting: Bool { state.running?.prompting == true || open.values.contains(where: \.prompting) }
     var openCommandDocuments: OrderedSet<URL> = []
 
     init(
@@ -319,8 +321,10 @@ public actor ApplicationSession {
         build = bundle?.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
         applicationRoot = try connection.accessibility.application(instance.process)
         assisting = try ApplicationAssistance(connection.accessibility.worker(for: instance.process))
-        activation = (instance.isActive, instance.isHidden)
-        state = .running(InstanceState.Activity(status: .launching, active: instance.isActive, windows: [], usage: nil, statusItems: nil))
+        let (active, launched) = (instance.isActive, instance.isFinishedLaunching)
+        activation = (active, instance.isHidden)
+        readyForInteraction = launched
+        state = .running(InstanceState.Activity(status: .init(ready: launched), active: active, windows: [], usage: nil, statusItems: nil))
         serial = ProcessSerial.of(instance.process.pid)
         queue = DispatchSerialQueue(label: "\(String(reflecting: Self.self)) \(instance.process)")
         elementReferences = ElementReferenceStore(table: tables.appending(component: instance.process.rawValue), limit: policy.handleLimit, client: connection.accessibility)

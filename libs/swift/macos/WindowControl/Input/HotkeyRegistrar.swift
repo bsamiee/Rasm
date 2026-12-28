@@ -154,8 +154,10 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     // --- [BINDINGS]
 
-    func configure(bindings: BindingStore<KeyChord>, input: WindowSettings.Input, eventTap: EventTapRouter? = nil) throws(WindowControlError) -> BindingStore<SystemShortcut> {
-        let nextLayouts = bindings.bindings.contains { link in link.trigger.key.followsLayout } ? KeyboardLayout.layouts() : []
+    func configure(
+        bindings: BindingStore<KeyChord>, input: WindowSettings.Input, eventTap: EventTapRouter? = nil, layouts observed: [KeyboardLayout]? = nil
+    ) throws(WindowControlError) -> BindingStore<SystemShortcut> {
+        let nextLayouts = bindings.bindings.contains { link in link.trigger.key.followsLayout } ? observed ?? KeyboardLayout.layouts() : []
         let resolved = try WindowControlError.catching {
             try bindings.bindings.map { link throws(KeyboardError) in
                 let shortcut = try link.trigger.shortcut(on: nextLayouts)

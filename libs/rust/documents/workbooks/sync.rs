@@ -2,7 +2,7 @@ use core::hash::Hash;
 
 use imbl::{HashMap, HashSet};
 use indexmap::{IndexMap, IndexSet};
-use itertools::Itertools;
+use itertools::Itertools as _;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
@@ -27,7 +27,8 @@ pub enum Member {
 }
 
 impl Member {
-    pub fn record(self) -> RecordId {
+    #[must_use]
+    pub const fn record(self) -> RecordId {
         match self {
             Self::Present(record) | Self::Left(record) => record,
         }
@@ -86,9 +87,9 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
         Self { id, sheet, fields: fields.into_iter().collect(), checkpoint: None, members: Membership::default() }
     }
 
-    pub fn id(&self) -> Uuid { self.id }
+    pub const fn id(&self) -> Uuid { self.id }
 
-    pub fn sheet(&self) -> SheetId { self.sheet }
+    pub const fn sheet(&self) -> SheetId { self.sheet }
 
     pub fn fields(&self) -> impl ExactSizeIterator<Item = FieldId> + '_ { self.fields.iter().copied() }
 
@@ -99,16 +100,22 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
     pub fn members(&self) -> impl ExactSizeIterator<Item = (&K, Member)> { self.members.keys.iter().map(|(key, &member)| (key, member)) }
 
     pub fn refresh<E>(
-        &mut self, workspace: &mut Workspace, refresh: Refresh<C>, incoming: impl IntoIterator<Item = Result<Change<K>, E>>, mut allocate: impl FnMut(&K) -> RecordId,
+        &mut self,
+        workspace: &mut Workspace,
+        refresh: Refresh<C>,
+        incoming: impl IntoIterator<Item = Result<Change<K>, E>>,
+        mut allocate: impl FnMut(&K) -> RecordId,
     ) -> Result<Changes, E>
-    where C: Eq, E: From<SyncError> + From<ModelError> {
+    where
+        C: Eq,
+        E: From<SyncError> + From<ModelError>,
+    {
         let (previous, position, absent) = match refresh {
             Refresh::Partial { previous, position } => (previous, position, None),
             Refresh::Complete { previous, position, absent } => (previous, position, Some(absent)),
         };
         let revision = self.checkpoint.as_ref().map(|(revision, _)| revision);
-        (revision == workspace.state.sources.get(&self.id) && self.position() == previous.as_ref() && previous.as_ref() != Some(&position))
-            .ok_or(SyncError::Position(self.id))?;
+        (revision == workspace.state.sources.get(&self.id) && self.position() == previous.as_ref() && previous.as_ref() != Some(&position)).ok_or(SyncError::Position(self.id))?;
         let sheet = workspace.sheet(self.sheet)?;
         self.fields.iter().try_for_each(|&field| {
             let definition = sheet.fields.get(&field).ok_or(ModelError::WrongField { sheet: self.sheet, field })?;
@@ -120,10 +127,7 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
         let mut assign = |id, present| {
             let owner = owners.get(&id);
             owner.is_none_or(|&owner| owner == self.id).ok_or(SyncError::Claimed(id))?;
-            let _ = match owner.is_some() == present {
-                true => pending.swap_remove(&id),
-                false => pending.insert(id, present),
-            };
+            let _ = if owner.is_some() == present { pending.swap_remove(&id) } else { pending.insert(id, present) };
             Ok::<_, SyncError>(())
         };
         let mut changes = workspace.try_edit(|draft| {
@@ -153,19 +157,22 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
             })?;
             let mut depart = |key: &K, action| staged.depart(draft, key, self.sheet, action, &mut assign).map_err(E::from);
             deleted.into_iter().sorted_unstable_by_key(|&(_, row)| row).try_for_each(|(key, _)| depart(&key, Departure::Delete))?;
-            absent.zip(seen).map(|(action, seen)| {
-                self.members().filter_map(|(key, member)| match member {
-                    Member::Present(id) if !seen.contains_key(key) => Some((id, key)),
-                    Member::Present(_) | Member::Left(_) => None,
-                }).sorted_unstable_by_key(|&(id, _)| id).try_for_each(|(_, key)| depart(key, action))
-            }).transpose()?;
+            absent
+                .zip(seen)
+                .map(|(action, seen)| {
+                    self.members()
+                        .filter_map(|(key, member)| match member {
+                            Member::Present(id) if !seen.contains_key(key) => Some((id, key)),
+                            Member::Present(_) | Member::Left(_) => None,
+                        })
+                        .sorted_unstable_by_key(|&(id, _)| id)
+                        .try_for_each(|(_, key)| depart(key, action))
+                })
+                .transpose()?;
             Ok::<(), E>(())
         })?;
         changes.members.extend(pending.into_iter().map(|(id, present)| {
-            let _ = match present {
-                true => workspace.state.members.insert(id, self.id),
-                false => workspace.state.members.remove(&id),
-            };
+            let _ = if present { workspace.state.members.insert(id, self.id) } else { workspace.state.members.remove(&id) };
             id
         }));
         let _ = workspace.state.sources.insert(self.id, changes.after);
@@ -222,18 +229,18 @@ impl<K: Clone + Eq + Hash> Membership<K> {
 // --- [PERSISTENCE] ---------------------------------------------------------------------
 
 impl<K: Clone + Eq + Hash + Serialize> Serialize for Membership<K> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.keys.iter().sorted_unstable_by_key(|(_, member)| member.record()))
-    }
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: Serializer { serializer.collect_seq(self.keys.iter().sorted_unstable_by_key(|(_, member)| member.record())) }
 }
 
 impl<'de, K: Clone + Eq + Hash + Deserialize<'de>> Deserialize<'de> for Membership<K> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error> where D: Deserializer<'de> {
         let entries = Vec::<(K, Member)>::deserialize(deserializer)?;
         let mut members = Self::default();
-        entries.into_iter().try_for_each(|(key, member)| {
-            (members.keys.insert(key, member).is_none() && members.records.insert(member.record()).is_none())
-                .ok_or_else(|| Error::custom("source has an unpaired record identity"))
-        }).map(|()| members)
+        entries
+            .into_iter()
+            .try_for_each(|(key, member)| {
+                (members.keys.insert(key, member).is_none() && members.records.insert(member.record()).is_none()).ok_or_else(|| Error::custom("source has an unpaired record identity"))
+            })
+            .map(|()| members)
     }
 }

@@ -12,7 +12,7 @@ import numpy
 import PyOpenColorIO
 
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.management import display_view_properties, EmulationMode
+from rasm.image_data.color import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
 from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, transform_direction
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math

@@ -95,8 +95,7 @@ extension EffectTextures {
         return switch (own, try limit?.whole(in: frame, into: &graph).amount(in: frame) ?? .even(1)) {
         case (.even(let own), .even(let limit)): EffectShare(value: whole * own * limit)
         case (let own, let limit):
-            EffectShare(
-                value: whole, picture: try graph.prepared(own.field.combined(.product, with: limit.field), over: content(), like: destination, format: .r16Float, in: frame))
+            EffectShare(value: whole, picture: try graph.prepared(own.field.combined(.product, with: limit.field), over: content(), like: destination, format: .r16Float, in: frame))
         }
     }
 
@@ -151,10 +150,7 @@ extension Limited: SurfaceEffect where Base: DrawnEffect {
         }
         let steps = limit.coverage.needsLight ? 1 : base.count(context: context, budget: budget)
         let inline: [EffectPass] = (0..<(passes.count > surfaces.count ? steps : 0)).map { index in
-            .inline { frame in
-                let draw = steps == 1 ? base.draw(in: frame) : base.draws(in: frame)[index]
-                return draw.limited(by: limit).inline(in: frame, passes: steps)
-            }
+            .inline { frame in base.draw(index, of: steps, in: frame).limited(by: limit).inline(in: frame, passes: steps) }
         }
         return inline + surfaces
     }

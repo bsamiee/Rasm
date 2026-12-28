@@ -44,8 +44,8 @@ internal import MemberwiseInit
     }
 
     public init?(event: NSEvent, functionHeld: Bool = false) {
-        switch event.type {
-        case .keyDown, .keyUp: self.init(keyCode: event.keyCode, flags: CGEventFlags(event.modifierFlags), functionHeld: functionHeld)
+        switch [.keyDown, .keyUp].contains(event.type) ? event.keyCode : nil {
+        case let code? where code != Key.unmappedCode: self.init(keyCode: code, flags: CGEventFlags(event.modifierFlags), functionHeld: functionHeld)
         default: return nil
         }
     }

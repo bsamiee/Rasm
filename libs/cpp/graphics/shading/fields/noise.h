@@ -7,7 +7,6 @@
 #ifdef __METAL_VERSION__
 #include "cellular.h"
 #include "filtered.h"
-#include "gaussian_field.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -64,7 +63,7 @@ typedef enum metal_octaves_limit : uint32_t { metal_octaves_limit_count = 24U, m
 
 typedef enum metal_noise_limit : uint32_t { metal_noise_limit_stages = 4U, metal_noise_limit_shards = 8U } metal_noise_limit;
 
-typedef struct metal_octaves_parameters {
+typedef struct SUBJECT(pattern) metal_octaves_parameters {
     float detail PARAMETER(parameter_unit_one, 0.0F, metal_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
     float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F);
@@ -73,26 +72,26 @@ typedef struct metal_octaves_parameters {
     float turn PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Turn of an octave against the one below it");
 } metal_octaves_parameters;
 
-typedef struct metal_perlin_parameters {
+typedef struct SUBJECT(pattern) metal_perlin_parameters {
     metal_fractal_code fractal;
-    float offset;
-    float gain;
+    float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Level added to each octave before the next multiplies it, for the kinds that multiply. It raises the valleys") USUAL(0.0F, 2.0F);
+    float gain PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Weight a high octave gives the one above it, for ridges and hybrids") USUAL(0.0F, 4.0F);
 } metal_perlin_parameters;
 
-typedef struct metal_voronoi_parameters {
+typedef struct SUBJECT(pattern) metal_voronoi_parameters {
     metal_voronoi_feature_code feature;
-    float exponent;
-    float randomness;
-    float smoothness;
+    float exponent PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Exponent of the distance: 1 for diamonds, 2 for round cells, more toward squares") USUAL(0.5F, 8.0F);
+    float randomness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the points stray from a square grid");
+    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How softly neighboring cells run together");
 } metal_voronoi_parameters;
 
-typedef struct metal_gabor_parameters {
-    float frequency;
-    float anisotropy;
-    float orientation;
+typedef struct SUBJECT(pattern) metal_gabor_parameters {
+    float frequency PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Waves in one cell") USUAL(1.0F, 8.0F);
+    float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely the waves keep to one heading, 0 for every heading");
+    float orientation PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading of the waves");
 } metal_gabor_parameters;
 
-typedef struct metal_shard_parameters {
+typedef struct SUBJECT(pattern) metal_shard_parameters {
     float sharpness PARAMETER(parameter_unit_one, 0.015625F, 1000.0F, "Steepness of a break over that of the ground around it") USUAL(2.0F, 30.0F);
     uint32_t count PARAMETER(parameter_unit_one, 1, metal_noise_limit_shards, "Breaks that start in a cell");
 } metal_shard_parameters;
@@ -101,21 +100,21 @@ typedef struct metal_magic_parameters {
     uint32_t depth;
 } metal_magic_parameters;
 
-typedef struct metal_wave_noise_parameters {
+typedef struct SUBJECT(pattern) metal_wave_noise_parameters {
     metal_wave_type_code type;
     metal_wave_profile_code profile;
-    float phase;
-    float detail_scale;
+    float phase PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Place along a wave at which the pattern starts") USUAL(-3.1416F, 3.1416F);
+    float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F);
 } metal_wave_noise_parameters;
 
-typedef struct metal_noise_source_parameters {
-    float scale_x;
-    float scale_y;
-    float drift_x;
-    float drift_y;
-    float evolution;
+typedef struct SUBJECT(pattern) metal_noise_source_parameters {
+    float scale_x PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from one swell or cell to the next across");
+    float scale_y PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "The same distance down");
+    float drift_x PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length the pattern has moved across");
+    float drift_y PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length it has moved down");
+    float evolution PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Patterns it has turned through");
     metal_octaves_parameters octaves;
-    float distortion;
+    float distortion PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How far another noise pulls it out of place, in lengths of a swell") USUAL(0.0F, 1.0F);
     uint32_t stages PARAMETER(parameter_unit_one, 0, metal_noise_limit_stages, "Times the distortion is bent by itself. 0 and 1 bend once");
     int32_t dimensions;
     metal_noise_basis_code basis;
@@ -147,7 +146,7 @@ typedef struct metal_tiled_parameters {
     metal_seed_parameters seed;
 } metal_tiled_parameters;
 
-typedef struct LANES("level", "rank", "phase", "draw") field_noise {
+typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_noise {
     field_placement place;
     packed_float3 wavelength PARAMETER(parameter_unit_drawing,
         0.0F,
@@ -815,9 +814,14 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
 
 // --- [LATTICE_TILING]
 
+struct Tiling_start {
+    float2 ahead = float2(0.0F);
+    int2 cell = int2(0);
+};
+
 template <typename Sample, typename Value>
-static inline auto stochastic_tiling(const float2 point, const float sharpness, const uint seed, const Value mean, const Sample sample) -> Value {
-    const float2 skewed = float2(point.x, 0.0F) + point.y * metal::rsqrt(3.0F) * float2(-1.0F, 2.0F);
+static inline auto stochastic_tiling(const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Value mean, const Sample sample) -> Value {
+    const float2 skewed = float2(point.x, 0.0F) + point.y * metal::rsqrt(3.0F) * float2(-1.0F, 2.0F) + start.ahead;
     const float2 local = metal::fract(skewed);
     const int2 cell = int2(metal::floor(skewed));
     const bool upper = local.x + local.y > 1.0F;
@@ -825,14 +829,17 @@ static inline auto stochastic_tiling(const float2 point, const float sharpness, 
     const float3 share = metal::powr(metal::max(float3(1.0F - near.x - near.y, near), 0.0F), metal::max(sharpness, 1.0F));
     const Value sum = unrolled<0, 3>(Value(0.0F), [&](const int corner, const Value held) {
         const int2 site = cell + metal::select(int2(corner == 1, corner == 2), int2(upper), corner == 0);
-        return held + share[corner] * (sample(unit_draws(site, seed)) - mean);
+        const int2 numbered = as_type<int2>(as_type<uint2>(site) + as_type<uint2>(start.cell));
+        const float2 away = float2(site) - start.ahead;
+        return held + share[corner] * (sample(unit_draws(numbered, seed), float2(away.x + 0.5F * away.y, 0.5F * metal::sqrt(3.0F) * away.y)) - mean);
     });
     return mean + sum * metal::rsqrt(metal::length_squared(share));
 }
 
 template <typename Sample>
-static inline auto stochastic_tiling(const float2 point, const float sharpness, const uint seed, const Normal_scores histogram, const Sample scored, const float4 hidden = 0.0F) -> float4 {
-    return histogram.restored(stochastic_tiling(point, sharpness, seed, float4(0.0F), scored), hidden);
+static inline auto stochastic_tiling(
+    const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Normal_scores histogram, const Sample scored, const float4 hidden = 0.0F) -> float4 {
+    return histogram.restored(stochastic_tiling(point, start, sharpness, seed, float4(0.0F), scored), hidden);
 }
 
 // --- [CELLULAR_NOISE]

@@ -13,6 +13,7 @@ internal import OTel
 internal import OTelSemanticConventions
 internal import Processes
 internal import ServiceLifecycle
+internal import System
 internal import Tracing
 
 internal import struct os.OSSignposter
@@ -48,11 +49,13 @@ private struct Positive: ExpressibleByConfigInt {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-enum Telemetry {
+struct Telemetry: Sendable {
+    let services: [any Service]
+    let reloader: ClosureService
 
     // --- [BOOTSTRAP]
 
-    static func bootstrap(scopes: [Any.Type], identity: AppIdentity, logging: AppLifecycle.LoggingConfiguration) -> ServiceGroup {
+    static func bootstrap(scopes: [Any.Type], identity: AppIdentity, logging: AppLifecycle.LoggingConfiguration) -> Self {
         let process = ProcessInfo.processInfo
         let preferred = Dictionary(
             identity.preferences.compactMap { entry -> (String, String)? in
@@ -64,9 +67,10 @@ enum Telemetry {
         let environment = preferred.merging(process.environment) { _, stated in stated }
         var otelConfiguration = makeOTelConfiguration(from: environment, serviceName: identity.identifier, serviceVersion: identity.version, process: process)
         let filter = LogFilter(roots: scopes, rules: rules(from: identity.settings, reportUnrecognized: identity.unrecognized.add(variable:value:accepted:)))
-        let file = makeLogFile(identity: identity, processName: process.processName, policy: logging.file)
-        let (records, provider) = makeRecordFactory(
-            identity: identity, pid: process.processIdentifier, file: file, filter: filter, interactive: file != nil && isatty(STDERR_FILENO) == 1, logging: logging)
+        let console = otelConfiguration.logs.enabled && environment["OTEL_LOGS_EXPORTER"] == "console"
+        let consoleLevel = console ? environment["OTEL_SWIFT_LOG_LEVEL"].flatMap { Logging.Logger.Level(rawValue: $0.lowercased()) } ?? .info : nil
+        otelConfiguration.logs.enabled = otelConfiguration.logs.enabled && !console
+        let (records, provider) = makeRecordFactory(identity: identity, filter: filter, consoleLevel: consoleLevel, logging: logging)
         let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in ThrottledLogHandler(records(label, nil, provider), capacity: logging.diagnosticThrottleCapacity) }
         otelConfiguration.diagnosticLogger = .custom(diagnostics)
         otelConfiguration.diagnosticLogLevel =
@@ -77,7 +81,8 @@ enum Telemetry {
             case .notice, .warning: .warning
             case .error, .critical: .error
             }
-        let backends = lending(preferred) { makeOTelBackends(configuration: otelConfiguration, environment: environment, diagnostics: diagnostics) }
+        let exporting = otelConfiguration.logs.enabled || otelConfiguration.metrics.enabled || otelConfiguration.traces.enabled
+        let backends = lending(exporting ? preferred : [:], reporting: diagnostics) { makeOTelBackends(configuration: otelConfiguration, environment: environment, diagnostics: diagnostics) }
         LoggingSystem.bootstrap({ [export = backends.logs?.factory] label, metadata in records(label, export?(label), metadata) }, metadataProvider: provider)
         switch backends.metrics {
         case let backend?: MetricsSystem.bootstrap(backend.factory)
@@ -94,27 +99,32 @@ enum Telemetry {
                 identity.syncPreferences()
                 return rules(from: identity.settings, reportUnrecognized: identity.unrecognized.add(variable:value:accepted:))
             })
-        return makeServiceGroup(
-            held: [backends.logs?.service, backends.metrics?.service, backends.traces?.service, reloader].compactMap(\.self),
-            independent: backends.metrics.map { _ in [processUsage(every: otelConfiguration.metrics.exportInterval, detail: logging.processMetrics, reporting: logger)] } ?? [])
+        let usage = backends.metrics.map { _ in processUsage(every: otelConfiguration.metrics.exportInterval, detail: logging.processMetrics, reporting: logger) }
+        let services: [(any Service)?] = [backends.logs?.service, backends.metrics?.service, backends.traces?.service, usage]
+        return Self(services: services.compactMap(\.self), reloader: reloader)
     }
 
-    private static func makeLogFile(identity: AppIdentity, processName: String, policy: RotatingFile.Policy) -> RotatingFile? {
-        let positive: (ConfigKey) -> Int? = { key in identity.settings.int(forKey: identity.unrecognized.key(key, accepting: ["greater than 0"]), as: Positive.self)?.configInt }
-        var policy = policy
-        policy.size = positive("log.size").map(UInt.init) ?? policy.size
-        policy.age = positive("log.age").map { seconds in .seconds(seconds) } ?? policy.age
-        policy.backups = positive("log.backups").map(UInt.init) ?? policy.backups
+    private static func makeLogFile(identity: AppIdentity, policy: RotatingFile.Policy) -> RotatingFile? {
         let target = identity.settings.string(forKey: identity.unrecognized.key("log.target", accepting: LogTarget.allCases.map(\.rawValue)), as: LogTarget.self, default: .file)
-        return target == .file ? RotatingFile(identity.logs.appending(path: "\(processName).log", directoryHint: .notDirectory), policy: policy) : nil
+        switch target {
+        case .stderr: return nil
+        case .file:
+            let positive: (ConfigKey) -> Int? = { key in identity.settings.int(forKey: identity.unrecognized.key(key, accepting: ["greater than 0"]), as: Positive.self)?.configInt }
+            var policy = policy
+            policy.size = positive("log.size").map(UInt.init) ?? policy.size
+            policy.age = positive("log.age").map { seconds in .seconds(seconds) } ?? policy.age
+            policy.backups = positive("log.backups").map(UInt.init) ?? policy.backups
+            return RotatingFile(identity.logs.appending(path: "\(ProcessInfo.processInfo.processName).log", directoryHint: .notDirectory), policy: policy)
+        }
     }
 
-    private static func makeRecordFactory(
-        identity: AppIdentity, pid: Int32, file: RotatingFile?, filter: LogFilter, interactive: Bool, logging: AppLifecycle.LoggingConfiguration
+    static func makeRecordFactory(
+        identity: AppIdentity, filter: LogFilter, consoleLevel: Logging.Logger.Level?, logging: AppLifecycle.LoggingConfiguration
     ) -> (factory: @Sendable (String, (any LogHandler)?, Logging.Logger.MetadataProvider?) -> JSONLogHandler, provider: Logging.Logger.MetadataProvider) {
+        let file = makeLogFile(identity: identity, policy: logging.file)
         let resource: Logging.Logger.Metadata = [
-            OTelAttribute.service.name: .string(identity.identifier), OTelAttribute.service.version: identity.version.map(Logging.Logger.MetadataValue.string),
-            OTelAttribute.process.pid: .stringConvertible(pid)
+            OTelAttribute.service.name: "\(identity.identifier, privacy: .public)", OTelAttribute.service.version: identity.version.map { version in "\(version, privacy: .public)" },
+            OTelAttribute.process.pid: .stringConvertible(ProcessInfo.processInfo.processIdentifier)
         ].compactMapValues(\.self)
         let keys = OTel.Configuration.LoggingMetadataProviderConfiguration.default
         let span = OTel.makeLoggingMetadataProvider(configuration: keys)
@@ -124,10 +134,13 @@ enum Telemetry {
             return context.merging(flags) { _, flags in flags }.mapValues { value in .attributed(value.description, attributes: [LogPrivacy.public]) }
         }
         let handler = JSONLogHandler.Configuration(errorMaximumCauseDepth: logging.errorMaximumCauseDepth)
+        let interactive = file != nil && consoleLevel == nil && isatty(STDERR_FILENO) == 1
         let factory: @Sendable (String, (any LogHandler)?, Logging.Logger.MetadataProvider?) -> JSONLogHandler = { label, export, metadata in
-            var terminal = interactive ? StreamLogHandler.standardError(label: label) : nil
+            var terminal = interactive ? StreamLogHandler.standardError(label: label, metadataProvider: nil) : nil
             terminal?.logLevel = logging.terminalLogLevel
-            return JSONLogHandler(label: label, to: (file, export, terminal), filter: filter, resource: resource, trace: keys, metadataProvider: metadata, configuration: handler)
+            var records = JSONLogHandler(label: label, to: (file, export, terminal), filter: filter, resource: resource, trace: keys, metadataProvider: metadata, configuration: handler)
+            records.consoleLevel = consoleLevel
+            return records
         }
         return (factory, provider)
     }
@@ -138,7 +151,7 @@ enum Telemetry {
         logs: (factory: @Sendable (String) -> any LogHandler, service: any Service)?, metrics: (factory: any MetricsFactory, service: any Service)?,
         traces: (factory: any Tracer, service: any Service)?, failures: [any Error],
     ) {
-        let refused = unsupported.sorted { first, second in first.key < second.key }.compactMap { variable, blocked -> (variable: String, rejected: String)? in
+        let refused = (configuration.traces.enabled ? unsupported : [:]).sorted { first, second in first.key < second.key }.compactMap { variable, blocked -> (variable: String, rejected: String)? in
             environment[variable].flatMap { value in
                 let reachable = value.split(separator: ",").lazy.map { exporter in Substring(exporter.trimmingCharacters(in: .whitespaces)) }.prefix { $0 != "none" }
                 return blocked.isDisjoint(with: reachable) ? nil : (variable, value)
@@ -161,18 +174,16 @@ enum Telemetry {
         return (logs.backend, metrics.backend, traces.backend, [logs.failure, metrics.failure, traces.failure].compactMap(\.self))
     }
 
-    private static func makeServiceGroup(held: [any Service], independent: [any Service]) -> ServiceGroup {
-        let managed: [ServiceGroupConfiguration.ServiceConfiguration] = held.map { service in .init(service: service) }
-        let ignored: [ServiceGroupConfiguration.ServiceConfiguration] = independent.map { service in .init(service: service, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore) }
-        return ServiceGroup(configuration: ServiceGroupConfiguration(services: managed + ignored, logger: Logging.Logger(label: String(reflecting: ServiceGroup.self))))
-    }
-
     // --- [CONFIGURATION]
 
-    static func lending<Value>(_ preferences: [String: String], _ body: () -> Value) -> Value {
-        let lent = preferences.filter { key, _ in unsafe getenv(key) == nil }
-        lent.forEach { key, value in _ = unsafe setenv(key, value, 0) }
-        defer { lent.keys.forEach { key in _ = unsafe unsetenv(key) } }
+    static func lending<Value>(_ preferences: [String: String], reporting logger: Logging.Logger? = nil, _ body: () -> Value) -> Value {
+        func changed(_ key: String, _ status: Int32) -> Bool {
+            let reporter = status == 0 ? nil : logger
+            reporter?.warning("OpenTelemetry environment change failed", error: Errno(rawValue: errno), metadata: ["environment_key": "\(key, privacy: .public)"])
+            return status == 0
+        }
+        let lent = preferences.filter { key, value in (unsafe getenv(key) == nil) && changed(key, unsafe setenv(key, value, 0)) }
+        defer { lent.keys.forEach { key in _ = changed(key, unsafe unsetenv(key)) } }
         return body()
     }
 
@@ -191,7 +202,7 @@ enum Telemetry {
         configuration.logs.exporter = console ? .console : configuration.logs.exporter
         let milliseconds = stated["OTEL_METRIC_EXPORT_INTERVAL"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
         configuration.metrics.exportInterval = milliseconds.map { .milliseconds($0) } ?? configuration.metrics.exportInterval
-        let exporting = configuration.logs.enabled || configuration.metrics.enabled || configuration.traces.enabled
+        let exporting = configuration.logs.enabled && !console || configuration.metrics.enabled || configuration.traces.enabled
         let resource = (exporting ? process : nil).map { process in
             let attributes: [String: String?] = [
                 OTelAttribute.service.version: serviceVersion, OTelAttribute.service.instance.id: UUID().uuidString, OTelAttribute.process.pid: String(process.processIdentifier),
@@ -237,12 +248,10 @@ enum Telemetry {
     ) -> ClosureService {
         ClosureService {
             await FileEvent.events(of: [file]).results().cancelOnGracefulShutdown().forEach { change in
-                let report: (() -> Void)? =
-                    switch change {
-                    case .failure(let failure): { logger.warning("Settings watch failed", error: failure) }
-                    case .success: nil
-                    }
-                report?()
+                switch change {
+                case .failure(let failure): logger.warning("Settings watch failed", error: failure)
+                case .success: break
+                }
                 filter.rules = refresh()
                 didReload()
             }
@@ -317,6 +326,7 @@ enum Telemetry {
                 }
                 _ = record(try ResourceUsage.Interval(since: last), from: reached)
             } catch { logger.warning("Process resource usage read failed", error: error) }
+            try await gracefulShutdown()
         }
     }
 }

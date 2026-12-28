@@ -52,19 +52,21 @@ typedef enum [[clang::enum_extensibility(open)]] CF_SWIFT_NAME(UnifiedLogPrivacy
     CF_SWIFT_NAME(recognizeText(in:options:count:result:));
 
 [[gnu::nothrow]] struct darwin_vision_request* _Nullable darwin_vision_document_start(
-    CGImageRef image, const uint8_t* __counted_by(options_count) _Nullable CF_NOESCAPE options_json, size_t options_count, const char* notification)
-    CF_SWIFT_NAME(startDocumentRecognition(in:options:count:notification:));
+    CGImageRef image, const uint8_t* __counted_by(options_count) _Nullable CF_NOESCAPE options_json, size_t options_count, int* completion)
+    CF_SWIFT_NAME(startDocumentRecognition(in:options:count:completion:));
 
 [[gnu::nothrow]] struct darwin_vision_request* _Nullable darwin_vision_text_start(
-    CGImageRef image, const uint8_t* __counted_by(options_count) _Nullable CF_NOESCAPE options_json, size_t options_count, const char* notification)
-    CF_SWIFT_NAME(startTextRecognition(in:options:count:notification:));
+    CGImageRef image, const uint8_t* __counted_by(options_count) _Nullable CF_NOESCAPE options_json, size_t options_count, int* completion)
+    CF_SWIFT_NAME(startTextRecognition(in:options:count:completion:));
 
 [[gnu::nothrow]] darwin_vision_status darwin_vision_request_copy_result(struct darwin_vision_request* request, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result)
     CF_SWIFT_NAME(copyRecognitionResult(of:to:));
 
 [[gnu::nothrow]] void darwin_vision_request_close(struct darwin_vision_request* request) CF_SWIFT_NAME(closeRecognition(_:));
 
-// --- [POWER]
+// --- [NOTIFICATIONS]
+
+[[gnu::nothrow]] void darwin_notify_relay(void* _Nullable context) CF_SWIFT_NAME(relayNotification(_:));
 
 [[gnu::nothrow]] bool darwin_low_power_mode_read(void) CF_SWIFT_NAME(readLowPowerMode());
 

@@ -21,7 +21,7 @@
 
 // --- [PRESS]
 
-typedef struct Ink_wash {
+typedef struct SUBJECT(pattern) Ink_wash {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet one wash of thin ink reaches, 0 for a full film");
     float size PARAMETER(parameter_unit_meter, 1.0e-4F, 1.0F, "Width of a pool");
     uint32_t layers PARAMETER(parameter_unit_one, 1.0F, 6.0F, "Washes laid one over another");
@@ -30,18 +30,20 @@ typedef struct Ink_wash {
     float tide_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Width of that line");
 } Ink_wash;
 
-typedef struct Feed_roller {
+typedef struct SUBJECT(age) Feed_roller {
     float lift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wet film of earlier plates the roller lifts at each later pass and lays down one turn on, 0 for none");
     float place PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Middle of its track across the sheet");
     float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of its track");
     float circumference PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of sheet one turn covers");
 } Feed_roller;
 
-typedef struct Print_press {
+typedef struct SUBJECT(variation) Print_press {
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of the dry film of a solid, 0 for a die that carries no ink") USUAL(5.0e-7F, 3.0e-5F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a tone the depth of the film carries in place of its area, 0 for dots of one film and near 1 for photogravure");
     float land PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of every tone the plate keeps bare, as the resin dust of an aquatint or a photogravure does");
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of the dry film, low for gloss");
+    float absorbed PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of the dry film that soaks into the sheet, where it adds no height and leaves the finish of the sheet. 0 for ink that dries on top");
     float spread PARAMETER(parameter_unit_meter, -0.0002F, 0.001F, "Creep of ink past the plate's edge, the cause of dot gain") USUAL(0.0F, 4.0e-5F);
     float raggedness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Standard deviation of an edge along the fibers it meets");
     float rim PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Distance inside an edge where squeezed ink gathers");
@@ -80,13 +82,13 @@ typedef enum __attribute__((enum_extensibility(closed))) Plate_exposure : uint32
 
 enum { plate_constant_exposure = 0 };
 
-typedef struct Plate_curve {
+typedef struct SUBJECT(tone) Plate_curve {
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone the plate begins to print at");
     float full PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone it prints solid at, 0 to leave the tones as they are");
     float lift PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Halvings of the exponent between them, above 0 for darker middle tones");
 } Plate_curve;
 
-typedef struct Print_plate {
+typedef struct SUBJECT(tone) Print_plate {
     Print_ink ink;
     Print_screen screen;
     Print_press press MEANING("Unit this plate prints on, its film and its faults");
@@ -110,7 +112,7 @@ typedef enum __attribute__((flag_enum)) Setter_flags : uint32_t {
     setter_flags_reversed MEANING("Clear where ink prints, for a negative") = 1U << 1U
 } Setter_flags;
 
-typedef struct Plate_marks {
+typedef struct SUBJECT(age) Plate_marks {
     float distance PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance of the marks from the trimmed edge, which keeps them out of the bleed") USUAL(0.002F, 0.006F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length of a crop mark, 0 for none") USUAL(0.003F, 0.01F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the line of a mark") USUAL(5.0e-5F, 2.0e-4F);
@@ -119,9 +121,9 @@ typedef struct Plate_marks {
     float label PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height of the plate's name above the sheet, 0 for none") USUAL(0.003F, 0.008F);
 } Plate_marks;
 
-typedef struct Plate_setter {
+typedef struct SUBJECT(tone) Plate_setter {
     float resolution PARAMETER(parameter_unit_one, 1.0F, 25400.0F, "Dots the setter exposes along an inch") USUAL(1200.0F, 4000.0F);
-    packed_float2 trim MEANING("Width and height the sheet is cut to, meters, in the middle of the plate");
+    packed_float2 trim PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Width and height the sheet is cut to, in the middle of the plate") LANES("width", "height") USUAL(0.05F, 1.2F);
     float margin PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width of plate around the trimmed sheet, which holds the bleed and the marks") USUAL(0.005F, 0.02F);
     uint32_t first_column MEANING("Dot of the whole plate at the left of this image, in eights");
     uint32_t first_row;
@@ -136,7 +138,7 @@ typedef struct Plate_extent {
 
 // --- [PROCESS]
 
-typedef struct Print_separation {
+typedef struct SUBJECT(tone) Print_separation {
     float ink_limit PARAMETER(parameter_unit_one, 0.5F, 32.0F, "Most ink on one spot, in full films. Black takes over from the colors where it binds") USUAL(1.8F, 3.4F);
     float gain_compensation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each unit's dot gain the plates allow for. 0 prints dark, as copy shops and fanzines do");
     float absolute PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 moves white to the paper and black to the darkest ink, 1 matches colors in absolute light");
@@ -144,7 +146,7 @@ typedef struct Print_separation {
     float economy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of saving ink against matching color. Higher values print with fewer inks") USUAL(1.0e-5F, 0.01F);
 } Print_separation;
 
-typedef struct Print_process {
+typedef struct SUBJECT(tone) Print_process {
     uint32_t count PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Plates in print order, first ink lowest. Their rows follow this record in the same buffer");
     float texel_size PARAMETER(parameter_unit_meter, 1.0e-7F, 0.1F, "Width of sheet one pixel shows");
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Place on the sheet the middle of this image shows, for a print drawn in windows") LANES("right", "down");
@@ -164,16 +166,16 @@ typedef enum __attribute__((enum_extensibility(closed))) Separation_table {
     separation_table_side = 33U
 } Separation_table;
 
-typedef struct Halftone {
+typedef struct SUBJECT(tone) Halftone {
     metal_table_texture films MEANING("Tones of the plates over every color, 33 rows for each four plates, as `imaging_separation_table` solves them");
     metal_table_texture inks MEANING("Solved inks, as `imaging_ink_table` writes them");
     metal_table_texture thresholds MEANING("Screens of all plates one below another, as `imaging_screen_thresholds` writes them");
-    packed_float2 corner MEANING("Place on the sheet of the picture's first corner, meters");
+    packed_float2 corner PARAMETER(parameter_unit_meter, -20.0F, 20.0F, "Place on the sheet of the picture's first corner") LANES("right", "down");
     Print_process process MEANING("The plates follow it");
 } Halftone;
 
 static_assert(sizeof(Ink_wash) == 24U && sizeof(Feed_roller) == 16U);
-static_assert(sizeof(Print_press) == 224U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 92U && __builtin_offsetof(Print_press, wash) == 140U);
+static_assert(sizeof(Print_press) == 228U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 96U && __builtin_offsetof(Print_press, wash) == 144U);
 static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_separation) == 4U);
@@ -995,7 +997,7 @@ static inline auto print_face(const device Print_process& process, const Table i
                 held.edge * tint + edge.rgb * own,
                 beneath + own,
                 safe_div(held.scatter * beneath + edge.w * own, beneath + own),
-                metal::mix(held.roughness, metal::saturate(plate.press.roughness), near.x)
+                metal::mix(held.roughness, metal::saturate(plate.press.roughness), near.x * (1.0F - plate.press.absorbed))
             };
         };
         return near.x > 0.0F || wide.x > 0.0F ? covered() : held;

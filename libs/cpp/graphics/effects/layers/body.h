@@ -32,7 +32,7 @@ PRESET float effect_layer_face_spread = 0.85440037F;
 
 typedef enum effect_layer_content : uint32_t { effect_layer_content_beneath, effect_layer_content_color, effect_layer_content_emission } effect_layer_content;
 
-typedef struct effect_layer_light {
+typedef struct SUBJECT(light) effect_layer_light {
     metal_studio room MEANING("Room the body mirrors, its sky toward the top of the layer");
     packed_float2 surroundings MEANING("Share of the room a rim takes from the picture around it, and points outward that is read");
     packed_float2 origin MEANING("Place of the layer's corner among the lamps, in points right and down");
@@ -40,7 +40,7 @@ typedef struct effect_layer_light {
     uint32_t lamps PARAMETER(parameter_unit_one, 0U, effect_layer_most_lamps, "metal_light rows after the record. Their lengths are points, x to the right, y up and z toward the viewer");
 } effect_layer_light;
 
-typedef struct effect_layer_backing {
+typedef struct SUBJECT(light) effect_layer_backing {
     float thickness MEANING("Points between the back and the face, before its rim, dome and figures");
     float distance MEANING("Points of air from the back to what lies behind");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the back, beside the one the material states for the front") USUAL(0.0F, 0.6F);
@@ -51,7 +51,7 @@ typedef struct effect_layer_backing {
     packed_float2 contrast MEANING("Step between neighboring pixels at which a letter starts and is certain");
 } effect_layer_backing;
 
-typedef struct effect_layer_body {
+typedef struct SUBJECT(light) effect_layer_body {
     metal_surface_properties material MEANING("What the body is made of and how rough its front is, its lengths in points");
     effect_layer_backing backing;
     effect_layer_light light;

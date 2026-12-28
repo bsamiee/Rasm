@@ -11,7 +11,7 @@
 
 enum { star_instrument_edges = 16, star_instrument_vanes = 12, star_instrument_samples = 32, star_instrument_rings = 512 };
 
-typedef struct star_instrument {
+typedef struct SUBJECT(light) star_instrument {
     packed_float3 wavelength PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Middle of the red, green and blue bands") USUAL(4e-7F, 7e-7F);
     float bandwidth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a band over its middle");
     float aperture PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Diameter of the pupil, from corner to corner when it has edges");

@@ -6,8 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "constituents.h"
-#include "graphics/shading/fields/gaussian_field.h"
-#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -47,7 +46,7 @@ struct Application_ground {
 };
 #endif
 
-typedef struct ROLE(finish, 0.5F) material_application {
+typedef struct ROLE(finish, 0.5F) SUBJECT(relief) material_application {
     packed_float2 pass PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Side of a patch worked in one direction and width of the tool across it, 0 for a layer thrown or poured all at once");
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of a patch along its passes, from 1 to 8 sides, 0 for one as long as its side. A patch one tool wide is a single stroke")
         USUAL(0.0F, 1.0F);
@@ -65,6 +64,8 @@ typedef struct ROLE(finish, 0.5F) material_application {
     material_guide area MEANING("Meters inside the area worked, below 0 outside it. Passes whose middle lies outside are left out, none where it follows no field");
     float bow PARAMETER(parameter_unit_per_meter, -20.0F, 20.0F, "Curvature of a pass, as an arm sweeps a trowel") USUAL(0.0F, 4.0F);
     float feather PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which a pass thins out at its edges and frays") USUAL(0.001F, 0.05F);
+    float drops PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the largest drops the edge of a spray breaks into, finer ones between them, 0 for an edge that thins evenly")
+        USUAL(0.0F, 0.001F);
     float push PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the start of a pass over which the tool is pressed in before it runs free") USUAL(0.0F, 0.1F);
     float pressed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the load pressed out at that start, which closes the face by as much more") USUAL(0.0F, 0.5F);
     packed_float2 returned PARAMETER(
@@ -395,8 +396,13 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         return finished(hand, hand.load + passes.firm / whole);
     };
     const auto unpassed = [&] {
-        const Application_sample hand = with<&Application_sample::second>(marked(straight_guide(at, direction, period).steered(stray), leveling, 0U), Dual<2>(second));
-        return finished(hand, hand.load);
+        const auto bounded = [&] {
+            const Dual<2> beyond = -area(at);
+            const auto sprayed = [&] { return patches(rough(at, drops, brownian, branch(seed, 1U)), 1.0F / (1.0F + squared(max(beyond, 0.0F) * (2.0F / metal::max(feather, finest_relief))))); };
+            return drops > 0.0F ? sprayed() : shape_coverage(beyond, feather);
+        };
+        const Application_sample hand = marked(straight_guide(at, direction, period).steered(stray), leveling, 0U);
+        return finished(with<&Application_sample::second, &Application_sample::cover>(hand, Dual<2>(second), area.field != 0U ? bounded() : Dual<2>(1.0F)), hand.load);
     };
     return pass[0] > 0.0F ? worked() : unpassed();
 }

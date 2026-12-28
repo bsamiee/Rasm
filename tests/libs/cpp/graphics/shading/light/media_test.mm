@@ -135,7 +135,7 @@ TEST_CASE_METHOD(shading::Probes, "Marched transmittance, emission and mean dept
         std::array{1e-4F, 0.02F, 0.7F, 6.0F},
         std::array{0.0F, 0.4F},
         std::array{1U, 7U, 64U});
-    const auto result = probe<std::array<float, 4>>("march_probe", segments.size(), segments);
+    const auto result = probe<std::array<float, 3>>("march_probe", segments.size(), segments);
     std::ranges::for_each(std::views::zip(segments, result), [](const auto& entry) static {
         const auto& [segment, actual] = entry;
         CAPTURE(segment.extinction, segment.slope, segment.samples);
@@ -145,7 +145,6 @@ TEST_CASE_METHOD(shading::Probes, "Marched transmittance, emission and mean dept
         const double transmission = std::exp(-extinction * (length + (slope * length * length / 2)));
         CHECK_THAT(double(actual[0]), WithinRel(transmission, 1e-4) || WithinAbs(transmission, 1e-9));
         CHECK_THAT(double(actual[1]), WithinRel(3 * -std::expm1(-extinction * (length + (slope * length * length / 2))), 1e-3));
-        CHECK_THAT(double(actual[3]), WithinRel(slope > 0 ? extinction * -std::expm1(-slope * length) / slope : extinction * length, 1e-4));
         const double thickness = extinction * length;
         CHECK((slope > 0 || std::abs(double(actual[2]) - ((1 / extinction) - (length / std::expm1(thickness)))) < 5e-3 * length));
     });

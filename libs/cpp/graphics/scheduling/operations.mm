@@ -94,14 +94,7 @@ struct Prepared {
 
 struct Handed {
     Bound& bound;
-    id<MTLResource> resource;
-};
-
-struct Bindings {
-    Stage_arguments slots{};
-    std::vector<id<MTLAllocation>> reached{};
-    std::vector<id<MTLAllocation>> written{};
-    std::vector<Group_memory> memory{};
+    id<MTLResource> _Nullable resource;
 };
 
 struct Need {
@@ -200,7 +193,7 @@ auto allocated(const Memory& memory, const scheduling_resource& content, MTLText
     return is_buffer(content) ? buffer(memory, content.bytes).transform(erased) : image();
 }
 
-auto fits(id<MTLResource> resource, std::size_t offset, const scheduling_resource& content, bool written) -> bool {
+auto fits(id<MTLResource> _Nullable resource, std::size_t offset, const scheduling_resource& content, bool written) -> bool {
     const auto room = [&] {
         const auto length = static_cast<id<MTLBuffer>>(resource).length;
         return offset <= length && length - offset >= content.bytes;
@@ -270,26 +263,25 @@ auto kernel_of(const Section& section, const scheduling_pass& stated) -> Kernel 
 
 auto size_of(std::span<const std::uint32_t, 3> sides) -> MTLSize { return MTLSizeMake(sides[0], sides[1], sides[2]); }
 
-auto bindings_of(const Section& section, const scheduling_pass& stated, scheduling_stage stage) -> std::expected<Bindings, Failure> {
+auto bound_at(const Section& section, const scheduling_pass& stated, scheduling_stage stage) -> std::expected<Pass, Failure> {
     auto arguments = viewed(stated.arguments, stated.argument_count) | std::views::filter([stage](const scheduling_argument& argument) { return argument.stage == stage; });
     auto records = arguments | std::views::filter([](const scheduling_argument& argument) static {
         return argument.kind == scheduling_argument_kind_record;
     }) | std::views::transform([](const scheduling_argument& argument) static {
         return std::pair{argument.slot, viewed(static_cast<const std::byte*>(argument.bytes), argument.size) | std::ranges::to<std::vector>()};
     }) | std::ranges::to<std::map>();
-    Bindings bindings{};
-    auto& [slots, reached, written, memory] = bindings;
+    Pass pass{.kernel = {}};
     const auto picture = [&](const scheduling_argument& argument) { return part_of(static_cast<id<MTLTexture>>(place_of(section, argument.resource).resource), argument); };
     const auto image = [&](const scheduling_argument& argument) {
         return picture(argument).transform([&](id<MTLTexture> _Nullable part) {
-            slots.textures.resize(std::max(slots.textures.size(), argument.slot + 1UZ));
-            slots.textures[argument.slot] = part;
+            pass.textures.resize(std::max(pass.textures.size(), argument.slot + 1UZ));
+            pass.textures[argument.slot] = part;
         });
     };
     const auto range = [&](const scheduling_argument& argument) -> std::expected<void, Failure> {
         const auto [resource, offset] = place_of(section, argument.resource);
         std::ranges::for_each(filled(static_cast<id<MTLBuffer>>(resource)),
-            [&](id<MTLBuffer> held) { slots.arguments.push_back({.slot = argument.slot, .value = Range{.buffer = held, .offset = offset + argument.offset}}); });
+            [&](id<MTLBuffer> held) { pass.arguments.push_back({.slot = argument.slot, .value = Range{.buffer = held, .offset = offset + argument.offset}}); });
         return {};
     };
     const auto handle = [&](const scheduling_argument& argument) {
@@ -298,7 +290,7 @@ auto bindings_of(const Section& section, const scheduling_pass& stated, scheduli
         return valid({{.holds = holds, .reason = "a handle lies outside the record at its slot"}}).and_then([&] { return picture(argument); }).transform([&](id<MTLTexture> _Nullable part) {
             const auto named = part != nil ? part.gpuResourceID : MTLResourceID{};
             std::ranges::copy(std::as_bytes(std::span{&named, 1UZ}), record->second.begin() + static_cast<std::ptrdiff_t>(argument.offset));
-            std::ranges::for_each(filled(part), [&](id<MTLTexture> held) { (argument.access == scheduling_access_read ? reached : written).push_back(held); });
+            std::ranges::for_each(filled(part), [&](id<MTLTexture> held) { (argument.access == scheduling_access_read ? pass.reached : pass.written).push_back(held); });
         });
     };
     const auto bind = [&](const scheduling_argument& argument) -> std::expected<void, Failure> {
@@ -312,14 +304,14 @@ auto bindings_of(const Section& section, const scheduling_pass& stated, scheduli
         case scheduling_argument_kind_handle:
             return handle(argument);
         case scheduling_argument_kind_memory:
-            memory.push_back({.slot = argument.slot, .bytes = argument.size});
+            pass.memory.push_back({.slot = argument.slot, .bytes = argument.size});
             return {};
         }
         return failure(Cause::invalid, "a pass binds an argument outside its enumeration");
     };
     return each(arguments, bind).transform([&] {
-        slots.arguments.append_range(records | std::views::transform([](auto& row) static { return Argument{.slot = row.first, .value = std::move(row.second)}; }));
-        return std::move(bindings);
+        pass.arguments.append_range(records | std::views::transform([](auto& row) static { return Argument{.slot = row.first, .value = std::move(row.second)}; }));
+        return std::move(pass);
     });
 }
 
@@ -683,7 +675,7 @@ auto Executor::Lowering::share() -> std::expected<void, Failure> {
         need.places.push_back(std::ref(place));
     };
     std::ranges::for_each(sections_ | std::views::filter([&](const Section& section) { return !ahead_ || section.prepares; }), [&](Section& section) {
-        std::ranges::for_each(std::views::zip(resources_of(section.plan), section.uses, section.placed), [&](const auto& row) {
+        std::ranges::for_each(std::views::zip(resources_of(section.plan), section.uses, section.placed), [&](const auto& row) -> void {
             const auto& [content, use, place] = row;
             const auto number = use.first && place.resource == nil ? shared(section, content) : std::nullopt;
             const auto known = number ? kept_.find(*number) : kept_.end();
@@ -760,26 +752,19 @@ auto Executor::Lowering::step_of(const Section& section, const scheduling_pass& 
 }
 
 auto Executor::Lowering::pass_of(const Section& section, const scheduling_pass& stated) const -> std::expected<Pass, Failure> {
-    return bindings_of(section, stated, scheduling_stage_main).and_then([&](Bindings held) {
+    return bound_at(section, stated, scheduling_stage_main).and_then([&](Pass pass) {
         const auto& [across, down, deep] = stated.group;
         const auto [resource, offset] = place_of(section, stated.counted);
-        held.reached.append_range(section.operation.reached);
-        Pass pass{
-            .kernel = kernel_of(section, stated),
-            .grid = size_of(stated.grid),
-            .origin = size_of(stated.origin),
-            .textures = std::move(held.slots.textures),
-            .arguments = std::move(held.slots.arguments),
-            .reached = std::move(held.reached),
-            .written = std::move(held.written),
-            .group = across != 0U ? std::optional{MTLSizeMake(across, std::max(down, 1U), std::max(deep, 1U))} : std::nullopt,
-            .memory = std::move(held.memory),
-            .weight = stated.weight > 0.0F ? static_cast<double>(stated.weight) : 1.0,
-            .cut = stated.cut,
-            .counted = filled(static_cast<id<MTLBuffer>>(resource)).transform([&](id<MTLBuffer> buffer) {
-                return Counted_grid{.arguments = {.buffer = buffer, .offset = offset + stated.counted_offset}, .groups = stated.unit != scheduling_unit_threads};
-            })
-        };
+        pass.kernel = kernel_of(section, stated);
+        pass.grid = size_of(stated.grid);
+        pass.origin = size_of(stated.origin);
+        pass.reached.append_range(section.operation.reached);
+        pass.group = across != 0U ? std::optional{MTLSizeMake(across, std::max(down, 1U), std::max(deep, 1U))} : std::nullopt;
+        pass.weight = stated.weight > 0.0F ? static_cast<double>(stated.weight) : 1.0;
+        pass.cut = stated.cut;
+        pass.counted = filled(static_cast<id<MTLBuffer>>(resource)).transform([&](id<MTLBuffer> buffer) {
+            return Counted_grid{.arguments = {.buffer = buffer, .offset = offset + stated.counted_offset}, .groups = stated.unit != scheduling_unit_threads};
+        });
         const auto grouped = [&] {
             return queue_.pipeline(pass.kernel).transform([&](id<MTLComputePipelineState> state) {
                 const auto fixed = state.requiredThreadsPerThreadgroup;
@@ -798,7 +783,7 @@ auto Executor::Lowering::drawing_of(const Section& section, const scheduling_pas
     const auto targets = viewed(drawn.targets, drawn.target_count);
     const auto target = [&](const scheduling_target& into) -> std::expected<Target, Failure> {
         const auto texture = static_cast<id<MTLTexture>>(place_of(section, into.resource).resource);
-        return valid({{.holds = texture != nil || lent_, .reason = "a draw lacks a target", .cause = Cause::missing}}).transform([&] {
+        return valid({{.holds = texture != nil || lent_, .cause = Cause::missing, .reason = "a draw lacks a target"}}).transform([&] {
             return Target{
                 .texture = texture,
                 .level = std::max(into.level, 1U) - 1U,
@@ -824,8 +809,8 @@ auto Executor::Lowering::drawing_of(const Section& section, const scheduling_pas
     Drawing drawing{.size = first.transform(size).value_or(MTLSize{}), .draws = {Draw{.pass = std::move(pass)}}};
     auto& draw = drawing.draws.front();
     const auto bound = [&](std::size_t stage) {
-        return bindings_of(section, stated, static_cast<scheduling_stage>(stage + 1U)).transform([&](Bindings held) {
-            draw.stages[stage] = std::move(held.slots);
+        return bound_at(section, stated, static_cast<scheduling_stage>(stage + 1U)).transform([&](Pass held) {
+            draw.stages[stage] = {.textures = std::move(held.textures), .arguments = std::move(held.arguments)};
             draw.pass.reached.append_range(held.reached);
             draw.pass.written.append_range(held.written);
             draw.pass.memory.append_range(held.memory);

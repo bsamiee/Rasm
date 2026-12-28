@@ -1,7 +1,7 @@
 """What a word of the command line names, and what that thing stands beside."""
 
-from collections import Counter
 from collections.abc import Iterable
+import copy
 from difflib import get_close_matches
 from functools import partial
 from itertools import chain
@@ -14,17 +14,15 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Anchor, Capture, Captures, described, INCH, metered, Reading, Route, Ruler, STILLS
-from rasm.mahak.subjects.designs import Design, Document
-from rasm.mahak.subjects.maps import Maps, shelved, titled
-from rasm.mahak.views.frames import Scale
-from rasm.mahak.views.lights import Light
-from rasm.mahak.views.shots import Channel
+from rasm.mahak.subjects.captures import Anchor, Capture, Captures, described, INCH, metered, Reading, Ruler, STILLS
+from rasm.mahak.subjects.surfaces import Design, Document, Maps, shelved, titled
+from rasm.mahak.views.shots import Conditions
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.photos import SUFFIXES
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Positive
 from rasm.records.files import nearest_folder, read_bytes
+from rasm.records.iterables import grouped
 from rasm.records.names import words
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -75,37 +73,10 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
     missing: str = ""
 
     @property
-    def description(self) -> str:
-        """What its word was read as."""
-        match self.source:
-            case Design(document=document):
-                return f"design of {' + '.join('/'.join(str(stage[key]) for key in ('stage', 'base', 'chain') if key in stage) for stage in document.stages)}"
-            case Maps(width=width, textures=textures, provenance=origin):
-                extent = origin.settings.get("width") or ("of unknown width" if width is None else f"{width:g} m across")
-                unread = f"without {', '.join(file.name for file in textures.unmatched)}, which names no map" if textures.unmatched else ""
-                return ", ".join(filter(None, (f"maps of {', '.join(kind.name.casefold().replace('_', ' ') for kind in textures.files)}", extent, unread)))
-            case Captures(captures=captures, provenance=origin) as held:
-                moving = len({capture.file for capture in captures if capture.index is not None})
-                first, count = Path(captures[0].file).name, len(captures)
-                what = f"clip of {moving} pictures from {first}" if moving else f"{origin.route} {first}{f' and {count - 1} more' if count > 1 else ''}"
-                views = dict.fromkeys("/".join(filter(None, (capture.view, capture.light or capture.channel or capture.setting))) for capture in captures if capture.view is not None)
-                return ", ".join(filter(None, (what, held.extent, f"showing {', '.join(views)}" if views else "", origin.settings.get("exposures", ""))))
-
-    @property
     def lacking(self) -> tuple[str, ...]:
         """What it leaves unsaid of itself that a complete grade needs."""
-        match self.source:
-            case Design():
-                stated: tuple[str, ...] = ()
-            case Maps(width=width, provenance=origin):
-                stated = *(("width",) if width is None else ()), *msgspec.structs.replace(origin, renderer=Route.CPU, output_transform=Route.CPU).lacking
-            case Captures(captures=captures, provenance=origin):
-                shots = () if self.medium is None else tuple(view.shot for view in self.medium.views)
-                unmeasured = any(capture.width is None or capture.scale is not Scale.STATED for capture in captures) and (not shots or any(shot.across is not None for shot in shots))
-                still = bool(shots) and all(shot.rate is not None for shot in shots) and len(captures) > 1 and all(capture.rate is None for capture in captures)
-                hint = f" ({resolution} if a scanner wrote it)" if (resolution := origin.settings.get("resolution", "")) and origin.route is Route.PICTURE else ""
-                stated = *((f"measured width{hint}",) if unmeasured else ()), *(("rate, as its pictures are played in order",) if still else ()), *origin.lacking
-        return (*(("medium",) if self.medium is None else ()), *stated, *filter(None, (self.missing,)))
+        unsaid = () if isinstance(self.source, Design) else self.source.lacking(self.medium)
+        return (*(("medium",) if self.medium is None else ()), *unsaid, *filter(None, (self.missing,)))
 
 
 class Catalog(msgspec.Struct, frozen=True, kw_only=True):
@@ -141,20 +112,21 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
             One outcome per subject, or the fault of a file that cannot be read or a word that names nothing.
         """
         if word.lstrip().startswith(("{", "[")):
-            return _stated(self, word.encode(), (self.folder / "design").resolve(), word, "")
+            return _stated(self, Ok(word.encode()), (self.folder / "design").resolve(), word)
         place, _, said = (word, "", "") if (self.folder / Path(word).expanduser()).exists() else word.partition("#")
         match self._placed(place), Document.chain(word) if self.presets else None:
             case Error((Fault(reason=Reason.ABSENT),)), Document() as document:
                 called = frozenset(str(stage["chain"]).replace("_", " ") for stage in document.stages if "chain" in stage)
-                return (Ok(Subject(name=word, word=word, source=Design(document=document, folder=self.folder, library=self.library), medium=document.medium, families=called)),)
+                design = Design(document=document, folder=self.folder, library=self.library)
+                return (Ok(Subject(name=word, word=word, source=design, medium=design.medium, families=called)),)
             case Error() as refused, _:
                 return (refused,)
             case Ok(path), _ if path.is_file() and path.suffix.lower() not in PICTURES:
-                return _read(self, path, spelled(path), said)
+                return _stated(self, read_bytes(path), path, spelled(path), said)
             case Ok(path), _:
                 match measure(said):
                     case Ok(width):
-                        sized, whole = msgspec.structs.replace(self, width=width or self.width), f"{spelled(path)}#{said}" if said else spelled(path)
+                        sized, whole = copy.replace(self, width=width or self.width), f"{spelled(path)}#{said}" if said else spelled(path)
                         return _folder(sized, path, whole) if path.is_dir() else (_captured(sized, Captures(captures=(Capture(file=path.name),)), path, whole),)
                     case Error() as refused:
                         return (refused,)
@@ -169,14 +141,14 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
 
     def opposite(self, subject: Subject, word: str | None = None, /) -> Outcome[Subject | None]:
         """Finds what a subject stands beside, by a `word` of the caller or its own, None where neither names anything."""
-        beside = msgspec.structs.replace(self, medium=subject.medium, width=subject.width or self.width)
+        beside = copy.replace(self, medium=subject.medium, width=subject.width or self.width)
         match word, subject.reference:
             case str(), _:
                 return beside.subject(word)
             case None, "":
                 return Ok(None)
             case None, named:
-                return msgspec.structs.replace(beside, folder=subject.folder).subject(named).map_error(partial(owned, subject.name))
+                return copy.replace(beside, folder=subject.folder).subject(named).map_error(partial(owned, subject.name))
 
     def _placed(self, place: str, /) -> Outcome[Path]:
         """Finds a file or folder by its path, or a folder by its title in the library."""
@@ -208,9 +180,9 @@ def _folder(catalog: Catalog, folder: Path, word: str, /) -> tuple[Outcome[Subje
     maps = tuple(file for file in files if file.suffix.lower() in STILLS and "preview" not in words(file.stem.casefold()))
     match files, inner:
         case _ if listed.is_file():
-            return _read(catalog, listed, spelled(listed), "")
+            return _stated(catalog, read_bytes(listed), listed, spelled(listed))
         case _ if manifest.is_file():
-            return _read(catalog, manifest, word, "")
+            return _stated(catalog, read_bytes(manifest), manifest, word)
         case (_, *_), _ if Maps.recognized(maps):
             name = f"{folder.parent.name}/{folder.name}"
             return (Maps.of(folder, maps, catalog.width).map(lambda held: Subject(name=name, word=word, source=held, medium=Medium.MATERIAL, reference=held.reference, folder=folder)),)
@@ -221,26 +193,22 @@ def _folder(catalog: Catalog, folder: Path, word: str, /) -> tuple[Outcome[Subje
         case _:
             kinds = ", ".join(sorted({entry.suffix.lower() for entry in entries if entry.suffix}))
             nothing = Error(Fault.of(Reason.ABSENT, folder, f"It has {kinds}" if kinds else None, member="picture, clip, map set, manifest or list this reads"))
-            return tuple(chain.from_iterable(_read(catalog, file, spelled(file), "") for file in sorted(folder.rglob(LIST)) or sorted(folder.rglob("*.json")))) or (nothing,)
+            return tuple(chain.from_iterable(_stated(catalog, read_bytes(file), file, spelled(file)) for file in sorted(folder.rglob(LIST)) or sorted(folder.rglob("*.json")))) or (nothing,)
 
 
-def _read(catalog: Catalog, path: Path, word: str, chosen: str, /) -> tuple[Outcome[Subject], ...]:
-    """Reads a file that is no picture as JSON."""
-    match read_bytes(path):
+def _stated(catalog: Catalog, read: Outcome[bytes], path: Path, word: str, chosen: str = "", /) -> tuple[Outcome[Subject], ...]:
+    """Reads a file that is no picture as JSON: a list of rows, whose file, or whose folder for a `comparisons.json`, is named by the word a stranger calls them, one row or design, or a manifest."""
+    near = copy.replace(catalog, folder=path.parent)
+    match read:
         case Ok(raw) if raw.lstrip().startswith((b"{", b"[")):
-            return _stated(catalog, raw, path, word, chosen)
+            pass
         case Ok():
             return (Error(Fault.of(Reason.UNREADABLE, path, f"Nothing here reads {path.suffix or 'such a file'}. Export a picture as TIFF, PNG or JPEG")),)
         case Error() as refused:
             return (refused,)
-
-
-def _stated(catalog: Catalog, raw: bytes, path: Path, word: str, chosen: str, /) -> tuple[Outcome[Subject], ...]:
-    """Reads JSON as a list of rows, whose file, or whose folder for a `comparisons.json`, is named by the word a stranger calls them, one row or design, or a manifest."""
-    near = msgspec.structs.replace(catalog, folder=path.parent)
     try:
         match msgspec.json.decode(raw):
-            case list() as listed:
+            case list(listed):
                 rows = msgspec.convert(listed, tuple[Row, ...])
             case _ if chosen:
                 return (Error(Fault.of(Reason.ABSENT, path, "It states one thing", member=f"row {chosen}")),)
@@ -251,27 +219,29 @@ def _stated(catalog: Catalog, raw: bytes, path: Path, word: str, chosen: str, /)
                 return (_captured(near, msgspec.convert(manifest, Captures), path, word),)
     except msgspec.DecodeError as error:
         return (Error(Fault.of(Reason.INVALID, path, error)),)
-    names = tuple(row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}" for at, row in enumerate(rows, 1))
-    repeated, title = tuple(name for name, count in Counter(names).items() if count > 1), path.parent.name if path.name == LIST else path.stem
-    picked = tuple((name, msgspec.structs.replace(row, families=row.families | {title})) for name, row in zip(names, rows, strict=True) if chosen in {"", name})
-    return (
-        *(Error(Fault.of(Reason.INVALID, path, f"{names.count(name)} rows are named {name}")) for name in repeated),
-        *(_row(near, row, f"{title}/{name}", f"{word}#{name}").map_error(partial(owned, f"{title}/{name}")) for name, row in picked if name not in repeated),
-    ) or (Error(Fault.of(Reason.ABSENT, path, f"Close: {', '.join(close)}" if (close := get_close_matches(chosen, names)) else None, member=chosen or "row")),)
+    title, named = path.parent.name if path.name == LIST else path.stem, grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(rows, 1))
+    return tuple(
+        _row(near, copy.replace(same[0], families=same[0].families | {title}), f"{title}/{name}", f"{word}#{name}").map_error(partial(owned, f"{title}/{name}"))
+        if len(same) == 1
+        else Error(Fault.of(Reason.INVALID, path, f"{len(same)} rows are named {name}"))
+        for name, same in named.items()
+        if chosen in {"", name}
+    ) or (Error(Fault.of(Reason.ABSENT, path, f"Close: {', '.join(close)}" if (close := get_close_matches(chosen, named)) else None, member=chosen or "row")),)
 
 
 def _row(catalog: Catalog, row: Row, name: str, word: str, /) -> Outcome[Subject]:
     """Forms the subject of a row, its paths starting at the folder of its list."""
-    document = msgspec.convert({name: getattr(row, name) for name in Document.__struct_fields__}, Document)
     match row.stages, row.candidate:
         case (_, *_), "":
-            subject: Outcome[Subject] = Ok(Subject(name=name, word=word, source=Design(document=document, folder=catalog.folder, library=catalog.library), medium=row.medium or document.medium))
+            document = msgspec.convert({part: getattr(row, part) for part in Document.__struct_fields__}, Document)
+            design = Design(document=document, folder=catalog.folder, library=catalog.library)
+            subject: Outcome[Subject] = Ok(Subject(name=name, word=word, source=design, medium=row.medium or design.medium))
         case (), str(candidate) if candidate:
-            subject = msgspec.structs.replace(catalog, medium=row.medium or catalog.medium, width=row.width or catalog.width).subject(candidate)
+            subject = copy.replace(catalog, medium=row.medium or catalog.medium, width=row.width or catalog.width).subject(candidate)
         case _:
             return Error(Fault.of(Reason.UNMET, "the row", member="either a candidate or the stages of a design"))
     return subject.map(
-        lambda held: msgspec.structs.replace(
+        lambda held: copy.replace(
             held,
             name=name,
             word=word,
@@ -290,26 +260,25 @@ def _row(catalog: Catalog, row: Row, name: str, word: str, /) -> Outcome[Subject
 
 def _captured(catalog: Catalog, held: Captures, path: Path, word: str, /) -> Outcome[Subject]:
     """Completes a manifest by what the names and headers of its pictures say, loose pictures being a manifest that says nothing."""
-    folder, name = path if path.is_dir() else path.parent, held.name or f"{path.parent.name}/{path.name}"
+    folder, name, medium = path if path.is_dir() else path.parent, held.name or f"{path.parent.name}/{path.name}", held.medium or catalog.medium
 
     def subject(readings: tuple[Reading, ...], /) -> Subject:
-        rows = metered(readings)
-        aside = tuple(Path(reading.capture.file).name for _, *others in rows for reading in others)
-        origin = held.provenance.filled(*(row[0].origin for row in rows))
-        source = msgspec.structs.replace(
-            held,
+        rows = tuple(metered(readings))
+        captures, aside = tuple(first.capture for first, *_ in rows), tuple(Path(reading.capture.file).name for _, *others in rows for reading in others)
+        origin = held.provenance.filled(*(first.origin for first, *_ in rows))
+        settings = {**origin.settings, **({"exposures": f"metered, with {', '.join(aside)} set aside"} if aside else {})}
+        provenance = copy.replace(origin, specimen=origin.specimen or name, input=origin.input or f"{path.parent.name}/{path.name}", settings=settings)
+        return Subject(
             name=name,
-            medium=held.medium or catalog.medium,
-            provenance=msgspec.structs.replace(
-                origin,
-                specimen=origin.specimen or name,
-                input=origin.input or f"{path.parent.name}/{path.name}",
-                settings={**origin.settings, **({"exposures": f"metered, with {', '.join(aside)} set aside"} if aside else {})},
-            ),
-            captures=tuple(row[0].capture for row in rows),
+            word=word,
+            source=copy.replace(held, provenance=provenance, captures=captures),
+            medium=medium,
+            reference=held.reference,
+            folder=folder,
+            thickness=next((capture.thickness for capture in captures if capture.thickness is not None), None),
+            families=held.families,
+            anchor=held.anchor,
         )
-        thickness = next((capture.thickness for capture in source.captures if capture.thickness is not None), None)
-        return Subject(name=name, word=word, source=source, medium=source.medium, reference=held.reference, folder=folder, thickness=thickness, families=held.families, anchor=held.anchor)
 
     rows = held.captures or (Capture(file="*"),)
     apart = frozenset((folder / row.file).resolve() for row in rows)
@@ -325,34 +294,20 @@ def _spread(catalog: Catalog, row: Capture, folder: Path, apart: frozenset[Path]
     Returns:
         One capture for each picture, or the row by its path where it names none.
     """
-    card = None if row.card is None or not row.card.file else msgspec.structs.replace(row.card, file=str((folder / row.card.file).resolve()))
-    stated = msgspec.structs.replace(row, card=card or row.card)
+    stated = row if row.card is None or not row.card.file else copy.replace(row, card=copy.replace(row.card, file=str((folder / row.card.file).resolve())))
     found = () if (folder / row.file).exists() else tuple(file for file in _pictures(folder.glob(row.file)) if file not in apart)
     numbers = tuple(int(digits[-1]) for file in found if file.suffix.lower() not in Clip.suffixes and (digits := re.findall(r"\d+", file.stem)))
     rate = row.rate or catalog.rate
-    shown = {
-        "-".join(filter(None, (view, condition))): (view, condition)
-        for view in (() if catalog.medium is None or row.view is not None else catalog.medium.views)
-        for condition in view.shot.conditions or (None,)
-    }
+    views = () if catalog.medium is None or row.view is not None else catalog.medium.views
+    told = {"-".join(condition.names): condition for view in views for condition in view.conditions()}
 
     def named(file: Path, /) -> Capture:
-        match shown.get(re.sub(r"-(place)?\d+$", "", re.sub(r"[\s_]+", "-", file.stem.casefold()))):
-            case None:
-                return msgspec.structs.replace(stated, file=str(file))
-            case view, condition:
-                return msgspec.structs.replace(
-                    stated,
-                    file=str(file),
-                    view=view,
-                    light=stated.light or (condition if isinstance(condition, Light) else None),
-                    channel=stated.channel or (condition if isinstance(condition, Channel) else None),
-                    setting=stated.setting or (condition if type(condition) is str else ""),
-                )
+        said = told.get(re.sub(r"-(place)?\d+$", "", re.sub(r"[\s_]+", "-", file.stem.casefold())), Conditions())
+        return copy.replace(stated, file=str(file), view=stated.view or said.view, light=stated.light or said.light, channel=stated.channel or said.channel, setting=stated.setting or said.setting)
 
     match found:
         case (_, _, *_) if rate is not None and len(numbers) == len(found) and len({re.sub(r"\d+(?!.*\d)", "", file.stem) for file in found}) == 1:
-            return tuple(msgspec.structs.replace(stated, file=str(file), index=number - numbers[0], rate=rate) for file, number in zip(found, numbers, strict=True))
+            return tuple(copy.replace(stated, file=str(file), index=number - numbers[0], rate=rate) for file, number in zip(found, numbers, strict=True))
         case _:
             return tuple(map(named, found or ((folder / row.file).resolve(),)))
 
@@ -386,16 +341,19 @@ def spelled(path: Path, /) -> str:
 
 def owned(name: str, faults: Faults, /) -> Faults:
     """Says which subject some faults keep out, once for each."""
-    first, *rest = (fault if fault.subject.partition(": ")[0] == name else msgspec.structs.replace(fault, subject=f"{name}: {fault.subject}") for fault in faults)
+    first, *rest = (fault if fault.subject.partition(": ")[0] == name else copy.replace(fault, subject=f"{name}: {fault.subject}") for fault in faults)
     return first, *rest
 
 
 def _pictures(files: Iterable[Path], /) -> tuple[Path, ...]:
-    """Pictures and clips in the order a person counts them, `10` behind `9`, without the raw file or HEIC a camera wrote beside another still of one name."""
+    """Pictures and clips in the order a person counts them, `10` behind `9`, without the raw file or HEIC a camera wrote beside another still of one name, and without the seconds of film a phone keeps beside its HEIC."""
     shown = tuple(file for file in files if file.suffix.lower() in PICTURES and not file.name.startswith("."))
-    stills = frozenset(file.stem for file in shown if file.suffix.lower() in STILLS)
+    stills, photographed = (frozenset(file.stem for file in shown if file.suffix.lower() in suffixes) for suffixes in (STILLS, SUFFIXES))
 
     def counted(file: Path, /) -> tuple[tuple[tuple[bool, int, str], ...], str]:
         return tuple((part.isdecimal(), int(part) if part.isdecimal() else 0, part) for part in words(file.stem)), file.name
 
-    return tuple(sorted((file for file in shown if file.suffix.lower() not in SUFFIXES or file.stem not in stills), key=counted))
+    def alone(file: Path, /) -> bool:
+        return file.stem not in (stills if file.suffix.lower() in SUFFIXES else photographed if file.suffix.lower() in Clip.suffixes else ())
+
+    return tuple(sorted(filter(alone, shown), key=counted))

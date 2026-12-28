@@ -3,6 +3,7 @@
 #include "graphics/materials/forming.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
+#include "graphics/materials/sampling/pages.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
@@ -25,25 +26,31 @@
     device Surface_state* after [[buffer(4)]],
     const device material_set_unit* rows [[buffer(5)]],
     const device field_tree* outlines [[buffer(6)]],
-    const device Surface_location* places [[buffer(7)]]) {
+    const device Surface_location* places [[buffer(7)]],
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]]) {
     const Bake_pixel texel{region};
-    const auto stated = [&] {
-        return region.footprint > 0.0F ? planar(positions.read(texel.pixel).xyz, region.footprint)
-                                       : surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel));
-    };
-    const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * region.texel, 0.0F), region.texel); };
-    const Surface_location place = spread(tiled(places != nullptr ? places[texel.index] : placed(metal::is_null_texture(positions) ? flat() : stated(), region), region), region);
+    const float2 step(region.domain.texel_size);
+    const auto stated = [&] { return surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel)); };
+    const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * step, 0.0F), step); };
+    const auto listed = [&] { return place_of(points[texel.index]).shifted(float3(float2(uint2(region.continued.x, region.continued.y)) * size_of(region), 0.0F)); };
+    const auto shown = [&] { return placed(material_has_points ? listed() : metal::is_null_texture(positions) ? flat() : stated(), region); };
+    const Surface_location place = spread(tiled(places != nullptr ? places[texel.index] : shown(), region), region);
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
-    const auto rise = [&] { return seat.seen(image_duals(relief, region.domain, seat.at)[0]); };
-    const float3 shape = read_or(mesh, raster, float4(0.0F, 0.0F, 1.0F, 0.0F)).xyz;
+    const auto rise = [&] { return spanning_duals(relief, seat, region)[0]; };
+    const auto nearest = [&] { return mesh.read(Raster_place{seat.at * float2(texture_extent(mesh)) / float2(extent_of(region))}.texel(region.domain, texture_extent(mesh))); };
+    const float3 shape = metal::is_null_texture(mesh) ? float3(0.0F, 0.0F, 1.0F) : (material_has_points ? values_of(spanning_duals(mesh, seat, region)) : nearest()).xyz;
     const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
     const Pattern_period period = period_of(region);
-    const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(Surface_object{region.object, region.instance, region.face});
+    const auto owner = [&] {
+        const Material_point own = points[texel.index];
+        return Surface_object{own.object, own.instance, own.face};
+    };
+    const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points ? owner() : Surface_object{region.object, region.instance, region.face});
     const Surface_state risen = metal::is_null_texture(relief) ? bare : bare.raised(rise());
     const auto drawn = [&] {
         const bool pictured = outlines == nullptr;
-        const Surface_location own = pictured ? Surface_location{float3(seat.at * region.texel, 0.0F), float3(seat.steps[0] * region.texel, 0.0F), float3(seat.steps[1] * region.texel, 0.0F)} : place;
+        const Surface_location own = pictured ? Surface_location{float3(seat.at * step, 0.0F), float3(seat.steps[0] * step, 0.0F), float3(seat.steps[1] * step, 0.0F)} : place;
         const auto texels = [&]() -> Drawn_edge {
             const float4 edge = distances.read(raster);
             const uint4 entry = units.read(raster);
@@ -51,7 +58,7 @@
             return {
                 seat.seen(Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX) + metal::dot(slope, seat.beside()), slope)),
                 entry.x != 0U ? entry.x : uint(field_none),
-                raster_up(float3(float2(as_type<int2>(entry.yz)) * float2(region.extent.x, region.extent.y) * region.texel, 0.0F)).xy
+                raster_up(float3(float2(as_type<int2>(entry.yz)) * size_of(region), 0.0F)).xy
             };
         };
         const auto outline = [&] {
