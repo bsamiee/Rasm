@@ -193,7 +193,7 @@ auto running(Plan& plan, const Studio& studio, const imaging_paint_water& water,
         .farthest = std::max(speed * std::min(seconds, drying_time(water, depth)), pixel)
     };
     const auto films = (studio.paint.extent[2] - 1U) / 2U;
-    const auto counted = [](float size, float cell) static { return static_cast<std::uint32_t>(std::clamp(std::ceil(size / cell), 1.0F, most)); };
+    const auto counted = [&](float size, float cell) { return static_cast<std::uint32_t>(std::clamp(std::ceil(size / cell), 1.0F, most)); };
     const auto content = planes(scheduling_format_rgba32_float, counted(breadth, lane), counted(length, stride), 1U + films);
     const std::vector records{Record{water}, Record{studio.work.sheet}, Record{lanes}};
     const auto gathered = plan.scratch(content);
@@ -408,7 +408,7 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
             case imaging_paint_step_kind_spray:
                 return sprayed(plan, studio, step, drawing, under);
             case imaging_paint_step_kind_glaze:
-                return under;
+                return Painting{under};
             }
             __builtin_verbose_trap("imaging", "A step of a painting has one of four kinds");
         };
