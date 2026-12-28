@@ -543,14 +543,8 @@ inline auto material_bearing::settled(const Surface_state held, const Impression
     const float kept = (1.0F - even.value) * (1.0F - even.value);
     const auto flattened = [&](const Dual<2> face) { return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(face - over * even, face.variance * kept, face.slope_covariance * kept); };
     return left.marked(held)
-        .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat, &Surface_state::hardness, &Surface_state::pores, &Surface_state::wear, &Surface_state::recess>(
-            with<&Surface_surroundings::loose>(held.surroundings, lying),
-            flattened(held.height),
-            flattened(held.coat),
-            saturate(held.hardness + firmer * (packing / hardness_growth)),
-            packed,
-            metal::max(held.wear, left.pressed.value),
-            held.recess + deep)
+        .with<&Surface_state::height, &Surface_state::coat, &Surface_state::hardness, &Surface_state::pores, &Surface_state::wear>(
+            flattened(held.height), flattened(held.coat), saturate(held.hardness + firmer * (packing / hardness_growth)), packed, metal::max(held.wear, left.pressed.value))
         .raised(left.rise);
 }
 
@@ -563,7 +557,14 @@ template <typename Press>
     const material_bearing ground = (strength.pressure > 0.0F ? strength : material_bearing::met(held, damp)).bounded(held, damp.value);
     const Impression left = press(ground, damp);
     const bool marked = left.rise.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value);
-    return marked ? ground.settled(breaking.broken(held, left.pressed), left, reach) : held;
+    const auto pressed = [&] {
+        const Surface_state after = ground.settled(breaking.broken(held, left.pressed), left, reach);
+        const Dual<2> sunk = (held.coat - after.coat).without_unresolved_variance();
+        const Dual<2> loose = held.surroundings.loose;
+        return after.with<&Surface_state::recess, &Surface_state::surroundings>(
+            held.recess + max(sunk, 0.0F), with<&Surface_surroundings::loose>(after.surroundings, loose.value > 0.0F ? max(loose - sunk, 0.0F) : loose));
+    };
+    return marked ? pressed() : held;
 }
 
 // --- [TRACKS]
