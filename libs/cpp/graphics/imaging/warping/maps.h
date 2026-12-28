@@ -311,7 +311,7 @@ struct Warp_point {
 };
 
 struct Table_planes {
-    auto operator()(const metal_table_texture plane) const -> metal_table_texture { return plane; }
+    auto operator()(const device uchar* const record) const -> metal_table_texture { return parameters_of<Warp_picture>(record).plane; }
 };
 
 static inline auto nearest_way(const float2 way, const float2 period) -> float2 { return metal::select(way, way - period * metal::rint(way / metal::max(period, FLT_MIN)), period > 0.0F); }
@@ -602,7 +602,7 @@ struct Warp_chain {
             return warp_moved(parameters_of<Warp_lens>(record), at, extent);
         case warp_map_code_picture: {
             const auto picture = parameters_of<Warp_picture>(record);
-            return warp_moved(picture, planes(picture.plane), at, extent, period);
+            return warp_moved(picture, planes(record), at, extent, period);
         }
         case warp_map_code_polar:
             return warp_moved(parameters_of<Warp_polar>(record), at, extent);
