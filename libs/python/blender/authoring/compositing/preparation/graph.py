@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, option, try_downcast
+from expression import Error, NOTHING, Ok, try_downcast
 from expression.collections import seq
 import msgspec
 import OpenImageIO
@@ -33,7 +33,7 @@ from rasm.nodes.groups.graphs import INPUTS
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree, runtime_properties
-from rasm.nodes.trees.links import endpoints, links_of, nested, new_link, socket_at
+from rasm.nodes.trees.links import endpoints, links_of, new_link, socket_at
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.buffers import pixels
@@ -44,7 +44,7 @@ from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.color_origins import entering_space
 from rasm.render.capture.slots import private_slot
-from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, render_effects
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, render_effects, without_outputs
 from rasm.render.execution.render import private, rendered_scenes
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.formats import OutputFormat
@@ -97,40 +97,22 @@ class StagedScene:
         self.sources = rendered_scenes(scene)
 
     def isolated(self, scope: ExitStack) -> Outcome[None]:
-        """Copies render-enabled graphs, suppresses authored File Output and Viewer nodes, and keeps what the scenes show and hold."""
-        entries = tuple((entry, tree) for source in self.sources for entry in render_effects(source) if (tree := entry.node_group) is not None)
+        """Takes what writes a file or publishes a viewer out of the effects the scenes render, and keeps what the scenes show and hold."""
+        silent = without_outputs(scope)
 
         def locked(scene: bpy.types.Scene) -> None:
             SceneFrame.preserve(scope, scene)
             unwrap(write(scene.render, {"use_render_cache": False, "use_lock_interface": True}, scope=scope))
 
-        def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.NodeTree], ...]) -> Outcome[None]:
-            copies = dict(pairs)
-
-            def swapped(authored: Authored, group: bpy.types.NodeTree) -> Outcome[None]:
-                scope.callback(lambda: unwrap(authored.assigned()))
-                return msgspec.structs.replace(authored, group=group).assigned()
-
-            return (
-                accumulated(
-                    write(live, {"mute": True}).map(lambda _: None)
-                    if isinstance(live, bpy.types.CompositorNodeOutputFile | bpy.types.CompositorNodeViewer)
-                    else group_tree(live).bind(lambda child: option.of_optional(copies.get(child))).map(lambda copy: set_group_tree(live, copy)).default_value(Ok(None))
-                    for tree in copies.values()
-                    for live in tree.nodes
-                )
-                .bind(lambda _: accumulated(Authored.of(entry).bind(lambda authored: swapped(authored, copies[tree])) for entry, tree in entries))
-                .map(lambda _: None)
-            )
+        def swapped(authored: Authored, group: bpy.types.NodeTree) -> Outcome[None]:
+            scope.callback(lambda: unwrap(authored.assigned()))
+            return msgspec.structs.replace(authored, group=group).assigned()
 
         scope.enter_context(staged(*self.sources))
         scope.enter_context(private(*self.sources))
         seq.iter(locked)(self.sources)
-        return (
-            private_slot(scope, self.scene)
-            .bind(lambda _: accumulated(build_id(copy_id(tree), Ok, scope).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries)))
-            .bind(applied)
-        )
+        swaps = (combined(Authored.of(entry), silent(tree)).bind(swapped) for source in self.sources for entry in render_effects(source) if (tree := entry.node_group) is not None)
+        return private_slot(scope, self.scene).bind(lambda _: accumulated(swaps)).map(lambda _: None)
 
     @staticmethod
     def output(name: str, raster: Expr, directory: Path, frame: CameraFrame, linear: PyOpenColorIO.ColorSpace, data: PyOpenColorIO.ColorSpace) -> tuple[Expr, ...]:
