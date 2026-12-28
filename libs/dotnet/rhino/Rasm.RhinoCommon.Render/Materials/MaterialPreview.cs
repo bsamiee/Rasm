@@ -108,10 +108,7 @@ public sealed class MaterialPreview {
         (MaterialTarget, Option<MaterialPlacement>, Option<UnitsNet.Length>) asked = (target, placement, repeat);
         return IO.lift(() => _laid.Value.Map(static held => held.Value).Filter(held => held.Asked == asked)).Bind(held => held.Match(
             Some: IO.pure,
-            None: () => Scopes.Replace(_laid,
-                from rows in target.Reached(_document)
-                from mappings in placement.Traverse(place => target.Laid(_document, place, repeat, channel: 1)).As().Map(static found => found.IfNone(HashMap<Guid, TexturePlacement>()))
-                select new Laying(asked, rows, mappings)))).Scoped(Some(_scope)).OnMainThread;
+            None: () => Scopes.Replace(_laid, target.Reached(_document, placement, repeat).Map(rows => new Laying(asked, rows.Surfaces, rows.Mappings))))).Scoped(Some(_scope)).OnMainThread;
     }
 
     private IO<Seq<ReachedSurface>> Painted(Request request, MaterialAppearance appearance, Laying laid)

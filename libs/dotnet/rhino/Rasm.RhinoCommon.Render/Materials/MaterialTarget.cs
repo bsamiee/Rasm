@@ -118,6 +118,7 @@ public closed record MaterialTarget {
     // --- [CHANGE]
 
     private sealed record Change {
+        public Seq<RhinoObject> Owners { get; init; }
         public Seq<RhinoObject> Objects { get; init; }
         public HashMap<Guid, Seq<ComponentIndex>> Faces { get; init; }
         public bool ClearsFaces { get; init; }
@@ -162,10 +163,11 @@ public closed record MaterialTarget {
 
     private IO<Change> Changed(RhinoDoc doc)
         => this switch {
-            Surfaces { Rows: var rows } surfaces => Owners(doc).Map(owners => {
+            Surfaces { Rows: var rows } surfaces => rows.Map(static row => row.Object).Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id))).Map(owners => {
                 Seq<RhinoObject> open = owners.Filter(Takes).Strict();
                 FrozenSet<Guid> whole = rows.Filter(static row => !SurfaceTarget.IsFace(row.Face)).Map(static row => row.Object).ToFrozenSet();
                 return new Change {
+                    Owners = owners,
                     Objects = toSeq(open.Filter(item => whole.Contains(item.Id)).Bind(item => surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Always ? Painted(item) : Seq(item))
                         .DistinctBy(static item => item.Id)).Strict(),
                     Faces = toHashMap(open.Filter(static item => !item.IsInstanceDefinitionGeometry).Map(item => (item.Id,
@@ -186,9 +188,6 @@ public closed record MaterialTarget {
                                                  },
         };
 
-    private IO<Seq<RhinoObject>> Owners(RhinoDoc doc)
-        => this is Surfaces { Rows: var rows } ? rows.Map(static row => row.Object).Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id))) : IO.pure(Seq<RhinoObject>());
-
     private static bool Takes(RhinoObject item) => !item.IsReference && item.GetMaterial(frontMaterial: true) is not { IsReference: true };
 
     private static Seq<RhinoObject> Painted(RhinoObject item) => item switch {
@@ -200,12 +199,16 @@ public closed record MaterialTarget {
     // --- [REACH]
 
     public IO<Seq<ReachedSurface>> Reached(RhinoDoc doc)
+        => Reached(doc, None, None).Map(static held => held.Surfaces);
+
+    internal IO<(Seq<ReachedSurface> Surfaces, HashMap<Guid, TexturePlacement> Mappings)> Reached(RhinoDoc doc, Option<MaterialPlacement> placement, Option<UnitsNet.Length> repeat)
         => (from change in Changed(doc)
-            from owners in Owners(doc)
-            from standing in change.Stands ? IO.pure(owners) : s_placeable.In(doc)
+            from standing in change.Stands ? IO.pure(change.Owners) : s_placeable.In(doc)
             from pieces in Instances.Placed(standing)
-            select change.Placed.Map(static piece => new ReachedSurface(piece, []))
-                + pieces.Filter(static piece => (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None).Choose(change.Reader()).Strict()).OnMainThread;
+            let surfaces = change.Placed.Map(static piece => new ReachedSurface(piece, []))
+                + pieces.Filter(static piece => (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None).Choose(change.Reader()).Strict()
+            from mappings in Laid(doc, change.Owners, placement, repeat, channel: 1)
+            select (surfaces, mappings)).OnMainThread;
 
     public IO<int> Select(RhinoDoc doc)
         => (from reached in Reached(doc)
@@ -220,23 +223,22 @@ public closed record MaterialTarget {
 
     // --- [PLACEMENT]
 
-    internal IO<HashMap<Guid, TexturePlacement>> Laid(RhinoDoc doc, MaterialPlacement placement, Option<UnitsNet.Length> repeat, int channel)
-        => placement.Shape is TextureMappingType.None ? IO.pure(HashMap<Guid, TexturePlacement>())
-            : from owners in Owners(doc)
-              from stands in IO.lift(Fault.Unless(!owners.IsEmpty && owners.ForAll(static item => item is not InstanceObject && !item.IsInstanceDefinitionGeometry),
-                  RhinoReason.Unsupported, (GetType(), placement.Shape)))
-              from laid in placement.Laid(doc, repeat, channel, owners.Map(static item => (item.Geometry, Transform.Identity)).Strict())
-              select toHashMap(owners.Map(static item => item.Id).Zip(laid));
+    private IO<HashMap<Guid, TexturePlacement>> Laid(RhinoDoc doc, Seq<RhinoObject> owners, Option<MaterialPlacement> placement, Option<UnitsNet.Length> repeat, int channel)
+        => placement.Filter(static place => place.Shape is not TextureMappingType.None).Match(
+            Some: place => from stands in IO.lift(Fault.Unless(!owners.IsEmpty && owners.ForAll(static item => item is not InstanceObject && !item.IsInstanceDefinitionGeometry),
+                               RhinoReason.Unsupported, (GetType(), place.Shape)))
+                           from laid in place.Laid(doc, repeat, channel, owners.Map(static item => (item.Geometry, Transform.Identity)).Strict())
+                           select toHashMap(owners.Map(static item => item.Id).Zip(laid)),
+            None: static () => IO.pure(HashMap<Guid, TexturePlacement>()));
 
     // --- [ASSIGNMENT]
 
     public IO<RenderMaterial> Assign(RhinoDoc doc, MaterialAppearance appearance, Option<MaterialPlacement> placement = default, Option<string> name = default)
         => (from change in Changed(doc)
             from takes in IO.lift(Fault.Unless(!change.IsEmpty, RhinoReason.Missing, this))
-            from owners in Owners(doc)
-            let placed = placement.Map(place => (Place: place, Channel: place.ChannelOn(owners)))
-            from laid in placed.Traverse(row => Laid(doc, row.Place, appearance.Repeat, row.Channel)).As().Map(static found => found.IfNone(HashMap<Guid, TexturePlacement>()))
-            from material in Contents.Pending(placed.Map(row => row.Place.Applied(appearance, row.Channel)).IfNone(appearance).Create(doc, name))
+            let channel = placement.Map(place => place.ChannelOn(change.Owners)).IfNone(0)
+            from laid in Laid(doc, change.Owners, placement, appearance.Repeat, channel)
+            from material in Contents.Pending(placement.Map(place => place.Applied(appearance, channel)).IfNone(appearance).Create(doc, name))
             from assigned in Commits.Commit(doc, material.Name, Contents.Attach(doc, material) >> Worn(doc, change, material)
                 >> toSeq(laid.AsIterable()).IterM(row => Calls.Of(() => doc.Objects.FindId(row.Key)).Bind(row.Value.Assign)))
             select material).Bracket().OnMainThread;
