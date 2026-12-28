@@ -26,8 +26,8 @@ s/\r$//
     s/(\*( const)? [A-Za-z_][A-Za-z0-9_]*) \[\[buffer\(([^][]*)\)\]\];$/\1 = metal::Bound_pointer<\3>{};/
 }
 s/^(constant_space )?([A-Za-z_][^][(){}=;]*[^][ (){}=;]) ([A-Za-z_][A-Za-z0-9_]*) \[\[(function_constant|buffer|thread_position_in_grid)(\(([^][]*)\))?\]\];$/static thread_local \2 \3{}; static const metal::Registered_variable registered_\3{metal::Unit_kind::\4, uint(\6), sizeof(\3), []() -> void* { return \&\3; }};/
-s/^( *template) \[\[(kernel, )?host_name\(("[^"]*"( "[^"]*")*)\)(, kernel)?\]\]( \[\[[^]]*\]\])*/\1 __attribute__((annotate("host_name=" \3)))/
-s/^( *template) \[\[[^]]*\]\] \[\[host_name\(("[^"]*"( "[^"]*")*)\)\]\]/\1 __attribute__((annotate("host_name=" \2)))/
+s/\b(template) \[\[(kernel, )?host_name\(("[^"]*"( "[^"]*")*)\)(, kernel)?\]\]( \[\[[^]]*\]\])*/\1 __attribute__((annotate("host_name=" \3)))/g
+s/\b(template) \[\[[^]]*\]\] \[\[host_name\(("[^"]*"( "[^"]*")*)\)\]\]/\1 __attribute__((annotate("host_name=" \2)))/g
 s/\b(0x[0-9a-fA-F.]+p[+-]?[0-9]+|([0-9]+\.[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?|[0-9]+e[+-]?[0-9]+)[hH]\b/\1_H/g
 s/\[\[threadgroup_space\([^)]*\)\]\]//g
 s/^( +)threadgroup_space ([^&*()=;]+) ([A-Za-z_][A-Za-z0-9_]*)((\[[^]]*\])*);$/\1\2 (\&\3)\4 = metal::emulation::group_memory<\2\4, decltype([] {})>();/

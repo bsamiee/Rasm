@@ -46,7 +46,7 @@ struct Registered_variable {
     auto stated(const graphics::emulation::Bindings& bindings) const -> bool { return kind != Unit_kind::function_constant || (bindings.stated >> slot & 1U) != 0U; }
 
     auto load(const graphics::emulation::Bindings& bindings) const -> void {
-        const auto constant = [&] {
+        const auto value = [&] {
             const bool whole = size == sizeof(bool);
             const bool held = bindings.constants[slot] != 0U;
             __builtin_memcpy(address(), whole ? static_cast<const void*>(&held) : &bindings.constants[slot], size);
@@ -57,7 +57,7 @@ struct Registered_variable {
         };
         switch (kind) {
         case Unit_kind::function_constant:
-            return constant();
+            return value();
         case Unit_kind::buffer:
             return pointer();
         case Unit_kind::thread_position_in_grid:
@@ -250,10 +250,10 @@ struct Registered_kernel {
 // --- [CONSTANTS]
 
 template <typename T>
-auto is_function_constant_defined(const T& constant) -> bool {
+auto is_function_constant_defined(const T& named) -> bool {
     bool stated = true;
     metal::each_variable([&](const metal::Registered_variable& variable) {
-        const bool own = variable.kind == metal::Unit_kind::function_constant && variable.address() == static_cast<const void*>(&constant);
+        const bool own = variable.kind == metal::Unit_kind::function_constant && variable.address() == static_cast<const void*>(&named);
         stated = own && metal::bound.held != nullptr ? variable.stated(*metal::bound.held) : stated;
     });
     return stated;
