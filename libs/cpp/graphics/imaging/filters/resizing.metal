@@ -62,11 +62,13 @@ struct Resampler {
     const int first = int(metal::floor(resampler.place - reach));
     const auto light = [&](const int tap) {
         const int at = wrapped_index(axis.beyond, center + tap, int(axis.texels));
+        const int held = axis.first + at;
+        const bool lies = at >= 0 && (axis.beyond != metal_wrap_mode_code_black || (held >= 0 && held <= last));
         const auto read = [&] {
-            const uint2 place = position * along.yx + uint(metal::clamp(axis.first + at, 0, last)) * along;
+            const uint2 place = position * along.yx + uint(metal::clamp(held, 0, last)) * along;
             return picture.read(axis.transposed != 0U ? place.yx : place);
         };
-        const float4 texel = at >= 0 ? read() : float4(0.0F);
+        const float4 texel = lies ? read() : float4(0.0F);
         const float4 color = reads_color ? display_decoded(texel, axis.pixels) : texel;
         return !reads_color || color.a > 0.0F ? color : float4(0.0F);
     };
