@@ -42,6 +42,8 @@ public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
 
     public override Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => Some(MaterialPainter.Open(document, clock, Response));
 
+    public override Option<IO<IRenderer>> Renderer => Some(MetalRenderer.Default.Map<IRenderer>(static renderer => renderer));
+
     // --- [PICTURES]
 
     public override IO<PixelFrame> Picture(MaterialDesign design, DesignPicture asked)

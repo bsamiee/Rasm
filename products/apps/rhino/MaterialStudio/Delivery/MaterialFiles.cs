@@ -218,7 +218,9 @@ internal static class MaterialFiles {
         Row.Run<StudioState>("Open…", static state => Browse(state)) with {
             Help = "A design, a Rhino material, a MaterialX, glTF or USD file, an EXR with every channel, a ZIP of maps, or a weaving file. A weaving file weaves the cloth in hand, or makes a new one.",
         },
-        Row.Run<StudioState>("From Maps…", static state => TextureImport.Browse(state)) with { Help = "Make a Physically Based material from image files." },
+        Row.Run<StudioState>("From Maps…", static state => TextureImport.Browse(state)) with {
+            Help = "Make a Physically Based material from image files, or a poster, a sign or a printed panel from one picture.",
+        },
         Row.Run<StudioState>("New Physically Based", static state => IO.lift(static () => new PhysicalMaterial())
             .Bind(material => StudioState.Draft(state.Document, material)).OnMainThread),
     ];

@@ -140,8 +140,15 @@ internal static class PhysicalEditor {
         Terms = map.File.Map(static file => file.To()).ToSeq(),
     };
 
+    private static Option<FilePath> Colored(StudioState state)
+        => state.Physical.Bind(static material => material.Textures.Find(static map => map.Role is TextureType.PBR_BaseColor)).Bind(static map => map.File);
+
     private static readonly Group<StudioState> s_maps = new(
         Row.Run<StudioState>("Add or Replace Maps", static state => TextureImport.Browse(state, add: true)),
+        Row.Run<StudioState>("Print the Picture…", static state => Colored(state).Map(file => PictureSheet.Ask(state, file)).ToFin(Fault.Of(RhinoReason.Missing, nameof(TextureType.PBR_BaseColor)))) with {
+            Shown = static state => PictureSheet.IsOffered && Colored(state).IsSome,
+            Help = "Makes a poster, a sign or a printed panel of the base color, as a material of its own. This one stays as it is.",
+        },
         InStudio(new Group<PhysicalMaterial>(
             Row.Choose<PhysicalMaterial, MaterialTexture>("Match Mapping", static material => material.Textures.Filter(static map => map.Projection.IsSome),
                 static (material, source) => material with {
