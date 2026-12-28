@@ -1,11 +1,16 @@
 #include <metal_stdlib>
 
+#include "backgrounds.h"
 #include "body.h"
+#include "drawing.h"
+#include "finishes.h"
 #include "graphics/effects/effect.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "groups.h"
+#include "ink.h"
+#include "interface.h"
+#include "tube.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,6 +38,30 @@ struct Placed_layer {
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [EFFECTS]
+
+INSTANTIATE_EFFECT(effect_layer_body);
+INSTANTIATE_NAMED_EFFECT("effect_layer_styles", Styled_layer);
+INSTANTIATE_EFFECT(effect_layer_finish);
+INSTANTIATE_EFFECT(effect_layer_sweep);
+INSTANTIATE_EFFECT(effect_layer_tube);
+INSTANTIATE_EFFECT(effect_layer_bleed);
+INSTANTIATE_EFFECT(effect_background_points);
+INSTANTIATE_EFFECT(effect_background_ornament);
+INSTANTIATE_EFFECT(effect_background_studio);
+INSTANTIATE_EFFECT(effect_background_curtains);
+INSTANTIATE_EFFECT(effect_background_silk);
+INSTANTIATE_EFFECT(effect_background_strands);
+INSTANTIATE_EFFECT(effect_background_ridges);
+INSTANTIATE_EFFECT(effect_scrim);
+INSTANTIATE_EFFECT(effect_loupe);
+INSTANTIATE_EFFECT(effect_level);
+INSTANTIATE_EFFECT(effect_front);
+INSTANTIATE_EFFECT(effect_orb);
+INSTANTIATE_EFFECT(effect_spotlight);
+
+// --- [GROUPS]
 
 [[vertex]] auto effect_layer_vertex(
     const uint corner [[vertex_id]], const uint index [[instance_id]], constant effect_layer_canvas& canvas [[buffer(0)]], const device effect_layer_group* const groups [[buffer(1)]])

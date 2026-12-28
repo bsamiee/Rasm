@@ -396,9 +396,9 @@ let layouts: [Target] = [
     .target(
         name: "EffectsLayout", dependencies: ["ChartsLayout", "ImagingLayout", "ReconstructionLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
         exclude: [
-            "charts.metal", "environment", "imaging", "particles", "volumes", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "layers/backgrounds.metal", "layers/body.metal", "layers/finishes.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
-            "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal",
-            "sky/stars.metal", "transitions/shatter.metal", "transitions/transitions.metal", "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal",
+            "charts.metal", "environment", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "imaging", "layers/drawing.metal", "layers/indirect_light.metal",
+            "particles", "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal", "sky/stars.metal",
+            "transitions/shatter.metal", "transitions/transitions.metal", "volumes", "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal",
             "water/surface.metal"
         ],
         sources: [
