@@ -69,8 +69,10 @@ internal import simd
                 (color: SIMD3<Float>(color.x, color.y, color.z), share: color.w, place: SIMD2<Float>(place.x, place.y))
             }
             let bins = asked.scopes.map(\.bins)
-            let counts = held.tallies.map { buffer in unsafe UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt32.self), count: bins.reduce(0, +)) }
-            tallies = zip(bins, bins.reductions(0, +)).map { count, start in unsafe Array(counts.unsafelyUnwrapped[start..<(start + count)]) }
+            tallies = withExtendedLifetime(held.tallies) { buffer in
+                let counts = unsafe UnsafeBufferPointer(start: buffer?.contents().assumingMemoryBound(to: UInt32.self), count: bins.reduce(0, +))
+                return zip(bins, bins.reductions(0, +)).map { count, start in unsafe Array(counts[start..<(start + count)]) }
+            }
         }
     }
 
@@ -166,12 +168,12 @@ internal import simd
                         let ranked = unsafe shares.baseAddress.map { first in
                             unsafe imaging_ranks(shares: first, count: shares.count, order: ranks?.order ?? .ranged, lanes: ranks?.takesLanes == true ? 1 : 0)
                         }
-                        let views = zip(scopes, starts).map { scope, start in
+                        let views = unsafe zip(scopes, starts).map { scope, start in
                             unsafe imaging_scope_view(
                                 drawing: scope.drawing, marks: marks.baseAddress.map { first in unsafe first + start }, mark_count: scope.marks.count, width: UInt32(scope.size.x),
                                 height: UInt32(scope.size.y))
                         }
-                        return unsafe views.withUnsafeBufferPointer { views in
+                        return views.withUnsafeBufferPointer { views in
                             unsafe [ranked].compactMap(\.self).withUnsafeBufferPointer { ranked in
                                 unsafe withUnsafePointer(
                                     to: imaging_measurement(
