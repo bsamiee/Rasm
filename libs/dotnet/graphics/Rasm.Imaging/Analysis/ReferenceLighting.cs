@@ -1,9 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using MathNet.Numerics.LinearAlgebra;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -17,18 +13,73 @@ namespace Rasm.Imaging.Analysis;
 // --- [SETUPS]
 
 public sealed partial record Gel {
-    [Description("Light it lets through, in linear Rec.709")][JsonIgnore] public Vector3 Light => Gamut.StandardRgb.Linear(Color).AsVector3();
+    [Description("Light it lets through, in linear Rec.709")]
+    public Vector3 Light => Gamut.StandardRgb.Linear(Color).AsVector3();
 
     [Description("Gel that lets a light through, in linear Rec.709")]
     public static Gel Of(Vector3 light) => new() { Color = new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, light.X, light.Y, light.Z) };
+
+    [Description("A light as a gel no brighter than white, and what stands behind it")]
+    internal static (Gel Gel, float Level) Parted(Vector3 light) {
+        float most = float.Max(float.Max(light.X, light.Y), light.Z);
+        return most > 0f ? (Of(light / most), most) : (Neutral, 0f);
+    }
 }
 
 public sealed partial record ReferenceLighting {
+    private const float CosineFall = float.Pi * float.Pi / 8f;
+    private const float WidestLamp = 1.2217305f;
+
     [Description("Setup that gives no light, for parts to be added to")]
     public static ReferenceLighting Unlit { get; } = new() { Level = 0f, Highlights = [] };
 
-    [Description("Form a saved setup takes in every host. A gel, or a part of the setup, can also stand there by the key of a stock one")]
-    public static JsonTypeInfo<ReferenceLighting> Json => SetupJson.Info;
+    // --- [RIGS]
+
+    [Description("Light of a rig as surfaces that face every way show it: a lamp glows where a surface faces it, at the edge where it stands beside the subject and past the edge where it stands behind. Cards stay out")]
+    public static ReferenceLighting Of(StudioRig rig) {
+        (Gel tint, float level) = Gel.Parted(rig.Sky.Light);
+        return Unlit with { Tint = tint, Level = level, Highlights = rig.Lamps.Map(Glow).Strict() };
+
+        static Highlight Glow(StudioLamp lamp) {
+            Vector3 toward = lamp.Toward;
+            Vector2 side = new(toward.X, toward.Y);
+            Vector2 center = 2f * float.AcosPi(float.Clamp(toward.Z, -1f, 1f)) * (side.Length() > 1e-4f ? Vector2.Normalize(side) : Vector2.UnitY);
+            float wide = (float)lamp.Size.Radians / float.Pi;
+            (Gel gel, float intensity) = Gel.Parted(lamp.Light);
+            return new() { CenterAcross = center.X, CenterUp = center.Y, Sharpness = 1f / (1f / CosineFall + 0.5f * wide * wide), Intensity = intensity, Gel = gel };
+        }
+    }
+
+    [Description("Lamps around a subject that give this light, the brightest as the key. A slope is a wide lamp on its side and the rim a lamp from behind. Slats, dapples and the vignette belong to the picture and stay out")]
+    public StudioRig Rig {
+        get {
+            Vector2 slope = new(GradientAcross, GradientUp);
+            Seq<Highlight> glows = toSeq(Highlights.OrderByDescending(static glow => glow.Intensity))
+                + Seq(new Highlight { CenterAcross = slope.X / slope.Length(), CenterUp = slope.Y / slope.Length(), Sharpness = 0f, Intensity = slope.Length(), Gel = Tint },
+                    new Highlight { CenterUp = 1.55f, Sharpness = CosineFall, Intensity = Rim.Amount, Gel = Rim.Gel });
+            return new() {
+                Sky = StudioSky.Even with { Level = Level * Seen(Tint), Gel = Tint },
+                Lamps = glows.Filter(static glow => glow.Intensity * Seen(glow.Gel) > 0f).Map(static (glow, index) => Lit(glow, index is 0)).Strict(),
+                Cards = [],
+            };
+
+            static float Seen(Gel gel) => Vector3.Dot(Gamut.StandardRgb.Luminance, gel.Light);
+
+            static StudioLamp Lit(Highlight glow, bool first) {
+                Vector2 center = new(glow.CenterAcross, glow.CenterUp);
+                float reach = float.Min(center.Length(), 2f);
+                Vector2 side = float.SinPi(0.5f * reach) * (center == Vector2.Zero ? center : Vector2.Normalize(center));
+                return StudioLamp.Softbox.Placed(new(side, float.CosPi(0.5f * reach))) with {
+                    Role = reach > 1f ? StudioRole.Rim : first ? StudioRole.Key : StudioRole.Accent,
+                    Stops = float.Log2(glow.Intensity * Seen(glow.Gel)),
+                    Gel = glow.Gel,
+                    Size = UnitsNet.Angle.FromRadians(float.Clamp(float.Pi * float.Sqrt(float.Max(2f / glow.Sharpness - 2f / CosineFall, 0f)), (float)StudioLamp.Sun.Size.Radians, WidestLamp)),
+                };
+            }
+        }
+    }
+
+    // --- [PHOTOGRAPHS]
 
     [Description("Setup with the light of a photograph: the even light, and as many lamps as change the picture by more than a trace. A sun or a bare bulb comes first, with all the light it gives")]
     public static Fin<ReferenceLighting> Of(PixelFrame photograph, PictureRegion region, int lamps = 3)
@@ -70,84 +121,6 @@ public sealed partial record ReferenceDistribution {
                 CenterAcross = Within(area.AcrossLeast, area.AcrossMost, at), CenterUp = Within(area.UpLeast, area.UpMost, at + 1u),
                 Sharpness = Within(SharpnessLeast, SharpnessMost, at + 2u), Intensity = Within(IntensityLeast, IntensityMost, at + 3u), Gel = Pick(area.Gels, at + 4u),
             };
-    }
-}
-
-// --- [JSON]
-
-file sealed class LinearColorConverter : JsonConverter<Unicolour> {
-    public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<double[]>(ref reader, options) is [var red, var green, var blue]
-            ? new Unicolour(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, red, green, blue)
-            : throw new JsonException("A color holds linear red, green and blue");
-
-    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, value.ConvertToConfiguration(Gamut.StandardRgb.Configuration).RgbLinear.Triplet.ToArray(), options);
-}
-
-file sealed class StockConverter<T>(Seq<Preset<T>> stock, JsonSerializerOptions members) : JsonConverter<T> where T : class {
-    private static readonly FrozenSet<string> s_about = ["base", "family", "name", "source", "synonyms", "title"];
-
-    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => Whole(JsonNode.Parse(ref reader)).Deserialize<T>(members) ?? throw new JsonException(typeof(T).Name);
-
-    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, members);
-
-    private JsonObject Whole(JsonNode? stated) {
-        JsonObject own = stated as JsonObject ?? new JsonObject { ["base"] = stated?.DeepClone() };
-        JsonObject held = own["base"] is { } standing ? Stock(standing.GetValue<string>()) : [];
-        return own.Where(static member => !s_about.Contains(member.Key)).Aggregate(held, static (sum, member) => {
-            sum[member.Key] = member.Value?.DeepClone();
-            return sum;
-        });
-    }
-
-    private JsonObject Stock(string key)
-        => stock.Find(preset => string.Equals(preset.Key, key, StringComparison.Ordinal)).Bind(preset => Optional(JsonSerializer.SerializeToNode(preset.Value, members)?.AsObject()))
-            .IfNone(() => throw new JsonException($"{key} is no {typeof(T).Name}"));
-}
-
-file static class SetupJson {
-    private const string Across = "_across";
-
-    internal static JsonTypeInfo<ReferenceLighting> Info { get; } = (JsonTypeInfo<ReferenceLighting>)With(ReferenceLighting.Presets,
-        With(Dapples.Presets, With(Blinds.Presets, With(Rim.Presets, With(Highlight.Presets, With(Gel.Presets, new JsonSerializerOptions(JsonSerializerOptions.Strict) {
-            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-            TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Paired, Stated } },
-            Converters = { new LinearColorConverter(), new SeqConverterFactory() },
-        })))))).GetTypeInfo(typeof(ReferenceLighting));
-
-    private static JsonSerializerOptions With<T>(Seq<Preset<T>> stock, JsonSerializerOptions members) where T : class {
-        JsonSerializerOptions held = new(members);
-        held.Converters.Insert(0, new StockConverter<T>(stock, members));
-        return held;
-    }
-
-    [Description("Writes a place or a slope as one list, across and up")]
-    private static void Paired(JsonTypeInfo info)
-        => toSeq(info.Properties).Filter(static property => property.Name.EndsWith(Across, StringComparison.Ordinal)).Strict().Iter(across => {
-            string name = across.Name[..^Across.Length];
-            JsonPropertyInfo up = info.Properties.Single(property => string.Equals(property.Name, $"{name}_up", StringComparison.Ordinal));
-            JsonPropertyInfo pair = info.CreateJsonPropertyInfo(typeof(float[]), name);
-            pair.Get = held => new[] { across.Get?.Invoke(held), up.Get?.Invoke(held) }.OfType<float>().ToArray();
-            pair.Set = (held, value) => {
-                (float first, float second) = value is float[] and [var least, var most] ? (least, most) : throw new JsonException($"{name} holds two numbers");
-                across.Set?.Invoke(held, first);
-                up.Set?.Invoke(held, second);
-            };
-            info.Properties[info.Properties.IndexOf(across)] = pair;
-            info.Properties.Remove(up);
-        });
-
-    [Description("Asks a part for all it holds, and a setup for its tint alone, as what a setup leaves out gives no light")]
-    private static void Stated(JsonTypeInfo info) {
-        bool setup = info.Type == typeof(ReferenceLighting) && info.Kind is JsonTypeInfoKind.Object;
-        toSeq(info.Properties).Filter(property => property.Set is not null && (!setup || property.Name is "tint")).Iter(static property => property.IsRequired = true);
-        if (setup) {
-            info.CreateObject = static () => ReferenceLighting.Unlit with { };
-            toSeq(info.Properties).Filter(static property => !property.IsRequired && property.Get is not null).Iter(static property =>
-                property.ShouldSerialize = (_, value) => value is ValueType || !Equals(value, property.Get?.Invoke(ReferenceLighting.Unlit)));
-        }
     }
 }
 
@@ -226,12 +199,7 @@ internal sealed class LightFit {
             }).Filter(static lamp => lamp.Intensity > 0f)).Strict(),
         };
 
-        (Gel Gel, float Light) Fit(int at) => Colored(new((float)found.Shares[0][at], (float)found.Shares[1][at], (float)found.Shares[2][at]));
-    }
-
-    private static (Gel Gel, float Light) Colored(Vector3 light) {
-        float most = float.Max(float.Max(light.X, light.Y), light.Z);
-        return most > 0f ? (Gel.Of(light / most), most) : (Gel.Neutral, 0f);
+        (Gel Gel, float Light) Fit(int at) => Gel.Parted(new((float)found.Shares[0][at], (float)found.Shares[1][at], (float)found.Shares[2][at]));
     }
 
     private static Highlight Lamp(Vector2 center, float sharpness, float intensity, Gel gel)
@@ -256,7 +224,7 @@ internal sealed class LightFit {
         float sharpness = 1f / float.Max(spread, 1f / (float)_scales[_scales.Count - 1].Sharpness);
         double glow = Dot(_covered, Matrix<double>.Build.Dense(_down.Length, _across.Length,
             (row, column) => double.Exp(-sharpness * Vector2.DistanceSquared(Place(row, column), center))));
-        (Gel gel, float intensity) = Colored(near.Fold(Vector3.Zero, static (sum, cell) => sum + cell.Light) / (float)glow);
+        (Gel gel, float intensity) = Gel.Parted(near.Fold(Vector3.Zero, static (sum, cell) => sum + cell.Light) / (float)glow);
         return Lamp(center, sharpness, intensity, gel).Cons(Suns(far, lamps - 1));
     }
 
