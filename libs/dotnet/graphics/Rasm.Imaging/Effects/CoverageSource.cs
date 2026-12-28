@@ -134,7 +134,7 @@ public closed record CoverageSource {
         => this switch {
             Ramp { Along: var along } => Ramped(along, context).Map(static plane => Some(plane)),
             Shape { Region: var region, Feather: var feather } =>
-                from field in region.Field(context.Extent)
+                from field in region.Field(context.Canvas)
                 from plane in Regioned(new DistanceField.Inverted(field), feather, context)
                 select Some(plane),
             Clouds clouds =>
@@ -163,7 +163,7 @@ public closed record CoverageSource {
             Color { Range: var range, FromSource: var fromSource } =>
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
-                Some<Picture>(Peaked(input, size.Pixels(context.Extent) / (4d * double.Sqrt(2d)), stops, within, context)),
+                Some<Picture>(Peaked(input, size.Pixels(context.Canvas) / (4d * double.Sqrt(2d)), stops, within, context)),
             Sky { Beyond: var beyond } => context.Guide(GuideRole.Depth)
                 .Match<Fin<Picture>>(
                     Some: depth => context.Field(new ProceduralField.GeometryKey(depth, (float)beyond.Meters / 2f, (float)beyond.Meters)),
@@ -199,15 +199,15 @@ public closed record CoverageSource {
     private static Fin<Picture> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
         => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(Picture (extent) => new Picture.Generated(extent, field(
             Matrix3x2.CreateScale((float)context.Extent.Width / extent.Width, (float)context.Extent.Height / extent.Height)
-                * FieldPlacement.Default.Frame(context.Extent))));
+                * context.Frame(FieldPlacement.Default))));
 
     private static Fin<Picture> Regioned(DistanceField region, float feather, EffectContext context)
-        => Coarse(context, frame => new ProceduralField.Focus(region, frame, float.Max(feather, 1f / context.Extent.ShortSide), 1, 1f));
+        => Coarse(context, frame => new ProceduralField.Focus(region, frame, float.Max(feather, 1f / context.Canvas.ShortSide), 1, 1f));
 
     private static Fin<Picture> Ramped(UnitLine along, EffectContext context) {
-        Vector2 start = DistanceField.Point(context.Extent, along.From);
-        Vector2 run = DistanceField.Point(context.Extent, along.To) - start;
-        return Regioned(DistanceField.HalfPlane(context.Extent, start, Angle.FromRadians(double.Atan2(run.Y, run.X))), run.Length(), context);
+        Vector2 start = DistanceField.Point(context.Canvas, along.From);
+        Vector2 run = DistanceField.Point(context.Canvas, along.To) - start;
+        return Regioned(DistanceField.HalfPlane(context.Canvas, start, Angle.FromRadians(double.Atan2(run.Y, run.X))), run.Length(), context);
     }
 
     private static Picture Leveled(Picture plane, Vector3 weights, float low, float high)

@@ -38,7 +38,7 @@ public sealed record Deband(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(Threshold is >= 0f and <= 1f && Dither is >= 0f and <= 4f, ImagingReason.Range, (Threshold, Dither))
-           let radius = (float)double.Min(Radius.Pixels(context.Extent), int.Max(context.Extent.Width, context.Extent.Height))
+           let radius = (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Extent.Width, context.Extent.Height))
            select Some(context.Replacement(new Finishing.Debanding(input, radius, Threshold, Dither)));
 }
 

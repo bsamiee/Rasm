@@ -176,7 +176,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                ImagingReason.Range, (Flame, Embers, Contrast, Extinction, Cooling, Warp, Lean, Shadow))
            let time = Clock.At(context).Held
            let seconds = (float)time.TotalSeconds
-           let frame = Placement.Frame(context.Extent)
+           let frame = context.Frame(Placement)
            from colors in context.Ramp(Colors)
            from sparks in Sparks.Traverse(scatter => context.Scattered<NoiseTexture>(input, scatter, time, period: 1u)).As()
            from hot in (Flame.IsSome || Sparks.IsSome ? Incandescence.IfNone(Blackbody.Default) : Incandescence)
@@ -189,11 +189,11 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                    noise, WarpBasis, Warp, time.TotalSeconds, frame, HashSeed.Of<NoiseTexture>(Seed), colors, Incandescence.Bind(_ => hot), context.Encoding,
                    VortexShape, Envelope, Extinction, Contrast, new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, SourceHeight.Share))
            let layer = sparks.Fold(context.Field(body), (under, placed) => BlendingMode.Normal.Composite(under, context.Field(new ProceduralField.Embers(
-               placed with { Travel = new Vector2(noise.DriftX, noise.DriftY) * seconds }, Embers, hot.IfNone(colors), context.Encoding, frame, Placement.Shares(context.Extent), Flame, Lean)), 1f, []))
+               placed with { Travel = new Vector2(noise.DriftX, noise.DriftY) * seconds }, Embers, hot.IfNone(colors), context.Encoding, frame, context.Shares(Placement), Flame, Lean)), 1f, []))
            from shimmer in Flame.Traverse(flame =>
-               from scaleX in ShortSideLength.Of(double.Max(0.032d, 0.14d * flame.Width) * context.Extent.ShortSide, context.Extent)
-               from scaleY in ShortSideLength.Of(double.Max(0.06d, 0.24d * flame.Height) * context.Extent.ShortSide, context.Extent)
-               let feather = float.Max(0.32f * flame.Width, 1f / context.Extent.ShortSide)
+               from scaleX in ShortSideLength.Of(double.Max(0.032d, 0.14d * flame.Width) * context.Canvas.ShortSide, context.Canvas)
+               from scaleY in ShortSideLength.Of(double.Max(0.06d, 0.24d * flame.Height) * context.Canvas.ShortSide, context.Canvas)
+               let feather = float.Max(0.32f * flame.Width, 1f / context.Canvas.ShortSide)
                let plume = new DistanceField.Inverted(new DistanceField.Capsule(
                    new Vector2(0f, 0.24f * flame.Height), new Vector2(Lean * 1.45f * flame.Height, 1.45f * flame.Height), 0.36f * flame.Width, 0.72f * flame.Width))
                let heat = context.Field(new ProceduralField.Focus(plume, frame, feather, Power: 2, Cap: 1f))

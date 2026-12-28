@@ -81,7 +81,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                    > 0f => DistanceField.Ellipse.Validated(new Vector2(extent * aspect, extent), 2f).Map(static DistanceField (ellipse) => ellipse),
                    _ => new DistanceField.Box(new Vector2(float.PositiveInfinity, extent), 0f),
                }
-               from focal in Bokeh.Focal(input, shape, context.Extent, region, placement.Frame(context.Extent), feather, power, radius)
+               from focal in Bokeh.Focal(input, shape, context.Extent, region, context.Frame(placement), feather, power, radius)
                select Some(focal);
     }
 }

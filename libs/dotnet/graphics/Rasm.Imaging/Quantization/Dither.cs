@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Text.Json;
@@ -109,6 +110,17 @@ public sealed partial class Dither {
     public static readonly Dither Stucki = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Stucki)), DiffusionKernel.Normalized(3, [0, 0, 0, 8, 4, 2, 4, 8, 4, 2, 1, 2, 4, 2, 1]));
 
     public Either<ThresholdMap, DiffusionKernel> Pattern { get; }
+
+    [Description("Pixels after which the pattern repeats, none for one that runs over the whole picture")]
+    public Option<int> Repeat => Pattern.Match(
+        Left: static map => map switch {
+            ThresholdMap.Rounding => Some(1),
+            ThresholdMap.Ordered ordered => Some(ordered.Thresholds.Width),
+            ThresholdMap.BlueNoise => Some(ThresholdMap.BlueNoise.Default.Extent.Width),
+            ThresholdMap.Mask mask when mask.Extent.Width == mask.Extent.Height => Some(mask.Extent.Width),
+            ThresholdMap.Mask or ThresholdMap.WhiteNoise => None,
+        },
+        Right: static _ => Option<int>.None);
 }
 
 public closed record QuantizationScheme {

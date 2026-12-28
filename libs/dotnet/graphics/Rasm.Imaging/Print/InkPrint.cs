@@ -106,7 +106,7 @@ public sealed record InkPrint(
     public EffectNeeds Needs => Clock.Reseeding + new EffectNeeds { Images = Relief.ToSeq() + ScreenPicture.ToSeq() + Bends.ToSeq() };
 
     public Fin<PrintedSheet> Printed(Picture input, EffectContext context) {
-        PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
+        PixelExtent canvas = context.Canvas;
         double width = (Width || context.PrintWidth).Map(static across => across.Meters.ToDouble()).IfNone(Sheet.size.X);
         float texel = (float)(width / canvas.Width);
         Paper_sheet sheet = Fitted ? Sheet with { size = new Vector2(canvas.Width, canvas.Height) * texel } : Sheet;

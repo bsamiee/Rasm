@@ -46,7 +46,7 @@ public sealed record Halftone(
     public Option<Unicolour> Paper { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
+        PixelExtent canvas = context.Canvas;
         Vector2 origin = context.Window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero);
         ColorEncoding light = ColorMetadata.LinearSrgb.Encoding;
         float ruling = Process.Plates.Head.Map(static plate => plate.Settings.screen.ruling).IfNone(0f);

@@ -65,7 +65,7 @@ public sealed record GlyphCells(
         => from valid in Fault.Unless(
                FollowEdges is >= 0f and <= 1f && Saturation is >= 0f and <= 1f && Jitter is >= 0f and < float.PositiveInfinity,
                ImagingReason.Range, (FollowEdges, Saturation, Jitter))
-           from glyphs in Tiling.Glyphs.Validated(Characters, Size.Pixels(context.Extent), Font)
+           from glyphs in Tiling.Glyphs.Validated(Characters, Size.Pixels(context.Canvas), Font)
            select Some(context.Replacement(new Tiling.GlyphTiles(
                input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of<GlyphCells>(Seed, Clock.At(context).Period)) {
                FollowEdges = FollowEdges, Aspect = Aspect.Map(static aspect => (float)aspect),

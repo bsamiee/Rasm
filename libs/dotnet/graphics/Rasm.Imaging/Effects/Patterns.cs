@@ -113,13 +113,13 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     internal float Band(PixelExtent extent) => Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide;
 
     public Picture Drawn(DistanceField field, EffectContext context, int seed) {
-        Matrix3x2 frame = FieldPlacement.Default.Frame(context.Extent);
+        Matrix3x2 frame = context.Frame(FieldPlacement.Default);
         return Drawn(context.Field(new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of<ShapeStyle>(seed));
     }
 
     public Picture Drawn(Picture distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
         => context.Field(new ProceduralField.ShapeLayer(
-            distances, frame, Outline, Fill, context.Encoding, Band(context.Extent),
+            distances, frame, Outline, Fill, context.Encoding, Band(context.Canvas),
             OutlineOffset.Share, OutlineWidth.Share, Roughness.Share, Inverted, seed, RoughnessFrequency, EdgeNoise));
 }
 
@@ -139,7 +139,7 @@ public sealed record GradientFill(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
            from colors in RampTable.Integral(Colors, context.Working)
-           select Some(context.Layer(new ProceduralField.RampGradient(colors, context.Encoding, Kind, Placement.Frame(context.Extent), new Vector2(Width, Height))));
+           select Some(context.Layer(new ProceduralField.RampGradient(colors, context.Encoding, Kind, context.Frame(Placement), new Vector2(Width, Height))));
 }
 
 public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft) : IEffect<CornerGradient> {
@@ -234,7 +234,7 @@ public sealed record Stripes(
            let travel = Speed * time
            let start = Phase % 1f + travel % 1d + double.FusedMultiplyAdd(Speed, time, -travel) % 1d
            select Some(context.Layer(new ProceduralField.Stripes(
-               colors, context.Encoding, Profile, Placement.Frame(context.Extent), Bend, Wavelength, (float)(start - double.Floor(start)), (float)Duty, (float)Radial)));
+               colors, context.Encoding, Profile, context.Frame(Placement), Bend, Wavelength, (float)(start - double.Floor(start)), (float)Duty, (float)Radial)));
 }
 
 public sealed record Grid(
@@ -275,10 +275,10 @@ public sealed record Grid(
     public Option<ShortSideLength> Feather { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Matrix3x2 frame = Placement.Frame(context.Extent);
+        Matrix3x2 frame = context.Frame(Placement);
         return new BrickPattern(
                 Cell, Cell * (float)Aspect, Offset, OffsetPeriod, (float)Squash, SquashPeriod, LineWidth.Share,
-                Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
+                Feather.Map(feather => DistanceField.Band(feather, context.Canvas)).IfNone(1f) / context.Canvas.ShortSide)
             .Fitted(frame, context.Extent)
             .Map(lattice => Some(context.Layer(new ProceduralField.Grid(
                 Pattern, lattice, frame, LineColor, CellColor, AlternateColor, context.Encoding, HashSeed.Of<Grid>(Seed), (float)ColorSpread))));
@@ -356,20 +356,20 @@ public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeSt
     public EffectNeeds Needs => Copies.Map(copies => copies.Timed(Clock)).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from first in First.Field(context.Extent)
-           from field in Join.Map(shape => Second.Field(context.Extent).Map(second => shape.Joined(first, second))).IfNone(first)
+        => from first in First.Field(context.Canvas)
+           from field in Join.Map(shape => Second.Field(context.Canvas).Map(second => shape.Joined(first, second))).IfNone(first)
            from layer in Copies.Map(copies => Copied(input, context, field, copies)).IfNone(Style.Drawn(field, context, Seed))
            select Some<EffectResult>(new EffectResult.Layer(layer));
 
     private Fin<Picture> Copied(Picture input, EffectContext context, DistanceField field, Scatter copies) {
-        Vector2 center = DistanceField.Point(context.Extent, First.Placement.Center);
-        float radius = float.Max(First.Reach(context.Extent, center), Join.Map(_ => Second.Reach(context.Extent, center)).IfNone(0f))
+        Vector2 center = DistanceField.Point(context.Canvas, First.Placement.Center);
+        float radius = float.Max(First.Reach(context.Canvas, center), Join.Map(_ => Second.Reach(context.Canvas, center)).IfNone(0f))
             + Join.Bind(static join => join is ShapeJoin.Combined combined ? combined.Smoothing : None).Share;
-        float band = Style.Band(context.Extent);
+        float band = Style.Band(context.Canvas);
         float rim = float.Abs(Style.OutlineOffset.Share) + Style.OutlineWidth.Share + Style.Roughness.Share + band * 0.5f;
         return from valid in Fault.Unless(float.IsFinite(radius) && radius > 0f && float.IsFinite((float)CopyTurn.Radians), ImagingReason.Range, (radius, CopyTurn))
                from elements in context.Scattered<Shapes>(input, copies, Clock.At(context).Held)
-               let pixel = 1d / context.Extent.ShortSide
+               let pixel = 1d / context.Canvas.ShortSide
                from limit in Fault.Unless(elements.Fits(size => double.Max(size, pixel) + rim), ImagingReason.Range, (copies.Size.Value, rim, copies.Spacing, copies.Levels))
                select context.Field(new ProceduralField.ShapeCopies(
                    new DistanceField.Placed(field, -center, Angle.Zero), elements, radius, (float)CopyTurn.Radians, (float)CopySpread, (float)CopyThinness,
@@ -402,7 +402,7 @@ public sealed record Letterbox(ShapeStyle Style, int Seed = 0) : IEffect<Letterb
     public Option<ShortSideLength> Radius { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Vector2 frame = new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide;
+        Vector2 frame = new Vector2(context.Canvas.Width, context.Canvas.Height) / context.Canvas.ShortSide;
         return Some<EffectResult>(new EffectResult.Layer(Style.Drawn(
             (Aspect.Map(static aspect => (float)aspect).Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect)))
                 .IfNone(frame) / 2f - new Vector2(Inset.Share)) switch {

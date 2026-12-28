@@ -58,10 +58,10 @@ public sealed record Glass(
                         })
                     : Option<PointScatter>.None
                 let surface = context.Field(new ProceduralField.Surface(Texture, Pitch, HashSeed.Of<Glass>(Seed), drops))
-                let sigma = Smoothness.Pixels(context.Extent)
-                let pitch = drops.Map(static placed => placed.Size.Value).IfNone((float)Pitch) * context.Extent.ShortSide
-                let gain = Matrix3x2.CreateScale(-Strength * pitch * context.Extent.ShortSide / 8f)
-                from light in Blur.Map(length => length.Pixels(context.Extent)).IfNone(0d) switch {
+                let sigma = Smoothness.Pixels(context.Canvas)
+                let pitch = drops.Map(static placed => placed.Size.Value).IfNone((float)Pitch) * context.Canvas.ShortSide
+                let gain = Matrix3x2.CreateScale(-Strength * pitch * context.Canvas.ShortSide / 8f)
+                from light in Blur.Map(length => length.Pixels(context.Canvas)).IfNone(0d) switch {
                     0d => input,
                     var radius => Aperture.Match(
                         Some: iris => Bokeh.Uniform(input, context.Extent, new BokehShape(iris), new VaryingNumber((float)radius), Sampler.Across),

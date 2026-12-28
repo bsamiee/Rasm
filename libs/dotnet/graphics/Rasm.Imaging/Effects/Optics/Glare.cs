@@ -131,7 +131,7 @@ public sealed record StarGlare : IEffect<StarGlare>, IDomains<StarGlare> {
         => Dark ? Option<EffectResult>.None : context.Spread(input, From, Strength, Threshold, Knee, (bright, size) =>
             Fault.Unless(SpectralSpread is >= 0f and <= 1f && float.IsFinite(Recovery), ImagingReason.Range, (SpectralSpread, Recovery))
                 .Bind(_ => new PointSpread.Diffraction(Aperture, Radius.Pixels(size), context.Working, SpectralSpread)
-                    .Convolved(bright.Exposed(Recovery), size, WrapMode.Black)), Radius.Pixels(context.Extent));
+                    .Convolved(bright.Exposed(Recovery), size, WrapMode.Black)), Radius.Pixels(context.Canvas));
 }
 
 public sealed record Ghosts(
@@ -165,7 +165,7 @@ public sealed record Ghosts(
                 ImagingReason.Range, (Threshold, Knee, Modulation, Spread, First, Last, ColorShift))
             from masks in From.Masks(input, context)
             let bright = Glare.Bright(input, Threshold, Knee, masks)
-            let radius = (float)Softness.Pixels(context.Extent)
+            let radius = (float)Softness.Pixels(context.Canvas)
             from narrow in Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius), WrapMode.Black)
             from wide in Copies is 1 || Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius * Spread), WrapMode.Black)
             select Some<EffectResult>(new EffectResult.Light(new Picture.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))));

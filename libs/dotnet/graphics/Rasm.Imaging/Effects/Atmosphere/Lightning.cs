@@ -50,7 +50,7 @@ public sealed record Lightning(
                 && BranchChance is >= 0f and <= 1f && Roughness is >= 0f and <= 1f && Strokes >= 1 && float.IsFinite(Radiance) && float.IsFinite(SceneFlash)
                 && Glow.ForAll(float.IsFinite) && float.IsFinite(Speed) && double.IsFinite(Spread.Radians.ToDouble()),
                 ImagingReason.Range, (Depth, Branches, Displacement, Reach, Taper, BranchChance, Roughness, Strokes, Radiance, SceneFlash, Glow, Speed, Spread))
-            let frame = Placement.Frame(context.Extent)
+            let frame = context.Frame(Placement)
             let time = Speed * Clock.At(context).Held.TotalSeconds
             let flash = double.Floor(time)
             let phase = (float)((time - flash) * Strokes)

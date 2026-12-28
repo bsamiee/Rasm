@@ -225,12 +225,12 @@ public sealed record Flakes(
         => Elements.IsEmpty ? Option<EffectResult>.None
             : from look in Fault.Unless(Softness is >= 0f and <= 1f && Additivity is >= 0f and <= 1f && Crowding >= 0f, ImagingReason.Range, (Softness, Additivity, Crowding))
               from outline in Outline.Traverse(shape => {
-                  Vector2 center = DistanceField.Point(context.Extent, shape.Placement.Center);
-                  return shape.Field(context.Extent).Map(field => (Field: (DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), Radius: shape.Reach(context.Extent, center)));
+                  Vector2 center = DistanceField.Point(context.Canvas, shape.Placement.Center);
+                  return shape.Field(context.Canvas).Map(field => (Field: (DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), Radius: shape.Reach(context.Canvas, center)));
               }).As()
               from colors in context.Ramp(Colors)
               from placed in context.Populated<Flakes>(input, Elements, Clusters, Clock.At(context).Held)
               select Some(context.Layer(new ProceduralField.PopulationLayer(
-                  placed, Placement.Frame(context.Extent), Placement.Shares(context.Extent), colors, context.Encoding, outline.Map(static held => held.Field),
+                  placed, context.Frame(Placement), context.Shares(Placement), colors, context.Encoding, outline.Map(static held => held.Field),
                   outline.Map(static held => held.Radius).IfNone(1f), Softness, (float)Thinness, Additivity, Crowding)));
 }

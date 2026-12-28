@@ -121,12 +121,12 @@ public sealed record Glitch(
               let transfer = VideoStandard.Encoding(context)
               let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
               let damaged = context.Field(new ProceduralField.DamagedSignal(
-                  codes, blocks, (float)Aspect, (float)TearPeriod.Pixels(context.Extent), (float)Strip.Pixels(context.Extent), Wrap, Matrix.Luminance) {
-                  Shift = new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), Freeze = Freeze,
+                  codes, blocks, (float)Aspect, (float)TearPeriod.Pixels(context.Canvas), (float)Strip.Pixels(context.Canvas), Wrap, Matrix.Luminance) {
+                  Shift = new Vector2((float)BlockShift.Pixels(context.Canvas), (float)BlockLift.Pixels(context.Canvas)), Freeze = Freeze,
                   Heading = Vector2.TransformNormal(Vector2.UnitX, Matrix3x2.CreateRotation((float)Heading.Radians)),
-                  Split = Vector2.TransformNormal(new Vector2(-(float)Split.Pixels(context.Extent), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)),
-                  Lean = new Vector3(RedSplit, 0f, -BlueSplit), Snap = (float)Snap.Pixels(context.Extent), Tear = (float)Tear.Pixels(context.Extent), Drift = (float)Drift.Pixels(context.Extent),
-                  Torn = Torn, Ragged = (float)Ragged.Pixels(context.Extent), Jitter = SplitJitter, Smear = Slide, Luma = LumaCorruption, Chroma = ChromaCorruption, Stops = CorruptionStops,
+                  Split = Vector2.TransformNormal(new Vector2(-(float)Split.Pixels(context.Canvas), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)),
+                  Lean = new Vector3(RedSplit, 0f, -BlueSplit), Snap = (float)Snap.Pixels(context.Canvas), Tear = (float)Tear.Pixels(context.Canvas), Drift = (float)Drift.Pixels(context.Canvas),
+                  Torn = Torn, Ragged = (float)Ragged.Pixels(context.Canvas), Jitter = SplitJitter, Smear = Slide, Luma = LumaCorruption, Chroma = ChromaCorruption, Stops = CorruptionStops,
               })
               select Some<EffectResult>(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Point(damaged, transfer.Decode)));
 }

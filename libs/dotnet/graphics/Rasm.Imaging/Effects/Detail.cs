@@ -91,7 +91,7 @@ public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomain
         return Sharpness is 0f || (float)Radius is 0f
             ? Option<EffectResult>.None
             : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.AdaptiveSharpen(
-                Sharpness, (float)Radius.Pixels(context.Extent), Onset * exposure, Ceiling * exposure, context.Working)));
+                Sharpness, (float)Radius.Pixels(context.Canvas), Onset * exposure, Ceiling * exposure, context.Working)));
     }
 }
 
@@ -146,8 +146,8 @@ public sealed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
         => from radius in context.Varied(input, Size)
            from finish in this is { StrokeHold: 0f, CanvasRelief: 0f }
                ? Option<KuwaharaFinish>.None
-               : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Extent), Weave).Map(Some)
-           from pass in Kuwahara.Sectors(input, radius, Uniformity.Pixels(context.Extent) / 3d, Sharpness, Eccentricity, Impasto, finish)
+               : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Canvas), Weave).Map(Some)
+           from pass in Kuwahara.Sectors(input, radius, Uniformity.Pixels(context.Canvas) / 3d, Sharpness, Eccentricity, Impasto, finish)
            select ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass);
 }
 
@@ -181,7 +181,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
                 let fill = lines.Fill.Map(context.Encoded)
                 from tone in lines.Toned(input, context, fill, ink, Softening)
                 let strength = Operator == EdgeOperator.Canny && lines.WidthByStrength > 0f
-                    ? Some(EdgeOperator.Sobel.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)))
+                    ? Some(EdgeOperator.Sobel.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Canvas)))
                     : None
                 select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(
                     Detected(input, context),
@@ -190,8 +190,8 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
         };
 
     private Picture Detected(Picture input, EffectContext context)
-        => Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent),
-            new ImageFilter.Canny(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Extent)), HysteresisPasses, Perceptual));
+        => Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Canvas),
+            new ImageFilter.Canny(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Canvas)), HysteresisPasses, Perceptual));
 }
 
 public closed record EdgeRendering {
@@ -219,7 +219,7 @@ public closed record EdgeRendering {
                     Picture luminance = new Picture.Positional(new Picture.Point(input.Straight, context.Signal.Decode),
                         new PositionalOperation.EdgeSource(new EdgeSource.Luma(context.Working)));
                     Picture bounded = new Picture.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
-                    double sigma = (ToneSoftening || softening).Pixels(context.Extent);
+                    double sigma = (ToneSoftening || softening).Pixels(context.Canvas);
                     Picture field = sigma is 0d ? bounded : new Picture.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
                     Vector3 start = paper.Linear.AsVector3();
                     Vector3 span = ToneStrength * (ink.Linear.AsVector3() - start);
@@ -304,8 +304,8 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                     from pixels in context.Varied(input, line.Style.Stroke.Width)
                     from width in ContourWidth.Of(pixels, line.Style.Stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
                     select new ContourLine(line.Sources, line.Style.Alignment, width, context.Encoded(line.Style.Stroke.Color)) {
-                        Wobble = (float)line.Style.Stroke.Wobble.Pixels(context.Extent), Breaks = line.Style.Stroke.Breaks,
-                        Spacing = (float)line.Style.Stroke.Spacing.Pixels(context.Extent), Seed = line.Style.Stroke.Seed,
+                        Wobble = (float)line.Style.Stroke.Wobble.Pixels(context.Canvas), Breaks = line.Style.Stroke.Breaks,
+                        Spacing = (float)line.Style.Stroke.Spacing.Pixels(context.Canvas), Seed = line.Style.Stroke.Seed,
                     })
                 .As()
             select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(

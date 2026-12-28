@@ -54,6 +54,8 @@ public closed record Vignette : IEffect<Vignette> {
     [Description("Share of highlight detail protected from the vignette")]
     [Range(0d, 1d)] public float Highlights { get; init; }
 
+    Option<EffectReach> IEffect<Vignette>.Reach(EffectContext context) => new EffectReach(0);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(
                Highlights is >= 0f and <= 1f && this switch {
@@ -62,7 +64,7 @@ public closed record Vignette : IEffect<Vignette> {
                        && outline.Height is >= 0f and < float.PositiveInfinity && (outline.Elliptical || outline.Roundness is >= 0f and <= 1f),
                },
                ImagingReason.Range, this)
-           let canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent)
+           let canvas = context.Canvas
            let origin = context.Window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero)
            from pull in this switch {
                Natural natural => context.Camera.Bind(static camera => camera.Rectilinear)

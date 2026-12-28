@@ -79,7 +79,7 @@ public sealed record LightRays(
                 : Source.Located(context).Bind(located => located.Traverse(source => From.Masks(input, context).Map(EffectResult (masks) =>
                     context.Light(new ProceduralField.Rays(
                         source.Anchor, Glare.Bright(input, Threshold, Softness, masks), source.Depth, Tint, context.Encoding,
-                        (float)Size.Pixels(context.Extent), Jitter, Falloff, Samples, Strength,
+                        (float)Size.Pixels(context.Canvas), Jitter, Falloff, Samples, Strength,
                         HashSeed.Of<LightRays>(Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).Held.TotalSeconds)))))).As());
 }
 
@@ -156,12 +156,12 @@ public sealed record LensFlare(
                     Spectrum(Ring, RingColors, context), Spectrum(ActiveGhosts, GhostColors, context))
                 .Apply((hotspot, starburst, bar, ring, ghosts) => context.Light(new ProceduralField.Flare(
                     source.Anchor, source.Depth,
-                    hotspot, HotspotSize, DistanceField.Band(HotspotSoftness, context.Extent),
+                    hotspot, HotspotSize, DistanceField.Band(HotspotSoftness, context.Canvas),
                     starburst, StarburstLength, Basis, StarburstDensity, StarburstSharpness, Shimmer * (float)Clock.At(context).Held.TotalSeconds,
-                    bar, BarLength, (float)BarThickness.Pixels(context.Extent), BarAngle, BarFalloff,
-                    ring, RingRadius, RingWidth, DistanceField.Band(RingSoftness, context.Extent), RingMagnification,
-                    ghosts, (float)GhostSize.Pixels(context.Extent), GhostCount, GhostFirst, GhostLast, GhostVariation, GhostSoftness, GhostSpacing,
-                    Aperture, Fringe, FieldPlacement.Default.Frame(context.Extent), HashSeed.Of<LensFlare>(Seed), HashSeed.Of<LensFlare>(Seed, 1u),
+                    bar, BarLength, (float)BarThickness.Pixels(context.Canvas), BarAngle, BarFalloff,
+                    ring, RingRadius, RingWidth, DistanceField.Band(RingSoftness, context.Canvas), RingMagnification,
+                    ghosts, (float)GhostSize.Pixels(context.Canvas), GhostCount, GhostFirst, GhostLast, GhostVariation, GhostSoftness, GhostSpacing,
+                    Aperture, Fringe, context.Frame(FieldPlacement.Default), HashSeed.Of<LensFlare>(Seed), HashSeed.Of<LensFlare>(Seed, 1u),
                     context.Encoding) { OcclusionRadius = OcclusionRadius }))).As()
             select drawn;
 

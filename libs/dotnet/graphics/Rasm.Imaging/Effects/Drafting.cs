@@ -60,7 +60,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Surface.Map(surface => Some(context.Layer(
             new Drafting.SurfaceMarks(surface.Positions, context.Guide(GuideRole.Normal), context.Decoded(input), context.Working, this,
-                float.Max(1f, (float)Spacing.Pixels(context.Extent))),
+                float.Max(1f, (float)Spacing.Pixels(context.Canvas))),
             context.Encoded)));
 }
 
@@ -108,7 +108,7 @@ public sealed record Isolines(
            select Some(context.Layer(
                new Drafting.Bands(
                    field.Scalar, field.Channel, this,
-                   (float)LineWidth.Pixels(context.Extent), (float)IndexWidth.Pixels(context.Extent),
+                   (float)LineWidth.Pixels(context.Canvas), (float)IndexWidth.Pixels(context.Canvas),
                    ramp, context.Working.Linear(Ink)),
                context.Encoded));
 

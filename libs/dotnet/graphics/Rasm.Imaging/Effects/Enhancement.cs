@@ -36,7 +36,7 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
     public EffectNeeds Needs => new() { Images = Guide.ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Radius.Pixels(context.Extent) switch {
+        => Radius.Pixels(context.Canvas) switch {
             < 0.5d => Option<EffectResult>.None,
             var pixels =>
                 from valid in Fault.Unless(Downsample > 0 && EdgeTolerance is > 0f and <= 1f && EdgeTolerance * EdgeTolerance > 0f,
@@ -144,7 +144,7 @@ public closed record Dehaze : IEffect<Dehaze> {
                 from tolerance in Fault.Unless(depth.EdgeTolerance is > 0f and <= 1f && depth.EdgeTolerance * depth.EdgeTolerance > 0f, ImagingReason.Range, depth.EdgeTolerance)
                 from distances in context.Required(GuideRole.Depth)
                 let veil = (Picture)new Picture.Generated(context.Extent, new Enhancement.Veil(distances, depth.Density))
-                let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Extent)), MidpointRounding.ToEven)
+                let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Canvas)), MidpointRounding.ToEven)
                 from removed in Removed(new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) {
                     Veil = Some(radius is 0 ? veil : new Picture.Filtered(veil, new ImageFilter.Guided(input.Straight, 2 * radius + 1, depth.EdgeTolerance * depth.EdgeTolerance))),
                 })
@@ -173,7 +173,7 @@ public sealed record Equalize(
     public LevelRange Stops { get; init; } = new(-9.5f, 4.5f);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Extent)), MidpointRounding.ToEven), 1, 64);
+        int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Canvas)), MidpointRounding.ToEven), 1, 64);
         return Amount is 0f ? Option<EffectResult>.None
             : Some<EffectResult>(new Picture.Filtered(input,
                 new ImageFilter.Equalized(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount, context.Working)));
@@ -214,7 +214,7 @@ public sealed record DustRemoval(
     [Range(0f, 1f)] public float Bright { get; init; } = 1f;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        double radius = double.Round(Radius.Pixels(context.Extent), MidpointRounding.ToEven);
+        double radius = double.Round(Radius.Pixels(context.Canvas), MidpointRounding.ToEven);
         return radius is 0d || this is { Dark: 0f, Bright: 0f } ? Option<EffectResult>.None
             : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.DefectRepair(new DefectBounds.Small(radius), Threshold, context.Working) {
                 Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = (float)(5d * radius),
@@ -237,5 +237,5 @@ public sealed record Defringe([property: Range(0f, 1f)] float Amount = 1f) : IEf
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Amount is 0f || (float)Radius is 0f ? Option<EffectResult>.None
             : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.FringeRemoval(
-                (float)Radius.Pixels(context.Extent), Contrast, Amount, (float)Hue.Revolutions, (float)HueWidth.Revolutions, context.Working)));
+                (float)Radius.Pixels(context.Canvas), Contrast, Amount, (float)Hue.Revolutions, (float)HueWidth.Revolutions, context.Working)));
 }

@@ -39,7 +39,7 @@ public sealed record Halation(
            from masks in From.Masks(input, context)
            let bright = Glare.Bright(input, Threshold, Knee, masks)
            let tint = Strength * context.Working.Linear(Color).AsVector3()
-           let sigma = Radius.Pixels(context.Extent) / 3d
+           let sigma = Radius.Pixels(context.Canvas) / 3d
            let grouped = Seq((Reach: Red, Channel: Vector3.UnitX), (Reach: Green, Channel: Vector3.UnitY), (Reach: Blue, Channel: Vector3.UnitZ))
                .Filter(static layer => layer.Reach > 0f)
                .Fold(Map<float, Vector3>(), static (held, layer) => held.AddOrUpdate(layer.Reach, existing => existing + layer.Channel, layer.Channel))

@@ -309,7 +309,7 @@ public sealed record ParticleField(
                     double count = mean * SpecialFunctions.Expm1(-limit) / (s_diameter * SpecialFunctions.Expm1(-LargestDrop.Millimeters.ToDouble() / s_diameter));
                     return (Radius: mean / s_diameter * (s_framing / FrameHeight), Count: count, Limit: (float)limit);
                 }).IfNone((1d, 1d, 0f))
-                from size in ShortSideLength.Of(rain.Radius * Elements.Size.Value.Pixels(context.Extent), context.Extent)
+                from size in ShortSideLength.Of(rain.Radius * Elements.Size.Value.Pixels(context.Canvas), context.Canvas)
                 let scatter = Elements with {
                     Size = Elements.Size with { Value = size },
                     Density = Elements.Density.Map(density => (float)(1d - double.Pow(1d - density, rain.Count))),

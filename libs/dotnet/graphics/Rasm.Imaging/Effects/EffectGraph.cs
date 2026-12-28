@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 
@@ -6,6 +7,9 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EffectStep(Effect Effect, Picture Input, EffectResult Result, Picture Mixed, EffectContext Context) {
+    [Description("How far the step reads around a pixel, none when it needs the whole picture")]
+    public Option<EffectReach> Reach { get; internal init; }
+
     internal Option<ColorTransform> PointColor
         => Effect.Plain && Result is EffectResult.Replacement { Pass: Picture.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
             ? Some(point.Transform)
@@ -27,6 +31,12 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
             return All.Filter(effect => effect.Runs && !included.Contains(effect.Id));
         }
     }
+
+    [Description("How far the whole chain reads around a pixel, none while one of its effects needs the whole picture")]
+    public Option<EffectReach> Reach => Steps.Traverse(static step => step.Reach).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (sum, reach) => sum + reach));
+
+    [Description("Effects that need the whole picture and keep the chain from being drawn in windows")]
+    public Seq<Effect> Unbounded => Steps.Filter(static step => step.Reach.IsNone).Map(static step => step.Effect);
 
     public Picture Colored(Picture input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
 

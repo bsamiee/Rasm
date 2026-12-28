@@ -57,11 +57,11 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from size in Fault.Unless(Size > 0f && float.IsFinite((float)Lighting.Radians) && float.IsFinite(Relief), ImagingReason.Range, (Size, Lighting, Relief))
-           let pitch = Size.Pixels(context.Extent)
+           let pitch = Size.Pixels(context.Canvas)
            let heading = float.SinCos((float)Lighting.Radians)
            let light = new Vector2(heading.Cos, heading.Sin) * Relief
-           let grout = (float)Grout.Pixels(context.Extent)
-           let bevel = (float)Bevel.Pixels(context.Extent)
+           let grout = (float)Grout.Pixels(context.Canvas)
+           let bevel = (float)Bevel.Pixels(context.Canvas)
            from field in this switch {
                Square => Fin.Succ<Tiling>(new Tiling.MosaicCells(input, pitch, grout, bevel, light, GroutColor, context.Encoding)),
                Cellular cellular => VoronoiNoise.TryCreate(

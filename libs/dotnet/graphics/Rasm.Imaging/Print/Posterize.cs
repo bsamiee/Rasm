@@ -41,6 +41,6 @@ public sealed record Posterize(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from levels in Quantizer.Validated(Levels)
-           from scheme in Posterized.Validated(levels, DitherStrength, RetainHue, DitherCell.Map(cell => (float)cell.Pixels(context.Extent)).IfNone(1f))
+           from scheme in Posterized.Validated(levels, DitherStrength, RetainHue, DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f))
            select Some<EffectResult>(new Picture.Quantized(input, scheme with { Encoding = context.Signal }));
 }

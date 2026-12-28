@@ -38,6 +38,9 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
     public EffectContext After(float mix, EffectContext context) => context;
 
+    [Description("How far the effect reads around a pixel, none when it needs the whole picture")]
+    public Option<EffectReach> Reach(EffectContext context) => None;
+
     Option<Effect> IEffect.Placed(EffectCatalog catalog, Guid id)
         => catalog.Kinds.Choose(kind => kind is EffectKind<TSelf> held && this is TSelf state ? Some<Effect>(held.First with { Id = id, State = state }) : None).Head;
 }
@@ -287,6 +290,10 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                this, input, result,
                ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Point { Transform.Statistics.IsEmpty: true })
                    ? mixed : new Picture.Retained(mixed),
-               Spatial ? context : state.After(Mixed, context)))).As()
+               Spatial ? context : state.After(Mixed, context)) {
+               Reach = Spatial ? None
+                   : result is EffectResult.Replacement { Pass: Picture.Point { Transform.Statistics.IsEmpty: true } point } && ReferenceEquals(point.Input, input) ? new EffectReach(0)
+                   : state.Reach(context),
+           })).As()
            select step;
 }

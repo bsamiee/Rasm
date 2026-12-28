@@ -20,7 +20,12 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     private static readonly Func<int, GaussLegendreRule> s_rules = memoUnsafe(static (int count) => new GaussLegendreRule(0d, 1d, count));
 
     public Transfer Signal { get; init; } = new Transfer.Linear();
+    [Description("Size of the whole picture and the place in it where the drawn window starts")]
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+
+    [Description("Size of the whole picture, which lengths stated as a share of it measure against")]
+    public PixelExtent Canvas => Window.Map(static held => held.Extent).IfNone(Extent);
+
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
 
@@ -52,6 +57,17 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         };
     public GaussLegendreRule Integration => s_rules(Samples);
 
+    // --- [PLACES]
+
+    [Description("Turns a pixel of the drawn window into a point of the placement, measured in short sides of the whole picture")]
+    public Matrix3x2 Frame(FieldPlacement placement)
+        => Window.Fold(placement.Frame(Canvas), static (frame, held) => Matrix3x2.CreateTranslation(held.Origin.X, held.Origin.Y) * frame);
+
+    [Description("Turns a point of the placement into a share of the drawn window")]
+    public Matrix3x2 Shares(FieldPlacement placement)
+        => Window.Fold(placement.Shares(Canvas), (shares, held) => shares * Matrix3x2.CreateScale(held.Extent.Width, held.Extent.Height)
+            * Matrix3x2.CreateTranslation(-held.Origin.X, -held.Origin.Y) * Matrix3x2.CreateScale(1f / Extent.Width, 1f / Extent.Height));
+
     // --- [READS]
 
     public Option<Picture> Guide(GuideRole role) => Guides.Find(role);
@@ -75,11 +91,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Fin<VaryingNumber> Varied(Picture input, Varying<float> number)
         => number.Follows.Traverse(coverage => coverage.Plane(input, this)).As().Map(plane => new VaryingNumber(number.Value, number.Least, plane.Flatten()));
 
-    internal Fin<VaryingNumber> Varied(Picture input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Extent)));
+    internal Fin<VaryingNumber> Varied(Picture input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Canvas)));
 
     public Fin<PointScatter> Scattered<TEffect>(Picture input, Scatter scatter, NodaTime.Duration time, float reach = 1f, uint period = 0u)
         => from valid in Fault.Unless(scatter.IsValid && reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, (scatter, reach))
-           from places in scatter.Fitted(Extent)
+           from places in scatter.Fitted(Canvas)
            from size in Varied(input, places.Size.Map(static side => (float)side))
            from density in Varied(input, places.Density)
            from gain in Varied(input, places.Brightness.Map(float.Exp2))
@@ -89,7 +105,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
                .Map(Picture (tile) => new Picture.Generated(tile, new ProceduralField.ScatterSites((uint)places.Seed, rounds)))).As()
            let placed = new PointScatter(places, density, size, gain, time.TotalSeconds, HashSeed.Of<TEffect>(places.Seed, period)) {
                Attractor = attractor, Stream = stream, Sites = sites,
-               Travel = places.Anchor.Map(at => DistanceField.Point(Extent, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
+               Travel = places.Anchor.Map(at => DistanceField.Point(Canvas, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
            }
            from fit in Fault.Unless(placed.Fits(radius => radius * reach), ImagingReason.Range, (scatter.Size.Value, scatter.Spacing, scatter.Levels, reach))
            select placed;
@@ -114,7 +130,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => new EffectResult.Layer(finish is null ? Field(field) : finish(Field(field)));
 
     public Picture Diffused(Picture layer, Picture input, Option<ShortSideLength> radius)
-        => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Extent) / 3d, WrapMode.Clamp))));
+        => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp))));
 
     internal Fin<Option<EffectResult>> Spread(
         Picture input, Coverage source, float strength, float threshold, float knee, Func<Picture, PixelExtent, Fin<Picture>> scatter, double radius = 0d) {

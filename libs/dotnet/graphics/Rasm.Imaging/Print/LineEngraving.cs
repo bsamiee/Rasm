@@ -37,5 +37,5 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
            from map in Map.Traverse(context.Image).As()
            from palette in context.Table([Ink, Paper])
            select Some(context.Replacement(new Printing.Engraving(
-               input, palette, map.Map(frame => (Relief, Picture.Of(frame))), First, Crossing, (float)Spacing.Pixels(context.Extent), Bend)));
+               input, palette, map.Map(frame => (Relief, Picture.Of(frame))), First, Crossing, (float)Spacing.Pixels(context.Canvas), Bend)));
 }

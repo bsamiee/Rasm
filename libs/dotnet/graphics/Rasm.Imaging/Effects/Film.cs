@@ -39,6 +39,8 @@ public sealed record FilmGrain(
 
     public EffectNeeds Needs => Clock.Reseeding with { Images = Scan.ToSeq() };
 
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         (PixelExtent extent, Point origin) = context.Window.IfNone((context.Extent, default));
         HashSeed seed = HashSeed.Of<FilmGrain>(Seed, Clock.At(context).Period);
