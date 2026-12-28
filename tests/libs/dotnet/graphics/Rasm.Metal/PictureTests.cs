@@ -352,8 +352,8 @@ public sealed class PictureTests {
         Measurement.Tones tones = new(PixelExtent.Validated(2, 2).ThrowIfFail(), Gamut.StandardRgb, 0f, 1f);
         MeasuredValue.Tones measured = Assert.IsType<MeasuredValue.Tones>(TestHost.Renderer.Measured(source, tones).Run());
 
-        Assert.Equal([(0.25f, 0.25f), (0f, 1f), (0.5f, 1f), (0.25f, 0.75f)], measured.Grid.Cells.ToArray(),
-            static (a, b) => float.Abs(a.Item1 - b.Item1) < 1e-5f && float.Abs(a.Item2 - b.Item2) < 1e-5f);
+        Assert.Equal([(0.25d, 0.25d), (0d, 1d), (0.5d, 1d), (0.25d, 0.75d)], toSeq(measured.Grid.Cells.ToArray()).Somes().Map(static cell => (cell.Darkest, cell.Lightest)),
+            static (a, b) => double.Abs(a.Item1 - b.Item1) < 1e-5d && double.Abs(a.Item2 - b.Item2) < 1e-5d);
     }
 
     [Fact]
@@ -367,8 +367,8 @@ public sealed class PictureTests {
         Measurement.Tones tones = new(PixelExtent.Validated(1, 1).ThrowIfFail(), Gamut.StandardRgb, 0.05f, 0.95f);
         MeasuredValue.Tones read = Assert.IsType<MeasuredValue.Tones>(TestHost.Renderer.Measured(source, tones).Run());
 
-        (float dark, float light) = Assert.Single(read.Grid.Cells.ToArray());
-        Assert.InRange(dark, 0.17f, 0.19f);
+        (double dark, double light) = Assert.Single(toSeq(read.Grid.Cells.ToArray()).Somes().Map(static cell => (cell.Darkest, cell.Lightest)));
+        Assert.InRange(dark, 0.17d, 0.19d);
         Assert.Equal(dark, light);
     }
 }
