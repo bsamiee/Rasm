@@ -58,8 +58,6 @@ struct Shape_fields {
 
     auto picture(const uint slot) const { return textures.picture(slot); }
 
-    auto volume(const uint slot) const { return textures.volume(slot); }
-
     auto surface(const uint) const -> Field_sample { return Field_sample(); }
 
     template <typename Map>

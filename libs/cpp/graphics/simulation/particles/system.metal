@@ -30,8 +30,6 @@ struct Particle_fields {
 
     auto picture(const uint slot) const { return within.picture(slot); }
 
-    auto volume(const uint slot) const { return within.volume(slot); }
-
     auto placed(const Field_site at, const field_basis basis) const -> Field_site { return within.placed(at, basis); }
 
     auto surface(const uint number) const { return within.surface(number); }
@@ -41,6 +39,8 @@ struct Particle_fields {
         return within.measured(map, otherwise);
     }
 };
+
+static inline auto textures_of(const thread Particle_fields& host) -> Field_textures { return host.within.textures; }
 
 struct Row_words {
     uint words[simulation_particle_record_bytes / sizeof(uint)];
