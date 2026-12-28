@@ -1,7 +1,7 @@
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Hosting.Tests;
+namespace Rasm.Processes.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -22,16 +22,16 @@ public sealed class ProcessUsageTests {
     [InlineData(-1)]
     [InlineData(int.MinValue)]
     public async Task NonPositiveProcessIdentifiersAreRejectedAsInvalid(int invalidId) {
-        HostingReason.Invalid parsed = ProcessIdentifier.From(invalidId).RequireFailure().Single<HostingReason.Invalid>();
+        ProcessReason.Invalid parsed = ProcessIdentifier.From(invalidId).RequireFailure().Single<ProcessReason.Invalid>();
         Assert.Equal(nameof(ProcessIdentifier), parsed.Parameter);
 
-        HostingReason.Invalid read = (await ProcessUsage.Read(Some(invalidId)).RequireFailureAsync()).Single<HostingReason.Invalid>();
+        ProcessReason.Invalid read = (await ProcessUsage.Read(Some(invalidId)).RequireFailureAsync()).Single<ProcessReason.Invalid>();
         Assert.Equal(nameof(ProcessIdentifier), read.Parameter);
     }
 
     [Fact]
     public async Task QueryingAMissingProcessReturnsMissingProcessFailure() {
-        HostingReason.MissingProcess missing = (await ProcessUsage.Read(Some(int.MaxValue)).RequireFailureAsync()).Single<HostingReason.MissingProcess>();
+        ProcessReason.MissingProcess missing = (await ProcessUsage.Read(Some(int.MaxValue)).RequireFailureAsync()).Single<ProcessReason.MissingProcess>();
 
         Assert.Equal(int.MaxValue, missing.ProcessId);
     }
@@ -59,7 +59,7 @@ public sealed class ProcessUsageTests {
     [Fact]
     public async Task SinceRejectsSnapshotsFromDifferentProcesses() {
         ProcessUsage sample = await ProcessUsage.Read().RunAsync(TestContext.Current.CancellationToken);
-        HostingReason.Invalid mismatch = sample.Since(sample with { ProcessId = sample.ProcessId + 1 }).RequireFailure().Single<HostingReason.Invalid>();
+        ProcessReason.Invalid mismatch = sample.Since(sample with { ProcessId = sample.ProcessId + 1 }).RequireFailure().Single<ProcessReason.Invalid>();
 
         Assert.Equal("baseline", mismatch.Parameter);
     }

@@ -6,7 +6,7 @@ using System.Runtime.Versioning;
 using LanguageExt.Traits.Domain;
 using Microsoft.Win32.SafeHandles;
 
-namespace Rasm.Hosting;
+namespace Rasm.Processes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,11 +24,11 @@ public sealed record PowerReason : DomainType<PowerReason, string> {
 
     public static Fin<PowerReason> From(string value)
         => value?.Trim() switch {
-            null or "" => new HostingReason.Invalid(nameof(PowerReason), "must not be blank"),
-            { Length: > MaxLength } trimmed => new HostingReason.Invalid(
+            null or "" => new ProcessReason.Invalid(nameof(PowerReason), "must not be blank"),
+            { Length: > MaxLength } trimmed => new ProcessReason.Invalid(
                 nameof(PowerReason),
                 string.Create(CultureInfo.InvariantCulture, $"must be at most {MaxLength} characters ({trimmed.Length})")),
-            var trimmed when trimmed.Any(char.IsControl) => new HostingReason.Invalid(nameof(PowerReason), "must not contain control characters"),
+            var trimmed when trimmed.Any(char.IsControl) => new ProcessReason.Invalid(nameof(PowerReason), "must not contain control characters"),
             var trimmed => new PowerReason(trimmed),
         };
 
@@ -76,7 +76,7 @@ public closed partial record MachinePower {
             Sleep => OperatingSystem.IsMacOS() ? SuspendedDarwin()
                 : OperatingSystem.IsWindows() ? SuspendedWindows()
                 : OperatingSystem.IsLinux() ? RunCommand("systemctl", "suspend")
-                : IO.fail<Unit>(new HostingReason.Unsupported("System sleep")),
+                : IO.fail<Unit>(new ProcessReason.Unsupported("System sleep")),
             ShutDown { Delay: var delay } => PowerOffAfter(time, delay),
         };
 
@@ -85,13 +85,13 @@ public closed partial record MachinePower {
 
     public static IO<T> Awake<T>(PowerReason reason, IO<T> body, AwakeScope scope = AwakeScope.System)
         => Enum.IsDefined(scope) ? Held(reason.To(), scope, body)
-            : IO.fail<T>(new HostingReason.Invalid(nameof(scope), "must name a supported power assertion"));
+            : IO.fail<T>(new ProcessReason.Invalid(nameof(scope), "must name a supported power assertion"));
 
     private static IO<T> Held<T>(string reason, AwakeScope scope, IO<T> body)
         => OperatingSystem.IsMacOS() ? Asserted(reason, scope, body)
             : OperatingSystem.IsWindows() ? Requested(reason, scope, body)
             : OperatingSystem.IsLinux() ? Inhibited(reason, scope, body)
-            : IO.fail<T>(new HostingReason.Unsupported(scope switch {
+            : IO.fail<T>(new ProcessReason.Unsupported(scope switch {
                 AwakeScope.System => "System idle inhibition",
                 AwakeScope.Display => "Display idle inhibition",
             }));
@@ -100,11 +100,11 @@ public closed partial record MachinePower {
         => OperatingSystem.IsMacOS() ? RunCommand("osascript", "-e", """tell application "System Events" to shut down""")
             : OperatingSystem.IsWindows() ? RunCommand("shutdown", "/s", "/t", "0")
             : OperatingSystem.IsLinux() ? RunCommand("systemctl", "poweroff")
-            : IO.fail<Unit>(new HostingReason.Unsupported("System shutdown"));
+            : IO.fail<Unit>(new ProcessReason.Unsupported("System shutdown"));
 
     private static IO<Unit> PowerOffAfter(TimeProvider time, NodaTime.Duration delay)
         => IO.lift(guard<Error>(delay >= NodaTime.Duration.Zero,
-                () => new HostingReason.Invalid(nameof(ShutDown.Delay), string.Create(CultureInfo.InvariantCulture, $"must be non-negative ({delay})"))).ToFin())
+                () => new ProcessReason.Invalid(nameof(ShutDown.Delay), string.Create(CultureInfo.InvariantCulture, $"must be non-negative ({delay})"))).ToFin())
             >> IO.lift(time.GetTimestamp).Bind(started => Monad.recur(delay, remaining => remaining <= NodaTime.Duration.Zero
                 ? IO.pure(Next.Done<NodaTime.Duration, Unit>(unit))
                 : IO.liftAsync(environment => Task.Delay(
@@ -125,7 +125,7 @@ public closed partial record MachinePower {
             AwakeScope.Display => IO.pure(("gnome-session-inhibit", new[] { "--inhibit=idle:suspend", $"--app-id={program}", $"--reason={reason}", "cat" })),
         };
         return inhibitor.Bind(command => WithChild(command.File, command.Arguments,
-            static (process, output) => Exited(process, output).Bind<T>(_ => new HostingReason.Unstarted(Command(process.StartInfo))),
+            static (process, output) => Exited(process, output).Bind<T>(_ => new ProcessReason.Unstarted(Command(process.StartInfo))),
             async (process, environment) => await ReadyAsync(process, environment.Token).ConfigureAwait(false)
                 ? await WhileInhibitedAsync(process, body, environment).ConfigureAwait(false)
                 : unit));
@@ -170,7 +170,7 @@ public closed partial record MachinePower {
             await process.StandardInput.WriteLineAsync(ReadOnlyMemory<char>.Empty, token).ConfigureAwait(false);
             return await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false) is "";
         } catch (IOException error) when (!process.HasExited) {
-            Fin<bool> refused = new HostingReason.Unstarted(Command(process.StartInfo), Error.New(error));
+            Fin<bool> refused = new ProcessReason.Unstarted(Command(process.StartInfo), Error.New(error));
             return refused.ThrowIfFail();
         } catch (IOException) {
             return false;
@@ -198,16 +198,16 @@ public closed partial record MachinePower {
     private static Fin<Process> Start(ProcessStartInfo command) {
         try {
             return Process.Start(command) switch {
-                null => new HostingReason.Unstarted(Command(command)),
+                null => new ProcessReason.Unstarted(Command(command)),
                 var process => process,
             };
         } catch (Win32Exception error) {
-            return new HostingReason.Unstarted(Command(command), Error.New(error));
+            return new ProcessReason.Unstarted(Command(command), Error.New(error));
         }
     }
 
     private static Fin<Unit> Exited(Process process, string output)
-        => process.ExitCode is 0 ? unit : new HostingReason.Exited(Command(process.StartInfo), process.ExitCode, Optional(output));
+        => process.ExitCode is 0 ? unit : new ProcessReason.Exited(Command(process.StartInfo), process.ExitCode, Optional(output));
 
     private static string Command(ProcessStartInfo command) => string.Join(' ', command.ArgumentList.Prepend(command.FileName));
 
@@ -223,7 +223,7 @@ public closed partial record MachinePower {
     private static IO<Unit> SuspendedDarwin()
         => use(
                 IO.lift(static Fin<uint> () => IOPMFindPowerManagement(0) switch {
-                    0u => new HostingReason.Refused(nameof(IOPMFindPowerManagement), 0),
+                    0u => new ProcessReason.Refused(nameof(IOPMFindPowerManagement), 0),
                     var port => port,
                 }),
                 static port => IO.lift(() => DarwinStatus(nameof(IOServiceClose), IOServiceClose(port))))
@@ -245,14 +245,14 @@ public closed partial record MachinePower {
         });
         using CoreFoundationString name = new(reason);
         return kind.IsInvalid || name.IsInvalid
-            ? new HostingReason.Refused(nameof(CFStringCreateWithCharacters), 0)
+            ? new ProcessReason.Refused(nameof(CFStringCreateWithCharacters), 0)
             : IOPMAssertionCreateWithName(kind, AssertionLevelOn, name, out uint assertion) switch {
                 0 => assertion,
-                var status => new HostingReason.Refused(nameof(IOPMAssertionCreateWithName), status),
+                var status => new ProcessReason.Refused(nameof(IOPMAssertionCreateWithName), status),
             };
     }
 
-    private static Fin<Unit> DarwinStatus(string operation, int status) => status is 0 ? unit : new HostingReason.Refused(operation, status);
+    private static Fin<Unit> DarwinStatus(string operation, int status) => status is 0 ? unit : new ProcessReason.Refused(operation, status);
 
     [LibraryImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", StringMarshalling = StringMarshalling.Utf16)]
     [SupportedOSPlatform("macos")]
@@ -288,12 +288,12 @@ public closed partial record MachinePower {
     private static IO<Unit> SuspendedWindows()
         => IO.lift(static Fin<Unit> () => SetSuspendState(hibernate: false, force: false, disableWakeEvent: false)
             ? unit
-            : HostingReason.Refusal(nameof(SetSuspendState)));
+            : ProcessReason.Refusal(nameof(SetSuspendState)));
 
     [SupportedOSPlatform("windows")]
     private static IO<T> Requested<T>(string reason, AwakeScope scope, IO<T> body)
         => (from acquired in use(() => OpenRequest(reason), static held => held.Request.Dispose())
-            from valid in guard<Error>(!acquired.Request.IsInvalid, () => new HostingReason.Refused(nameof(PowerCreateRequest), acquired.Status))
+            from valid in guard<Error>(!acquired.Request.IsInvalid, () => new ProcessReason.Refused(nameof(PowerCreateRequest), acquired.Status))
             from value in Requested(acquired.Request, PowerRequestType.SystemRequired, scope switch {
                 AwakeScope.Display => Requested(acquired.Request, PowerRequestType.DisplayRequired, body),
                 AwakeScope.System => body,
@@ -315,8 +315,8 @@ public closed partial record MachinePower {
     [SupportedOSPlatform("windows")]
     private static IO<T> Requested<T>(SafeFileHandle request, PowerRequestType type, IO<T> body)
         => use(
-                IO.lift(Fin<PowerRequestType> () => PowerSetRequest(request, type) ? type : HostingReason.Refusal(nameof(PowerSetRequest))),
-                active => IO.lift(Fin<Unit> () => PowerClearRequest(request, active) ? unit : HostingReason.Refusal(nameof(PowerClearRequest))))
+                IO.lift(Fin<PowerRequestType> () => PowerSetRequest(request, type) ? type : ProcessReason.Refusal(nameof(PowerSetRequest))),
+                active => IO.lift(Fin<Unit> () => PowerClearRequest(request, active) ? unit : ProcessReason.Refusal(nameof(PowerClearRequest))))
             .Bind(_ => body)
             .Bracket();
 

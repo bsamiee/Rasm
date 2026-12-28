@@ -293,33 +293,6 @@
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
-      "rasm.hosting": {
-        "type": "Project",
-        "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
-          "Microsoft.Extensions.Configuration": "[10.0.16, )",
-          "Microsoft.Extensions.Configuration.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Configuration.EnvironmentVariables": "[10.0.16, )",
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Logging": "[10.0.16, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "NodaTime": "[3.3.7, )",
-          "OpenTelemetry": "[1.20.1, 1.21.0-0)",
-          "OpenTelemetry.Api": "[1.20.1, 1.21.0-0)",
-          "OpenTelemetry.Api.ProviderBuilderExtensions": "[1.20.1, 1.21.0-0)",
-          "OpenTelemetry.Extensions.Hosting": "[1.20.1, 1.21.0-0)",
-          "OpenTelemetry.Instrumentation.Process": "[1.20.1-rc.1, 1.21.0-0)",
-          "OpenTelemetry.Resources.Container": "[1.20.1-beta.1, 1.21.0-0)",
-          "OpenTelemetry.Resources.Host": "[1.20.1-beta.1, 1.21.0-0)",
-          "OpenTelemetry.Resources.OperatingSystem": "[1.20.1-beta.1, 1.21.0-0)",
-          "OpenTelemetry.Resources.Process": "[1.20.1-rc.1, 1.21.0-0)",
-          "OpenTelemetry.Resources.ProcessRuntime": "[1.20.1-beta.1, 1.21.0-0)",
-          "Rasm.Diagnostics": "[0.1.0, )",
-          "Rasm.Telemetry": "[0.1.0, )"
-        }
-      },
       "rasm.imaging": {
         "type": "Project",
         "dependencies": {
@@ -384,6 +357,33 @@
           "System.IO.Hashing": "[11.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
+      "rasm.processes": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "Microsoft.Extensions.Configuration": "[10.0.16, )",
+          "Microsoft.Extensions.Configuration.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Configuration.EnvironmentVariables": "[10.0.16, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Logging": "[10.0.16, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
+          "NodaTime": "[3.3.7, )",
+          "OpenTelemetry": "[1.20.1, 1.21.0-0)",
+          "OpenTelemetry.Api": "[1.20.1, 1.21.0-0)",
+          "OpenTelemetry.Api.ProviderBuilderExtensions": "[1.20.1, 1.21.0-0)",
+          "OpenTelemetry.Extensions.Hosting": "[1.20.1, 1.21.0-0)",
+          "OpenTelemetry.Instrumentation.Process": "[1.20.1-rc.1, 1.21.0-0)",
+          "OpenTelemetry.Resources.Container": "[1.20.1-beta.1, 1.21.0-0)",
+          "OpenTelemetry.Resources.Host": "[1.20.1-beta.1, 1.21.0-0)",
+          "OpenTelemetry.Resources.OperatingSystem": "[1.20.1-beta.1, 1.21.0-0)",
+          "OpenTelemetry.Resources.Process": "[1.20.1-rc.1, 1.21.0-0)",
+          "OpenTelemetry.Resources.ProcessRuntime": "[1.20.1-beta.1, 1.21.0-0)",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Telemetry": "[0.1.0, )"
         }
       },
       "rasm.rhinocommon": {

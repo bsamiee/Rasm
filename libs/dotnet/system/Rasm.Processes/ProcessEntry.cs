@@ -14,7 +14,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Rasm.Telemetry;
 
-namespace Rasm.Hosting;
+namespace Rasm.Processes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,10 +95,10 @@ public static partial class ProcessEntry {
 
     private static Fin<string> ValidatedName(ProcessOptions options) {
         string name = options.Name.IfNone(static () => AppDomain.CurrentDomain.FriendlyName);
-        return from named in guard<Error>(!string.IsNullOrWhiteSpace(name), static () => new HostingReason.Invalid(nameof(ProcessOptions.Name), "must not be blank")).ToFin()
+        return from named in guard<Error>(!string.IsNullOrWhiteSpace(name), static () => new ProcessReason.Invalid(nameof(ProcessOptions.Name), "must not be blank")).ToFin()
                from budget in guard<Error>(
                    options.Telemetry.ShutdownTimeout >= NodaTime.Duration.Zero,
-                   static () => new HostingReason.Invalid(nameof(TelemetryOptions.ShutdownTimeout), "must be non-negative")).ToFin()
+                   static () => new ProcessReason.Invalid(nameof(TelemetryOptions.ShutdownTimeout), "must be non-negative")).ToFin()
                select name.Trim();
     }
 

@@ -38,7 +38,7 @@
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/system/">
-        <Project Path="libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.csproj" />
+        <Project Path="libs/dotnet/system/Rasm.Processes/Rasm.Processes.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/ui/">
         <Project Path="libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
@@ -114,7 +114,7 @@
         <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.Tests.csproj" Type="Rhino Tests" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/system/">
-        <Project Path="tests/libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/system/Rasm.Processes/Rasm.Processes.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
         <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />

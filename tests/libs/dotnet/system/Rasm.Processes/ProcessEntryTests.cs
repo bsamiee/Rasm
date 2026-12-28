@@ -11,7 +11,7 @@ using Xunit;
 
 [assembly: AssemblyFixture(typeof(Fixtures))]
 
-namespace Rasm.Hosting.Tests;
+namespace Rasm.Processes.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

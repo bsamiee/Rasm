@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using LanguageExt.Traits.Domain;
 
-namespace Rasm.Hosting;
+namespace Rasm.Processes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ public sealed record ProcessIdentifier : DomainType<ProcessIdentifier, int> {
     public static Fin<ProcessIdentifier> From(int value)
         => value > 0
             ? new ProcessIdentifier(value)
-            : new HostingReason.Invalid(nameof(ProcessIdentifier), string.Create(CultureInfo.InvariantCulture, $"must be positive ({value})"));
+            : new ProcessReason.Invalid(nameof(ProcessIdentifier), string.Create(CultureInfo.InvariantCulture, $"must be positive ({value})"));
 
     public int To() => _value;
 
@@ -46,8 +46,8 @@ public sealed partial record ProcessUsage(
     private readonly record struct Timebase(uint Numerator, uint Denominator) {
         internal static Fin<Timebase> Clock { get; } = mach_timebase_info(out Timebase scale) switch {
             0 when scale.Denominator > 0 => scale,
-            0 => new HostingReason.Refused(nameof(mach_timebase_info), 0),
-            var status => new HostingReason.Refused(nameof(mach_timebase_info), status),
+            0 => new ProcessReason.Refused(nameof(mach_timebase_info), 0),
+            var status => new ProcessReason.Refused(nameof(mach_timebase_info), status),
         };
 
         internal NodaTime.Duration Elapsed(ulong ticks)
@@ -80,11 +80,11 @@ public sealed partial record ProcessUsage(
 
     public Fin<ProcessUsageDelta> Since(ProcessUsage baseline)
         => baseline.ProcessId != ProcessId
-            ? new HostingReason.Invalid(
+            ? new ProcessReason.Invalid(
                 nameof(baseline),
                 string.Create(CultureInfo.InvariantCulture, $"process {baseline.ProcessId} does not match {ProcessId}"))
             : Birth != baseline.Birth
-                ? new HostingReason.Invalid(
+                ? new ProcessReason.Invalid(
                     nameof(baseline),
                     string.Create(CultureInfo.InvariantCulture, $"process {ProcessId} has a different start identity"))
                 : Difference(baseline);
@@ -109,10 +109,10 @@ public sealed partial record ProcessUsage(
         => IO.lift(() => ReadProcess(processId))
             | @catch(
                 static error => error.HasException<ArgumentException>() || error.HasException<InvalidOperationException>(),
-                error => IO.fail<ProcessUsage>(new HostingReason.MissingProcess(processId, error)))
+                error => IO.fail<ProcessUsage>(new ProcessReason.MissingProcess(processId, error)))
             | @catch(
                 static error => error.HasException<Win32Exception>(),
-                error => IO.fail<ProcessUsage>(new HostingReason.Refused(nameof(Process.GetProcessById),
+                error => IO.fail<ProcessUsage>(new ProcessReason.Refused(nameof(Process.GetProcessById),
                     error.Exception.Map(static exception => exception is Win32Exception native ? native.NativeErrorCode : 0).IfNone(0), error)));
 
     private static Fin<ProcessUsage> ReadProcess(int processId) {
@@ -128,7 +128,7 @@ public sealed partial record ProcessUsage(
 
         Fin<ProcessUsage> Rechecked() {
             process.Refresh();
-            return !process.HasExited && process.StartTime == start ? usage : new HostingReason.MissingProcess(processId);
+            return !process.HasExited && process.StartTime == start ? usage : new ProcessReason.MissingProcess(processId);
         }
     }
 
@@ -154,8 +154,8 @@ public sealed partial record ProcessUsage(
                 clock.Elapsed(usage.UserTime),
                 clock.Elapsed(usage.SystemTime)) { Birth = Some(usage.StartTime) }),
             _ => Marshal.GetLastPInvokeError() switch {
-                Esrch => new HostingReason.MissingProcess(processId),
-                var error => new HostingReason.Refused(nameof(proc_pid_rusage), error),
+                Esrch => new ProcessReason.MissingProcess(processId),
+                var error => new ProcessReason.Refused(nameof(proc_pid_rusage), error),
             },
         });
 
