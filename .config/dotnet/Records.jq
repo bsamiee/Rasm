@@ -246,7 +246,7 @@ def stated: . as $record | [properties | select(.follows) | .local = (.name | (.
       "        return (new() {",
       (.parameters[] | . as $member | [$numbers[] | select(.member.path == $member.path)] as $held | "            \(.path | escaped) = \(if $held == [] then filled
           elif $held | length > 1 then "new(\($held | map("\(.local | escaped).Value.X") | join(", ")))"
-          else $held[0] | "\(.local | escaped).Value\(if .shape.form | IN("color", "vector") then (if .member.lanes == 4 then "" else ".AsVector\(.member.lanes)()" end) else ".X" end)" end),"),
+          else $held[0] | "\(.local | escaped).Value\(if .member.type == "packed_quaternion" then ".AsQuaternion()" elif .shape.form | IN("color", "vector") then (if .member.lanes == 4 then "" else ".AsVector\(.member.lanes)()" end) else ".X" end)" end),"),
       "        }, \(if $numbers == [] then "[]" else $numbers | map("\(.local | escaped).Follows") | join(" + ") end));",
       "    }";
 
