@@ -127,9 +127,9 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
     };
     const auto slab = [&] {
         const material_aggregate rocks = mixes.first[fitting(false)].chips;
-        const uint index = rocks.mineral(other.element);
-        const material_particle_kind rock = rocks.parts.first[index].kind;
         const auto cloven = [&] {
+            const uint index = rocks.mineral(other.element);
+            const material_particle_kind rock = rocks.parts.first[index].kind;
             const Particle_mineral stone = rocks.surface({.edge = other.edge, .share = 1.0F, .stock = other.stock, .element = other.element}, rock);
             const float2 half_extent = float3(other.unit.half_extent).xy;
             return other
@@ -137,7 +137,7 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
                     stone.surface, 2U + index, other.edge, 2.0F * metal::min(half_extent.x, half_extent.y), stone.hardness.value > 0.0F ? stone.hardness : other.hardness)
                 .raised(stone.relief);
         };
-        return rock.body.stated() ? cloven() : other;
+        return rocks.parts.count > 0U ? cloven() : other;
     };
     const auto figured = [&] {
         const bool crossed = within.value > 0.0F && within.value < 1.0F;
