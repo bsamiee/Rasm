@@ -47,6 +47,8 @@ public sealed record EllipticalArc(
 }
 
 public closed record VectorSegment(Complex End) {
+    internal const double Roundoff = 1e-12d;
+
     private sealed record Trace(Func<double, Complex> At, Func<double, Complex> Slope, Seq<double> Turns);
 
     public sealed record Line(Complex End) : VectorSegment(End);
@@ -84,15 +86,16 @@ public closed record VectorSegment(Complex End) {
             }
         }
 
-        internal Arc Transformed(Complex turning, Complex mirroring, Complex end) {
+        internal Arc Transformed(Complex x, Complex y, Complex end) {
             (double across, double down) = (double.Abs(RadiusX), double.Abs(RadiusY));
+            (Complex turning, Complex mirroring) = ((x - Complex.ImaginaryOne * y) / 2d, (x + Complex.ImaginaryOne * y) / 2d);
             (double turned, double mirrored) = (Complex.Abs(turning), Complex.Abs(mirroring));
-            (double x, double y, double degrees) = (turned, mirrored) switch {
-                (_, 0d) => (across * turned, down * turned, RotationDegrees + double.RadiansToDegrees(turning.Phase)),
-                (0d, _) => (across * mirrored, down * mirrored, double.RadiansToDegrees(mirroring.Phase) - RotationDegrees),
-                _ => Stretched(),
+            (double width, double height, double degrees) = (double.Min(turned, mirrored) > Roundoff * double.Max(turned, mirrored), turned > mirrored) switch {
+                (false, true) => (across * turned, down * turned, RotationDegrees + double.RadiansToDegrees(turning.Phase)),
+                (false, false) => (across * mirrored, down * mirrored, double.RadiansToDegrees(mirroring.Phase) - RotationDegrees),
+                (true, _) => Stretched(),
             };
-            return new(x, y, degrees, Large, Sweep != (mirrored > turned), end);
+            return new(width, height, width == height ? 0d : degrees, Large, Sweep != (mirrored > turned), end);
 
             (double X, double Y, double Degrees) Stretched() {
                 Complex against = mirroring * Complex.FromPolarCoordinates(1d, -2d * double.DegreesToRadians(RotationDegrees));
@@ -109,12 +112,12 @@ public closed record VectorSegment(Complex End) {
 
     // --- [PLACEMENT]
 
-    internal VectorSegment Transformed(Func<Complex, Complex> place, Complex turning, Complex mirroring)
+    internal VectorSegment Transformed(Func<Complex, Complex> place, Complex x, Complex y)
         => this switch {
             Line => new Line(place(End)),
             Quadratic { Control: var control } => new Quadratic(place(control), place(End)),
             Cubic { StartControl: var first, EndControl: var last } => new Cubic(place(first), place(last), place(End)),
-            Arc arc => arc.Transformed(turning, mirroring, place(End)),
+            Arc arc => arc.Transformed(x, y, place(End)),
         };
 
     // --- [MEASURES]
@@ -205,7 +208,7 @@ public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, b
            from segments in CurveSegments.Of(curve, tolerance)
            select Ended(samples[0].Position.Planar, segments, Complex.Abs((samples[^1].Position - samples[0].Position).Planar) <= tolerance);
 
-    public static VectorSubpath Of(ArcChain chain) => Ended(chain.Start, CurveSegments.Of(chain), chain.IsClosed);
+    public static VectorSubpath Of(ArcChain chain) => Ended(chain.Start, CurveSegments.Of(chain.Arcs), chain.IsClosed);
 
     private static VectorSubpath Ended(Complex start, Seq<VectorSegment> segments, bool closed)
         => new(start, closed ? segments.Init.Add(segments[^1] with { End = start }).Strict() : segments, closed);
@@ -259,7 +262,7 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
 
     [Description("One closed subpath per ring, holes against the shell, so both fill rules of SVG leave them open")]
     public static VectorPath Of(ArcPolygon polygon)
-        => new(polygon.Rings.Map(static ring => new VectorSubpath(ring[0].From, CurveSegments.Of(ring), Closed: true)).Strict());
+        => new(polygon.Rings.Map(static ring => new VectorSubpath(ring[0].Start, CurveSegments.Of(ring), Closed: true)).Strict());
 
     public static VectorPath operator +(VectorPath first, VectorPath second) => new(first.Subpaths + second.Subpaths);
 
@@ -333,9 +336,8 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
     [Description("Path where x and y are the images of the unit axes and origin that of 0, the three pairs of an SVG matrix")]
     public VectorPath Transformed(Complex x, Complex y, Complex origin) {
         Func<Complex, Complex> place = at => at.Real * x + at.Imaginary * y + origin;
-        (Complex turning, Complex mirroring) = ((x - Complex.ImaginaryOne * y) / 2d, (x + Complex.ImaginaryOne * y) / 2d);
         return new(Subpaths.Map(subpath
-            => new VectorSubpath(place(subpath.Start), subpath.Segments.Map(segment => segment.Transformed(place, turning, mirroring)).Strict(), subpath.Closed)).Strict());
+            => new VectorSubpath(place(subpath.Start), subpath.Segments.Map(segment => segment.Transformed(place, x, y)).Strict(), subpath.Closed)).Strict());
     }
 
     // --- [CONVERSION]
@@ -351,21 +353,12 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
 
 internal static class CurveSegments {
     private const double Beside = 1e-9d;
-    private const double Roundoff = 1e-12d;
     private const int Halvings = 16;
 
-    public static Seq<VectorSegment> Of(ArcChain chain)
-        => chain.Arcs.Bind(static arc => {
-            double turns = double.Abs(arc.Sweep) / double.Pi;
-            int pieces = turns <= 1.5d ? 1 : (int)double.Ceiling(turns);
-            return toSeq(Enumerable.Range(1, pieces)).Map<VectorSegment>(piece
-                => new VectorSegment.Arc(arc.Radius, arc.Radius, 0d, Large: turns / pieces > 1d, Sweep: arc.Sweep > 0d, arc.At((double)piece / pieces)));
-        }).Strict();
-
-    public static Seq<VectorSegment> Of(Seq<(Complex From, Complex To, Option<CircularArc> Arc)> ring)
-        => ring.Map(static side => side.Arc.Match<VectorSegment>(
-            Some: arc => new VectorSegment.Arc(arc.Radius, arc.Radius, 0d, Large: double.Abs(arc.Sweep) > double.Pi, Sweep: arc.Sweep > 0d, side.To),
-            None: () => new VectorSegment.Line(side.To))).Strict();
+    public static Seq<VectorSegment> Of(Seq<CircularArc> arcs)
+        => arcs.Bind(static arc => arc.Pieces).Map<VectorSegment>(static arc => arc.IsLine
+            ? new VectorSegment.Line(arc.End)
+            : new VectorSegment.Arc(arc.Radius, arc.Radius, 0d, Large: double.Abs(arc.Sweep) > double.Pi, Sweep: arc.Sweep > 0d, arc.End)).Strict();
 
     public static Fin<Seq<VectorSegment>> Of(ParametricCurve curve, double tolerance)
         => curve switch {
@@ -374,7 +367,7 @@ internal static class CurveSegments {
                     ? held.Add(new VectorSegment.Line(next.Start)) + next.Made : held + next.Made).Strict()),
             ParametricCurve.Transformed { Curve: ParametricCurve.Spline { Net: var net }, Map: var map } => Spanned(curve, net.Transformed(map), tolerance),
             ParametricCurve.Spline { Net: var net } => Spanned(curve, net, tolerance),
-            ParametricCurve.Harmonic or ParametricCurve.Trochoid or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function
+            ParametricCurve.Harmonic or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function
                 or ParametricCurve.Offset or ParametricCurve.Transformed or ParametricCurve.Trimmed => curve.Joins.Zip(curve.Joins.Tail).Bind(panel => Fitted(curve, panel.First, panel.Second, tolerance)).Strict(),
         };
 
@@ -405,17 +398,12 @@ internal static class CurveSegments {
         (Complex start, Complex end) = (new(first[0] / first[3], first[1] / first[3]), new(last[0] / last[3], last[1] / last[3]));
         Complex control = new(middle[0] / scale, middle[1] / scale);
         double opening = (1d - weight) * (1d + weight);
-        return double.Abs(weight - 1d) <= Roundoff ? new VectorSegment.Quadratic(control / weight, end) : opening > 0d ? Elliptical() : None;
+        return double.Abs(weight - 1d) <= VectorSegment.Roundoff ? new VectorSegment.Quadratic(control / weight, end) : opening > 0d ? Elliptical() : None;
 
         Option<VectorSegment> Elliptical() {
-            (Complex x, Complex y) = ((control - weight * (start + end) / 2d) / opening, (end - start) / (2d * double.Sqrt(opening)));
-            (Complex turning, Complex mirroring) = ((x - Complex.ImaginaryOne * y) / 2d, (x + Complex.ImaginaryOne * y) / 2d);
-            (double turned, double mirrored) = (Complex.Abs(turning), Complex.Abs(mirroring));
-            double longer = turned + mirrored;
-            VectorSegment.Arc arc = new VectorSegment.Arc(1d, 1d, 0d, Large: weight < 0d, Sweep: true, end).Transformed(
-                turned <= Roundoff * longer ? Complex.Zero : turning, mirrored <= Roundoff * longer ? Complex.Zero : mirroring, end);
-            return double.Abs(turned - mirrored) > Roundoff * longer
-                ? arc with { RotationDegrees = arc.RadiusX == arc.RadiusY ? 0d : arc.RotationDegrees } : None;
+            VectorSegment.Arc arc = new VectorSegment.Arc(1d, 1d, 0d, Large: weight < 0d, Sweep: true, end)
+                .Transformed((control - weight * (start + end) / 2d) / opening, (end - start) / (2d * double.Sqrt(opening)), end);
+            return double.Min(arc.RadiusX, arc.RadiusY) > VectorSegment.Roundoff * double.Max(arc.RadiusX, arc.RadiusY) ? arc : None;
         }
     }
 

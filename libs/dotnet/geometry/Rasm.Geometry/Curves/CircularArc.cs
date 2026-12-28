@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 
@@ -80,99 +81,92 @@ public sealed record PlanarCircle(Complex Center, double Radius) {
     }
 }
 
-public sealed record CircularArc(Complex Center, Complex Start, double Sweep) {
+[Description("Arc of a circle, or a line as an arc whose radius is infinite and whose center lies at infinity")]
+public sealed record CircularArc {
+    private const double Flat = 1e-12d;
+    private const double Collapsed = 1e-9d;
+
     private static readonly Seq<Complex> s_cardinals = [Complex.One, Complex.ImaginaryOne, -Complex.One, -Complex.ImaginaryOne];
+
+    public Complex Center { get; }
+
+    public Complex Start { get; }
+
+    public Complex End { get; }
+
+    [Description("Radians turned from the start, positive to the left and 0 along a line")]
+    public double Sweep { get; }
+
+    [Description("Tangent of a quarter of the turn, by which drawing files state an arc between two points")]
+    public double Bulge { get; }
+
+    public CircularArc(Complex center, Complex start, double sweep)
+        : this(center, start, start + Turned(start - center, sweep), sweep, double.Tan(sweep / 4d)) { }
+
+    private CircularArc(Complex center, Complex start, Complex end, double sweep, double bulge) => (Center, Start, End, Sweep, Bulge) = (center, start, end, sweep, bulge);
+
+    [Description("Line between two points, or the arc between them with that bulge")]
+    public static CircularArc Between(Complex start, Complex end, double bulge = 0d)
+        => double.Abs(bulge) > Flat
+            ? new((start + end) / 2d + Complex.ImaginaryOne * (end - start) * ((1d - bulge) * (1d + bulge) / (4d * bulge)), start, end, 4d * double.Atan(bulge), bulge)
+            : new(Complex.Infinity, start, end, 0d, 0d);
+
+    public bool IsLine => Sweep is 0d;
 
     public double Radius => Complex.Abs(Start - Center);
 
     public PlanarCircle Circle => new(Center, Radius);
 
-    public double Length => Radius * double.Abs(Sweep);
+    public double Length => IsLine ? Complex.Abs(End - Start) : Radius * double.Abs(Sweep);
 
-    public Complex End => At(1d);
+    public double Curvature => Radius is > 0d and < double.PositiveInfinity && !IsLine ? double.Sign(Sweep) / Radius : 0d;
 
-    public double Curvature => Radius is > 0d and < double.PositiveInfinity && Sweep is not 0d ? double.Sign(Sweep) / Radius : 0d;
+    [Description("Height of the arc over the line between its ends")]
+    public double Sagitta => IsLine ? 0d : 2d * Radius * double.Pow(double.Sin(Sweep / 4d), 2d);
 
     public double SignedSegmentArea
-        => 0.5d * Radius * Radius * (double.Abs(Sweep) < 1e-4d
+        => IsLine ? 0d : 0.5d * Radius * Radius * (double.Abs(Sweep) < 1e-4d
             ? Sweep * Sweep * Sweep / 6d * (1d - Sweep * Sweep / 20d)
             : Sweep - double.Sin(Sweep));
 
-    public Bounds Bounds {
-        get {
-            double reach = double.Abs(Sweep);
-            int sense = double.Sign(Sweep);
-            Complex radial = Start - Center;
-            return Bounds.FiniteExtent((Seq(Start, End) + s_cardinals.Filter(direction => Euclid.Modulus((direction / radial).Phase * sense, double.Tau) <= reach)
-                .Map(direction => Center + direction * Radius)).Map(static at => at.Raised).Strict());
-        }
-    }
+    internal double AreaFromOrigin => Start.Cross(End) / 2d + SignedSegmentArea;
 
-    public CircularArc Reversed() => new(Center, End, -Sweep);
+    public Bounds Bounds
+        => Bounds.FiniteExtent((Seq(Start, End) + s_cardinals
+            .Filter(direction => !IsLine && Euclid.Modulus((direction / (Start - Center)).Phase * double.Sign(Sweep), double.Tau) <= double.Abs(Sweep))
+            .Map(direction => Center + direction * Radius)).Map(static at => at.Raised).Strict());
 
-    public Complex At(double t) {
-        (double sine, double cosine) = double.SinCos(t * Sweep / 2d);
-        return Start + (Start - Center) * new Complex(-sine, cosine) * (2d * sine);
-    }
+    public Complex At(double t) => t is 1d ? End : IsLine ? Start + (End - Start) * t : Start + Turned(Start - Center, t * Sweep);
 
-    public Complex Tangent(double t) => Heading(At(t));
+    public Complex Tangent(double t) => IsLine ? (End - Start) / Length : Complex.ImaginaryOne * double.Sign(Sweep) * ((At(t) - Center) / Radius);
 
     public Complex Normal(double t) => Complex.ImaginaryOne * Tangent(t);
 
-    internal Complex Heading(Complex at) => Complex.ImaginaryOne * double.Sign(Sweep) * ((at - Center) / Radius);
-
-    public Option<double> Parameter(Complex at, double tolerance) {
-        double radius = Radius;
-        double reach = double.Abs(Sweep);
-        return (radius, reach) switch {
-            ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity) when double.Abs(Complex.Abs(at - Center) - radius) <= tolerance
-                => Euclid.Modulus(((at - Center) / (Start - Center)).Phase * double.Sign(Sweep), double.Tau) switch {
-                    var turn when double.Min(turn, double.Tau - turn) * radius <= tolerance => 0d,
-                    var turn when double.Abs(turn - reach) * radius <= tolerance => 1d,
-                    var turn when turn < reach => turn / reach,
-                    _ => None,
-                },
-            _ => None,
-        };
+    private static Complex Turned(Complex radial, double angle) {
+        (double sine, double cosine) = double.SinCos(angle / 2d);
+        return radial * new Complex(-sine, cosine) * (2d * sine);
     }
 
-    public (double Parameter, Complex Point, double Distance) Closest(Complex point) {
-        double reach = double.Abs(Sweep);
-        Complex offset = point - Center;
-        Option<double> interior = offset != Complex.Zero && Radius is > 0d and < double.PositiveInfinity && reach is > 0d and < double.PositiveInfinity
-            ? Euclid.Modulus((offset / (Start - Center)).Phase * double.Sign(Sweep), double.Tau) switch {
-                var turn when turn > 0d && turn < reach => Some(turn / reach),
+    // --- [PLACES]
+
+    internal double Distance(Complex at) => double.Abs(IsLine ? Tangent(0d).Cross(at - Start) : Circle.Distance(at));
+
+    [Description("Length along the arc or past its ends from one place to another, the shorter way round")]
+    internal double Travel(Complex from, Complex to)
+        => IsLine ? Tangent(0d).Dot(to - from) : ((to - Center) / (from - Center)).Phase * double.Sign(Sweep) * Radius;
+
+    private double Ahead(Complex at) => Travel(Start, at) is < 0d and var behind && !IsLine ? behind + double.Tau * Radius : Travel(Start, at);
+
+    public Option<double> Parameter(Complex at, double tolerance)
+        => (Length, Distance(at) <= tolerance) switch {
+            ( > 0d and < double.PositiveInfinity and var length, true) => (Travel(Start, at), Ahead(at)) switch {
+                (var behind, _) when double.Abs(behind) <= tolerance => 0d,
+                (_, var ahead) when double.Abs(ahead - length) <= tolerance => 1d,
+                (_, > 0d and var ahead) when ahead < length => ahead / length,
                 _ => None,
-            }
-            : None;
-        Seq<(double Parameter, Complex Point, double Distance)> candidates = [
-            (0d, Start, Complex.Abs(point - Start)),
-            (1d, End, Complex.Abs(point - End)),
-            .. interior.Map(t => {
-                Complex at = At(t);
-                return (t, at, Complex.Abs(point - at));
-            }).ToSeq(),
-        ];
-        return candidates.MinBy(static candidate => candidate.Distance);
-    }
-
-    public Option<CircularArc> Offset(double distance)
-        => Radius switch {
-            > 0d and < double.PositiveInfinity and var radius when double.IsFinite(Sweep) && Sweep is not 0d
-                && radius - double.Sign(Sweep) * distance is > 0d and < double.PositiveInfinity
-                => Some(this with { Start = Start - (Start - Center) / radius * (double.Sign(Sweep) * distance) }),
+            },
             _ => None,
         };
-
-    public Fin<CircularArc> SubArc(double from, double to)
-        => Fault.Unless(double.IsFinite(from) && double.IsFinite(to) && from != to && double.IsFinite(Sweep * (to - from)), GeometryReason.OutOfRange, (from, to))
-            .Map(_ => new CircularArc(Center, At(from), Sweep * (to - from)));
-
-    public Seq<(double First, double Second, Complex Point)> Crossings(CircularArc other, double tolerance)
-        => (from at in Circle.Crossings(other.Circle, tolerance)
-            from first in ParametersAt(at, tolerance)
-            from second in other.ParametersAt(at, tolerance)
-            select (First: first, Second: second, Point: at)).Strict();
 
     internal Seq<double> ParametersAt(Complex at, double tolerance) {
         double period = double.Tau / double.Abs(Sweep);
@@ -180,4 +174,74 @@ public sealed record CircularArc(Complex Center, Complex Start, double Sweep) {
             .Select(turn => first + turn * period)
             .TakeWhile(local => local <= 1d))));
     }
+
+    public (double Parameter, Complex Point, double Distance) Closest(Complex point) {
+        double t = (Ahead(point) / Length) switch {
+            > 0d and < 1d and var inside => inside,
+            _ => Complex.Abs(point - Start) <= Complex.Abs(point - End) ? 0d : 1d,
+        };
+        return (t, At(t), Complex.Abs(point - At(t)));
+    }
+
+    // --- [CROSSINGS]
+
+    public Seq<(double First, double Second, Complex Point)> Crossings(CircularArc other, double tolerance)
+        => (from at in Meets(other, tolerance)
+            from first in ParametersAt(at, tolerance)
+            from second in other.ParametersAt(at, tolerance)
+            select (First: first, Second: second, Point: at)).Strict();
+
+    [Description("Where the whole circles or lines of both meet, past the ends of the arcs too")]
+    internal Seq<Complex> Meets(CircularArc other, double tolerance)
+        => other.IsLine ? Meets(other.Start, other.End - other.Start, tolerance)
+            : IsLine ? other.Meets(Start, End - Start, tolerance)
+            : Circle.Crossings(other.Circle, tolerance);
+
+    internal Seq<Complex> Meets(Complex through, Complex direction, double tolerance) {
+        Complex chord = End - Start;
+        double turn = chord.Cross(direction);
+        return !IsLine ? Circle.Crossings(through, direction, tolerance)
+            : double.Abs(turn) > Flat * Complex.Abs(chord) * Complex.Abs(direction) ? [Start + chord * ((through - Start).Cross(direction) / turn)] : [];
+    }
+
+    // --- [FORMS]
+
+    public CircularArc Reversed() => new(Center, End, Start, -Sweep, -Bulge);
+
+    [Description("The arc moved to its left by the distance about the same center, none where nothing of it is left")]
+    public Option<CircularArc> Offset(double distance)
+        => double.IsFinite(distance) && Length is > 0d and < double.PositiveInfinity && (IsLine || Radius - double.Sign(Sweep) * distance > Collapsed * Radius)
+            ? Some(new CircularArc(Center, Start + distance * Normal(0d), End + distance * Normal(1d), Sweep, Bulge)) : None;
+
+    public Fin<CircularArc> SubArc(double from, double to)
+        => Fault.Unless(double.IsFinite(from) && double.IsFinite(to) && from != to && double.IsFinite(Sweep * (to - from)), GeometryReason.OutOfRange, (from, to))
+            .Map(_ => Part(from, to));
+
+    internal CircularArc Part(double from, double to)
+        => (from, to) is (0d, 1d) ? this : new(Center, At(from), At(to), Sweep * (to - from), double.Tan(Sweep * (to - from) / 4d));
+
+    [Description("The arc in pieces short enough for a bulge or a path to state, itself where it turns no more than three quarters of a circle")]
+    internal Seq<CircularArc> Pieces {
+        get {
+            double halves = double.Abs(Sweep) / double.Pi;
+            int count = halves <= 1.5d ? 1 : (int)double.Ceiling(halves);
+            return toSeq(Range(0, count)).Map(piece => Part((double)piece / count, (piece + 1d) / count)).Strict();
+        }
+    }
+
+    internal Seq<Complex> Steps(double tolerance) {
+        int count = IsLine ? 1 : int.Max(1, (int)double.Ceiling(double.Abs(Sweep) / (2d * double.Acos(double.Max(0d, 1d - tolerance / Radius)))));
+        return toSeq(Range(0, count)).Map(step => At((double)step / count));
+    }
+
+    [Description("The same circle or line from one place on it to another, turning as nearly as it can as far as now")]
+    internal CircularArc Spanning(Complex from, Complex to) {
+        double sweep = IsLine ? 0d : Sweep + double.Ieee754Remainder(((to - Center) / (from - Center)).Phase - Sweep, double.Tau);
+        return new(Center, from, to, sweep, double.Tan(sweep / 4d));
+    }
+
+    internal CircularArc Followed(CircularArc next) => new(Center, Start, next.End, Sweep + next.Sweep, double.Tan((Sweep + next.Sweep) / 4d));
+
+    internal CircularArc Placed(Func<Complex, Complex> place, bool mirrored = false)
+        => new(IsLine ? Center : place(Center), place(Start), place(End), mirrored ? -Sweep : Sweep, mirrored ? -Bulge : Bulge);
 }

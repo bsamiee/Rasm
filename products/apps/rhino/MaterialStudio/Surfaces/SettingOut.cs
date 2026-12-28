@@ -66,9 +66,9 @@ internal sealed record WallFace(SurfaceTarget Target, Plane Frame, ArcPolygon Ou
 
     internal Seq<(double At, bool Below)> Ledges {
         get {
-            return Outline.Rings.Flatten().Bind(side => side.Arc.Match(
-                    Some: arc => Seq(arc.Bounds.Min.Y, arc.Bounds.Max.Y).Filter(at => !Level(at, side.From) && !Level(at, side.To)).Map(at => new Complex(arc.Center.Real, at)),
-                    None: () => Level(side.From.Imaginary, side.To) ? Seq((side.From + side.To) / 2d) : []))
+            return Outline.Rings.Flatten().Bind(side => side.IsLine
+                    ? Level(side.Start.Imaginary, side.End) ? Seq((side.Start + side.End) / 2d) : []
+                    : Seq(side.Bounds.Min.Y, side.Bounds.Max.Y).Filter(at => !Level(at, side.Start) && !Level(at, side.End)).Map(at => new Complex(side.Center.Real, at)))
                 .Map(at => (At: at.Imaginary, Below: Solid(at.Imaginary - 2d * Tolerance).Exists(span => span.IncludesParameter(at.Real)))).Distinct().Strict();
 
             bool Level(double at, Complex corner) => double.Abs(corner.Imaginary - at) <= Tolerance;

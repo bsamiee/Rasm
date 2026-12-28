@@ -118,9 +118,8 @@ internal static class BondLines {
     private static LineString Line(Seq<Complex> path, double side)
         => GeometryFactory.Default.CreateLineString([.. path.Map(at => new Coordinate(at.Real / side, at.Imaginary / side))]);
 
-    private static Seq<Seq<Complex>> Uncut(Seq<ArcVertex> ring, Seq<(Complex From, Complex To, Option<CircularArc> Arc)> sides) {
-        Seq<(bool Cut, Seq<Complex> Path)> walked = ring.Zip(sides, static (vertex, side) =>
-            (vertex.IsCut, side.Arc.Map(static arc => Stepped(arc.Sweep, arc.At)).IfNone(Seq(side.From)))).Strict();
+    private static Seq<Seq<Complex>> Uncut(Seq<ArcVertex> ring, Seq<CircularArc> sides) {
+        Seq<(bool Cut, Seq<Complex> Path)> walked = ring.Zip(sides, static (vertex, side) => (vertex.IsCut, Stepped(side.Sweep, side.At))).Strict();
         return toSeq(Range(0, walked.Count)).Find(at => walked[at].Cut).Match(
             Some: at => toSeq((walked.Skip(at + 1) + walked.Take(at + 1)).Segment(static (_, before, _) => before.Cut)).Map(static run => toSeq(run).Strict())
                 .Map(static run => run.Init.Bind(static side => side.Path).Add(run[^1].Path[0]).Strict()).Strict(),
