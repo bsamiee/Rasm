@@ -1,4 +1,4 @@
-"""Regions, rasters, convex quads, projective homographies, ST-map warps, gradients, and displacement."""
+"""Rectangles, rasters, convex quads, projective homographies, ST-map warps, gradients, and displacement."""
 
 from hypothesis import given, strategies
 import numpy
@@ -11,13 +11,13 @@ from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [REGIONS]
+# --- [RECTANGLES]
 
 
 @pytest.mark.parametrize("kwargs", [{"left": 0.6, "right": 0.4}, {"bottom": 0.8, "top": 0.2}])
-def test_region_rejects_inverted_sides(kwargs: dict[str, float]) -> None:
+def test_a_rectangle_refuses_inverted_sides(kwargs: dict[str, float]) -> None:
     """Out-of-order left/right or bottom/top sides raise ValueError."""
-    with pytest.raises(ValueError, match="Region"):
+    with pytest.raises(ValueError, match="sides out of order"):
         Rectangle(**kwargs)
 
 
@@ -31,8 +31,8 @@ def test_region_rejects_inverted_sides(kwargs: dict[str, float]) -> None:
         (Rectangle(left=0.125, bottom=0.125, right=0.875, top=0.875), 4, 4),
     ],
 )
-def test_region_mask_matches_strict_pixel_center_inclusion(region: Rectangle, height: int, width: int) -> None:
-    """Window and mask include exactly the pixels whose centers lie strictly inside the region."""
+def test_a_mask_holds_the_pixels_whose_centers_lie_strictly_inside(region: Rectangle, height: int, width: int) -> None:
+    """Window and mask include exactly the pixels whose centers lie strictly inside the rectangle."""
     cx = (numpy.arange(width) + 0.5) / width
     cy = 1.0 - (numpy.arange(height) + 0.5) / height
     expected = (cx[None, :] > region.left) & (cx[None, :] < region.right) & (cy[:, None] > region.bottom) & (cy[:, None] < region.top)
@@ -44,7 +44,7 @@ def test_region_mask_matches_strict_pixel_center_inclusion(region: Rectangle, he
 @pytest.mark.parametrize("bounds", [Rectangle(left=0.5, right=0.5), Rectangle(bottom=0.2, top=0.2)])
 def test_raster_rejects_zero_area_bounds(bounds: Rectangle) -> None:
     """Zero-width or zero-height bounds raise ValueError."""
-    with pytest.raises(ValueError, match="Region"):
+    with pytest.raises(ValueError, match="bounds without an area"):
         Raster(bounds=bounds, shape=(4, 4))
 
 
