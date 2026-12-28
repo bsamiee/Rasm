@@ -1,7 +1,6 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/tool_marks.h"
 #include "graphics/shading/parameter.h"
@@ -39,11 +38,13 @@ typedef struct ROLE(finish, 0.3F) material_tooling {
     uint32_t seed SEED("Draw of the marks");
     uint32_t reserved;
 #ifdef __METAL_VERSION__
-    auto marked(const Surface_location board, const uint key) const -> Dual<2>;
+    auto marked(const Worked_relief met, const Surface_location board, const uint key) const -> Worked_relief;
+
+    auto worked(const Surface_state held) const -> Worked_relief;
 
     auto torn(const Surface_state cut) const -> Surface_state;
 
-    auto operator()(const Surface_state board, const material_sawing sawing, const material_log wood, const Dual<2> eased = {}, const Dual_vector<3, 2> motion = {}) const -> Wood_sample;
+    auto operator()(const Surface_state board, const material_sawing sawing, const material_log wood, const Dual<2> eased = {}) const -> Wood_sample;
 #endif
     WEAR
 } material_tooling;
@@ -96,14 +97,6 @@ typedef struct ROLE(wear, 1.0F) material_greying {
     WEAR
 } material_greying;
 
-typedef struct ROLE(finish, 0.3F) material_grain_filling {
-    material_constituent filler MEANING("Lime, paste, wax or putty rubbed across the grain");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth of a pore it fills");
-    float least PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Shallowest hole it was pressed into, 0 for every pore, past their depth for splits, checks and tunnels alone") USUAL(0.0F, 0.004F);
-    float veil PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of hollow wood it clouds, dense wood wiped clean") USUAL(0.0F, 0.7F);
-    STAGE
-} material_grain_filling;
-
 typedef struct ROLE(finish, 0.3F) material_oiling {
     packed_float3 tint COLOR("Color light keeps on one pass through the oil in wood of half its volume, linear Rec.709");
     float uptake PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hollow volume the oil fills, the walls of an open pore drinking first");
@@ -128,17 +121,18 @@ struct Weathered_wood {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto celled(const Surface_state held, const Dual<2> solid, const Lumen_sample pore) -> Surface_state {
-    return held.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(mix(1.0F - solid, 1.0F, pore.share), pore.depth, wood_hardness.x + solid * wood_hardness.y);
-}
-
 // --- [MACHINING]
 
-[[gnu::always_inline]] inline auto material_tooling::marked(const Surface_location board, const uint key) const -> Dual<2> {
-    return fold(Steps<field_rows_limit>(tools.count), Worked_relief{}, [&](const uint index, const Worked_relief met) -> Worked_relief {
+[[gnu::always_inline]] inline auto material_tooling::marked(const Worked_relief met, const Surface_location board, const uint key) const -> Worked_relief {
+    return fold(Steps<field_rows_limit>(tools.count), met, [&](const uint index, const Worked_relief before) -> Worked_relief {
         const material_tool_marks tool = tools.first[index];
-        return tool.share > 0.0F ? tool.over(met, board, branch(branch(seed, key), index)).relief : met;
-    }).height;
+        return tool.share > 0.0F ? tool.over(before, board, branch(branch(seed, key), index)).relief : before;
+    });
+}
+
+[[gnu::always_inline]] inline auto material_tooling::worked(const Surface_state held) const -> Worked_relief {
+    const bool laid = held.unit.own.element != 0U;
+    return marked(Worked_relief::found(held), laid ? held.unit.within : held.site, laid ? held.unit.own.element : held.element);
 }
 
 [[gnu::always_inline]] inline auto material_tooling::torn(const Surface_state cut) const -> Surface_state {
@@ -147,19 +141,18 @@ struct Weathered_wood {
         with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(face, mixed_roughness(face.roughness, 1.0F, fuzz), face.anisotropy * (1.0F - fuzz)));
 }
 
-[[gnu::always_inline]] inline auto material_tooling::operator()(
-    const Surface_state board, const material_sawing sawing, const material_log wood, const Dual<2> eased, const Dual_vector<3, 2> motion) const -> Wood_sample {
-    const Dual<2> shape = marked(Surface_location::of(board.unit.within.coordinates() + motion), board.element);
-    const Wood_sample sawn = wood.grown(board.raised(shape), sawing.cut(board, shape + eased, motion));
-    return sawn.resurfaced(torn(sawn.state).raised(sawn.softness() * -proud));
+[[gnu::always_inline]] inline auto material_tooling::operator()(const Surface_state board, const material_sawing sawing, const material_log wood, const Dual<2> eased) const -> Wood_sample {
+    const Worked_relief marks = marked({}, board.unit.within, board.element);
+    const Wood_sample sawn = wood.grown(board.raised(marks.height), sawing.cut(board, marks.height + eased));
+    return sawn.resurfaced(torn(marks.left(sawn.state)).raised(sawn.softness() * -proud));
 }
 
-[[gnu::always_inline]] inline auto material_tooling::lost(const Surface_state held) const -> Dual<2> {
-    const bool laid = held.unit.own.element != 0U;
-    return Wood_sample::met(held).softness() * proud - marked(laid ? held.unit.within : held.site, laid ? held.unit.own.element : held.element);
-}
+[[gnu::always_inline]] inline auto material_tooling::lost(const Surface_state held) const -> Dual<2> { return Wood_sample::met(held).softness() * proud - held.recess - worked(held).height; }
 
-[[gnu::always_inline]] inline auto material_tooling::operator()(const Surface_state held, const Dual<2>) const -> Surface_state { return torn(held); }
+[[gnu::always_inline]] inline auto material_tooling::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
+    const Worked_relief marks = worked(held);
+    return torn(marks.left(held)).with<&Surface_state::leveled>(held.leveled.field() - marks.crest);
+}
 
 // --- [CHARRING]
 
@@ -217,7 +210,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
             toned.surface, mixed_roughness(held.surface.roughness, roughness, coal), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - coal)));
         const float light = crack.presence.value + crack.unseen.value > 0.0F ? slotted(split(), crack, crack.stock.footprint(metal::float3x3(0.0F)), 1.0F).light : 1.0F;
         const Dual<2> firm = saturate((held.hardness * (1.0F - weakening * coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
-        return celled(toned, firm, wood.pore)
+        return Wood_sample::celled(toned, firm, wood.pore)
             .with<&Surface_state::surface, &Surface_state::heat, &Surface_state::local_visibility>(face, metal::max(held.heat, heat), held.local_visibility * metal::mix(1.0F, light, degree));
     };
     return degree > 0.0F ? fired() : held;
@@ -265,24 +258,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(mix(own, sheltered, brown), silver, metal::max(gray, open)); });
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
         toned.surface, mixed_roughness(held.surface.roughness, roughness, gray), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - gray)));
-    const Dual<2> cracked = saturate(aged.check.share);
-    return celled(toned.with<&Surface_state::surface>(face), aged.wood.solid, {aged.wood.pore.share + cracked * (1.0F - aged.wood.pore.share), aged.wood.pore.depth + aged.check.depth * opening});
-}
-
-// --- [FILLING]
-
-[[gnu::always_inline]] inline auto material_grain_filling::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float clinging = 5.0e-5F;
-    const Wood_sample wood = Wood_sample::met(held);
-    const float worn = metal::max(held.surroundings.worn.value, 0.0F);
-    const float deep = safe_div(wood.pore.depth.value, wood.pore.share.value);
-    const float entered = least > 0.0F ? metal::smoothstep(0.5F * least, least, deep) : 1.0F;
-    const float filled = share * entered * (1.0F - metal::saturate(safe_div(worn, deep)));
-    const float clouded = veil * wood.softness().value * metal::exp(-worn / clinging);
-    const float covered = metal::max(wood.pore.share.value * filled, clouded);
-    return covered > 0.0F
-               ? celled(held.with<&Surface_state::surface>(phase_mixed(held.surface, filler.surface(held.surface), covered)), wood.solid, wood.pore * (1.0F - filled)).raised(wood.pore.depth * filled)
-               : held;
+    return Wood_sample::celled(toned.with<&Surface_state::surface>(face), aged.wood.solid, aged.wood.pore.crossed({saturate(aged.check.share), aged.check.depth * opening}));
 }
 
 // --- [OILING]

@@ -217,7 +217,7 @@ auto specimens() {
                 0x1p-10F,
                 {},
                 "material_poles/fence"),
-            observe(@{@"stage" : @"material_timber", @"base" : @"oak", @"profile" : @"concave"}, 0x1p-13F)
+            observe(@{@"stage" : @"material_pointing", @"base" : @"floor_dirt", @"joint" : @"concave"}, 0x1p-13F, {}, "material_units/plank_floor+material_sawing/plain+material_log/oak")
     };
 }
 

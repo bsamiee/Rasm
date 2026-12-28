@@ -9,7 +9,6 @@
 #include "nailing.h"
 #include "panels.h"
 #include "sawing.h"
-#include "timber.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -21,11 +20,9 @@ MATERIAL_STAGE(material_lashing);
 MATERIAL_SPACINGS(material_lashing);
 MATERIAL_STAGE(material_sawing);
 MATERIAL_STAGE(material_log);
-MATERIAL_STAGE(material_timber);
 MATERIAL_LOSS(material_tooling);
 MATERIAL_LOSS(material_charring);
 MATERIAL_LOSS(material_greying);
-MATERIAL_STAGE(material_grain_filling);
 MATERIAL_STAGE(material_oiling);
 MATERIAL_STAGE(material_nailing);
 MATERIAL_STAGE(material_panel);

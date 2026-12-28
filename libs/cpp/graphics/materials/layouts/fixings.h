@@ -66,7 +66,7 @@ struct Fixing_rows {
     float2 origin MEANING("Place of the fixing numbered 0");
     float2 pitch;
     float2 most MEANING("Highest number on the unit, infinite along lines that run on");
-    float course MEANING("Meters from one course to the next, 0 where nothing runs on behind the units");
+    float course MEANING("Meters across the unit to the course counted next, 0 where nothing runs on behind the units");
     Lattice_repeat lines;
     float2 heading MEANING("Direction of the unit on the wall");
     int address;
@@ -79,8 +79,8 @@ struct Fixing_rows {
         const float2 along = lines.wrapped(float2(number.x));
         const float line = !running.x ? number.x : metal::abs(heading.x) > metal::abs(heading.y) ? along.x : along.y;
         const float row = running.y ? lines.wrapped(float2(number.y)).y : number.y;
-        const uint4 key = hashed(int4(int(line), int(row), running.x ? address + int(courses) : as_type<int>(element), int(running.x)), seed);
-        const float2 seat = origin + number * pitch + float2(0.0F, courses * course) + stray * (2.0F * unit_draws(key).xy - 1.0F);
+        const uint4 key = hashed(int4(int(line), int(row), running.x ? address + int(metal::copysign(courses, courses * course)) : as_type<int>(element), int(running.x)), seed);
+        const float2 seat = origin + number * pitch + float2(0.0F, courses * metal::abs(course)) + stray * (2.0F * unit_draws(key).xy - 1.0F);
         return {
             place[0] - seat.x, place[1] - seat.y, key.zwxy, float2(pitch.x, running.y ? pitch.y : 2.0F * half_extent.y / (most.y + 1.0F)), courses == 0.0F && metal::all(metal::abs(seat) < half_extent)
         };
@@ -97,7 +97,7 @@ struct Fixing_rows {
     const float2 half_extent = whole ? float3(held.unit.half_extent).xy : float2(INFINITY);
     const float2 heading = whole ? float3(held.unit.along).xy : float2(1.0F, 0.0F);
     const float2 reach = metal::max(half_extent - float2(margin), 0.0F);
-    const Lattice_repeat lines = Lattice_repeat::fitted(whole ? Pattern_period(float2(held.unit.period)) : held.period, whole ? float2(between.x) : between);
+    const Lattice_repeat lines = Lattice_repeat::fitted(whole ? Pattern_period(float2(held.unit.period), held.period.stretch) : held.period, whole ? float2(between.x) : between);
     const float2 pitch(running ? metal::length(heading * lines.pitch) : between.x, !whole ? lines.pitch.y : between.y > 0.0F ? between.y : 2.0F * (reach.y > 0.0F ? reach.y : half_extent.y));
     const float2 most(running ? INFINITY : metal::floor(2.0F * reach.x / pitch.x), whole ? metal::floor(2.0F * reach.y / pitch.y) : INFINITY);
     const float2 origin(running ? -metal::dot(whole ? float3(held.unit.center).xy : float2(0.0F), heading) : -0.5F * most.x * pitch.x, whole ? -0.5F * most.y * pitch.y : 0.0F);
@@ -107,7 +107,7 @@ struct Fixing_rows {
         .origin = origin,
         .pitch = pitch,
         .most = most,
-        .course = running && whole ? 2.0F * half_extent.y : 0.0F,
+        .course = running && whole ? metal::dot(float2(held.unit.course), float2(-heading.y, heading.x)) : 0.0F,
         .lines = lines,
         .heading = heading,
         .address = held.unit.address.y,
@@ -142,12 +142,12 @@ template <typename State, typename Step>
         const bool divided = metal::isfinite(count);
         const float below = climb < 0.0F ? metal::ceil(place[axis]) : metal::floor(place[axis]);
         const float start = divided ? metal::clamp(below, climb < 0.0F ? 0.0F : -1.0F, climb < 0.0F ? count : count - 1.0F) : below;
-        const float stride = divided && set.course > 0.0F ? set.course / count : set.pitch[axis];
+        const float stride = divided && set.course != 0.0F ? metal::abs(set.course) / count : set.pitch[axis];
         return fold(Steps<material_fixings_uphill>(climb != 0.0F ? 2.0F + metal::ceil(length / stride) : 1.0F), initial, [&](const uint index, const State before) {
             const float number = climb != 0.0F ? start + climb * float(index) : level[axis];
             const float courses = divided ? metal::floor(number / count) : 0.0F;
             const float own = number - (divided ? courses * count : 0.0F);
-            const bool reached = courses == 0.0F || (axis == 1 && set.course > 0.0F);
+            const bool reached = courses == 0.0F || (axis == 1 && set.course != 0.0F);
             const Fixing next = set.at(axis == 0 ? float2(own, level.y) : float2(level.x, own), courses);
             return reached && (next.own || courses != 0.0F) ? step(before, next) : before;
         });

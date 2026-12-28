@@ -320,12 +320,14 @@ struct Stem_point {
 };
 
 struct Lumen_sample {
-    Dual<2> share = 0.0F;
-    Dual<2> depth = 0.0F;
+    Dual<2> share MEANING("Share of the face they open") = 0.0F;
+    Dual<2> depth MEANING("Mean meters they reach below the whole face") = 0.0F;
 
     friend auto operator*(const Lumen_sample a, const Dual<2> weight) -> Lumen_sample { return {a.share * weight, a.depth * weight}; }
 
     friend auto operator+(const Lumen_sample a, const Lumen_sample b) -> Lumen_sample { return {a.share + b.share, a.depth + b.depth}; }
+
+    auto crossed(const Lumen_sample later) const -> Lumen_sample { return {share + later.share * (1.0F - share), depth * (1.0F - later.share) + later.depth}; }
 };
 
 struct Vessel_population {
@@ -401,8 +403,13 @@ struct Wood_sample {
     static auto met(const Surface_state held) -> Wood_sample {
         const auto point = held.stock.coordinates();
         const Dual<2> solid = saturate((held.hardness - wood_hardness.x) * (1.0F / wood_hardness.y));
-        const Dual<2> open = solid.value > 0.0F ? saturate(1.0F - (1.0F - held.pores) / solid) : Dual<2>(held.pores);
-        return {held, {length(point[1], point[2]), point[0], point[1], point[2]}, {open, held.pore_depth}, solid};
+        const Dual<2> open = held.opened();
+        return {held, {length(point[1], point[2]), point[0], point[1], point[2]}, {open, held.pore_depth * open}, solid};
+    }
+
+    static auto celled(const Surface_state held, const Dual<2> solid, const Lumen_sample pore) -> Surface_state {
+        return held.with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::hardness>(
+            mix(1.0F - solid, 1.0F, pore.share), 1.0F - solid, safe_div(pore.depth, pore.share), wood_hardness.x + solid * wood_hardness.y);
     }
 
     auto softness() const -> Dual<2> {
@@ -1040,13 +1047,10 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
             with<&metal_surface_properties::opacity>(clad.surface, clad.surface.opacity * shape_coverage(outside).value), max(clad.edge, outside));
     };
     const Surface_state planed =
-        held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(at,
-                held.unit.own.element != 0U ? held.unit.own.element : cut.log,
-                finished,
-                uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain),
-                mix(1.0F - solid, 1.0F, pore.share),
-                hollow,
-                wood_hardness.x + solid * wood_hardness.y)
+        Wood_sample::celled(held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::surface, &Surface_state::constituent>(
+                                at, held.unit.own.element != 0U ? held.unit.own.element : cut.log, finished, uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain)),
+            solid,
+            pore)
             .raised((year.late - year.share) * fibers.swelling - hollow + mix(fibers.spread(at, axis, 1.0F - solid.value), Dual<2>(), pore.share));
     const Surface_state turned = planed.with<&Surface_state::height>(planed.height + fibers.tilted(at, axis, normal.value()) * (1.0F - pore.share.value));
     return {dried(bark_thickness > 0.0F ? barked(turned) : turned, cut), straight, pore, solid};
