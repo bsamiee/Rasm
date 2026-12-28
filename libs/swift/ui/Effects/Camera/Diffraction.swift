@@ -8,7 +8,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -113,8 +112,8 @@ extension metal_iris_parameters {
         }
         let energies = edges.indices.map { index in
             let edge = edges[index]
-            let length = [edges[(index + 1) % count], edges[(index + count - 1) % count]].reduce(0.0) { held, beside in
-                let between = max(abs(remainder(beside.angle - edge.angle, 2 * .pi)), sector / 8)
+            let length = [edges[(index + 1) % count], edges[(index + count - 1) % count]].reduce(0.0) { (held: Double, beside) in
+                let between = max(abs(remainder(beside.angle - edge.angle, 2 * Double.pi)), sector / 8)
                 return held + max((beside.distance - edge.distance * cos(between)) / sin(between), 0)
             }
             return length * length

@@ -1,6 +1,6 @@
-public import CoreGraphics
+internal import CoreGraphics
 internal import Encoding
-internal import Imaging
+public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal

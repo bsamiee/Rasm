@@ -41,8 +41,9 @@ public import SwiftUI
         let size = frame.bounds.size
         let unit = Float(frame.points(scale)) / Float(max(1, min(size.width, size.height)))
         let shown = lamps.prefix(Int(imaging_lamp_limit))
-        let groups = [(look, shown.filter { lamp in lamp.look == nil })] + shown.compactMap { lamp in lamp.look.map { look in (look, [lamp]) } }
-        return groups.filter { _, lamps in !lamps.isEmpty }.map { look, lamps in
+        let alike: (look: ImageFlare, lamps: [Lamp]) = (look, shown.filter { lamp in lamp.look == nil })
+        let apart = shown.compactMap { lamp -> (look: ImageFlare, lamps: [Lamp])? in lamp.look.map { look in (look, [lamp]) } }
+        return (alike.lamps.isEmpty ? apart : [alike] + apart).map { look, lamps in
             var drawn = look
             (drawn.flare.lens.pupil, drawn.flare.seconds) = (look.flare.lens.pupil.closed(), Float(frame.context.time))
             drawn.elements = look.elements.map { element in
@@ -65,7 +66,8 @@ public import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let flares = flares(in: frame)
-        let seen = zip(flares, flares.map(\.elements.count).reductions(0, +)).flatMap { look, first in
+        let starts = flares.reductions(0) { (start: Int, look: ImageFlare) in start + look.elements.count }
+        let seen = zip(flares, starts).flatMap { look, first in
             var flare = look.flare
             flare.elements = UInt32(look.elements.count)
             return look.lamps.map { lamp in effect_flare_lamp(flare: flare, lamp: lamp, first: UInt32(first)) }
