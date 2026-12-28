@@ -1,5 +1,3 @@
-#include "snaps.hpp"
-
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -12,7 +10,6 @@
 #include <tuple>
 #include <utility>
 
-#include "bounds.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "primitives.hpp"
@@ -25,10 +22,8 @@
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/selections.hpp"
 #include "rhino/widgets/motion/rails.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
-#include "shapes.hpp"
 #include "strokes.hpp"
 
 using data::outcomes::borrowed;

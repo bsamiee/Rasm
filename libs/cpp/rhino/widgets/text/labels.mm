@@ -30,7 +30,6 @@
 #include "rhino/identities.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
@@ -38,13 +37,9 @@
 #include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/selections.hpp"
 #include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/motion/rails.hpp"
 #include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/primitives/bounds.hpp"
-#include "rhino/widgets/primitives/fills.hpp"
-#include "rhino/widgets/primitives/panels.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/primitives/rulers.hpp"
 #include "rhino/widgets/primitives/strokes.hpp"
@@ -674,6 +669,14 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
     draw_panel(pipeline, box, style, rows);
     draw_rounded_rectangle(pipeline, box, focused ? std::optional{style.inner} : std::nullopt, style);
     write(pipeline, run, anchor, style);
+}
+
+// --- [CAPTIONS]
+
+auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const Run& {
+    return current(held, caption, [](const Caption_key& key) {
+        return measure(std::array{Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]);
+    }).run;
 }
 
 }

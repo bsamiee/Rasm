@@ -11,7 +11,30 @@ extern "C" {
 
 enum : uint32_t { rhino_widget_stroke_most_gaps = 1U << 8U };
 
+enum : uint32_t { rhino_widget_inset_most_arcs = 1U << 12U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [SURFACES]
+
+struct rhino_widget_surface_vertex {
+    packed_float4 clip;
+    packed_float3 world;
+    packed_float2 plane;
+};
+
+static_assert(sizeof(rhino_widget_surface_vertex) == 36U && alignof(rhino_widget_surface_vertex) == 4U);
+
+#ifdef __METAL_VERSION__
+
+struct Surface_fragment {
+    float4 position [[position]];
+    float2 plane [[user(locn0)]];
+};
+
+#endif
+
+// --- [STROKES]
 
 enum rhino_widget_gradient_kind : uint32_t { rhino_widget_gradient_kind_linear, rhino_widget_gradient_kind_radial };
 
@@ -59,6 +82,44 @@ static_assert(sizeof(rhino_widget_stroke_point) == 32U && alignof(rhino_widget_s
 static_assert(sizeof(rhino_widget_gradient_stop) == 20U && alignof(rhino_widget_gradient_stop) == 4U);
 static_assert(sizeof(rhino_widget_dash_gap) == 16U && alignof(rhino_widget_dash_gap) == 8U);
 static_assert(sizeof(rhino_widget_stroke_uniforms) == 96U && alignof(rhino_widget_stroke_uniforms) == 16U && __builtin_offsetof(rhino_widget_stroke_uniforms, gradient) == 92U);
+
+// --- [BURSTS]
+
+struct rhino_widget_burst_uniforms {
+    simd_float4 color;
+    simd_float2 center;
+    simd_float2 extent;
+    uint32_t seed;
+    float progress;
+    float point_size;
+    float swelling;
+    float solid MEANING("Share of the radius drawn at full strength");
+};
+
+static_assert(sizeof(rhino_widget_burst_uniforms) == 64U && alignof(rhino_widget_burst_uniforms) == 16U && __builtin_offsetof(rhino_widget_burst_uniforms, solid) == 48U);
+
+// --- [INSETS]
+
+enum rhino_widget_inset_annotations : uint32_t { rhino_widget_inset_annotations_none, rhino_widget_inset_annotations_top_down, rhino_widget_inset_annotations_bottom_up };
+
+struct rhino_widget_inset_uniforms {
+    simd_float4 rim;
+    simd_float4 halo;
+    simd_float4 wash;
+    simd_float2 center;
+    simd_float2 texel;
+    float radius;
+    float width;
+    float spread;
+    float opacity;
+    uint32_t nearest;
+    uint32_t clip_count;
+    uint32_t associated_alpha;
+    uint32_t opaque;
+    rhino_widget_inset_annotations annotations;
+};
+
+static_assert(sizeof(rhino_widget_inset_uniforms) == 112U && alignof(rhino_widget_inset_uniforms) == 16U && __builtin_offsetof(rhino_widget_inset_uniforms, annotations) == 96U);
 
 #ifndef __METAL_VERSION__
 }

@@ -32,7 +32,7 @@
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/primitives/bounds.hpp"
+#include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/styles/styles.hpp"
 
 using data::outcomes::borrowed;

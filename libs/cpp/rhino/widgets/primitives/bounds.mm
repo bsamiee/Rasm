@@ -1,5 +1,3 @@
-#include "bounds.hpp"
-
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -10,7 +8,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
-#include "fields.hpp"
+#include "primitives.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
@@ -23,7 +21,6 @@
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/labels.hpp"
-#include "solids.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::Overloaded;

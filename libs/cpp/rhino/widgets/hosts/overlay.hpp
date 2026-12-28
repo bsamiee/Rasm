@@ -21,13 +21,12 @@
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/magnets.hpp"
 #include "rhino/widgets/interaction/monitors.hpp"
-#include "rhino/widgets/interaction/samples.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
-#include "rhino/widgets/text/captions.hpp"
+#include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 
 namespace rhino::widgets {

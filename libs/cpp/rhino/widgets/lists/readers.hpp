@@ -5,11 +5,13 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <ranges>
 #include <span>
 
 #include "evaluations.hpp"
 #include "lists.hpp"
 #include "rhino/enumerations.hpp"
+#include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::widgets {
@@ -51,6 +53,17 @@ private:
     Source source_;
 };
 
+enum class Depth : std::uint8_t { every, tested, front };
+
+struct Selection {
+    std::optional<std::uint32_t> inputs{};
+    std::span<const std::uint32_t> culled{};
+    std::optional<rhino_range> parts{};
+    Depth depth{};
+    bool responsive{};
+    bool preview{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [READERS]
@@ -85,5 +98,19 @@ inline auto style_of(const Reader& reader [[clang::lifetimebound]], std::uint32_
 }
 
 inline auto lettering_of(const Reader& reader [[clang::lifetimebound]]) -> const Lettering& { return reader.evaluation().refreshed->lettering; }
+
+// --- [STATES]
+
+auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rhino_range;
+
+auto is_selected(const Reader& reader, const Selection& selection) -> bool;
+
+// --- [LISTS]
+
+inline auto selected(const List_snapshot& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], const Selection& selection) {
+    return indices_of(parts_of(list, selection))
+           | std::views::transform([&list, &evaluation](std::uint32_t part) { return Reader{list, evaluation, part}; })
+           | std::views::filter([selection](const Reader& reader) { return is_selected(reader, selection) && !is_disabled(reader.list(), reader.part()); });
+}
 
 }

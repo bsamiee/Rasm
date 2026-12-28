@@ -19,7 +19,6 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
-#include "drags.hpp"
 #include "holds.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"

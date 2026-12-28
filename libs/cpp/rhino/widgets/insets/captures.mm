@@ -1,4 +1,4 @@
-#include "captures.hpp"
+#include "rhino/viewport/captures.hpp"
 
 #import <Metal/Metal.h>
 #include <ankerl/unordered_dense.h>
@@ -27,8 +27,7 @@
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "digests.hpp"
-#include "inset_uniforms.hpp"
-#include "lenses.hpp"
+#include "insets.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -37,18 +36,18 @@
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
 #include "rhino/threads.hpp"
-#include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/views.hpp"
+#include "rhino/widgets/drawing/uniforms.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
 #include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/primitives/bounds.hpp"
 #include "rhino/widgets/primitives/geometry.hpp"
-#include "rhino/widgets/primitives/layers.hpp"
+#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/strokes.hpp"
 #include "rhino/widgets/text/candidates.hpp"
 
 using data::outcomes::borrowed;

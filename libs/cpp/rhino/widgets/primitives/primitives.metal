@@ -5,8 +5,9 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "stroke_uniforms.hpp"
+#include "rhino/widgets/drawing/uniforms.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,6 +22,11 @@ struct Stroke_fragment {
     float2 alongs [[flat]];
     float span [[flat]];
     uint ends [[flat]];
+};
+
+struct Burst_point {
+    float4 position [[position]];
+    float size [[point_size]];
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -138,4 +144,21 @@ static inline auto sample_stops(const device rhino_widget_gradient_stop* const s
     const float2 coverage = stroke_coverage(sample, uniforms, gaps);
     const auto graded = [&] { return sample_stops(stops, uniforms.stop_count, repeated_position(gradient_coordinate(uniforms.gradient, stroke_coord(sample)), uniforms.repeat)); };
     return source_over(uniforms.halo * coverage.y, coverage.x > 0.0F ? coverage.x * (uniforms.stop_count > 0U ? graded() : uniforms.color) : float4(0.0F));
+}
+
+[[vertex]] auto rhino_widget_burst_vertex(const uint index [[vertex_id]], constant rhino_widget_burst_uniforms& uniforms [[buffer(0)]]) -> Burst_point {
+    const float2 draw = unit_draws(index, uniforms.seed).xy;
+    const float speed = metal::sqrt(draw.y);
+    const float elapsed = uniforms.progress;
+    const float2 offset = bearing(draw.x * math_tau) * speed * elapsed * (2.0F - elapsed) - float2(0.0F, elapsed * elapsed);
+    return Burst_point{float4(uniforms.center + uniforms.extent * offset, 0.0F, 1.0F), (1.0F + (1.0F - elapsed) * speed * uniforms.swelling) * uniforms.point_size};
+}
+
+[[fragment]] auto rhino_widget_burst_fragment(const float2 point [[point_coord]], constant rhino_widget_burst_uniforms& uniforms [[buffer(0)]]) -> float4 {
+    return uniforms.color * (1.0F - smootherstep(uniforms.solid, 1.0F, 2.0F * metal::distance(point, float2(0.5F))));
+}
+
+[[vertex]] auto rhino_widget_surface_vertex(const uint index [[vertex_id]], constant rhino_widget_surface_vertex* const corners [[buffer(0)]]) -> Surface_fragment {
+    const rhino_widget_surface_vertex corner = corners[index];
+    return Surface_fragment{float4(corner.clip), float2(corner.plane)};
 }
