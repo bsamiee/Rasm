@@ -9,7 +9,7 @@
         },
         "newsprint": { "base": "copy", "source": "Tooth of the newsprint in materials/paper, whose Parker roughness is 2.6 to 4.5 um", "height": 3.6e-6, "size": [0.0005, 0.0005], "seed": 1 },
         "bristol": { "base": "copy", "source": "Estimated as a copy sheet pressed smooth", "height": 1.2e-6, "size": [0.0003, 0.0003], "seed": 2 },
-        "laid_lines": { "base": "copy", "source": "Laid lines 8 to 11 per cm and chain lines 25 to 30 mm apart (Heritage Science 11:180). Tooth and mark of the laid sheet in materials/paper, estimated", "height": 5.6e-6, "size": [0.0008, 0.0008], "laid": 0.0011, "chain": 0.027, "mark": 2e-5, "seed": 3 },
+        "laid_lines": { "base": "copy", "source": "Laid lines 8 to 11 per cm and chain lines 25 to 30 mm apart (Heritage Science 11:180). Size, and mark as 1.1 times the height, fitted to flecks and lines of conte and charcoal in three drawings on laid paper (Cleveland Museum of Art 1958.344, 1999.49, 2021.6), size to about a third. Height estimated", "height": 5.6e-6, "size": [0.0024, 0.0024], "laid": 0.0011, "chain": 0.027, "mark": 6e-6, "seed": 3 },
         "cold_press": { "base": "copy", "source": "Tooth of the watercolor sheet in materials/paper, estimated", "height": 6e-5, "size": [0.0016, 0.0016], "roughness": 0.6, "seed": 4 },
         "hot_press": { "base": "cold_press", "source": "Estimated as that sheet pressed between hot rollers", "height": 8e-6, "size": [0.0008, 0.0008], "seed": 5 },
         "rough": { "base": "cold_press", "source": "Estimated as that sheet dried on its felt with no press after it", "height": 0.00011, "size": [0.0026, 0.0026], "seed": 6 },
