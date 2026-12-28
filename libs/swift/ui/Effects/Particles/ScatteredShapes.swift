@@ -54,8 +54,6 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == ScatteredShapes { public static var scatteredShapes: Self { Self() } }
-
 // --- [SPRITES]
 
 extension metal_packed_float3x2 { internal static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }

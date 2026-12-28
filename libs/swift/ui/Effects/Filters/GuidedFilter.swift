@@ -48,11 +48,6 @@ internal import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == GuidedFilter {
-    public static var guidedFilter: Self { Self() }
-    public static func guidedFilter(radius: EffectLength, tolerance: Float = 0.14) -> Self { Self(radius: radius, tolerance: tolerance) }
-}
-
 extension EffectContext {
     internal func luminance(of picture: any MTLTexture) -> SIMD3<Float> { destination.stored(in: picture.pixelFormat).linear.gamut.luminanceWeights }
 }

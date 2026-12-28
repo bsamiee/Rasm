@@ -63,8 +63,6 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == LensFlare {
-    public static var lensFlare: Self { Self() }
-
     public static func pointGlare(radius: EffectLength = 120, arms: Int = 6) -> Self {
         var look = ImageFlare()
         look.flare.lens.pupil = Lens_pupil(blades: 7)

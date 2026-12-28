@@ -192,7 +192,3 @@ public import SwiftUI
         return try fitted.grid(in: frame)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Reaction { public static var reaction: Self { Self() } }

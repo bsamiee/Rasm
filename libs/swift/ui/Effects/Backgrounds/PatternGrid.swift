@@ -87,7 +87,3 @@ internal import simd
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == PatternGrid { public static var patternGrid: Self { Self() } }

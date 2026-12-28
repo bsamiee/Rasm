@@ -46,7 +46,3 @@ public import SwiftUI
             sprite: population_sprite(lens: lens, softness: Float(min(max(0, softness), 1)), additivity: layers == 1 ? 1 : 0, colors: 2))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == BokehParticles { public static var bokehParticles: Self { Self() } }

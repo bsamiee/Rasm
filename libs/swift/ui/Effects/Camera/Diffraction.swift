@@ -102,8 +102,6 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == Diffraction { public static var diffraction: Self { Self() } }
-
 extension metal_iris_parameters {
     fileprivate func rays(most: Int, sharing share: Float) -> [SIMD4<Float>] {
         let isRound = roundness >= 1

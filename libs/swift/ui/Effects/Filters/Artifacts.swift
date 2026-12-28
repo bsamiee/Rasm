@@ -33,6 +33,3 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Float { fileprivate func held() -> Float { isFinite ? max(0, self) : 0 } }
-
-extension SurfaceEffect where Self == Debanding { public static var deband: Self { Self() } }
-extension SurfaceEffect where Self == EdgeAntialias { public static var edgeAntialias: Self { Self() } }

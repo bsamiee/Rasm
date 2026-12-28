@@ -57,8 +57,6 @@ internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == Ripple { public static var ripple: Self { Self() } }
-
 extension Ripple.Wave {
     private var speed: Float { min(max(0, Float(style.speed)), .greatestFiniteMagnitude) }
     private var decay: Float { 1 / max(.leastNormalMagnitude, Float(style.trail)) }

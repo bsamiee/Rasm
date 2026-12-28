@@ -107,7 +107,3 @@ extension NeonTube.Glow {
         return (SIMD3(light.x, light.y, light.z) * (light.w * max(strength, 0)), SIMD2(Float(max(frame.points(radius), 0)), max(ending, 0)))
     }
 }
-
-extension SurfaceEffect where Self == NeonTube { public static var neon: Self { Self() } }
-
-extension SurfaceEffect where Self == BledInk { public static var bledInk: Self { Self() } }

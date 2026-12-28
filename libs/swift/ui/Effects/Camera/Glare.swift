@@ -67,11 +67,9 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == Glare {
-    public static var bloom: Self { Self() }
     public static var halation: Self {
         Self(cause: .soft(share: SIMD3(0.24, 0.084, 0), deviation: .share(12.8 / 3240), channels: SIMD3(1, 0.35, 0.35)), threshold: 0.65, knee: 0.15)
     }
-    public static func glare(_ cause: Glare.Cause) -> Self { Self(cause: cause) }
 }
 
 extension Glare.Cause {

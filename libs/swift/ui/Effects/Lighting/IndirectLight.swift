@@ -51,7 +51,6 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == IndirectLight {
-    public static var glowingSources: Self { Self() }
     public static var neonLight: Self { Self(light: .neon, reach: .share(1), falloff: 0.002, gain: 1) }
     public static var bouncedLight: Self { Self(light: .bounce, reach: 14, gain: 1) }
 }

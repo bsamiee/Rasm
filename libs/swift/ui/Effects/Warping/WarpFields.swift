@@ -15,12 +15,6 @@ internal import simd
 
 extension Warp {
     @MemberwiseInit(.public) public struct Radial: WarpStep {
-        public static let twirl = Self(turn: .degrees(60))
-        public static let bulge = Self(swell: 0.35)
-        public static let kaleidoscope = Self(radius: 0, mirrors: 3, mirrorAngle: .degrees(90))
-        public static let wound = Self(radius: 0, unrolling: .disc)
-        public static let unrolled = Self(radius: 0, unrolling: .strip)
-
         public var center: UnitPoint = .center
         public var share: Varying = 1
         public var radius: Float = 0.5
@@ -158,10 +152,6 @@ extension Warp {
     }
 
     @MemberwiseInit(.public) public struct Turbulence: WarpStep {
-        public static let heat = Self()
-        public static let underwater = Self(amount: SIMD2(0.015, 0.01275), cell: CGSize(width: 0.23, height: 0.11), rise: 0.045, evolution: 0.24)
-        public static let oldGlass = Self(amount: SIMD2(0.009, 0.00495), cell: CGSize(width: 0.038, height: 0.21), rise: 0, evolution: 0)
-
         public var share: Varying = 1
         public var amount: SIMD2<Float> = SIMD2(0.004, 0.0014)
         public var cell: CGSize = CGSize(width: 0.05, height: 0.022)
@@ -365,17 +355,14 @@ extension motion_field {
 }
 
 extension SurfaceEffect where Self == Warp.Radial {
-    public static var twirl: Self { .twirl }
-    public static var bulge: Self { .bulge }
-    public static var kaleidoscope: Self { .kaleidoscope }
-    public static var polar: Self { .wound }
+    public static var twirl: Self { Self(turn: .degrees(60)) }
+    public static var bulge: Self { Self(swell: 0.35) }
+    public static var kaleidoscope: Self { Self(radius: 0, mirrors: 3, mirrorAngle: .degrees(90)) }
+    public static var polar: Self { Self(radius: 0, unrolling: .disc) }
+    public static var unrolled: Self { Self(radius: 0, unrolling: .strip) }
 }
-extension SurfaceEffect where Self == Warp.Drag { public static var drag: Self { Self() } }
-extension SurfaceEffect where Self == Warp.Waves { public static var waves: Self { Self() } }
+
 extension SurfaceEffect where Self == Warp.Turbulence {
-    public static var heatVibration: Self { .heat }
-    public static var underwater: Self { .underwater }
-    public static var oldGlass: Self { .oldGlass }
+    public static var underwater: Self { Self(amount: SIMD2(0.015, 0.01275), cell: CGSize(width: 0.23, height: 0.11), rise: 0.045, evolution: 0.24) }
+    public static var oldGlass: Self { Self(amount: SIMD2(0.009, 0.00495), cell: CGSize(width: 0.038, height: 0.21), rise: 0, evolution: 0) }
 }
-extension SurfaceEffect where Self == Warp.EdgeCurl { public static var edgeCurl: Self { Self() } }
-extension SurfaceEffect where Self == Warp.Displacement { public static var displacement: Self { Self() } }

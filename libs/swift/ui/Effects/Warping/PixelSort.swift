@@ -146,7 +146,3 @@ internal import simd
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == PixelSort { public static var pixelSort: Self { Self() } }

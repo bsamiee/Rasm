@@ -100,8 +100,6 @@ internal import simd
 extension BinaryFloatingPoint { internal var unit: Self { Swift.min(Swift.max(self, 0), 1) } }
 
 extension SurfaceEffect where Self == NoiseField {
-    public static var noiseField: Self { Self() }
-
     public static var plasma: Self {
         Self(
             noise: Noise(basis: .magic(depth: 3), distortion: 1, evolution: 1.4), cell: CGSize(width: 1.0 / 6, height: 1.0 / 6), opacity: 0.65, colors: [.theme(\.selection), .theme(\.accent)],

@@ -150,9 +150,6 @@ internal import Synchronization
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == Mosaic { public static var mosaic: Self { Self() } }
-extension SurfaceEffect where Self == GlyphMosaic { public static var glyphMosaic: Self { Self() } }
-
 extension GlyphMosaic.Glyphs {
     public static func characters(_ characters: String, font: String? = nil) -> Self { .text(characters.map { character in String(character) }, font: font) }
 }

@@ -97,6 +97,5 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == Lightning {
-    public static var lightning: Self { Self() }
     public static var branchyLightning: Self { Self(jitter: 0.12, roughness: 0.6, branches: 15, branchChance: 0.65, spread: .radians(0.74)) }
 }

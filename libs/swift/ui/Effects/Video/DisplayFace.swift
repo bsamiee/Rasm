@@ -28,8 +28,6 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == DisplayFace { public static var displayFace: Self { Self() } }
-
 extension Display_view {
     internal var steady: Self {
         var view = self

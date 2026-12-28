@@ -150,7 +150,6 @@ extension shading_ornament_strap {
 }
 
 extension SurfaceEffect where Self == Ornament {
-    public static var girih: Self { Self() }
     public static var truchet: Self { Self(design: .truchet, strap: .truchet, size: 44, upper: .orange, lower: .orange, lipLight: 0.15, beadsPerSecond: 0.48) }
     public static var hexPulse: Self { Self(design: .hexagons, strap: .girih.with { strap in (strap.width, strap.gap, strap.weave) = (0.04, 0, 0) }, size: 26, active: .cyan, upper: .black, lower: .black, resting: 0.06, facets: 6) }
 }

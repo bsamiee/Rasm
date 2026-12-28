@@ -42,7 +42,3 @@ public import SwiftUI
             dithers: true)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == LightShafts { public static var lightShafts: Self { Self() } }

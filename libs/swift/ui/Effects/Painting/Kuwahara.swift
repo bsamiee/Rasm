@@ -44,10 +44,3 @@ internal import SwiftUI
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Kuwahara {
-    public static var kuwahara: Self { Self() }
-    public static func kuwahara(radius: EffectLength) -> Self { Self(radius: radius) }
-}

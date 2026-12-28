@@ -32,7 +32,3 @@ public import SwiftUI
                 additivity: 1, colors: 2))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == FluidDust { public static var fluidDust: Self { Self() } }
