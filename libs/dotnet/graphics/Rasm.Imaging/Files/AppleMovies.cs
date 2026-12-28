@@ -74,13 +74,13 @@ internal static class AppleMovies {
                 }, track.TimeRange.Start.Seconds, rate, int.Max(1, (int)double.Round(track.TimeRange.Duration.Seconds * rate, MidpointRounding.ToEven)),
                     toSeq(track.FormatDescriptions).Head.Map(Stated).IfNone(FileMetadata.Empty));
             });
-        }).Run().Flatten();
+        }).Run().Bind(static movie => movie);
 
     private static IO<PixelFrame> Decoded(Movie movie, int index, string path)
         => (from drawn in use(IO.liftAsync(environment => {
             TaskCompletionSource<CGImage> made = new(TaskCreationOptions.RunContinuationsAsynchronously);
             movie.Reader.GenerateCGImageAsynchronously(CMTime.FromSeconds(movie.Start + (index + 0.5d) / movie.Rate, TicksPerSecond), (image, _, error) => ignore(image is not null
-                ? made.TrySetResult(image) : made.TrySetException(Fault.Of(ImagingReason.Unreadable, (path, index, error?.LocalizedDescription)).ToErrorException())));
+                ? made.TrySetResult(image) : made.TrySetException(exception: Fault.Of(ImagingReason.Unreadable, (path, index, error?.LocalizedDescription)).ToErrorException())));
             return made.Task.WaitAsync(environment.Token);
         }))
             from image in use(() => new CIImage(drawn))
