@@ -1,9 +1,9 @@
 """Video files as the upright pictures a player presents, with their times, color tags and content hashes, and clips written without loss."""
 
-from collections.abc import Callable, Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import ExitStack
 from fractions import Fraction
-from itertools import islice, pairwise
+from itertools import chain, islice, pairwise
 import pathlib
 from typing import ClassVar, Self
 
@@ -26,8 +26,9 @@ from rasm.records.hashes import content_hash, ContentHash
 class Clip(msgspec.Struct, frozen=True, kw_only=True):
     """First video stream of a file, one entry per presented picture in `times`, `durations` and `hashes`.
 
-    `size` is upright columns and rows. Times are seconds from the first picture, and `rate` is the
-    average the container states. `cicp` holds the ITU-T H.273 primaries, transfer and matrix, 2 where
+    Pictures stand upright with square pixels, `size` in columns and rows, and an interlaced stream
+    presents one for each field. Times are seconds from the first picture, and `rate` is the average
+    the container states, in pictures. `cicp` holds the ITU-T H.273 primaries, transfer and matrix, 2 where
     the file states none, and whether codes span the full range. `make` and `model` name the camera of
     a recording that states them.
     """
@@ -57,11 +58,12 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
                     return Error(Fault.of(Reason.ABSENT, path, member="video stream"))
                 stream = container.streams.video[0]
                 make, model = (next((held for name in (f"com.apple.quicktime.{key}", f"com.android.{key}", key) if (held := container.metadata.get(name))), None) for key in ("make", "model"))
-                rate = None if stream.average_rate is None else float(stream.average_rate)
+                fields, pictures = _presented(container)
+                rate = None if stream.average_rate is None else float(fields * stream.average_rate)
                 rows = tuple(
-                    (_seconds(frame, frame.best_effort_timestamp), _seconds(frame, frame.duration), codes.shape, _cicp(frame), content_hash(cls, codes.shape, memoryview(codes)))
-                    for frame in _presented(container)
-                    for codes in (_upright(frame),)
+                    (frame.time or 0.0, float((frame.duration or 0) * frame.time_base), codes.shape, _cicp(frame), content_hash(cls, codes.shape, memoryview(codes)))
+                    for frame in pictures
+                    for codes in (_displayed(frame, stream.sample_aspect_ratio),)
                 )
             match rows:
                 case ():
@@ -99,8 +101,9 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
 
         def answered() -> Outcome[tuple[T, ...]]:
             with av.open(self.path) as container:
-                wanted = frozenset(chosen)
-                return completed(use(number, _upright(frame)) for number, frame in enumerate(islice(_presented(container), max(chosen, default=-1) + 1)) if number in wanted).filter_with(
+                shape, wanted = container.streams.video[0].sample_aspect_ratio, frozenset(chosen)
+                pictures = enumerate(islice(_presented(container)[1], max(chosen, default=-1) + 1))
+                return completed(use(number, _displayed(frame, shape)) for number, frame in pictures if number in wanted).filter_with(
                     lambda answers: len(answers) == len(chosen), lambda answers: Fault.of(Reason.UNREADABLE, self.path, f"{len(answers)} of {len(chosen)} pictures decoded")
                 )
 
@@ -112,22 +115,26 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
 # --- [WRITING]
 
 
-def write_clips(paths: Sequence[pathlib.Path], size: tuple[int, int], rate: Fraction, pictures: Iterable[Outcome[Sequence[NDArray[numpy.uint8]]]], /) -> Outcome[tuple[pathlib.Path, ...]]:
+def write_clips(paths: Sequence[pathlib.Path], size: tuple[int, int], rate: float, pictures: Iterable[Outcome[Sequence[NDArray[numpy.uint8]]]], /) -> Outcome[tuple[pathlib.Path, ...]]:
     """Writes clips of one size and rate side by side, each picture at once, so nothing but the last is held.
 
     Pictures are eight-bit RGB codes for an sRGB display, upright rows of columns and channels, and come in the order
-    of the paths. Every code is kept as it is, by FFV1 in a Matroska file, so `Clip.frames` gives back the same.
+    of the paths. Every code is kept as it is, by FFV1 in a Matroska file tagged as sRGB, so `Clip.frames` gives back
+    the same. `rate` is in pictures a second, and 29.97 and its kin are kept exactly, over 1001.
 
     Returns:
         The paths, the first fault among the pictures, or an `UNWRITABLE` fault. Clips begun before a fault stay cut short.
     """
     width, height = size
+    exact = Fraction(rate).limit_denominator(1001)
+    primaries, transfer, matrix = int(Colorspace.ITU709), 13, 0
 
     def opened(path: pathlib.Path, files: ExitStack, /) -> tuple[av.container.OutputContainer, av.VideoStream]:
         container = files.enter_context(av.open(path, "w", format="matroska"))
-        stream = container.add_stream("ffv1", rate=rate, options={"level": "3", "coder": "range_tab", "context": "1", "slices": "24", "slicecrc": "1"})
+        stream = container.add_stream("ffv1", rate=exact, options={"level": "3", "coder": "range_tab", "context": "1", "slices": "24", "slicecrc": "1"})
         stream.width, stream.height, stream.pix_fmt, stream.codec_context.gop_size = width, height, "bgr0", 1
-        stream.codec_context.thread_type = "AUTO"
+        codec = stream.codec_context
+        codec.thread_type, codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = "AUTO", primaries, transfer, matrix, int(ColorRange.JPEG)
         return container, stream
 
     def appended(clip: tuple[av.container.OutputContainer, av.VideoStream], codes: NDArray[numpy.uint8], /) -> None:
@@ -154,31 +161,53 @@ def _decoded[T](path: pathlib.Path, use: Callable[[], Outcome[T]], /) -> Outcome
         return Error(Fault.of(Reason.UNREADABLE, path, error))
 
 
-def _presented(container: av.container.InputContainer, /) -> Generator[av.VideoFrame]:
+def _presented(container: av.container.InputContainer, /) -> tuple[int, Iterator[av.VideoFrame]]:
+    """Pictures a player shows for each stored one, and those pictures, a stream whose first is interlaced giving both fields."""
     stream = container.streams.video[0]
     stream.thread_type = "AUTO"
-    yield from container.decode(stream)
+    stored = container.decode(stream)
+    match next(stored, None):
+        case None:
+            return 1, stored
+        case first if not first.interlaced_frame:
+            return 1, chain((first,), stored)
+        case first:
+            return 2, _fields(stream, chain((first,), stored))
 
 
-def _seconds(frame: av.VideoFrame, ticks: int | None, /) -> float:
-    return float((ticks or 0) * frame.time_base)
+def _fields(stream: av.VideoStream, stored: Iterable[av.VideoFrame], /) -> Generator[av.VideoFrame]:
+    """Builds a whole picture from each field, following the order the stream states."""
+    graph = av.filter.Graph()
+    graph.link_nodes(graph.add_buffer(template=stream), graph.add("bwdif", "mode=send_field:parity=auto:deint=interlaced"), graph.add("buffersink")).configure()
+
+    def ready() -> av.VideoFrame | None:
+        try:
+            return graph.vpull()
+        except (BlockingIOError, EOFError):
+            return None
+
+    for frame in chain(stored, (None,)):
+        graph.push(frame)
+        yield from iter(ready, None)
 
 
 def _cicp(frame: av.VideoFrame, /) -> CicpCode:
     return int(frame.color_primaries), int(frame.color_trc), int(frame.colorspace), int(frame.color_range == ColorRange.JPEG)
 
 
-def _upright(frame: av.VideoFrame, /) -> NDArray[numpy.uint8]:
-    """Converts a picture to an sRGB display through its own color tags, by the BT.709 matrix where an untagged one has 720 rows or more and BT.601 below, as players do."""
+def _displayed(frame: av.VideoFrame, pixel_shape: Fraction | None, /) -> NDArray[numpy.uint8]:
+    """Converts a picture to an sRGB display by its color tags, the matrix of BT.709 standing in from 720 rows and BT.601 below, upright, its pixels of width over height `pixel_shape` made square."""
+    shape = pixel_shape or Fraction(1)
+    width, height = round(frame.width * max(shape, 1)), round(frame.height / min(shape, 1))
     stated = frame.colorspace if frame.colorspace in Colorspace else Colorspace.ITU709 if frame.height >= 720 else Colorspace.ITU601
     smooth = Interpolation.BICUBIC | Interpolation.ACCURATE_RND | Interpolation.FULL_CHR_H_INT
     match cicp_to_srgb(_cicp(frame)):
         case Some(display):
-            stored = frame.to_ndarray(format="rgb48le", src_colorspace=stated, interpolation=smooth)
+            stored = frame.to_ndarray(format="rgb48le", width=width, height=height, src_colorspace=stated, interpolation=smooth)
             shown = applied(display, numpy.divide(stored, numpy.iinfo(stored.dtype).max, dtype=numpy.float32), alpha_channel=-1)
             codes = numpy.rint(shown.clip(0.0, 1.0) * numpy.iinfo(numpy.uint8).max).astype(numpy.uint8)
         case _:
-            codes = frame.to_ndarray(format="rgb24", src_colorspace=stated, interpolation=smooth)
+            codes = frame.to_ndarray(format="rgb24", width=width, height=height, src_colorspace=stated, interpolation=smooth)
     return numpy.ascontiguousarray(numpy.rot90(codes, round(frame.rotation / 90)))
 
 
