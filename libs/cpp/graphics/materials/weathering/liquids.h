@@ -155,10 +155,8 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + swell, held.coat + film);
         const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
-        const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(phase_mixed(soaked.surface, liquid, cover),
-            flooded ? uint(material_liquid_constituent_liquid) : held.constituent,
-            top,
-            soaked.pores * (1.0F - cover * body.solved().hiding(depth.value)));
+        const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(
+            phase_mixed(soaked.surface, liquid, cover), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top, soaked.pores * (1.0F - cover * body.solved().hiding(depth.value)));
         return foam(wet, standing);
     };
     return depth.value > 0.0F ? poured() : soaked;
