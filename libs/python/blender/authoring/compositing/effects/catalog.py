@@ -14,7 +14,7 @@ from expression import Error, Ok, option
 import msgspec
 from typing_extensions import TypeForm
 
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile, Mix, Start
 from rasm.compositing.effects.entries import Pinned, place_group, PlacedEffect, tagged, Toward
 from rasm.compositing.effects.scene_settings import hold_settings
 from rasm.compositing.operations.blending import Blend
@@ -28,6 +28,7 @@ from rasm.nodes.trees.keys import GroupUser
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, Name
+from rasm.records.names import words
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import add_effect, duplicate_effect, Enabled, keeping_active, move_effect, remove_effect
 
@@ -45,6 +46,38 @@ class Phase(msgspec.Struct, frozen=True, kw_only=True):
     def ranked(self) -> tuple[tuple[CompositorEffect, ...], ...]:
         """Effects of each rank in order."""
         return tuple(member if isinstance(member, tuple) else (member,) for member in self.members)
+
+
+@final
+class Offer(msgspec.Struct, frozen=True, kw_only=True):
+    """Row of an Add menu: an effect at its first values, or at settings it can begin with, which have a name of their own."""
+
+    effect: CompositorEffect
+    start: Start | None = None
+
+    @property
+    def key(self) -> Identifier:
+        """Key a command names the row by, that of the effect for the effect itself."""
+        return self.effect.kind if self.start is None else item_key(self.effect.kind, *map(str.lower, words(self.start.name)))
+
+    @property
+    def title(self) -> str:
+        """Name the menu shows."""
+        return self.effect.title if self.start is None else self.start.name
+
+    @property
+    def synonyms(self) -> tuple[str, ...]:
+        """Other words a search finds the row by."""
+        return self.effect.synonyms if self.start is None else self.start.synonyms
+
+    @property
+    def item(self) -> tuple[Identifier, str, str | None]:
+        """Row of an enum property."""
+        return self.key, self.title, self.effect.description
+
+    def entry(self, scene: bpy.types.Scene, /) -> Outcome[Entry]:
+        """Returns what the row adds to a scene."""
+        return self.effect.seeded(scene).map(lambda record: Entry(record)) if self.start is None else Ok(Entry(self.start.record))
 
 
 @final
@@ -107,10 +140,20 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         tag = option.of_optional(owner.node_group).bind(partial(OwnershipTag.read, namespace)).to_optional()
         return None if tag is None else self.keyed.get(tag.key.removesuffix("_strip_effect").removesuffix("_strip"))
 
-    def standalone(self, scene: bpy.types.Scene, /) -> Outcome[tuple[CompositorEffect, ...]]:
-        """Returns the effects a picture alone can show, which need no render pass and no chosen file."""
-        seeded = accumulated(effect.seeded(scene).map(lambda record: (effect, record.requested)) for effect in self.effects if not isinstance(effect.source, FromFile))
-        return seeded.map(lambda found: tuple(effect for effect, request in found if request is None))
+    @cached_property
+    def offers(self) -> Mapping[Identifier, Offer]:
+        """Everything a menu can add by its key: each effect, then the settings it can begin with."""
+        rows = (Offer(effect=effect, start=start) for effect in self.effects for start in (None, *effect.starts))
+        return MappingProxyType({row.key: row for row in rows})
+
+    def offer(self, key: Identifier, /) -> Outcome[Offer]:
+        """Returns the menu row of a key."""
+        return option.of_optional(self.offers.get(key)).to_result_with(partial(Fault.of, Reason.ABSENT, tuple(self.offers), member=key))
+
+    def standalone(self, scene: bpy.types.Scene, /) -> Outcome[tuple[Offer, ...]]:
+        """Returns the menu rows a picture alone can show, which need no render pass and no chosen file."""
+        rows = (row.entry(scene).map(lambda entry, row=row: (row, entry.record.requested)) for row in self.offers.values() if not isinstance(row.effect.source, FromFile))
+        return accumulated(rows).map(lambda found: tuple(row for row, request in found if request is None))
 
     # --- [ORDER]
 

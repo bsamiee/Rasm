@@ -20,7 +20,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
-from rasm.compositing.effects.catalog import EffectCatalog, EffectSequence
+from rasm.compositing.effects.catalog import EffectCatalog, EffectSequence, Offer
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.entries import place_group, PlacedEffect
 from rasm.compositing.effects.graphs import effect_group, GroupContext
@@ -155,13 +155,13 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def _choices(self, addon: Addon, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
         offered = option.of_optional(context).bind(addon.log.logging_faults(self._offered))
-        return offered.map(lambda found: enum_items((effect.kind, effect.title, effect.description) for effect in found)).default_value(())
+        return offered.map(lambda found: enum_items(row.item for row in found)).default_value(())
 
     def _drawn(self, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
-        for effect in addon.log.to_option(self._offered(context)).default_value(()):
-            Button(OperatorCall(self.adding, {"kind": effect.kind}), text=effect.title).draw(layout, context, addon)
+        for row in addon.log.to_option(self._offered(context)).default_value(()):
+            Button(OperatorCall(self.adding, {"kind": row.key}), text=row.title).draw(layout, context, addon)
 
-    def _offered(self, context: bpy.types.Context, /) -> Outcome[tuple[CompositorEffect, ...]]:
+    def _offered(self, context: bpy.types.Context, /) -> Outcome[tuple[Offer, ...]]:
         return (
             struct_at(context, self.active.owner, bpy.types.SequenceEditor)
             .bind(lambda struct: owning_id(struct, bpy.types.Scene))
@@ -185,7 +185,7 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Placement.STRIP:
                     return add_effect_strip(editor, entry, self.catalog, namespace, inputs=(strip,))
 
-        made = self.catalog.find(call.properties.kind).bind(lambda effect: effect.seeded(scene)).bind(lambda record: placed(Entry(record)))
+        made = self.catalog.offer(call.properties.kind).bind(lambda row: row.entry(scene)).bind(placed)
         return made.map(lambda held: Finished(reports=(("INFO", f"Added {held.effect.title} to {strip.name}"),)))
 
     def declarations(self, _addon: Addon) -> Declarations:
