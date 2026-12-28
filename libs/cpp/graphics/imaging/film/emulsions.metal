@@ -60,9 +60,9 @@ struct Film_light {
     lamp_emitter lamp;
 
     static auto of(const lamp_emitter stated, const float balance) -> Film_light {
-        constexpr float daylight = 4000.0F;
+        constexpr float hottest_body = 4000.0F;
         const float temperature = stated.temperature > 0.0F ? stated.temperature : balance;
-        const auto body = temperature < daylight ? lamp_spectrum_thermal : lamp_spectrum_daylight;
+        const auto body = temperature < hottest_body ? lamp_spectrum_thermal : lamp_spectrum_daylight;
         return {with<&lamp_emitter::spectrum, &lamp_emitter::temperature>(stated, stated.spectrum == lamp_spectrum_color ? body : stated.spectrum, temperature)};
     }
 
