@@ -1,0 +1,83 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Rasm.Editing.Properties;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
+
+namespace Rasm.Imaging.Skies;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Rain, sleet or snow of a storm between the camera and a scene in meters. Its wind runs along x, y and z, y up and z against the second axis of the world")]
+public sealed record Weather : IEffect<Weather> {
+    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
+
+    public static Weather Default { get; } = new();
+    public static Weather Downpour { get; } = new() { Storm = WeatherStorm.Downpour, Look = Precipitation.DrivenRain };
+    public static Weather Snowfall { get; } = new() { Storm = WeatherStorm.Snowfall, Look = Precipitation.Snow };
+    public static Weather Blizzard { get; } = new() { Storm = WeatherStorm.Blizzard, Look = Precipitation.DrivenSnow };
+    public static Weather WinterNight { get; } = new() { Storm = WeatherStorm.WinterNight, Look = Precipitation.Snow };
+
+    [Description("Spells of weather one after another, each with its wind and what falls. The last goes on for good. One storm drives rain, a wet pane and wet ground alike")]
+    public WeatherStorm Storm { get; init; } = WeatherStorm.Shower;
+
+    [Description("How drops and flakes are drawn, beside what the storm says of their count, width and speed")]
+    public Precipitation Look { get; init; } = Precipitation.Rain;
+
+    [Description("Moment of the storm at which the picture starts"), Range(0d, double.PositiveInfinity), Usual(0d, 3600d)]
+    public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
+
+    [Description("Lamps and suns that light the drops, beside what the picture shows"), MaxLength(64)]
+    public Seq<EffectLamp> Lamps { get; init; }
+
+    [Description("Way in meters the camera travels each second in the world. Snow streams toward a moving car")]
+    public Vector3 Travel { get; init; }
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => Clock.Needs with { OptionalGuides = [PlaneRole.Depth] };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => context.View.Map(camera => Some<EffectResult>(context.Field(
+            new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
+                Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth),
+            }).Converted(s_light, context.Encoding)));
+}
+
+[Description("The picture seen through a pane that rain strikes, breath fogs and a hand wipes. Drops grow, run down and join from frame to frame")]
+public sealed record WetPane : IEffect<WetPane> {
+    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
+
+    public static WetPane Default { get; } = new();
+    public static WetPane Downpour { get; } = new() { Storm = WeatherStorm.Downpour, Pane = Drops.Downpour };
+    public static WetPane AfterRain { get; } = new() { Storm = new WeatherStorm { Spells = [WeatherSpell.Clearing] }, Pane = Drops.AfterRain };
+    public static WetPane Fogged { get; } = new() { Storm = new WeatherStorm { Spells = [WeatherSpell.Clearing] }, Pane = Drops.Fogged };
+    public static WetPane Waxed { get; } = new() { Pane = Drops.Waxed };
+
+    [Description("Weather that strikes the pane")]
+    public WeatherStorm Storm { get; init; } = WeatherStorm.Shower;
+
+    [Description("Size and face of the pane, how its glass holds water, and the drops on it at the start")]
+    public Drops Pane { get; init; } = Drops.Rain;
+
+    [Description("Strokes of a hand, a wiper or a breath, in meters from the upper left corner of the pane"), MaxLength(64)]
+    public Seq<DropsStroke> Strokes { get; init; }
+
+    [Description("Moment of the storm at which the picture starts"), Range(0d, double.PositiveInfinity), Usual(0d, 3600d)]
+    public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
+
+    [Description("Time from one frame to the next, in which the drops move"), Range(0d, 0.1d), Usual(0.008d, 0.05d)]
+    public NodaTime.Duration Step { get; init; } = NodaTime.Duration.FromSeconds(1d / 30d);
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => Clock.Needs;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Some<EffectResult>(context.Field(
+            new ProceduralField.WetPane(this, input.Converted(context.Encoding, s_light), (Start + Clock.At(context).Time).TotalSeconds, context.Time.IsSome ? Step : NodaTime.Duration.Zero))
+            .Converted(s_light, context.Encoding));
+}

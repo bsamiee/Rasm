@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;

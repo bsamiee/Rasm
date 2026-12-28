@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.Versioning;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
@@ -63,6 +64,58 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             FormedMaterial held => held.Finish.Map(static finish => Some(finish)),
             _ => DesignMaterial.Source(material),
         };
+
+    // --- [LAYING]
+
+    [Description("Coordinates of the finish at the corners of flat triangles of an object, counted in repeats. Each is read inside its borders, as two that share an edge can lie in different places of the material")]
+    internal IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
+        const double Inset = 0.1d;
+        Transform standing = IsMapped ? Transform.Identity : placed.Placement;
+        Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(corners => {
+            Seq<Point3d> at = toSeq(corners).Map(corner => standing * corner).Strict();
+            Vector3d sum = (Vector3d)at[0] + (Vector3d)at[1] + (Vector3d)at[2];
+            Vector3d normal = Vector3d.CrossProduct(at[1] - at[0], at[2] - at[0]) * double.Sign(standing.Determinant);
+            _ = normal.Unitize();
+            return at.Map(corner => (Point3d.Origin + ((1d - (3d * Inset)) * (Vector3d)corner) + (Inset * sum), normal)).Strict();
+        }).Strict();
+        return (from placement in IsMapped
+                    ? TexturePlacement.Read(placed.Object).Bind(held => IO.lift(held.Find(row => row.Channel == MappingChannel).ToFin(Fault.Of(RhinoReason.Missing, MappingChannel))))
+                    : TexturePlacement.WorldBox().Map(static mapping => new TexturePlacement(1, mapping))
+                from local in IO.lift(() => Projected(Formed).Local(doc)).OnMainThread
+                from found in placement.Evaluate(samples)
+                select toSeq(found.Chunk(3)).Bind(read => {
+                    Seq<Vector3d> inner = toSeq(read).Map(row => (Vector3d)(local * row.Texture)).Strict();
+                    Vector3d sum = inner[0] + inner[1] + inner[2];
+                    return inner.Map(at => Point3d.Origin + ((at - (Inset * sum)) / (1d - (3d * Inset)))).Strict();
+                }).Strict()).Bracket();
+    }
+
+    [Description("""
+        Takes each flat part of an object to the design it wears, as a layout counts its faces: meters with x along the courses, y up and z into the wall.
+        Parts are in the coordinates of the object itself. None where the finish bends over a part by more than one of its texels
+        """)]
+    public IO<Seq<Option<Transform>>> Lying(RhinoDoc doc, PlacedObject placed, Seq<Rectangle3d> parts) {
+        Seq<int> halves = [0, 1, 3, 2, 3, 1];
+        double repeat = Formed.Meters.ToDouble();
+        return Repeats(doc, placed, parts.Bind(part => halves.Map(part.Corner)).Strict()).Map(found => parts.Zip(toSeq(found.Chunk(halves.Count)), Laid).Strict());
+
+        Option<Transform> Laid(Rectangle3d part, Point3d[] at) {
+            (Vector3d across, Vector3d up) = (at[1] - at[0], at[2] - at[0]);
+            Seq<(Point3d Read, Point3d Flat)> far = [(at[3], at[0] + across + up), (at[4], at[2]), (at[5], at[1])];
+            (double along, double rise) = (repeat / part.Width, repeat / part.Height);
+            double area = double.Abs(along * rise * ((across.X * up.Y) - (across.Y * up.X)));
+            return Conversions.Present(area is > 0d and < double.PositiveInfinity && far.ForAll(corner => corner.Read.DistanceTo(corner.Flat) * Texels <= 1d),
+                Transform.Identity with {
+                    M00 = along * across.X,
+                    M01 = rise * up.X,
+                    M03 = repeat * at[0].X,
+                    M10 = along * across.Y,
+                    M11 = rise * up.Y,
+                    M13 = repeat * (at[0].Y - 1d),
+                    M22 = -double.Sqrt(area),
+                } * Transform.PlaneToPlane(part.Plane with { Origin = part.Corner(0) }, Plane.WorldXY));
+        }
+    }
 
     // --- [FORMING]
 

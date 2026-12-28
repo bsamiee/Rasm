@@ -24,7 +24,8 @@ public closed record Fog : IEffect<Fog> {
         public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0.84d, 0.89d, 0.96d);
     }
 
-    public sealed record Depth(float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
+    public sealed record Depth(
+        [property: Description("Deviation of the density around its mean, by the billows"), Range(0d, double.PositiveInfinity), Usual(0d, 1d)] float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
         public static Seq<DomainRule<Depth>> Domains { get; } = [
             DomainRule.Of(static (Depth state) => state.Density.Value, static _ => Scale.Free.Within(0d, 20d) with { Usual = Some((0d, 3d)) }),
         ];
@@ -33,7 +34,7 @@ public closed record Fog : IEffect<Fog> {
         [Description("Distance where fog begins")] public UnitsNet.Length Start { get; init; }
         [Description("Distance beyond the start where five percent of contrast remains at unit density")]
         public UnitsNet.Length Visibility { get; init; } = UnitsNet.Length.FromMeters(300);
-        [Description("Rise above the camera that reduces density by a factor of e")]
+        [Description("Rise above the camera that reduces density by a factor of e. Below the camera it is even")]
         public Option<UnitsNet.Length> ScaleHeight { get; init; }
         [Description("Direction toward the sun in world space")]
         public Vector3 Sun { get; init; } = Vector3.UnitZ;
@@ -41,8 +42,13 @@ public closed record Fog : IEffect<Fog> {
         [Range(-0.99d, 0.99d)] public float Forward { get; init; } = 0.76f;
         internal double AttenuationLength => Visibility.Meters.ToDouble() / double.Log(20d);
         [Description("Distance past which fog stops")] public Option<UnitsNet.Length> Cutoff { get; init; }
+        [Description("Billows, which stay in the world as the camera moves. Their scales count in widths, across the ground and then upward")]
         public NoiseSource Noise { get; init; } =
             NoiseSource.Default with { Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.2f, 2f, default), dimensions: NoiseDimensions.Four).ThrowIfFail() };
+        [Description("Distance from one billow to the next"), Range(1e-3d, double.PositiveInfinity), Usual(1d, 200d)]
+        public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(30);
+        [Description("Places along a ray where the billows are read"), Range(1, 64), Usual(6d, 16d)]
+        public int Samples { get; init; } = 12;
         public ColorRamp Colors { get; init; } = Ramps.Solid(new Veil().Color);
         public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -90,13 +96,11 @@ public closed record Fog : IEffect<Fog> {
                 from noise in depth.Variation is 0f ? depth.Noise : depth.Noise.Validated()
                 from density in context.Varied(input, depth.Density)
                 from ramp in context.Ramp(depth.Colors)
-                from colors in Amount is 1f ? ramp : RampTable.From(ramp.Sampling, [.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })])
-                from view in camera.WorldToView
+                from colors in Amount is 1f ? ramp : RampTable.From([.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })], ramp.Offset)
                 let extinction = new Extinction((float)depth.Start.Meters, (float)depth.AttenuationLength, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
                 select Some(context.Field(new ProceduralField.Fog(
-                    camera.Lens, guide, colors, context.Encoding, noise, depth.Variation, depth.Clock.At(context).Held.TotalSeconds,
-                    context.Frame(FieldPlacement.Default), context.Seeded(depth.Seed), extinction, density,
-                    depth.ScaleHeight.Map(static value => 1f / (float)value.Meters).IfNone(0f), Vector3.TransformNormal(Vector3.UnitZ, view),
-                    depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(Vector3.TransformNormal(depth.Sun, view)), depth.SunGlow, depth.Forward))),
+                    camera, guide, colors, context.Encoding, noise, (float)depth.Width.Meters, depth.Variation, depth.Clock.At(context).Held.TotalSeconds, context.Seeded(depth.Seed),
+                    extinction, density, depth.ScaleHeight.Map(static value => (float)value.Meters),
+                    depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(depth.Sun), depth.SunGlow, depth.Forward, depth.Samples))),
         }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));
 }

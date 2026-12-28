@@ -371,7 +371,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 Encoded(frame, pass, target, reading).Map(value => (Picture: target, Value: value))));
 
     private IO<T> Encoded<T>(Exposure frame, Picture pass, TextureLease target, Reading<T> reading)
-        => use(_renderer.Submit(pass, frame.Into(target), reading.Measured)).Bind(submission => submission.Measured(reading).Uninterrupted).Bracket();
+        => use(_renderer.Submit(pass, frame.Into(target), reading.Reads)).Bind(submission => submission.Measured(reading).Uninterrupted).Bracket();
 
     // --- [GRAPHS]
 

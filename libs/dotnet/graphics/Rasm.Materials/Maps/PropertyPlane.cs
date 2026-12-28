@@ -1,17 +1,22 @@
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
+using System.IO.MemoryMappedFiles;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
-using CommunityToolkit.HighPerformance.Helpers;
+using CommunityToolkit.HighPerformance.Enumerables;
+using Microsoft.Win32.SafeHandles;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Storage.Files;
 
 namespace Rasm.Materials.Maps;
 
@@ -20,6 +25,13 @@ namespace Rasm.Materials.Maps;
 public sealed record LaneRange(Vector4 Least, Vector4 Most) {
     public static LaneRange Of(material_property property, material_texel least, material_texel most) => new(least.Values(property), most.Values(property));
 
+    internal static LaneRange Of(ReadOnlySpan<Vector4> texels) {
+        (Vector4 least, Vector4 most) = (texels[0], texels[0]);
+        foreach (Vector4 texel in texels)
+            (least, most) = (Vector4.MinNumber(least, texel), Vector4.MaxNumber(most, texel));
+        return new(least, most);
+    }
+
     public bool Varies(int lane) => Least[lane] != Most[lane];
 
     public Option<float> Constant(int lane) => Varies(lane) ? None : Some(Least[lane]);
@@ -27,243 +39,293 @@ public sealed record LaneRange(Vector4 Least, Vector4 Most) {
     internal bool IsConstant => Least == Most;
 
     internal LaneRange Joined(LaneRange other) => new(Vector4.MinNumber(Least, other.Least), Vector4.MaxNumber(Most, other.Most));
+}
 
-    internal LaneRange Part(int first, int lanes) {
-        return new(Lanes(Least), Lanes(Most));
+internal sealed record LaneSamples(int Lane, Point Corner, ImmutableArray<Rectangle> Seen, float Least, float Most, Func<int, ReadOnlySpan<float>> Rows) {
+    internal float Gain { get; init; } = 1f;
 
-        Vector4 Lanes(Vector4 whole) => MaterialTexels.Padded(MemoryMarshal.CreateReadOnlySpan(in whole.X, 4).Slice(first, lanes));
+    internal (float Least, float Most) Range => (Sized(Least), Sized(Most));
+
+    internal static LaneSamples Even(int lane, Rectangle window, float value) {
+        float[] row = new float[window.Width];
+        row.AsSpan().Fill(value);
+        return new(lane, window.Location, [window], value, value, _ => row);
     }
 
-    internal LaneRange Under(LaneRange part, int first, int lanes) {
-        return new(Covered(Least, part.Least), Covered(Most, part.Most));
+    internal static LaneSamples Of(int lane, Rectangle window, float[][] rows, (float Least, float Most) range)
+        => range.Least == range.Most ? Even(lane, window, range.Least) : new(lane, window.Location, [window], range.Least, range.Most, row => rows[row]);
 
-        Vector4 Covered(Vector4 whole, Vector4 above) {
-            MemoryMarshal.CreateReadOnlySpan(in above.X, lanes).CopyTo(MemoryMarshal.CreateSpan(ref whole.X, 4)[first..]);
-            return whole;
+    private float Sized(float value) => float.Abs(value) is float.MaxValue ? value : value * Gain;
+
+    // --- [READING]
+
+    internal bool Crosses(int y) => Seen.Any(part => y >= part.Top && y < part.Bottom);
+
+    internal void Read(int y, int x, Span2D<float> texels, int column) {
+        foreach (Rectangle part in Seen) {
+            (int from, int until) = (int.Max(x, part.Left), int.Min(x + texels.Height, part.Right));
+            if (y < part.Top || y >= part.Bottom || from >= until) continue;
+            RefEnumerable<float> lane = texels[(from - x)..(until - x), ..].GetColumn(column);
+            Rows(y - Corner.Y).Slice(from - Corner.X, until - from).CopyTo(lane);
+            if (Gain is 1f) continue;
+            foreach (ref float value in lane)
+                value = Sized(value);
         }
+
+        GC.KeepAlive(this);
     }
 
-    // --- [MEASURING]
+    // --- [CUTTING]
 
-    internal static LaneRange Measured(int rows, Func<int, LaneRange> row) => ParallelEnumerable.Range(0, rows).Select(row).Aggregate(static (held, next) => held.Joined(next));
+    internal LaneSamples Moved(Point by) => this with { Corner = new(Corner.X + by.X, Corner.Y + by.Y), Seen = [.. Seen.Select(part => part with { X = part.X + by.X, Y = part.Y + by.Y })] };
 
-    internal static LaneRange Of(ReadOnlySpan<float> samples, int stride) {
-        (Vector4 low, Vector4 high) = stride is 1
-            ? (new Vector4(TensorPrimitives.MinNumber(samples)), new Vector4(TensorPrimitives.MaxNumber(samples)))
-            : Extremes(MemoryMarshal.Cast<float, Vector4>(samples), samples.Length < 4 ? new Vector4(samples[0], samples[1], samples[0], samples[1]) : new Vector4(samples[^4..]));
-        return stride is 2 ? new(Vector4.MinNumber(low, Halves(low)), Vector4.MaxNumber(high, Halves(high))) : new(low, high);
+    internal Option<LaneSamples> Without(Rectangle hole) {
+        ImmutableArray<Rectangle> gone = [.. Seen.Where(hole.IntersectsWith).Select(part => Rectangle.Intersect(part, hole))];
+        LaneSamples rest = this with { Seen = [.. Seen.SelectMany(part => part.IntersectsWith(hole) ? Beside(part, Rectangle.Intersect(part, hole)) : [part])] };
+        return (gone.IsEmpty, rest.Seen.IsEmpty) switch {
+            (true, _) => this,
+            (_, true) => None,
+            _ => Reached(gone) switch {
+                var (least, most) when least > Least && most < Most => rest,
+                _ => rest.Measured(),
+            },
+        };
 
-        static Vector4 Halves(Vector4 lanes) => new(lanes.Z, lanes.W, lanes.X, lanes.Y);
+        static IEnumerable<Rectangle> Beside(Rectangle part, Rectangle gone) => new[] {
+            Rectangle.FromLTRB(part.Left, part.Top, part.Right, gone.Top), Rectangle.FromLTRB(part.Left, gone.Top, gone.Left, gone.Bottom),
+            Rectangle.FromLTRB(gone.Right, gone.Top, part.Right, gone.Bottom), Rectangle.FromLTRB(part.Left, gone.Bottom, part.Right, part.Bottom),
+        }.Where(static beside => beside is { Width: > 0, Height: > 0 });
     }
 
-    private static (Vector4 Low, Vector4 High) Extremes(ReadOnlySpan<Vector4> texels, Vector4 last) {
-        (Vector4 low, Vector4 high) = (last, last);
-        foreach (ref readonly Vector4 texel in texels)
-            (low, high) = (Vector4.MinNumber(low, texel), Vector4.MaxNumber(high, texel));
-        return (low, high);
+    internal LaneSamples Measured() => Reached(Seen) switch { var (least, most) => this with { Least = least, Most = most } };
+
+    private (float Least, float Most) Reached(ImmutableArray<Rectangle> parts) {
+        (float least, float most) = (float.PositiveInfinity, float.NegativeInfinity);
+        foreach ((Rectangle part, int y) in parts.SelectMany(static part => Enumerable.Range(part.Y, part.Height), static (part, y) => (part, y))) {
+            if (least <= Least && most >= Most) break;
+            ReadOnlySpan<float> samples = Rows(y - Corner.Y).Slice(part.X - Corner.X, part.Width);
+            (least, most) = (float.MinNumber(least, TensorPrimitives.MinNumber(samples)), float.MaxNumber(most, TensorPrimitives.MaxNumber(samples)));
+        }
+
+        GC.KeepAlive(this);
+        return (float.Max(least, Least), float.Min(most, Most));
     }
 }
 
+[Description("Samples of one property over a window of a raster. Each lane holds memory of its own where it varies, none where it is even, and can lie in a file that is read where it is looked at")]
 public sealed class PropertyPlane {
-    private readonly struct Copying(PropertyPlane source, Memory2D<float> target, int stride, Rectangle region, Point at) : IAction {
-        public void Invoke(int i) => source.Copy(
-            region.Y - source.Window.Y + i, region.X - source.Window.X, region.Width, target.Span.GetRowSpan(at.Y + i).Slice(at.X * stride, region.Width * stride), stride);
-    }
-
-    private readonly struct Forming(PropertyPlane target, Action<int, Span<Vector4>> row) : IAction {
-        public void Invoke(int i) {
-            using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(target.Window.Width);
-            row(i, line.Span);
-            target.Write(i, 0, line.Span);
-        }
-    }
-
-    private readonly Func<int, ReadOnlySpan<float>> _rows;
-    private readonly int _stride;
-    private readonly int _first;
+    private const int BlockPixels = 1 << 12;
 
     public MaterialChannel Channel { get; }
     public PixelExtent Extent { get; }
     public Rectangle Window { get; }
     public LaneRange Range { get; }
-    internal Memory2D<float> Storage { get; }
+    internal ImmutableArray<LaneSamples> Samples { get; }
 
-    private PropertyPlane(MaterialChannel channel, PixelExtent extent, Rectangle window, Func<int, ReadOnlySpan<float>> rows, int stride, int first, LaneRange range,
-        Memory2D<float> storage = default)
-        => (Channel, Extent, Window, _rows, _stride, _first, Range, Storage) = (channel, extent, window, rows, stride, first, range, storage);
+    internal PropertyPlane(MaterialChannel channel, PixelExtent extent, Rectangle window, ImmutableArray<LaneSamples> samples) {
+        (Channel, Extent, Window, Samples) = (channel, extent, window, samples);
+        Range = new(Reached(static range => range.Least, float.MinNumber), Reached(static range => range.Most, float.MaxNumber));
+
+        Vector4 Reached(Func<(float Least, float Most), float> end, Func<float, float, float> further)
+            => samples.GroupBy(static held => held.Lane).Aggregate(Vector4.Zero, (held, lane) => held.WithElement(lane.Key, lane.Select(part => end(part.Range)).Aggregate(further)));
+    }
 
     // --- [CREATION]
 
     public static PropertyPlane Of(material_property property, PixelFrame picture, Option<ColorEncoding> unstated = default) {
         PixelFrame values = MaterialMaps.Measured(picture, property.Channel.Color, unstated);
-        return Over(property.Channel, values.Extent, values.Window, row => MemoryMarshal.Cast<Vector4, float>(values.View.Span.GetRowSpan(row)), 4, None).Kept;
+        return Of([property.Channel], values.Extent, values.Window, (y, x, block)
+            => values.View.Span.GetRowSpan(y - values.Origin.Y).Slice(x - values.Origin.X, block.Width).CopyTo(block.GetRowSpan(0)))[0];
     }
 
-    public static Fin<PropertyPlane> Of(material_property property, PixelExtent extent, Rectangle window, Func<ReadOnlySpan2D<float>> samples, Option<LaneRange> range = default) {
+    [Description("Copies samples that can go when the call returns, one, two or four lanes beside each other. The covered range leaves out what texels outside every chart hold")]
+    public static Fin<PropertyPlane> Of(material_property property, PixelExtent extent, Rectangle window, Func<ReadOnlySpan2D<float>> samples, Option<LaneRange> covered = default) {
         (int width, int height) = (samples().Width, samples().Height);
         int stride = width / int.Max(1, window.Width);
-        return Fault.Unless(window is { Width: > 0, Height: > 0 } && height >= window.Height && width == (long)stride * window.Width
-                && (stride == Stride(property.Channel) || stride is 4), ImagingReason.Mismatch, (window, width, height))
-            .Map(_ => Over(property.Channel, extent, window, row => samples().GetRowSpan(row), stride, range));
+        return Fault.Unless(window is { Width: > 0, Height: > 0 } && height >= window.Height && width == (long)stride * window.Width && stride >= property.Channel.Lanes && stride <= 4,
+                ImagingReason.Mismatch, (window, width, height))
+            .Map(_ => Of([property.Channel], extent, window, (y, x, block) => samples().GetRowSpan(y - window.Y).Slice((x - window.X) * stride, block.Width * stride).AsSpan2D(block.Width, stride)
+                .CopyTo(MemoryMarshal.Cast<Vector4, float>(block.GetRowSpan(0)).AsSpan2D(block.Width, 4)[.., ..stride]))[0])
+            .Map(plane => covered.Fold(plane, static (held, range) => held.Changed(lane => lane with {
+                Least = float.Min(float.Max(lane.Least, range.Least[lane.Lane]), range.Most[lane.Lane]),
+                Most = float.Max(float.Min(lane.Most, range.Most[lane.Lane]), range.Least[lane.Lane]),
+            })));
     }
 
     public static PropertyPlane Of(material_property property, PixelExtent extent, Rectangle window, Func<int, Vector4> value)
-        => Of(property.Channel, extent, window, (row, line) => {
-            for (int column = 0; column < line.Length; column++)
-                line[column] = value((row * window.Width) + column);
-        });
+        => Of([property.Channel], extent, window, (y, x, block) => {
+            for (int at = 0; at < block.Width; at++)
+                block[0, at] = value(((y - window.Y) * window.Width) + x - window.X + at);
+        })[0];
 
-    internal static PropertyPlane Of(MaterialChannel channel, PixelExtent extent, Rectangle window, Action<int, Span<Vector4>> row, Option<LaneRange> range = default) {
-        PropertyPlane plane = Of(channel, extent, window, range.IfNone(() => LaneRange.Measured(window.Height, index => {
-            using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(window.Width);
-            row(index, line.Span);
-            return LaneRange.Of(MemoryMarshal.Cast<Vector4, float>(line.Span), 4).Part(0, channel.Lanes);
-        })));
-        ParallelHelper.For(0, plane.Storage.Height, new Forming(plane, row));
-        return plane;
-    }
+    internal static PropertyPlane Even(material_property property, PixelExtent extent, Rectangle window, Vector4 value)
+        => new(property.Channel, extent, window, [.. Enumerable.Range(0, property.Channel.Lanes).Select(lane => LaneSamples.Even(lane, window, value[lane]))]);
 
-    internal static PropertyPlane Of(MaterialChannel channel, PixelExtent extent, Rectangle window, LaneRange range, Memory2D<float> held = default) {
-        int stride = Stride(channel);
-        return range.IsConstant ? Uniform() : Stored(held.IsEmpty ? Allocated(window, stride) : held);
+    internal static Seq<PropertyPlane> Of(Seq<MaterialChannel> channels, PixelExtent extent, Rectangle window, Action<int, int, Span2D<Vector4>> fill) {
+        ImmutableArray<(int Channel, int Lane)> lanes = [.. channels.Map(static (channel, index) => (channel.Lanes, index)).Bind(static row => toSeq(Enumerable.Range(0, row.Lanes)).Map(lane => (row.index, lane)))];
+        float[][][] rows = [.. lanes.Select(_ => new float[window.Height][])];
+        (float Least, float Most)[] ranges = ParallelEnumerable.Range(0, window.Height).Select(Filled).Aggregate(static (held, next) =>
+            [.. held.Zip(next, static (one, other) => (float.MinNumber(one.Least, other.Least), float.MaxNumber(one.Most, other.Most)))]);
+        ILookup<int, LaneSamples> samples = Enumerable.Range(0, lanes.Length).ToLookup(at => lanes[at].Channel, at => LaneSamples.Of(lanes[at].Lane, window, rows[at], ranges[at]));
+        return channels.Map((channel, index) => new PropertyPlane(channel, extent, window, [.. samples[index]])).Strict();
 
-        PropertyPlane Uniform() {
-            float[] row = new float[window.Width * stride];
-            for (int lane = 0; lane < stride; lane++)
-                row.AsSpan().AsSpan2D(window.Width, stride).GetColumn(lane).Fill(range.Least[lane]);
-            return new(channel, extent, window, _ => row, stride, 0, range);
-        }
+        (float Least, float Most)[] Filled(int row) {
+            using SpanOwner<Vector4> texels = SpanOwner<Vector4>.Allocate(BlockPixels, AllocationMode.Clear);
+            int width = BlockPixels / channels.Count;
+            for (int at = 0; at < lanes.Length; at++)
+                rows[at][row] = GC.AllocateUninitializedArray<float>(window.Width);
+            for (int left = 0; left < window.Width; left += width) {
+                int count = int.Min(width, window.Width - left);
+                Span2D<Vector4> block = texels.Span[..(channels.Count * count)].AsSpan2D(channels.Count, count);
+                fill(window.Y + row, window.X + left, block);
+                for (int at = 0; at < lanes.Length; at++)
+                    MemoryMarshal.Cast<Vector4, float>(block.GetRowSpan(lanes[at].Channel)).AsSpan2D(count, 4).GetColumn(lanes[at].Lane).CopyTo(rows[at][row].AsSpan(left, count));
+            }
 
-        PropertyPlane Stored(Memory2D<float> storage) => new(channel, extent, window, row => storage.Span.GetRowSpan(row), stride, 0, range, storage);
-    }
-
-    private static PropertyPlane Over(MaterialChannel channel, PixelExtent extent, Rectangle window, Func<int, ReadOnlySpan<float>> rows, int stride, Option<LaneRange> range)
-        => new(channel, extent, window, rows, stride, 0,
-            range.IfNone(() => LaneRange.Measured(window.Height, row => LaneRange.Of(rows(row)[..(window.Width * stride)], stride))).Part(0, channel.Lanes));
-
-    private PropertyPlane Kept {
-        get {
-            if (_stride == Stride(Channel) && !Range.IsConstant)
-                return this;
-            PropertyPlane kept = Of(Channel, Extent, Window, Range);
-            CopyTo(kept, Window);
-            return kept;
+            return [.. rows.Select(lane => (TensorPrimitives.MinNumber<float>(lane[row]), TensorPrimitives.MaxNumber<float>(lane[row])))];
         }
     }
 
-    internal PropertyPlane At(PixelExtent extent, Point corner) => new(Channel, extent, new Rectangle(corner, Window.Size), _rows, _stride, _first, Range, Storage);
+    // --- [CHANGES]
+
+    internal PropertyPlane Changed(Func<LaneSamples, LaneSamples> change) => new(Channel, Extent, Window, [.. Samples.Select(change)]);
+
+    internal PropertyPlane With(PropertyPlane part) => new(Channel, Extent, Window, [.. Samples.SelectMany(held => held.Without(part.Window).ToSeq()), .. part.Samples]);
+
+    internal PropertyPlane At(PixelExtent extent, Point corner) {
+        Point by = new(corner.X - Window.X, corner.Y - Window.Y);
+        return new(Channel, extent, new Rectangle(corner, Window.Size), [.. Samples.Select(held => held.Moved(by))]);
+    }
 
     internal PropertyPlane Seen(MaterialChannel channel, int first = 0)
-        => new(channel, Extent, Window, _rows, _stride, _first + first, Range.Part(first, channel.Lanes), channel.Lanes == Channel.Lanes ? Storage : default);
+        => new(channel, Extent, Window, [.. Samples.Where(held => held.Lane >= first && held.Lane < first + channel.Lanes).Select(held => held with { Lane = held.Lane - first })]);
 
-    // --- [STORAGE]
-
-    private static int Stride(MaterialChannel channel) => channel.Lanes is 3 ? 4 : channel.Lanes;
-
-    private static Memory2D<float> Allocated(Rectangle window, int stride) {
-        Vector4[] block = GC.AllocateUninitializedArray<Vector4>(checked((int)(((long)window.Width * stride * window.Height + 3L) / 4L)));
-        return Memory2D<float>.DangerousCreate(block, ref Unsafe.As<Vector4, float>(ref MemoryMarshal.GetArrayDataReference(block)), window.Height, window.Width * stride, 0);
-    }
-
-    private static void Laned(ReadOnlySpan2D<float> source, int first, Span2D<float> target, int into, int lanes) {
-        for (int lane = 0; lane < lanes; lane++)
-            source.GetColumn(first + lane).CopyTo(target.GetColumn(into + lane));
-    }
-
-    private void Laned(int row, int left, int count, Span<float> target, int stride, int into = 0)
-        => Laned(_rows(row).Slice(left * _stride, count * _stride).AsSpan2D(count, _stride), _first, target.AsSpan2D(count, stride), into, Channel.Lanes);
-
-    private void Copy(int row, int left, int count, Span<float> target, int stride) {
-        if ((_first, _stride) == (0, stride)) _rows(row).Slice(left * stride, count * stride).CopyTo(target);
-        else Laned(row, left, count, target, stride);
-    }
-
-    internal void CopyTo(PropertyPlane target, Rectangle region) => ParallelHelper.For(0, target.Storage.IsEmpty ? 0 : region.Height,
-        new Copying(this, target.Storage, target._stride, region, new Point(region.X - target.Window.X, region.Y - target.Window.Y)));
-
-    internal void Write(int row, int left, ReadOnlySpan<Vector4> values) {
-        if (!Storage.IsEmpty)
-            Laned(MemoryMarshal.Cast<Vector4, float>(values).AsSpan2D(values.Length, 4), 0, Storage.Span.GetRowSpan(row).Slice(left * _stride, values.Length * _stride).AsSpan2D(values.Length, _stride), 0, _stride);
-    }
-
-    internal void Fill(Vector4 value) {
-        using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(Window.Width);
-        line.Span.Fill(value);
-        for (int row = 0; row < Storage.Height; row++)
-            Write(row, 0, line.Span);
-    }
-
-    internal PropertyPlane Mapped(Func<Vector4, Vector4> value) => Of(Channel, Extent, Window, (row, line) => {
-        line.Clear();
-        Read(row, 0, line);
-        foreach (ref Vector4 texel in line)
+    internal PropertyPlane Mapped(Func<Vector4, Vector4> value) => Of([Channel], Extent, Window, (y, x, block) => {
+        Span<Vector4> texels = block.GetRowSpan(0);
+        texels.Clear();
+        Read(y, x, texels);
+        foreach (ref Vector4 texel in texels)
             texel = value(texel);
-    }, new LaneRange(value(Range.Least), value(Range.Most)));
-
-    internal XxHash128 Digest(XxHash128 hash) => toSeq(Enumerable.Range(0, Window.Height)).Fold(hash, (held, row) => {
-        held.Append(MemoryMarshal.AsBytes(_rows(row)[..(Window.Width * _stride)]));
-        return held;
-    });
+    })[0];
 
     // --- [READING]
+
+    internal void Read(int y, int x, Span<Vector4> texels) {
+        foreach (LaneSamples held in Samples)
+            held.Read(y, x, MemoryMarshal.Cast<Vector4, float>(texels).AsSpan2D(texels.Length, 4), held.Lane);
+    }
+
+    private SpanOwner<Vector4> Line(int y) {
+        SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(Window.Width, AllocationMode.Clear);
+        Read(y, Window.X, line.Span);
+        return line;
+    }
 
     public Vector4 this[int index] {
         get {
             (int row, int column) = int.DivRem(index, Window.Width);
-            return MaterialTexels.Padded(_rows(row).Slice(column * _stride + _first, Channel.Lanes));
+            Span<Vector4> texel = [Vector4.Zero];
+            Read(Window.Y + row, Window.X + column, texel);
+            return texel[0];
         }
     }
 
     public ReadOnlyMemory2D<float> Lane(int lane = 0) {
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lane, Channel.Lanes);
-        return Channel.Lanes is 1 && !Storage.IsEmpty ? Storage : Copied();
-
-        Memory2D<float> Copied() {
-            Memory2D<float> copied = Allocated(Window, 1);
-            _ = Parallel.For(0, Window.Height, row => _rows(row)[..(Window.Width * _stride)].AsSpan2D(Window.Width, _stride).GetColumn(_first + lane).CopyTo(copied.Span.GetRowSpan(row)));
-            return copied;
-        }
+        Memory2D<float> copied = new float[Window.Height, Window.Width];
+        _ = Parallel.For(0, Window.Height, row => {
+            foreach (LaneSamples held in Samples.Where(samples => samples.Lane == lane))
+                held.Read(Window.Y + row, Window.X, copied.Span.GetRowSpan(row).AsSpan2D(Window.Width, 1), 0);
+        });
+        return copied;
     }
 
     public Vector4 Mean {
         get {
-            Vector256<double> sum = ParallelEnumerable.Range(0, Window.Height).Select(Sum).Aggregate(static (held, next) => held + next) / ((double)Window.Width * Window.Height);
-            return new((float)sum[0], (float)sum[1], (float)sum[2], (float)sum[3]);
+            Vector256<double> mean = ParallelEnumerable.Range(Window.Y, Window.Height).Select(Sum).Aggregate(static (held, next) => held + next) / ((double)Window.Width * Window.Height);
+            return new((float)mean[0], (float)mean[1], (float)mean[2], (float)mean[3]);
+
+            Vector256<double> Sum(int y) {
+                using SpanOwner<Vector4> line = Line(y);
+                Vector256<double> sum = Vector256<double>.Zero;
+                foreach (Vector4 texel in line.Span)
+                    sum += Vector256.WidenLower(texel.AsVector128().ToVector256Unsafe());
+                return sum;
+            }
         }
     }
 
     public PixelStream Stream => new(Extent, Window, new PixelContent.Values(), region => IO.lift(() => PixelExtent.Validated(region.Width, region.Height).Map(size =>
-        new PixelFrame(region.Location, size, Extent, new PixelContent.Values(), block => Pictured(region, block)))));
+        new PixelFrame(region.Location, size, Extent, new PixelContent.Values(), block => {
+            Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
+            pixels.Fill(Vector4.UnitW);
+            for (int row = 0; row < region.Height; row++)
+                Read(region.Y + row, region.X, pixels.Slice(row * region.Width, region.Width));
+        }))));
 
-    public bool Matches(PropertyPlane other)
-        => (Window, Channel.Lanes) == (other.Window, other.Channel.Lanes) && Range == other.Range
-            && ((ReferenceEquals(_rows, other._rows) && _first == other._first) || ParallelEnumerable.Range(0, Window.Height).All(row => Same(other, row)));
+    public bool Matches(PropertyPlane other) {
+        return (Window, Channel.Lanes, Range) == (other.Window, other.Channel.Lanes, other.Range)
+            && (Samples.SequenceEqual(other.Samples) || ParallelEnumerable.Range(Window.Y, Window.Height).All(Same));
 
-    internal void Scatter(int row, int left, Span<material_texel> texels)
-        => Laned(row, left, texels.Length, MemoryMarshal.Cast<material_texel, float>(texels), Unsafe.SizeOf<material_texel>() / sizeof(float), (int)Channel.Property);
-
-    internal void Read(int row, int left, Span<Vector4> values, int into = 0) => Laned(row, left, values.Length, MemoryMarshal.Cast<Vector4, float>(values), 4, into);
-
-    private Vector256<double> Sum(int row) {
-        ReadOnlySpan<float> samples = _rows(row);
-        Vector256<double> sum = Vector256<double>.Zero;
-        for (int column = 0; column < Window.Width; column++)
-            sum += Vector256.WidenLower(MaterialTexels.Padded(samples.Slice(column * _stride + _first, Channel.Lanes)).AsVector128().ToVector256Unsafe());
-        return sum;
+        bool Same(int y) {
+            using SpanOwner<Vector4> own = Line(y);
+            using SpanOwner<Vector4> second = other.Line(y);
+            return own.Span.SequenceEqual(second.Span);
+        }
     }
 
-    private bool Same(PropertyPlane other, int row) {
-        using SpanOwner<Vector4> own = SpanOwner<Vector4>.Allocate(Window.Width, AllocationMode.Clear);
-        using SpanOwner<Vector4> second = SpanOwner<Vector4>.Allocate(Window.Width, AllocationMode.Clear);
-        Read(row, 0, own.Span);
-        other.Read(row, 0, second.Span);
-        return own.Span.SequenceEqual(second.Span);
+    internal XxHash128 Digest(XxHash128 hash) => toSeq(Enumerable.Range(Window.Y, Window.Height)).Fold(hash, (held, y) => {
+        using SpanOwner<Vector4> line = Line(y);
+        held.Append(MemoryMarshal.AsBytes(line.Span));
+        return held;
+    });
+}
+
+internal sealed unsafe class MappedLanes {
+    private readonly string _path;
+    private readonly (DateTime Written, long Length) _state;
+    private readonly Func<int, ReadOnlySpan<byte>> _start;
+    private readonly FrozenDictionary<(material_property Property, int Lane), (ImmutableArray<long> Starts, Func<int, ReadOnlySpan<float>> Rows)> _lanes;
+
+    internal Point DisplayOrigin { get; }
+    internal Map<string, string> Fields { get; }
+
+    internal MappedLanes(string path, Point displayOrigin, Map<string, string> fields, int width, Seq<(material_property Property, int Lane, ImmutableArray<long> Starts)> lanes) {
+        FileInfo state = new(path);
+        using MemoryMappedFile file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, mapName: null, capacity: 0L, MemoryMappedFileAccess.Read);
+        MemoryMappedViewAccessor view = file.CreateViewAccessor(0L, 0L, MemoryMappedFileAccess.Read);
+        (_path, _state, DisplayOrigin, Fields) = (path, (state.LastWriteTimeUtc, state.Length), displayOrigin, fields);
+        _start = length => new ReadOnlySpan<byte>((byte*)view.SafeMemoryMappedViewHandle.DangerousGetHandle(), length);
+        _lanes = lanes.ToFrozenDictionary(static lane => (lane.Property, lane.Lane), lane => (lane.Starts,
+            (Func<int, ReadOnlySpan<float>>)(row => new ReadOnlySpan<float>((byte*)view.SafeMemoryMappedViewHandle.DangerousGetHandle() + lane.Starts[row], width))));
     }
 
-    private void Pictured(Rectangle region, Span<float> block) {
-        Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
-        pixels.Fill(Vector4.UnitW);
-        for (int row = 0; row < region.Height; row++)
-            Laned(region.Y - Window.Y + row, region.X - Window.X, region.Width, block.Slice(4 * row * region.Width, 4 * region.Width), 4);
-    }
+    internal static bool Reaches(string path) => !OperatingSystem.IsWindows() && new DriveInfo(path).DriveType is not DriveType.Network;
+
+    internal PropertyPlane Plane(MaterialChannel channel, PixelExtent extent, Rectangle window, Option<LaneRange> range)
+        => new(channel, extent, window, [.. Enumerable.Range(0, channel.Lanes).Select(lane => range.Match(
+            Some: held => new LaneSamples(lane, window.Location, [window], held.Least[lane], held.Most[lane], _lanes[(channel.Property, lane)].Rows),
+            None: () => new LaneSamples(lane, window.Location, [window], float.NegativeInfinity, float.PositiveInfinity, _lanes[(channel.Property, lane)].Rows).Measured()))]);
+
+    internal bool Holds(Seq<PropertyPlane> planes)
+        => new FileInfo(_path) is { Exists: true } file && (file.LastWriteTimeUtc, file.Length) == _state
+            && planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane.Channel.Property, samples.Lane))).ToFrozenSet().SetEquals(_lanes.Keys);
+
+    internal IO<Unit> Save(FilePath target, Seq<PropertyPlane> planes, (string Held, string Next) header) => IO.lift(() => {
+        File.Copy(_path, target.To(), overwrite: true);
+        using SafeFileHandle file = File.OpenHandle(target.To(), FileMode.Open, FileAccess.ReadWrite);
+        RandomAccess.Write(file, Encoding.UTF8.GetBytes(header.Next), _start((int)_lanes.Values.Min(static lane => lane.Starts[0])).IndexOf(Encoding.UTF8.GetBytes(header.Held)));
+        foreach ((PropertyPlane plane, LaneSamples samples) in planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane, samples)))) {
+            (ImmutableArray<long> starts, Func<int, ReadOnlySpan<float>> rows) = _lanes[(plane.Channel.Property, samples.Lane)];
+            foreach (Rectangle part in ReferenceEquals(samples.Rows, rows) && samples.Gain is 1f && samples.Corner == plane.Window.Location ? [] : samples.Seen) {
+                _ = Parallel.For(part.Top, part.Bottom, y => {
+                    using SpanOwner<float> line = SpanOwner<float>.Allocate(part.Width);
+                    samples.Read(y, part.X, line.Span.AsSpan2D(part.Width, 1), 0);
+                    RandomAccess.Write(file, MemoryMarshal.AsBytes(line.Span), starts[y - plane.Window.Y] + ((long)sizeof(float) * (part.X - plane.Window.X)));
+                });
+            }
+        }
+
+        GC.KeepAlive(this);
+    });
 }

@@ -23,9 +23,12 @@ namespace {
 struct Affine {
     ON_Xform map;
 
-    static auto place(void* context, rhino_point point) -> rhino_point { return std::bit_cast<rhino_point>(static_cast<const Affine*>(context)->map * std::bit_cast<ON_3dPoint>(point)); }
-
-    auto step() -> rhino_morph_definition { return {.kind = rhino_morph_kind_function, .reserved = 0U, .source = {.function = {.context = this, .place = place}}}; }
+    auto step() -> rhino_morph_definition {
+        return {.kind = rhino_morph_kind_function, .reserved = 0U, .source = {.function = {.context = this, .place = [](void* context, rhino_point point) static {
+                                                                                               return std::bit_cast<rhino_point>(
+                                                                                                   static_cast<const Affine*>(context)->map * std::bit_cast<ON_3dPoint>(point));
+                                                                                           }}}};
+    }
 };
 
 struct Owned_morph final : ON_SpaceMorph {

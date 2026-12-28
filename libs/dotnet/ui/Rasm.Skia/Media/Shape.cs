@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Rasm.Skia.Rendering;
@@ -81,7 +82,10 @@ public closed record Shape {
         public override int GetHashCode() => _hash;
     }
 
-    public sealed record Icon(IconGrid Grid, Outlined Outline) : Shape;
+    public sealed record Icon(IconGrid Grid, Outlined Outline) : Shape {
+        [Description("Drawn the other way round from right to left")]
+        public bool Mirrors { get; init; }
+    }
 
     public sealed record Placed(Shape Inner, SKRect Unit) : Shape;
 

@@ -72,8 +72,6 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
     public HashSet<Key> Chosen { get; init; }
     public bool LivePreview { get; init; }
 
-    private CommandButton<TState> Buttons => new(State) { Badges = Badges, LivePreview = LivePreview };
-
     internal static Toolbar<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
         => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
 
@@ -85,7 +83,11 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         StyleLength gap = stated.Gap.IfNone(Gap.Row);
         UnitPoint align = stated.Align.IfNone(UnitPoint.Start);
         bool even = stated.UniformWidth.IfNone(noneValue: false);
-        Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State), grouping).Map(entry => Prepared(entry.Entry, entry.Separated, grouping)).Strict();
+        CommandButton<TState> buttons = new(State) { Badges = Badges, LivePreview = LivePreview, Grouping = grouping };
+        Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State), grouping).Map(held => {
+            (Option<IO<Unit>> preview, Func<LabelPresentation, View> draw) = buttons.Prepared(held.Entry.Row);
+            return new Slot(held.Entry, held.Separated, preview, draw);
+        }).Strict();
         Interaction.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Preview)), LivePreview);
         ElementStyle style = ElementStyle.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(LengthProperty.Gap, gap)] });
         return (shown == LabelPresentation.Synchronized, Axis == PhysicalAxis.Horizontal) switch {
@@ -109,7 +111,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
         View Overflowed(LabelPresentation labels) => Toolbar(new Overflowing(Axis, slots.Map(slot => Draw(slot, labels, withDivider: true)), hidden => Tabs.Overflow(() => {
             HashSet<Key> keys = toHashSet(hidden);
-            return Buttons.Menu(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
+            return buttons.Menu(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
                 .Map(static slot => (slot.Entry.Scope, slot.Entry.Section, slot.Entry.Row))));
         }, context.Format.Culture)) {
             From = stated.CollapseFrom.IfNone(CollapseEnd.End),
@@ -156,40 +158,6 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
                     var nested => (Items: held.Items + nested.Map((item, index) => (item.Entry, Separated: index is 0 ? !held.Items.IsEmpty : item.Separated)), LastGroup: true),
                 }
                 : (Items: held.Items.Add((entry, held.LastGroup)), LastGroup: false)).Items;
-
-    private Slot Prepared(CommandEntry<TState> entry, bool separated, GroupPresentation grouping) {
-        Option<string> badge = State.Targets.Head.Bind(target => Badges(target, entry.Identity));
-        return entry.Row switch {
-            Command<TState> command => Action(command, CommandState.Resolve(command, State)),
-            Field<TState> or Display<TState> => new(entry, separated, None, labels => Badged(Labeled(labels).Drawn(entry.Row))),
-            Group<TState> group => Grouped(group),
-        };
-
-        CommandButton<TState> Labeled(LabelPresentation labels) => Buttons with { Labels = labels };
-
-        Slot Action(Command<TState> command, CommandState<TState> resolved) => new(entry, separated, resolved.PreviewAction, labels => Labeled(labels).Action(command, resolved, badge));
-
-        View Badged(View control) => badge.Map<View>(mark => new Layers(control with {
-            Key = None,
-            Accessibility = control.Accessibility with { Label = AccessibilityProperties.Joined(Seq(control.Accessibility.Label || entry.Row.Name, Some(mark)).Somes()) },
-        }, CommandAppearance.Overlay(mark)) { BoxSizing = control.BoxSizing }).IfNone(control);
-
-        Slot Grouped(Group<TState> group) {
-            Seq<Row<TState>> members = entry.Members(group, State).Map(static child => child.Row).Strict();
-            return (grouping.Map(inline: group.Name.IsNone, separated: false, dropdown: false, split: true) ? Buttons.Lead(members) : None).Match(
-                Some: lead => new Slot(entry, separated, lead.State.Preview, labels => {
-                    View leading = Labeled(labels).Action(lead.Command, lead.State, badge);
-                    return Buttons.Held(group, lead.Command, members, grouping == GroupPresentation.Split
-                        ? new Flex(PhysicalAxis.Horizontal, leading, new Opening(CommandAppearance.Chevron(90f), () => Buttons.Menu(members)) {
-                            Key = Slots.Overflow,
-                            Style = StyleRole.Button,
-                            Accessibility = CommandAppearance.Spoken(group with { Name = group.Name || lead.Command.Name }, AccessibilityRole.MenuButton, None, None),
-                        }) { Align = UnitPoint.Center }
-                        : leading);
-                }),
-                None: () => new Slot(entry, separated, None, labels => Labeled(labels).Opened(group, members, badge)));
-        }
-    }
 
     // --- [COMMANDS]
 

@@ -36,7 +36,7 @@ typedef struct rhino_grip_xform {
 
 // --- [EDITING]
 
-[[gnu::nothrow]] rhino_status rhino_grips_drag(uint32_t document, rhino_uuid viewport, rhino_line pointer, rhino_vector delta, const uint32_t* _Nullable grips, size_t count);
+[[gnu::nothrow]] rhino_status rhino_grips_drag(uint32_t document, rhino_uuid viewport, rhino_line pointer, rhino_vector delta, const uint32_t* _Nullable grips, size_t count, int32_t* refused);
 
 // --- [CONTROL_POINTS]
 

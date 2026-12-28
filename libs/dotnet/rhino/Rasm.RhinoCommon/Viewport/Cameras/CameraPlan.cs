@@ -158,7 +158,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
                 Behaving(camera.Key, Cameras.Filter(peer => Near(peer.Position, camera.Position)).Map(static peer => peer.Key))));
         return new Layers([
             .. Model.Map<View>(static image => new Image(image).Grown()).ToSeq(),
-            new Plotted(plane, (fields + traces + keyed + cameras).Map<Positioned>(static view => view) + Legend()) { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) },
+            new Plotted(plane, (fields + traces + keyed + cameras).Map<Positioned>(static view => view) + Legend()) { Width = Sizing.Fill, Height = Sizing.Fill },
             .. Stations.Map<View>(stations => new Interaction.Drag<Seq<Vector2>>(OnPlan(stations), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
         ]).Grown();
 

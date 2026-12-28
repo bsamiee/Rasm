@@ -71,8 +71,8 @@ public class DisplayListBenchmarks {
                     let state = new WidgetState<BaySpan>(snapshot, source.Write, document, units, None, None, None, history, fonts)
                     select (Build(state), state)
                 from first in defined
-                from peer in WidgetPeer<BaySpan>.Mount(drawn, document, first, defined, Atom(Seq<CameraPicture>()), Atom(HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>()),
-                    unitIO, store, static (_, _) => { })
+                from cameras in CameraPresentation.Open(document)
+                from peer in WidgetPeer<BaySpan>.Mount(drawn, document, first, defined, cameras, unitIO, store, static (_, _) => { })
                 select (peer, peer.Widget, store)),
             (prepared, cancellation) => {
                 (_peer, _shown, _store) = prepared;

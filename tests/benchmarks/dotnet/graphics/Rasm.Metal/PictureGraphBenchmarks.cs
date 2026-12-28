@@ -1,6 +1,7 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.Editing.Values;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -18,7 +19,7 @@ namespace Rasm.Metal.Benchmarks;
 [BenchmarkCategory("Metal", "PictureGraph")]
 public class PictureGraphBenchmarks {
     private Picture? _pass;
-    private Seq<Picture.Measured> _readings;
+    private Seq<KernelResource> _readings;
     private HashMap<UInt128, UInt128> _contents;
     private GpuSupport? _support;
     private int _expectedNodes;
@@ -75,15 +76,15 @@ public class PictureGraphBenchmarks {
         }));
     }
 
-    private static (Picture Root, Seq<Picture.Measured> Readings) RetainedLook(int stages) {
+    private static (Picture Root, Seq<KernelResource> Readings) RetainedLook(int stages) {
         EffectContext context = new(PixelExtent.Reference, Gamut.Acescg, DisplayDevice.DisplayP3) { Depth = OutputDepth.UInt8 };
         Picture root = Plates.Look(stages).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run().Root;
-        HistogramScale scale = HistogramScale.Highlights.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
-        Seq<Picture.Measured> readings = [
-            new(root, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.Acescg)),
-            new(root, new Measurement.Percentiles(0.01f, 0.99f, Gamut.Acescg)),
-            new(root, new Measurement.Clipping(new LevelRange(0.01f, 0.99f))),
-            new(root, new Measurement.Histogram(scale)),
+        HistogramScale scale = HistogramScale.Highlights(binsPerStop: 16, topStop: 8).ThrowIfFail();
+        Seq<KernelResource> readings = [
+            new Picture.Measured(root, new Measurement.Luminance(FrameStatistic.MeanColor) { Working = Gamut.Acescg }),
+            new Picture.Measured(root, new Measurement.Percentiles(Fraction.Create(0.01f), Fraction.Create(0.99f)) { Working = Gamut.Acescg }),
+            new Picture.Measured(root, new Measurement.Clipping(new LevelRange(0.01f, 0.99f))),
+            new Picture.Measured(root, new Measurement.Histogram(scale) { Working = Gamut.Acescg }),
         ];
         return (root, readings);
     }

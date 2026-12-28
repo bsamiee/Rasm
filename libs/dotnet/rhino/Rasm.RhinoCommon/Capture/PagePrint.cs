@@ -158,7 +158,7 @@ public sealed record PagePrint {
             from doc in Calls.Of(() => page.Document)
             from pens in SectionPens.Of(doc, page)
             from thinned in IO.lift(() => toHashMap(pens.Held.Map(pen => (pen.Object, Seq(AttributeSteps.SectionStyle(doc, Reduced(pen.Style, pen.Width, standard)))))))
-            from value in thinned.IsEmpty ? body : StyleHolds.Within(doc, new StyleOverride(Objects: thinned), new HoldScope(), body)
+            from value in thinned.IsEmpty ? body : new StyleOverride(Objects: thinned).Within(doc, body)
             select value).OnMainThread;
 
     private SectionStyle Reduced(SectionStyle style, double width, double standard) {

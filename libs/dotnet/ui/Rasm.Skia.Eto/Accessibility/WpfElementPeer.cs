@@ -44,8 +44,8 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     internal Unit Changed(AccessibilityNode prior, QuantityFormat priorFormat, AccessibilityChangeKind details) {
         Option<TextSession> entering = _surface.Entering;
         QuantityFormat format = _surface.Tree.Format;
-        const AccessibilityChangeKind Words = AccessibilityChangeKind.Value | AccessibilityChangeKind.Text | AccessibilityChangeKind.Range;
-        ChangedProperty(AccessibilityChangeKind.Label | AccessibilityChangeKind.Value, AutomationElementIdentifiers.NameProperty, held => held.Name(entering).ValueUnsafe());
+        const AccessibilityChangeKind Words = AccessibilityChangeKind.Value | AccessibilityChangeKind.Text | AccessibilityChangeKind.Range | AccessibilityChangeKind.Live;
+        ChangedProperty(AccessibilityChangeKind.Label | AccessibilityChangeKind.Value | AccessibilityChangeKind.Live, AutomationElementIdentifiers.NameProperty, held => held.Name(entering).ValueUnsafe());
         ChangedProperty(AccessibilityChangeKind.Help | AccessibilityChangeKind.Validation, AutomationElementIdentifiers.HelpTextProperty, static held => held.Properties.Description.ValueUnsafe());
         ChangedProperty(AccessibilityChangeKind.Validation | AccessibilityChangeKind.Live, AutomationElementIdentifiers.ItemStatusProperty, static held => held.Properties.Status.ValueUnsafe());
         ChangedProperty(AccessibilityChangeKind.Validation, AutomationElementIdentifiers.IsRequiredForFormProperty, static held => held.Properties.Required);
@@ -188,7 +188,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             PatternInterface.RangeValue => Node.Role != AccessibilityRole.ScrollArea && Range.IsSome,
             PatternInterface.Scroll => Node.Role == AccessibilityRole.ScrollArea && Node.Properties.Orientation.IsSome && Range.IsSome,
             PatternInterface.ScrollItem => CanScrollIntoView,
-            PatternInterface.Value => Readable || Node.Properties.Value.IsSome,
+            PatternInterface.Value => Text is var text && (text.Navigable || (text.Content || Node.Properties.Value).Exists(said => Node.Name(_surface.Entering) != Some(said))),
             PatternInterface.Text => Readable,
             PatternInterface.ExpandCollapse => Node.Properties.Expanded.IsSome && (ExpandAction(wanted: true) || ExpandAction(wanted: false)).IsSome,
             PatternInterface.Selection => Node.SelectsItems,
@@ -287,8 +287,8 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     private void SelectItem(SelectionChange change) {
         RequireEnabled();
-        InputEvent selected = _surface.Tree.Select(path, change).IfNone(static () => throw new InvalidOperationException(nameof(ISelectionItemProvider)));
-        ignore((change != SelectionChange.Replace && Node.Selected == (change == SelectionChange.Include)) || Send(selected));
+        if (!_surface.Tree.CanSelect(path, change)) throw new InvalidOperationException(nameof(ISelectionItemProvider));
+        ignore(_surface.Tree.Select(path, change).Exists(Send));
     }
 
     private bool SelectionItem => Node.Role.Selectable && (Node.CanSelect || Node.Selected) && SelectionOwner.IsSome;

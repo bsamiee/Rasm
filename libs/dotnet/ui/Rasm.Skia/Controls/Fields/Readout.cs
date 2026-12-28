@@ -44,7 +44,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
                 @default: static (held, _) => held.Text,
                 meter: static held => new Flex(PhysicalAxis.Horizontal, held.Readout.Metered(held.Figures, ValueTrack.Bar, None), held.Text) {
                     Align = UnitPoint.Center,
-                    BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                    Width = Sizing.Fill,
                 },
                 gauge: static held => held.Readout.Metered(held.Figures, ValueTrack.Dial, held.Text with { Style = new(StyleRole.Stat) { States = held.Readout.Value.States } }) with {
                     Accessibility = new() { Role = AccessibilityRole.ProgressBar },

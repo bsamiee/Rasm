@@ -41,10 +41,10 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
             ]));
     }
 
-    public static LutSpace AgX(Lut3D compensation)
+    internal static LutSpace AgX(Lut3D compensation)
         => new(
             ColorEncoding.Linear(Gamut.EGamut),
-            ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation, LutInterpolation.Tetrahedral), Filmic.Back, s_formed]),
+            ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation), Filmic.Back, s_formed]),
             s_unformed);
 
     public ColorTransform Around(ColorEncoding working, ColorTransform step) => ColorTransform.Of([working.To(Encoding), Into, step, Back, Encoding.To(working)]);
@@ -63,9 +63,9 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
            })
            let lattice = new Picture.Point(cube, ColorTransform.Of([Back, Encoding.To(linear)]))
            from read in renderer.Rendered(new Picture.Point(graded(lattice), linear.To(target)), extent)
-           from table in IO.lift(Lut3D.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
+           from table in IO.lift(ColorTransform.Cube.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
            from shaper in Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : Shaper(renderer).Map(static curve => Seq(curve))
-           select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
+           select ColorTransform.Of(shaper.Add(table));
 
     private IO<ColorTransform> Shaper(IRenderer renderer)
         => from ends in IO.lift(PixelExtent.Validated(2, 1))

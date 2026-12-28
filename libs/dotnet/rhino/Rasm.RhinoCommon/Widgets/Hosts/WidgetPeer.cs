@@ -19,6 +19,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
@@ -35,6 +36,7 @@ internal abstract unsafe class WidgetPeer : IDisposable {
     internal abstract IO<rhino_status> On(rhino_display_event raised);
     internal abstract rhino_status Adopted(uint hovered, ulong definition);
     internal abstract rhino_status Patterned(ulong definition, uint part, uint primitive, uint fill, DisplayPipeline pipeline);
+    internal abstract Fin<rhino_status> Pictured(rhino_picture_request asked, DisplayPipeline pipeline, rhino_picture_frame* shown);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     protected static rhino_status Raised(void* context, rhino_display_event* raised) => Native.Dispatch<WidgetPeer>(context,
@@ -43,6 +45,10 @@ internal abstract unsafe class WidgetPeer : IDisposable {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     protected static rhino_status Paint(void* context, ulong definition, uint part, uint primitive, uint fill, CRhinoDisplayPipeline* pipeline)
         => Native.Dispatch<WidgetPeer>(context, peer => peer.Patterned(definition, part, primitive, fill, BorrowedPipeline((nint)pipeline)));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    protected static rhino_status Picture(void* context, rhino_picture_request* asked, rhino_picture_frame* shown)
+        => Native.Dispatch<WidgetPeer>(context, peer => peer.Pictured(*asked, BorrowedPipeline((nint)asked->pipeline), shown));
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern DisplayPipeline BorrowedPipeline(nint pipeline);
@@ -88,8 +94,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     WidgetSource<TState>.State source,
     RhinoDoc document,
     IO<(Widget Widget, WidgetState<TState> State)> defined,
-    Atom<Seq<CameraPicture>> pictures,
-    Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness,
+    CameraPresentation cameras,
     IO<Unit> retire,
     Func<IO<Unit>, IO<Unit>> serialize,
     EnvIO scope,
@@ -159,7 +164,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             Some: facts => facts.flags.HasFlag(rhino_display_presentation_flags.attached)
                 ? IO.pure(Some(!facts.flags.HasFlag(rhino_display_presentation_flags.staged) && facts.definition == _nativeDefinition
                     && _mount.Value.Shown.Exists(frame => ReferenceEquals(frame.Request, request) && !frame.Authored.AwaitingSamples
-                        && CameraPicture.ReadyIn(frame.Pictures, viewport, readiness.Value))))
+                        && cameras.ReadyIn(viewport))))
                 : source.Host is WidgetHost.Overlay { Restricted: true } && !_attached.Value.Keys.Any(port => port.Runtime == facts.viewport_serial)
                     ? source.Host.Presentation(viewport, () => ReferenceEquals(_requested, request), static _ => false)
                     : IO.pure(Option<bool>.None),
@@ -171,11 +176,11 @@ internal sealed unsafe class WidgetPeer<TState>(
     // --- [LIFECYCLE]
 
     internal static IO<WidgetPeer<TState>> Mount(WidgetSource<TState>.State source, RhinoDoc document, (Widget Widget, WidgetState<TState> State) first,
-        IO<(Widget Widget, WidgetState<TState> State)> define, Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness,
+        IO<(Widget Widget, WidgetState<TState> State)> define, CameraPresentation cameras,
         IO<Unit> retire, Store<TState> store, Action<Widget, WidgetState<TState>> adopted)
         => Scopes.Serialized(serialize =>
             from scope in IO.env
-            let peer = new WidgetPeer<TState>(source, document, define, pictures, readiness, retire, serialize, scope, store, adopted)
+            let peer = new WidgetPeer<TState>(source, document, define, cameras, retire, serialize, scope, store, adopted)
             from shown in peer.Add(first)
             from attached in peer.Attached
             from published in IO.lift(() => adopted(first.Widget, first.State))
@@ -188,13 +193,13 @@ internal sealed unsafe class WidgetPeer<TState>(
     private IO<Unit> Closed
         => (IO.lift(() => {
             Volatile.Write(ref _closing, true);
-            _ = (_focus.Release(), _field.Release(), Pointed(None), pictures.Swap(static _ => []));
-        }) >> _captures.ValueIO.Bind(held => held.Keys.IterM(hold => Interrupted(hold).Map(unit).Ensuring(Canceled(hold).Map(unit))))).OnMainThread;
+            _ = (_focus.Release(), _field.Release(), Pointed(None));
+        }) >> cameras.Adopt([]).Bind(_ => _captures.ValueIO.Bind(held => held.Keys.IterM(hold => Interrupted(hold).Map(unit).Ensuring(Canceled(hold).Map(unit))))).OnMainThread;
 
     private IO<Unit> Add((Widget Widget, WidgetState<TState> State) initial)
         => from first in Lower(initial, _requested)
            from registered in Native.Register(typeof(TState), this, (session, context, list) =>
-               first.List.Add(session, new rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context, paint = &Paint }, list))
+               first.List.Add(session, new rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context, paint = &Paint, picture = &Picture }, list))
                .Ensuring(outcome => when(outcome.IsFail, IO.lift(() => Reclaim(first.List))).As())
            from held in _mount.SwapIO(current => (current.Shown, current.Pending, registered, current.Sending))
            from installed in IO.lift(() => Publish(first, notify: false))
@@ -244,39 +249,15 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private rhino_status Publish(Definition fresh, Option<uint> hovered = default, bool notify = true) {
         Option<Definition> prior = _mount.Value.Shown;
-        Seq<CameraPicture> exposed = pictures.Value;
         ignore(_mount.Swap(current => (Some(fresh), None, current.Handle, current.Sending)));
-        bool CurrentPicture() => !Volatile.Read(ref _closing) && _mount.Value.Shown.Exists(frame => ReferenceEquals(frame, fresh));
-        Func<DisplayPipeline, DrawFrameStages, Seq<CameraAperture>, IO<Unit>> apertures = (pipeline, stage, rows)
-            => IO.lift(CurrentPicture).Bind(current => current
-                ? Native.Call<Unit>(pipeline, (session, _) => PublishedApertures(session, fresh.List, pipeline, stage, rows))
-                    | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined), static _ => unitIO)
-                : unitIO);
-
-        _ = exposed.IsEmpty && fresh.Pictures.IsEmpty ? unit : ignore(pictures.Swap(_ => fresh.Pictures.Map(picture => picture with {
-            Published = apertures,
-            Serves = pipeline => CurrentPicture() && ShowsPicture(pipeline),
-        }).Strict()));
-        ignore(when(!Paintings.SamePictures(exposed, fresh.Pictures), MainLoop.Post(
+        ignore(cameras.Adopt(fresh.Pictures).Bind(changed => when(changed, MainLoop.Post(
             IO.lift(() => _mount.Value.Handle.pool is not 0u).Bind(active => when(active, Commits.Drawn(document,
-                (exposed + fresh.Pictures).Exists(static picture => picture.Projection is PictureProjection.Standing or PictureProjection.Worn)
-                    ? new Redraw.AllViews(Deferred: true)
-                    : new Redraw.Overlays(), unitIO)).As()))).As().RunSafe());
+                fresh.Pictures.ForAll(static picture => picture.Projection.Flat) ? new Redraw.Overlays() : new Redraw.AllViews(Deferred: true), unitIO)).As()))).As()).RunSafe());
         ignore(hovered.Map(part => Pointed(fresh.List.Part(part).Bind(static row => row.HoverKey))));
         _ = _focus.Retain((viewport, key) => Serves(viewport) && fresh.List.Focuses(viewport, key));
         _ = prior.Map(static held => held.List).Map(Recycled).IfNone(unit);
         return (notify ? fun(fresh.Notify)() : unit).Return(rhino_status.done);
     }
-
-    private bool ShowsPicture(DisplayPipeline pipeline)
-        => pipeline.Viewport is { Id: var id, ParentView: var view } && (pipeline.IsCapturing
-            ? source.Host switch {
-                WidgetHost.Overlay { Restricted: true } => _attached.Value.Keys.Any(port => port.Id == id
-                    && (view?.Document is not { } owner || port.Document == owner.RuntimeSerialNumber)),
-                WidgetHost.Overlay overlay => view is null || overlay.Includes(view),
-                WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn
-                    => view?.Document?.RuntimeSerialNumber == _documentSerial,
-            } : Serves(id, view?.Document?.RuntimeSerialNumber ?? 0u));
 
     internal override rhino_status Patterned(ulong definition, uint part, uint primitive, uint fill, DisplayPipeline pipeline)
         => !Volatile.Read(ref _closing) && _nativeDefinition == definition
@@ -284,32 +265,16 @@ internal sealed unsafe class WidgetPeer<TState>(
                 .Exists(pattern => pipeline.DrawPattern(Seq(pattern.Mesh), pattern.Material, Native.Argb(new rhino_color { argb = fill })).IsSucc)
             ? rhino_status.done : rhino_status.declined;
 
-    private rhino_status PublishedApertures(rhino_session* session, DisplayList list, DisplayPipeline pipeline, DrawFrameStages stage, Seq<CameraAperture> apertures) {
-        Seq<(CameraAperture Area, (uint Part, ulong Identity, uint Primitive) Target)> accepted = apertures.Filter(Paintings.CanEdit)
-            .Choose(area => list.Aperture(area).Map(target => (area, target))).Strict();
-        rhino_display_aperture[] rows = [.. accepted.Zip(accepted.Scan(0u, static (first, row) => first + (uint)row.Area.Vertices.Count),
-            static (row, first) => new rhino_display_aperture {
-                part_id = row.Target.Identity, part = row.Target.Part, primitive = row.Target.Primitive,
-                vertices = new rhino_range { first = first, count = (uint)row.Area.Vertices.Count },
-                flags = (row.Area.Sheet.IsSome ? rhino_display_aperture_flags.world : rhino_display_aperture_flags.none)
-                    | (row.Area.Vertices.ForAll(static vertex => vertex.Depth.IsSome) ? rhino_display_aperture_flags.depth : rhino_display_aperture_flags.none),
-            })];
-        rhino_display_aperture_vertex[] vertices = [.. accepted.Bind(static row => row.Area.Vertices.Map(vertex => new rhino_display_aperture_vertex {
-            device = new Vector2d(vertex.Device.X, vertex.Device.Y),
-            source = new Vector2d(vertex.Image.X, vertex.Image.Y),
-            world = row.Area.Sheet.Map(sheet => sheet.PointAt(vertex.Image)).IfNone(Point3d.Unset),
-            depth = vertex.Depth.IfNone(0d),
-            reciprocal_w = 1d / vertex.W,
-        }))];
-        fixed (rhino_display_aperture* rowsAt = rows)
-        fixed (rhino_display_aperture_vertex* verticesAt = vertices) {
-            rhino_display_apertures published = new() {
-                rows = rowsAt, row_count = (nuint)rows.Length, vertices = verticesAt, vertex_count = (nuint)vertices.Length, definition = _nativeDefinition,
-                stage = stage == DrawFrameStages.PostDrawObjects ? rhino_pipeline_stage_flags.middleground
-                    : stage == DrawFrameStages.DrawForeGround ? rhino_pipeline_stage_flags.foreground : rhino_pipeline_stage_flags.overlays,
-            };
-            return HostNative.rhino_display_list_apertures_set(session, _mount.Value.Handle, (CRhinoDisplayPipeline*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), &published);
-        }
+    internal override Fin<rhino_status> Pictured(rhino_picture_request asked, DisplayPipeline pipeline, rhino_picture_frame* shown) {
+        Option<(MetalFrameInfo, nint, SKRect)> placed = asked.pass is null ? None : Some((new MetalFrameInfo(*asked.frame, *asked.pass), (nint)asked.frame->device,
+            new SKRect((float)asked.area.Min.X, (float)asked.area.Min.Y, (float)asked.area.Max.X, (float)asked.area.Max.Y)));
+        Option<CameraPicture> picture = Volatile.Read(ref _closing) || _nativeDefinition != asked.definition ? None : _mount.Value.Shown.Bind(frame => frame.List.Picture(asked.primitive));
+        return Session.Run(picture.Traverse(held => cameras.Answered(held, pipeline, placed)).As()).Map(answer => answer.Flatten().Match(
+            Some: found => {
+                *shown = found.Picture.Lowered(found.Depth);
+                return rhino_status.done;
+            },
+            None: static () => rhino_status.declined));
     }
 
     private Unit Recycled(DisplayList spent) => ignore(Interlocked.CompareExchange(ref _spare, spent.Cleared(), comparand: null));
@@ -333,7 +298,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         => from presence in IO.pure(held.State.Presence)
            from environment in StyleEnvironment.Of(held.State.Theme, _environment.Value)
            from kept in _environment.SwapIO(_ => Some(environment))
-           from available in readiness.ValueIO
+           from available in cameras.Ready.ValueIO
            from placed in _paintings.Mounted(held.Widget, held.State.Theme, source.Session, available)
            let widget = placed.Widget
            from shadows in environment.Rasters(widget.Styles(presence.StyleSheet), Density(widget))
@@ -741,7 +706,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         _ = (_focus.Release(), _field.Release());
         (Option<Definition> shown, Option<Definition> pending, _, _) = _mount.Value;
         _ = (_mount.Swap(static _ => default), Interlocked.Exchange(ref _spare, value: null), _environment.Swap(static _ => None),
-            pictures.Swap(static _ => []), Pointed(None));
+            Pointed(None));
         _ = shown.Iter(static frame => ignore(frame.List.Cleared())).Return(pending.Iter(static frame => ignore(frame.List.Cleared())));
     }
 }

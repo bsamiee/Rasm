@@ -85,7 +85,7 @@ internal static class QueuePlanning {
                     static view => view with { ShowViewport = false })).Stretched(PhysicalAxis.Horizontal)).ToSeq(),
             PanelLayout.Rule]) {
             Gap = Gap.Inner,
-            BoxSizing = new BoxSizing(wide ? PanelInterface.Fixed(205f) : Sizing.Fill, Sizing.Content),
+            Width = wide ? PanelInterface.Fixed(205f) : Sizing.Fill,
         };
         Field<QueuedRender, RenderSize> sizes = ViewRows.SizeField(workspace);
         View views = ViewRows.Listed(form, ViewRows.Entries, entry => {

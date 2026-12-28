@@ -5,14 +5,12 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
-using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
-using Rasm.Skia.AppKit;
 using Rasm.Skia.Controls.Images;
 using Rhino;
 using Rhino.Display;
@@ -54,7 +52,6 @@ internal closed record MaterialTile {
     }
 
     private const int LookPixels = 512;
-    private static readonly SKColorSpace s_linear = SKColorSpace.CreateSrgbLinear();
 
     internal Key Key
         => this switch {
@@ -165,15 +162,31 @@ internal closed record MaterialTile {
     // --- [LOOKS]
 
     internal IO<Appearance> Look(RhinoDoc doc)
-        => MaterialBake.InBackground(this switch {
-            Stored { Entry: { Finish.IsNone: true } entry } => Surface(doc, entry),
-            _ => IO.lift(Design.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity)).Bind(design => DesignMaterial.Resolve(design, doc))
-                .Bind(design => (from library in MetalMaterials.For(design)
-                                 from extent in IO.lift(PixelExtent.Validated(LookPixels, LookPixels))
-                                 from frame in use(library.Scenes.Draw(MaterialScene.Swatch(design, design.Width, extent), extent))
-                                 from picture in frame.Pixels
-                                 select picture).Bracket().Bind(picture => Measured(picture, Some(design.Width)))),
-        });
+        => MaterialBake.InBackground(this is Stored { Entry: { Finish.IsNone: true } entry } ? Surface(doc, entry)
+            : Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width))));
+
+    private Option<SavedDesign> Earlier => this is Saved { Preset.Value: var held } ? held.ToOption() : None;
+
+    internal IO<(Option<Appearance> Look, Option<string> Picture)> Kept(RhinoDoc doc)
+        => Earlier.Filter(static saved => saved.Picture.IsSome).Map(static saved => IO.pure((saved.Look, saved.Picture))).IfNone(() => DesignMaterial.Forming.IsSucc
+            ? MaterialBake.InBackground(from sample in Sample(doc)
+                                        from look in Measured(sample.Picture, Some(sample.Width))
+                                        from picture in SavedDesigns.Encoded(sample.Picture)
+                                        select (Some(look), Some(picture)))
+            : IO.pure((Earlier.Bind(static saved => saved.Look) || Given, Option<string>.None)));
+
+    private IO<(PixelFrame Picture, UnitsNet.Length Width)> Sample(RhinoDoc doc)
+        => from design in IO.lift(Design.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity))
+           from resolved in DesignMaterial.Resolve(design, doc)
+           from extent in IO.lift(PixelExtent.Validated(LookPixels, LookPixels))
+           from picture in Lit(resolved, new DesignPicture(resolved.Width, extent))
+           select (picture, resolved.Width);
+
+    private static IO<PixelFrame> Lit(MaterialDesign design, DesignPicture asked)
+        => from forming in IO.lift(static () => DesignMaterial.Forming)
+           from drawn in forming.Picture(design, asked)
+           from picture in IO.lift(drawn.ToFin(Errors.Cancelled))
+           select picture;
 
     private static IO<Appearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
         => IO.lift(() => Appearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
@@ -198,7 +211,8 @@ internal closed record MaterialTile {
             Stored { Entry: var entry } => Picture(state, new Candidate(Some(entry), entry.Finish.Map<MaterialAppearance>(static finish => finish), Some(entry.Name)), None)
                 .IfNone(() => Thumbnail(state.Document, entry)),
             Saved or Stock or Layered => new ItemPicture.Live((Content, state.Bench.Gallery.Width, state.Bench.Revision), size =>
-                IO.lift(Design.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity)).Bind(design => Drawn(state, design, size))),
+                Earlier.Bind(static saved => saved.Picture).Filter(static _ => DesignMaterial.Forming.IsFail).Map(static kept => IO.lift(() => SavedDesigns.Decoded(kept)))
+                    .IfNone(() => IO.lift(Design.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity)).Bind(design => Drawn(state, design, size)))),
         };
 
     internal static Option<ItemPicture.Live> Picture(StudioState state, Candidate candidate)
@@ -206,6 +220,7 @@ internal closed record MaterialTile {
 
     private static Option<ItemPicture.Live> Picture(StudioState state, Candidate candidate, Option<Key> edited)
         => (candidate.Appearance.Bind(static appearance => Optional(appearance as MaterialFinish)), candidate.Entry) switch {
+            (_, { IsSome: true } entry) when DesignMaterial.Forming.IsFail => entry.Map(stored => Thumbnail(state.Document, stored)),
             ( { IsSome: true } finish, var entry) => finish.Map(held => new ItemPicture.Live(
                 (held.Design, state.Bench.Gallery.Width, entry.Map(static stored => stored.Hash), state.Bench.Revision), size => Drawn(state, held.Design, size, edited))),
             (_, var entry) => entry.Map(stored => Thumbnail(state.Document, stored)),
@@ -219,13 +234,10 @@ internal closed record MaterialTile {
             select picture).Bracket().OnMainThread);
 
     private static IO<Rasm.Skia.Media.ImageSource> Drawn(StudioState state, MaterialDesign design, SKSizeI size, Option<Key> edited = default)
-        => (from resolved in DesignMaterial.Resolve(design, state.Document)
-            from library in MetalMaterials.For(resolved)
-            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-            let scene = MaterialScene.Swatch(resolved, state.Bench.Gallery.Width, extent)
-            from frame in use(edited.Match(
-                Some: key => library.Scenes.Follow((state.Document.RuntimeSerialNumber, key, extent), scene, extent).Bind(static drawn => IO.lift(drawn.ToFin(Errors.Cancelled))),
-                None: () => library.Scenes.Draw(scene, extent)))
-            from picture in IO.lift(() => MetalImages.Backed(frame.Picture.Texture, frame, s_linear))
-            select picture).BracketFail();
+        => from resolved in DesignMaterial.Resolve(design, state.Document)
+           from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+           from shown in MaterialBake.InBackground(Lit(resolved, new DesignPicture(state.Bench.Gallery.Width, extent) {
+               Subject = edited.Map<object>(key => (state.Document.RuntimeSerialNumber, key, extent)),
+           }).Bind(static picture => IO.lift(() => picture.Shown)))
+           select shown;
 }

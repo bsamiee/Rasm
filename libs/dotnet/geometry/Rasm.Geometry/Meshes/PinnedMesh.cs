@@ -5,12 +5,6 @@ namespace Rasm.Geometry.Meshes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public partial struct mesh_frame {
-    public static mesh_frame Of(Matrix4x4 frame) => new() {
-        x = new(frame.M11, frame.M12, frame.M13), y = new(frame.M21, frame.M22, frame.M23), z = new(frame.M31, frame.M32, frame.M33), origin = frame.Translation,
-    };
-}
-
 public sealed unsafe class PinnedMesh : IDisposable {
     private readonly MemoryHandle[] _pins;
 
@@ -22,7 +16,7 @@ public sealed unsafe class PinnedMesh : IDisposable {
         Mesh = mesh;
         _pins = [
             mesh.Positions.Pin(), mesh.Triangles.Pin(), mesh.Normals.Corners.Pin(), mesh.Coordinates.Corners.Pin(), mesh.Slots.Pin(), mesh.Parts.Pin(),
-            new ReadOnlyMemory<mesh_frame>([mesh_frame.Of(mesh.Frame)]).Pin(),
+            new ReadOnlyMemory<mesh_frame>([FrameOf(mesh.Frame)]).Pin(),
         ];
         Body = new() {
             positions = (Vector3*)_pins[0].Pointer,
@@ -36,6 +30,10 @@ public sealed unsafe class PinnedMesh : IDisposable {
             frame = (mesh_frame*)_pins[6].Pointer,
         };
     }
+
+    public static mesh_frame FrameOf(Matrix4x4 frame) => new() {
+        x = new(frame.M11, frame.M12, frame.M13), y = new(frame.M21, frame.M22, frame.M23), z = new(frame.M31, frame.M32, frame.M33), origin = frame.Translation,
+    };
 
     public void Dispose() {
         foreach (ref MemoryHandle pin in _pins.AsSpan()) pin.Dispose();

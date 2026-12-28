@@ -1,3 +1,4 @@
+using MaterialStudio.Editing;
 using Rasm.Drafting;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -39,6 +40,8 @@ internal sealed record ViewedMaterial(MaterialResolution Found, MaterialResoluti
             (true, false, true) => string.Create(LocalText.Culture,
                 $"{found}. It has {Ready.Held.Width:N0} texels and needs {Needed(allowance):N0}. A repeat of {state.Units.Format(Ready.Width * Quantities.Exact(Narrower(allowance)))} is fine enough with what it has."),
             (true, false, false) => string.Create(LocalText.Culture, $"{found}. It has {Ready.Held.Width:N0} texels and needs {Needed(allowance):N0}."),
+            (false, _, _) when Ready.Design.IsSome => string.Create(LocalText.Culture,
+                $"{found}. The maps of this wall are {Ready.Held.Width:N0} by {Ready.Held.Height:N0} texels and this view needs {Ready.Enough(allowance).Width:N0} by {Ready.Enough(allowance).Height:N0}. More texels in its design form them finer, up to {Building.Forming.Side:N0} on the longer side."),
             (false, _, _) => string.Create(LocalText.Culture,
                 $"{found}. Its images are {Ready.Held.Width:N0} by {Ready.Held.Height:N0} pixels and this view needs {Ready.Enough(allowance).Width:N0} by {Ready.Enough(allowance).Height:N0}. Only larger images help."),
         };

@@ -53,7 +53,7 @@ public sealed class ClipTests(Fixtures fixtures) {
         PictureSequence opened = await Clip.Open(Named("dancer.12.exr")).RunAsync(cancellation);
         float[] red = new float[4];
         foreach (int index in Enumerable.Range(0, red.Length))
-            red[index] = (await Assert.IsType<ImageSource.Deferred>(Assert.IsType<Picture.Image>(opened.Picture(index)).Source).Read.RunAsync(cancellation))[0].X;
+            red[index] = (await Assert.IsType<ImageSource.Deferred>(Assert.IsType<Picture.Image>(opened.Picture(index)).Source).Opened.Bind(static pixels => pixels.Cut()).Bracket().RunAsync(cancellation))[0].X;
 
         Assert.Equal(Some(4), opened.Count);
         Assert.Equal([9f, 10f, 10f, 12f], red);

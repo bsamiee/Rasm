@@ -135,10 +135,10 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Option<LocalDate> max = In(Max, calendar);
             return (new Flex(PhysicalAxis.Horizontal,
                 Daily(Endpoint(start: true), min, interval.Value.Map(held => max.Fold(held.End, LocalDate.Min)) || max),
-                FieldGrips.Chevron(context.RightToLeft),
+                CommandAppearance.Chevron(UnitPoint.Trailing),
                 Daily(Endpoint(start: false), interval.Value.Map(held => min.Fold(held.Start, LocalDate.Max)) || min, max)) {
                 Align = UnitPoint.Center,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
             }).Showing(interval);
 
             Bound<LocalDate> Endpoint(bool start) => interval.Focused(
@@ -195,13 +195,7 @@ file sealed record Clock<TDate>(
                 }),
             }) {
                 Fine = fine,
-                Face = (_, _) => new View.Layers {
-                    Accessibility = new AccessibilityProperties {
-                        Role = AccessibilityRole.Slider,
-                        Value = bound.Value.Map(Display),
-                    }.Describing(bound),
-                },
-            }, entry).Stretched(PhysicalAxis.Horizontal).Showing(bound);
+            }.Speaking(_ => bound.Value.Map(Display)), entry).Stretched(PhysicalAxis.Horizontal).Showing(bound);
     }
 
     private static Key.Named DayKey(LocalDate date) => new(LocalDatePattern.Iso.Format(date));
@@ -280,7 +274,7 @@ file sealed record Clock<TDate>(
             new View.Flex(PhysicalAxis.Horizontal,
                 Nav(-1, year: true),
                 Nav(-1, year: false),
-                new View.Text(culture.WithDigits(headerPattern.Format(month))) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+                new View.Text(culture.WithDigits(headerPattern.Format(month))) { Role = TypeRole.Title, Width = Sizing.Fill },
                 Nav(1, year: false),
                 Nav(1, year: true)) {
                 Align = UnitPoint.Center,
@@ -341,7 +335,7 @@ file static class Clock {
         };
         Option<TDate> destination = move(shown);
         CultureInfo culture = bound.Formatted(context.Format).Culture;
-        View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
+        View chevron = CommandAppearance.Chevron(sign < 0 ? UnitPoint.Leading : UnitPoint.Trailing);
         return Buttons.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
             destination.Map<Interaction>(_ => new Interaction.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
             new AccessibilityProperties { Label = Readout.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {

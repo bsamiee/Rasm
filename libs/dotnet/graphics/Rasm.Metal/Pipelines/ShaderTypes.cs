@@ -1,15 +1,16 @@
+using System.ComponentModel;
 using System.Drawing;
+using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
-using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
-using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
@@ -23,24 +24,21 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    AirLayer, AtmosphereMultipleScattering, AtmosphereOpticalDepth, BrushResolve, ChartScaledColors, ClearSky, ClearSkyScattering, CloudLayer, CloudShading,
-    ColorProgram, ColorProgramFragment, CornerColors, DefocusGather, DefocusLayers,
-    DefocusLimited, DefocusMagnitude, DefocusReduce, DefocusReduceGuided, DefocusResolve, DepthMeters, Distance, EffectPrismDelays,
-    EffectPrismPicture, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
-    EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingAntialiasSignal, ImagingCoherentLines, ImagingColorMoves,
-    ImagingCorrelation, ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte, ImagingEdgeResponse,
-    ImagingExtremum, ImagingExtremumRuns, ImagingFilmClouds, ImagingFilmDevelopment, ImagingFilmDyes, ImagingFilmExposure, ImagingFilmFinish, ImagingFilmGrain,
-    ImagingFilmHalation, ImagingFilmInhibition, ImagingFilmPrinting, ImagingFilmProjection, ImagingFilmReduction, ImagingFilmSpread, ImagingFilmTransmission,
+    ChartScaledColors, ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
+    EffectPrismPicture, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
+    EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingAntialiasSignal, ImagingColorMoves,
+    ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
+    ImagingExtremum, ImagingExtremumRuns, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
     ImagingFlickerRemoved, ImagingFlowAgreement, ImagingFlowCut, ImagingFlowMatch, ImagingFringesRemoved,
-    ImagingGamutFit, ImagingGlitch, ImagingLineResponse, ImagingMotionChoices, ImagingMotionExtremes, ImagingNoiseDeviations,
+    ImagingGamutFit, ImagingGlitch, ImagingLightLeak, ImagingMotionChoices, ImagingMotionExtremes, ImagingNoiseDeviations,
     ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
     ImagingOverlaid, ImagingPeakKey, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
-    ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced, ImagingStructureTensor,
+    ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced,
     ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
-    PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, SpreadResolve, StarInstrumentReach,
-    StarInstrumentSpread, StippleCentroid, StippleDots, StippleLabels, StippleMeasure, StippleSeeds, StippleStamp, ToneCurveLogarithmic, ToneCurveRational,
+    PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, StarInstrumentReach,
+    StarInstrumentSpread, ToneCurveLogarithmic, ToneCurveRational,
     ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply, ViewportMarked, ViewportOccluded, ViewportOcclusionFiltered, ViewportShadowed,
-    WatercolorDried, WatercolorLaid, WatercolorSpread, ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes,
+    ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,9 +79,6 @@ public static partial class ShaderTypes {
             BlendingSpace.Signal => new Blending_parameters { space = Blending_space_code.signal },
         } with { mode = mode.Code(), white = space.White, luminance = space.Working.Luminance };
 
-    internal static film_mark_code Code(this FilmMarkShape item)
-        => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water);
-
     internal static Channel_source_code Code(this ChannelSource item) => (Channel_source_code)item.Key;
 
     internal static Hue_curve_kind_code Code(this HueCurveKind item)
@@ -100,6 +95,10 @@ public static partial class ShaderTypes {
     // --- [RECORDS]
 
     public static metal_iris_parameters Parameters(this Iris iris) => iris.Parameters(iris.Circumradius);
+
+    public static Lens_pupil Parameters(this LensPupil pupil) => pupil.Parameters(pupil.Iris.Circumradius);
+
+    public static Lens_glass Parameters(this LensGlass glass) => glass.Parameters(new HashSeed(glass.Seed, 0u, 0u).Parameters());
 
     public static Fin<metal_noise_source_parameters> Parameters(this NoiseSource source, double time, float fourthCoordinate = 0f) {
         metal_noise_source_parameters basis = source.Basis.Parameters();
@@ -129,6 +128,18 @@ public static partial class ShaderTypes {
         }
     }
 
+    internal static metal_noise_source_parameters Parameters(this NoiseSource source) => source.Parameters(time: 0d).ThrowIfFail();
+
+    [Description("The noise as a field, its scales counted in a width and its drift and change moving with the time of the graph")]
+    internal static field_noise Field(this NoiseSource source, float width, HashSeed seed) {
+        metal_noise_source_parameters basis = source.Basis.Parameters();
+        return new() {
+            wavelength = width * new Vector3(source.ScaleX, source.ScaleY, basis.dimensions > 2 ? (float)source.ScaleX : 0f), drift = width * new Vector3(source.DriftX, source.DriftY, 0f),
+            evolution = float.Abs(source.Evolution), seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([seed])), distortion = basis.distortion, stages = (uint)source.Stages,
+            basis = basis.basis, octaves = basis.octaves, perlin = basis.perlin, voronoi = basis.voronoi, gabor = basis.gabor, impulses = 4u, magic = basis.magic, wave = basis.wave, shard = basis.shard,
+        };
+    }
+
     public static metal_noise_source_parameters Parameters(this NoiseBasis basis) {
         return basis switch {
             NoiseBasis.Perlin(var noise) => Source(metal_noise_basis_code.perlin, noise.Dimensions, noise.Octaves.Parameters(), noise.Distortion) with {
@@ -155,14 +166,6 @@ public static partial class ShaderTypes {
         static metal_noise_source_parameters Source(metal_noise_basis_code code, NoiseDimensions dimensions, metal_octaves_parameters octaves = default, float distortion = 0f)
             => new() { basis = code, dimensions = dimensions.Key, octaves = octaves, distortion = distortion, scale_x = 1f, scale_y = 1f };
     }
-
-    internal static Log_curve_parameters Parameters(this LogCurve curve)
-        => curve.Camera.Fold(new Log_curve_parameters {
-            log2_slope = curve.LogSideSlope / float.Log2(curve.Base), log_side_offset = curve.LogSideOffset,
-            linear_side_slope = curve.LinSideSlope, linear_side_offset = curve.LinSideOffset,
-        }, static (parameters, camera) => parameters with { has_camera = true.Flag, linear_side_break = camera.LinSideBreak, linear_slope = camera.LinearSlope });
-
-    internal static Dynamic_range_parameters Parameters(this DynamicRange range) => new() { white = (float)range.WhiteLuminance, peak = (float)range.MaxLuminance };
 
     extension(GamutCompression compression) {
         internal Vector3 Scale {
@@ -248,7 +251,7 @@ public static partial class ShaderTypes {
         };
     }
 
-    internal static partial Primary_parameters Parameters(this PrimaryCorrection source, Vector3 luminance);
+    internal static partial Primary_parameters Parameters(this ColorTransform.Primary source, Vector3 luminance);
 
     internal static partial Gain_decode Parameters(this Gain_encode source, float weight, uint channels);
 
@@ -256,8 +259,6 @@ public static partial class ShaderTypes {
 
     [MapProperty(nameof(Finishing.Antialiasing.Search), nameof(Antialias.search), Use = nameof(UnsignedCount))]
     internal static partial Antialias Parameters(this Finishing.Antialiasing source, uint encoded);
-
-    internal static partial Light_leak Parameters(this LightLeak source, Vector3 color, float angle, float time, float exposure);
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
@@ -268,8 +269,6 @@ public static partial class ShaderTypes {
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
 
     internal static partial Tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
-
-    internal static partial Canvas_weave_parameters Parameters(this CanvasWeave source);
 
     internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Light_weights light);
 
@@ -325,9 +324,6 @@ public static partial class ShaderTypes {
     [UserMapping(Default = false)]
     private static uint UnsignedCount(int value) => uint.CreateSaturating(value);
 
-    [MapProperty(nameof(ProceduralField.Bolt.BranchAngle), nameof(Bolt_path.spread))]
-    internal static partial Bolt_path Parameters(this ProceduralField.Bolt source);
-
     internal static Glitch Parameters(this ProceduralField.DamagedSignal source, metal_scatter_parameters blocks)
         => new() {
             blocks = blocks, shift = source.Shift, freeze = source.Freeze, heading = source.Heading, split = source.Split, lean = source.Lean, follow = source.Follow,
@@ -365,14 +361,6 @@ public static partial class ShaderTypes {
     private static float Radians(Angle value) => (float)value.Radians;
 
     // --- [FILM]
-
-    internal static partial Film_marks Parameters(this FilmMarks source, film_place_code place, Vector2 position, uint frame, metal_seed_parameters seed);
-
-    internal static partial Film_damage Parameters(
-        this FilmWear source, Film_format format, metal_grid_origin origin, Vector2 frame, float pitch, uint index, metal_seed_parameters seed, uint populations);
-
-    internal static partial Film_gate Parameters(
-        this FilmGate source, Film_format format, metal_grid_origin origin, Vector2 frame, Vector2 weave, float phase, uint index, metal_seed_parameters seed);
 
     internal static metal_working_gamut Parameters(this Gamut gamut)
         => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };

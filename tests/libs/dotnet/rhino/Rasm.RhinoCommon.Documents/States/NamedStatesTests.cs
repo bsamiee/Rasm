@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.States;
+using Rasm.Traversals;
 using Rhino;
 using Xunit;
 
@@ -15,9 +17,9 @@ public sealed class NamedStatesTests(Fixtures fixtures) {
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task CancellingDuringASecondNamedSaveRestoresTheFirstAndSkipsTheRemainingSaves() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        StateName first = StateName.Validated("Steel").ThrowIfFail();
-        StateName second = StateName.Validated("Glass").ThrowIfFail();
-        StateName third = StateName.Validated("Timber").ThrowIfFail();
+        const string first = "Steel";
+        const string second = "Glass";
+        const string third = "Timber";
 
         await RhinoHost.RunAsync((
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
@@ -25,23 +27,16 @@ public sealed class NamedStatesTests(Fixtures fixtures) {
             from original in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from replacement in IO.lift(() => doc.Objects.AddPoint(new Point3d(2d, 3d, 5d)))
             from seeded in Calls.Accepted(() => doc.NamedSelections.Save(first, [original]))
-            from reached in atomIO(Seq<StateName>())
-            from attempt in NamedStates.Apply(doc, [
-                new SelectionState(first) { Members = new ObjectTarget.Ids([replacement]) },
-                new SelectionState(second) { Members = new ObjectTarget.Lookup(objects => {
-                    reached.Swap(names => names.Add(second));
-                    source.Cancel();
-                    return [objects.FindId(replacement)];
-                }) },
-                new SelectionState(third) { Members = new ObjectTarget.Lookup(objects => {
-                    reached.Swap(names => names.Add(third));
-                    return [objects.FindId(replacement)];
-                }) },
-            ]).Scoped(Some(scope)).Try().Run().As()
+            from reached in atomIO(Seq<string>())
+            from attempt in Commits.Write(doc, Seq(first, second, third).IterM(name =>
+                from read in reached.SwapIO(names => names.Add(name))
+                from canceled in when(name is second, IO.lift(source.Cancel)).As()
+                from saved in new SelectionState(name) { Members = Selection.OfObjects([replacement]) }.Save(doc)
+                select saved)).Scoped(Some(scope)).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.True(attempt.RequireFailure().Is(Errors.Cancelled));
-                Assert.Equal(second, Assert.Single(reached.Value));
-                Assert.Equal((string)first, Assert.Single(doc.NamedSelections.Names));
+                Assert.Equal(Seq(first, second), reached.Value);
+                Assert.Equal(first, Assert.Single(doc.NamedSelections.Names));
             })
             from selected in Calls.Accepted(() => doc.NamedSelections.Select(first) > 0)
             from restored in IO.lift(() => Assert.Equal(original, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id))

@@ -686,7 +686,7 @@ auto append_run(ON_TextRunArray& runs, const rhino_text_run& row, const ON_Font&
         });
 }
 
-auto write_runs(ON_Annotation& target, std::span<const rhino_text_run> rows) -> std::expected<void, values::Rhino_error> {
+auto write_runs(ON_Annotation& target, std::span<const rhino_text_run> rows, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
     const auto existing = borrowed(target.Text());
     const ON_Font& base = existing ? existing->DefaultFont() : ON_Font::Default;
     const auto dimension = borrowed(ON_Dimension::Cast(&target));
@@ -697,7 +697,7 @@ auto write_runs(ON_Annotation& target, std::span<const rhino_text_run> rows) -> 
     };
     const auto write = [&] {
         ON_TextRunArray authored;
-        return each(rows, [&](const rhino_text_run& row) { return append_run(authored, row, base); }).and_then([&] {
+        return each(rows, values::naming(refused, [&](const rhino_text_run& row) { return append_run(authored, row, base); })).and_then([&] {
             auto content = existing ? std::make_unique<ON_TextContent>(*existing) : std::make_unique<ON_TextContent>();
             return values::require(content->CreateFromRuns(authored) && content->ComposeText(base), values::Rhino_error::declined).transform([&] {
                 std::ranges::for_each(dimension, [&](ON_Dimension& held) {
@@ -735,8 +735,11 @@ extern "C" rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation
         values::receiver_of(runs));
 }
 
-extern "C" rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count) noexcept {
-    return values::boundary([annotation, runs, count] { return values::build_from(write_runs, as_mutable<ON_Annotation>(annotation), values::elements_of(runs, count)); });
+extern "C" rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count, int32_t* refused) noexcept {
+    return values::boundary(
+        [annotation, runs, count](
+            std::int32_t& named) { return values::build_from(std::bind_back(write_runs, std::ref(named)), as_mutable<ON_Annotation>(annotation), values::elements_of(runs, count)); },
+        values::cleared(refused, -1));
 }
 
 extern "C" rhino_status rhino_annotation_text_corners_read(const ON_Geometry* annotation, rhino_text_corners* corners) noexcept {

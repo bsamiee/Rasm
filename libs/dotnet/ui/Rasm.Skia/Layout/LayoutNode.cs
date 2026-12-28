@@ -188,7 +188,7 @@ internal closed record LayoutNode {
 
     // --- [PLACEMENT]
 
-    internal Sizing Sized(PhysicalAxis along) => along.Map(horizontal: View.BoxSizing.Width, vertical: View.BoxSizing.Height);
+    internal Sizing Sized(PhysicalAxis along) => along.Map(horizontal: View.Width, vertical: View.Height);
 
     internal SKSize Room(LayoutPass pass, SKSize offer)
         => new(float.MaxNumber(0f, (float.IsFinite(offer.Width) ? offer.Width : pass.Width) - 2f * Inset), float.MaxNumber(0f, offer.Height - 2f * Inset));

@@ -78,7 +78,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Role = kind == ControlKind.Code ? TypeRole.Code : TypeRole.Body,
             MaxLines = rules.Lines,
             Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Behavior = Behavior.None with { Interaction = part },
             Accessibility = new AccessibilityProperties {
                 Role = part.IsNone ? Some(AccessibilityRole.TextBox) : None,

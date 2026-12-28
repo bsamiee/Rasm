@@ -99,12 +99,12 @@ internal sealed class GripHost : CustomObjectGrips {
     // --- [HOSTING]
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open<TState>(WidgetSource<TState>.State source, WidgetHost.Grips host,
-        (Widget Widget, WidgetState<TState> State) initial, IO<(Widget Widget, WidgetState<TState> State)> define, Atom<Seq<CameraPicture>> pictures,
-        Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness, Func<Widget, WidgetNeeds> unserved, IO<Unit> retire, Store<TState> store,
+        (Widget Widget, WidgetState<TState> State) initial, IO<(Widget Widget, WidgetState<TState> State)> define, CameraPresentation cameras,
+        Func<Widget, WidgetNeeds> unserved, IO<Unit> retire, Store<TState> store,
         Action<Widget, WidgetState<TState>> adopted) where TState : notnull
         => from edits in IO.lift(static () => new EditSamples())
            from staged in IO.lift(static () => Ref(Option<(Widget Widget, WidgetState<TState> State)>.None))
-           from painted in OverlayHost<TState>.Open(source, host.Document, initial, define, pictures, readiness, unserved, retire, edits,
+           from painted in OverlayHost<TState>.Open(source, host.Document, initial, define, cameras, unserved, retire, edits,
                (widget, state) => ignore(staged.Exchange(_ => Some((widget, state))).RunSafe()))
            from enabled in IO.lift(static () => s_enabled.Value).OnMainThread
            from mounted in IO.lift(static () => Ref(Option<GripHost>.None))

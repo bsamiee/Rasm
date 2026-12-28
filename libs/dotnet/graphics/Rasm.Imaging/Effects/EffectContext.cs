@@ -14,6 +14,7 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 using Rasm.Storage.Digests;
 using Wacton.Unicolour;
@@ -50,6 +51,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public HashMap<string, ColorTransform> Luts { get; init; }
     public HashMap<string, PictureSequence> Clips { get; init; }
 
+    [Description("Volumes on the graphics card that settings name by number, counted from 1, as solved smoke in a box or a plume among the clouds of a sky")]
+    public Seq<VolumeGrid> Volumes { get; init; }
+
     [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
     public Option<Shot> Shot { get; init; }
 
@@ -64,6 +68,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("How far the denoiser that draws this reads around a pixel, unset where a window cannot be cleaned on its own")]
     public Option<Func<GuidePrefilter, Fin<EffectReach>>> Denoiser { get; init; }
+
+    [Description("How far the renderer that draws this reads around a pixel of a filter it plans itself, unset where nothing tells")]
+    public Option<Func<ImageFilter, Fin<EffectReach>>> Reads { get; init; }
 
     [Description("Stream every seed of this drawing takes, which each kind of effect has for itself")]
     public uint Stream { get; init; }
@@ -222,7 +229,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Picture Encoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Point(pass, Signal.Encode);
 
-    public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working, RampSampling.Endpoint);
+    public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working);
 
     public Fin<Picture> Table(Seq<Unicolour> colors) => Picture.Table([.. colors.Map(Working.Linear)]).Map(straight => new Picture.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
 

@@ -42,8 +42,11 @@ public sealed record FormGuides : IDomains<FormGuides> {
            from surface in Surface ? context.Surface.Map(static held => Some(held.Positions)) : Fin.Succ(Option<Picture>.None)
            select (Strokes.Map(stroke => Within(stroke, context)).Strict(), surface, normals.Map(frame => Laid(frame, context)));
 
+    internal static Picture Whole(PixelFrame frame, EffectContext context)
+        => frame.Extent == context.Canvas ? Picture.Of(frame) : new Picture.Filtered(Picture.Of(frame), new ImageFilter.Scale(context.Canvas, Sampling.Linear));
+
     internal static Picture Laid(PixelFrame frame, EffectContext context) {
-        Picture whole = frame.Extent == context.Canvas ? Picture.Of(frame) : new Picture.Filtered(Picture.Of(frame), new ImageFilter.Scale(context.Canvas, Sampling.Linear));
+        Picture whole = Whole(frame, context);
         return context.Window.Map(held => new Rectangle(held.Origin, new Size(context.Extent.Width, context.Extent.Height)))
             .Fold(whole, static (picture, window) => new Picture.Filtered(picture, new ImageFilter.Crop(window)));
     }

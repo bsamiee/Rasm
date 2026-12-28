@@ -4,6 +4,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
@@ -122,7 +123,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         bool boxed = track is ValueTrack.Line && style.Band.IsNone;
         View drawn = Tracks(measured, style, track, within && track is ValueTrack.Arc ? Some(measured.Entry) : None);
         View box = track is ValueTrack.Arc ? drawn
-            : Arrowed(new Layers(within ? [drawn, measured.Entry] : [drawn]) { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }) with {
+            : Arrowed(new Layers(within ? [drawn, measured.Entry] : [drawn]) { Width = Sizing.Fill }) with {
                 Style = boxed ? new(StyleRole.Field) { States = Value.States } : ElementStyle.None,
             };
         return place.Beside.Match(
@@ -140,7 +141,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                 return new Flex(beside, place.Leads ? Seq(text, sized.Stretched(track.Along)) : Seq(sized.Stretched(track.Along), text)) {
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
-                    BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                    Width = Sizing.Fill,
                     Accessibility = !place.ShowsName ? AccessibilityProperties.Empty
                         : refusal.IsSome ? new AccessibilityProperties { ErrorMessage = caption }
                         : new AccessibilityProperties { LabelledBy = caption },
@@ -161,7 +162,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
     private View Tracks(Measurement<T> measured, SliderStyle style, ValueTrack track, Option<View> center) {
         Seq<int> indices = toSeq(Range(0, measured.Values.Map(static numbers => numbers.Count).IfNone(1))).Strict();
         return measured.Ordered || indices.Count is 1 ? Tracked(indices)
-            : new Flex(track.Along, indices.Map(index => Tracked([index]))) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+            : new Flex(track.Along, indices.Map(index => Tracked([index]))) { Gap = Gap.Row, Width = Sizing.Fill };
 
         View Tracked(Seq<int> held) {
             Scale scale = measured.Scale;
@@ -220,7 +221,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
             ladder.Map(View (steps) => new Flex(PhysicalAxis.Vertical,
                 steps.Steps.Rev().Map(View (step) => new Text(measured.Format.Write(scale.Notation, (float)step)) {
                     Role = TypeRole.Value,
-                    BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new StyleLength((float)steps.Spacing)) },
+                    Height = new Sizing.Fixed(new StyleLength((float)steps.Spacing)),
                 })) { Style = StyleRole.Hud }),
             SharedColumns);
     }
@@ -230,16 +231,11 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
     private Flex Between(Measurement<T> measured, ValueTrack track, View middle, BuildContext context) {
         PhysicalAxis along = track.Along;
         int rising = along == PhysicalAxis.Vertical || context.RightToLeft ? -1 : 1;
-        return new(along, Arrow(-rising), middle, Arrow(rising)) { Align = UnitPoint.Center, Gap = Gap.Row };
+        return new(along, Arrow(-rising, along.Map(horizontal: UnitPoint.Leading, vertical: UnitPoint.Top)), middle, Arrow(rising, along.Map(horizontal: UnitPoint.Trailing, vertical: UnitPoint.Bottom))) { Align = UnitPoint.Center, Gap = Gap.Row };
 
-        Layers Arrow(int sign)
-            => new() {
+        View Arrow(int sign, UnitPoint end)
+            => CommandAppearance.Chevron(end, Value.Settable ? [] : [StyleState.Disabled]) with {
                 Key = new Key.Named(sign < 0 ? "Decrease" : "Increase").Under(Value.Key),
-                Style = new(StyleRole.Chevron) {
-                    States = Value.Settable ? [] : [StyleState.Disabled],
-                    Transform = along == PhysicalAxis.Vertical ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
-                        : sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None,
-                },
                 Behavior = Behavior.None with {
                     Interaction = Value.Settable ? Some<Interaction>(new Interaction.Press(_ => Stepped(EditPhase.Commit, sign)) {
                         Repeats = context.Theme.Host.Repeat,

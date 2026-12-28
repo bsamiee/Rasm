@@ -38,7 +38,7 @@ internal sealed unsafe class DisplayList {
         _identity = identity;
         _programs = new DisplayPrograms(_rows, identity);
         _styles = new DisplayStyles(_rows, _programs);
-        _primitives = new DisplayPrimitives(_rows, _programs, _styles, identity);
+        _primitives = new DisplayPrimitives(_rows, _programs, _styles);
         _parts = _rows.Pool<rhino_part>(rhino_display_pool.parts);
         _edits = _rows.Ordered<StateEdit, uint>(ReferenceEqualityComparer.Instance);
     }
@@ -54,6 +54,8 @@ internal sealed unsafe class DisplayList {
     internal Option<(Mesh Mesh, GrasshopperDisplayMaterial Material)> Pattern(uint part, uint primitive)
         => part < _parts.Rows.Length && _parts.Rows[(int)part].primitives is { first: var first, count: var count }
             && primitive >= first && primitive - first < count ? _primitives.Pattern(primitive) : None;
+
+    internal Option<CameraPicture> Picture(uint primitive) => _primitives.Picture(primitive);
 
     internal bool AcceptsInput => (_header.presence & (rhino_presence_flags.hidden | rhino_presence_flags.disabled)) is rhino_presence_flags.none;
 
@@ -86,6 +88,7 @@ internal sealed unsafe class DisplayList {
         using DimensionStyle dimension = doc.DimStyles.Current;
         _styles.FormatWith(dimension.AngleFormat, environment.Culture);
         _programs.Controls(controls);
+        _primitives.Units = doc.ModelUnits;
         Targets = widget.Targets(ScalarScope.Still);
         ILookup<object, (WidgetPart Part, uint Offset)> ordinals = authored.Parts.Map(static (part, offset) => (Part: part, Offset: (uint)offset))
             .ToLookup(static row => row.Part.Identity, ReferenceEqualityComparer.Instance);
@@ -129,24 +132,15 @@ internal sealed unsafe class DisplayList {
 
     private uint Edited(StateEdit edit) => DisplayRows.Index(_edits, edit, _ => (uint)_edits.Count);
 
-    internal Option<(uint Part, ulong Identity, uint Primitive)> Aperture(CameraAperture aperture)
-        => _laid.Select((row, index) => (row.Part, Index: (uint)index))
-            .Where(row => ReferenceEquals(row.Part.Identity, aperture.Part.Identity) && DisplayIdentity.Site.Of(row.Part) == DisplayIdentity.Site.Of(aperture.Part))
-            .Take(2).ToArray() is [var found] ? ApertureAt(found.Index, aperture.Part, aperture.Primitive) : None;
-
-    private Option<(uint Part, ulong Identity, uint Primitive)> ApertureAt(uint index, WidgetPart part, int primitive) {
-        rhino_part lowered = _parts.Rows[(int)index];
-        return _primitives.Aperture(lowered.primitives, part.Primitives.Take(primitive).Count(static row => row is CameraPicture))
-            .Map(id => (index, lowered.id, id));
-    }
-
     private static WidgetStyle Styled(WidgetPart part, WidgetStyleSheet sheet) {
-        WidgetStyle own = part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Map(grip => part.Style.Combine(new WidgetStyle {
+        WidgetStyle own = (part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Map(grip => part.Style.Combine(new WidgetStyle {
             Point = grip.Point,
             PointRotation = Conversions.Present(grip.Rotation is not 0d && double.IsFinite(grip.Rotation), (float)grip.Rotation),
             Extent = grip.Radius.Map(static radius => (Scalar)(2d * radius)),
             Width = grip.Stroke.Map(static stroke => (Scalar)stroke),
-        })).IfNone(part.Style);
+        })) | part.Primitives.Choose(static primitive => Optional(primitive as CameraPicture)).Head.Map(picture => new WidgetStyle {
+            Depth = picture.Projection.Flat ? WidgetDepth.Overlay : WidgetDepth.Visible, Opacity = Some<Scalar>(1d), Reveal = WidgetReveal.Always,
+        }.Combine(part.Style))).IfNone(part.Style);
         return part.Primitives.Find(static primitive => primitive is Primitive.Inset.Model).Map(_ => {
             WidgetStyle role = sheet[part.Role, part.Series];
             WidgetStyle scale = sheet[WidgetRole.TickLabel, part.Series];

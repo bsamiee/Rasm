@@ -14,6 +14,7 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -148,7 +149,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private static readonly PixelExtent s_grid = PixelExtent.Validated(108, 74).ThrowIfFail();
     private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
     private static readonly float s_labelHeadroom = ScopeKind.Stops.High;
-    private static readonly Fin<HistogramScale.Exposure> s_histogram = ScopeKind.Binned(s_linearDisplay.Gamut);
+    private static readonly Fin<HistogramScale> s_histogram = ScopeKind.Bins;
 
     public Guid SourceId { get; init; }
     public long Revision { get; init; }
@@ -167,7 +168,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public HashMap<Guid, KeptCamera> Prints { get; init; }
     public Option<float> HighlightStops { get; init; }
     public Option<Angle> Accent { get; init; }
-    public HashMap<Guid, DifferenceReach> Reaches { get; init; }
+    public HashMap<Guid, PictureDifference> Reaches { get; init; }
     public Option<LevelsReading> Levels { get; init; }
     internal bool LevelsPending { get; init; }
     public Option<ToneField.Grid> Tones { get; init; }
@@ -232,7 +233,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Choose(_ => Some(styleVersion.Swap(static version => version + 1))).Signal();
         HostEvent<Unit> model = (DocumentEvents.ModelChanged(doc) + DocumentEvents.PropertiesChanged.In(doc).Signal()).PerTurn()
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model + 1, revision.Cameras)))).Signal();
-        HostEvent<Unit> cameras = NamedStates.Catalog([NamedViews.Table, Snapshots.Table]).Marks
+        HostEvent<Unit> cameras = NamedTable.Catalog(NamedViewState.Table, SnapshotState.Table).Marks
             .Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).PerTurn()
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model, revision.Cameras + 1)))).Signal();
         HostEvent<Unit> projections = Viewports.ProjectionChanged.In(doc).Choose(static args => Some(args.Viewport.Id)).PerTurn()
@@ -379,14 +380,14 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     private static IO<PictureReading> Plain(GradedFrame proxy, PictureReading picture) {
         Picture.Frame frame = new();
+        Picture shown = frame.Converted(ColorEncoding.Linear(picture.Working), ColorEncoding.Srgb);
         Reading<PictureReading> reading = (
-                frame.Read(new Measurement.Percentiles(0.01f, ScopeKind.HighlightQuantile, Some(picture.Working))),
-                frame.Converted(ColorEncoding.Linear(picture.Working), ColorEncoding.Srgb).Read(new Measurement.ChromaticProfile(ColorEncoding.Srgb.Gamut, [
-                    new ChromaticBand(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing)) { LumaPower = 1f, ChromaPower = 1f },
-                ])))
-            .Apply((levels, colors) => picture with {
-                HighlightStops = Conversions.Present(levels.High is > 0f and < float.PositiveInfinity, Metering.Stops(levels.High)),
-                Accent = colors.Bands.Head.Filter(_ => colors.MeanChroma > 7f / byte.MaxValue).Bind(Hue),
+                frame.Read(new Measurement.Percentiles(ScopeKind.HighlightQuantile) { Working = picture.Working }),
+                shown.Read(new Measurement.Statistics(imaging_measure.spread)),
+                shown.Read(new Measurement.Statistics { LightPower = 1f, ChromaPower = 1f }).ToOption())
+            .Apply((levels, spread, vivid) => picture with {
+                HighlightStops = levels.Head.Filter(static light => light is > 0f and < float.PositiveInfinity).Map(Metering.Stops),
+                Accent = vivid.Filter(_ => spread.Mean.X > 7f / byte.MaxValue).Bind(static colors => Hue(colors.Mean.AsVector3())),
             }).As();
         return use(proxy.Run<PictureReading>(graph => (graph.Root, reading), EffectChain.Empty, proxy.Extent), static ran => ran.Picture.Dispose()).Map(static ran => ran.Value).Bracket();
     }
@@ -419,16 +420,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             Option<(VideoScope Kind, Picture Shown)> plot = plotted.Map(kind => (kind, kind is VideoScope.Chromaticity ? linear : encoded));
             return (
                     bars, formed, linear.Read(new Measurement.Clipping(new LevelRange(0f, 1f))),
-                    Conversions.Present(includeTones, linear).Traverse(static shown => Toned(shown, new Measurement.Tones(s_grid, s_linearDisplay.Gamut, 0.12f, 0.88f))),
-                    scope.Traverse(_ => Toned(surface, new Measurement.Tones(s_grid, sceneLinear.Gamut, 0f, 1f))),
+                    Conversions.Present(includeTones, linear).Traverse(static shown => Toned(shown, new Measurement.Tones(s_grid, Fraction.Clamped(0.12f), Fraction.Clamped(0.88f)))),
+                    scope.Traverse(_ => Toned(surface, new Measurement.Tones(s_grid, Fraction.MinValue, Fraction.MaxValue) { Working = sceneLinear.Gamut })),
                     plot.Traverse(static held => held.Shown.Read(new Measurement.Scope(held.Kind))),
                     plot.Traverse(static held => held.Shown.Read(new Measurement.ScopeCells(held.Kind))))
                 .Apply((counts, reference, clipped, tones, labelled, planes, cells) => this with {
                     LutOmitted = graph.Omitted.Strict(),
                     Tones = tones,
                     Levels = Some(new LevelsReading(proxy.Extent, counts, reference.Last.IfNone(default(ReadOnlyMemory<uint>)),
-                        Conversions.Present(clipped.Eligible > 0, clipped).Map(static pixels =>
-                            (Fraction.Clamped((float)pixels.BelowAny / pixels.Eligible), Fraction.Clamped((float)pixels.AboveAny / pixels.Eligible))),
+                        Conversions.Present(clipped.Count > 0, clipped).Map(static shares => (Fraction.Clamped(shares.Below.W), Fraction.Clamped(shares.Above.W))),
                         labelled.ToSeq().Bind(static grid => Labels(grid)),
                         from kind in scope
                         from held in plot

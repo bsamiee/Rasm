@@ -4,6 +4,7 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using SkiaSharp;
@@ -60,8 +61,6 @@ public sealed record Painting {
         return lease;
     }
 }
-
-internal sealed record Departure(LayoutNode Last, NodePlace Place, SKPoint At, float Opacity);
 
 internal sealed record PaintContext(SKMatrix Device) {
     internal HashMap<StyleState, float> Tones { get; init; }

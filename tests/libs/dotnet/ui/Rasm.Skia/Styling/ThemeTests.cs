@@ -18,7 +18,7 @@ namespace Rasm.Skia.Tests.Styling;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ThemeTests(RasterFixture raster) {
-    private static SolvedTheme Solved(HostAppearance host) => Theme.Of(host).Solved(host).ThrowIfFail();
+    private static SolvedTheme Solved(HostAppearance host) => host.Solved().ThrowIfFail();
 
     // --- [VALIDATION]
 
@@ -36,7 +36,7 @@ public sealed class ThemeTests(RasterFixture raster) {
     public void AThemeRefusesMissingTypefacesAndInvalidMetrics(Func<HostAppearance, HostAppearance> change, SkiaReason reason) {
         HostAppearance invalid = change(raster.Host);
 
-        Expect.FailedReason(Theme.Of(invalid).Solved(invalid), reason);
+        Expect.FailedReason(invalid.Solved(), reason);
     }
 
     // --- [CONTRAST]

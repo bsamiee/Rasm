@@ -105,13 +105,15 @@ extern "C" rhino_status rhino_document_close(uint32_t document) noexcept {
 
 namespace {
 
-auto sort_groups(CRhinoDoc& doc, std::span<const std::int32_t> order) -> std::expected<void, values::Rhino_error> {
+auto sort_groups(CRhinoDoc& doc, std::span<const std::int32_t> order, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
     auto& table = doc.PageViewGroupTable();
     auto ranks = std::views::indices(order.size())
                  | std::views::transform([order](std::size_t position) { return std::pair{order[position], position}; })
                  | std::ranges::to<ankerl::unordered_dense::map<std::int32_t, std::size_t>>();
     return values::require(ranks.size() == order.size(), values::Rhino_error::invalid)
-        .and_then([&] { return each(order, [&table](std::int32_t index) { return values::require(table.PageViewGroupFromIndex(index, false) != nullptr, values::Rhino_error::missing); }); })
+        .and_then([&] {
+            return each(order, values::naming(refused, [&table](std::int32_t index) { return values::require(table.PageViewGroupFromIndex(index, false) != nullptr, values::Rhino_error::missing); }));
+        })
         .transform([&] {
             const auto compare = [](const CRhinoPageViewGroup* left, const CRhinoPageViewGroup* right, void* context) static -> int {
                 const auto key_of = [&held = *static_cast<const ankerl::unordered_dense::map<std::int32_t, std::size_t>*>(context)](const CRhinoPageViewGroup* group) {
@@ -132,8 +134,10 @@ auto sort_groups(CRhinoDoc& doc, std::span<const std::int32_t> order) -> std::ex
 
 }
 
-extern "C" rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count) noexcept {
-    return values::boundary([document, indices, count] { return values::build_from(sort_groups, document_at(document), values::elements_of(indices, count)); });
+extern "C" rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count, int32_t* refused) noexcept {
+    return values::boundary(
+        [document, indices, count](std::int32_t& named) { return values::build_from(std::bind_back(sort_groups, std::ref(named)), document_at(document), values::elements_of(indices, count)); },
+        values::cleared(refused, -1));
 }
 
 // --- [FILES]

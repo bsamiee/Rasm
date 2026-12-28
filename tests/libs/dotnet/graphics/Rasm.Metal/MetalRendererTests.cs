@@ -187,12 +187,12 @@ public sealed class MetalRendererTests(TestHost host) {
             : new Vector4(0.25f, 0.25f, 0.25f, 1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
-        Measurement.Luminance meter = new(FrameStatistic.MeanColor, Gamut.StandardRgb);
+        Measurement.Luminance meter = new(FrameStatistic.MeanColor);
         Picture.Frame frame = new();
         Picture exposed = frame.Exposed(2f);
         Reading<(Vector4 Before, Vector4 After)> reading = (frame.Read(meter), exposed.Read(meter)).Apply(static (before, after) => (Before: before, After: after)).As();
 
-        using Submission submission = await TestHost.Renderer.Submit(exposed.Exposed(-1f), new FrameTextures(input, output, []), reading.Measured).RunAsync(token);
+        using Submission submission = await TestHost.Renderer.Submit(exposed.Exposed(-1f), new FrameTextures(input, output, []), reading.Reads).RunAsync(token);
         (Vector4 before, Vector4 after) = await submission.Measured(reading).RunAsync(token);
 
         Assert.Equal(0.1875f, before.X, 1e-5f);
@@ -335,7 +335,7 @@ public sealed class MetalRendererTests(TestHost host) {
         Expect.Close(stated, measured, 2e-3f);
 
         Vector4[] Shown(WhiteLevel white) {
-            ViewTransform view = ViewTransform.Curve(Gamut.Rec2020, new ToneCurveShape.ReinhardExtended(white)).ThrowIfFail();
+            ViewTransform view = ViewTransform.Curve(Gamut.Rec2020, new ToneCurveShape.Reinhard(white)).ThrowIfFail();
             return [.. TestHost.Renderer.Rendered(new Picture.Point(source, view.Formed(working, working)), extent).Run().View.Span];
         }
     }

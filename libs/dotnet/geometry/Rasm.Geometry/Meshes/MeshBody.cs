@@ -5,7 +5,7 @@ namespace Rasm.Geometry.Meshes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct MeshAttribute<T>(ReadOnlyMemory<T> Values, ReadOnlyMemory<uint> Indices = default) where T : unmanaged {
+public readonly record struct CornerValues<T>(ReadOnlyMemory<T> Values, ReadOnlyMemory<uint> Indices = default) where T : unmanaged {
     public ReadOnlyMemory<T> Corners {
         get {
             ReadOnlyMemory<T> values = Values;
@@ -26,8 +26,8 @@ public readonly record struct MeshAttribute<T>(ReadOnlyMemory<T> Values, ReadOnl
 public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Triangles) {
     public (double X, double Y, double Z) Origin { get; init; }
     public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
-    public MeshAttribute<Vector3> Normals { get; init; }
-    public MeshAttribute<Vector2> Coordinates { get; init; }
+    public CornerValues<Vector3> Normals { get; init; }
+    public CornerValues<Vector2> Coordinates { get; init; }
     public ReadOnlyMemory<uint> Slots { get; init; }
     public ReadOnlyMemory<uint> Parts { get; init; }
 

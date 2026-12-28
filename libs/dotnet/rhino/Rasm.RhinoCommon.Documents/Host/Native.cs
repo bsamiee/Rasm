@@ -237,6 +237,13 @@ public static unsafe class Native {
         }
     }
 
+    public static Fin<T> Refusing<T>(SentEntry<int, Fin<T>> call, int lead = 0) {
+        int refused = -1;
+        Fin<T> answer = call(&refused);
+        Option<int> index = Conversions.Present(refused).Map(at => at + lead);
+        return answer.MapFail(error => index.Fold(error, static (held, at) => held.Indexed(at)));
+    }
+
     public static Fin<T> Geometry<T>(object subject, NativeEntry<nint> entry, params ReadOnlySpan<object?> held) where T : GeometryBase
         => Value(subject, entry, held).Bind(made => Calls.Checked<T>(AdoptedGeometry(made), subject));
 

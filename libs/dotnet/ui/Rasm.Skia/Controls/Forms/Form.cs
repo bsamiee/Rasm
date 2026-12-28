@@ -10,7 +10,6 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
@@ -53,15 +52,15 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         Option<Bound<SessionLayout>> layout = context.Layout.Filter(static held => held.Settable);
         SessionLayout saved = layout.Bind(static held => held.Value).IfNone(static () => new SessionLayout(View.Handle));
         Option<Key> shared = SharedColumns || Key;
-        Option<Axis> reach = FieldRow.Reach(context);
-        Option<float> sized = from key in shared from axis in reach from width in saved.Sized.Find(key) select axis.Constrained(width);
+        Option<(float Least, float Most)> reach = FieldRow.Reach(context);
+        Option<float> sized = from key in shared from limits in reach from width in saved.Sized.Find(key) select float.Clamp(width, limits.Least, limits.Most);
         Tracks columns = FieldRow.Columns(context, shared, sized);
         Option<Bound<string>> query = root && Searchable.IfNone(() => _groups.IsNone && Groups.Count > 1)
             ? layout.Map(held => held.Query(shared.IfNone(static () => new Key.Named(typeof(TState).Name))) with {
                 Name = Readout.Words.Write(culture, "Search"),
                 Format = State.Format,
             }) : None;
-        Search filter = query.Bind(static held => held.Value).Map(static text => Search.Of(text)).IfNone(Filter);
+        Search filter = query.IsSome ? Search.Everything.With(query) : Filter;
         Drawing drawing = new(this, context, layout, saved, columns, filter);
         Seq<(Group<TState> Group, Key Key)> groups = Groups.Map((group, index) => (Group: group, Key: group.Key.IfNone(() => new Key.Position((uint)index))))
             .Filter(held => Shown(held.Group)).Strict();
@@ -80,22 +79,22 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                 (true, _) => pinned.IsEmpty ? query.Unfound(culture).ToSeq() : [],
                 (false, Arrangement.Line) => Seq<View>(Evenly(sections.Map(static held => held.Section), Gap.Group)),
                 (false, Arrangement.Tabs) => layout.Map<View>(held => Tabbed(held, sections)).ToSeq() + (layout.IsSome ? [] : sections.Map(static held => held.Section)),
-                (false, Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Outline or Arrangement.Table
+                (false, Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Table
                     or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets or Arrangement.Sentence) => sections.Map(static held => held.Section),
             },
         ]) {
             Gap = Gap.Group,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
         return (from held in layout
                 from key in shared
-                from axis in reach
+                from limits in reach
                 where root
-                let rest = axis.Constrained(FieldRow.Rest(context))
+                let rest = float.Clamp(FieldRow.Rest(context), limits.Least, limits.Most)
                 let current = sized.IfNone(rest)
                 let extent = new Sizing.Fixed(new StyleLength { Icons = 1f })
-                select new Layers(body, new Layers(Empty, new ResizeHandle(held.Sized(key), key, current, new PlotPlane.Track(PhysicalAxis.Horizontal, axis)) {
+                select new Layers(body, new Layers(Empty, new ResizeHandle(held.Sized(key), key, current, limits) {
                     Name = Readout.Words.Write(culture, "Labels.Resize"),
                     Rest = rest,
                     BoxSizing = new BoxSizing(extent, extent),
@@ -196,7 +195,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                 Arrangement.Sentence sentence => Noted(new Sentence<TState>(group, sentence, State, lines.Map(static line => (line.Index, line.Face))), lines),
                 Arrangement.Frames => Noted(Framed(lines), lines),
                 Arrangement.Line when group.Arrangement.IsSome => Evenly(lines.Map(line => (View)new Flex(PhysicalAxis.Vertical, Cells([line]).Flatten())), Gap.Row),
-                Arrangement.Form or Arrangement.Line or Arrangement.Icons or Arrangement.List or Arrangement.Outline
+                Arrangement.Form or Arrangement.Line or Arrangement.Icons or Arrangement.List
                     or Arrangement.Table or Arrangement.Sheets or Arrangement.Gallery or Arrangement.Tabs
                     => lines.Exists(static line => line.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames)) ? Noted(Framed(lines), lines)
                         : lines.Exists(static line => line.Row.Samples.IsSome) ? new Grid(Columns, Cells(lines)).Stretched(PhysicalAxis.Horizontal)

@@ -175,7 +175,7 @@ internal static class ArchEditing {
     private static IO<string> Pushed(Arch arch, QuantityFormat format)
         => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustReadout.Sentence(standing, format, bay))
             | @catch(static error => error.IsExpected && !error.IsCancellation, error => IO.pure(ThrustSolutions.Unavailable(bay, error)))).IfNone(IO.pure(ArchReason.NoStones.Message))
-            .Map(said => $"{arch.Shape.Type.Title} · {said}");
+            .Map(said => $"{ArchState.Titled(arch.Shape)} · {said}");
 
     // --- [STONES]
 

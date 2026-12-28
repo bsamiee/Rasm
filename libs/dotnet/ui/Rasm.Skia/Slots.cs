@@ -21,6 +21,7 @@ internal static class Slots {
     internal static Key Guides { get; } = Named();
     internal static Key Grips { get; } = Named();
     internal static Key Overflow { get; } = Named();
+    internal static Key Menu { get; } = Named();
 
     private static Key.Slot Named([CallerMemberName] string name = "") => new(name);
 }

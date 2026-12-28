@@ -152,7 +152,7 @@ TEMPLATE_LIST_TEST_CASE("Sliding a released mesh or SubD measures each side agai
         const auto amount = [&](bool absolute) {
             rhino_edge_slide_result followed{};
             const auto status = rhino_edge_slider_slide(slider.get(), {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = absolute, .reserved = {}}, &point, &followed);
-            const std::unique_ptr<ON_Geometry> slid{static_cast<ON_Geometry*>(followed.geometry)};
+            const std::unique_ptr<ON_Geometry> slid{followed.geometry};
             REQUIRE(status == rhino_status_done);
             const auto* const geometry = TestType::Cast(slid.get());
             REQUIRE(geometry != nullptr);

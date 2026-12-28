@@ -26,6 +26,6 @@ internal static class AppleColorSpaces {
                 using NSData data = NSData.FromArray(profile.ToByteArray());
                 return Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, encoding));
             }),
-            (_, Transfer.Pq or Transfer.Hlg or Transfer.AcesCc or Transfer.Log) => Fault.Of(ImagingReason.Unsupported, encoding),
+            (_, Transfer.Pq or Transfer.Hlg or Transfer.Log) => Fault.Of(ImagingReason.Unsupported, encoding),
         };
 }

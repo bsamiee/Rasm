@@ -66,7 +66,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         };
         SolvedTheme theme = declared.Solved(raster.Host).ThrowIfFail();
         PaneContent pane = new(new Key.Ordinal(0), new Place.Floating(UnitPoint.Leading), Tier.Body, new View.Layers {
-            BoxSizing = new(RasterFixture.Fixed(20f), RasterFixture.Fixed(20f)),
+            Width = RasterFixture.Fixed(20f), Height = RasterFixture.Fixed(20f),
         }) { Entrance = Some<Entrance>(new Entrance.Cut()) };
         Mount initial = raster.Over(new Stage(SKRect.Create(120f, 80f), 1f), theme).Show([pane], NodaTime.Duration.Zero).ThrowIfFail().Next;
         Mount moving = initial.Show([pane with { Place = new Place.Floating(UnitPoint.Trailing) }], NodaTime.Duration.Zero).ThrowIfFail().Next;
@@ -217,7 +217,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         SKRect bounds = SKRect.Create(96f, 50f);
         View view = new View.Layers {
             Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(Css.Red))) }),
-            BoxSizing = new(RasterFixture.Fixed(78f), Sizing.Fill),
+            Width = RasterFixture.Fixed(78f), Height = Sizing.Fill,
         };
         using SKPicture recorded = raster.Still(new View.Layers(view) { Align = UnitPoint.Trailing, Style = RasterFixture.Styled(ViewStyle.Unpainted) }.Grown(), bounds).Picture(raster.Format).Run();
         using SKData bytes = recorded.Serialize();

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Eto;
 using Eto.Drawing;
@@ -27,35 +28,19 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[ValueObject<string>]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
-[ValidationError<Fault<RhinoReason>>]
-public sealed partial class HelpTopic {
-    public IO<Unit> Show => Calls.Accepted(() => RhinoHelp.Show(_value)).OnMainThread;
-
-    internal static Option<HelpTopic> Of(Option<HelpTopic> declared) => declared || ViewCatalog.Current.ToOption().Bind(static catalog => catalog.Help);
-
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
-        => (value, validationError) = value.TrimOrNullify() switch {
-            { } trimmed => (trimmed, default(Fault<RhinoReason>)),
-            null => (value, Fault.Of(RhinoReason.Invalid, value)),
-        };
-}
-
 public closed record HostView {
     public sealed record Panel : HostView {
         public PanelType Kind { get; init; } = PanelType.PerDoc;
         public DockPlacement Placement { get; init; } = new DockPlacement.Last();
         public Option<Size> MinimumSize { get; init; }
-        public Func<RhinoDoc, PanelClose, IO<Unit>> Closing { get; init; } = static (_, _) => unitIO;
+        public Func<RhinoDoc, bool, IO<Unit>> Closing { get; init; } = static (_, _) => unitIO;
 
         public HostPanel Host => new(Id) { Kind = Kind, Placement = Placement };
 
         public CommandDefinition Command
             => new(Presentation.Name, run => run.Mode switch {
                 RunMode.Scripted => Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)),
-                RunMode.Interactive => Show(run.Document, Panels.FloatPanelMode.Toggle),
+                RunMode.Interactive => Host.Present(Panels.FloatPanelMode.Toggle, Some(run.Document)),
             }) {
                 Help = _ => Help,
             };
@@ -68,11 +53,7 @@ public closed record HostView {
                 Accepts = new() { Nothing = new NothingEntry<Option<Panels.FloatPanelMode>>(None, IO.pure(unanswered)) },
             })
                 .Ask(doc)
-                .Bind(mode => mode.Traverse(chosen => Show(doc, chosen)).As().Map(static _ => unit));
-
-        public IO<Unit> Show(Panels.FloatPanelMode mode) => Host.Present(mode);
-
-        public IO<Unit> Show(RhinoDoc doc, Panels.FloatPanelMode mode) => Host.Present(mode, Some(doc));
+                .Bind(mode => mode.Traverse(chosen => Host.Present(chosen, Some(doc))).As().Map(static _ => unit));
     }
 
     public sealed record Window : HostView {
@@ -81,12 +62,10 @@ public closed record HostView {
     }
 
     public sealed record Dialog : HostView {
-        public required Func<Settlements, CommitMode> Commit { get; init; }
+        public required CommitMode Commit { get; init; }
         public Option<Action<CommandDialog>> Configure { get; init; }
         public Option<Preference<bool>> Suppression { get; init; }
         public Option<Redraw> Redraw { get; init; }
-
-        public IO<Unit> Ask(RhinoDoc doc) => Windows.Asked(this, doc);
     }
 
     public sealed record Popover : HostView {
@@ -101,21 +80,28 @@ public closed record HostView {
     }
 
     public sealed record Page : HostView {
-        public required PageDialog Kind { get; init; }
-        public Func<Settlements, CommitMode> Commit { get; init; } = static _ => new CommitMode.Immediate();
+        public OptionsDialogPage.PageType Kind { get; init; }
+        public CommitMode Commit { get; init; }
         public bool NavigationBold { get; init; }
         public Option<System.Drawing.Color> NavigationColor { get; init; }
         public Seq<Page> SubPages { get; init; }
     }
 
     public sealed record PropertiesPage : HostView {
-        public required PageSubject Subject { get; init; }
-        public Option<int> Index { get; init; }
+        public PropertyPageType PageType { get; init; } = PropertyPageType.Custom;
+        public ObjectType SupportedTypes { get; init; } = ObjectType.AnyObject;
+        public bool AllObjectsMustBeSupported { get; init; }
+        public bool SupportsSubObjects { get; init; }
+
+        [Description("Kinds of viewport a page of type View shows for. None stands for every kind")]
+        public Seq<ViewportType> ViewportTypes { get; init; }
+
+        public int Index { get; init; } = -1;
     }
 
     public required Type Identity { get; init; }
     public required CommandPresentation Presentation { get; init; }
-    public Option<HelpTopic> Help { get; init; }
+    public Option<string> Help { get; init; }
     public Option<Condition<RowScope>> Enabled { get; init; }
     public Option<Condition<RowScope>> Visible { get; init; }
     public Seq<Func<RowScope, IO<Mounted>>> Children { get; init; }
@@ -124,11 +110,11 @@ public closed record HostView {
 
     public LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
 
-    public string HelpUrl => Conversions.Unset(HelpTopic.Of(Help).Map(static string (topic) => topic));
+    public string HelpUrl => Conversions.Unset(ViewCatalog.Topic(Help));
 
-    public IO<Unit> ShowHelp => HelpTopic.Of(Help).Traverse(static topic => topic.Show).As().Map(static _ => unit);
+    public IO<Unit> ShowHelp => ViewCatalog.Topic(Help).Traverse(static topic => Calls.Accepted(() => RhinoHelp.Show(topic)).OnMainThread).As().Map(static _ => unit);
 
-    public IO<Mounted> Open(Option<RhinoDoc> document) => Open(new RowScope(Identity, document, new CommitMode.Immediate()));
+    public IO<Mounted> Open(Option<RhinoDoc> document) => Open(new RowScope(Identity, document));
 
     public IO<Mounted> Open(RowScope scope)
         => from stacked in HostedView.Stacked(Children, scope)
@@ -153,12 +139,15 @@ public closed record HostView {
 
     public IO<Unit> Show(RhinoDoc doc)
         => (this switch {
-            Panel panel => panel.Show(doc, Panels.FloatPanelMode.Show),
+            Panel panel => panel.Host.Present(Panels.FloatPanelMode.Show, Some(doc)),
             Window window => HostedWindow.Present(window, doc),
-            Dialog dialog => dialog.Ask(doc),
+            Dialog dialog => Windows.Asked(dialog, doc),
             Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
                 Windows.Popped(popover, owner, Some(new RectangleF(owner.PointFromScreen(Mouse.Position), SizeF.Empty)), Some(doc))),
-            Page page => page.Kind.Open(doc, page.Presentation.Name),
+            Page page => IO.lift(() => MacroStep.Word(page.Presentation.Name)).Bind(step => new Macro(page.Kind switch {
+                OptionsDialogPage.PageType.Options => "OptionsPage",
+                OptionsDialogPage.PageType.DocumentProperties => "DocumentPropertiesPage",
+            }, [step]).Run(doc)),
             PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Show(doc),
             Section => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
         }).OnMainThread;
@@ -185,31 +174,29 @@ public sealed record Mounted(Control Content) {
         };
 }
 
-public sealed record RowScope(Type Identity, Option<RhinoDoc> Document, CommitMode Mode) {
+public enum CommitMode { Immediate, Revertible, Deferred }
+
+public sealed record RowScope(Type Identity, Option<RhinoDoc> Document) {
+    public CommitMode Mode { get; init; }
+
+    [Description("Edits a dialog or a page still holds, for its OK, Apply and Cancel")]
+    public Settlements Held { get; init; } = new();
+
+    public IO<Seq<RhinoObject>> Objects { get; init; } = IO.pure(Seq<RhinoObject>());
+    public IO<Selection> Selected { get; init; } = IO.pure(Selection.Empty);
+    public IO<Option<RhinoViewport>> Viewport { get; init; } = IO.pure(Option<RhinoViewport>.None);
+    public Option<IO<Seq<RenderContent>>> Contents { get; init; }
+    public Func<IO<Unit>, IO<Unit>> Modify { get; init; } = static edit => edit;
+
     public IO<RhinoDoc> DocumentIO => IO.lift(() => Conversions.Required(Document, subject: Identity));
 
     public Fin<SettingsNode> Settings => SettingsNode.Current.Map(node => node.Child(HostView.IdOf(Identity).ToString("D", CultureInfo.InvariantCulture)));
-}
-
-public closed record CommitMode {
-    public sealed record Immediate : CommitMode;
-
-    public sealed record Revertible(Settlements Held) : CommitMode;
-
-    public sealed record Deferred(Settlements Held) : CommitMode;
-
-    public sealed record Targets(IO<Seq<RhinoObject>> Objects, IO<Option<RhinoViewport>> Viewport) : CommitMode {
-        public IO<Selection> Selected { get; init; } = IO.pure(Selection.Empty);
-        public Func<IO<Unit>, IO<Unit>> Modify { get; init; } = static edit => edit;
-    }
-
-    public sealed record Contents(IO<Seq<RenderContent>> Selected) : CommitMode;
 
     public IO<StateSource<T>> Over<T>(StateSource<T> source) where T : notnull
-        => this switch {
-            Deferred { Held: var held } => held.Opened(StateSource.Deferred(source)),
-            Revertible { Held: var held } => held.Opened(StateSource.Revertible(source)),
-            Immediate or Targets or Contents => IO.pure(source),
+        => Mode switch {
+            CommitMode.Deferred => Held.Opened(StateSource.Deferred(source)),
+            CommitMode.Revertible => Held.Opened(StateSource.Revertible(source)),
+            CommitMode.Immediate => IO.pure(source),
         };
 }
 
@@ -242,10 +229,10 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
                  select mounted,
         });
 
-    internal static Result Scripted(HostView view, IO<RhinoDoc> document, CommitMode mode)
+    internal static Result Scripted(HostView view, RowScope scope)
         => Session.Run((
-                from doc in document
-                from mounted in view.Open(new RowScope(view.Identity, Some(doc), mode))
+                from doc in scope.DocumentIO
+                from mounted in view.Open(scope)
                 from asked in mounted.Scripted(doc)
                 select unit).OnMainThread.Bracket())
             .ToResult()

@@ -73,6 +73,10 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
         };
     }
 
+    [Description("The same picture in another encoding, each part converted as it is read")]
+    public PixelStream Converted(ColorEncoding target)
+        => Content.Encoding == Some(target) ? this : this with { Content = Content.Encoded(target), Read = region => Read(region).Bind(frame => IO.lift(() => frame.Converted(target))) };
+
     // --- [REGIONS]
 
     [Description("The pixels of one region, or of the whole window")]
@@ -157,6 +161,10 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
     }
 
     // --- [BANDS]
+
+    [Description("Hands over whole rows from the top, many at a time, with the index of the first. The next are read once these have been taken")]
+    public IO<Unit> ReadRows(AlphaConvention alpha, Action<int, ReadOnlySpan<Vector4>> rows, Option<ColorEncoding> encoding = default)
+        => Bands([this], 1, (_, band, frame) => IO.lift(() => frame.Read(band.Top, band.Bottom, alpha, rows, encoding)));
 
     internal IO<PixelFrame> Covering(Rectangle region)
         => Read(region).Bind(frame => IO.lift(Fault.Unless(

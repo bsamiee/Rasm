@@ -16,30 +16,14 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum<OptionsDialogPage.PageType>(SkipIComparable = true, SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class PageDialog {
-    public static readonly PageDialog Options = new(OptionsDialogPage.PageType.Options, "OptionsPage", RhinoEtoApp.ApplicationPreferencesWindowForPage);
-    public static readonly PageDialog DocumentProperties = new(
-        OptionsDialogPage.PageType.DocumentProperties, "DocumentPropertiesPage", RhinoEtoApp.DocumentPropertiesWindowForPage);
-
-    private string Command { get; }
-
-    [UseDelegateFromConstructor]
-    public partial Window? WindowForPage(OptionsDialogPage page);
-
-    public IO<Unit> Open(RhinoDoc doc, string englishTitle)
-        => IO.lift(() => MacroStep.Word(englishTitle)).Bind(step => new Macro(Command, [step]).Run(doc));
-}
-
 internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private readonly HostView.Page _page;
     private readonly Settlements _held = new();
-    private readonly CommitMode _mode;
     private readonly PageFrame _frame;
 
     internal DefinedOptionsPage(HostView.Page page, Option<RhinoDoc> document) : base(page.Presentation.Name) {
-        (_page, _mode) = (page, page.Commit(_held));
-        _frame = new PageFrame(() => Mounting(new RowScope(page.Identity, document, _mode)));
+        _page = page;
+        _frame = new PageFrame(() => Mounting(new RowScope(page.Identity, document) { Mode = page.Commit, Held = _held }));
         (NavigationTextIsBold, NavigationTextColor) = (page.NavigationBold, Conversions.Unset(page.NavigationColor));
     }
 
@@ -55,7 +39,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override HostFrame PageControl => _frame.Control;
 
-    public override bool ShowApplyButton => _mode is CommitMode.Deferred;
+    public override bool ShowApplyButton => _page.Commit is CommitMode.Deferred;
 
     public override bool ShowDefaultsButton => true;
 
@@ -71,7 +55,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override void OnDefaults() => ignore(_frame.Run(static mounted => mounted.Reset));
 
-    public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_page, IO.pure(doc), new CommitMode.Immediate());
+    public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_page, new RowScope(_page.Identity, Some(doc)));
 
     // --- [MOUNTING]
 
@@ -91,7 +75,10 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
            };
 
     private IO<Unit> WindowClosed
-        => IO.lift(() => Optional(_page.Kind.WindowForPage(this)))
+        => IO.lift(() => Optional(_page.Kind switch {
+            OptionsDialogPage.PageType.Options => RhinoEtoApp.ApplicationPreferencesWindowForPage(this),
+            OptionsDialogPage.PageType.DocumentProperties => RhinoEtoApp.DocumentPropertiesWindowForPage(this),
+        }))
             .Bind(window => window.Traverse(held =>
                 HostEvent.Of<EventArgs>(h => held.Closed += h, h => held.Closed -= h).Within(_ => Settled(_held.Discard))).As())
             .Map(static _ => unit);
@@ -99,17 +86,6 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     // --- [CLEANUP]
 
     public void Dispose() => _frame.Dispose();
-}
-
-public closed record PageSubject {
-    public sealed record Objects : PageSubject {
-        public Option<ObjectType> SupportedTypes { get; init; }
-        public Option<bool> AllObjectsMustBeSupported { get; init; }
-        public Option<bool> SupportsSubObjects { get; init; }
-        public Option<PropertyPageType> PageType { get; init; }
-    }
-
-    public sealed record Viewport(Seq<ViewportType> ViewportTypes) : PageSubject;
 }
 
 internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable {
@@ -127,7 +103,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     internal DefinedPropertiesPage(HostView.PropertiesPage page) {
         _page = page;
         _frame = new PageFrame(() => page.Open(Scope(IO.lift(() => _context)))
-            .Map(mounted => page.Subject is PageSubject.Objects ? mounted with { Listen = mounted.Listen >> Changes } : mounted));
+            .Map(mounted => page.PageType is PropertyPageType.View ? mounted : mounted with { Listen = mounted.Listen >> Changes }));
     }
 
     // --- [PAGE]
@@ -136,40 +112,29 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     public override string LocalPageTitle => _page.Title.Local;
 
-    public override PropertyPageType PageType
-        => _page.Subject switch {
-            PageSubject.Objects { PageType: var declared } => declared.IfNone(() => base.PageType),
-            PageSubject.Viewport => PropertyPageType.View,
-        };
+    public override PropertyPageType PageType => _page.PageType;
 
-    public override ObjectType SupportedTypes => Objects.Bind(static held => held.SupportedTypes).IfNone(() => base.SupportedTypes);
+    public override ObjectType SupportedTypes => _page.SupportedTypes;
 
-    public override bool AllObjectsMustBeSupported => Objects.Bind(static held => held.AllObjectsMustBeSupported).IfNone(() => base.AllObjectsMustBeSupported);
+    public override bool AllObjectsMustBeSupported => _page.AllObjectsMustBeSupported;
 
-    public override bool SupportsSubObjects => Objects.Bind(static held => held.SupportsSubObjects).IfNone(() => base.SupportsSubObjects);
+    public override bool SupportsSubObjects => _page.SupportsSubObjects;
 
-    public override int Index => _page.Index.IfNone(() => base.Index);
+    public override int Index => _page.Index;
 
     public override System.Drawing.Icon? PageIcon(System.Drawing.Size sizeInPixels)
         => Session.Run(_page.Presentation.Icon.Traverse(icon => Icons.DrawingIcon(icon, sizeInPixels)).As()).ToOption().Flatten().ValueUnsafe();
 
     public override HostFrame PageControl => _frame.Control;
 
-    private Option<PageSubject.Objects> Objects
-        => _page.Subject switch {
-            PageSubject.Objects held => Some(held),
-            PageSubject.Viewport => None,
-        };
-
     // --- [CALLBACKS]
 
     public override bool ShouldDisplay(ObjectPropertiesPageEventArgs e) {
         PageContext current = Capture(e);
         _context = Some(current);
-        return Session.Run(IO.lift(() => _page.Subject switch {
-            PageSubject.Objects => e.IncludesObjectsType(SupportedTypes, AllObjectsMustBeSupported),
-            PageSubject.Viewport { ViewportTypes: var types } => current.Viewport.Exists(port => types.Exists(type => type == port.ViewportType)),
-        }).Bind(matches => matches ? Condition.Applies(_page.Visible, Scope(IO.pure(Some(current)))) : IO.pure(value: false))).IfFail(alternative: false);
+        return Session.Run(IO.lift(() => PageType is PropertyPageType.View
+            ? current.Viewport.Exists(port => _page.ViewportTypes.IsEmpty || _page.ViewportTypes.Exists(type => type == port.ViewportType))
+            : e.IncludesObjectsType(SupportedTypes, AllObjectsMustBeSupported)).Bind(matches => matches ? Condition.Applies(_page.Visible, Scope(IO.pure(Some(current)))) : IO.pure(value: false))).IfFail(alternative: false);
     }
 
     public override void UpdatePage(ObjectPropertiesPageEventArgs e) => Refresh(Capture(e));
@@ -178,7 +143,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     public override void OnHelp() => ignore(Session.Run(_page.ShowHelp));
 
-    public override Result RunScript(ObjectPropertiesPageEventArgs e) => HostedView.Scripted(_page, Calls.Of(() => e.Document), Targets(IO.pure(Some(Capture(e)))));
+    public override Result RunScript(ObjectPropertiesPageEventArgs e) => HostedView.Scripted(_page, Scope(IO.pure(Some(Capture(e)))) with { Document = Optional(e.Document) });
 
     // --- [TARGETS]
 
@@ -187,11 +152,10 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
         return new(e.DocRuntimeSerialNumber, rows, Selection.Of(rows, SupportsSubObjects), Optional(e.Viewport));
     }
 
-    private RowScope Scope(IO<Option<PageContext>> read) => new(_page.Identity, _context.Bind(static held => held.Document), Targets(read));
-
-    private CommitMode.Targets Targets(IO<Option<PageContext>> read)
-        => new(read.Map(static current => current.Map(static held => held.Objects).IfNone([])).OnMainThread,
-            read.Map(static current => current.Bind(static held => held.Viewport)).OnMainThread) {
+    private RowScope Scope(IO<Option<PageContext>> read)
+        => new(_page.Identity, _context.Bind(static held => held.Document)) {
+            Objects = read.Map(static current => current.Map(static held => held.Objects).IfNone([])).OnMainThread,
+            Viewport = read.Map(static current => current.Bind(static held => held.Viewport)).OnMainThread,
             Selected = read.Map(static current => current.Map(static held => held.Selection).IfNone(Selection.Empty)).OnMainThread,
             Modify = edit => Calls.Captured<ObjectPropertiesPageEventArgs, Unit>(callback => ModifyPage(args => callback(args)),
                 args => (Scopes.Changed(() => _editing, active => _editing = active, value: true) >> edit).Bracket()

@@ -10,12 +10,6 @@ namespace Rasm.Imaging.Color.Views;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class GainChannels {
-    public static readonly GainChannels Rgb = new();
-    public static readonly GainChannels Luminance = new();
-}
-
 public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
     public static GainMap Default { get; } = new();
 
@@ -25,7 +19,8 @@ public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
 
     [Description("Image holding normalized gain samples")]
     public Option<string> Map { get; init; }
-    public GainChannels Channels { get; init; } = GainChannels.Rgb;
+    [Description("One gain for each channel. Off, one for luminance, from the first number of every setting")]
+    public bool PerChannel { get; init; } = true;
     public Vector3 MinimumLogGain { get; init; }
     public Vector3 MaximumLogGain { get; init; } = new(3f);
     public Vector3 Gamma { get; init; } = Vector3.One;

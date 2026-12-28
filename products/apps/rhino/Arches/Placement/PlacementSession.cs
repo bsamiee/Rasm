@@ -128,12 +128,12 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
 
     internal Option<PlacementSite.Span> AtSpan => Site.Bind(static site => site is PlacementSite.Span spanned ? Some(spanned) : None);
 
-    public PlacementSession Taking(ArchType type) {
-        ArchShape shape = AtSpan.IsSome ? Shape.Taking(type)
-            : ArchShape.First(type).Crowned(Crown).Lobed(Type.Lobes.IsSome ? Lobes : type.Lobes.IfNone(1));
+    public PlacementSession Taking(ArchType type, Option<double> rise = default) {
+        ArchShape shape = AtSpan.IsSome ? Shape : ArchShape.First(type).Crowned(Crown).Lobed(Type.Lobes.IsSome ? Lobes : type.Lobes.IfNone(1));
         return this with {
             Named = true,
-            Shape = shape,
+            Shape = shape.Taking(type, rise),
+            Height = Height.Filter(_ => rise.IsNone),
             Ring = Type.HasSkewback == type.HasSkewback ? Ring : Ring.Taking(type),
         };
     }

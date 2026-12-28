@@ -25,7 +25,7 @@ public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.
     private protected override ImageFile.Document Image {
         get {
             PixelExtent extent = Plates.Extent(Size);
-            ColorEncoding encoding = Depth.Levels.IsSome ? ColorEncoding.Srgb : ColorMetadata.Acescg.Encoding;
+            ColorEncoding encoding = Depth.Levels.IsSome ? ColorEncoding.Srgb : ColorEncoding.Linear(Gamut.Acescg);
             PixelContent.Colors content = new(AlphaConvention.Straight, encoding);
             Seq<PixelFrame> plates = toSeq(Range(0, Layers)).Map(index => Plates.Hdr(extent, content, DeterministicLcg.DefaultSeed + (uint)index)).Strict();
             Seq<DocumentLayer> layers = plates.Map(DocumentLayer (plate, index) => new DocumentLayer.Raster(

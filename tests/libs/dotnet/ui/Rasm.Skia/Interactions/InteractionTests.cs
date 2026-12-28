@@ -84,7 +84,8 @@ public sealed class InteractionTests(RasterFixture ui) {
                 new Interaction.Drag<float>(new Bound<float>(new Key.Named("value"), "Value", Some(Initial), Observe(moves)) { Settable = true },
                     Grips.Along(plane.Along, Lens.identity<float>())).Drawn(plane, new View.Layers()) with {
                     Key = track,
-                    BoxSizing = new BoxSizing(Fixed(200f), Fixed(40f)),
+                    Width = Fixed(200f),
+                    Height = Fixed(40f),
                     Accessibility = new() { Role = AccessibilityRole.Group },
                 }), new SKSize(400f, 300f));
             SKRect frame = Framed(mount, track);
@@ -109,7 +110,8 @@ public sealed class InteractionTests(RasterFixture ui) {
         Bound<float> value = new(key, nameof(value), Some(Original), Observe(edits)) { Settable = true };
         View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
             Key = new Key.Named(nameof(track)),
-            BoxSizing = new(Fixed(200f), Fixed(36f)),
+            Width = Fixed(200f),
+            Height = Fixed(36f),
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
@@ -144,7 +146,8 @@ public sealed class InteractionTests(RasterFixture ui) {
         Bound<float> value = new(slider, nameof(value), Some(Initial), Observe(edits)) { Settable = true };
         View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
             Key = slider,
-            BoxSizing = new(Fixed(36f), Fixed(200f)),
+            Width = Fixed(36f),
+            Height = Fixed(200f),
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Horizontal, face), new SKSize(400f, 300f));
@@ -177,7 +180,8 @@ public sealed class InteractionTests(RasterFixture ui) {
         }
             .Drawn(track, new View.Layers()) with {
             Key = slider,
-            BoxSizing = new(Fixed(200f), Fixed(36f)),
+            Width = Fixed(200f),
+            Height = Fixed(36f),
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
@@ -201,7 +205,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Func<(Seq<StrokePoint>, EditPhase), IO<Unit>> record = Observe(strokes);
         View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Positioned(Vector2.Zero, new View.Layers())) {
             Key = key,
-            BoxSizing = new(Fixed(200f), Fixed(200f)),
+            Width = Fixed(200f), Height = Fixed(200f),
             Behavior = Behavior.None with { Interaction = new Interaction.Trace((points, phase) => record((points, phase))) { Closed = true } },
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
@@ -246,7 +250,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         View face = new View.Layers {
             Key = button,
             Behavior = Behavior.None with { Interaction = press },
-            BoxSizing = new(Fixed(80f), Fixed(32f)),
+            Width = Fixed(80f), Height = Fixed(32f),
             Accessibility = new() { Role = AccessibilityRole.Button },
         };
         Mount start = ui.Open(new View.Layers(face), new SKSize(400f, 300f));
@@ -272,7 +276,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         View face = new View.Layers {
             Key = button,
             Behavior = Behavior.None with { Interaction = press },
-            BoxSizing = new(Fixed(80f), Fixed(32f)),
+            Width = Fixed(80f), Height = Fixed(32f),
             Accessibility = new() { Role = AccessibilityRole.Button },
         };
         Mount start = ui.Open(new View.Layers(face), new SKSize(400f, 300f));
@@ -302,7 +306,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Navigation = Some(new Bound<PlotPlane>(new Key.Named(nameof(world)), nameof(world), Some<PlotPlane>(world), Observe(viewEdits)) { Settable = true }),
             Brush = Some(new Brush(new Bound<PlotPlane>(new Key.Named(nameof(brush)), nameof(brush), Some<PlotPlane>(brush), Observe(brushEdits)) { Settable = true })),
         };
-        Mount mounted = ui.Open(new View.Layers(chart) { BoxSizing = new(Fixed(260f), Fixed(180f)) }, new SKSize(400f, 300f));
+        Mount mounted = ui.Open(new View.Layers(chart) { Width = Fixed(260f), Height = Fixed(180f) }, new SKSize(400f, 300f));
         Seq<AccessibilityNode> handles = mounted.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Handle);
         SKRect lower = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(0))).Frame;
         SKRect higher = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(1))).Frame;
@@ -361,7 +365,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Magnification = (0f, maximum),
             Free = HashSet(PhysicalAxis.Horizontal),
         };
-        Mount start = ui.Open(navigation.Overview() with { BoxSizing = new(Fixed(256f), Fixed(128f)) }, new SKSize(400f, 300f));
+        Mount start = ui.Open(navigation.Overview() with { Width = Fixed(256f), Height = Fixed(128f) }, new SKSize(400f, 300f));
         AccessibilityNode left = Assert.Single(start.Accessibility[RasterFixture.Pane].Flattened,
             static node => node.Role == AccessibilityRole.Handle && node.Path.Last == Some(Grips.Keyed(0)));
 
@@ -382,7 +386,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Bounds = Some<PlotPlane>(view with { Axis = AxisRange.Validated(100f, 0f).ThrowIfFail() }),
         };
         View plot = new View.Plotted(view) {
-            BoxSizing = new(Fixed(40f), Fixed(200f)),
+            Width = Fixed(40f), Height = Fixed(200f),
             Behavior = Behavior.None with { Interaction = navigation },
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
@@ -423,7 +427,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         };
         View plotted = new View.Plotted(unit, new Positioned(Vector2.Zero, new View.Layers())) {
             Key = plot,
-            BoxSizing = new(Fixed(200f), Fixed(200f)),
+            Width = Fixed(200f), Height = Fixed(200f),
             Behavior = Behavior.None with { Interaction = navigate },
             Accessibility = new() { Role = AccessibilityRole.Group },
         };

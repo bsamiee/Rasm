@@ -6,7 +6,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Storage.Digests;
 
 namespace Rasm.Materials.Designs;
@@ -206,6 +208,21 @@ public sealed class MaterialEdit {
         string name = string.Create(CultureInfo.InvariantCulture, $"{content:x32}.exr");
         return Of(new Changes(Seq<Change>(new Change.Text(place, JsonValue.Create(name).ToJsonString()))) { Pictures = HashMap((name, picture)) });
     }
+
+    [Description("Lets the tool of a lay follow a drawing at the size it states: along its strokes, each as wide as it is drawn, or clearing what its fills cover")]
+    public static MaterialEdit Follow(string lay, VectorDrawing drawing, UnitsNet.Length tolerance, bool fills = false) {
+        string path = $"{lay}.{nameof(material_lay.path)}";
+        return drawing.Waypoints(tolerance, fills).Match(
+            Succ: places => Json($"{path}.{nameof(field_stroke.waypoints)}", () => new JsonArray([.. places.Map(static JsonNode (place) => new JsonObject {
+                [nameof(field_waypoint.position)] = new JsonArray(place.position.X, place.position.Y, place.position.Z), [nameof(field_waypoint.width)] = place.width,
+                [nameof(field_waypoint.facing)] = new JsonArray(place.facing.X, place.facing.Y, place.facing.Z), [nameof(field_waypoint.pressure)] = place.pressure,
+                [nameof(field_waypoint.from)] = place.from, [nameof(field_waypoint.smoothness)] = place.smoothness,
+            })])) + Set($"{path}.{nameof(field_stroke.width)}", 1d) + Set($"{path}.{nameof(field_stroke.period)}", 0d, 0d) + Set($"{lay}.{nameof(material_lay.enclosed)}", fills ? 1d : 0d),
+            Fail: Failed);
+    }
+
+    [Description("Weaves a cloth as the text of a Weaving Information File states it, and keeps the yarns it has")]
+    public static MaterialEdit Weave(string place, string file) => Of(new Change.Text(place, file));
 
     // --- [STATES]
 

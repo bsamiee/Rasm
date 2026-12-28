@@ -23,8 +23,23 @@ public sealed partial class PanelState {
 }
 
 public sealed record SessionView(Stage Stage, PanelState Panel, Key Tool, bool Hidden) {
-    public Option<Spot> Spot { get; init; }
+    internal Option<SpotReading> Reading { get; init; }
+    public Option<Spot> Spot { get => Reading.Fold(field, static (_, reading) => reading.Read()); init; }
     public Option<(Key Key, SKRect Frame)> Hover { get; init; }
+}
+
+internal sealed class SpotReading(Option<Spot> latest) {
+    internal Option<Spot> Latest { private get; set; } = latest;
+    internal bool Taken { get; private set; }
+
+    internal Option<Spot> Read() {
+        Taken = true;
+        return Latest;
+    }
+
+    public override bool Equals(object? obj) => obj is SpotReading;
+
+    public override int GetHashCode() => typeof(SpotReading).GetHashCode();
 }
 
 public sealed record SessionLayout(Key Tool) {

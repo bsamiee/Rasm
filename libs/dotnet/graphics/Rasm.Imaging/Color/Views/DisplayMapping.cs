@@ -37,7 +37,7 @@ public closed record DisplayMapping {
         }
     }
 
-    private static readonly ColorEncoding s_linear = ColorMetadata.LinearSrgb.Encoding;
+    private static readonly ColorEncoding s_linear = ColorEncoding.LinearSrgb;
     private static readonly PixelContent s_signal = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb));
     private static readonly PixelExtent s_sampleGrid = PixelExtent.Validated(96, 96).ThrowIfFail();
     private static readonly FrozenDictionary<PlaneRole, DisplayMapping> s_planes = new (DisplayMapping Mapping, PlaneRole[] Roles)[] {
@@ -66,7 +66,7 @@ public closed record DisplayMapping {
             || layer.Exists(static display => display is Coordinates { Interval.IsSome: true }) ? Some(new LevelRange(0f, 1f)) : None);
 
     private static Color ColorProof(Option<ColorEncoding> stated, Option<ColorEncoding> unstated = default)
-        => new((stated || unstated).Filter(static source => source.Transfer is Transfer.Linear or Transfer.Pq or Transfer.Hlg or Transfer.Log or Transfer.AcesCc)
+        => new((stated || unstated).Filter(static source => source.Transfer is Transfer.Linear or Transfer.Pq or Transfer.Hlg or Transfer.Log)
             .Map(static _ => ViewTransform.PbrNeutral)) { Unstated = unstated };
 
     public IO<Picture> Preview(PixelFrame frame, PixelExtent bound) {
@@ -93,12 +93,10 @@ public closed record DisplayMapping {
         bool same = frame.Extent == extent && image.Exposure is 0f && image.Formation.IsNone;
         Picture pixels = Picture.Of(frame);
         return same ? pixels.Converted(source, ColorEncoding.Srgb)
-            : Extent(pixels.Converted(source, linear), frame.Extent, extent).Exposed(image.Exposure).Graded(image.Formation
+            : (frame.Extent == extent ? pixels.Converted(source, linear) : new Picture.Filtered(pixels.Converted(source, linear), new ImageFilter.Scale(extent, Sampling.Lanczos)))
+                .Exposed(image.Exposure).Graded(image.Formation
                 .Map(view => view.Formed(linear, ColorEncoding.Srgb)).IfNone(() => linear.To(ColorEncoding.Srgb)));
     }
-
-    private static Picture Extent(Picture pass, PixelExtent source, PixelExtent target)
-        => source == target ? pass : new Picture.Filtered(pass, new ImageFilter.Scale(target, Sampling.Lanczos));
 
     private static Vector4 NormalSignal(Vector3 normal)
         => Finite(normal) && normal != Vector3.Zero

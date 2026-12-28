@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
@@ -8,6 +9,7 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
@@ -27,6 +29,10 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public Type Identity { get; init; } = typeof(TState);
     public PanelType Kind { get; init; } = PanelType.PerDoc;
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
+
+    [Description("What each view shows beside the model, drawn again when its camera moves")]
+    public Option<Func<WidgetState<TState>, ViewportRef, Widget>> InViewport { get; init; }
+
     public Option<Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
@@ -47,7 +53,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
             Placement = Placement,
             Presentation = Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) },
             Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],
-            Closing = (doc, close) => when(close == PanelClose.Panel, Present(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
+            Closing = (doc, documentClosing) => unless(documentClosing, Present(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
         };
 
     public CommandDefinition Open
@@ -123,7 +129,7 @@ internal sealed class DockedPane(
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
-           from visible in panel.Traverse(host => host.Visible(doc, isSelectedTab: true)).As()
+           from visible in panel.Traverse(host => host.Visible(doc)).As()
            let initial = visible.Match(
                Some: shown => (shown, saved.Panel) switch {
                    (true, _) => PanelState.Docked,

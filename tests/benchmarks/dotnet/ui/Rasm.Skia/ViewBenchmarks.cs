@@ -77,7 +77,7 @@ public class ViewBenchmarks : IDisposable {
 
     private static View.Adaptive Field(int index, uint revision)
         => new(_ => new View.Flex(PhysicalAxis.Horizontal,
-            new View.Text(Label(index)) { MaxLines = 1, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+            new View.Text(Label(index)) { MaxLines = 1, Width = Sizing.Fill },
             new View.Text(Value(index, revision)) { Style = StyleRole.Caption, MaxLines = 1 })) { Key = new Key.Ordinal((uint)index) };
 
     private static Seq<(int First, int Count)> Parts(int first, int count)

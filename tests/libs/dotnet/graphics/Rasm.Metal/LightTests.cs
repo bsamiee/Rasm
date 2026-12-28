@@ -7,6 +7,7 @@ using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -100,8 +101,9 @@ public sealed class LightTests {
     public void APanoramaHoldsTheSunWhereMaterialsLookForItAndDimsUnderACloudDeck() {
         PixelExtent extent = PixelExtent.Validated(256, 128).ThrowIfFail();
         Vector3 sun = Vector3.Normalize(new Vector3(0.3f, 0.8f, 0.5f));
-        Sky clear = Sky.Default with { Sun = sun };
-        Vector4[] Light(Sky sky) => [.. TestHost.Renderer.Rendered(sky.Panorama(extent).ThrowIfFail(), extent).Run().View.Span];
+        Sky clear = Sky.Default with { Lights = [new SkyLight(sun)] };
+        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
+        Vector4[] Light(Sky sky) => [.. TestHost.Renderer.Rendered(sky.Panorama(context).ThrowIfFail(), extent).Run().View.Span];
         double Upward(Vector4[] light) => light.Take(extent.Width * extent.Height / 2)
             .Select((pixel, at) => (double)pixel.Y * double.CosPi(0.5d - (at / extent.Width + 0.5d) / extent.Height)).Sum();
 
@@ -235,21 +237,30 @@ public sealed class LightTests {
     // --- [FOCUS]
 
     [Fact]
-    public void FocusKeepsTheSignedBlurOnOppositeSidesOfTheFocalPlaneAndScalesItLocally() {
-        PixelExtent extent = PixelExtent.Validated(200, 100).ThrowIfFail();
+    public void APointBlursByItsDistanceFromTheFocusAndByTheShareOfItsPlace() {
+        PixelExtent extent = PixelExtent.Validated(240, 100).ThrowIfFail();
         Projection.Rectilinear lens = new(extent, ViewWindow.Centered(1f, extent).ThrowIfFail());
-        LensFocus focus = new() { FocalLength = UnitsNet.Length.FromMillimeters(50), Distance = UnitsNet.Length.FromMillimeters(550), FNumber = 2f };
-        Picture coverage = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        Picture distances = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
-            new Vector4(p.X switch { < 60 => 1.1f, < 140 => 0.55f, < 170 => 0.275f, < 190 => 1.1f, _ => 0.05f })), extent);
-        PositionalOperation.BokehDepth depth = new(focus, lens, 10d, new VaryingNumber(1f, 0.5f, Some(coverage)));
-        PixelFrame radii = TestHost.Renderer.Rendered(new Picture.Positional(distances, depth), extent).Run();
+        LensFocus focus = new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50), Distance = UnitsNet.Length.FromMillimeters(550), FNumber = 0.5f }.On(lens);
+        Picture points = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => p is { X: 40 or 120 or 200, Y: 50 } ? new Vector4(100f) : Vector4.UnitW), extent);
+        Picture distances = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X switch { < 80 => 1.1f, < 160 => 0.55f, _ => 1.1f })), extent);
+        Picture share = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X < 160 ? 0.5f : 1f)), extent);
+        ImageFilter.Defocused blur = new(LensPupil.Round, 30d) { Depth = Some(distances), Lens = Some((focus, (Projection)lens)), Share = Some(share) };
 
-        Assert.Equal(1.25f, radii.View.Span[50, 20].X, 0.001f);
-        Assert.Equal(0f, radii.View.Span[50, 100].X, 0.001f);
-        Assert.Equal(-5f, radii.View.Span[50, 150].X, 0.001f);
-        Assert.Equal(2.5f, radii.View.Span[50, 180].X, 0.001f);
-        Assert.Equal(-10f, radii.View.Span[50, 199].X, 0.001f);
+        PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(points, blur), extent).Run();
+        double far = 100d * (0.5d * 0.05d * 0.05d / (0.5d * (0.55d - 0.05d)) * (1.1d - 0.55d) / 1.1d) / (0.05d * lens.Window.Size.Y);
+
+        Assert.Equal(0.5d * far, Radius(40), 0.05d * far);
+        Assert.Equal(0d, Radius(120), 0.1d);
+        Assert.Equal(far, Radius(200), 0.05d * far);
+
+        double Radius(int center) {
+            (double light, double moment) = Enumerable.Range(0, extent.Height).SelectMany(y => Enumerable.Range(center - 39, 79).Select(x => (X: x, Y: y)))
+                .Aggregate((Light: 0d, Moment: 0d), (held, at) => {
+                    double texel = image.View.Span[at.Y, at.X].Y;
+                    return (held.Light + texel, held.Moment + texel * (double.Pow(at.X - center, 2d) + double.Pow(at.Y - 50, 2d)));
+                });
+            return double.Sqrt(2d * moment / light);
+        }
     }
 
     [Fact]

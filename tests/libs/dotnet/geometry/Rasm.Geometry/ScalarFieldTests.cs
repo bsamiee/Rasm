@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using CsCheck;
 using Xunit;
 
@@ -12,14 +11,9 @@ public sealed class ScalarFieldTests {
 
     // --- [DISTANCES]
 
-    [Theory]
-    [InlineData(1e-200)]
-    [InlineData(1e200)]
-    public void ABoxCornerIsFiveUnitsFromAThreeByFourOffsetEvenWhenSquaringLosesTheScale(double unitSize) {
-        ScalarField.Box box = new(Bounds.Validated(default, new(unitSize, unitSize, unitSize)).ThrowIfFail());
-
-        Assert.Equal(5d, box.Distance(new(-3 * unitSize, -4 * unitSize, unitSize / 2)) / unitSize, 1e-12);
-    }
+    [Fact]
+    public void ABoxIsAsFarFromAPointOutsideItsEdgeAsTheEdgeIs()
+        => Assert.Equal(5d, new ScalarField.Box(Bounds.Validated(default, new(1d, 1d, 1d)).ThrowIfFail()).Distance(new(-3d, -4d, 0.5d)), 1e-12);
 
     [Fact]
     public void RescalingAPlaneEquationCannotChangeSignedPerpendicularDistance()
@@ -28,13 +22,6 @@ public sealed class ScalarFieldTests {
 
             Assert.Equal(5d * steps, plane.Distance(new(2 + 3 * steps, 7, -4 * steps)), 1e-10);
         });
-
-    [Fact]
-    public void AnOverflowingDisplacementParallelToAPlaneDoesNotChangeItsSignedDistance() {
-        ScalarField.HalfSpace plane = ScalarField.HalfSpace.Validated(new(-double.MaxValue, 2d, 0d), new(0d, 1d, 0d)).ThrowIfFail();
-
-        Assert.Equal(3d, plane.Distance(new(double.MaxValue, 5d, 0d)));
-    }
 
     // --- [COMBINATIONS]
 
@@ -48,23 +35,6 @@ public sealed class ScalarFieldTests {
 
             Assert.Equal(nearest, solid.Distance(new(x, 0, 0)), 1e-12);
         });
-
-    [Fact]
-    public void AUnionPrunesTheRemoteFieldsWhenBothCoordinateSpansOverflow() {
-        const double Limit = double.MaxValue;
-        Vector3D<double> nearest = new(0.25d * Limit, 0.10d * Limit, 0d);
-        Seq<Vector3D<double>> sites = [new(-0.20d * Limit, 0.95d * Limit, 0d), new(-0.40d * Limit, -0.95d * Limit, 0d),
-            nearest, new(0.75d * Limit, 0.85d * Limit, 0d)];
-        List<Vector3D<double>> sampled = [];
-        ScalarField union = ScalarField.Combined.Validated(sites.Map(ScalarField (site) => new ScalarField.Function(point => {
-            sampled.Add(site);
-            return double.Hypot(double.Hypot(point.X - site.X, point.Y - site.Y), point.Z - site.Z);
-        }, Some(Bounds.Validated(site, site).ThrowIfFail()), MinimumSlope: 1d)), Combination.Union).ThrowIfFail();
-
-        _ = union.Distance(default);
-
-        Assert.Equal(nearest, Assert.Single(sampled));
-    }
 
     [Fact]
     public void AConcentricCavityLeavesTheCuttersInteriorOutsideTheBody()

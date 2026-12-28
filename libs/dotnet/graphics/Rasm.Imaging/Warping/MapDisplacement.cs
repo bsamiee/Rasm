@@ -114,7 +114,7 @@ public sealed record MapDisplacement(
                 Picture height = new Picture.Point(plane, ColorTransform.Of([
                     new ColorTransform.Affine(Gamut.Columns(axis => new Vector3(Vector3.Dot(weights, axis)))),
                     new ColorTransform.Range(Some((0f, 0f)), None),
-                    new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0f, context.Working),
+                    new ColorTransform.ToneCurve(ToneCurveShape.Reinhard.Unbounded, 0f, context.Working),
                 ]));
                 return softness is 0d ? height : new Picture.Filtered(height, new ImageFilter.Gaussian(softness * extent.ShortSide, WrapMode.Clamp));
             }
@@ -126,7 +126,7 @@ public sealed record MapDisplacement(
         Fin<Warp> Followed(PictureSequence held, int index, float pace) {
             Picture motion = new Picture.Generated(held.Extent, new Reprojection.Flow(held.Picture(index), held.Picture(held.Count.Fold(index + 1, static (next, count) => int.Min(next, count - 1))), FlowSettings.Default));
             Picture trusted = new Picture.Positional(new Picture.Positional(motion, new PositionalOperation.Channels(
-                motion, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceBlue)), new PositionalOperation.Premultiply()).Opaque;
+                motion, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceBlue)), new PositionalOperation.Alpha(AlphaConvention.Associated)).Opaque;
             Picture smooth = (float)Softness is 0f ? trusted : new Picture.Filtered(trusted, new ImageFilter.Gaussian(Softness.Pixels(held.Extent), WrapMode.Clamp));
             return new Warp(new WarpMap.Offsets(smooth, new Matrix4x4(gain * Matrix3x2.CreateScale(pace / held.Extent.ShortSide)) with { M33 = 0f }));
         }
