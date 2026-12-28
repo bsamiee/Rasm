@@ -82,19 +82,12 @@ struct Mosaic_cell {
     float2 local;
     uint index;
 
-    static auto of(const Site at, const float height, const float proportion, const metal::float2x2 axes = rotation(0.0F), const float stagger = 0.0F) -> Mosaic_cell {
+    static auto of(const Site at, const float height, const float proportion) -> Mosaic_cell {
         const float2 cells = metal::max(metal::rint(at.extent() / (at.side() * height * float2(proportion, 1.0F))), 1.0F);
         const float2 pitch = at.extent() / cells;
-        const float2 span = float2(metal::dot(at.extent(), metal::abs(axes[0])), metal::dot(at.extent(), metal::abs(axes[1])));
-        const bool straight = axes[0].x == 1.0F && axes[0].y == 0.0F;
-        const float2 place = straight ? at.uv() * cells : (at.centered() * axes + 0.5F * span) / pitch;
-        const float shift = metal::fract(stagger * metal::floor(place.y));
-        const float2 cell = metal::floor(place - float2(shift, 0.0F));
-        const float2 middle = cell + 0.5F + float2(shift, 0.0F);
-        const float2 center = straight ? at.bounds.xy + middle * pitch : at.middle() + axes * (middle * pitch - 0.5F * span);
-        const uint columns = uint(straight ? cells.x : metal::ceil(span.x / pitch.x));
-        const uint index = cell.x < 0.0F ? ~0U : uint(metal::max(cell.y, 0.0F)) * columns + uint(cell.x);
-        return {center, pitch, place - middle, index};
+        const float2 place = at.uv() * cells;
+        const float2 cell = metal::floor(place);
+        return {at.bounds.xy + (cell + 0.5F) * pitch, pitch, place - cell - 0.5F, uint(cell.y) * uint(cells.x) + uint(cell.x)};
     }
 };
 
@@ -303,18 +296,22 @@ template <typename Layer>
         const float count = float(record.count);
         const float columns = metal::ceil(metal::sqrt(count));
         const auto axes = rotation(record.course.hand + record.rows.turn);
-        const Mosaic_cell cell = Mosaic_cell::of(site, record.size, record.aspect, axes, record.rows.stagger);
+        const Glyph_grid grid{site.extent(), uint2(record.texels.x, record.texels.y), axes, record.rows.stagger};
+        const float2 place = grid.cell(site.local());
+        const float2 center = grid.center(place);
+        const uint index = grid.covers(place) ? uint(place.y) * grid.count.x + uint(place.x) : ~0U;
+        const Mosaic_cell cell{site.bounds.xy + center, grid.pitch(), (site.local() - center) * axes / grid.pitch(), index};
         const auto luma = [&](const float2 offset) { return luminance(at.clamped_linear()(cell.center + axes * (offset * cell.pitch))); };
         const float4 mean = area_mean<6U>(at, cell.center, cell.pitch, axes);
+        const bool dark = record.coloring == imaging_glyph_coloring_text && luminance(site.ink(0U).rgb) < metal::mix(0.5F, luminance(site.ink(1U).rgb), site.ink(1U).a);
         const float tone = metal::saturate(luminance(mean));
+        const float share = dark ? 1.0F - tone : tone;
         const auto letter = [&] {
             const device uint* const text = site.items<uint>();
             const uint characters = record.count / metal::max(record.weights, 1U);
-            const uint first = cell.index == ~0U ? characters : text[cell.index % record.letters];
+            const uint first = text[cell.index % record.letters];
             const device uint* const inks = text + record.letters;
             const device uint* const levels = inks + record.count;
-            const bool dark = record.coloring == imaging_glyph_coloring_text && luminance(site.ink(0U)) < metal::mix(0.5F, luminance(site.ink(1U)), site.ink(1U).a);
-            const float share = dark ? 1.0F - tone : tone;
             const float wanted = metal::mix(metal::mix(float(levels[0]), float(levels[record.count - 1U]), share), float(levels[metal::min(uint(share * count), record.count - 1U)]), record.evenness);
             const auto closest = [&] {
                 return fold(Steps<shading_grid_longest_side>(record.weights), first, [&](const uint weight, const uint best) {
@@ -324,7 +321,7 @@ template <typename Layer>
             };
             return first < characters ? float(closest()) : count;
         };
-        const float rank = record.letters > 0U ? letter() : metal::min(metal::floor(count * tone), count - 1.0F);
+        const float rank = cell.index == ~0U ? count : record.letters > 0U ? letter() : metal::min(metal::floor(count * share), count - 1.0F);
         const auto alignment = [&] {
             const float2 gradient = central_difference(luma, float2(0.0F), 1.0F);
             const float2 tangent = float2(gradient.y, -gradient.x) * metal::select(-1.0F, 1.0F, gradient.y >= 0.0F);

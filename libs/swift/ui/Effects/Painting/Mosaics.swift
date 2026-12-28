@@ -107,6 +107,7 @@ internal import Synchronization
 
         let glyphs: Glyphs
         let side: Int
+        let aspect: Float
 
         var drawn: Drawn? { Self.known.value(forKey: self) { draw() } }
     }
@@ -130,7 +131,7 @@ internal import Synchronization
 
     private func sheet(over frame: EffectFrame) -> Sheet {
         let pixels = size(over: frame) * max(1, page.aspect) / frame.pixelShare
-        return Sheet(glyphs: glyphs, side: 1 << Int(min(max(log2(pixels).rounded(.up), 5), 8)))
+        return Sheet(glyphs: glyphs, side: 1 << Int(min(max(log2(pixels).rounded(.up), 5), 8)), aspect: page.held.aspect)
     }
 
     private func placed(in inks: [SIMD4<Float>], setting sheet: Sheet, over frame: EffectFrame) -> imaging_glyph_page {
@@ -145,14 +146,16 @@ internal import Synchronization
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (inks, sheet) = (colors.map { color in color.displayP3(in: frame.context) }, sheet(over: frame))
-        let placed = placed(in: inks, setting: sheet, over: frame)
-        let isGrid = laid.isEmpty && guides.pictures.isEmpty && placed.rows.finest <= 1 && placed.course.following == 0
+        var placed = placed(in: inks, setting: sheet, over: frame)
+        let pixels = frame.pixels
+        placed.texels = imaging_glyph_grid(placed.held, UInt32(clamping: max(1, pixels.x)), UInt32(clamping: max(1, pixels.y)))
+        let isGrid = laid.isEmpty && guides.pictures.isEmpty && placed.rows.finest <= 1 && placed.course.following == 0 && placed.course.contrast == 0
         let isRanked = isGrid && placed.shaping == 0 && (placed.evenness == 1 || placed.letters > 0) && placed.jitter == 0 && placed.coloring != .per_cell
         let canRead = placed.letters == 0 || !glyphs.reading.isEmpty
-        let reach = frame.reach(of: placed.held.size, proportion: placed.held.aspect, turned: placed.follow > 0, angle: placed.course.hand + placed.rows.turn)
+        let reach = frame.reach(cells: SIMD2(Float(placed.texels.x), Float(placed.texels.y)), turned: placed.follow > 0, angle: placed.course.hand + placed.rows.turn)
         return EffectDraw(
             placed, payload: sheet.drawn?.reading ?? RecordRows(), colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) }, reach: reach,
-            refusal: isRanked && canRead ? nil : .textureInputs)
+            refusal: sheet.drawn == nil ? .unmet(.requiredInput) : isRanked && canRead ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -193,11 +196,7 @@ internal import Synchronization
     }
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
-
-extension imaging_mosaic_role: @retroactive CodingKeyRepresentable {}
-
-extension imaging_glyph_role: @retroactive CodingKeyRepresentable {}
+// --- [DOCUMENTS]
 
 extension GlyphMosaic.Glyphs: Codable {
     private enum CodingKeys: CodingKey { case text, fonts, reading, shapes }
@@ -228,8 +227,6 @@ extension GlyphMosaic.Glyphs: Codable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension GlyphMosaic.Glyphs {
     public static func characters(_ characters: String, font: String? = nil) -> Self { .text(characters.map { character in String(character) }, fonts: [font].compactMap(\.self)) }
 
@@ -238,22 +235,6 @@ extension GlyphMosaic.Glyphs {
         let characters = Set(letters).sorted()
         let places = Dictionary(uniqueKeysWithValues: zip(characters, characters.indices))
         return .text(characters, fonts: fonts, reading: letters.compactMap { letter in places[letter] })
-    }
-}
-
-extension EffectFrame {
-    private var shortSide: Double { Double(max(context.pixelLength, min(bounds.width, bounds.height))) }
-
-    fileprivate var pixelShare: Float { Float(Double(context.pixelLength) / shortSide) }
-
-    internal func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
-
-    fileprivate func reach(of height: Float, proportion: Float, turned: Bool = false, angle: Float = 0) -> CGSize {
-        let extent = SIMD2(Float(bounds.width), Float(bounds.height))
-        let cells = (extent / (Float(shortSide) * height * SIMD2(proportion, 1))).rounded(.toNearestOrEven)
-        let reach = extent / pointwiseMax(cells, .one) * (turned ? 1.5 : 1)
-        let projected = abs(cos(angle)) * reach + abs(sin(angle)) * SIMD2(reach.y, reach.x)
-        return CGSize(width: CGFloat(projected.x), height: CGFloat(projected.y))
     }
 }
 
@@ -321,7 +302,15 @@ extension GlyphMosaic.Sheet {
             draw(canvas)
             let ink: Int? = unsafe canvas.data.map { base in
                 let bytes = unsafe base.assumingMemoryBound(to: UInt8.self)
-                return (0..<side * side).reduce(0) { total, texel in total + Int(unsafe bytes[texel / side * canvas.bytesPerRow + 4 * (texel % side) + 3]) }
+                let visible = Float(side) * SIMD2(aspect, 1) / max(aspect, 1)
+                let inset = (SIMD2(repeating: Float(side)) - visible) / 2
+                let ink = (0..<side * side).reduce(Float.zero) { total, texel in
+                    let (row, column) = texel.quotientAndRemainder(dividingBy: side)
+                    let start = SIMD2(Float(column), Float(row))
+                    let span = pointwiseMax(.zero, pointwiseMin(start + .one, inset + visible) - pointwiseMax(start, inset))
+                    return total + span.x * span.y * Float(unsafe bytes[row * canvas.bytesPerRow + 4 * column + 3])
+                }
+                return Int(ink.rounded())
             }
             return canvas.makeImage().map { image in (image, ink ?? 0) }
         }
@@ -331,5 +320,32 @@ extension GlyphMosaic.Sheet {
         unsafe CGContext(
             data: nil, width: side * columns, height: side * rows, bitsPerComponent: UInt8.bitWidth, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_mosaic_role: @retroactive CodingKeyRepresentable {}
+
+extension imaging_glyph_role: @retroactive CodingKeyRepresentable {}
+
+extension EffectFrame {
+    private var shortSide: Double { Double(max(context.pixelLength, min(bounds.width, bounds.height))) }
+
+    fileprivate var pixelShare: Float { Float(Double(context.pixelLength) / shortSide) }
+
+    func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
+
+    fileprivate func reach(of height: Float, proportion: Float) -> CGSize {
+        let extent = SIMD2(Float(bounds.width), Float(bounds.height))
+        let cells = (extent / (Float(shortSide) * height * SIMD2(proportion, 1))).rounded(.toNearestOrEven)
+        return reach(cells: pointwiseMax(cells, .one), turned: false, angle: 0)
+    }
+
+    fileprivate func reach(cells: SIMD2<Float>, turned: Bool, angle: Float) -> CGSize {
+        func projected(_ extent: SIMD2<Float>) -> SIMD2<Float> { abs(cos(angle)) * extent + abs(sin(angle)) * SIMD2(extent.y, extent.x) }
+        let pitch = projected(SIMD2(Float(bounds.width), Float(bounds.height))) / cells
+        let reach = projected(pitch * (turned ? 1.5 : 1))
+        return CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y))
     }
 }

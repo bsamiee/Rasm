@@ -204,6 +204,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     const uint field = seeded(page.seed);
     const bool gridded = metal::is_null_texture(cells);
     const Site_table table{texture_extent(choices), whole_extent(settings)};
+    const Glyph_grid grid{table.whole, table.texels, rotation(page.course.hand + page.rows.turn), page.rows.stagger};
     const Laid_site own = gridded ? Laid_site{} : table.read(cells, cell);
     const int4 key = gridded ? int4(int2(cell), 0, 0) : int4(int(own.key), 0, 0, 1);
     const float4 gray = unit_draws(key, branch(field, 0U));
@@ -211,7 +212,8 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     const bool reads = !metal::is_null_texture(letters);
     const auto lettered = [&] {
         const uint place = metal::is_null_texture(places) ? table.number(cell) : places.read(cell).x;
-        return place != 0U ? uint(table_entry(letters, (place - 1U) % metal::max(page.letters, 1U)).r) : characters;
+        const float value = place != 0U ? table_entry(letters, (place - 1U) % metal::max(page.letters, 1U)).r : float(characters);
+        return value >= 0.0F && value < float(characters) ? uint(value) : characters;
     };
     const uint letter = reads ? lettered() : 0U;
     const bool stands = (gridded || own.laid()) && letter < characters;
@@ -221,7 +223,11 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     const float2 rate = float2(texture_extent(picture)) / table.whole;
     const auto light = [&](const float4 color) __attribute__((always_inline)) { return metal::dot(luminance, unpremultiply(color).rgb); };
     const auto placed = [&](const float2 offset) {
-        return gridded ? float(parts.side) * (shading::sample_position(cell) + offset) : rate * (own.middle + own.turned(2.0F * own.half_extent * offset));
+        const auto regular = [&] {
+            const bool aligned = page.course.hand + page.rows.turn == 0.0F && page.rows.stagger == 0.0F;
+            return aligned ? float(parts.side) * (shading::sample_position(cell) + offset) : rate * (grid.center(float2(cell)) + grid.axes * (grid.pitch() * offset));
+        };
+        return gridded ? regular() : rate * (own.middle + own.turned(2.0F * own.half_extent * offset));
     };
     const float2 footprint = gridded ? float2(1.0F) : metal::max(2.0F * rate * own.half_extent / float(parts.side), 1.0F);
     const auto seen = [&](const float2 offset) { return area_average(picture, placed(offset), footprint); };
@@ -322,10 +328,20 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     const float4 source = picture.read(position);
     const auto gridded = [&] {
         const uint2 count = texture_extent(choices);
-        const uint2 center = (2U * place + 1U) * count;
-        const float2 size = float2(pixels) / float2(count);
-        const float pitch = metal::max(size.x, size.y);
-        return Standing{center / (2U * pixels), (float2(center % (2U * pixels)) / float2(2U * pixels) - 0.5F) * size / pitch, pitch, true};
+        const Glyph_grid grid{float2(pixels), count, rotation(page.course.hand + page.rows.turn), page.rows.stagger};
+        const auto turned = [&] {
+            const float2 point = shading::sample_position(place);
+            const float2 cell = grid.cell(point);
+            const float pitch = metal::max(grid.pitch().x, grid.pitch().y);
+            return Standing{uint2(metal::clamp(cell, float2(0.0F), float2(count - 1U))), (point - grid.center(cell)) * grid.axes / pitch, pitch, grid.covers(cell)};
+        };
+        const auto straight = [&] {
+            const uint2 center = (2U * place + 1U) * count;
+            const float2 size = float2(pixels) / float2(count);
+            const float pitch = metal::max(size.x, size.y);
+            return Standing{center / (2U * pixels), (float2(center % (2U * pixels)) / float2(2U * pixels) - 0.5F) * size / pitch, pitch, true};
+        };
+        return page.course.hand + page.rows.turn == 0.0F && page.rows.stagger == 0.0F ? straight() : turned();
     };
     const auto lined = [&] {
         const Site_ground ground = stated;
