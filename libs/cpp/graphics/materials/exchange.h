@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/surfaces/exchange.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "texel.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
