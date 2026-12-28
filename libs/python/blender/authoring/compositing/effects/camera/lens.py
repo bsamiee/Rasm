@@ -164,7 +164,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
             bent = msgspec.structs.replace(lens, distortion=distortion - math("MULTIPLY", self.dispersion, color) * 0.25)
             return menu_switch(self.direction, {DistortionDirection.DISTORT: lens_mapped(frame, bent.to_rectilinear), DistortionDirection.UNDISTORT: lens_mapped(frame, bent.to_lens)})
 
-        whole = self.sampling.read(inputs.color, frame.covered(seen(0.0)))
+        whole = self.sampling.read(inputs.color, seen(0.0), frame)
         lateral = switch(math("GREATER_THAN", self.dispersion, 0.0), whole, dispersed(inputs.color, seen, frame, self.sampling))
         bokeh = self.iris.image()
 

@@ -33,7 +33,7 @@ from rasm.compositing.effects.patterns.shapes import gradient, letterbox, lightn
 from rasm.compositing.effects.video import analog_damage, digital_glitch, jpeg_damage
 from rasm.compositing.effects.warping.displacement import bulge, displacement_map, turbulent_displace, twirl, wave_warp
 from rasm.compositing.effects.warping.pixel_sort import pixel_sort
-from rasm.compositing.effects.warping.projections import kaleidoscope, panorama, polar_coordinates, tile
+from rasm.compositing.effects.warping.projections import kaleidoscope, panorama, polar_coordinates
 from rasm.compositing.effects.warping.transform import transform
 from rasm.compositing.registration import EffectChain
 from rasm.review.instruments import difference, exposure_contours, matte_view
@@ -67,7 +67,6 @@ effect_chain: Final = EffectChain(
                 raindrops,
                 transform,
                 kaleidoscope,
-                tile,
                 polar_coordinates,
                 panorama,
                 lens_distortion,
