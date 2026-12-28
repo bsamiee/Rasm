@@ -801,7 +801,7 @@ internal import Tracing
         case nil: ()
         }
         trace(error)
-        model.confirmUsage(!(error.signIn != nil || operation == .refresh && failure.isConfirmed))
+        model.confirmUsage(operation != .refresh && error.signIn == nil)
         switch operation {
         case .activate: model.switchFailure = failure
         case .refresh, .signIn, .remove: model.lastFailure = failure

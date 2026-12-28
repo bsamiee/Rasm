@@ -98,7 +98,6 @@ fn requested<T, E>(demand: Result<bool, StateError>, call: impl FnOnce() -> Resu
 }
 
 fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Option<BaseRecord>)>, PoolError> {
-    const BUILDER_TTL_SECONDS: u64 = Duration::from_hours(1).as_secs();
     let builder = member.role == Role::Builder;
     let project = &pool.project;
     let saved_base = || wait::retry(|| pool.provider.saved_snapshot(project.base_name()));
@@ -112,10 +111,6 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Opt
     let size = project.settings.machine;
     output::note(format_args!("creating {} ({size} machine) from {}", member.name, from.unwrap_or("a blank disk")));
     let environment = member.role.environment(&project.config);
-    let ttl_seconds = match member.role {
-        Role::Builder => Some(BUILDER_TTL_SECONDS),
-        Role::Pool => project.settings.idle_seconds(),
-    };
     let labels = [
         Some((LABEL_PROJECT, project.name.as_str())),
         Some((LABEL_ROLE, member.role.into_str())),
@@ -125,7 +120,7 @@ fn create(pool: &Pool<'_>, member: &Member) -> Result<Option<(Sandbox, bool, Opt
     let request = CreateSandbox {
         name: Some(&member.name),
         size: Some(size),
-        ttl_seconds: Some(ttl_seconds.into()),
+        ttl_seconds: Some(member.role.ttl(&project.settings).into()),
         labels: labels.into_iter().flatten().collect(),
         environment,
         from,

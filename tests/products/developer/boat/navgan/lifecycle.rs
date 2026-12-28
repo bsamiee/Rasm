@@ -134,33 +134,36 @@ fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> 
     assert_eq!(ids, [ID, "bx_3"]);
 
     let file = setup.state_file();
-    let supply = |starts_free_at: Option<i64>, stop_time: Option<u64>, offset: usize| -> Result<usize, Failure> {
+    let supply = |starts_free_at: Option<i64>, offset: usize| -> Result<usize, Failure> {
         let mut state: Value = serde_json::from_slice(&fs_err::read(&file)?)?;
         state["starts_free_at"] = json!(starts_free_at);
         fs_err::write(&file, serde_json::to_vec(&state)?)?;
+        let began = Timestamp::now();
         setup.run(&["__helper", "supply", "app-m"])?.succeeded();
 
         let world = setup.boat.world();
+        let window = |at: Timestamp| starts_free_at.map_or(0, |resume| (resume - at.as_millisecond()).unsigned_abs().div_ceil(1000)) + ttl_seconds;
+        let expected = window(Timestamp::now())..=window(began);
         let mut changes = world.requests[offset..]
             .iter()
             .filter(|request| matches!(request.method.as_str(), "PATCH" | "DELETE") || (request.method.as_str(), request.url.path()) == ("POST", "/sandboxes"))
             .map(|request| {
-                let body = match &request.body {
-                    [] => Value::Null,
-                    _ => request.body_json()?,
-                };
-                Ok::<_, serde_json::Error>((request.method.as_str(), request.url.path().to_owned(), body))
+                let body = request.body_json::<Value>()?;
+                let ttl = body["ttlSeconds"].as_u64();
+                assert!(ttl.is_some_and(|seconds| expected.contains(&seconds)), "{body} outside {expected:?}");
+                assert_eq!(body, json!({ "ttlSeconds": ttl }));
+                Ok::<_, serde_json::Error>((request.method.as_str(), request.url.path().to_owned()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        changes.sort_unstable_by(|left, right| left.1.cmp(&right.1));
-        let wanted = ids.iter().map(|id| ("PATCH", format!("/sandboxes/{id}"), json!({ "ttlSeconds": stop_time }))).collect::<Vec<_>>();
+        changes.sort_unstable();
+        let wanted = ids.iter().map(|id| ("PATCH", format!("/sandboxes/{id}"))).collect::<Vec<_>>();
         assert_eq!(changes, wanted, "after starts_free_at = {starts_free_at:?}");
         Ok(world.requests.len())
     };
     let frozen = (Timestamp::now() + SignedDuration::from_hours(1)).as_millisecond();
     let requests = setup.boat.world().requests.len();
-    let resumed_at = supply(Some(frozen), None, requests)?;
-    supply(None, Some(ttl_seconds), resumed_at)?;
+    let resumed_at = supply(Some(frozen), requests)?;
+    supply(None, resumed_at)?;
 
     run(&["release"], 0)?;
     assert!(setup.boat.world().sandboxes.is_empty());

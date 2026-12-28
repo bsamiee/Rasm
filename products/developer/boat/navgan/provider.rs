@@ -5,6 +5,7 @@ use rasm_boat::lifecycle::{EnvironmentPin, EnvironmentSelection};
 use rasm_boat::{Client, ProviderError, Sandbox};
 use serde::{Deserialize, Serialize};
 
+use crate::account::Settings;
 use crate::config::Config;
 use crate::errors::AppError;
 use crate::state::Role;
@@ -17,6 +18,13 @@ pub(crate) const LABEL_NO_ENVIRONMENT: &str = "navgan.no-env";
 // --- [TYPES] ---------------------------------------------------------------------------
 
 impl Role {
+    pub(crate) fn ttl(self, settings: &Settings) -> Option<u64> {
+        match self {
+            Self::Builder => Some(Duration::from_hours(1).as_secs()),
+            Self::Pool => settings.idle_seconds(),
+        }
+    }
+
     pub(crate) fn environment(self, config: &Config) -> EnvironmentSelection<'_> {
         let name = match self {
             Self::Pool => config.sandbox.environment.as_deref(),

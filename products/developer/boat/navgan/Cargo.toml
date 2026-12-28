@@ -2,7 +2,7 @@
 
 [package]
 name                 = "navgan"
-version              = "0.9.3"
+version              = "0.9.4"
 edition.workspace    = true
 repository.workspace = true
 publish              = false

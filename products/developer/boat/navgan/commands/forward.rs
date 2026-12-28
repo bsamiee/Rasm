@@ -82,12 +82,11 @@ fn hold_forwards(ctx: &Context, held: &Connection<'_>, interrupts: &Interrupts, 
     let (store, key, name) = (&held.pool.store, held.taken.target.alias(), &held.taken.member.name);
     let published = |started| lease::set_started(store, key, started);
     lease::serve(store, key, serve.service())?;
-    let probe = ServiceMonitor::new(interrupts, None);
+    let probe = ServiceMonitor::new(interrupts, None, held);
     let executor = Handle::current();
     wait::settle((Some(first), pauses(), Instant::now()), &mut |(mut announce, attempts, lost_at)| {
         let connected = executor.block_on(probe.while_running(connect(held, interrupts, serve, || {
             published(true)?;
-            probe.arm(held);
             announce.take().map_or_else(|| output::note("reconnected; forwarding again"), |announce| announce());
             Ok(())
         })));

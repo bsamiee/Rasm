@@ -1,8 +1,8 @@
 #!/usr/bin/env -S dotnet --
-#:package Grasshopper2@9.3.26342.14001-rc
+#:package Grasshopper2@9.3.26356.7001-rc
 #:package LanguageExt.Core@5.0.0-beta-78
 #:package ModelContextProtocol.Core@2.4.1
-#:package RhinoCommon@9.3.26342.14001-rc
+#:package RhinoCommon@9.3.26356.7001-rc
 #:property ImportDirectoryBuildTargets=false
 #:property LangVersion=preview
 #:property ManagePackageVersionsCentrally=false
