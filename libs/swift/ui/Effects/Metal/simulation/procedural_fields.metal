@@ -7,11 +7,12 @@
 #include "graphics/effects/procedural.h"
 #include "graphics/effects/sky/lightning.h"
 #include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/imaging/patterns/ramps.h"
+#include "graphics/imaging/patterns/ornament.h"
 #include "graphics/imaging/patterns/shapes.h"
 #include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -52,10 +53,10 @@ struct Bolt {
 };
 
 struct Pattern_grid {
-    Grid_layer record;
+    imaging_ornament_picture record;
 
     auto operator()(const Site at) const -> float4 {
-        const float4 layer = grid_shade(record, at.ink(0U), at.ink(1U), at.ink(2U), transform(record.frame) * float3(at.texel(), 1.0F));
+        const float4 layer = ornament_painted(record, Ornament::in(at.payload), at.texel(), [&](const uint entry) { return at.ink(entry); });
         return at.shown(source_over(at.linear(at.color), layer));
     }
 };

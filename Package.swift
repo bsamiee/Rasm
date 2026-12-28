@@ -433,7 +433,7 @@ let layouts: [Target] = [
             "camera/sensors.cpp", "color/blue_noise.cpp", "color/dither.cpp", "color/layers.cpp", "color/matching.cpp", "film/burn.cpp", "film/photograph.cpp", "filters/blur.cpp",
             "filters/convolution.cpp", "filters/distance_transform.cpp", "filters/edges.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/morphology.cpp", "filters/repair.cpp", "filters/restoration.cpp",
             "masks/foreground.cpp", "masks/selection.cpp", "masks/sky_segmentation.cpp", "painting/glyphs.cpp", "painting/hatching.cpp", "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp",
-            "painting/stippling.cpp", "print/copying.cpp", "print/proof.cpp", "relief/erosion.cpp", "relief/measurement.cpp", "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp",
+            "painting/stippling.cpp", "patterns/ornament.cpp", "print/copying.cpp", "print/proof.cpp", "relief/erosion.cpp", "relief/measurement.cpp", "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp",
             "video/glitch.cpp", "video/playback.cpp", "warping/meshes.cpp", "warping/pixel_sort.cpp", "warping/resampling.cpp", "warping/strokes.cpp"
         ], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),

@@ -176,7 +176,7 @@ extension OrnamentDesign {
 
     private static let made = Mutex(BoundedCache<Key, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
 
-    fileprivate func rows(for strap: shading_ornament_strap) -> Data {
+    internal func rows(for strap: shading_ornament_strap) -> Data {
         let still = strap.with { look in (look.phase, look.contrast) = (0, 0) }
         return Self.made.withLock { cache in cache.value(forKey: Key(design: self, strap: Data(elements: [still]))) { built(for: still) } }
     }
@@ -207,14 +207,16 @@ extension OrnamentDesign {
     }
 
     private static func rows(of design: shading_ornament_design, strap: shading_ornament_strap) -> Data {
-        unsafe withUnsafePointer(to: design) { design in
-            unsafe withUnsafePointer(to: strap) { strap in
-                let needed = unsafe shading_ornament_build(design, strap, nil)
-                var rows = Data(count: needed.reason == 0 ? needed.bytes : 0)
-                _ = rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { start in unsafe shading_ornament_build(design, strap, start) } }
-                return needed.reason == 0 ? rows : Data(elements: [shading_ornament_rows()])
-            }
-        }
+        unsafe withUnsafePointer(to: design) { design in unsafe withUnsafePointer(to: strap) { strap in unsafe Data(ornament: { block in unsafe shading_ornament_build(design, strap, block) }) } }
+    }
+}
+
+extension Data {
+    internal init(ornament make: (UnsafeMutableRawPointer?) -> field_made) {
+        let needed = unsafe make(nil)
+        var rows = needed.reason == 0 ? Data(count: needed.bytes) : Data(elements: [shading_ornament_rows()])
+        _ = needed.reason == 0 ? rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { start in unsafe make(start) } } : nil
+        self = rows
     }
 }
 

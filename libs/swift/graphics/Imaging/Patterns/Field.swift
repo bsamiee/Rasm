@@ -1,3 +1,4 @@
+public import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -207,16 +208,14 @@ extension Color_field_layer: ImageKernel {
     }
 }
 
-extension Grid_layer: ImageKernel {
-    public static let function = "grid_layer"
+extension imaging_ornament_picture: ImageKernel {
+    public static let function = "imaging_ornament"
 
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(row_height > 0 && brick_width > 0 && band > 0 && (squash_frequency <= 0 || squash > 0), .parameters)
-    }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(strap.width.isFinite && strap.width >= 0 && (0...1).contains(kinds) && (0...1).contains(spread), .parameters) }
 
-    public func passes(coloring palette: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(palette.texture.height == 1 && palette.count == 3, .parameters)
-        return [try ImageGPU.pass(self, into: target, sampling: [palette.texture])]
+    public func passes(coloring palette: ImageColorTable, laying rows: Data, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try RenderingError.require(palette.texture.height == 1 && palette.count == 3 && rows.count >= MemoryLayout<shading_ornament_rows>.size, .parameters)
+        return [try ImageGPU.pass(self, into: target, sampling: [palette.texture], buffers: [.bytes(Array(rows))])]
     }
 }
 

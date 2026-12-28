@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Foundation
 internal import Imaging
 internal import ImagingLayout
 internal import Interface
@@ -19,17 +20,6 @@ internal import simd
         case brick
         case hexagon
         case triangle
-
-        fileprivate var record: ImagingLayout.Grid_pattern_code {
-            switch self {
-            case .grid: .grid_pattern_code_lines
-            case .dots: .grid_pattern_code_dots
-            case .checker: .grid_pattern_code_checker
-            case .brick: .grid_pattern_code_brick
-            case .hexagon: .grid_pattern_code_hexagon
-            case .triangle: .grid_pattern_code_triangle
-            }
-        }
     }
 
     public var pattern: Pattern = .grid
@@ -56,34 +46,53 @@ internal import simd
         let ink = resolved(color)
         let first = cellColor.map(resolved) ?? (pattern == .checker ? ink : .zero)
         let second = alternateColor.map(resolved) ?? first * SIMD4(1, 1, 1, 0.25)
-        return [ink, first, second]
+        return pattern == .grid || pattern == .dots ? [ink, .zero, .zero] : [ink, first, second]
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        EffectDraw(ProceduralFunction.patternGrid, record(in: frame.bounds.size.extent / Float(frame.context.pixelLength), pixelLength: frame.context.pixelLength), colors: palette(in: frame.context))
+        let (record, rows) = drawing(in: frame.bounds.size.extent / Float(frame.context.pixelLength), pixelLength: frame.context.pixelLength)
+        return EffectDraw(ProceduralFunction.patternGrid, record, payload: rows, colors: palette(in: frame.context))
     }
 
-    private func record(in pixels: SIMD2<Float>, pixelLength: CGFloat) -> Grid_layer {
-        let side = max(1, pixels.min())
-        let row = Float(max(.ulpOfOne, spacing)) * side
-        let lattice =
+    private func drawing(in pixels: SIMD2<Float>, pixelLength: CGFloat) -> (record: imaging_ornament_picture, rows: Data) {
+        let row = Float(max(.ulpOfOne, spacing))
+        let scale = 1 / (row * max(1, pixels.min()))
+        let placed: (SIMD2<Float>, SIMD2<Float>, SIMD2<Float>) =
             frame.map { transform in
-                metal_packed_float3x2(
-                    rows: (SIMD2(Float(transform.a), Float(transform.b)), SIMD2(Float(transform.c), Float(transform.d)), SIMD2(Float(transform.tx / pixelLength), Float(transform.ty / pixelLength))))
-            } ?? metal_packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, -1), SIMD2(-pixels.x, pixels.y) / 2))
-        let band = max(Float.ulpOfOne, simd_length(lattice.rows.0), simd_length(lattice.rows.1))
-        return Grid_layer(
-            frame: lattice, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Grid_layer.self), pattern: pattern.record, row_height: row,
-            brick_width: row * Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offset_frequency: max(0, offsetPeriod), squash: Float(max(.ulpOfOne, squash)),
-            squash_frequency: max(0, squashPeriod), mortar_size: Float(max(0, pattern == .dots ? dotRadius : strokeWidth)) * side, band: band, color_spread: Float(colorSpread.unit))
+                (
+                    SIMD2(Float(transform.a), Float(transform.b)), SIMD2(Float(transform.c), Float(transform.d)),
+                    SIMD2(Float(transform.tx / pixelLength), Float(transform.ty / pixelLength))
+                )
+            } ?? (SIMD2(1, 0), SIMD2(0, -1), SIMD2(-pixels.x, pixels.y) / 2)
+        let strap = shading_ornament_strap.joint.with { strap in
+            (strap.width, strap.seed) = (Float(max(0, pattern == .dots ? 2 * dotRadius : strokeWidth)) / row, seed)
+        }
+        let record = imaging_ornament_picture(
+            frame: metal_packed_float3x2(rows: (placed.0 * scale, placed.1 * scale, placed.2 * scale)), strap: strap, kinds: pattern == .checker ? 1 : 0,
+            spread: [.brick, .hexagon, .triangle].contains(pattern) ? Float(colorSpread.unit) : 0)
+        return (record, rows(for: strap))
+    }
+
+    private func rows(for strap: shading_ornament_strap) -> Data {
+        switch pattern {
+        case .hexagon: return OrnamentDesign.cells(.hexagonal).rows(for: strap)
+        case .triangle: return OrnamentDesign.cells(.triangular).rows(for: strap)
+        case .grid, .dots, .checker, .brick:
+            let courses = imaging_courses(
+                width: Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offset_every: UInt32(max(0, offsetPeriod)), squash: Float(max(.ulpOfOne, squash)),
+                squash_every: UInt32(max(0, squashPeriod)), alternating: pattern == .checker ? 1 : 0, dotted: pattern == .dots ? 1 : 0)
+            return unsafe withUnsafePointer(to: courses) { courses in
+                unsafe withUnsafePointer(to: strap) { strap in unsafe Data(ornament: { block in unsafe imaging_courses_build(courses, strap, block) }) }
+            }
+        }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let palette = try GeneratedLayer.table(palette(in: frame.context), in: frame.context, for: source.pixelFormat, on: graph.commandQueue.device)
-        let record = record(in: SIMD2(Float(textures.destination.width), Float(textures.destination.height)), pixelLength: frame.context.pixelLength)
+        let (record, rows) = drawing(in: SIMD2(Float(textures.destination.width), Float(textures.destination.height)), pixelLength: frame.context.pixelLength)
         try GeneratedLayer.encode(Self.self, over: source, into: textures.destination, context: frame.context, session: textures.session, graph: &graph) { layer throws(RenderingError) in
-            try record.passes(coloring: palette, into: layer)
+            try record.passes(coloring: palette, laying: rows, into: layer)
         }
     }
 }
