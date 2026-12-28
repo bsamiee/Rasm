@@ -1305,7 +1305,7 @@ template <typename Rich, typename... Around>
         return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field(1U)), vein);
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
-    const material_constituent drawn = mixed<Mixing::intimate>(stone.lying(host, own.z), stone.figure, share.value).toned(float3(lognormal(stone.variety, normal_quantile(draw.w))));
+    const material_constituent drawn = mixed(stone.lying(host, own.z), stone.figure, share.value).toned(float3(lognormal(stone.variety, normal_quantile(draw.w))));
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(
         drawn.filling(dielectric_surface(), found.breadth < INFINITY ? 0.5F * found.breadth : 0.0F),
         metal::saturate(drawn.roughness * lognormal(stone.roughness_variety, standard.x)),

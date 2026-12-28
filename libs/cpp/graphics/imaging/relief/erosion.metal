@@ -16,7 +16,6 @@ namespace {
 
 constexpr constant uint stencil_width = 3U;
 constexpr constant uint stencil_sides = stencil_width * stencil_width - 1U;
-constexpr constant uint side_bits = 4U;
 constexpr constant uint mirrored = 1U << 31U;
 constexpr constant float ends = 2.0F;
 
@@ -35,7 +34,7 @@ struct Chart_links {
     auto turned(const uint2 texel, const float2 there) const -> float2 {
         const auto across = [&] {
             const uint4 link = held.read(texel);
-            return Chart_turn{metal::unpack_snorm2x16_to_float(link.z), (link.w & mirrored) != 0U ? -1.0F : 1.0F}.vector(there);
+            return Chart_turn{metal::unpack_snorm2x16_to_float(link.z), link.w != 0U ? -1.0F : 1.0F}.vector(there);
         };
         return metal::any(home(texel) != texel) ? across() : there;
     }
@@ -72,11 +71,6 @@ auto layer_heights(const constant Relief_erosion& settings, const float4 state) 
     return state.x + float3(0.0F, state.y, state.y + settings.storm.film * state.z);
 }
 
-auto side_of(const uint index) -> int2 {
-    const uint place = index + index / (stencil_width + 1U);
-    return int2(uint2(place % stencil_width, place / stencil_width)) - 1;
-}
-
 auto stable_share(const Relief_domain domain) -> float {
     constexpr float coupling = 6.0F;
     const float ratio = safe_div(domain.texel_size.x, domain.texel_size.y);
@@ -111,46 +105,42 @@ auto averaged(const Image image, const Relief_domain domain, const float2 place,
 template <typename State, typename Step>
 auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     const metal::texture2d<float, metal::access::read> stances,
-    const Chart_links charts,
+    const metal::texture2d<uint, metal::access::read> links,
     const constant Relief_erosion& settings,
     const Relief_domain domain,
     const uint2 pixel,
     const State start,
     const Step step) -> State {
     const uint2 extent = texture_extent(states);
-    const float2 size(domain.texel_size);
     const float3 center = layer_heights(settings, states.read(pixel));
     const float3 stance = stances.read(pixel).xyz;
     const bool2 closed = !wraps(domain, metal_wrap_mode_code_periodic) && !wraps(domain, metal_wrap_mode_code_black);
-    const auto link_at = [&](const uint2 at) { return read_or(charts.held, at, uint4(1U, 0U, 0U, 0U)); };
+    const auto link_at = [&](const uint2 at) { return read_or(links, at, uint4(1U)); };
     const uint4 own = link_at(pixel);
     return fold(Steps<stencil_sides>(own.x != 0U ? stencil_sides : 0U), start, [&](const uint index, const State held) {
-        const int2 raw = int2(pixel) + side_of(index);
+        const uint place = index + index / (stencil_width + 1U);
+        const int2 offset = int2(uint2(place % stencil_width, place / stencil_width)) - 1;
+        const int2 raw = int2(pixel) + offset;
         const int2 beside = texel_index(domain, raw, extent);
-        const bool kept = metal::all(beside >= 0);
-        const uint4 link = kept ? link_at(uint2(beside)) : uint4(0U);
+        const uint2 at = uint2(metal::max(beside, 0));
+        const uint4 link = metal::all(beside >= 0) ? link_at(at) : uint4(0U);
         const bool inside = link.x != 0U;
-        const uint2 at = inside ? charts.home(uint2(beside)) : uint2(0U);
-        const bool crosses = inside && metal::any(at != uint2(beside));
-        const uint back = link.y >> (side_bits * (stencil_sides - 1U - index)) & ((1U << side_bits) - 1U);
-        const bool parted = inside && (((link.w ^ own.w) & ~mirrored) != 0U || (crosses && back == 0U));
         const auto estimate_flux = [&] {
 #pragma METAL fp math_mode(safe)
-            const float2 reach = float2(side_of(index)) * size;
-            const float2 onward = crosses ? -float2(side_of(back - 1U)) * size : reach;
-            const float distance = 0.5F * (metal::length(reach) + metal::length(onward));
-            const float width = safe_div(size.x * size.y, distance * distance);
+            const float2 reach = float2(offset) * float2(domain.texel_size);
+            const float distance = metal::length(reach);
+            const float width = safe_div(domain.texel_size.x * domain.texel_size.y, distance * distance);
             const float4 there = inside ? states.read(at) : float4(0.0F);
             const float3 heights = inside ? layer_heights(settings, there) : center.xxx;
-            const float3 leaning = inside ? stances.read(at).xyz : stance;
-            const float outward = 1.0F + metal::min(stance.z, 0.0F) + metal::min(leaning.z, 0.0F);
-            const float3 drop = outward * (center - heights.yyz) + 0.5F * (metal::dot(reach, stance.xy) + metal::dot(onward, leaning.xy));
+            const float3 beyond = inside ? stances.read(at).xyz : stance;
+            const float outward = 1.0F + metal::min(stance.z, 0.0F) + metal::min(beyond.z, 0.0F);
+            const float3 drop = outward * (center - heights.yyz) + 0.5F * metal::dot(reach, stance.xy + beyond.xy);
             const float3 threshold = distance * float3(settings.ground.strength, settings.ground.repose, 0.0F);
             return Neighbor_flux{
                 at,
                 inside,
                 there,
-                safe_normalize(reach),
+                safe_div(reach, float2(distance)),
                 width * (heights.x - center.x),
                 safe_div(metal::max(drop.z, 0.0F), distance),
                 safe_div(metal::max(-drop.z, 0.0F), distance),
@@ -158,7 +148,7 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
                 width * metal::max(-drop - threshold, 0.0F)
             };
         };
-        return parted || metal::any(closed && beside != raw) ? held : step(estimate_flux(), held);
+        return metal::any(closed && beside != raw) || (inside && link.y != own.y) ? held : step(estimate_flux(), held);
     });
 }
 
@@ -190,33 +180,13 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     metal::texture2d<uint, metal::access::write> output [[texture(0)]], metal::texture2d<uint, metal::access::read> charts [[texture(1)]], const device uint2* found [[buffer(0)]]) {
     const uint2 texel = grid_position();
     const uint2 extent = texture_extent(output);
-    const auto place_of = [&](const uint2 at) { return at.y * extent.x + at.x; };
     const auto chart_at = [&](const uint2 at) { return charts.read(uint2(shading::sample_position(at) * float2(texture_extent(charts)) / float2(extent))).x & ~mirrored; };
-    const auto beyond = [&](const uint2 at) { return found[place_of(at)].x & ~mirrored; };
-    const auto owned = [&](const uint2 at) { return beyond(at) == 0U && chart_at(at) != 0U; };
-    const auto beside = [&](const uint2 at, const uint index) {
-        const int2 near = int2(at) + side_of(index);
-        return metal::all(near >= 0 && near < int2(extent)) ? uint2(near) : at;
-    };
-    const auto way_to = [&](const uint2 from, const uint place) {
-        const uint chart = chart_at(from);
-        return fold(Steps<stencil_sides>(), 0U, [&](const uint index, const uint held) {
-            const uint2 near = beside(from, index);
-            return held == 0U && beyond(near) == place && chart_at(near) == chart ? index + 1U : held;
-        });
-    };
-    const uint place = beyond(texel);
-    const uint2 there = place != 0U ? uint2((place - 1U) % extent.x, (place - 1U) / extent.x) : texel;
-    const bool crosses = place != 0U && owned(there);
-    const auto back_to = [&](const uint index) {
-        const uint2 near = beside(texel, index);
-        const bool leads = owned(near) && chart_at(near) == chart_at(texel) && way_to(near, place) == stencil_sides - index;
-        return leads ? way_to(there, 1U + place_of(near)) : 0U;
-    };
-    const uint sides = fold(Steps<stencil_sides>(crosses ? stencil_sides : 0U), 0U, [&](const uint index, const uint held) { return held | back_to(index) << (side_bits * index); });
+    const uint own = texel.y * extent.x + texel.x;
+    const uint2 link = found[own];
+    const uint place = link.x & ~mirrored;
+    const auto lies_there = [&] { return found[place - 1U].x == 0U && chart_at(uint2((place - 1U) % extent.x, (place - 1U) / extent.x)) != 0U; };
     const uint chart = chart_at(texel);
-    const uint2 link = found[place_of(texel)];
-    output.write(uint4(crosses ? place : chart != 0U ? 1U + place_of(texel) : 0U, sides, link.y, chart | (link.x & mirrored)), texel);
+    output.write(uint4(place != 0U && lies_there() ? place : chart != 0U ? 1U + own : 0U, chart, link.y, link.x >> 31U), texel);
 }
 
 // --- [ARRIVAL]
@@ -238,7 +208,8 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     const Relief_domain domain = continued(stated);
     const imaging_erosion_storm storm = settings.storm;
     const uint2 texel = grid_position();
-    const uint2 pixel = Chart_links{links}.home(texel);
+    const Chart_links charts{links};
+    const uint2 pixel = charts.home(texel);
     const float2 at = shading::sample_position(pixel);
     const float2 extent = float2(texture_extent(output));
     const float2 size = extent * float2(domain.texel_size);
@@ -281,9 +252,9 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     const float under = -(stance.z + metal::dot(slope, stance.xy));
     const float hanging = under * metal::rsqrt(1.0F + metal::length_squared(slope)) > clung ? under * step_length(domain) : 0.0F;
     const bool caught = hanging > 0.0F && horizon(falling, widths * metal::max(settings.ground.scale, step_length(domain)), -INFINITY) > -level_ground;
-    const float lies = float(Chart_links{links}.lies(texel));
+    const float lies = float(charts.lies(texel));
     output.write(float4(arriving.xyz * lies, caught ? 1.0F : metal::exp(-hanging / bridged)), texel);
-    stances.write(float4(stance, 0.0F), texel);
+    stances.write(float4(charts.turned(texel, stance.xy), stance.z, 0.0F), texel);
 }
 
 // --- [INITIALIZATION]
@@ -356,10 +327,9 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     constant Relief_erosion& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 texel = grid_position();
-    const Chart_links charts{links};
-    const uint2 pixel = charts.home(texel);
+    const uint2 pixel = Chart_links{links}.home(texel);
     const float4 state = states.read(pixel);
-    const float3 found = fold_neighbors(states, stances, charts, settings, domain, pixel, float3(0.0F), [&](const Neighbor_flux neighbor, const float3 sum) {
+    const float3 found = fold_neighbors(states, stances, links, settings, domain, pixel, float3(0.0F), [&](const Neighbor_flux neighbor, const float3 sum) {
         return float3(sum.xy + float2(neighbor.outflow.y, neighbor.outflow.z * drawn(settings, neighbor.grade)), metal::max(sum.z, neighbor.grade));
     });
     const float steepest = float(half(found.z));
@@ -401,7 +371,7 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     const float4 arrival = arrivals.read(pixel);
     const float4 loose = read_or(matters, pixel, float4(0.0F));
     const float4 salts = read_or(crusts, pixel, float4(0.0F));
-    const auto exchange = fold_neighbors(states, stances, charts, settings, domain, pixel, Transport_balance{}, [&](const Neighbor_flux neighbor, const Transport_balance sum) {
+    const auto exchange = fold_neighbors(states, stances, links, settings, domain, pixel, Transport_balance{}, [&](const Neighbor_flux neighbor, const Transport_balance sum) {
         const auto moved = [&](const float4 rates, const float3 flux, const float grade) {
             return rates.xyz * float3(flux.y, float2(flux.z * safe_div(drawn(settings, grade), drawn(settings, rates.w))));
         };

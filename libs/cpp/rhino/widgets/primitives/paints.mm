@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "rhino/arguments.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
@@ -46,7 +46,10 @@
 #include "rhino/widgets/lists/evaluations.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -451,21 +454,19 @@ auto draw_stroke(const Draw_pass& target, const Trace& trace, const Resolved_sty
         };
         const MTLBlendFactor destination = magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_add) ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
         const auto submit = [&] {
-            return values::require(dashes.size() <= rhino_widget_stroke_most_gaps, values::Rhino_error::out_of_range)
+            return require(dashes.size() <= rhino_widget_stroke_most_gaps, values::Rhino_error::out_of_range)
                 .and_then([&] { return shaders.pipelines().bind(pass, shaders.stroke(destination), {.shown = target.shown}); })
                 .and_then(bind_patterns)
                 .transform(draw_runs);
         };
-        return pieces.empty() ? values::all() : submit();
+        return pieces.empty() ? all<values::Rhino_error>() : submit();
     };
     const auto shade = [&](Shaders& shaders, const viewport::Pass& pass) {
         const rhino_region& port = pass.metadata.get().viewport_port;
         const ON_2dVector half{0.5 * port.width, 0.5 * port.height};
-        return values::present(half.x > 0.0 && half.y > 0.0 ? pass.projection() : std::nullopt, values::Rhino_error::invalid).and_then([&](const ON_Xform& clip) {
-            return stroke(shaders, pass, clip, half);
-        });
+        return present(half.x > 0.0 && half.y > 0.0 ? pass.projection() : std::nullopt, values::Rhino_error::invalid).and_then([&](const ON_Xform& clip) { return stroke(shaders, pass, clip, half); });
     };
-    return trace.lines.empty() ? values::all() : draw_shaded(target, shade);
+    return trace.lines.empty() ? all<values::Rhino_error>() : draw_shaded(target, shade);
 }
 
 }

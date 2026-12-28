@@ -4,11 +4,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PressurePolicy: Sendable {
-    case manual
-    case automatic
-}
-
 public final class PressureSubscription: Sendable {
     private let task = Mutex<Task<Void, Never>?>(nil)
 
@@ -21,7 +16,7 @@ public final class PressureSubscription: Sendable {
         return next
     }
 
-    fileprivate func stop() { task.withLock { held in held.take() }?.cancel() }
+    public func stop() { task.withLock { held in held.take() }?.cancel() }
 }
 
 public protocol MemoryPressureResponder: AnyObject, Sendable {
@@ -37,14 +32,5 @@ extension MemoryPressureResponder {
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
         pressure.follow(Task { [weak self] in await levels.prefix(while: { _ in !Task.isCancelled }).forEach { level in _ = await self?.applyMemoryPressure(level) } })
-    }
-
-    public func stopObservingPressure() { pressure.stop() }
-
-    func observePressure(by policy: PressurePolicy) {
-        switch policy {
-        case .manual: ()
-        case .automatic: observeSystemPressure()
-        }
     }
 }

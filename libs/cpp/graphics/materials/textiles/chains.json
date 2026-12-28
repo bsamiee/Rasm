@@ -60,7 +60,7 @@
         },
         "folded_velvet": {
             "synonyms": ["antique velvet"],
-            "source": "Rows, weft and folds read from the CC0 velvet ikat of Bukhara, 1875 to 1900, Cleveland Museum of Art 2006.153 (clevelandart.org/art/2006.153), 124 um a pixel. Length and lean of the pile are an estimate",
+            "source": "Rows, weft and folds read from the CC0 velvet ikat of Bukhara, 1875 to 1900, Cleveland Museum of Art 2006.153 (clevelandart.org/art/2006.153), 124 um a pixel. A line dips over 0.4 to 0.5 mm, which the lean beside it was fitted to by strands drawn one by one. Length of the pile is an estimate",
             "width": 0.07,
             "fields": {
                 "folds": {
@@ -85,7 +85,7 @@
                     "base": "velvet",
                     "yarn": { "fiber": "silk", "color": [0.58, 0.53, 0.43], "diameter": 0.00027 },
                     "tufts": { "pitch": [0.0005, 0.0007], "strands": 48 },
-                    "nap": { "length": 0.0014, "lean": 0.7, "flow": 0.03, "sway": 0.9, "parting": { "line": { "field": "folds" }, "reach": 0.0014, "lean": 1.2 } },
+                    "nap": { "length": 0.0014, "lean": 0.7, "flow": 0.03, "sway": 0.9, "parting": { "line": { "field": "folds" }, "reach": 0.0014, "lean": 0.4 } },
                     "hairs": { "fuzz": 0.2 }
                 }
             ]

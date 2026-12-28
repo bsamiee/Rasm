@@ -34,7 +34,7 @@ public enum SurfaceMeasure: Equatable, Sendable {
     public var levels: SIMD2<Float> = SIMD2(0.25, 1)
 }
 
-extension metal_light: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { unsafe identical(lhs, rhs) } }
+extension metal_light { public static func == (lhs: Self, rhs: Self) -> Bool { unsafe identical(lhs, rhs) } }
 
 // --- [LIGHTS] --------------------------------------------------------------------------
 

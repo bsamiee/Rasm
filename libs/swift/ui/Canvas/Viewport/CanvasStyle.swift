@@ -52,7 +52,7 @@ public enum CanvasSnapping: Equatable, Sendable {
         public var nearestSamplingMinimumZoom: CGFloat = CanvasViewport.defaultNearestSamplingMinimumZoom
         public var pixelGridMinimumZoom: CGFloat = CanvasViewport.defaultPixelGridMinimumZoom
         public var pixelGrid: CanvasGridPolicy? = CanvasGridPolicy.pixelGrid
-        public var maximumPreviewPixelDimension: Int = RasterCache.Configuration.standard.maxEditBakeDimension
+        public var maximumPreviewPixelDimension: Int = 2_560
     }
 
     public static let standard = Self()

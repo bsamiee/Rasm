@@ -107,10 +107,30 @@ def declared($book; $record; $symbol): reduce assigned($book; $record; literal) 
             | .lists += [$entries[].lists[], "PRESET \($part.part) \($name)[] = {\($entries | map(.text) | join(", "))};"] | .held |= setpath($part.path; "{\($name), \($entries | length)}") end)
     | {lists, text: (.held | in_order($book; $record) | braced)};
 
-def constants: . as $book | "#pragma once", ($ARGS.named.headers | split("\n")[] | select(ltrimstr("#include \"") | rtrimstr("\"") | owned($book.own)) | split($ARGS.named.include) | join("")),
+def headers($first): . as $book | $first, ($ARGS.named.headers | split("\n")[] | select(ltrimstr("#include \"") | rtrimstr("\"") | owned($book.own)) | split($ARGS.named.include) | join(""));
+
+def constants: . as $book | headers("#pragma once"),
     ([shipped(declared(.book; .record; .symbol) + {record, symbol, name, title, source, stands: (.book.constants[.record][.symbol] != null)})]
         | (.[] | select(.stands | not) | "PRESET \(.record) \(.symbol) = \(.text);" as $constant | if .lists == [] then $constant else "#ifndef __METAL_VERSION__", .lists[], $constant, "#endif" end),
           "#define \($book.own | map(ltrimstr($ARGS.named.include)) | join(" ") | gsub("\\W+"; "_") | ascii_upcase)_PRESETS(APPLY) \(map("\\\n    APPLY(\(.record), \(.name), \(.title | tojson), \(.source | if . == null then "nullptr" else tojson end), \(.symbol))") | join(" "))");
+
+# --- [LIMITS]
+
+def limits: . as $book
+    | def apart($fields): .name as $name | .pointer != 0 or .either == true or $book.records[.type].notes.slot[0] == "rows" or any($fields[]; .notes.counts[0] == $name);
+      def limited($table; $named; $at): .type as $type | $book.records[$type] as $part | ($book.scalars[$type] // if $type | IN("double", "size_t", "uint64_t") then {lane: $type, lanes: 1} else null end) as $scalar
+          | if $scalar != null then .count as $count | .notes.parameter | arrays | [.[1:3][].value | if . == null then . elif $scalar.lane != "float" then tojson else tojson | if test("[.eE]") then "\(.)F" else "\(.).0F" end end] as [$least, $most]
+                | "        limit<\($scalar.lane | if endswith("_t") then "std::\(.)" else . end)>(\($named | tojson), \(if $at == "" then "0U" else "offsetof(\($table), \($at))" end), \($scalar.lanes * ($count // 1))U, \($least // "-unlimited"), \($most // "unlimited")),"
+            elif $part == null or $part.notes.slot != null then empty
+            else (if .count == null then "" else range(.count) | "[\(.)]" end) as $index | $part.fields as $fields | $fields[] | select(apart($fields) | not)
+                | limited($table; "\($named)\($index).\(.name)" | ltrimstr("."); "\($at)\($index).\(.name)" | ltrimstr(".")) end;
+      def table($called; rows): [rows] | select(. != []) | "\ntemplate <>", "auto \($called)() -> std::span<const Limit> {", "    static constexpr std::array rows{", .[], "    };", "    return rows;", "}";
+      headers("#include \"graphics/scheduling/limits.hpp\""), "\nnamespace graphics::scheduling {",
+      ($book.records | to_entries[] | select(.value != null and ($book.homes[.key] | owned($book.own))) | .key as $record | .value.fields as $fields
+          | table("limits_of<\($record)>"; {type: $record, notes: {}} | limited($record; ""; "")),
+            ($fields[] | select(apart($fields)) | .name as $name | (if $book.records[.type].notes.slot[0] == "rows" then first($book.records[.type].fields[] | select(.pointer == 1)).type else .type end) as $entry
+                | table("limits_in<&\($record)::\($name)>"; {type: $entry, notes} | limited($entry; $name; "")))),
+      "\n}";
 
 # --- [SWIFT]
 
@@ -127,9 +147,14 @@ def swift_lines($book; $record; $at): ($record | marked($book)) as $mark | assig
       else .part as $part | .looks as $looks | ($place | gsub("\\W+"; "_")) as $rows | [$looks | to_entries[] | .key as $entry | .value | swift_lines($book; $part; "\($rows)[\($entry)]")] as $lines
           | "\($lines | filling) \($rows) = \($part | marked($book))[\($part)](repeating: \($part)(), count: \($looks | length))", $lines[], "unsafe \($place) = .init(first: kept(\($rows)), count: \($looks | length), offset: 0)" end;
 
-def swift: ($ARGS.named.modules | split(" ") | "public import \(.[0])", "internal import \(.[1:][])"),
+def controls: . as $book | ($ARGS.named.protocols | split(" ")) as [$stored, $listed] | $book.records | keys[] as $record | $record | select($listed != null and ($book.homes[.] | owned($book.own) and (IN($ARGS.named.hidden | paths[]) | not))) | $book.records[.].fields as $fields
+    | select(any($fields[]?; .notes != {})) | [$fields[] | {path: .name} + (try member($book; $fields; false) catch empty) | del(.refused, .counts) | (.cases | values) |= stated_cases]
+    | "\nextension \($record): \(if $record | marked($book) == "" then $stored else $listed end) { public static var listing: String { ##\"\(tojson)\"## } }";
+
+def swift: $ARGS.named.imports,
     "\nprivate func chosen<Raw, Choice>(_ raw: Raw) -> Choice { unsafe unsafeBitCast(raw, to: Choice.self) }",
     "\nprivate func kept<Row>(_ rows: [Row]) -> UnsafePointer<Row> {\n    let held = UnsafeMutablePointer<Row>.allocate(capacity: rows.count)\n    unsafe held.initialize(from: rows, count: rows.count)\n    return unsafe UnsafePointer(held)\n}",
+    controls,
     ([shipped((.name | gsub("_(?<letter>[a-z])"; .letter | ascii_upcase)) as $name | {record, title, source, $name, mark: (.book as $book | .record | marked($book)), lines: [swift_lines(.book; .record; "value")]})] | group_by(.record)[]
         | .[0].record as $record | .[0].mark as $mark | (if $mark == "" then "public" else "public nonisolated(unsafe)" end) as $access
         | "\nextension \($record) {", "    private enum Looks {", (.[] | "        static func `\(.name)`() -> \($record) {", "            \(.lines | filling) value = \($mark)\($record)()", "            \(.lines[])", "            return \($mark)value", "        }"), "    }", (.[] | "    \($access) static let `\(.name)`: \($record) = \($mark)Looks.`\(.name)`()"),
@@ -144,4 +169,4 @@ def dense: .values |= with_entries(if .value | type == "object" then .value |= .
 # --- [ENTRY_POINTS] ----------------------------------------------------------------------
 
 $ARGS.named.output as $output | if $output == "measured" then filled | del(.state) | .records[].presets[] |= dense else book($ARGS.named; IN($output; "facts", "schema") and joined; claimed) as $book
-    | if $output == "schema" then $book | schema elif $output == "constants" then $book | constants elif $output == "swift" then $book | swift else facts($book) end end
+    | if $output == "schema" then $book | schema elif $output == "constants" then $book | constants elif $output == "limits" then $book | limits elif $output == "swift" then $book | swift else facts($book) end end

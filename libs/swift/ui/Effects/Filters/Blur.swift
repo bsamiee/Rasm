@@ -33,8 +33,8 @@ public import SwiftUI
             case .picture(_, let highlights): (.picture, 0.42, Lens_pupil(), highlights)
             }
         return imaging_blur(
-            radius: .init(x: Float(radius.x), y: Float(radius.y)), angle: Float(angle.radians), opening: opening, softness: min(max(softness, 0.2), 16), pupil: pupil,
-            highlights: min(max(highlights, 0), 16), steadiness: min(max(steadiness, 0), 1), edge: edge)
+            radius: .init(x: Float(radius.x), y: Float(radius.y)), angle: Float(angle.radians), opening: opening, softness: softness, pupil: pupil, highlights: highlights, steadiness: steadiness,
+            edge: edge)
     }
 
     // --- [VIEWS]
@@ -64,7 +64,7 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
-        let work = imaging_blur_work(blur: record(in: frame, share: share.value), frame: imaging_blur_frame(frame, of: source))
+        let work = imaging_blur_work(blur: record(in: frame, share: share.value), frame: imaging_blur_frame(frame, of: source)).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, opening: textures.picture, into: output))]
         }

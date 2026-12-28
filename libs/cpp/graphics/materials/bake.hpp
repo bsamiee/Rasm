@@ -15,18 +15,18 @@
 #include <variant>
 #include <vector>
 
+#include "bake.h"
+#include "baking/delivery.hpp"
+#include "baking/domain.hpp"
+#include "baking/memory.hpp"
+#include "baking/seams.hpp"
+#include "baking/stages.hpp"
+#include "baking/steps.hpp"
+#include "baking/surveys.hpp"
 #include "data/outcomes/borrowed.hpp"
-#include "delivery.hpp"
-#include "domain.hpp"
-#include "graphics/materials/bake.h"
-#include "graphics/materials/library.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
-#include "memory.hpp"
-#include "seams.hpp"
-#include "stages.hpp"
-#include "steps.hpp"
-#include "surveys.hpp"
+#include "library.hpp"
 
 #pragma clang assume_nonnull begin
 

@@ -14,7 +14,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
-#include "rhino/arguments.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
 #include "rhino/viewport/displays.hpp"
@@ -23,6 +23,8 @@
 #include "rhino/widgets/lists/display_lists.h"
 
 using data::outcomes::borrowed;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -100,19 +102,19 @@ auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::op
     const ON_2dPoint screen = device.or_else(projected).value_or(ON_2dPoint::UnsetPoint);
     const ON_Line ray = device.and_then([&](ON_2dPoint at) { return ray_at(viewport, at); }).value_or(ON_Line{});
     Pointer pointer = pointer_from(screen, point, ray, getter, NSApp.currentEvent, now, device, dpi_at(viewport));
-    return values::require((!has_window || device.has_value()) && (point.IsValid() || pointer.typed.has_value()), values::Rhino_error::declined).transform([&] { return pointer; });
+    return require((!has_window || device.has_value()) && (point.IsValid() || pointer.typed.has_value()), values::Rhino_error::declined).transform([&] { return pointer; });
 }
 
 auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
     const CRhinoView* const view = viewport.ParentView();
     NSView* const shown = view != nullptr ? view->OSXView() : nil;
     const NSPoint local = [shown convertPoint:event.locationInWindow fromView:nil];
-    return values::require(shown != nil && shown.window == event.window && [shown mouse:local inRect:shown.bounds], values::Rhino_error::declined)
-        .and_then([&] { return values::present(dpi_at(viewport), values::Rhino_error::missing); })
+    return require(shown != nil && shown.window == event.window && [shown mouse:local inRect:shown.bounds], values::Rhino_error::declined)
+        .and_then([&] { return present(dpi_at(viewport), values::Rhino_error::missing); })
         .and_then([&](double dpi) {
             const ON_2iPoint window{ON_Round(local.x * dpi), ON_Round((shown.flipped ? local.y : NSHeight(shown.bounds) - local.y) * dpi)};
-            return values::present(port_of(viewport, window), values::Rhino_error::declined).and_then([&](ON_2dPoint at) {
-                return values::present(ray_at(viewport, at), values::Rhino_error::declined).transform([&](const ON_Line& ray) {
+            return present(port_of(viewport, window), values::Rhino_error::declined).and_then([&](ON_2dPoint at) {
+                return present(ray_at(viewport, at), values::Rhino_error::declined).transform([&](const ON_Line& ray) {
                     return pointer_from(at, ray.ClosestPointTo(viewport.VP().TargetPoint()), ray, std::nullopt, event, now, at, dpi);
                 });
             });

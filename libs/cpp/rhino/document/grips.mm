@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
@@ -27,8 +28,11 @@
 #include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
+using data::outcomes::require;
 
 namespace rhino::document {
 
@@ -37,21 +41,25 @@ namespace rhino::document {
 namespace {
 
 auto grips_of(const CRhinoObject& owner) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error> {
-    return values::present(owner.IsDeleted() ? nullptr : owner.m_grips, values::Rhino_error::declined).and_then([&owner](CRhinoObjectGrips& grips) {
-        return values::present(grips.m_owner_object == &owner ? &grips : nullptr, values::Rhino_error::mismatched);
+    return data::outcomes::present(owner.IsDeleted() ? nullptr : owner.m_grips, values::Rhino_error::declined).and_then([&owner](CRhinoObjectGrips& grips) {
+        return data::outcomes::present(grips.m_owner_object == &owner ? &grips : nullptr, values::Rhino_error::mismatched);
     });
 }
 
 auto grip_at(const CRhinoObjectGrips& grips, std::int32_t index) -> std::expected<std::reference_wrapper<CRhinoGripObject>, values::Rhino_error> {
-    return values::present(grips.m_grip_list.At(index), values::Rhino_error::out_of_range).and_then([](auto grip) static { return values::present(grip.get(), values::Rhino_error::missing); });
+    return data::outcomes::present(grips.m_grip_list.At(index), values::Rhino_error::out_of_range).and_then([](auto grip) static {
+        return data::outcomes::present(grip.get(), values::Rhino_error::missing);
+    });
 }
 
 auto live_grip(std::uint32_t document, std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoGripObject>, values::Rhino_error> {
     const auto* const grip = CRhinoGripObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial));
     const auto* const owner = grip != nullptr && !grip->IsDeleted() ? grip->Owner() : nullptr;
-    return values::present(owner != nullptr && !owner->IsDeleted() && owner->DocumentRuntimeSerialNumber() == document ? owner->m_grips : nullptr, values::Rhino_error::missing)
+    return data::outcomes::present(owner != nullptr && !owner->IsDeleted() && owner->DocumentRuntimeSerialNumber() == document ? owner->m_grips : nullptr, values::Rhino_error::missing)
         .and_then([grip](const CRhinoObjectGrips& grips) {
-            return grip_at(grips, grip->m_grip_index).and_then([grip](CRhinoGripObject& current) { return values::present(&current == grip ? &current : nullptr, values::Rhino_error::missing); });
+            return grip_at(grips, grip->m_grip_index).and_then([grip](CRhinoGripObject& current) {
+                return data::outcomes::present(&current == grip ? &current : nullptr, values::Rhino_error::missing);
+            });
         });
 }
 
@@ -64,15 +72,15 @@ auto subd_component_of(const CRhinoGripObject& grip) -> unsigned int { return gr
 // --- [EDITING]
 
 auto drag_grips(std::uint32_t document, const rhino_uuid& viewport, const rhino_line& pointer, const rhino_vector& delta, std::span<const std::uint32_t> serials, std::int32_t& refused) {
-    return values::build_from(
+    return build_from(
         [&](const CRhinoViewport& view, const ON_Line& ray, const ON_3dVector& displacement) {
             const auto drag = [&, viewport_serial = view.RuntimeSerialNumber()](std::uint32_t serial) {
-                return values::build_from([&](CRhinoGripObject& grip, CRhinoViewport& live) { grip.DragGrip(live, ray, displacement); },
+                return build_from([&](CRhinoGripObject& grip, CRhinoViewport& live) { grip.DragGrip(live, ray, displacement); },
                     live_grip(document, serial),
-                    values::present(CRhinoViewport::FromRuntimeSerialNumber(viewport_serial), values::Rhino_error::missing));
+                    data::outcomes::present(CRhinoViewport::FromRuntimeSerialNumber(viewport_serial), values::Rhino_error::missing));
             };
             return each(
-                serials, [document](std::uint32_t serial) { return values::all(live_grip(document, serial)); }, values::naming(refused))
+                serials, [document](std::uint32_t serial) { return all(live_grip(document, serial)); }, values::naming(refused))
                 .and_then([&] { return each(serials, drag, values::naming(refused)); });
         },
         viewport::viewport_at(document, viewport),
@@ -95,13 +103,13 @@ extern "C" rhino_status rhino_grips_drag(uint32_t document, rhino_uuid viewport,
 namespace {
 
 auto cv_at(const CRhinoObjectGrips& grips, const rhino_grip_cv& cv) -> std::expected<std::reference_wrapper<const CRhinoGripObject>, values::Rhino_error> {
-    const auto present = [](const CRhinoGripObject* _Nullable grip) static { return values::present(grip, values::Rhino_error::declined); };
+    const auto present = [](const CRhinoGripObject* _Nullable grip) static { return data::outcomes::present(grip, values::Rhino_error::declined); };
     const auto only = [&](auto identify) {
         auto matches =
             grips.m_grip_list | std::views::filter([&, id = static_cast<unsigned int>(cv.i)](const CRhinoGripObject* grip) { return grip != nullptr && std::invoke(identify, *grip) == id; });
         const auto found = matches.begin();
         return present(found == matches.end() ? nullptr : *found).and_then([&](const CRhinoGripObject& grip) {
-            return values::require(std::next(found) == matches.end(), values::Rhino_error::mismatched).transform([&grip] { return std::cref(grip); });
+            return require(std::next(found) == matches.end(), values::Rhino_error::mismatched).transform([&grip] { return std::cref(grip); });
         });
     };
     switch (cv.kind) {
@@ -142,7 +150,7 @@ auto cvs_of(const CRhinoGripObject& grip) -> std::vector<rhino_grip_cv> {
 
 extern "C" rhino_status rhino_grip_find(rhino_object owner, rhino_grip_cv cv, uint32_t* grip) noexcept {
     return values::boundary(borrowed(grip), [&owner, &cv] {
-        return values::all(values::enumerator_of(cv.kind), values::require(cv.i >= 0 && cv.j >= 0 && cv.k >= 0, values::Rhino_error::out_of_range))
+        return all(values::enumerator_of(cv.kind), require(cv.i >= 0 && cv.j >= 0 && cv.k >= 0, values::Rhino_error::out_of_range))
             .and_then([&] { return object_at(owner); })
             .and_then(grips_of)
             .and_then([&cv](const CRhinoObjectGrips& grips) { return cv_at(grips, cv); })

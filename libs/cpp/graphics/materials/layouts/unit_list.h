@@ -92,13 +92,13 @@ typedef struct material_unit_totals {
     uint32_t corners;
 } material_unit_totals;
 
+enum { material_corner_trimming = 0x8000 };
+
 typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing : uint32_t {
     material_unit_listing_whole MEANING("Every unit can be listed"),
     material_unit_listing_undivided MEANING("The stage lays one undivided piece"),
-    material_unit_listing_turned MEANING("The pattern lies at an angle, and the edges of a wall would cut its units aslant"),
     material_unit_listing_arched MEANING("An arch cuts the pattern"),
-    material_unit_listing_drawn MEANING("Its units are setts laid in rings"),
-    material_unit_listing_loose MEANING("Every unit can be listed, the edges of the wall still to be cut into them")
+    material_unit_listing_loose MEANING("Every unit can be listed, the edges of the wall and the lines its setts end at still to be cut into them")
 } material_unit_listing;
 
 typedef struct material_unit_measure {

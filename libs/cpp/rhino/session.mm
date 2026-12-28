@@ -22,6 +22,7 @@
 #include "callbacks.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "errors.h"
 #include "errors.hpp"
 #include "geometry.h"
@@ -56,8 +57,11 @@
 #include "rhino/widgets/lists/display_lists.hpp"
 #include "threads.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::Overloaded;
+using data::outcomes::require;
 
 namespace rhino::session {
 
@@ -92,11 +96,11 @@ public:
     }
 
     static auto pin(const rhino_session* _Nullable identity) -> std::expected<std::shared_ptr<Session>, values::Rhino_error> {
-        return values::require(identity != nullptr, values::Rhino_error::invalid).and_then([identity] {
+        return require(identity != nullptr, values::Rhino_error::invalid).and_then([identity] {
             auto& sessions = registry();
             return sessions.gate_.run([&] {
                 const auto found = sessions.live_.find(identity);
-                return values::all(values::require(found != sessions.live_.end(), values::Rhino_error::missing), values::require_main_thread()).transform([&] { return found->second; });
+                return all(require(found != sessions.live_.end(), values::Rhino_error::missing), values::require_main_thread()).transform([&] { return found->second; });
             });
         });
     }
@@ -191,15 +195,15 @@ auto entry(const rhino_session* _Nullable session, std::optional<Out&> out, Work
 
 // --- [INTERFACE]
 
-extern "C" rhino_status rhino_interface_verify(uint64_t digest) noexcept { return values::status_of(values::require(digest == rhino_interface_digest, values::Rhino_error::unsupported)); }
+extern "C" rhino_status rhino_interface_verify(uint64_t digest) noexcept { return values::status_of(require(digest == rhino_interface_digest, values::Rhino_error::unsupported)); }
 
 // --- [SESSIONS]
 
 extern "C" rhino_status rhino_session_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session) noexcept {
     return values::boundary(borrowed(session), [id = std::bit_cast<ON_UUID>(product)] {
-        return values::all(values::require_main_thread(),
-            values::require(RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, values::Rhino_error::unsupported),
-            values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid))
+        return all(values::require_main_thread(),
+            require(RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, values::Rhino_error::unsupported),
+            require(!ON_UuidIsNil(id), values::Rhino_error::invalid))
             .and_then(values::Protected_region::prepare)
             .transform([&id] { return Sessions::open(id); });
     });
@@ -300,7 +304,7 @@ extern "C" rhino_status rhino_display_list_define(rhino_session* session, rhino_
 
 extern "C" rhino_status rhino_display_list_values_set(rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition) noexcept {
     return entry<&Session::widgets, &widgets::State::scene>(session, [=](const widgets::Scene& held) {
-        return values::build_from(
+        return build_from(
             [first](
                 const std::shared_ptr<widgets::List>& list, std::span<const double> taken, const rhino_transition& eased) { return widgets::ease(*list, first, taken, eased, widgets::Clock::now()); },
             held.lists.copy(handle),
@@ -339,7 +343,7 @@ extern "C" rhino_status rhino_display_list_draw(rhino_session* session, rhino_ha
 
 extern "C" rhino_status rhino_display_list_drag(rhino_session* session, rhino_handle handle, uint32_t document) noexcept {
     return entry<&Session::widgets, &widgets::State::scene>(session, [handle, document](widgets::Scene& held) {
-        return values::build_from([&held](std::shared_ptr<widgets::List> list, const CRhinoDoc& target) { return widgets::gizmo(held, std::move(list), target, widgets::Clock::now()); },
+        return build_from([&held](std::shared_ptr<widgets::List> list, const CRhinoDoc& target) { return widgets::gizmo(held, std::move(list), target, widgets::Clock::now()); },
             held.lists.copy(handle),
             values::document_of(document));
     });
@@ -361,7 +365,7 @@ extern "C" rhino_status rhino_host_split(rhino_session* session, rhino_handle ho
     return entry<&Session::widgets, &widgets::State::scene>(
         session,
         [host](widgets::Scene& scene, const rhino_view_side& stated) {
-            return values::build_from([](const std::shared_ptr<widgets::Host>& held, const viewport::Side& next) { return held->split(next); }, scene.hosts.copy(host), viewport::Side::of(stated));
+            return build_from([](const std::shared_ptr<widgets::Host>& held, const viewport::Side& next) { return held->split(next); }, scene.hosts.copy(host), viewport::Side::of(stated));
         },
         borrowed(side));
 }

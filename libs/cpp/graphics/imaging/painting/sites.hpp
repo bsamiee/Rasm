@@ -11,12 +11,15 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <expected>
+#include <limits>
 #include <ranges>
 
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -133,6 +136,31 @@ struct Site_table {
 namespace graphics::imaging {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [WHOLE]
+
+template <typename Work>
+auto placed(Work work, const scheduling_request& request) -> Work {
+    const bool part = work.whole.x != 0U && work.whole.y != 0U;
+    work.origin = part ? work.origin : metal_grid_origin{};
+    work.whole = part ? work.whole : metal_grid_origin{.x = request.width, .y = request.height};
+    return work;
+}
+
+template <typename Work>
+auto lies_in_whole(const Work& work, const scheduling_request& request, std::uint32_t guides) -> std::expected<void, scheduling_refusal> {
+    const bool moves = scheduling::includes(request.held, guides + imaging_guide_motion);
+    return scheduling::every(scheduling::sized(request, std::numeric_limits<std::uint16_t>::max()),
+        scheduling::within("origin.x", work.origin.x, 0.0, static_cast<double>(work.whole.x) - request.width),
+        scheduling::within("origin.y", work.origin.y, 0.0, static_cast<double>(work.whole.y) - request.height),
+        scheduling::within("course.motion.span", moves ? std::abs(double{work.course.motion.span}) : 1.0, scheduling::least_normal, scheduling::greatest_finite));
+}
+
+inline auto fitted(std::uint32_t pixels, float pitch) -> std::uint32_t {
+    return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels)));
+}
+
+// --- [SITES]
 
 inline auto site_layout(const scheduling_resource& whole, const scheduling_resource& table, float stagger = 0.0F) -> Site_layout {
     return {.extent = {static_cast<float>(whole.extent[0]), static_cast<float>(whole.extent[1])}, .columns = table.extent[0], .rows = table.extent[1], .stride = 1U, .stagger = stagger};

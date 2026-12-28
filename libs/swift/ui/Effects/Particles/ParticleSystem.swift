@@ -47,16 +47,6 @@ private struct ParticleState: Sendable {
     let store: any MTLBuffer
 }
 
-private struct ParticleRole: RawRepresentable, Hashable, Sendable {
-    let rawValue: UInt32
-
-    init(rawValue: UInt32) { self.rawValue = rawValue }
-
-    init(_ role: simulation_particles_role) { rawValue = role.rawValue }
-
-    init(_ role: simulation_particle_sprites_role) { rawValue = role.rawValue }
-}
-
 private struct ParticleDesign: Sendable {
     let lists: FieldLists
     let system: ParticleSystem
@@ -88,26 +78,14 @@ private struct ParticleDesign: Sendable {
         }
     }
 
-    @safe private static func pictures(in nodes: FieldNodes, _ read: (UnsafeMutablePointer<field_picture_slot>?, Int) -> Int) -> [FieldPicture] {
-        var slots = unsafe [field_picture_slot](repeating: .init(), count: read(nil, 0))
-        let count = slots.count
-        _ = unsafe slots.withUnsafeMutableBufferPointer { slots in unsafe read(slots.baseAddress, count) }
-        return unsafe slots.compactMap { slot in unsafe nodes.picture(in: slot) }
-    }
-
-    private static func reading(_ pictures: [FieldPicture], on device: any MTLDevice, from first: ParticleRole) throws(RenderingError) -> [ParticleRole: Pass.Plan.Resource?] {
-        let textures = try pictures.map { picture throws(RenderingError) in try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) } }
-        return Dictionary(uniqueKeysWithValues: textures.enumerated().map { place, texture in (ParticleRole(rawValue: first.rawValue + UInt32(place)), .some(.texture(texture))) })
-    }
-
     func plan(from before: ParticleState?, into after: ParticleState, at moment: SimulationStep) throws(RenderingError) -> Pass.Plan {
-        let pictures = stating(moment) { step, nodes in unsafe Self.pictures(in: nodes) { slots, count in unsafe simulation_particles_pictures_read(step, slots, count) } }
-        let held: [ParticleRole: Pass.Plan.Resource?] = [
-            .init(.before): before.map { state in .buffer(state.particles) }, .init(.order_before): before.map { state in .buffer(state.order) },
-            .init(.store_before): before.map { state in .buffer(state.store) }
+        let pictures = stating(moment) { step, nodes in unsafe nodes.pictures { slots, count in unsafe simulation_particles_pictures_read(step, slots, count) } }
+        let held: [PlanRole: Pass.Plan.Resource?] = [
+            .init(simulation_particles_role.before): before.map { state in .buffer(state.particles) }, .init(simulation_particles_role.order_before): before.map { state in .buffer(state.order) },
+            .init(simulation_particles_role.store_before): before.map { state in .buffer(state.store) }
         ]
         return Pass.Plan(
-            size: .one, reading: held.merging(try Self.reading(pictures, on: after.particles.device, from: .init(simulation_particles_role.pictures))) { held, _ in held },
+            size: .one, reading: held.merging(try pictures.bound(on: after.particles.device, from: .init(simulation_particles_role.pictures))) { held, _ in held },
             writing: [
                 .init(simulation_particles_role.particles): .buffer(after.particles), .init(simulation_particles_role.order): .buffer(after.order),
                 .init(simulation_particles_role.store): .buffer(after.store)
@@ -118,15 +96,15 @@ private struct ParticleDesign: Sendable {
     func sprites(of state: ParticleState, seen sight: simulation_particle_sight, at moment: SimulationStep) throws(RenderingError) -> Pass.Plan {
         let time = moment.time + lead
         let pictures = drawing(sight, at: time) { drawing, nodes in
-            unsafe Self.pictures(in: nodes) { slots, count in unsafe simulation_particle_sprites_pictures_read(drawing, slots, count) }
+            unsafe nodes.pictures { slots, count in unsafe simulation_particle_sprites_pictures_read(drawing, slots, count) }
         }
-        let held: [ParticleRole: Pass.Plan.Resource?] = [
+        let held: [PlanRole: Pass.Plan.Resource?] = [
             .init(simulation_particle_sprites_role.particles): .buffer(state.particles), .init(simulation_particle_sprites_role.order): .buffer(state.order),
             .init(simulation_particle_sprites_role.store): .buffer(state.store)
         ]
         return Pass.Plan(
-            size: .one, reading: held.merging(try Self.reading(pictures, on: state.particles.device, from: .init(simulation_particle_sprites_role.pictures))) { held, _ in held },
-            making: [.init(.sprites)], library: .bundle(EffectLibrary.bundle)
+            size: .one, reading: held.merging(try pictures.bound(on: state.particles.device, from: .init(simulation_particle_sprites_role.pictures))) { held, _ in held },
+            making: [.init(simulation_particle_sprites_role.sprites)], library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in drawing(sight, at: time) { drawing, _ in unsafe simulation_particle_sprites_plan(drawing, request, storage, bytes, refusal) } }
     }
 }
@@ -216,7 +194,7 @@ extension ParticleSystem {
         let state = last.states(in: states).after
         let sight = sight(over: target, in: design.domain, behind: (1 - share) * last.seconds, since: last.seconds)
         let shown = try placed(at: context.time, into: &graph).sprites(of: state, seen: sight, at: last)
-        let sprites = try graph.encode(shown)[ParticleRole(.sprites)]
+        let sprites = try graph.encode(shown)[simulation_particle_sprites_role.sprites]
         let sheet = try sheet(in: context, as: space, session: textures.session, into: graph)
         let picture = try graph.effectTexture(like: target, format: .rgba16Float, label: "Effects.Particles")
         var painting = effect_sprites.standard
@@ -324,12 +302,13 @@ extension ParticleSystem {
 }
 
 extension shading_camera_view {
-    internal static func flat(over picture: any MTLTexture) -> Self {
+    internal static func flat(over picture: any MTLTexture, spanning box: SIMD3<Float>? = nil) -> Self {
         let extent = SIMD2(Float(picture.width), Float(picture.height))
+        let middle = (box ?? .zero) / 2
         var view = Self()
-        view.camera.view_to_world.rows = (SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(0, 0, -1, 1))
+        view.camera.view_to_world.rows = (SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(middle.x, middle.y, -1, 1))
         (view.camera.lens.kind, view.camera.lens.width, view.camera.lens.height) = (.orthographic, UInt32(picture.width), UInt32(picture.height))
-        (view.camera.lens.size, view.depth) = (extent / extent.min(), shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0))
+        (view.camera.lens.size, view.depth) = (box.map { box in SIMD2(box.x, box.y) } ?? extent / extent.min(), shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0))
         return view
     }
 }

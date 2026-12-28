@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -36,6 +37,9 @@
 #include "sessions.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::render {
 
@@ -77,7 +81,7 @@ public:
             const auto reserve = [&] {
                 return gate_.run([&] {
                     return mode->gate.run([&] {
-                        return values::require(!pending_ && mode->active(), values::Rhino_error::declined)
+                        return require(!pending_ && mode->active(), values::Rhino_error::declined)
                             .and_then([&] { return values::bounded_count<std::uint32_t>(mode->next); })
                             .transform([&](std::uint32_t instance) {
                                 const auto run = std::make_shared<Run>(instance, started, parent != nullptr);
@@ -185,7 +189,7 @@ public:
         return gate_
             .run([&] {
                 const auto& run = pending_ && pending_->instance == instance ? pending_ : running_;
-                return values::require(run && run->instance == instance, values::Rhino_error::missing).transform([&] {
+                return require(run && run->instance == instance, values::Rhino_error::missing).transform([&] {
                     run->state = stated;
                     run->status = std::move(status);
                     return borrowed(run == running_ ? this : nullptr);
@@ -214,7 +218,7 @@ public:
     auto DrawOrLockRendererFrameBuffer(const FRAME_BUFFER_INFO_INPUTS& input, FRAME_BUFFER_INFO_OUTPUTS& outputs) -> bool override {
         return values::contain(false, [&] {
             const auto run = running();
-            const auto reserve = [&] { return gate_.run([&] { return values::require(!locked_ && running_ == run, values::Rhino_error::declined).transform([&] { locked_ = run; }); }); };
+            const auto reserve = [&] { return gate_.run([&] { return require(!locked_ && running_ == run, values::Rhino_error::declined).transform([&] { locked_ = run; }); }); };
             const auto draw = [&] {
                 auto release = boost::scope::make_scope_exit([this] noexcept { gate_.run([this] { locked_.reset(); }); });
                 const bool drawn = run->window().transform([&](IRhRdkRenderWindow& window) { return DrawOrLockRendererFrameBufferImpl(*this, window, input, outputs); }).value_or(false);
@@ -342,13 +346,13 @@ private:
     auto stop(const std::shared_ptr<Run>& run) const noexcept -> void {
         const auto mode = mode_.lock();
         values::contain([&] {
-            return values::build_from(
+            return build_from(
                 [&](const Run& ended, Realtime_mode& registered) {
                     registered.gate.run([&] { registered.engines.erase(ended.instance); });
                     return raise(ended, rhino_realtime_event_kind_stop, [](rhino_realtime_event&) static {});
                 },
-                values::present(run.get(), values::Rhino_error::missing),
-                values::present(mode.get(), values::Rhino_error::missing));
+                present(run.get(), values::Rhino_error::missing),
+                present(mode.get(), values::Rhino_error::missing));
         });
     }
 
@@ -444,11 +448,11 @@ private:
 
 auto Realtime_modes::add(const rhino_realtime_mode& mode, rhino_realtime_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto id = std::bit_cast<ON_UUID>(mode.id);
-    return values::build_from(
+    return build_from(
         [&](const ON_wString& name, rhino_realtime_hud_flags hud) {
             const std::shared_ptr<Mode_class> named = values::Process_slots<Mode_class>::slot_for(id);
             return require_rdk(values::Rhino_error::declined)
-                .and_then([&named] { return values::require(named->gate.run([&named] { return named->live.expired(); }), values::Rhino_error::declined); })
+                .and_then([&named] { return require(named->gate.run([&named] { return named->live.expired(); }), values::Rhino_error::declined); })
                 .and_then([&] {
                     return modes_.add([&] {
                         auto held = std::make_shared<Realtime_mode>(values::Registration{callbacks, closing_}, hud, mode.fast_draw, mode.capture_progress);
@@ -461,28 +465,25 @@ auto Realtime_modes::add(const rhino_realtime_mode& mode, rhino_realtime_callbac
                     });
                 });
         },
-        values::require_callbacks(callbacks).and_then([&id] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); }).and_then([&mode] {
-            return values::terminated_text(mode.name);
-        }),
+        values::require_callbacks(callbacks).and_then([&id] { return require(!ON_UuidIsNil(id), values::Rhino_error::invalid); }).and_then([&mode] { return values::terminated_text(mode.name); }),
         values::flag_set_of(mode.hud));
 }
 
 auto Realtime_modes::show(const rhino_realtime_state& stated, rhino_handle mode, std::uint32_t instance) const -> std::expected<void, values::Rhino_error> {
-    return values::build_from(
+    return build_from(
         [&](ON_wString status, const std::shared_ptr<Realtime_mode>& held) {
             const auto engine = held->gate.run([&] {
                 const auto found = held->engines.find(instance);
                 return found == held->engines.end() ? nullptr : found->second.lock();
             });
-            return values::present(engine.get(), values::Rhino_error::missing).and_then([&](Realtime_engine& shown) { return shown.show(instance, stated, std::move(status)); });
+            return present(engine.get(), values::Rhino_error::missing).and_then([&](Realtime_engine& shown) { return shown.show(instance, stated, std::move(status)); });
         },
         values::terminated_text(stated.status),
         modes_.copy(mode));
 }
 
 extern "C" rhino_status rhino_realtime_copy(const ON_Object* source, ON_Object* copy) noexcept {
-    return values::boundary(
-        [](const ON_Object& given, ON_Object& target) static { return values::require(target.CopyFrom(&given), values::Rhino_error::mismatched); }, borrowed(source), borrowed(copy));
+    return values::boundary([](const ON_Object& given, ON_Object& target) static { return require(target.CopyFrom(&given), values::Rhino_error::mismatched); }, borrowed(source), borrowed(copy));
 }
 
 }

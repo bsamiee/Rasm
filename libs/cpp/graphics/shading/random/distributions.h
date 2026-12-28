@@ -160,6 +160,8 @@ static inline auto correlated(const float tail, const T own, const T correlation
 
 static inline auto lognormal(const float deviation, const float standard) -> float { return Unevenness<float>{standard}(deviation); }
 
+static inline auto lognormal_deviation(const float spread) -> float { return metal::sqrt(metal::log(1.0F + spread * spread)); }
+
 // --- [NORMAL_SCORES]
 
 struct Normal_scores {

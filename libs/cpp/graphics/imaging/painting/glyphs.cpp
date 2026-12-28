@@ -6,13 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <utility>
 #include <vector>
 
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
-#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
@@ -25,15 +23,11 @@ namespace {
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
-using scheduling::includes;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
 
@@ -49,15 +43,6 @@ struct Celled {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto fitted(std::uint32_t pixels, float size) -> std::uint32_t { return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / size), 1.0F, static_cast<float>(pixels))); }
-
-auto placed(imaging_glyph_page page, const scheduling_request& request) -> imaging_glyph_page {
-    const bool part = page.whole.x != 0U && page.whole.y != 0U;
-    page.origin = part ? page.origin : metal_grid_origin{};
-    page.whole = part ? page.whole : metal_grid_origin{.x = request.width, .y = request.height};
-    return page;
-}
-
 auto averaged(Plan& plan, Resource picture, const scheduling_request& request, std::uint32_t width, std::uint32_t height) -> Resource {
     const auto step = [&](Resource read, std::uint32_t across, std::uint32_t down, std::uint32_t taps) {
         return plan.run({.function = "imaging_area_mean", .weight = static_cast<float>(taps)}, plane(scheduling_format_rgba16_float, across, down), {.resources = {read}});
@@ -67,7 +52,7 @@ auto averaged(Plan& plan, Resource picture, const scheduling_request& request, s
 
 auto lined(Plan& plan, const imaging_glyph_page& page, Resource picture, float height) -> Celled {
     const auto whole = plane(scheduling_format_any, page.whole.x, page.whole.y);
-    const bool stood = plan.holds(imaging_glyph_role_choices);
+    const bool stood = plan.holds(imaging_glyph_role_cells);
     const Stripes rows{
         .spacing = height, .pitch = page.aspect, .stagger = 0.0F, .angle = 0.0F, .crowding = {0.0F, 0.0F}, .middle = 1.0F, .reach = 1.0F, .tone = {}, .ground = 1.0F, .course = page.course, .level = 0U
     };
@@ -87,15 +72,12 @@ auto lined(Plan& plan, const imaging_glyph_page& page, Resource picture, float h
 }
 
 auto carried(const imaging_glyph_page& page, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     constexpr double characters = 16384.0;
     constexpr double longest = 8.0;
     constexpr double proportions = 16.0;
     const bool part = page.whole.x != request.width || page.whole.y != request.height;
     const double pixel = 1.0 / std::max(std::min(page.whole.x, page.whole.y), 1U);
-    return every(sized(request, widest),
-        within("origin.x", page.origin.x, 0.0, static_cast<double>(page.whole.x) - request.width),
-        within("origin.y", page.origin.y, 0.0, static_cast<double>(page.whole.y) - request.height),
+    return every(lies_in_whole(page, request, imaging_glyph_role_guides),
         supplies(request, imaging_glyph_role_picture, "picture"),
         supplies(request, imaging_glyph_role_sheet, "sheet"),
         supplies(request, imaging_glyph_role_choices, "choices", part),
@@ -105,11 +87,7 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request) 
         within("aspect", page.aspect, 1.0 / proportions, proportions),
         within("side", page.side, 1.0, imaging_glyph_side),
         within("count", page.count, 1.0, characters),
-        within("areas", page.areas, 1.0, imaging_glyph_areas),
-        within("course.motion.span",
-            includes(request.held, std::uint32_t{imaging_glyph_role_guides} + imaging_guide_motion) ? std::abs(double{page.course.motion.span}) : 1.0,
-            least_normal,
-            greatest_finite));
+        within("areas", page.areas, 1.0, imaging_glyph_areas));
 }
 
 auto planned(const imaging_glyph_page& page, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

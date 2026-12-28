@@ -75,7 +75,6 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
 #ifdef __METAL_VERSION__
 
 #include "fronts.h"
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -89,15 +88,8 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto clouded(const material_constituent solved, const float depth) -> float {
-    return metal::dot(safe_div(solved.matter().sheet(depth).reflected, float3(solved.color)), float3(1.0F / 3.0F));
-}
-
 static inline auto submerged(const metal_surface_properties bed, const material_constituent liquid, const float roughness, const float depth) -> metal_surface_properties {
-    const material_constituent body = liquid.solved();
-    const float index = refractive_index(body.ior, body.dispersion)({float4(photopic_wavelength), 0.0F}).x;
-    const auto beheld = [&](const metal_surface_properties below, const float3 passed) { return overlaid(below, passed, index, roughness, depth); };
-    return phase_mixed(beheld(bed, body.transmitted(2.0F * depth).rgb), beheld(dielectric_surface(float3(body.color), 1.0F), float3(1.0F)), clouded(body, depth));
+    return liquid.over(bed, depth, roughness);
 }
 
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
@@ -156,14 +148,14 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     };
     const Surface_state soaked = damp.value > 0.0F ? imbibed() : held;
     const auto poured = [&] {
-        const auto liquid = submerged(soaked.surface, body, roughness, depth.value);
+        const auto liquid = body.over(soaked.surface, depth.value, roughness);
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + swell, held.coat + film);
         const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
         const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(phase_mixed(soaked.surface, liquid, cover),
             flooded ? uint(material_liquid_constituent_liquid) : held.constituent,
             top,
-            soaked.pores * (1.0F - cover * clouded(body.solved(), depth.value)));
+            soaked.pores * (1.0F - cover * body.solved().hiding(depth.value)));
         return foam(wet, standing);
     };
     return depth.value > 0.0F ? poured() : soaked;

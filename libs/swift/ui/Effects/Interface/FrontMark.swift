@@ -102,8 +102,6 @@ extension SurfaceEffect where Self == FrontMark {
     }
 }
 
-extension effect_transition_wipe: NativeRecord {}
-
 extension WipePath {
     init(_ course: FrontMark.Course, in frame: EffectFrame) {
         let size = frame.bounds.size

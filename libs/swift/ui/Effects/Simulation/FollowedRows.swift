@@ -1,4 +1,5 @@
 internal import Algorithms
+@unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
 
@@ -12,7 +13,37 @@ private let bases: [String: [Int]] = Dictionary(
         }
     })
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal struct PlanRole: RawRepresentable, Hashable, Sendable {
+    let rawValue: UInt32
+
+    init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    init(_ role: some RawRepresentable<UInt32>) { rawValue = role.rawValue }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PICTURES]
+
+extension FieldNodes {
+    @safe internal func pictures(_ read: (UnsafeMutablePointer<field_picture_slot>?, Int) -> Int) -> [FieldPicture] {
+        var slots = unsafe [field_picture_slot](repeating: .init(), count: read(nil, 0))
+        let count = slots.count
+        _ = unsafe slots.withUnsafeMutableBufferPointer { slots in unsafe read(slots.baseAddress, count) }
+        return unsafe slots.compactMap { slot in unsafe picture(in: slot) }
+    }
+}
+
+extension [FieldPicture] {
+    internal func bound(on device: any MTLDevice, from first: PlanRole) throws(RenderingError) -> [PlanRole: Pass.Plan.Resource?] {
+        let textures = try map { picture throws(RenderingError) in try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) } }
+        return Dictionary(uniqueKeysWithValues: textures.enumerated().map { place, texture in (PlanRole(rawValue: first.rawValue + UInt32(place)), .some(.texture(texture))) })
+    }
+}
+
+// --- [FRAMES]
 
 extension [Field] {
     internal func framed(over extent: SIMD2<Float>) -> [Field] { Array(flatMap { field in field.framed(over: extent) }.uniqued()) }

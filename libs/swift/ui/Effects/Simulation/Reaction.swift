@@ -173,5 +173,3 @@ public import SwiftUI
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension simulation_reaction_parameters: NativeRecord {}

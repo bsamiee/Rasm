@@ -5,6 +5,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
@@ -19,7 +20,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/textures.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -56,10 +56,14 @@ typedef struct effect_placement {
     uint32_t image
         MEANING("Place of the effect's own picture among the effect_picture_part rows after this record, counted from 1. 0 for none. The pictures its fields read come first, by their slots");
     uint32_t chain MEANING("Bytes from this record to the lowered fields, 0 where every control holds its number. They drive this record and that of the effect as one, the effect's right behind it");
+    metal_wrap_mode_code across MEANING("What the effect reads to the left and right of its picture, which ends where the layer does, or the canvas where that ends first. A view holds its own "
+                                        "content alone and reads its last pixel");
+    metal_wrap_mode_code down MEANING("The same above and below it");
+    uint32_t reserved[2];
 } effect_placement;
 
 static_assert(sizeof(effect_picture_part) == 32U && alignof(effect_picture_part) == 4U);
-static_assert(sizeof(effect_placement) == 96U && alignof(effect_placement) == 4U);
+static_assert(sizeof(effect_placement) == 112U && alignof(effect_placement) == 4U);
 static_assert(__builtin_offsetof(effect_placement, blending) == 16U && __builtin_offsetof(effect_placement, margin) == 48U && __builtin_offsetof(effect_placement, image) == 88U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -197,6 +201,8 @@ struct Texture_layer {
     metal::texture2d<float> texture;
     metal::texture2d<float> levels;
     float4 canvas;
+    metal_wrap_mode_code across;
+    metal_wrap_mode_code down;
 
     auto sample(const float2 at) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -204,7 +210,38 @@ struct Texture_layer {
         const float2 shown = metal::saturate(0.5F + metal::min(uv, 1.0F - uv) * float2(texture_extent(texture)));
         return shown.x * shown.y * texture.sample(linear, uv);
     }
+
+    auto held(const metal::texture2d<float> picture, const Site site, const float2 at, const uint level = 0U) const -> float4 {
+        const float2 first = metal::max(site.bounds.xy, canvas.xy);
+        const float2 last = metal::min(site.bounds.xy + site.bounds.zw, canvas.xy + canvas.zw);
+        const auto filtered = [&](const float2 place, const metal_wrap_mode_code beside, const metal_wrap_mode_code below) {
+            return trilinear(picture, (place - canvas.xy) / canvas.zw * float2(texture_extent(picture)), float(level), beside, below);
+        };
+        const auto within = [&] {
+            const Site part = with<&Site::bounds>(site, float4(first, last - first));
+            const float3 place = wrapped_point(across, down, (at - first) / site.pixel, (last - first) / site.pixel);
+            return place.z * filtered(part.within(first + site.pixel * place.xy), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+        };
+        return metal::all(first <= canvas.xy) && metal::all(last >= canvas.xy + canvas.zw) ? filtered(at, across, down) : within();
+    }
 };
+
+struct Texture_levels : blurs::Overlapping_levels {
+    Texture_layer layer;
+    Site site;
+
+    auto operator()(const float2 at, const uint level) const -> float4 {
+        const float2 cell = extent / size(level);
+        return layer.held(picture, with<&Site::pixel>(site, metal::max(cell.x, cell.y)), layer.canvas.xy + at, level);
+    }
+};
+
+template <typename Layer>
+static inline auto held(const Site site, const Layer layer, const float2 at) -> float4 {
+    return layer.sample(site.within(at));
+}
+
+static inline auto held(const Site site, const Texture_layer layer, const float2 at) -> float4 { return layer.held(layer.texture, site, at); }
 
 template <typename Layer>
 struct Layer_site {
@@ -215,10 +252,10 @@ struct Layer_site {
 
     auto sample(const float2 at) const -> float4 { return layer.sample(at); }
 
-    auto clamped(const float2 at) const -> float4 { return layer.sample(site.within(at)); }
+    auto clamped(const float2 at) const -> float4 { return held(site, layer, at); }
 
     auto clamped_linear() const {
-        return [at = site, source = layer](const float2 point) __attribute__((always_inline)) { return at.linear(source.sample(at.within(point))); };
+        return [at = site, source = layer](const float2 point) __attribute__((always_inline)) { return at.linear(held(at, source, point)); };
     }
 
     auto tap(const float2 offset) const -> float4 { return sample(site.position + offset); }
@@ -226,6 +263,8 @@ struct Layer_site {
     auto center() const -> float4 { return site.color; }
 
     auto soft(float2 at, metal::float2x2 spread) const -> float4;
+
+    MEANING("Softened with nothing past the layer, as a shadow of it needs") auto alone(float2 at, metal::float2x2 spread) const -> float4;
 };
 
 struct Placed_rows {
@@ -345,16 +384,31 @@ template <typename Layer>
 
 [[gnu::always_inline]] static inline auto softened(const Layer_site<Texture_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
     const auto measured = [&] {
-        const blurs::Overlapping_levels levels{at.layer.levels, at.layer.canvas.zw};
-        const float4 color = blurs::softened(levels, at.site.within(place) - at.layer.canvas.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
+        const Texture_levels levels{{at.layer.levels, at.layer.canvas.zw}, at.layer, at.site};
+        const float4 color = blurs::softened(levels, place - at.layer.canvas.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
         return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
     };
     return !metal::is_null_texture(at.layer.levels) && at.layer.levels.get_num_mip_levels() > 1U ? measured() : blurs::gathered(at.clamped_linear(), place, spread, at.site.reads, at.site.draw());
 }
 
 template <typename Layer>
+[[gnu::always_inline]] static inline auto softened_alone(const Layer_site<Layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
+    return blurs::gathered([=](const float2 point) __attribute__((always_inline)) { return at.site.linear(at.layer.sample(point)); }, place, spread, at.site.reads, at.site.draw());
+}
+
+[[gnu::always_inline]] static inline auto softened_alone(const Layer_site<Texture_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
+    const auto ended = with<&Texture_layer::across, &Texture_layer::down>(at.layer, metal_wrap_mode_code_black, metal_wrap_mode_code_black);
+    return softened(Layer_site<Texture_layer>{with<&Site::bounds>(at.site, at.layer.canvas), ended}, place, spread);
+}
+
+template <typename Layer>
 inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 spread) const -> float4 {
     return metal::any(spread[0] != 0.0F) || metal::any(spread[1] != 0.0F) ? softened(*this, at, spread) : clamped_linear()(at);
+}
+
+template <typename Layer>
+inline auto Layer_site<Layer>::alone(const float2 at, const metal::float2x2 spread) const -> float4 {
+    return softened_alone(*this, at, spread);
 }
 
 // --- [MASKING]
@@ -521,7 +575,7 @@ template <typename Effect, bool Varied>
     const Site place = texture_site(pixel, extent, placed.pixel, placed.encoding, placed.image != 0U ? picture(placed.image - 1U) : Effect_picture{}, margin);
     const float4 color = metal::is_null_texture(source) ? float4(1.0F) : source.read(pixel);
     const Site site = with<&Site::color, &Site::colors, &Site::payload, &Site::reads>(place, color, colors, step_after<Effect>(record), placed.reads);
-    const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * placed.pixel)};
+    const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * placed.pixel), placed.across, placed.down};
     const auto at = effect_site<Effect>(Layer_site<Texture_layer>{site, layer}, 0, 0, 0, 0);
     output.write(applied<Effect, Varied>(at, record, int(sizeof(Effect)), placed, rows.chain(placed.chain), Field_textures{images, place.bounds.zw}, picture), pixel);
 }

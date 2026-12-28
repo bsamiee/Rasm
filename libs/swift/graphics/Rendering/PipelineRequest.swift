@@ -62,14 +62,17 @@ extension MTLLibrary {
     func descriptor(of name: String, constants: [Int: FunctionConstantValue] = [:]) -> MTL4FunctionDescriptor {
         let function = MTL4LibraryFunctionDescriptor()
         (function.library, function.name) = (self, name)
-        switch constants.isEmpty && makeFunction(name: name)?.functionConstantsDictionary.isEmpty != false {
-        case true: return function
-        case false:
-            let (specialized, values) = (MTL4SpecializedFunctionDescriptor(), MTLFunctionConstantValues())
-            constants.forEach { index, value in withUnsafePointer(to: value.bits) { bits in unsafe values.setConstantValue(bits, type: value.type, index: index) } }
-            (specialized.functionDescriptor, specialized.constantValues) = (function, values)
-            return specialized
-        }
+        let isPlain = constants.isEmpty && makeFunction(name: name)?.functionConstantsDictionary.isEmpty != false
+        return isPlain ? function : function.specialized(by: constants)
+    }
+}
+
+extension MTL4LibraryFunctionDescriptor {
+    fileprivate func specialized(by constants: [Int: FunctionConstantValue]) -> MTL4FunctionDescriptor {
+        let (specialized, values) = (MTL4SpecializedFunctionDescriptor(), MTLFunctionConstantValues())
+        constants.forEach { index, value in withUnsafePointer(to: value.bits) { bits in unsafe values.setConstantValue(bits, type: value.type, index: index) } }
+        (specialized.functionDescriptor, specialized.constantValues) = (self, values)
+        return specialized
     }
 }
 

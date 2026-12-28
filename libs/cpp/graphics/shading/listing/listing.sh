@@ -40,6 +40,7 @@ find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -bc '{path: inp
     grep -nHoE '^(typedef (struct|enum).*)?\} \w+;$' /dev/null "${headers[@]}"
     find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec grep -nHoE '^ {4}( {4})?"[^"]+"' {} +
 } >"${work}/places" || true
+grep -sHoE '^ *exclude header "[^"]+\.h"' "${own[@]/%//module.modulemap}" /dev/null | sed -E 's|module\.modulemap: *exclude header "(.*)"$|\1|' >"${work}/hidden" || true
 find "${own[@]}" -type f -name '*.metal' -exec cat {} + | tr -s '[:space:]' ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || true; } >"${work}/calls"
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
@@ -48,10 +49,11 @@ case ${output} in
     *.schema.json) kind=schema ;;
     *.h) kind=constants ;;
     *.swift) kind=swift ;;
+    *.cpp) kind=limits ;;
     *) kind=facts ;;
 esac
-"${filter[@]}" --slurpfile documents "${work}/documents.json" --rawfile places "${work}/places" --rawfile packages "${work}/packages" --rawfile own "${work}/own" --rawfile calls "${work}/calls" --rawfile headers "${work}/headers.h" \
-    --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" --arg modules "${LISTING_MODULES:-}" --arg include "${include}/" "${work}/declarations.json" >"${work}/stated"
+"${filter[@]}" --slurpfile documents "${work}/documents.json" --rawfile places "${work}/places" --rawfile packages "${work}/packages" --rawfile own "${work}/own" --rawfile hidden "${work}/hidden" --rawfile calls "${work}/calls" --rawfile headers "${work}/headers.h" \
+    --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" --arg imports "${LISTING_IMPORTS:-}" --arg protocols "${LISTING_PROTOCOLS:-}" --arg include "${include}/" "${work}/declarations.json" >"${work}/stated"
 case ${kind} in
     facts)
         jq -br --rawfile source "${folder}/measurements.c.in" '

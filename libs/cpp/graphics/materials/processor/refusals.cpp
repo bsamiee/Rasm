@@ -6,7 +6,7 @@
 #include <string_view>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/materials/baking/bake.hpp"
+#include "graphics/materials/bake.hpp"
 #include "graphics/materials/records.hpp"
 #include "graphics/materials/scene.h"
 

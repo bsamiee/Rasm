@@ -24,6 +24,10 @@ public struct Limited<Base: Effect>: Effect {
     public var degradesOnReduceTransparency: Bool { base.degradesOnReduceTransparency }
     public var withoutFlashes: Self { Self(base: base.withoutFlashes, limit: limit) }
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, limit: limit) }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        base.refusals(in: frame) + [effect_placement.parameter(\.mix)?.refusal(of: limit.mix.value)].compactMap(\.self) + (limit.mix.follows?.field.refusals ?? [])
+    }
 }
 
 @MemberwiseInit(.public) public struct EffectShare: Sendable {

@@ -26,6 +26,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "paints.hpp"
 #include "rhino/arguments.hpp"
@@ -53,9 +54,14 @@
 #include "rhino/widgets/text/lettering.hpp"
 #include "shapes.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
+using data::outcomes::One_of;
 using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::widgets {
@@ -139,7 +145,7 @@ struct Inset_image {
     bool bottom_up{};
 };
 
-template <values::One_of<ON_Annotation, ON_Light> Shape>
+template <One_of<ON_Annotation, ON_Light> Shape>
 class Symbol final : public CRhinoProxyObject {
 public:
     Symbol(const ON_3dmObjectAttributes& attributes, std::unique_ptr<Shape, std::default_delete<ON_Object>> shape)
@@ -266,7 +272,7 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
 
 // --- [SUBJECTS]
 
-template <values::One_of<rhino_uuid, ON_UUID> Id>
+template <One_of<rhino_uuid, ON_UUID> Id>
 auto given(const Id& id) -> std::optional<ON_UUID> {
     const auto held = std::bit_cast<ON_UUID>(id);
     return ON_UuidIsNil(held) ? std::nullopt : std::optional{held};
@@ -343,7 +349,7 @@ auto draft_of(const Geometry& geometry, const ON_Xform& model, const ON_3dmObjec
             auto copy = std::make_unique<ON_NurbsCage>(*shape);
             return transform(*copy) && object->SetCage(copy.release()) ? std::move(object) : nullptr;
         },
-        [&]<values::One_of<ON_Annotation, ON_Light> Shape>(const std::shared_ptr<const Shape>& shape) -> std::unique_ptr<CRhinoObject> {
+        [&]<One_of<ON_Annotation, ON_Light> Shape>(const std::shared_ptr<const Shape>& shape) -> std::unique_ptr<CRhinoObject> {
             std::unique_ptr<Shape, std::default_delete<ON_Object>> copy{shape->Duplicate()};
             return copy && transform(*copy) ? std::make_unique<Symbol<Shape>>(attributes, std::move(copy)) : nullptr;
         }
@@ -353,13 +359,13 @@ auto draft_of(const Geometry& geometry, const ON_Xform& model, const ON_3dmObjec
 auto styled(std::unique_ptr<CRhinoObject> object, const std::optional<const rhino_inset_layer&>& layer, const ON_UUID& viewport) -> std::expected<std::unique_ptr<CRhinoObject>, values::Rhino_error> {
     const auto mode = layer.and_then([](const rhino_inset_layer& held) static { return given(held.mode); });
     const auto ink = layer.and_then([](const rhino_inset_layer& held) static { return held.ink.argb != 0U ? std::optional{values::color_of(held.ink)} : std::nullopt; });
-    return values::present(object.get(), values::Rhino_error::declined)
+    return present(object.get(), values::Rhino_error::declined)
         .and_then([&](CRhinoObject& preview) {
             CRhinoObjectAttributes& settings = preview.Attributes();
             ON_DisplayMaterialRef reference;
             reference.m_viewport_id = viewport;
             reference.m_display_material_id = mode.value_or(ON_nil_uuid);
-            return values::require(!mode || settings.AddDisplayMaterialRef(reference), values::Rhino_error::declined).transform([&] {
+            return require(!mode || settings.AddDisplayMaterialRef(reference), values::Rhino_error::declined).transform([&] {
                 std::ranges::for_each(ink, [&settings](const ON_Color& color) {
                     settings.SetColorSource(ON::color_from_object);
                     settings.m_color = color;
@@ -404,7 +410,7 @@ auto framed(ON_Viewport camera, const ON_3dPoint& center, double half, int side)
 
 auto modes_of(std::span<const rhino_inset_layer> layers) {
     auto ids = layers | std::views::transform([](const rhino_inset_layer& layer) static { return given(layer.mode); }) | std::views::join;
-    return traverse(ids, [](const ON_UUID& id) static { return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(id), values::Rhino_error::missing); });
+    return traverse(ids, [](const ON_UUID& id) static { return present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(id), values::Rhino_error::missing); });
 }
 
 auto sections_of(const Reader& reader, rhino_range section, const ON_Xform& model) -> std::expected<std::vector<ON_PlaneEquation>, values::Rhino_error> {
@@ -413,7 +419,7 @@ auto sections_of(const Reader& reader, rhino_range section, const ON_Xform& mode
         const auto first = static_cast<std::ptrdiff_t>(pair * index);
         ON_PlaneEquation equation = ON_PlaneEquation::CreateFromPointAndNormal(points[first], ON_3dVector{points[first + 1]});
         const ON_PlaneEquation unit = equation.IsSet() && equation.Transform(model) ? equation.UnitizedPlaneEquation() : ON_PlaneEquation::NanPlaneEquation;
-        return values::require(unit.IsSet(), values::Rhino_error::invalid).transform([&] { return unit; });
+        return require(unit.IsSet(), values::Rhino_error::invalid).transform([&] { return unit; });
     });
 }
 
@@ -580,7 +586,7 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
     const auto show_object = [&](const auto& row) -> std::expected<void, values::Rhino_error> {
         const bool restyled = row.layer && (given(row.layer->mode) || row.layer->ink.argb != 0U);
         return restyled ? styled(std::unique_ptr<CRhinoObject>{row.item.get().DuplicateRhinoObject()}, row.layer, viewport).transform(keep)
-                        : values::all().transform([&] { shown.Append(&row.item.get()); });
+                        : all<values::Rhino_error>().transform([&] { shown.Append(&row.item.get()); });
     };
     const auto show_geometry = [&] {
         const auto attributes = exposure.document.get().DefaultObjectAttributes();
@@ -588,9 +594,9 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
     };
     const int side = exposure.camera.ScreenPortWidth();
     const auto store = [&](const rhino_pixels& pixels) {
-        return values::require(pixels.region.width == side && pixels.region.height == side, values::Rhino_error::mismatched)
+        return require(pixels.region.width == side && pixels.region.height == side, values::Rhino_error::mismatched)
             .and_then([&] {
-                return values::build_from([](const values::Pixel_layout& layout, std::span<const std::byte> bytes) static { return std::pair{layout.metal, bytes}; },
+                return build_from([](const values::Pixel_layout& layout, std::span<const std::byte> bytes) static { return std::pair{layout.metal, bytes}; },
                     values::layout_of(pixels.format),
                     values::bytes_of(pixels.data, pixels.length));
             })
@@ -598,12 +604,12 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
                 const auto& [format, bytes] = read;
                 shot.texture = upload(device, format, side, side, pixels.stride, bytes);
                 shot.bottom_up = pixels.bottom_up;
-                return values::require(shot.texture != nil, values::Rhino_error::out_of_memory);
+                return require(shot.texture != nil, values::Rhino_error::out_of_memory);
             });
     };
-    return values::require(std::in_range<int>(count) && (count == 0U || shown.Reserve(count) != nullptr), values::Rhino_error::out_of_memory)
+    return require(std::in_range<int>(count) && (count == 0U || shown.Reserve(count) != nullptr), values::Rhino_error::out_of_memory)
         .and_then([&] { return each(exposure.objects, show_object); })
-        .and_then([&] { return exposure.geometry.empty() ? values::all() : show_geometry(); })
+        .and_then([&] { return exposure.geometry.empty() ? all<values::Rhino_error>() : show_geometry(); })
         .and_then([&] { return values::document_of(exposure.document.get().RuntimeSerialNumber()); })
         .and_then([&](CRhinoDoc& document) {
             return target.draw(document, exposure.source, {.camera = exposure.camera, .attributes = shot.key.modes.front(), .subjects = shown, .sections = exposure.sections});

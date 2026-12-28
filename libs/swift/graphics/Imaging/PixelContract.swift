@@ -7,31 +7,6 @@ public import Metal
 public import Rendering
 public import ShadingLayout
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum ImagingContextCache {
-    static let renders = FrameSchedule(depth: 3, limit: .seconds(10), access: .process)
-    private static let software = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true
-    static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-    static let displayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-    private static let deepDisplayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3), format: .RGBAf)
-    static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in context(space, premultiplied: false) }
-
-    static func displayP3(for layout: StreamingPixelLayout) -> CIContext {
-        switch layout {
-        case .rgba8, .rgba16Float: displayP3
-        case .rgba16, .rgba32Float: deepDisplayP3
-        }
-    }
-
-    private static func context(_ space: CGColorSpace?, format: CIFormat = .RGBAh, premultiplied: Bool = true) -> CIContext {
-        let options: [CIContextOption: Any?] = [
-            .workingColorSpace: space, .workingFormat: format.rawValue, .cacheIntermediates: false, .useSoftwareRenderer: software, .outputPremultiplied: premultiplied
-        ]
-        return CIContext(options: options.compactMapValues { $0 })
-    }
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ColorRole: CaseIterable, Hashable, Sendable {
@@ -131,19 +106,23 @@ public struct PixelContract: Hashable, Sendable {
     public let dynamicRange: DynamicRangeMode
     public let drawablePixelFormat: MTLPixelFormat
     public let drawableColorSpace: PixelColorSpace
+    public let isDeep: Bool
 
-    public init(dynamicRange: DynamicRangeMode = .sdr, prefersDisplayP3: Bool = true, isOpaque: Bool = false) {
+    public init(dynamicRange: DynamicRangeMode = .sdr, prefersDisplayP3: Bool = true, isOpaque: Bool = false, isDeep: Bool = false) {
         let space: PixelColorSpace = prefersDisplayP3 ? .displayP3 : .sRGB
         self.init(
-            drawablePixelFormat: dynamicRange.isExtended ? .rgba16Float : isOpaque ? .bgr10a2Unorm : .bgra8Unorm, colorSpace: dynamicRange.isExtended ? space.linear : space, dynamicRange: dynamicRange
-        )
+            drawablePixelFormat: dynamicRange.isExtended ? .rgba16Float : isOpaque ? .bgr10a2Unorm : .bgra8Unorm, colorSpace: dynamicRange.isExtended ? space.linear : space,
+            dynamicRange: dynamicRange, isDeep: isDeep)
     }
 
-    public init(drawablePixelFormat: MTLPixelFormat, colorSpace: PixelColorSpace, dynamicRange: DynamicRangeMode) {
+    public init(drawablePixelFormat: MTLPixelFormat, colorSpace: PixelColorSpace, dynamicRange: DynamicRangeMode, isDeep: Bool = false) {
         self.dynamicRange = dynamicRange.normalized
         self.drawablePixelFormat = drawablePixelFormat
         self.drawableColorSpace = colorSpace
+        self.isDeep = isDeep
     }
+
+    public init(keeping layout: BitmapLayout) { self.init(isDeep: layout.depth == .short || layout.depth == .float) }
 
     public var prefersDisplayP3: Bool { drawableColorSpace.linear == .extendedLinearDisplayP3 }
 
@@ -151,7 +130,7 @@ public struct PixelContract: Hashable, Sendable {
 
     public func pixelFormat(for role: ColorRole) -> MTLPixelFormat {
         switch role {
-        case .working, .intermediate: .rgba16Float
+        case .working, .intermediate: isDeep ? .rgba32Float : .rgba16Float
         case .drawable: drawablePixelFormat
         case .mask: .r8Unorm
         }
@@ -183,18 +162,15 @@ public struct PixelContract: Hashable, Sendable {
 
     // --- [RENDERING]
 
-    public func normalizedHDRImage(_ image: CIImage, peakHeadroom: Float? = nil) -> CIImage {
-        let ceiling = CGFloat(peakHeadroom.map(DynamicRangeMode.clampedHeadroom) ?? dynamicRange.effectiveHeadroom)
-        let clamp = CIFilter.colorClamp()
-        clamp.inputImage = image
-        clamp.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
-        clamp.maxComponents = CIVector(x: ceiling, y: ceiling, z: ceiling, w: 1)
-        return clamp.outputImage ?? image
-    }
-
     public func mapHighlights(_ image: CIImage, using mapping: HighlightMapping) throws(RenderingError) -> CIImage {
         switch mapping {
-        case .clip(let peak): return normalizedHDRImage(image, peakHeadroom: peak)
+        case .clip(let peak):
+            let ceiling = CGFloat(peak.map(DynamicRangeMode.clampedHeadroom) ?? dynamicRange.effectiveHeadroom)
+            let clamp = CIFilter.colorClamp()
+            clamp.inputImage = image
+            clamp.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
+            clamp.maxComponents = CIVector(x: ceiling, y: ceiling, z: ceiling, w: 1)
+            return clamp.outputImage ?? image
         case .compress(let source, let peak):
             let sourceHeadroom = source ?? image.contentHeadroom
             let targetHeadroom = peak ?? dynamicRange.effectiveHeadroom
@@ -287,22 +263,6 @@ extension MTLPixelFormat {
         case .rgba16Float: .RGBAh
         case .rgba32Float: .RGBAf
         default: nil
-        }
-    }
-}
-
-extension CGRect {
-    var hasFinitePixels: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
-
-    package func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
-        switch hasFinitePixels {
-        case true: ()
-        case false: throw .unmet(.region)
-        }
-        let rounded = integral
-        return switch (Int(exactly: rounded.width), Int(exactly: rounded.height)) {
-        case (let width?, let height?) where width > 0 && height > 0 && rounded.hasFinitePixels: (rounded, width, height)
-        default: throw .unmet(.region)
         }
     }
 }

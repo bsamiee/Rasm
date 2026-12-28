@@ -22,20 +22,14 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
+#include "limits.hpp" // IWYU pragma: export
 #include "plan.h"
 
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr auto least_normal = double{std::numeric_limits<float>::min()};
-inline constexpr auto greatest_finite = double{std::numeric_limits<float>::max()};
-inline constexpr auto unlimited = std::numeric_limits<double>::infinity();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -630,38 +624,12 @@ constexpr auto constant(std::uint32_t index, Value value) -> scheduling_constant
 
 // --- [REFUSALS]
 
-struct Control_name {
-    const char* text;
-
-    template <typename Words>
-        requires std::is_array_v<Words>
-    consteval Control_name(const Words& words)
-        : text{std::data(words)} {}
-};
-
-auto within(Control_name control, auto value, auto least, auto most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
-    const scheduling_refusal stated{.control = control.text, .value = static_cast<double>(value), .least = static_cast<double>(least), .most = static_cast<double>(most), .row = row, .reserved = 0U};
-    return stated.value >= stated.least && stated.value <= stated.most ? std::expected<void, scheduling_refusal>{} : std::unexpected{stated};
-}
-
-auto every(const std::same_as<std::expected<void, scheduling_refusal>> auto&... checks) -> std::expected<void, scheduling_refusal> {
-    const std::array outcomes{checks...};
-    const auto refused = std::ranges::find_if_not(outcomes, [](const auto& outcome) static { return outcome.has_value(); });
-    return refused != outcomes.end() ? *refused : std::expected<void, scheduling_refusal>{};
-}
-
 inline auto sized(const scheduling_request& request, double most = grid_longest_side) -> std::expected<void, scheduling_refusal> {
     return every(within("width", request.width, 1.0, most), within("height", request.height, 1.0, most));
 }
 
 inline auto supplies(const scheduling_request& request, std::uint32_t role, Control_name control, bool needed = true, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     return within(control, includes(request.held, role) ? 1.0 : 0.0, needed ? 1.0 : 0.0, 1.0, row);
-}
-
-template <std::ranges::input_range Rows, typename Check>
-auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusal> {
-    return data::outcomes::each(
-        std::views::zip(std::views::iota(1U), std::forward<Rows>(rows)), [&check](const auto& numbered) { return std::invoke(check, std::get<1>(numbered), std::get<0>(numbered)); });
 }
 
 template <auto plan>

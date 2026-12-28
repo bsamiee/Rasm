@@ -39,8 +39,6 @@ public enum SurfaceAppearance: Equatable, Sendable {
 
 extension SurfaceTones: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.record, rhs.record) && lhs.table === rhs.table && lhs.tone == rhs.tone } }
 
-extension viewport_relief: NativeRecord {}
-
 @MemberwiseInit(.public) public struct SurfaceLit: Sendable {
     @Init(label: "_") public var radiance: any MTLTexture
     public var depths: any MTLTexture

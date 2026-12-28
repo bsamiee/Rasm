@@ -144,7 +144,7 @@ extension RenderingError {
         let (limits, value, row) = unsafe (refusal.least...refusal.most, refusal.value, refusal.row)
         self =
             switch unsafe refusal.control.map({ unsafe String(cString: $0) }) {
-            case let control?: .refused(Refusal(.outside(limits), at: row == 0 ? control : "\(control)[\(row - 1)]", stating: "\(value) lies outside \(limits.lowerBound) to \(limits.upperBound)"))
+            case let control?: .refused(Refusal(value, outside: limits, at: row == 0 ? control : "\(control)[\(row - 1)]", titled: control))
             case nil: .unavailable(.plan)
             }
     }
@@ -157,6 +157,17 @@ extension PassGraph {
         let (passes, results) = try slot.transients.passes(of: plan, changing: &plans, history: history)
         try encode(passes)
         return results
+    }
+}
+
+extension Pass.Plan {
+    public var window: (margin: (across: Int?, down: Int?), step: Int) {
+        get throws(RenderingError) {
+            try unsafe asked(following: [:]).read { stated in
+                let (across, down) = unsafe (Int(stated.reach.0), Int(stated.reach.1))
+                return ((across == 0 ? nil : across - 1, down == 0 ? nil : down - 1), max(unsafe Int(stated.step), 1))
+            }
+        }
     }
 }
 

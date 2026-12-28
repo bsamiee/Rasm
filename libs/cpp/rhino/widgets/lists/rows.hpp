@@ -314,7 +314,7 @@ constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::o
 }
 
 template <typename... Shapes>
-inline constexpr auto is_shape = [](const Primitive& primitive) static { return primitive.shape.visit([](const auto& shape) static { return values::One_of<decltype(shape), Shapes...>; }); };
+inline constexpr auto is_shape = [](const Primitive& primitive) static { return primitive.shape.visit([](const auto& shape) static { return data::outcomes::One_of<decltype(shape), Shapes...>; }); };
 
 inline auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::uint32_t> part) noexcept [[clang::nonallocating]] -> bool {
     const auto row = rows.part_at(part);

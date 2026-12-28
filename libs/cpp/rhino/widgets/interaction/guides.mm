@@ -22,10 +22,10 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "drags.hpp"
 #include "events.hpp"
 #include "pointers.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
@@ -43,7 +43,13 @@
 #include "rhino/widgets/lists/scalars.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::decode_optional;
+using data::outcomes::filled;
+using data::outcomes::One_of;
 using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -69,8 +75,8 @@ struct Freedom final : std::variant<std::monostate, Normal, Direction> {
 
 auto transform_constraint(Constraint constraint, const ON_Xform& outer) -> std::expected<Constraint, values::Rhino_error> {
     const auto move = Overloaded{
-        [&outer](values::One_of<ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere> auto& shape) { return shape.Transform(outer); },
-        [](values::One_of<std::monostate, Construction_plane, Target_plane> auto&) static { return true; },
+        [&outer](One_of<ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere> auto& shape) { return shape.Transform(outer); },
+        [](One_of<std::monostate, Construction_plane, Target_plane> auto&) static { return true; },
         [&outer](Virtual_plane& held) { return held.plane.Transform(outer); },
         [&outer](ON_Cylinder& cylinder) {
             const ON_3dVector along = outer * cylinder.circle.plane.zaxis;
@@ -87,7 +93,7 @@ auto transform_constraint(Constraint constraint, const ON_Xform& outer) -> std::
             return moved;
         }
     };
-    return values::filled(std::move(constraint), values::Rhino_error::invalid, [&](Constraint& held) { return outer.IsIdentity() || held.visit<bool>(move); });
+    return filled(std::move(constraint), values::Rhino_error::invalid, [&](Constraint& held) { return outer.IsIdentity() || held.visit<bool>(move); });
 }
 
 auto spanned(const Motion_axes& frame, const ON_3dPoint& point) -> Constraint {
@@ -108,7 +114,7 @@ auto circled(const Motion_axes& frame, const ON_3dPoint& handle) -> Constraint {
 auto constraint_of(const rhino_motion& motion, const Motion_start& start, const ON_3dPoint& handle) -> std::expected<Constraint, values::Rhino_error> {
     return values::visit_enumerator(motion.kind,
         Overloaded{
-            [&](values::One_of<magic_enum::enum_constant<rhino_motion_kind_translate>, magic_enum::enum_constant<rhino_motion_kind_outward>> auto) -> std::expected<Constraint, values::Rhino_error> {
+            [&](One_of<magic_enum::enum_constant<rhino_motion_kind_translate>, magic_enum::enum_constant<rhino_motion_kind_outward>> auto) -> std::expected<Constraint, values::Rhino_error> {
                 return spanned(start.frame, handle);
             },
             [&](magic_enum::enum_constant<rhino_motion_kind_rotate>) -> std::expected<Constraint, values::Rhino_error> {
@@ -137,7 +143,7 @@ auto freedom_of(const Constraint& constraint) -> Freedom {
                 .transform([&flat](const ON_Curve& curve) { return curve.IsPlanar(&flat) ? Freedom{Normal{flat.zaxis}} : Freedom{}; })
                 .value_or(Freedom{});
         },
-        [](const values::One_of<std::monostate, ON_Sphere, ON_Cylinder, Construction_plane, Target_plane, Virtual_plane> auto&) { return std::monostate{}; }
+        [](const One_of<std::monostate, ON_Sphere, ON_Cylinder, Construction_plane, Target_plane, Virtual_plane> auto&) { return std::monostate{}; }
     });
 }
 
@@ -149,8 +155,8 @@ auto joined(const Freedom& first, const Freedom& second) -> Freedom {
             spanning,
             [](const Direction& line, const Normal& plane) { return spanning(plane, line); },
             [](const Normal& left, const Normal& right) { return left.vector.IsParallelTo(right.vector) != 0 ? Freedom{left} : Freedom{}; },
-            [](std::monostate, const values::One_of<std::monostate, Direction, Normal> auto&) static { return Freedom{}; },
-            [](const values::One_of<Direction, Normal> auto&, std::monostate) static { return Freedom{}; }
+            [](std::monostate, const One_of<std::monostate, Direction, Normal> auto&) static { return Freedom{}; },
+            [](const One_of<Direction, Normal> auto&, std::monostate) static { return Freedom{}; }
         },
         first,
         second);
@@ -160,7 +166,7 @@ auto shape_of(std::span<const rhino_motion> motions, std::span<const Motion_star
     const auto shared = [&] {
         const auto freedoms =
             std::views::zip_transform([&handle](const rhino_motion& motion, const Motion_start& start) { return constraint_of(motion, start, handle).transform(freedom_of); }, motions, starts);
-        return std::ranges::fold_left_first(freedoms, [](const auto& first, const auto& next) { return values::build_from(joined, first, next); })
+        return std::ranges::fold_left_first(freedoms, [](const auto& first, const auto& next) { return build_from(joined, first, next); })
             .value_or(Freedom{})
             .transform([&handle](const Freedom& span) {
                 return span.visit<Constraint>(Overloaded{
@@ -183,9 +189,9 @@ auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const 
         const auto constraint = drag.guide.constraint.kind == rhino_constraint_kind_none
                                     ? shape_of(slice(rows.motions, drag.motions), starts, start).and_then([&motions](Constraint shape) { return transform_constraint(std::move(shape), motions); })
                                     : transform_constraint(stated.constraint, outer);
-        const auto drawn = values::decode_optional(stated.draw_bounds,
-            [&outer](const ON_BoundingBox& bounds) { return values::filled(bounds, values::Rhino_error::invalid, [&outer](ON_BoundingBox& held) { return held.Transform(outer); }); });
-        return values::build_from(
+        const auto drawn = decode_optional(
+            stated.draw_bounds, [&outer](const ON_BoundingBox& bounds) { return filled(bounds, values::Rhino_error::invalid, [&outer](ON_BoundingBox& held) { return held.Transform(outer); }); });
+        return build_from(
             [&](Constraint shape, std::optional<ON_BoundingBox> bounds) {
                 const auto base = points(drag.base);
                 return Guide{
@@ -243,32 +249,30 @@ auto apply_constraint(const Guide& guide, CRhinoGetPoint& getter) -> std::expect
     const bool off = guide.sets(rhino_guide_flags_off_object);
     return guide.constraint.visit<std::expected<void, values::Rhino_error>>(Overloaded{
         [](std::monostate) { return std::expected<void, values::Rhino_error>{}; },
-        [&getter]<typename Shape>(const Shape& shape) { return values::require(getter.Constrain(shape), values::Rhino_error::declined); },
-        [&getter, &guide](const ON_Plane& plane) { return values::require(getter.Constrain(plane, guide.elevator != 0), values::Rhino_error::declined); },
+        [&getter]<typename Shape>(const Shape& shape) { return require(getter.Constrain(shape), values::Rhino_error::declined); },
+        [&getter, &guide](const ON_Plane& plane) { return require(getter.Constrain(plane, guide.elevator != 0), values::Rhino_error::declined); },
         [&](const Geometric& geometric) {
             const ON_Geometry& geometry = *geometric.shape;
             const bool offset = std::fabs(geometric.offset) > 0.0;
             const bool has_face = geometric.face >= 0;
             const bool has_isocurves = geometric.wire_density >= 0;
             const auto plain = [&](const auto& held) {
-                return values::require(!offset && !has_face && !has_isocurves, values::Rhino_error::unsupported).and_then([&] {
-                    return values::require(getter.Constrain(held, off), values::Rhino_error::declined);
-                });
+                return require(!offset && !has_face && !has_isocurves, values::Rhino_error::unsupported).and_then([&] { return require(getter.Constrain(held, off), values::Rhino_error::declined); });
             };
             const auto with_offset = [&](const auto& held) {
-                return values::require(!has_face && !has_isocurves, values::Rhino_error::unsupported).and_then([&] {
-                    return values::require(offset ? getter.ConstrainEx(held, off, geometric.offset) : getter.Constrain(held, off), values::Rhino_error::declined);
+                return require(!has_face && !has_isocurves, values::Rhino_error::unsupported).and_then([&] {
+                    return require(offset ? getter.ConstrainEx(held, off, geometric.offset) : getter.Constrain(held, off), values::Rhino_error::declined);
                 });
             };
             const auto face = [&](const ON_BrepFace& held) {
-                return values::require(!offset && !has_face, values::Rhino_error::unsupported).and_then([&] {
-                    return values::require(getter.Constrain(held, geometric.wire_density, off), values::Rhino_error::declined);
+                return require(!offset && !has_face, values::Rhino_error::unsupported).and_then([&] {
+                    return require(getter.Constrain(held, geometric.wire_density, off), values::Rhino_error::declined);
                 });
             };
             const auto brep = [&](const ON_Brep& held) {
-                return values::require(!offset, values::Rhino_error::unsupported)
-                    .and_then([&] { return values::require(geometric.face < held.m_F.Count(), values::Rhino_error::out_of_range); })
-                    .and_then([&] { return values::require(getter.Constrain(held, geometric.wire_density, geometric.face, off), values::Rhino_error::declined); });
+                return require(!offset, values::Rhino_error::unsupported).and_then([&] { return require(geometric.face < held.m_F.Count(), values::Rhino_error::out_of_range); }).and_then([&] {
+                    return require(getter.Constrain(held, geometric.wire_density, geometric.face, off), values::Rhino_error::declined);
+                });
             };
             return borrowed(ON_Curve::Cast(&geometry))
                 .transform(plain)
@@ -280,10 +284,10 @@ auto apply_constraint(const Guide& guide, CRhinoGetPoint& getter) -> std::expect
                 .value_or(std::unexpected{values::Rhino_error::mismatched});
         },
         [&](Construction_plane) {
-            return values::require(getter.ConstrainToConstructionPlane(guide.sets(rhino_guide_flags_through_base), guide.sets(rhino_guide_flags_projects_snaps)), values::Rhino_error::declined);
+            return require(getter.ConstrainToConstructionPlane(guide.sets(rhino_guide_flags_through_base), guide.sets(rhino_guide_flags_projects_snaps)), values::Rhino_error::declined);
         },
-        [&getter](Target_plane) { return values::require(getter.ConstrainToTargetPlane(), values::Rhino_error::declined); },
-        [&getter](const Virtual_plane& plane) { return values::require(getter.ConstrainToVirtualCPlaneIntersection(plane.plane), values::Rhino_error::declined); }
+        [&getter](Target_plane) { return require(getter.ConstrainToTargetPlane(), values::Rhino_error::declined); },
+        [&getter](const Virtual_plane& plane) { return require(getter.ConstrainToVirtualCPlaneIntersection(plane.plane), values::Rhino_error::declined); }
     });
 }
 
@@ -418,10 +422,10 @@ auto direct_constraint(const Guide& guide) -> std::expected<void, values::Rhino_
                        || (guide.sets(rhino_guide_flags_off_object) && (ON_Brep::Cast(geometry.shape.get()) != nullptr || ON_Surface::Cast(geometry.shape.get()) != nullptr)))
                    && !fixed_distance && !std::islessgreater(geometry.offset, 0.0) && geometry.face < 0 && geometry.wire_density < 0;
         },
-        [fixed_distance](const values::One_of<ON_Arc, ON_Circle, ON_Sphere, ON_Cylinder> auto&) { return !fixed_distance; },
-        [](const values::One_of<std::monostate, ON_Line, ON_Plane, Construction_plane, Target_plane, Virtual_plane> auto&) static { return true; }
+        [fixed_distance](const One_of<ON_Arc, ON_Circle, ON_Sphere, ON_Cylinder> auto&) { return !fixed_distance; },
+        [](const One_of<std::monostate, ON_Line, ON_Plane, Construction_plane, Target_plane, Virtual_plane> auto&) static { return true; }
     });
-    return values::require(supported, values::Rhino_error::unsupported);
+    return require(supported, values::Rhino_error::unsupported);
 }
 
 auto projected_point(const Guide& guide, const CRhinoViewport& viewport, const ON_Line& sight, std::optional<ON_3dPoint> snapped) -> std::expected<ON_3dPoint, values::Rhino_error> {
@@ -439,7 +443,7 @@ auto projected_point(const Guide& guide, const CRhinoViewport& viewport, const O
             return closest_geometry(ON_ArcCurve{shape}, sight, std::nullopt);
         });
     };
-    const auto curved = [&](const values::One_of<ON_Sphere, ON_Cylinder> auto& shape) -> std::optional<ON_3dPoint> {
+    const auto curved = [&](const One_of<ON_Sphere, ON_Cylinder> auto& shape) -> std::optional<ON_3dPoint> {
         std::array<ON_3dPoint, 2> hits{};
         const int count = ON_Intersect(sight, shape, hits[0], hits[1]);
         return snapped      ? std::optional{shape.ClosestPointTo(*snapped)}
@@ -503,7 +507,7 @@ auto projected_point(const Guide& guide, const CRhinoViewport& viewport, const O
             return ON_Intersect(construction, constraint.plane, crossing) ? line(crossing) : plane(constraint.plane);
         }
     });
-    return values::present(point.and_then([](const ON_3dPoint& resolved) static { return resolved.IsValid() ? std::optional{resolved} : std::nullopt; }), values::Rhino_error::declined);
+    return present(point.and_then([](const ON_3dPoint& resolved) static { return resolved.IsValid() ? std::optional{resolved} : std::nullopt; }), values::Rhino_error::declined);
 }
 
 auto snap_near(const Guide& guide, const Snap_exclusions& exclusions, CRhinoViewport& viewport, const ON_Line& sight, ON_2dPoint screen) -> std::optional<Snap_mark> {
@@ -588,7 +592,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
         active = prior;
     }};
     const auto authority = subject_.authority();
-    const auto owned = [&authority] { return values::require(owns_input(authority), values::Rhino_error::declined); };
+    const auto owned = [&authority] { return require(owns_input(authority), values::Rhino_error::declined); };
     const auto ask = [&] {
         const bool feedback = ObjectList().DisplayFeedbackEnabled();
         show_feedback(true);
@@ -599,7 +603,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
         const CRhinoGet::result result = GetPoint(nullptr, true);
         const auto capture = subject_.authority();
         const bool retained = capture == nullptr || (capture->active() && result != CRhinoGet::timeout);
-        return values::require(retained, values::Rhino_error::declined).and_then([&] {
+        return require(retained, values::Rhino_error::declined).and_then([&] {
             const auto pose = [](const Movement& movement) static { return movement.xform; };
             Drag_result ended{
                 .result = result,
@@ -615,7 +619,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
                     const bool serves = ended.view.transform([&sampled](CRhinoView& parent) { return sampled.ParentView() == &parent; }).value_or(window == ON_2iPoint::Unset);
                     return serves ? std::optional<CRhinoViewport&>{sampled} : std::nullopt;
                 });
-                return values::present(view, values::Rhino_error::declined).and_then([&](CRhinoViewport& receiving) {
+                return present(view, values::Rhino_error::declined).and_then([&](CRhinoViewport& receiving) {
                     return sample(receiving, Point(), window, Clock::now()).and_then([&](Sampled final) {
                         const auto equivalent = [&] {
                             Pointer input = final.pointer;
@@ -645,7 +649,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
 auto Defined_drag::sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, Clock::time_point now) const
     -> std::expected<Sampled, values::Rhino_error> {
     const unsigned int serial = viewport.RuntimeSerialNumber();
-    return values::require(exclusions_.allows(SnapEvent()), values::Rhino_error::declined)
+    return require(exclusions_.allows(SnapEvent()), values::Rhino_error::declined)
         .and_then([&] -> std::expected<Pointer, values::Rhino_error> {
             const bool unmoved = window && *window == ON_2iPoint::Unset && sampled_ && sampled_->viewport == serial && sampled_->pointer.point == point;
             const auto resampled = [&](const Pointer& prior) -> std::expected<Pointer, values::Rhino_error> {
@@ -660,11 +664,11 @@ auto Defined_drag::resolve(CRhinoViewport& viewport, Sampled& sample) -> const s
     const auto solve = [&] {
         resolving_ = true;
         const auto restore = boost::scope::make_scope_exit([this] noexcept { resolving_ = false; });
-        return values::require(owns_input(subject_), values::Rhino_error::declined)
+        return require(owns_input(subject_), values::Rhino_error::declined)
             .and_then([&] { return values::contain(std::unexpected{values::Rhino_error::failed}, [&] { return subject_.on_move(viewport, sample.pointer); }); })
             .and_then([&](std::optional<Movement> moved) {
                 const bool valid = owns_input(subject_) && valid_movement(moved);
-                return values::require(valid, values::Rhino_error::declined).transform([&] {
+                return require(valid, values::Rhino_error::declined).transform([&] {
                     accepted_ = moved.or_else([this] { return accepted_; });
                     return moved;
                 });
@@ -703,7 +707,7 @@ auto Defined_drag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint&
             show_feedback(owns_input(subject_));
         });
     };
-    values::contain([&] { return values::require(!resolving_ && owns_input(subject_), values::Rhino_error::declined).and_then(press); });
+    values::contain([&] { return require(!resolving_ && owns_input(subject_), values::Rhino_error::declined).and_then(press); });
 }
 
 auto Defined_drag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void {
@@ -714,19 +718,19 @@ auto Defined_drag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3d
             return Sampled{.pointer = next.pointer, .viewport = next.viewport, .motion = repeated ? sampled_->motion : std::nullopt};
         });
         CRhinoGetXform::OnMouseMove(viewport, flags, point, window);
-        return values::require(owns_input(subject_), values::Rhino_error::declined);
+        return require(owns_input(subject_), values::Rhino_error::declined);
     };
     values::contain(
-        [&] { return values::require(!resolving_ && owns_input(subject_), values::Rhino_error::declined).and_then(move).transform([this] { std::ranges::for_each(subject_.pane(), &Pane::show); }); });
+        [&] { return require(!resolving_ && owns_input(subject_), values::Rhino_error::declined).and_then(move).transform([this] { std::ranges::for_each(subject_.pane(), &Pane::show); }); });
 }
 
 auto Defined_drag::DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void {
     const Clock::time_point now = Clock::now();
     values::contain([&] {
-        return values::require(owns_input(subject_), values::Rhino_error::declined)
+        return require(owns_input(subject_), values::Rhino_error::declined)
             .and_then([&] {
                 subject_.on_draw(pipeline, point, now);
-                return values::require(owns_input(subject_), values::Rhino_error::declined);
+                return require(owns_input(subject_), values::Rhino_error::declined);
             })
             .transform([&] { CRhinoGetXform::DynamicDraw(pipeline, point); });
     });
@@ -745,12 +749,12 @@ Resolver::Resolver(const Guide& guide, std::uint32_t document)
 Resolver::~Resolver() { previews_.EnableDisplayFeedback(false); }
 
 auto Resolver::at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
-    return configured_.and_then([&] { return values::present(mouse.Viewport(), values::Rhino_error::missing); }).and_then([&](CRhinoViewport& viewport) {
-        return values::require(viewport.DocumentRuntimeSerialNumber() == document_, values::Rhino_error::mismatched).and_then([&] {
+    return configured_.and_then([&] { return present(mouse.Viewport(), values::Rhino_error::missing); }).and_then([&](CRhinoViewport& viewport) {
+        return require(viewport.DocumentRuntimeSerialNumber() == document_, values::Rhino_error::mismatched).and_then([&] {
             const ON_2dPoint screen = ON_2dPoint{mouse.MousePositionDP()} + offset;
             const ON_Line event_ray = mouse.MouseFrustumLine();
             const auto ray = offset.IsZero() && event_ray.IsValid() ? std::optional{event_ray} : ray_at(viewport, screen);
-            return values::present(ray, values::Rhino_error::declined).and_then([&](const ON_Line& sight) {
+            return present(ray, values::Rhino_error::declined).and_then([&](const ON_Line& sight) {
                 const auto snap = snap_near(guide_, exclusions_, viewport, sight, screen);
                 return projected_point(guide_, viewport, sight, snap.transform(&Snap_mark::point)).transform([&](const ON_3dPoint& world) {
                     Pointer pointer = pointer_from(screen, world, sight, std::nullopt, NSApp.currentEvent, now, ON_2dPoint{mouse.MousePositionDP()}, mouse.DpiScale());

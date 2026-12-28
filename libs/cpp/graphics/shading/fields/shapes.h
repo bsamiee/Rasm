@@ -397,85 +397,6 @@ struct Closed_outline {
         return corner(at, count, [](const Dual_vector<2, 2>) { return Dual<2>(); });
     }
 };
-
-// --- [FOUR_POINTS_AT_ONCE]
-
-struct Point_lanes {
-    float4 x;
-    float4 y;
-
-    auto lane(const int index) const -> float2 { return float2(x[index], y[index]); }
-
-    auto squared() const -> float4 { return x * x + y * y; }
-
-    auto length() const -> float4 { return metal::sqrt(squared()); }
-
-    auto turned() const -> Point_lanes { return {y, -x}; }
-
-    auto dot(const Point_lanes other) const -> float4 { return x * other.x + y * other.y; }
-
-    auto chosen(const Point_lanes other, const bool4 select) const -> Point_lanes { return {metal::select(x, other.x, select), metal::select(y, other.y, select)}; }
-
-    static auto along(const float2 axis, const float4 step) -> Point_lanes { return {step * axis.x, step * axis.y}; }
-
-    friend auto operator+(const Point_lanes a, const Point_lanes b) -> Point_lanes { return {a.x + b.x, a.y + b.y}; }
-
-    friend auto operator+(const Point_lanes a, const float2 b) -> Point_lanes { return {a.x + b.x, a.y + b.y}; }
-
-    friend auto operator-(const Point_lanes a, const Point_lanes b) -> Point_lanes { return {a.x - b.x, a.y - b.y}; }
-
-    friend auto operator*(const Point_lanes a, const float4 b) -> Point_lanes { return {a.x * b, a.y * b}; }
-};
-
-struct Side_lanes {
-    float4 squared MEANING("Square of the distance to the side") = INFINITY;
-    float4 level = -INFINITY;
-    Point_lanes normal = {};
-    uint4 index = 0U;
-
-    auto chosen(const Side_lanes other, const bool4 select) const -> Side_lanes {
-        return {metal::select(squared, other.squared, select), metal::select(level, other.level, select), normal.chosen(other.normal, select), metal::select(index, other.index, select)};
-    }
-};
-
-struct Outline_lanes {
-    Side_lanes first;
-    Side_lanes second;
-    Point_lanes last;
-    bool4 inside;
-
-    [[gnu::always_inline]] auto extended(const Point_lanes next, const Point_lanes point, const float bulge, const uint index) const -> Outline_lanes {
-        const Point_lanes chord = next - last;
-        const Point_lanes offset = point - last;
-        const float4 span = chord.length();
-        const Point_lanes heading = chord * safe_div(float4(1.0F), span);
-        const Point_lanes facing = heading.turned();
-        const float4 distance = offset.dot(facing);
-        const auto straight = [&] {
-            const Point_lanes nearest = offset - heading * metal::clamp(offset.dot(heading), float4(0.0F), span);
-            return Side_lanes{nearest.squared(), distance, facing, uint4(index)};
-        };
-        const auto arced = [&] {
-            const float sign = metal::copysign(1.0F, bulge);
-            const float square = bulge * bulge;
-            const float4 radius = span * ((1.0F + square) / (4.0F * metal::abs(bulge)));
-            const float4 shift = span * ((1.0F - square) / (4.0F * bulge));
-            const Point_lanes spoke = offset - chord * 0.5F + facing * shift;
-            const float4 radial = metal::max(spoke.length(), FLT_MIN);
-            const float4 level = (offset.dot(offset - chord) + 2.0F * shift * distance) / (radial + radius);
-            const Point_lanes outward = spoke * (sign / radial);
-            const bool4 on_arc = outward.dot(facing) * (1.0F + square) >= 1.0F - square;
-            const float4 nearest = metal::min(offset.squared(), (point - next).squared());
-            return Side_lanes{metal::select(nearest, level * level, on_arc), sign * level, outward, uint4(index)};
-        };
-        const Side_lanes side = bulge == 0.0F ? straight() : arced();
-        const bool4 crossed = ((last.y > point.y) != (next.y > point.y)) && point.x < last.x + safe_div(offset.y * chord.x, chord.y);
-        const bool4 beyond = bulge != 0.0F && side.level * bulge < 0.0F && distance * bulge > 0.0F;
-        const bool4 nearer = span > 0.0F && side.squared < first.squared;
-        const bool4 closer = span > 0.0F && side.squared < second.squared;
-        return {first.chosen(side, nearer), second.chosen(side, closer).chosen(first, nearer), next, (inside != crossed) != beyond};
-    }
-};
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -593,7 +514,10 @@ static inline auto corner_distance(const Number x, const Number y) -> Number {
     return length(max(x, 0.0F), max(y, 0.0F)) + min(max(x, y), 0.0F);
 }
 
-static inline auto field_extent(const float2 extent) -> float2 { return float2(extent.x, extent.y > 0.0F && metal::isfinite(extent.y) ? extent.y : extent.x); }
+static inline auto affine_product(const metal::float3x2 outer, const metal::float3x2 inner) -> metal::float3x2 {
+    const metal::float2x2 linear(outer[0], outer[1]);
+    return metal::float3x2(linear * inner[0], linear * inner[1], linear * inner[2] + outer[2]);
+}
 
 static inline auto hexagon_rounded(const float2 axial) -> float2 {
     const float3 cube = float3(axial, -axial.x - axial.y);
@@ -745,8 +669,9 @@ static inline auto capsule(const float2 start, const float2 end, const float fro
 }
 
 template <typename Shape>
-static inline auto stretched(const Shape shape, const float2 scale) {
+static inline auto stretched(const Shape shape, const float2 extent) {
     return [=](const auto x, const auto y) {
+        const float2 scale(extent.x, extent.y > 0.0F && metal::isfinite(extent.y) ? extent.y : extent.x);
         const float2 inverse = 1.0F / scale;
         const float narrow = metal::min(scale.x, scale.y);
         const auto even = [&] { return shape(x * inverse.x, y * inverse.x).scaled(narrow); };
@@ -772,7 +697,7 @@ static inline auto star_polygon(const float2 extent, const float sides, const fl
             const auto apart = sqrt(segment_distance_squared(across, up, tip, notch));
             return Shape_sample{(wedge(notch - tip, float2(primal(across), primal(up)) - tip) < 0.0F ? -apart : apart) - roundness, 1.0F + valley};
         },
-        field_extent(extent));
+        extent);
 }
 
 static inline auto heart(const float2 extent) {
@@ -792,7 +717,7 @@ static inline auto heart(const float2 extent) {
             };
             return Shape_sample{primal(sum) > 1.0F ? length(across - lobe.x, up - lobe.y) - radius : pointed(), 2.0F * radius};
         },
-        field_extent(extent) / (lobe.x + radius));
+        extent / (lobe.x + radius));
 }
 
 // --- [RECTANGLES]
@@ -958,18 +883,11 @@ MEANING("Distance to the figure a step reads from a picture, laid about the midd
 
 // --- [PROGRAM]
 
-struct Shape_frame {
-    metal::float3x2 held = metal::float3x2(float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(0.0F));
-    uint last MEANING("Step it holds up to, counted from 1") = UINT_MAX;
-
-    auto within(const metal::float3x2 inner) const -> metal::float3x2 {
-        const metal::float2x2 turned(inner[0], inner[1]);
-        return metal::float3x2(turned * held[0], turned * held[1], turned * held[2] + inner[2]);
-    }
-};
-
 struct Uncarried {
-    friend auto operator*(const float, const Uncarried held) -> Uncarried { return held; }
+    template <typename Share>
+    friend auto operator*(const Uncarried held, const Share) -> Uncarried {
+        return held;
+    }
 
     friend auto operator+(const Uncarried held, const Uncarried) -> Uncarried { return held; }
 };
@@ -981,12 +899,12 @@ template <typename Number, typename Pictures = No_pictures>
     const Shape_sample<Number> top,
     const Shape_sample<Number> below,
     const Pictures pictures = {},
-    const Shape_frame place = {}) -> Shape_sample<Number> {
+    const metal::float3x2 place = metal::float3x2(float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(0.0F))) -> Shape_sample<Number> {
     const float4 first = instruction.first;
     const float4 second = instruction.second;
     const float narrow = metal::min(first.x, first.y);
     const auto drawn = [&](const auto shape) {
-        const auto frame = place.within(transform(instruction.frame));
+        const auto frame = affine_product(transform(instruction.frame), place);
         return shape(x * frame[0].x + y * frame[1].x + frame[2].x, x * frame[0].y + y * frame[1].y + frame[2].y);
     };
     const auto pictured = [&](const Number across, const Number up) {
@@ -1033,60 +951,50 @@ template <typename Number, typename Pictures = No_pictures>
     }
 }
 
-static inline auto shape_repeat(const metal_field_instruction_parameters instruction, const Shape_frame outer, const float2 point, const uint step) -> Shape_frame {
-    const auto frame = transform(instruction.frame);
-    const float4 mirror = instruction.first;
-    const float4 counts = instruction.second;
-    const shading_symmetry symmetry{uint(counts.x), uint(counts.y), mirror.x, packed_float2(mirror.yz), uint(shading_reversing_flags_none)};
-    const Pattern_copy own = repeating(symmetry, metal::float2x2(frame[0], frame[1])).nearest(frame[2], outer.held * float3(point, 1.0F));
-    const metal::float3x2 inner(own.inverse[0], own.inverse[1], -(own.inverse * own.origin));
-    return {outer.within(inner), metal::min(outer.last, step + uint(counts.z))};
-}
-
-template <typename Number>
-[[gnu::always_inline]] static inline auto shape_share(const metal_field_instruction_parameters instruction, const Shape_sample<Number> top, const Shape_sample<Number> below) -> Number {
-    const float amount = instruction.first.x;
-    const auto met = [&]() -> Number {
-        const Number lead = below.distance - top.distance;
-        return amount > 0.0F ? min(1.0F, max(0.0F, lead * (0.5F / amount) + 0.5F)) : Number(float(primal(lead) > 0.0F));
-    };
-    return instruction.operation == metal_distance_field_code_union ? met() : Number(instruction.operation == metal_distance_field_code_morph ? amount : 0.0F);
-}
-
-template <typename Carried, typename Number>
-static inline auto carried_across(const Carried below, const Carried top, const Number share) -> Carried {
-    return (1.0F - primal(share)) * below + primal(share) * top;
-}
-
-static inline auto carried_across(const Dual<2>& below, const Dual<2>& top, const Dual<2>& share) -> Dual<2> { return below * (1.0F - share) + top * share; }
-
 template <typename Number = float, typename Slots = metal::make_integer_sequence<ushort, metal_field_limit_stack>, typename Carried = Uncarried>
 struct Shape_stack;
 
 template <typename Number, ushort... Slot, typename Carried>
 struct Shape_stack<Number, metal::integer_sequence<ushort, Slot...>, Carried> {
+    struct Frame {
+        metal::float3x2 held = metal::float3x2(float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(0.0F));
+        uint last MEANING("Step it holds up to, counted from 1") = UINT_MAX;
+    };
+
     metal::array<Shape_sample<Number>, sizeof...(Slot)> samples = {{(void(Slot), shape_empty<Number>())...}};
     metal::array<Carried, sizeof...(Slot)> carried = {};
-    metal::array<Shape_frame, metal_field_limit_repeats> frames = {};
+    metal::array<Frame, metal_field_limit_repeats> frames = {};
     uint passed = 0U;
 
     template <typename Pictures = No_pictures>
     [[gnu::always_inline]] auto after(const metal_field_instruction_parameters instruction, const Number x, const Number y, const Pictures pictures = {}, const Carried own = {}) const -> Shape_stack {
         constexpr uint most = metal_field_limit_repeats;
         const uint step = passed + 1U;
-        const auto outward = [](const metal::array<Shape_frame, most> held) { return collected<most>([&](const uint level) { return level + 1U < most ? held[level + 1U] : Shape_frame{}; }); };
-        const auto left = [&] { return unrolled<0, int(most)>(frames, [&](const int, const metal::array<Shape_frame, most> held) { return held[0].last < step ? outward(held) : held; }); };
-        const metal::array<Shape_frame, most> open = frames[0].last < step ? left() : frames;
+        const auto outward = [](const metal::array<Frame, most> held) { return collected<most>([&](const uint level) { return level + 1U < most ? held[level + 1U] : Frame{}; }); };
+        const auto left = [&] { return unrolled<0, int(most)>(frames, [&](const int, const metal::array<Frame, most> held) { return held[0].last < step ? outward(held) : held; }); };
+        const metal::array<Frame, most> open = frames[0].last < step ? left() : frames;
         const auto entered = [&]() __attribute__((always_inline)) -> Shape_stack {
-            const Shape_frame nearest = shape_repeat(instruction, open[0], float2(primal(x), primal(y)), step);
+            const auto frame = transform(instruction.frame);
+            const float4 counts = instruction.second;
+            const shading_symmetry symmetry{uint(counts.x), uint(counts.y), instruction.first.x, packed_float2(instruction.first.yz), uint(shading_reversing_flags_none)};
+            const Pattern_copy own = repeating(symmetry, metal::float2x2(frame[0], frame[1])).nearest(frame[2], open[0].held * float3(primal(x), primal(y), 1.0F));
+            const metal::float3x2 inner(own.inverse[0], own.inverse[1], -(own.inverse * own.origin));
+            const Frame nearest{affine_product(inner, open[0].held), metal::min(open[0].last, step + uint(counts.z))};
             return {samples, carried, collected<most>([&](const uint level) { return level == 0U ? nearest : open[level - 1U]; }), step};
         };
         const auto drawn = [&]() __attribute__((always_inline)) -> Shape_stack {
             const bool leaf = instruction.operation < metal_distance_field_code_placed;
             const bool joins = instruction.operation >= metal_distance_field_code_union;
             const ushort drop = ushort(int(!leaf) + int(joins));
-            const Shape_sample<Number> top = shape_composed(instruction, x, y, samples[0], samples[1], pictures, open[0]);
-            const Carried brought = leaf ? own : joins ? carried_across(carried[1], carried[0], shape_share(instruction, samples[0], samples[1])) : carried[0];
+            const Shape_sample<Number> top = shape_composed(instruction, x, y, samples[0], samples[1], pictures, open[0].held);
+            const auto met = [&]() -> Carried {
+                const float amount = instruction.first.x;
+                const Number lead = samples[1].distance - samples[0].distance;
+                const auto nearer = [&]() -> Number { return amount > 0.0F ? min(1.0F, max(0.0F, lead * (0.5F / amount) + 0.5F)) : Number(float(primal(lead) > 0.0F)); };
+                const Number share = instruction.operation == metal_distance_field_code_union ? nearer() : Number(instruction.operation == metal_distance_field_code_morph ? amount : 0.0F);
+                return carried[1] * (1.0F - share) + carried[0] * share;
+            };
+            const Carried brought = leaf ? own : joins ? met() : carried[0];
             return {
                 {{(Slot == 0U                        ? top
                     : Slot + drop <= sizeof...(Slot) ? samples[Slot + drop - 1U]

@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-#include "bake.hpp"
+#include "graphics/materials/bake.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"

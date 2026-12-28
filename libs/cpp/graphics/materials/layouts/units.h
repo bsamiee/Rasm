@@ -728,27 +728,41 @@ struct Unit_layout {
         return {laid.place(laid.middle), metal::max(half_extent, finest_relief), axis, units.joint, row_at(units.bond.kinds, laid.outline.row.kind).name};
     }
 
+    struct Sett_ring {
+        float2 foot;
+        float width;
+        float inner;
+        float from MEANING("Turn its first sett starts at");
+        int count;
+
+        auto sett(const int index) const -> Unit_wedge {
+            const float2 radial = bearing(math_tau * (from + (float(index) + 0.5F) / float(count)));
+            return Unit_wedge::of(foot + radial * (inner + 0.5F * width), radial, inner, width, M_PI_F / float(count), false);
+        }
+    };
+
+    auto ring(const Outline_copy laid, const uint level) const -> Sett_ring {
+        const float width = laid.outline.row.ring * grid.pitch.x;
+        const float from = unit_draws(int4(int3(laid.unit(level << 8U).address), 4), units.seed ^ object).x;
+        return {laid.place(laid.outline.place(float4(laid.outline.row.foot))), width, float(level) * width, from, int(metal::rint(math_tau * (float(level) + 0.5F)))};
+    }
+
+    auto sett(const Outline_copy laid, const uint level, const int index, const int count) const -> Unit_place { return laid.unit((level << 8U) + 1U + uint((index + count) % count)); }
+
     [[gnu::always_inline]] auto rounds(const Unit_pair before, const Outline_copy laid, const Unit_frame frame, const Dual<2> trim) const -> Unit_pair {
-        const float ring = laid.outline.row.ring * grid.pitch.x;
-        const float2 foot = laid.place(laid.outline.place(float4(laid.outline.row.foot)));
-        const float2 spoke = at.point.xy - foot;
-        const float distance = metal::length(spoke) / ring;
-        const float turn = metal::fract(metal::precise::atan2(spoke.y, spoke.x) / math_tau);
+        const float2 spoke = at.point.xy - laid.place(laid.outline.place(float4(laid.outline.row.foot)));
+        const float distance = metal::length(spoke) / (laid.outline.row.ring * grid.pitch.x);
+        const float turn = metal::precise::atan2(spoke.y, spoke.x) / math_tau;
         const Dual<2> rim = Closed_outline::traced(Steps<field_rows_limit>(laid.outline.count()), [&](const uint index) { return laid.corner(index); }, at.point.xy).distance(at);
         const Dual<2> cover = max(trim, rim + 0.5F * length(border_normal(at, rim) * units.joint));
-        const auto sett = [&](const uint visit, const Unit_pair held) __attribute__((always_inline)) {
+        const auto met = [&](const uint visit, const Unit_pair held) __attribute__((always_inline)) {
             const int level = int(distance) + int(visit / 2U) * (metal::fract(distance) < 0.5F ? -1 : 1);
-            const int count = int(metal::rint(math_tau * (float(metal::max(level, 0)) + 0.5F)));
-            const Unit_place scale = laid.unit(uint(level) << 8U);
-            const float along = metal::fract(turn - unit_draws(int4(int3(scale.address), 4), units.seed ^ object).x) * float(count);
+            const Sett_ring own = ring(laid, uint(metal::max(level, 0)));
+            const float along = metal::fract(turn - own.from) * float(own.count);
             const int index = int(metal::floor(along)) + int(visit % 2U) * (metal::fract(along) < 0.5F ? -1 : 1);
-            const float2 radial = bearing(math_tau * (turn + (float(index) + 0.5F - along) / float(count)));
-            const float inner = float(level) * ring;
-            const Unit_wedge wedge = Unit_wedge::of(foot + radial * (inner + 0.5F * ring), radial, inner, ring, M_PI_F / float(count), false);
-            const Unit_place unit = laid.unit((uint(level) << 8U) + 1U + uint((index + count) % count));
-            return level >= 0 ? held.met(contact(unit, frame.kind, wedge, cover)) : held;
+            return level >= 0 ? held.met(contact(sett(laid, uint(level), index, own.count), frame.kind, own.sett(index), cover)) : held;
         };
-        return cover.value < margin ? fold(Steps<4U>(), before, sett) : before;
+        return cover.value < margin ? fold(Steps<4U>(), before, met) : before;
     }
 
     [[gnu::always_inline]] auto tiled(const Dual<2> trim) const -> Laid_units {
@@ -962,7 +976,15 @@ template <typename Distort>
 
     const auto undivided = [&] {
         const Surface_unit whole{.own = {held.element, held.element, held.part, 0U}, .within = held.stock * wall_axes, .period = held.period.length};
-        return present(float3(held.unit.half_extent).xy) ? held : held.with<&Surface_state::unit>(whole);
+        const Unit_identity own = held.unit.own;
+        const auto batched = [&] {
+            const float2 place = float3(held.unit.center).xy / pitch() - 0.5F;
+            const Unit_draw drawn = batch(lots, own.element, named(held.object.object, held.object.instance), place, float2(held.unit.period));
+            const Unit_identity taken = with<&Unit_identity::lot, &Unit_identity::standing>(own, drawn.lot, drawn.standing);
+            return held.with<&Surface_state::unit, &Surface_state::lot>(with<&Surface_unit::own>(held.unit, taken), drawn.lot);
+        };
+        const bool stated = own.lot != 0U || own.standing != 0.5F || own.element == 0U;
+        return !present(float3(held.unit.half_extent).xy) ? held.with<&Surface_state::unit>(whole) : stated ? held : batched();
     };
     const auto pieced = [&] {
         const material_unit_object belongings = owner(held.object.object);

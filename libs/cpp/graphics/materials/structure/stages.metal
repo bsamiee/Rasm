@@ -10,6 +10,7 @@
 #include "graphics/materials/forming.h"
 #include "impressions.h"
 #include "layering.h"
+#include "mounting.h"
 #include "nap.h"
 #include "shrinkage.h"
 #include "solids.h"
@@ -32,6 +33,7 @@ MATERIAL_STAGE(material_flow);
 MATERIAL_LOSS(material_fractures, &material_fractures::star);
 MATERIAL_STAGE(material_imprints, &material_imprints::breaking);
 MATERIAL_LOSS(material_rind);
+MATERIAL_STAGE(material_mounting);
 MATERIAL_STAGE(material_nap);
 MATERIAL_STAGE(material_oiling);
 MATERIAL_STAGE(material_pressing);

@@ -26,6 +26,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
@@ -40,8 +41,12 @@
 #include "rhino/text.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
+using data::outcomes::One_of;
 using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::document {
@@ -259,9 +264,9 @@ struct Digest {
 
     // --- [GEOMETRY]
 
-    auto operator<<(const values::One_of<ON_2dPoint, ON_2dVector> auto& pair) const -> Digest { return *this << pair.x << pair.y; }
+    auto operator<<(const One_of<ON_2dPoint, ON_2dVector> auto& pair) const -> Digest { return *this << pair.x << pair.y; }
 
-    auto operator<<(const values::One_of<ON_3dPoint, ON_3dVector> auto& triple) const -> Digest { return *this << triple.x << triple.y << triple.z; }
+    auto operator<<(const One_of<ON_3dPoint, ON_3dVector> auto& triple) const -> Digest { return *this << triple.x << triple.y << triple.z; }
 
     auto operator<<(const ON_Plane& plane) const -> Digest { return *this << plane.origin << plane.xaxis << plane.yaxis << plane.zaxis; }
 
@@ -383,13 +388,13 @@ struct Component {
         held;
 
     static auto of(const ON_Object* _Nullable lent [[clang::lifetimebound]]) -> std::expected<Component, values::Rhino_error> {
-        return values::present(lent, values::Rhino_error::invalid).and_then([](const ON_Object& object) static {
+        return present(lent, values::Rhino_error::invalid).and_then([](const ON_Object& object) static {
             const auto found = as<ON_3dmObjectAttributes>(object)
                                    .or_else([&object] { return as<ON_DimStyle>(object); })
                                    .or_else([&object] { return as<ON_HatchPattern>(object); })
                                    .or_else([&object] { return as<ON_Linetype>(object); })
                                    .or_else([&object] { return as<ON_SectionStyle>(object); });
-            return values::present(found, values::Rhino_error::mismatched);
+            return present(found, values::Rhino_error::mismatched);
         });
     }
 
@@ -422,7 +427,7 @@ private:
 }
 
 extern "C" rhino_status rhino_component_same(const ON_Object* first, const ON_Object* second, bool* same) noexcept {
-    return values::boundary(borrowed(same), [first, second] { return values::build_from(&Component::same, Component::of(first), Component::of(second)); });
+    return values::boundary(borrowed(same), [first, second] { return build_from(&Component::same, Component::of(first), Component::of(second)); });
 }
 
 extern "C" rhino_status rhino_component_hash_read(const ON_Object* component, rhino_sha1* hash) noexcept {
@@ -453,11 +458,11 @@ auto erase_display_modes(ON_3dmObjectAttributes& attributes, const ON_UUID& view
 }
 
 auto add_display_mode(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport, const ON_UUID& mode) -> std::expected<void, values::Rhino_error> {
-    return values::require(mode != ON_DisplayMaterialRef::m_invisible_in_detail_id, values::Rhino_error::invalid).and_then([&] {
+    return require(mode != ON_DisplayMaterialRef::m_invisible_in_detail_id, values::Rhino_error::invalid).and_then([&] {
         ON_DisplayMaterialRef entry;
         entry.m_viewport_id = viewport;
         entry.m_display_material_id = mode;
-        return values::require(attributes.AddDisplayMaterialRef(entry) || std::ranges::contains(attributes.m_dmref, entry), values::Rhino_error::declined);
+        return require(attributes.AddDisplayMaterialRef(entry) || std::ranges::contains(attributes.m_dmref, entry), values::Rhino_error::declined);
     });
 }
 
@@ -465,26 +470,26 @@ auto move_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std::
     ON_SimpleArray<ON_DECAL_CRC> order;
     decals.GetDecalCRCs(order);
     const auto found = std::ranges::find(order, crc);
-    return values::require(found != order.end(), values::Rhino_error::missing)
-        .and_then([&] { return values::require(std::ranges::find(std::next(found), order.end(), crc) == order.end(), values::Rhino_error::mismatched); })
-        .and_then([&] { return values::require(position >= 0 && position < order.Count(), values::Rhino_error::out_of_range); })
+    return require(found != order.end(), values::Rhino_error::missing)
+        .and_then([&] { return require(std::ranges::find(std::next(found), order.end(), crc) == order.end(), values::Rhino_error::mismatched); })
+        .and_then([&] { return require(position >= 0 && position < order.Count(), values::Rhino_error::out_of_range); })
         .and_then([&] {
             const auto held = std::ranges::distance(order.begin(), found);
             const auto anchor = position == 0 || position == held ? ON_NIL_DECAL_CRC : order[position > held ? position : position - 1];
-            return values::require(anchor == ON_NIL_DECAL_CRC || std::ranges::count(order, anchor) == 1, values::Rhino_error::mismatched).and_then([&] {
-                return values::require(position == held || decals.MoveDecalAfter(crc, anchor), values::Rhino_error::declined);
+            return require(anchor == ON_NIL_DECAL_CRC || std::ranges::count(order, anchor) == 1, values::Rhino_error::mismatched).and_then([&] {
+                return require(position == held || decals.MoveDecalAfter(crc, anchor), values::Rhino_error::declined);
             });
         });
 }
 
 auto store_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, const ON_Decal& decal) -> std::expected<std::uint32_t, values::Rhino_error> {
     const auto next = static_cast<std::uint32_t>(decal.DecalCRC());
-    return values::require(decals.UpdateDecal(crc, decal), values::Rhino_error::declined).transform([next] { return next; });
+    return require(decals.UpdateDecal(crc, decal), values::Rhino_error::declined).transform([next] { return next; });
 }
 
 auto modify_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std::invocable<ON_Decal&> auto modify) -> std::expected<std::uint32_t, values::Rhino_error> {
     const std::unique_ptr<ON_Decal> current{decals.NewDecalForWrite(crc)};
-    return values::present(current.get(), values::Rhino_error::missing).transform([&modify](ON_Decal& held) {
+    return present(current.get(), values::Rhino_error::missing).transform([&modify](ON_Decal& held) {
         std::invoke(modify, held);
         return static_cast<std::uint32_t>(held.DecalCRC());
     });
@@ -495,7 +500,7 @@ auto edit_decals(ON_3dmObjectAttributes& attributes, const rhino_decal_edit& edi
     const auto edited = values::visit_enumerator(edit.kind,
         Overloaded{
             [&](magic_enum::enum_constant<rhino_decal_edit_kind_update>) {
-                return values::present(edit.data.decal, values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
+                return present(edit.data.decal, values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
             },
             [&](magic_enum::enum_constant<rhino_decal_edit_kind_transform>) {
                 return values::check(std::bit_cast<ON_Xform>(edit.data.transform)).and_then([&](const ON_Xform& by) {
@@ -505,7 +510,7 @@ auto edit_decals(ON_3dmObjectAttributes& attributes, const rhino_decal_edit& edi
             [&](magic_enum::enum_constant<rhino_decal_edit_kind_show>) { return modify_decal(decals, edit.crc, [&edit](ON_Decal& decal) { decal.SetIsVisible(edit.data.visible); }); },
             [&](magic_enum::enum_constant<rhino_decal_edit_kind_order>) { return move_decal(decals, edit.crc, edit.data.position).transform([&] { return edit.crc; }); },
             [&](magic_enum::enum_constant<rhino_decal_edit_kind_cull>) {
-                return values::require(decals.CullIdenticalDecals(), values::Rhino_error::declined).transform([] static { return ON_NIL_DECAL_CRC; });
+                return require(decals.CullIdenticalDecals(), values::Rhino_error::declined).transform([] static { return ON_NIL_DECAL_CRC; });
             }
         });
     return edited.transform([&attributes](std::uint32_t crc) {
@@ -526,7 +531,7 @@ extern "C" rhino_status rhino_attributes_display_modes_read(const ON_3dmObjectAt
             return values::bounded_count<std::uint32_t>(count)
                 .and_then([&](std::uint32_t) { return values::elements_of(attributes, count); })
                 .and_then([](std::span<const ON_3dmObjectAttributes* const> held) static {
-                    return traverse(held, [](const ON_3dmObjectAttributes* lent) static { return values::present(lent, values::Rhino_error::invalid); });
+                    return traverse(held, [](const ON_3dmObjectAttributes* lent) static { return present(lent, values::Rhino_error::invalid); });
                 })
                 .transform([&receiver](const std::vector<std::reference_wrapper<const ON_3dmObjectAttributes>>& read) { values::deliver(receiver, display_modes_of(read)); });
         },
@@ -570,9 +575,7 @@ auto set_linetype_taper(ON_Linetype& target, std::span<const rhino_point2d> poin
     };
     const auto apply = [&target, points] {
         return values::simple_array_of(points, [](const rhino_point2d& point) static { return std::bit_cast<ON_2dPoint>(point); }).and_then([&target](const ON_SimpleArray<ON_2dPoint>& taper) {
-            return values::require(std::ranges::all_of(taper, &ON_2dPoint::IsValid), values::Rhino_error::invalid).and_then([&] {
-                return values::require(target.SetTaper(taper), values::Rhino_error::declined);
-            });
+            return require(std::ranges::all_of(taper, &ON_2dPoint::IsValid), values::Rhino_error::invalid).and_then([&] { return require(target.SetTaper(taper), values::Rhino_error::declined); });
         });
     };
     return points.empty() ? remove() : apply();
@@ -586,8 +589,8 @@ auto read_linetype_shapes(const ON_Linetype& target, const rhino_rows& receiver)
     rows.reserve(count);
     copies.reserve(count);
     return each(found, [&](const auto& slot) {
-        return values::present(slot, values::Rhino_error::failed).and_then([&](const ON_LinetypeShape& shape) {
-            return values::present(shape.Geometry(), values::Rhino_error::failed)
+        return present(slot, values::Rhino_error::failed).and_then([&](const ON_LinetypeShape& shape) {
+            return present(shape.Geometry(), values::Rhino_error::failed)
                 .and_then([](const ON_Geometry& geometry) static { return values::adopt(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, values::Rhino_error::out_of_memory); })
                 .transform([&](std::unique_ptr<ON_Geometry> copy) {
                     rows.push_back({.local_offset = shape.LocalOffset()});

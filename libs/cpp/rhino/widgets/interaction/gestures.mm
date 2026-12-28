@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "drags.hpp"
 #include "events.hpp"
@@ -55,6 +56,8 @@
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -229,7 +232,7 @@ private:
     auto normalized(double number) const -> std::expected<double, values::Rhino_error> {
         const auto active = drag();
         const auto allowed = [&] { return !is_locked(*list_->rows, active->primary) && std::ranges::none_of(active->frames, [&](rhino_range range) { return contains(range, active->primary); }); };
-        return values::require(active && allowed(), values::Rhino_error::declined).and_then([&] { return values::valid(number / scale_of(format_of(*list_, active->primary))); });
+        return require(active && allowed(), values::Rhino_error::declined).and_then([&] { return values::valid(number / scale_of(format_of(*list_, active->primary))); });
     }
 
     std::shared_ptr<List> list_;
@@ -418,7 +421,7 @@ auto hold(const std::shared_ptr<List>& list, std::uint32_t part, const CRhinoDoc
             [](values::Rhino_error refusal) { return std::expected<std::optional<CRhinoCommand::result>, values::Rhino_error>{result_of(std::unexpected{refusal})}; });
     };
     const auto outcome =
-        values::present(mouse.Viewport(), values::Rhino_error::missing).and_then([&](const CRhinoViewport& viewport) { return press(list, part, pointer, serial, viewport, authority); }).and_then(run);
+        present(mouse.Viewport(), values::Rhino_error::missing).and_then([&](const CRhinoViewport& viewport) { return press(list, part, pointer, serial, viewport, authority); }).and_then(run);
     return *outcome.or_else([&](values::Rhino_error error) -> std::expected<std::optional<CRhinoCommand::result>, values::Rhino_error> {
         std::ranges::for_each(borrowed(authority.get()), [&](Authority& opened) { cancel_modal(*list, opened, now); });
         return error == values::Rhino_error::declined ? CRhinoCommand::nothing : CRhinoCommand::failure;
@@ -570,7 +573,7 @@ auto enclose(const std::shared_ptr<List>& list,
                 });
             });
         };
-        const auto finish = [&] { return values::require(retire(*list, *authority, at), values::Rhino_error::declined); };
+        const auto finish = [&] { return require(retire(*list, *authority, at), values::Rhino_error::declined); };
         const auto cancel = [&] {
             return finish().transform([&] { notify(*list, Event{.object = {.document = authority->document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = contact}); });
         };
@@ -683,7 +686,7 @@ auto step_gizmo(
 auto gizmo(Scene& state, std::shared_ptr<List> list, const CRhinoDoc& document, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     const std::uint32_t serial = document.RuntimeSerialNumber();
     const List_snapshot start{.rows = list->rows, .values = list->values};
-    return values::require(std::ranges::any_of(list->rows->parts, [](const rhino_part& part) { return part.input.kind == rhino_input_kind_hold; }), values::Rhino_error::declined).and_then([&] {
+    return require(std::ranges::any_of(list->rows->parts, [](const rhino_part& part) { return part.input.kind == rhino_input_kind_hold; }), values::Rhino_error::declined).and_then([&] {
         Clock::time_point cursor = now;
         ON_UUID viewport{};
         std::flat_map<std::uint64_t, double> adjusted;
@@ -756,7 +759,7 @@ auto steer(Holding& held, const rhino_motion& motion, const CRhinoViewport& view
         ON_Plane plane = frame;
         const bool placed = rotate ? plane.Rotate(radians, axis, turns_about_origin(motion) ? place_of(pressed, motion.origin) : frame.origin)
                                    : plane.Transform(ON_Xform::ScaleTransformation(frame_at(pressed, motion), scale(0U), scale(1U), scale(2U)));
-        return values::require(placed, values::Rhino_error::declined).and_then([&] {
+        return require(placed, values::Rhino_error::declined).and_then([&] {
             return apply(std::array{plane.origin.x, plane.origin.y, plane.origin.z, plane.xaxis.x, plane.xaxis.y, plane.xaxis.z, plane.yaxis.x, plane.yaxis.y, plane.yaxis.z});
         });
     };

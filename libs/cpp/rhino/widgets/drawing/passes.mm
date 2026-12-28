@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "rhino/arguments.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -44,7 +44,9 @@
 #include "uniforms.hpp"
 #include "views.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -83,7 +85,7 @@ auto Shaders::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Shader
                                           error:nil];
         };
         const auto functions = std::apply([&load](auto... entries) { return std::array<id<MTLFunction>, sizeof...(entries)>{load(entries)...}; }, magic_enum::enum_values<Entry>());
-        return values::require(std::ranges::none_of(functions, [](id<MTLFunction> function) static { return function == nil; }), values::Rhino_error::missing).transform([&] {
+        return require(std::ranges::none_of(functions, [](id<MTLFunction> function) static { return function == nil; }), values::Rhino_error::missing).transform([&] {
             return std::shared_ptr<Shaders>{new Shaders{device, functions}};
         });
     });
@@ -150,7 +152,7 @@ auto clipped(const View& view, const ON_2dPoint& at) -> simd_float2 {
 namespace {
 
 auto paint_all(std::ranges::input_range auto&& entries, auto paint) -> std::expected<void, values::Rhino_error> {
-    return std::ranges::fold_left(entries, values::all(), [&](std::expected<void, values::Rhino_error> prior, auto&& entry) {
+    return std::ranges::fold_left(entries, all<values::Rhino_error>(), [&](std::expected<void, values::Rhino_error> prior, auto&& entry) {
         const auto drawn = values::pooled_catch(values::outcome_of, [&] { return std::invoke(paint, entry); });
         return prior ? drawn : prior;
     });
@@ -196,12 +198,12 @@ struct Drawing {
             const auto painted = paint_all(members, [&](const Staged& part) { return draw_part(Reader{list, evaluation, part.part}, part.style); });
             const auto points = values::pooled_catch(values::outcome_of, [this] {
                 flush();
-                return values::all();
+                return all<values::Rhino_error>();
             });
             return painted ? points : painted;
         };
         evaluation.get().points.clear();
-        return std::ranges::empty(members) ? values::all() : with_depth(target.pipeline, target.shown, draw_on_host);
+        return std::ranges::empty(members) ? all<values::Rhino_error>() : with_depth(target.pipeline, target.shown, draw_on_host);
     }
 
 private:
@@ -221,8 +223,8 @@ private:
             const Interaction& interaction = reader.list().interaction;
             const auto ghost = interaction.held() == reader.part() && row.ghosted_opacity > 0.0 ? std::optional{fade(resolved, row.ghosted_opacity)} : std::nullopt;
             const auto focused = interaction.focused == reader.part() ? std::optional{resolved_style_of(reader, style, rhino_style_state_focused, at)} : std::nullopt;
-            const auto departed = ghost.transform([&](const Resolved_style& outline) { return draw_primitives(reader.at(Source::initial), outline); }).value_or(values::all());
-            const auto outlined = focused.transform([&](const Resolved_style& ink) { return draw_primitives(reader, ink); }).value_or(values::all());
+            const auto departed = ghost.transform([&](const Resolved_style& outline) { return draw_primitives(reader.at(Source::initial), outline); }).value_or(all<values::Rhino_error>());
+            const auto outlined = focused.transform([&](const Resolved_style& ink) { return draw_primitives(reader, ink); }).value_or(all<values::Rhino_error>());
             const auto painted = draw_primitives(reader, resolved, true);
             return !departed ? departed : !outlined ? outlined : painted;
         };
@@ -244,7 +246,7 @@ private:
             };
             const auto paint = [&](std::uint32_t primitive) {
                 const auto submitted = widgets::draw(pass, reader, primitive, copy, resolved);
-                return is_shape<rhino_inset>(reader.rows().primitives[primitive]) ? submitted : values::all();
+                return is_shape<rhino_inset>(reader.rows().primitives[primitive]) ? submitted : all<values::Rhino_error>();
             };
             const auto strokes = facts.strokes_on(copy);
             const auto face_only = [&](std::uint32_t index) {
@@ -364,7 +366,7 @@ auto paint_departures(List& list, Scene& state, CRhinoDisplayPipeline& pipeline,
     const auto departing = [&](Departure& departure) {
         const auto held = std::ranges::find_if(departure.evaluations,
             [&](const Evaluation& evaluation) { return evaluation.published && evaluation.viewport == view.serial && evaluation.view.id == view.id && evaluation.view.document == view.document; });
-        return held == departure.evaluations.end() ? values::all() : paint_parts(state, *held->published, *held, view, at, pipeline, departure.parts, whole);
+        return held == departure.evaluations.end() ? all<values::Rhino_error>() : paint_parts(state, *held->published, *held, view, at, pipeline, departure.parts, whole);
     };
     return paint_all(list.departures, departing);
 }
@@ -403,7 +405,7 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                     std::erase_if(list.departures, [at = frame.at](const Departure& held) { return held.until <= at; });
                     return paint_departures(list, state, pipeline, selection, evaluation.view, frame.at);
                 };
-                const auto departed = interactive ? departures() : values::all();
+                const auto departed = interactive ? departures() : all<values::Rhino_error>();
                 const auto painted =
                     paint_parts(state, list, evaluation, evaluation.view, frame.at, pipeline, indices_of(parts_of(list, selection)), selection, borrowed(interactive || output ? &list : nullptr));
                 const auto result = departed ? painted : departed;
@@ -420,7 +422,7 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                 });
                 return shown;
             })
-            .value_or(values::all());
+            .value_or(all<values::Rhino_error>());
     });
 }
 

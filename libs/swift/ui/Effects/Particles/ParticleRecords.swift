@@ -213,5 +213,3 @@ extension simulation_particle_birth {
 
     internal var longest: Double { life.isFinite ? Double(life) * exp2(2 * Double(life_spread)) : 0 }
 }
-
-extension simulation_medium: NativeRecord {}

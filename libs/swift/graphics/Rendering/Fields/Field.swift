@@ -40,6 +40,8 @@ public struct Field: Hashable, Sendable {
 
     package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
 
+    public var refusals: [RenderingError.Refusal] { record.refusals }
+
     public var isMoving: Bool {
         node.moves.withLock { known in
             let moves = known ?? isEverMoving

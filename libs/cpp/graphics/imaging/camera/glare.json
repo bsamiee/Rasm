@@ -1,6 +1,6 @@
 {
     "imaging_glare_halo": { "diffusion": { "title": "Diffusion filter", "source": "Estimated", "share": [0.105, 0.105, 0.105], "reach": [0.5, 0.5, 0.5], "core": 0.001, "falloff": 0.25 } },
-    "imaging_glare_soft": { "red_edge": { "title": "Red edge", "source": "Estimated, light that comes back through the red layer of a film", "share": [0.24, 0.084, 0.0], "deviation": [0.00132, 0.00046, 0.00046] } },
+    "imaging_glare_soft": { "red_edge": { "title": "Red edge", "source": "Estimated, light that comes back through the red layer of a film", "share": [0.24, 0.084, 0.0], "deviation": [0.00395, 0.00138, 0.00138] } },
     "imaging_glare_film": { "still_frame": { "title": "35 mm still film", "source": "An acetate base of 0.13 mm and index 1.48 behind a picture 24 mm high. Share estimated", "share": [0.06, 0.02, 0.005], "thickness": 0.00013, "index": 1.48, "side": 0.024 } },
     "imaging_glare_eye": { "young": { "title": "Eye of 25 years", "source": "The age alone", "years": 25.0 }, "aged": { "title": "Eye of 70 years", "source": "The age alone", "years": 70.0 } },
     "imaging_glare_lobe": { "haze": { "title": "Haze", "source": "Estimated, a slope of 3 as haze on glass has", "share": [0.05, 0.05, 0.05], "core": 0.002, "slope": 3.0 } },

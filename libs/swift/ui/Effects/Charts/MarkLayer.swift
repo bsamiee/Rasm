@@ -66,9 +66,7 @@ internal import simd
     public var outlineWidth: Float = 0
 }
 
-extension chart_glow: NativeRecord {}
-
-extension chart_shape: NativeRecord {
+extension chart_shape {
     public static let disk = polygon(0)
     public static let square = polygon(4, turn: .degrees(45))
     public static let diamond = polygon(4)
@@ -80,8 +78,6 @@ extension chart_shape: NativeRecord {
         Self(corners: Float(corners), inset: inset, roundness: roundness, arm: 0, aspect: 1, turn: Float(turn.radians))
     }
 }
-
-extension chart_cushion: NativeRecord {}
 
 // --- [MARKS] ---------------------------------------------------------------------------
 

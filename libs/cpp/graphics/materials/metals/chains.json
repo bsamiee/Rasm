@@ -567,11 +567,10 @@
         },
         "open_joint_plates": {
             "synonyms": ["rainscreen panels"],
-            "source": "Weathering steel plates hung clear of each other, as photographed for the metal study. Sizes are estimates",
+            "source": "Weathering steel plates hung clear of each other. Sizes are estimates",
             "width": 1.2,
             "stages": [
-                { "stage": "material_units", "base": "sheets", "size": [0.969, 2.989], "joint": [0.011, 0.011], "depth": 0.03 },
-                { "stage": "material_adjustment", "base": "open_joint" },
+                { "stage": "material_units", "base": "sheets", "size": [0.969, 2.989], "joint": [0.011, 0.011], "depth": 0.03, "breadth": 0.004 },
                 { "stage": "material_profile", "base": "flat_plate" },
                 { "stage": "material_stamping", "base": "countersunk_heads" },
                 { "stage": "material_stamping", "base": "head_slots" }
@@ -694,22 +693,12 @@
         "overpainted_rusty_steel": { "synonyms": ["paint over rust"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "flash_rust", "age": 6.0 }, { "stage": "material_protective_paint", "base": "overpainted_rust" }] },
         "scribed_gray_steel": {
             "synonyms": ["salt spray test panel", "scribed paint panel", "rust creep from a scratch"],
-            "source": "FHWA-HRT-11-046, a cut of 50.8 mm through gray paint to blasted steel. Its slope and its place are those of the eight panels, its width of 0.8 mm and its depth in the steel are read by eye. One line opens the paint, starts the band and the blisters beside it, and feeds the run at its lower end",
+            "source": "Diagonal scribe 50.8 mm long through paint to blasted steel, FHWA-HRT-11-046, Test Panels. A 3 to 4 slope, 1 mm opening and 40 um penetration estimated",
             "width": 0.08,
-            "fields": {
-                "scribe": {
-                    "stage": "field_stroke",
-                    "waypoints": [
-                        { "name": "lower", "position": [0.0258, 0.061, 0.0], "width": 0.0004, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 4294967295, "smoothness": 0.0 },
-                        { "name": "upper", "position": [0.0542, 0.0189, 0.0], "width": 0.0004, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 0, "smoothness": 0.0 }
-                    ],
-                    "width": 1.0,
-                    "reach": 0.04
-                }
-            },
+            "fields": { "scribe": { "stage": "field_shape", "figures": [{ "base": "petal", "shape": { "first": [0.02476, 0.06032, 0.05524, 0.01968], "second": [0.0005, 0.0005, 0.0, 0.0] } }] } },
             "stages": [
                 { "chain": "grit_blasted_steel" },
-                { "stage": "material_engraving", "tools": [{ "name": "scriber", "cut": { "feed": 0.0005, "flat": 0.0004, "flank": 1.5, "nose": 2e-5, "runout": 5e-6, "burr": 1.5e-5, "burr_width": 8e-5 }, "share": 1.0, "removal": 5e-5 }], "figure": { "outline": { "field": "scribe" } }, "roughness": 0.35, "seed": 401 },
+                { "stage": "material_engraving", "tools": [{ "name": "scriber", "cut": { "feed": 0.0005, "flat": 0.0005, "flank": 1.5, "nose": 2e-5, "runout": 5e-6, "burr": 1.5e-5, "burr_width": 8e-5 }, "share": 1.0, "removal": 4e-5 }], "figure": { "outline": { "field": "scribe" } }, "roughness": 0.35, "seed": 401 },
                 {
                     "stage": "material_protective_paint",
                     "base": "salt_fogged_gray",
@@ -742,8 +731,20 @@
                             }
                         }
                     },
-                    "leaks": { "sources": { "line": { "distance": { "field": "scribe" } } }, "springs": [{ "name": "lower_end", "place": [0.0258, 0.061], "size": 1.0, "load": 1.0 }] }
+                    "leaks": { "sources": { "line": { "distance": { "field": "scribe" } } }, "springs": [{ "name": "lower_end", "place": [0.02476, 0.06032], "size": 1.0, "load": 1.0 }] }
                 }
+            ]
+        },
+        "rusted_painted_cladding": {
+            "synonyms": ["old painted metal siding", "rust running from screws"],
+            "source": "Rain that crossed the finished sheets carries rust down from every lap, edge and rim of a screw, over the relief each has. Years and distances are estimates",
+            "width": 2.0,
+            "stages": [
+                { "chain": "trapezoidal_sheets" },
+                { "chain": "mild_steel" },
+                { "stage": "material_protective_paint", "base": "weathered_steel" },
+                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "storms": 0.0 } }, "run": 0.25, "reach": 0.08 },
+                { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 6.0 }
             ]
         },
         "peeling_galvanized_steel": { "synonyms": ["paint peeling off zinc"], "width": 0.5, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_protective_paint", "base": "peeling_galvanized" }] },
@@ -756,6 +757,7 @@
         "old_weathering_steel": { "synonyms": ["mature corten", "brown corten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel_10_years" }] },
         "browned_copper": { "synonyms": ["aged copper roof", "brown copper patina"], "width": 0.5, "stages": [{ "chain": "rolled_copper" }, { "stage": "material_corrosion", "base": "brown_copper" }] },
         "verdigris_copper": { "synonyms": ["green copper roof", "copper patina"], "width": 0.5, "stages": [{ "chain": "rolled_copper" }, { "stage": "material_corrosion", "base": "green_copper" }] },
+        "seamed_copper_roof": { "synonyms": ["old copper roof", "green standing seam roof"], "width": 2.0, "stages": [{ "chain": "standing_seam_trays" }, { "chain": "rolled_copper" }, { "stage": "material_corrosion", "base": "green_copper", "age": 40.0 }] },
         "seaside_copper": { "synonyms": ["blue-green copper", "chloride patina"], "width": 0.5, "stages": [{ "chain": "rolled_copper" }, { "stage": "material_corrosion", "base": "sea_green_copper" }] },
         "blackened_copper": { "synonyms": ["liver of sulfur copper", "sulfide patina"], "width": 0.2, "stages": [{ "chain": "rolled_copper" }, { "stage": "material_corrosion", "base": "black_sulfide" }] },
         "new_outdoor_bronze": { "synonyms": ["young bronze patina"], "width": 0.3, "stages": [{ "chain": "buffed_bronze" }, { "stage": "material_corrosion", "base": "young_bronze" }] },

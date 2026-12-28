@@ -34,19 +34,21 @@ extension Target {
         let layouts = target.modules.compactMap { module in module as? ClangSourceModuleTarget }
         let stated = Set(target.modules.filter { module in !(module is ClangSourceModuleTarget) }.flatMap(\.recursiveTargetDependencies).map(\.id))
         return try layouts.filter { layout in !stated.contains(layout.id) }.compactMap { layout in
-            let documents = try layout.directoryURL.files(["json"])
+            let (documents, headers) = try (layout.directoryURL.files(["json"]), layout.directoryURL.files(["h"]))
+            let isListed = try !documents.isEmpty || headers.contains { header in try String(contentsOf: header, encoding: .utf8).contains("PARAMETER(") }
             let lent = layout.recursiveTargetDependencies.compactMap { module in module as? ClangSourceModuleTarget }
             let read = layouts.filter { module in lent.contains { $0.id == module.id } }
+            let imports = ["public import \(layout.name)"] + read.map { module in "internal import \(module.name)" } + (target.name == "Rendering" ? [] : ["public import Rendering"])
             let output = context.pluginWorkDirectoryURL.appending(component: "\(layout.name)Presets.swift")
-            return documents.isEmpty
+            return !isListed
                 ? nil
                 : .buildCommand(
-                    displayName: "Generate the looks of \(layout.name)", executable: URL(filePath: "/usr/bin/env"),
+                    displayName: "Generate the looks and controls of \(layout.name)", executable: URL(filePath: "/usr/bin/env"),
                     arguments: native + [
-                        "LISTING_MODULES=\(([layout] + read).map(\.name).joined(separator: " "))", generator.appending(component: "listing.sh").filePath, output.filePath, include.filePath,
-                        layout.directoryURL.filePath, lender.filePath
+                        "LISTING_IMPORTS=\(imports.joined(separator: "\n"))", "LISTING_PROTOCOLS=NativeRecord ListedRecord", generator.appending(component: "listing.sh").filePath, output.filePath,
+                        include.filePath, layout.directoryURL.filePath, lender.filePath
                     ],
-                    inputFiles: try documents + ([layout] + lent).flatMap { module in try module.directoryURL.files(["h"]) } + lender.files(["json"]) + generator.files(["in", "jq", "sh"]),
+                    inputFiles: try documents + headers + lent.flatMap { module in try module.directoryURL.files(["h"]) } + lender.files(["json"]) + generator.files(["in", "jq", "sh"]),
                     outputFiles: [output])
         }
     }

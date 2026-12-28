@@ -214,7 +214,7 @@ extension Pasteboard {
             try await AutomationError.catching {
                 let image = ImageSource.data(data)
                 let size = try image.properties()
-                return try await (image.decode(maximumPixelDimension: max(size.pixelWidth, size.pixelHeight)).encoded(), type)
+                return try await (image.decode(longestSide: max(size.pixelWidth, size.pixelHeight)).encoded(), type)
             }
         }
     }

@@ -58,6 +58,7 @@ auto filmed(float radius, float moved, float panned) -> std::vector<std::array<f
         simulation_particle_sprites_role_sprites,
         1U,
         {{simulation_particle_sprites_role_particles, stage.buffer(std::array{grain})},
+            {simulation_particle_sprites_role_homes, stage.buffer(std::array{simulation_particle_home{}})},
             {simulation_particle_sprites_role_order, stage.buffer(std::array{0U, 0U, 0U, 0U})},
             {simulation_particle_sprites_role_store, store}});
     auto painting = effect_sprites_standard;

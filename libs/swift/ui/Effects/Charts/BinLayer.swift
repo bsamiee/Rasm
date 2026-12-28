@@ -27,10 +27,6 @@ internal import ShadingLayout
     public var cells: ChartCells = ChartCells()
 }
 
-extension chart_crowding: NativeRecord {}
-
-extension chart_edge: NativeRecord {}
-
 struct BinnedRows {
     let lattice: chart_lattice
     let bins: any MTLBuffer

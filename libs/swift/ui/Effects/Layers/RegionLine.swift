@@ -97,7 +97,7 @@ extension LayerStyle {
 
 // --- [WAVES]
 
-extension effect_layer_line: NativeRecord {
+extension effect_layer_line {
     public static let solid = effect_layer_line_solid
     public static let glow = effect_layer_line_glow
     public static let rotating = effect_layer_line_rotating

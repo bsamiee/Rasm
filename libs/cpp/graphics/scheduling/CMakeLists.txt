@@ -4,7 +4,10 @@ project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Run compute passes on Metal 4
 
 add_library(${PROJECT_NAME}-abi STATIC ordering.cpp pace.cpp)
 target_interface(${PROJECT_NAME}-abi)
-target_sources(${PROJECT_NAME}-abi PUBLIC FILE_SET HEADERS FILES ordering.hpp outcome.hpp pace.hpp plan.hpp)
+target_sources(
+    ${PROJECT_NAME}-abi
+    PUBLIC FILE_SET HEADERS FILES limits.hpp ordering.hpp outcome.hpp pace.hpp plan.hpp
+)
 target_link_libraries(${PROJECT_NAME}-abi PUBLIC rasm-outcomes rasm-shading)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_library(

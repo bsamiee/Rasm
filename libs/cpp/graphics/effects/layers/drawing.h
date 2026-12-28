@@ -3,6 +3,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
@@ -46,7 +47,9 @@ typedef struct effect_layer_group {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the group in the result");
     uint32_t body MEANING("Bytes from the first body to that of the group, whose rows follow it");
     uint32_t first_color MEANING("First of its colors");
-    uint32_t reserved[3];
+    metal_wrap_mode_code across MEANING("What its body shows to the left and right of its picture");
+    metal_wrap_mode_code down MEANING("The same above and below it");
+    uint32_t reserved;
 } effect_layer_group;
 
 static_assert(sizeof(effect_layer_canvas) == 16U && alignof(effect_layer_canvas) == 4U);
@@ -85,6 +88,9 @@ typedef struct effect_layer_drawing {
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the layer") USUAL(0.25F, 1.0F);
     shading_color_encoding encoding MEANING("Form of the colors of the layer and of the result");
     uint32_t reads PARAMETER(parameter_unit_one, 1U, effect_most_reads, "Most reads of the layer a pixel takes to soften it") USUAL(8U, 64U);
+    metal_wrap_mode_code across MEANING("What the body shows to the left and right of its picture, which ends where the layer does, or the texture where that ends first. A margin is room for the "
+                                        "styles and no part of the picture");
+    metal_wrap_mode_code down MEANING("The same above and below it");
 } effect_layer_drawing;
 
 // --- [SHEETS]
@@ -96,6 +102,8 @@ typedef struct effect_layer_placed {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the group in the result");
     uint32_t picture PARAMETER(parameter_unit_one, 0U, effect_layer_most_pictures, "Picture of the caller that fills the rectangle, counted from 1. 0 for none");
     uint32_t beside PARAMETER(parameter_unit_one, 0U, effect_layer_most_pictures, "Picture of the caller that holds the distances or heights, counted from 1. 0 for none");
+    metal_wrap_mode_code across MEANING("What the body shows to the left and right of its picture, which ends at the sides of the rectangle");
+    metal_wrap_mode_code down MEANING("The same above and below it");
 } effect_layer_placed;
 
 typedef enum __attribute__((enum_extensibility(open))) effect_layer_sheet_role : uint32_t {

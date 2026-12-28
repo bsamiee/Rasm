@@ -13,7 +13,7 @@
 
 #include "catalog.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "fields/types.h"
+#include "fields/surface_readings.h"
 #include "forming.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/shading/fields/evaluation.h"

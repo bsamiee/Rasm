@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "display_lists.h"
 #include "evaluations.hpp"
@@ -39,7 +40,10 @@
 #include "rows.hpp"
 #include "scalars.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::widgets {
@@ -117,9 +121,9 @@ auto external_values(List& list, std::span<const rhino_value_sample> rows, bool 
     const auto edit = list.editing.lock();
     std::flat_set<std::uint32_t> distinct;
     return traverse(rows, [&](const rhino_value_sample& row) {
-        return values::present(list.rows->component_index(row.component), values::Rhino_error::missing).and_then([&](std::uint32_t component) {
-            return values::all(values::require(std::isfinite(row.value) && distinct.insert(component).second, values::Rhino_error::invalid),
-                values::require((!edit || !edit->components.contains(component)) && (initial || list.values[component].external), values::Rhino_error::declined))
+        return data::outcomes::present(list.rows->component_index(row.component), values::Rhino_error::missing).and_then([&](std::uint32_t component) {
+            return all(require(std::isfinite(row.value) && distinct.insert(component).second, values::Rhino_error::invalid),
+                require((!edit || !edit->components.contains(component)) && (initial || list.values[component].external), values::Rhino_error::declined))
                 .transform([&] { return std::pair{component, row.value}; });
         });
     }).transform([&](const std::vector<std::pair<std::uint32_t, double>>& updates) {
@@ -138,14 +142,14 @@ auto external_values(List& list, std::span<const rhino_value_sample> rows, bool 
 }
 
 auto set_samples(List& list, const rhino_value_samples& samples, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    return values::build_from(
+    return build_from(
         [&](rhino_value_sample_kind kind, std::span<const rhino_value_sample> rows) -> std::expected<bool, values::Rhino_error> {
             switch (kind) {
             case rhino_value_sample_kind_initial:
             case rhino_value_sample_kind_requested:
                 return external_values(list, rows, kind == rhino_value_sample_kind_initial);
             case rhino_value_sample_kind_released:
-                return values::require(rows.empty(), values::Rhino_error::invalid).transform([&] {
+                return require(rows.empty(), values::Rhino_error::invalid).transform([&] {
                     auto external = list.values | std::views::filter(&Value::external);
                     const bool releasing = !external.empty();
                     std::ranges::for_each(external, [](Value& value) static { value = value.rested(value.current); });
@@ -163,9 +167,8 @@ auto set_samples(List& list, const rhino_value_samples& samples, Clock::time_poi
 }
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    return values::require(
-        std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), {.first = first, .count = static_cast<std::uint32_t>(values.size())}), values::Rhino_error::out_of_range)
-        .and_then([&] { return values::require(std::ranges::all_of(values, [](double value) static { return std::isfinite(value); }), values::Rhino_error::invalid); })
+    return require(std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), {.first = first, .count = static_cast<std::uint32_t>(values.size())}), values::Rhino_error::out_of_range)
+        .and_then([&] { return require(std::ranges::all_of(values, [](double value) static { return std::isfinite(value); }), values::Rhino_error::invalid); })
         .transform([&] {
             const auto edit = list.editing.lock();
             const auto moves = [&](std::uint32_t component, double target) {
@@ -366,7 +369,7 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
         case rhino_input_kind_choose:
             return left.component == right.component && identical(left.choice, right.choice);
         case rhino_input_kind_hold:
-            return dragged(prior.drags[left.drag], next.drags[right.drag]) && motions(first.motions, second.motions) && first.frame_kind == second.frame_kind && identical(first.frame, second.frame)
+            return dragged(prior.drags[left.drag], next.drags[right.drag]) && motions(first.motions, second.motions) && first.frame_kind == second.frame_kind && identical(first.xaxis, second.xaxis) && identical(first.yaxis, second.yaxis)
                    && same_place(prior, first.origin, next, second.origin) && same_place(prior, first.repeat_offset, next, second.repeat_offset) && scalar(first.repeat, second.repeat)
                    && scalar(first.repeat_rotation, second.repeat_rotation);
         case rhino_input_kind_enclose:
@@ -536,7 +539,7 @@ auto notify_redefinition(List& list, Clock::time_point now) -> void {
         const auto due = [&](const std::optional<Event>& event [[clang::lifetimebound]], const std::optional<std::uint32_t>& part) {
             return event && !part && current() ? std::optional<const Event&>{*event} : std::nullopt;
         };
-        const auto standing = [&] { return values::require(current(), values::Rhino_error::mismatched); };
+        const auto standing = [&] { return require(current(), values::Rhino_error::mismatched); };
         const auto notify = [&list](const Event& event) { widgets::notify(list, event); };
         return standing()
             .transform([&] {
@@ -549,7 +552,7 @@ auto notify_redefinition(List& list, Clock::time_point now) -> void {
             .and_then([&](const std::vector<rhino_handle>& attached) {
                 std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }),
                     [&](rhino_handle handle) { return state->hosts.copy(handle).transform([now](const std::shared_ptr<Host>& host) { host->redefined(now); }); });
-                return values::require(!attached.empty() && current(), values::Rhino_error::missing);
+                return require(!attached.empty() && current(), values::Rhino_error::missing);
             })
             .transform([&list] { redraw(list); });
     });

@@ -237,9 +237,7 @@ template <typename State, typename Step>
         const float2 texels = float2(texture_extent(light));
         const float density = texels.x / (seen.z * size.x);
         const float widest = 0.25F * metal::max(texels.x, texels.y);
-        const auto shown = [&](const float2 shift, const float across) {
-            return seen_wide(light, smooth, ((at + shift) / size - seen.xy) / seen.zw, metal::min(across, widest));
-        };
+        const auto shown = [&](const float2 shift, const float across) { return seen_wide(light, smooth, ((at + shift) / size - seen.xy) / seen.zw, metal::min(across, widest)); };
         const auto turned = [&](const uint2 pixel) {
             const float4 water = form.read(pixel);
             const float3 normal = metal::normalize(float3(-water.yz, 1.0F));

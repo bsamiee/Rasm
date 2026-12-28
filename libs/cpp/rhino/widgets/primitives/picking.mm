@@ -22,7 +22,6 @@
 #include "data/outcomes/overloaded.hpp"
 #include "insets.hpp"
 #include "paints.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
@@ -39,6 +38,7 @@
 #include "shapes.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::One_of;
 using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
@@ -230,7 +230,7 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -
                            : std::nullopt;
             });
         },
-        []<values::One_of<ON_Curve, ON_Hatch, ON_Brep, ON_Surface, ON_Mesh> Built>(const std::shared_ptr<const Built>&) static { return std::optional<Pick_sample>{}; }
+        []<One_of<ON_Curve, ON_Hatch, ON_Brep, ON_Surface, ON_Mesh> Built>(const std::shared_ptr<const Built>&) static { return std::optional<Pick_sample>{}; }
     });
 }
 
@@ -337,7 +337,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                 };
                 return reachable ? copy.local().and_then(picked) : std::nullopt;
             },
-            [&](const values::One_of<rhino_place, rhino_burst> auto&) { return point_hit(world, built.anchor, placed); },
+            [&](const One_of<rhino_place, rhino_burst> auto&) { return point_hit(world, built.anchor, placed); },
             [&](const rhino_label&) {
                 return pointer.and_then([&](const auto& location) {
                     return nearest_of(
@@ -394,7 +394,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                 });
             },
             [&](const rhino_path& path) { return near() ? copy.local().and_then([&](const CRhinoPickContext& local) { return traced(local, path); }) : std::nullopt; },
-            [&](const values::One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) { return near() ? copy.local().and_then(traced) : std::nullopt; }
+            [&](const One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) { return near() ? copy.local().and_then(traced) : std::nullopt; }
         });
     };
     return region ? boxed(bounds_of(reader, primitive)).and_then([&](bool inside) { return inside ? std::optional{Pick_sample{}} : sampled(); }) : sampled();
@@ -688,8 +688,7 @@ auto snap_primitive(
             candidate.m_objref = CRhinoObjRef{&object};
             return RhCheckObjectSnapPoints(snaps_of(shape), local, candidate, std::bit_cast<ON_Xform>(shape.unit)) && event.CompareAndUpdate(candidate);
         },
-        [](const values::
-                One_of<rhino_geometry_primitive, rhino_sector, rhino_path, rhino_ruler, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, rhino_picture> auto&) static {
+        [](const One_of<rhino_geometry_primitive, rhino_sector, rhino_path, rhino_ruler, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, rhino_picture> auto&) static {
             return false;
         }
     });

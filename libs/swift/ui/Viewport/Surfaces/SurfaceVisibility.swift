@@ -21,10 +21,6 @@ public import ViewportLayout
 
 extension viewport_occlusion: NativeRecord {}
 
-extension viewport_shadow: NativeRecord {}
-
-extension viewport_reflection: NativeRecord {}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfacePicture {

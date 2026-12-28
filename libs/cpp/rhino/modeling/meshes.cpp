@@ -26,6 +26,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "results.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -40,8 +41,13 @@
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::decode_optional;
 using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace {
 
@@ -63,7 +69,7 @@ struct Edge_slider {
 
     auto slide(rhino_edge_slide by, std::optional<ON_3dPoint> toward) -> std::expected<rhino_edge_slide_result, rhino::values::Rhino_error> {
         const auto apply = [&](rhino_edge_slide_result to) {
-            return rhino::values::require(ON_IsValid(to.amount) && by.smoothness >= 0.0 && by.smoothness <= 1.0, rhino::values::Rhino_error::out_of_range).and_then([&] {
+            return require(ON_IsValid(to.amount) && by.smoothness >= 0.0 && by.smoothness <= 1.0, rhino::values::Rhino_error::out_of_range).and_then([&] {
                 return rhino::values::modify(std::make_unique<Geometry>(), [&](Geometry& slid) {
                     return slider.Slide(slid, by.across, by.absolute, to.amount, by.smoothness);
                 }).transform([to](std::unique_ptr<ON_Geometry> slid) { return rhino_edge_slide_result{.point = to.point, .amount = to.amount, .geometry = slid.release()}; });
@@ -74,7 +80,7 @@ struct Edge_slider {
             double length{};
             double offset{};
             const ON_3dPoint closest = slider.ClosestPickPoint(point, by.across, positive, length, offset);
-            return rhino::values::require(closest.IsValid() && ON_IsValid(offset) && (by.absolute || (length > 0.0 && ON_IsValid(length))), rhino::values::Rhino_error::declined).and_then([&] {
+            return require(closest.IsValid() && ON_IsValid(offset) && (by.absolute || (length > 0.0 && ON_IsValid(length))), rhino::values::Rhino_error::declined).and_then([&] {
                 return apply({.point = std::bit_cast<rhino_point>(closest), .amount = std::copysign(by.absolute ? offset : offset / length, positive ? 1.0 : -1.0), .geometry = nullptr});
             });
         };
@@ -117,12 +123,12 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_collapse_vertex>) {
                 const auto [vertex, into] = data.vertex;
                 const auto count = mesh.Topology().TopVertexCount();
-                return values::require(inside(vertex, count) && (into == -1 || inside(into, count)) && vertex != into, values::Rhino_error::out_of_range).and_then([&] {
+                return require(inside(vertex, count) && (into == -1 || inside(into, count)) && vertex != into, values::Rhino_error::out_of_range).and_then([&] {
                     return reshaped([&](ON_Mesh& staged) { return RhinoCollapseMeshVertex(staged, vertex, into); });
                 });
             },
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_collapse_face>) {
-                return values::require(inside(data.face, mesh.FaceCount()), values::Rhino_error::out_of_range).and_then([&] {
+                return require(inside(data.face, mesh.FaceCount()), values::Rhino_error::out_of_range).and_then([&] {
                     return reshaped([&data](ON_Mesh& staged) {
                         const bool collapsed = RhinoCollapseMeshFace(staged, data.face);
                         staged.CullDegenerateFaces();
@@ -134,8 +140,8 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
                 const auto& [parameters, count, edge, _] = data.split;
                 return values::elements_of(parameters, count)
                     .and_then([&](std::span<const double> positions) {
-                        return values::require(inside(edge, mesh.Topology().TopEdgeCount()) && !positions.empty()
-                                                   && std::ranges::all_of(positions, [](double position) static { return ON_Interval::ZeroToOne.Includes(position); }),
+                        return require(inside(edge, mesh.Topology().TopEdgeCount()) && !positions.empty()
+                                           && std::ranges::all_of(positions, [](double position) static { return ON_Interval::ZeroToOne.Includes(position); }),
                             values::Rhino_error::out_of_range)
                             .and_then([&] { return values::simple_array_of(positions); });
                     })
@@ -143,7 +149,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
             },
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_weld_edges>) {
                 return values::elements_of(data.weld.edges, data.weld.count).and_then([&](std::span<const std::int32_t> edges) {
-                    return values::require(!edges.empty() && std::ranges::all_of(edges, std::bind_back(inside, mesh.Topology().TopEdgeCount())), values::Rhino_error::out_of_range)
+                    return require(!edges.empty() && std::ranges::all_of(edges, std::bind_back(inside, mesh.Topology().TopEdgeCount())), values::Rhino_error::out_of_range)
                         .and_then([&] { return values::simple_array_of(edges); })
                         .and_then([&](const ON_SimpleArray<int>& welded) { return values::adopt(std::unique_ptr<ON_Geometry>{RhinoWeldMeshEdges(mesh, welded)}); });
                 });
@@ -151,7 +157,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_fill_attributes>) {
                 const auto& [attributes, cached_texture_coordinates, color] = data.fill;
                 const auto fills = [&attributes](rhino_mesh_attribute_flags attribute) { return magic_enum::enum_flags_test(attributes, attribute); };
-                return values::all(values::flag_set_of(attributes), values::require(cached_texture_coordinates >= 0, values::Rhino_error::out_of_range)).and_then([&] {
+                return all(values::flag_set_of(attributes), require(cached_texture_coordinates >= 0, values::Rhino_error::out_of_range)).and_then([&] {
                     return edited([&](ON_Mesh& staged) {
                         RhinoMeshAddMissingVertexAttributes(staged,
                             fills(rhino_mesh_attribute_flags_normals),
@@ -184,9 +190,9 @@ extern "C" rhino_status rhino_mesh_edit_apply(const ON_Geometry* mesh, const rhi
 extern "C" rhino_status rhino_meshes_join(
     const ON_Geometry* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, ON_Geometry* _Nullable* _Nonnull result) noexcept {
     return values::boundary(borrowed(result), [=] {
-        return values::build_from(
+        return build_from(
             [](const ON_SimpleArray<const ON_Mesh*>& sources, const ON_SimpleArray<ON_Color>& defaults) static {
-                return values::require(defaults.Count() <= sources.Count(), values::Rhino_error::mismatched).and_then([&] {
+                return require(defaults.Count() <= sources.Count(), values::Rhino_error::mismatched).and_then([&] {
                     return values::modify(std::make_unique<ON_Mesh>(),
                         [&](ON_Mesh& joined) { return RhinoJoinMeshesPreservingVertexAttributes(sources, joined, defaults.Count() == 0 ? nullptr : &defaults) && joined.IsValid(); });
                 });
@@ -227,7 +233,7 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                 &output.sources,
                 &options);
         };
-        const auto pair = [&](auto operation) { return values::require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
+        const auto pair = [&](auto operation) { return require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
         return values::visit_enumerator(request.kind,
             Overloaded{
                 [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
@@ -239,8 +245,8 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                 [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_difference>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanDifference(first, second, arguments...); }); },
                 [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanSplit(first, second, arguments...); }); },
                 [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_self_union>) {
-                    return values::require(first.Count() == 1 && second.Count() == 0, values::Rhino_error::mismatched)
-                        .and_then([&] { return values::require(first[0]->IsClosed() && first[0]->IsValid(), values::Rhino_error::invalid); })
+                    return require(first.Count() == 1 && second.Count() == 0, values::Rhino_error::mismatched)
+                        .and_then([&] { return require(first[0]->IsClosed() && first[0]->IsValid(), values::Rhino_error::invalid); })
                         .and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); })
                         .transform([&] {
                             const auto resolved = borrowed(MX_MeshBooleanSelfUnion(*first[0], request.tolerance, stop, &output.changed));
@@ -297,8 +303,8 @@ auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
     const auto publish = [&](bool accepted) {
         const auto outcome = !accepted ? rhino_mesh_boolean_outcome_declined : output.changed ? rhino_mesh_boolean_outcome_changed : rhino_mesh_boolean_outcome_unchanged;
         values::Text_rows text;
-        return values::require(outcome != rhino_mesh_boolean_outcome_changed || output.sources.Count() == output.meshes.items.Count(), values::Rhino_error::failed)
-            .and_then([&] { return values::decode_optional(notes, [&](const rhino_rows&) { return text.try_view(output.log); }); })
+        return require(outcome != rhino_mesh_boolean_outcome_changed || output.sources.Count() == output.meshes.items.Count(), values::Rhino_error::failed)
+            .and_then([&] { return decode_optional(notes, [&](const rhino_rows&) { return text.try_view(output.log); }); })
             .and_then([&](std::optional<rhino_text> body) {
                 std::ranges::for_each(facts, [&](const rhino_rows& receiver) { values::deliver(receiver, facts_of(output, accepted)); });
                 std::ranges::for_each(body, [&notes](const rhino_text& held) { values::deliver(*notes, std::array{held}); });
@@ -306,7 +312,7 @@ auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
             })
             .transform([outcome] { return outcome; });
     };
-    return values::all(values::positive(request.tolerance), values::require(ON_IsValid(request.overlap_tolerance) && request.overlap_tolerance >= 0.0, values::Rhino_error::out_of_range))
+    return all(values::positive(request.tolerance), require(ON_IsValid(request.overlap_tolerance) && request.overlap_tolerance >= 0.0, values::Rhino_error::out_of_range))
         .and_then([&] { return combine(first, second, request, options, log ? std::optional<ON_TextLog&>{*log} : std::nullopt, output); })
         .and_then(publish);
 }
@@ -317,10 +323,8 @@ extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* bool
     return values::boundary(
         borrowed(outcome),
         [&](const rhino_mesh_boolean& request, const rhino_rows& receiver) {
-            return values::build_from(
-                [&](const ON_SimpleArray<const ON_Mesh*>& first, const ON_SimpleArray<const ON_Mesh*>& second) {
-                    return create_boolean(first, second, request, receiver, values::receiver_of(facts), values::receiver_of(log));
-                },
+            return build_from([&](const ON_SimpleArray<const ON_Mesh*>& first,
+                                  const ON_SimpleArray<const ON_Mesh*>& second) { return create_boolean(first, second, request, receiver, values::receiver_of(facts), values::receiver_of(log)); },
                 values::elements_of(request.first, request.first_count).and_then(pieces_of<ON_Mesh>),
                 values::elements_of(request.second, request.second_count).and_then(pieces_of<ON_Mesh>));
         },
@@ -333,7 +337,7 @@ extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* bool
 namespace {
 
 auto deliver_samples(ON_SimpleArray<double>& samples, int count, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values::require(samples.Count() == count, values::Rhino_error::mismatched).transform([&] {
+    return require(samples.Count() == count, values::Rhino_error::mismatched).transform([&] {
         std::ranges::replace_if(samples, [](double sample) static { return !ON_IsValid(sample); }, std::numeric_limits<double>::quiet_NaN());
         values::deliver(receiver, samples);
     });
@@ -341,11 +345,9 @@ auto deliver_samples(ON_SimpleArray<double>& samples, int count, const rhino_row
 
 auto read_field(const ON_Mesh& mesh, rhino_mesh_field field, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<double> samples;
-    const auto computed = [&](bool (*compute)(const ON_Mesh&, ON_SimpleArray<double>&)) { return values::require(compute(mesh, samples), values::Rhino_error::declined); };
+    const auto computed = [&](bool (*compute)(const ON_Mesh&, ON_SimpleArray<double>&)) { return require(compute(mesh, samples), values::Rhino_error::declined); };
     const auto voronoi = [&](bool by_topology) {
-        return values::require(mesh.QuadCount() == 0, values::Rhino_error::mismatched).and_then([&] {
-            return values::require(MeshVoronoiAreas(mesh, samples, by_topology), values::Rhino_error::declined);
-        });
+        return require(mesh.QuadCount() == 0, values::Rhino_error::mismatched).and_then([&] { return require(MeshVoronoiAreas(mesh, samples, by_topology), values::Rhino_error::declined); });
     };
     return values::visit_enumerator(field,
         Overloaded{
@@ -362,10 +364,10 @@ auto read_field(const ON_Mesh& mesh, rhino_mesh_field field, const rhino_rows& r
 
 auto read_laplacian(const ON_Mesh& mesh, std::span<const double> field, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const auto count = mesh.Topology().TopVertexCount();
-    return values::require(std::cmp_equal(field.size(), count) && std::ranges::all_of(field, [](double value) static { return ON_IsValid(value); }), values::Rhino_error::mismatched)
+    return require(std::cmp_equal(field.size(), count) && std::ranges::all_of(field, [](double value) static { return ON_IsValid(value); }), values::Rhino_error::mismatched)
         .and_then([field] { return values::simple_array_of(field); })
         .and_then([&](ON_SimpleArray<double> samples) {
-            return values::require(RhinoApplyTopologyLaplacianToScalar(mesh, samples), values::Rhino_error::declined).and_then([&] { return deliver_samples(samples, count, receiver); });
+            return require(RhinoApplyTopologyLaplacianToScalar(mesh, samples), values::Rhino_error::declined).and_then([&] { return deliver_samples(samples, count, receiver); });
         });
 }
 
@@ -377,8 +379,7 @@ extern "C" rhino_status rhino_mesh_field_read(const ON_Geometry* mesh, rhino_mes
 }
 
 extern "C" rhino_status rhino_mesh_laplacian_read(const ON_Geometry* mesh, const double* _Nullable input, size_t count, rhino_rows samples) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) { return values::build_from(std::bind_back(read_laplacian, std::cref(receiver)), piece_of<ON_Mesh>(mesh), values::elements_of(input, count)); },
+    return values::boundary([=](const rhino_rows& receiver) { return build_from(std::bind_back(read_laplacian, std::cref(receiver)), piece_of<ON_Mesh>(mesh), values::elements_of(input, count)); },
         values::receiver_of(samples));
 }
 
@@ -387,10 +388,10 @@ extern "C" rhino_status rhino_mesh_laplacian_read(const ON_Geometry* mesh, const
 namespace {
 
 auto locate(const ON_Mesh& mesh, rhino_mesh_location& location) -> std::expected<ON_3dPoint, values::Rhino_error> {
-    return values::present(mesh.m_F.At(location.face), values::Rhino_error::failed).and_then([&](const ON_MeshFace& facet) {
+    return present(mesh.m_F.At(location.face), values::Rhino_error::failed).and_then([&](const ON_MeshFace& facet) {
         const auto& [first, second, third, fourth] = facet.vi;
         const auto point = ON_3dSimplex{mesh.Vertex(first), mesh.Vertex(second), mesh.Vertex(third), mesh.Vertex(fourth)}.Evaluate(std::data(location.weights));
-        return values::require(point.IsValid(), values::Rhino_error::failed).transform([&] {
+        return require(point.IsValid(), values::Rhino_error::failed).transform([&] {
             location.point = std::bit_cast<rhino_point>(point);
             return point;
         });
@@ -400,20 +401,20 @@ auto locate(const ON_Mesh& mesh, rhino_mesh_location& location) -> std::expected
 auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool threaded) -> std::expected<rhino_mesh_proximity, values::Rhino_error> {
     rhino_mesh_proximity found{};
     const bool unbounded = std::bit_cast<std::uint64_t>(limit) == std::bit_cast<std::uint64_t>(ON_UNSET_VALUE);
-    return values::require((unbounded || (ON_IsValid(limit) && limit >= 0.0)) && first.IsNotEmpty() && second.IsNotEmpty() && first.IsValid() && second.IsValid(), values::Rhino_error::invalid)
+    return require((unbounded || (ON_IsValid(limit) && limit >= 0.0)) && first.IsNotEmpty() && second.IsNotEmpty() && first.IsValid() && second.IsValid(), values::Rhino_error::invalid)
         .and_then([&] {
             const auto first_box = first.BoundingBox();
             const auto second_box = second.BoundingBox();
             const auto widest = std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0);
             const auto radius = std::nextafter(std::min(unbounded ? first_box.MaximumDistanceTo(second_box) : limit, widest), widest);
-            return values::require((unbounded || !first_box.IsFartherThan(radius, second_box))
-                                       && ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)),
+            return require((unbounded || !first_box.IsFartherThan(radius, second_box))
+                               && ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)),
                 values::Rhino_error::declined);
         })
         .and_then([&] {
-            return values::build_from(
+            return build_from(
                 [&](const ON_3dPoint& on_first, const ON_3dPoint& on_second) {
-                    return values::require(unbounded || on_first.DistanceTo(on_second) <= limit, values::Rhino_error::declined).transform([&found] { return found; });
+                    return require(unbounded || on_first.DistanceTo(on_second) <= limit, values::Rhino_error::declined).transform([&found] { return found; });
                 },
                 locate(first, found.a),
                 locate(second, found.b));
@@ -426,16 +427,15 @@ auto build_tree(const ON_Geometry& geometry, rhino_cancellation cancellation) ->
             .transform([stop](const ON_Mesh& mesh) { return mesh.MeshTree(true, stop) != nullptr; })
             .or_else([&](values::Rhino_error) { return values::as<ON_Curve>(geometry).transform([](const ON_Curve& curve) static { return curve.SharedCurveTree() != nullptr; }); })
             .or_else([&](values::Rhino_error) { return values::as<ON_Surface>(geometry).transform([](const ON_Surface& surface) static { return surface.SharedSurfaceTree() != nullptr; }); })
-            .and_then([](bool built) static { return values::require(built, values::Rhino_error::declined); });
+            .and_then([](bool built) static { return require(built, values::Rhino_error::declined); });
     });
 }
 
 }
 
 extern "C" rhino_status rhino_meshes_closest_points_read(const ON_Geometry* first, const ON_Geometry* second, double limit, bool threaded, rhino_mesh_proximity* pair) noexcept {
-    return values::boundary(borrowed(pair), [=] {
-        return values::build_from([&](const ON_Mesh& mesh_a, const ON_Mesh& mesh_b) { return closest(mesh_a, mesh_b, limit, threaded); }, piece_of<ON_Mesh>(first), piece_of<ON_Mesh>(second));
-    });
+    return values::boundary(borrowed(pair),
+        [=] { return build_from([&](const ON_Mesh& mesh_a, const ON_Mesh& mesh_b) { return closest(mesh_a, mesh_b, limit, threaded); }, piece_of<ON_Mesh>(first), piece_of<ON_Mesh>(second)); });
 }
 
 extern "C" rhino_status rhino_search_tree_build(const ON_Geometry* geometry, rhino_cancellation cancellation) noexcept {
@@ -463,12 +463,11 @@ auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> ed
         const auto build = [&](const ON_SimpleArray<std::int32_t>& edge_ids, const ON_SimpleArray<std::int32_t>& vertex_ids) {
             return std::make_unique<rhino_edge_slider>(std::in_place_type<Edge_slider<Geometry>>, source, edge_ids, vertex_ids, minimum_edge_length);
         };
-        return values::require(has_components(source.get(), edges, vertices), values::Rhino_error::out_of_range).and_then([&] {
-            return values::build_from(build, values::simple_array_of(edges), values::simple_array_of(vertices));
+        return require(has_components(source.get(), edges, vertices), values::Rhino_error::out_of_range).and_then([&] {
+            return build_from(build, values::simple_array_of(edges), values::simple_array_of(vertices));
         });
     };
-    return values::require(
-        minimum_edge_length >= 0.0 && (!edges.empty() || !vertices.empty()) && std::in_range<int>(edges.size()) && std::in_range<int>(vertices.size()), values::Rhino_error::out_of_range)
+    return require(minimum_edge_length >= 0.0 && (!edges.empty() || !vertices.empty()) && std::in_range<int>(edges.size()) && std::in_range<int>(vertices.size()), values::Rhino_error::out_of_range)
         .and_then([&] {
             const auto mesh = values::as<ON_Mesh>(geometry);
             return mesh ? mesh.and_then(create) : values::as<ON_SubD>(geometry).and_then(create);
@@ -486,8 +485,7 @@ extern "C" rhino_status rhino_edge_slider_create(const ON_Geometry* geometry,
     rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
     return values::boundary(borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
         return values::require_main_thread().and_then([&] {
-            return values::build_from(
-                create_slider, piece_of<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
+            return build_from(create_slider, piece_of<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
         });
     });
 }
@@ -498,7 +496,7 @@ extern "C" rhino_status rhino_edge_slider_slide(rhino_edge_slider* slider, rhino
     return values::boundary(
         borrowed(result),
         [slide, toward](rhino_edge_slider& held) {
-            return values::require_main_thread().and_then([toward] { return values::decode_optional(borrowed(toward), values::point_of); }).and_then([&](std::optional<ON_3dPoint> at) {
+            return values::require_main_thread().and_then([toward] { return decode_optional(borrowed(toward), values::point_of); }).and_then([&](std::optional<ON_3dPoint> at) {
                 return held.visit([&](auto& active) { return active.slide(slide, at); });
             });
         },

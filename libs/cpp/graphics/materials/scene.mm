@@ -36,7 +36,7 @@
 #include <utility>
 #include <vector>
 
-#include "baking/bake.hpp"
+#include "bake.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/reconstruction/frames.h"

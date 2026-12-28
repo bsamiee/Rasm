@@ -17,7 +17,6 @@
 #include "display_lists.h"
 #include "display_lists.hpp"
 #include "motions.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/identities.h"
 #include "rows.hpp"
 
@@ -60,11 +59,12 @@ struct Scalar_walk {
 
     auto operator()(const rhino_range& scalars) const -> void { (*this)(slice(rows_.get().scalars, scalars)); }
 
-    auto operator()(const values::One_of<rhino_place, rhino_join, rhino_part, rhino_readout_run, rhino_state_style, rhino_sector, rhino_burst, rhino_image, rhino_rail_map> auto& row) const -> void {
+    auto operator()(const data::outcomes::One_of<rhino_place, rhino_join, rhino_part, rhino_readout_run, rhino_state_style, rhino_sector, rhino_burst, rhino_image, rhino_rail_map> auto& row) const
+        -> void {
         fields_of<rhino_place, rhino_paint>(row);
     }
 
-    auto operator()(const values::One_of<rhino_graduation, rhino_stop, rhino_field> auto& row) const -> void { fields_of<rhino_range>(row); }
+    auto operator()(const data::outcomes::One_of<rhino_graduation, rhino_stop, rhino_field> auto& row) const -> void { fields_of<rhino_range>(row); }
 
     auto operator()(const rhino_path& path) const -> void { (*this)(path.curve.places, path.samples, path.spans); }
 
@@ -89,7 +89,7 @@ struct Scalar_walk {
 
     auto operator()(const rhino_inset_model& model) const -> void { (*this)(model.edge, model.minimum, model.section, model.camera_axes); }
 
-    auto operator()(const values::One_of<rhino_geometry_primitive, rhino_shape, rhino_uuid, rhino_picture, rhino_inset_drawing, rhino_inset_texture> auto&) const -> void {}
+    auto operator()(const data::outcomes::One_of<rhino_geometry_primitive, rhino_shape, rhino_uuid, rhino_picture, rhino_inset_drawing, rhino_inset_texture> auto&) const -> void {}
 
     auto operator()(const Primitive& primitive) const -> void {
         (*this)(slice(rows_.get().gradients, primitive.fill));
@@ -100,7 +100,7 @@ private:
     template <typename... Nested>
     auto fields_of(const auto& row) const -> void {
         const auto& [... fields, last] = row;
-        const data::outcomes::Overloaded descend{[this](const values::One_of<rhino_scalar, Nested...> auto& field) { (*this)(field); }, [](const auto&) static {}};
+        const data::outcomes::Overloaded descend{[this](const data::outcomes::One_of<rhino_scalar, Nested...> auto& field) { (*this)(field); }, [](const auto&) static {}};
         (descend(fields), ..., descend(last));
     }
 

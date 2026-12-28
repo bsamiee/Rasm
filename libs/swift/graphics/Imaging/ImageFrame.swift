@@ -78,7 +78,7 @@ extension ImagingQueue {
     }
 
     @discardableResult public func export(
-        to url: URL, as encoding: ImageEncoding, over timeline: ImageTimeline = .still(), width: Int, height: Int, layout: StreamingPixelLayout? = nil, within memory: PixelBudget = .memory,
+        to url: URL, as encoding: ImageEncoding, over timeline: ImageTimeline = .still(), width: Int, height: Int, layout: BitmapLayout? = nil, within memory: PixelBudget = .memory,
         pace: scheduling_pace = scheduling_pace_shared, progress: (@Sendable (Double) async -> Void)? = nil, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
     ) async throws(RenderingError) -> [URL] {
         try timeline.requireFrames()
@@ -91,9 +91,8 @@ extension ImagingQueue {
             try await names.enumerated().async.forEach { index, name async throws(RenderingError) in
                 try RenderingError.checkCancellation()
                 _ = try await draw(ImageFrame(queue: self, timeline: timeline, index: index, eye: nil, texture: texture, pace: pace))?.completion()
-                try await RasterRevision(picture(rendered: texture).image()).export(
-                    to: staging.appending(component: name), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext,
-                    maximumStripBytes: max(4_194_304, width * layout.bytesPerPixel))
+                try await RasterRevision(picture(rendered: texture)).export(
+                    to: staging.appending(component: name), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext)
                 await progress?(Double(index + 1) / Double(names.count))
             }
             return names

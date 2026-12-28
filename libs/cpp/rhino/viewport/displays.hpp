@@ -19,11 +19,11 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "drawings.h"
 #include "frames.h"
 #include "modes.h"
 #include "picks.h"
-#include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
 #include "rhino/errors.hpp"
@@ -215,7 +215,7 @@ inline auto viewport_of(unsigned int serial, unsigned int document) -> std::opti
 }
 
 inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
-    return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
+    return data::outcomes::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
 }
 
 auto resolve_viewport(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
