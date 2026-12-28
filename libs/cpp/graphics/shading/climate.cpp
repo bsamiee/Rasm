@@ -70,7 +70,9 @@ auto swing(std::size_t month, double warmest) -> double { return std::cos(2.0 * 
 auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
     constexpr auto hottest = 6.9;
     constexpr auto brightest = 6.5;
-    constexpr auto damp_air = 1.15;
+    constexpr auto damp_air = 0.8;
+    constexpr auto leaning = 0.236;
+    constexpr auto open_air = 4.0;
     constexpr auto driest = 0.001;
     constexpr auto thawing = 4.0;
     constexpr auto freezing = 273.15;
@@ -127,7 +129,9 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
 
     const auto frozen = [&](double furthest) { return below((freezing - temperature - furthest) / double{climate.temperature_spread}); };
     const auto frosts = month_days * std::max(frozen(-range) - frozen(range), 0.0);
-    const auto damp = below(std::log(humidity / (1.0 - humidity)) - damp_air);
+    const auto swinging = std::clamp(std::hypot(double{climate.temperature_day}, double{climate.temperature_spread}) / open_air, 0.01, 1.0);
+    const auto odds = [](double share) static { return std::log(share / (1.0 - share)); };
+    const auto damp = below((odds(humidity) + leaning * swinging * swinging - odds(damp_air)) / swinging);
     const auto rained = std::clamp(double{climate.rain_days} / (months * month_days) * (1.0 + double{climate.rain_season} * bright), 0.0, 1.0);
     return lit
            + Sums{

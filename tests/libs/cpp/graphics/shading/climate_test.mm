@@ -137,6 +137,10 @@ TEST_CASE("The air alone keeps a face wet for as many hours as airports report o
     CHECK_THAT(hours(london), WithinRel(4427.0, 0.12));
     CHECK_THAT(hours(rome), WithinRel(3354.0, 0.12));
     CHECK_THAT(hours(isfahan), WithinRel(431.0, 0.12));
+    auto gallery = cellar;
+    gallery.humidity = 0.5F;
+    CHECK(hours(cellar) > 8000.0);
+    CHECK(hours(gallery) < 1.0);
 }
 
 TEST_CASE("The sun favors the south in the north and the north in the south, and never the east over the west", "[shading][climate]") {
