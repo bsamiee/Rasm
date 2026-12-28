@@ -159,7 +159,7 @@ struct Melt_front {
 
     // --- [SKIN]
 
-    const auto copied = [&] {
+    const auto copied = [&]() __attribute__((always_inline)) {
         constexpr float clear = 2.8e-5F;
         const Dual<2> touching = 1.0F + expm1(sink * (-1.0F / clear)) * releasing;
         const Dual<2> kept = freezing > 0.0F && filling.poured() ? exp(filling.time * (-1.0F / freezing)) * touching : touching;

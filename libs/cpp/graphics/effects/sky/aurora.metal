@@ -198,7 +198,8 @@ auto dissipated(const float energy, const float column) -> float {
     const float logarithm = metal::log(energy);
     const float4 powers(1.0F, logarithm, logarithm * logarithm, logarithm * logarithm * logarithm);
     const auto shape = [&](const uint index) { return metal::exp(metal::dot(dissipation[index], powers)); };
-    const auto lobe = [&](const uint index) { return shape(index) * metal::powr(column, shape(index + 1U)) * metal::exp(-shape(index + 2U) * metal::powr(column, shape(index + 3U))); };
+    const auto lobe = [&](const uint index)
+                          __attribute__((always_inline)) { return shape(index) * metal::powr(column, shape(index + 1U)) * metal::exp(-shape(index + 2U) * metal::powr(column, shape(index + 3U))); };
     return lobe(0U) + lobe(4U);
 }
 

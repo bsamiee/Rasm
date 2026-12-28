@@ -40,7 +40,7 @@ typedef struct SUBJECT(relief) material_lathe_checks {
     float run PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Length of one along the grain") USUAL(0.01F, 0.2F);
     float outward PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheets laid with that face up");
 #ifdef __METAL_VERSION__
-    auto opened(const Surface_location sheet, const float thickness, const uint key) const -> Lumen_sample;
+    auto opened(const Surface_location& sheet, const float thickness, const uint key) const -> Lumen_sample;
 #endif
 } material_lathe_checks;
 
@@ -107,7 +107,7 @@ typedef struct ROLE(substance, 0.5F) material_panel {
 
 // --- [SHEETS]
 
-[[gnu::always_inline]] inline auto material_lathe_checks::opened(const Surface_location sheet, const float thickness, const uint key) const -> Lumen_sample {
+inline auto material_lathe_checks::opened(const Surface_location& sheet, const float thickness, const uint key) const -> Lumen_sample {
     constexpr float deepest = 8.0F;
     const float usual = depth * (thickness - thinnest);
     const auto place = sheet.coordinates();

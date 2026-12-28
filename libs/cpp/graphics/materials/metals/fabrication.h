@@ -135,7 +135,7 @@ MEANING("Corner of its section as the bend springs back") inline auto material_p
         const auto rib = drawn_section(section, [&](const uint index) { return sprung(index); }, pitch);
         const Developed_section formed = rib.developed(across, 1.0F);
 
-        const auto buckled = [&] {
+        const auto buckled = [&]() __attribute__((always_inline)) {
             const float wave = 2.0F * formed.flat * buckle;
             const uint own = pcg(uint3(branch(seed, held.unit.own.element), formed.piece, as_type<uint>(ribs.row(metal::floor(across.value / pitch))))).x;
             const float4 draw = unit_draws(own);

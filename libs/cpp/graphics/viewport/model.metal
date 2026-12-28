@@ -50,7 +50,7 @@ struct Shown_point {
     viewport_identity identity;
     bool mirrored;
 
-    [[gnu::always_inline]] static auto of(const device viewport_body& body, const uint triangle, const float3 weights) -> Shown_point {
+    static auto of(const device viewport_body& body, const uint triangle, const float3 weights) -> Shown_point {
         const viewport::Placement placement = viewport::Placement::of(body);
         const uint first = 3U * triangle;
         const auto mixed = [&](const auto value) { return weights.x * value(first) + weights.y * value(first + 1U) + weights.z * value(first + 2U); };
@@ -160,7 +160,7 @@ static inline auto counted(const uint4 held, const uint body, const uint way, co
 
 static inline auto shown_body(const device uint* const shown, const uint instance) -> uint { return shown != nullptr ? shown[instance] : instance; }
 
-static inline auto unclipped(const viewport::View view, const float4 place) -> float4 {
+static inline auto unclipped(const viewport::View& view, const float4 place) -> float4 {
     const float4 clip = view.projection * place;
     return float4(clip.xy, 0.5F * clip.w, clip.w);
 }

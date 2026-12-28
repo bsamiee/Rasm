@@ -246,7 +246,7 @@ struct Zone_rings {
         return int3(2 * int(voussoir) + 1 - int(count), int(apart + ring + 4096U * spanned(ring, voussoir, brick).x), material_leaf_voussoir);
     }
 
-    [[gnu::always_inline]] auto brick(const uint ring, const uint index, const uint count, const uint number, const metal::float2x2 stated) const -> Unit_wedge {
+    auto brick(const uint ring, const uint index, const uint count, const uint number, const metal::float2x2 stated) const -> Unit_wedge {
         const float2 along = length * float2(float(index), float(index + 1U)) / float(count);
         const float2 through = float2(spanned(ring, index, number)) / float(headers(ring));
         const auto heights = [&](const float share) {
@@ -264,7 +264,7 @@ struct Zone_rings {
 // --- [FRAMES]
 
 MEANING("A place in a frame turned about the face of its wall, as a piece has one, which ends at its edges and closes on no tile") static inline auto turned_by(
-    const metal::float2x2 frame, const Surface_location at) -> Surface_location {
+    const metal::float2x2 frame, const Surface_location& at) -> Surface_location {
     const Surface_location turned = metal::float3x3(float3(frame[0], 0.0F), float3(frame[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
     return with<&Surface_location::sides>(turned, metal::array<metal::packed_float3, 2>{});
 }

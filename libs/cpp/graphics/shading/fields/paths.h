@@ -182,7 +182,7 @@ struct Space_arc {
         constexpr float3 nodes(0.1127016654F, 0.5F, 0.8872983346F);
         constexpr float3 weights(5.0F / 18.0F, 8.0F / 18.0F, 5.0F / 18.0F);
         const auto speed = [&](const float at) { return metal::length(metal::mix(control - start, end - control, at)); };
-        const auto until = [&](const float last) { return last * metal::dot(weights, float3(speed(last * nodes.x), speed(last * nodes.y), speed(last * nodes.z))); };
+        const auto until = [&](const float last) __attribute__((always_inline)) { return last * metal::dot(weights, float3(speed(last * nodes.x), speed(last * nodes.y), speed(last * nodes.z))); };
         return safe_div(until(t), until(1.0F), t);
     }
 };
@@ -340,7 +340,7 @@ struct Path_tree {
         return metal::any(up != 0.0F) && metal::dot(up, outward) <= 0x1p-10F;
     }
 
-    auto nearer(const float3 point, const Path_search search, const field_tree_leaf leaf, const uint index, const Path_place best) const -> Path_place {
+    auto nearer(const float3 point, const Path_search search, const field_tree_leaf& leaf, const uint index, const Path_place best) const -> Path_place {
         const auto met = [&] {
             const float seam = held->seam;
             const Space_arc arc = Space_arc::of(leaf);
@@ -457,12 +457,11 @@ typedef struct SUBJECT(form) field_stroke {
         const float2 cell = metal::select(at.point.xy, at.point.xy - repeat * metal::floor(at.point.xy / repeat), repeated);
         const float3 outward = at.normal();
         const Path_search search{enclosing ? INFINITY : within, width, outward};
-        const Stroke_place seen = fold(Steps<9U>(metal::any(repeated) ? 9U : 1U),
-            Stroke_place{float3(cell, at.point.z), Path_place::beyond(search.reach)},
-            [&](const uint index, const Stroke_place held) __attribute__((always_inline)) {
+        const Stroke_place seen =
+            fold(Steps<9U>(metal::any(repeated) ? 9U : 1U), Stroke_place{float3(cell, at.point.z), Path_place::beyond(search.reach)}, [&](const uint index, const Stroke_place held) {
                 const uint middle = (index + 4U) % 9U;
                 const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
-                const auto image = [&]() __attribute__((always_inline)) {
+                const auto image = [&]() {
                     const float3 point(cell + float2(step) * repeat, at.point.z);
                     const Path_place place = tree.nearest(point, search, Path_place::beyond(held.place.distance));
                     return place.found() ? Stroke_place{point, place} : held;

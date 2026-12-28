@@ -87,7 +87,7 @@ static inline auto symmetric(const Low_pass pass) { return Filter{-pass.reach(),
 struct Scanlines {
     metal::texture2d<float, metal::access::read> signal;
 
-    [[gnu::always_inline]] auto operator()(const int column, const int line) const -> float4 {
+    auto operator()(const int column, const int line) const -> float4 {
         const int2 extent = int2(texture_extent(signal));
         const int at = wrapped_index(shading_texture_wrap_periodic, column, extent.x);
         return signal.read(uint2(uint(at), uint(wrapped_index(shading_texture_wrap_periodic, line + (column - at) / extent.x, extent.y))));
@@ -98,7 +98,7 @@ struct Raster_clock {
     imaging_video_signal signal;
     float rate;
 
-    [[gnu::always_inline]] static auto of(const imaging_video_signal signal, const uint width) -> Raster_clock { return {signal, float(width) / signal.standard.raster.line}; }
+    static auto of(const imaging_video_signal signal, const uint width) -> Raster_clock { return {signal, float(width) / signal.standard.raster.line}; }
 
     // --- [BANDS]
 
@@ -229,11 +229,11 @@ struct Signal_line {
     int column;
     uint line;
 
-    [[gnu::always_inline]] auto read(const int at, const int lines = 0) const -> float4 { return signal(at, int(line) + lines); }
+    auto read(const int at, const int lines = 0) const -> float4 { return signal(at, int(line) + lines); }
 
     // --- [DRIVING]
 
-    [[gnu::always_inline]] auto driven(const int at) const -> float4 { return !metal::is_null_texture(drive.signal) && clock.seen(at, line) ? drive(at, int(line)) : float4(0.0F); }
+    auto driven(const int at) const -> float4 { return !metal::is_null_texture(drive.signal) && clock.seen(at, line) ? drive(at, int(line)) : float4(0.0F); }
 
     auto driven() const -> float {
         constexpr uint taps = 8U;
@@ -271,7 +271,7 @@ struct Signal_line {
 
 // --- [ENCODING]
 
-[[gnu::always_inline]] inline auto encoded(const imaging_video_band band, const thread Signal_line& at) -> float4 {
+inline auto encoded(const imaging_video_band band, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const float2 heading = bearing(band.axis);
     const metal::float2x2 basis(float2(-heading.y, heading.x), heading);
@@ -285,7 +285,7 @@ struct Signal_line {
 
 // --- [PATCHING]
 
-[[gnu::always_inline]] inline auto patched(const imaging_video_patch patch, const thread Signal_line& at) -> float4 {
+inline auto patched(const imaging_video_patch patch, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const auto between = clock.between();
     const auto pulled = [&](const int column) {
@@ -310,7 +310,7 @@ struct Signal_line {
 
 // --- [TRANSMISSION]
 
-[[gnu::always_inline]] inline auto transmitted(const imaging_video_channel channel, const thread Signal_line& at) -> float4 {
+inline auto transmitted(const imaging_video_channel channel, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const bool airborne = clock.signal.wiring == imaging_video_wiring_composite && (channel.carrier_noise > 0.0F || channel.echo > 0.0F || channel.beat > 0.0F);
     const float2 echo = channel.echo * bearing(channel.echo_phase);
@@ -336,7 +336,7 @@ struct Signal_line {
 
 // --- [DECODING]
 
-[[gnu::always_inline]] inline auto demodulated(const imaging_video_decoder decoder, const thread Signal_line& at) -> float4 {
+inline auto demodulated(const imaging_video_decoder decoder, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const bool shared = clock.signal.wiring == imaging_video_wiring_composite;
     const auto axes = clock.axes(at.line);
@@ -348,7 +348,7 @@ struct Signal_line {
     return float4(at.held(filter).w - (shared ? metal::dot(mixed.yz, axes(at.column)) : 0.0F), mixed.yzw);
 }
 
-[[gnu::always_inline]] inline auto decoded(const imaging_video_decoder decoder, const thread Signal_line& at) -> float4 {
+inline auto decoded(const imaging_video_decoder decoder, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const bool sequential = clock.sequential();
     const bool combs = sequential || (clock.signal.wiring != imaging_video_wiring_component && decoder.comb > 0.0F);
@@ -390,7 +390,7 @@ struct Head_pass {
     float lines MEANING("Lines since the pass began");
     uint number;
 
-    [[gnu::always_inline]] static auto of(const Raster_clock clock, const imaging_video_transport transport, const uint line, const float driving) -> Head_pass {
+    static auto of(const Raster_clock& clock, const imaging_video_transport transport, const uint line, const float driving) -> Head_pass {
         constexpr float slowest = 0.2F;
         const uint field = clock.field(line);
         const uint count = metal::max(transport.passes, 1U);
@@ -409,7 +409,7 @@ struct Head_pass {
 
     auto error(const imaging_video_transport transport) const -> float { return (1.0F - share) * (transport.head_step - 4.0F * share * transport.head_bow); }
 
-    auto color(const Raster_clock clock, const imaging_video_transport transport) const -> metal::float2x2 {
+    auto color(const Raster_clock& clock, const imaging_video_transport transport) const -> metal::float2x2 {
         const uint4 words = hashed(int4(int(number), 0, 1, 0), clock.lasting(Disturbance::hue));
         const auto left = [&](const float span) { return metal::exp(-lines / metal::max(span, FLT_EPSILON)); };
         const float turned = transport.head_hue * normal_quantile(unit_draws(words).x) * left(transport.head_hue_lines);
@@ -417,7 +417,7 @@ struct Head_pass {
     }
 };
 
-[[gnu::always_inline]] static inline auto dropout(const Raster_clock clock, const imaging_video_tape tape, const float rate, const int column, const uint line) -> uint {
+static inline auto dropout(const Raster_clock clock, const imaging_video_tape& tape, const float rate, const int column, const uint line) -> uint {
     constexpr uint bins = 4U;
     constexpr uint bins_per_lifetime = 16U;
     constexpr uint retained_lifetimes = 8U;
@@ -444,7 +444,7 @@ struct Head_pass {
         [](const uint state) { return (state & 1U) == 0U; });
 }
 
-[[gnu::always_inline]] inline auto recorded(const imaging_video_tape tape, const thread Signal_line& at) -> float4 {
+inline auto recorded(const imaging_video_tape& tape, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const float driving = at.driven(at.column).x;
     const float decay = metal::exp(-1.0F / metal::max(tape.emphasis_time * clock.rate, FLT_EPSILON));
@@ -465,7 +465,7 @@ struct Head_pass {
     return float4(heard, strength * at.read(at.column).yz + tape.chroma_noise * clock.density(tape.band.chroma[0]) * grain.zw, float(state == 2U));
 }
 
-[[gnu::always_inline]] inline auto played(const imaging_video_tape tape, const thread Signal_line& at) -> float4 {
+inline auto played(const imaging_video_tape& tape, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const imaging_video_transport transport = tape.transport;
     const float driving = at.driven();
@@ -515,14 +515,14 @@ struct Oscillators {
     float before MEANING("Mean level of the line before");
     bool heard MEANING("Whether a field pulse has reached the set");
 
-    [[gnu::always_inline]] static auto resting(const Raster_clock clock, const imaging_video_receiver receiver, const float before) -> Oscillators {
+    static auto resting(const Raster_clock& clock, const imaging_video_receiver receiver, const float before) -> Oscillators {
         const uint last = clock.fields() - 1U;
         const float lines = float(clock.field_lines(last));
         const uint turned = 4U * uint(int(receiver.horizontal_slip * 0x1p30F)) * (uint(clock.order(0U)) - clock.signal.standard.raster.lines);
         return {float(int(turned)) * 0x1p-32F, lines - 1.0F, lines, last, float2(sync_level, 0.0F), clock.burst(), before, false};
     }
 
-    [[gnu::always_inline]] auto running(const Raster_clock clock, const imaging_video_receiver receiver) const -> Oscillators {
+    auto running(const Raster_clock& clock, const imaging_video_receiver receiver) const -> Oscillators {
         const auto lasting = [&](const float swept) { return float(clock.field_lines(uint(swept))) + receiver.vertical_slip; };
         const float round = float(clock.signal.standard.raster.lines) + float(clock.fields()) * receiver.vertical_slip;
         const ulong ticks = ulong(metal::max(round, 1.0F) * float(ticks_per_line));
@@ -562,14 +562,14 @@ struct Oscillators {
         };
     }
 
-    [[gnu::always_inline]] auto row(const Raster_clock clock, const float roll) const -> int {
+    auto row(const Raster_clock clock, const float roll) const -> int {
         const float lines = float(clock.field_lines(field));
         const float place = metal::floor(down + roll * lines + 0.5F);
         const int within = int(place - lines * metal::floor(place / lines)) - int(clock.top(field));
         return within >= 0 ? within * int(clock.fields()) + int(clock.parity(field)) : -1;
     }
 
-    [[gnu::always_inline]] auto color(const Raster_clock clock, const imaging_video_receiver receiver) const -> float2 {
+    auto color(const Raster_clock& clock, const imaging_video_receiver receiver) const -> float2 {
         const float2 wanted = clock.burst();
         const float strength = metal::length(burst);
         const float share = strength / burst_level;
@@ -630,7 +630,7 @@ template <typename Read>
     };
     const auto outlined = [&](const float3 level) {
         const float2 reach = float2(camera.detail_time / raster.picture, step.y);
-        const auto luma = [&](const float2 offset) { return metal::dot(rec601_luma_weights, taken(center + offset)); };
+        const auto luma = [&](const float2 offset) __attribute__((always_inline)) { return metal::dot(rec601_luma_weights, taken(center + offset)); };
         const float around = 0.25F * (luma(float2(reach.x, 0.0F)) + luma(float2(-reach.x, 0.0F)) + luma(float2(0.0F, reach.y)) + luma(float2(0.0F, -reach.y)));
         return level + camera.detail * (metal::dot(rec601_luma_weights, level) - around);
     };

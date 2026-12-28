@@ -41,7 +41,7 @@ typedef struct SUBJECT(joints) material_split {
     float crossings PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of crossings that tore along one of their two folds, and of folds that tore in from the edge of the sheet") USUAL(0.0F, 0.9F);
     float baring PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the body one rim bares, the other staying clean, now on this side and now on that") USUAL(0.0F, 0.001F);
 #ifdef __METAL_VERSION__
-    auto opened(const thread Creased_sheet& sheet, const Surface_location at, const Dual<2> edge, const uint field) const -> Split_opening;
+    auto opened(const thread Creased_sheet& sheet, const Surface_location& at, const Dual<2> edge, const uint field) const -> Split_opening;
 #endif
 } material_split;
 
@@ -162,14 +162,14 @@ MEANING("Breaks the face over a share of the surface, its tufts standing out of 
     return metal::max(share.value, loosened) > slightest ? torn() : held;
 }
 
-MEANING("Nearest of an opening along the nearest fold, one in from the edge and one at its crossing, where one of the two folds gives way") [[gnu::always_inline]] inline auto material_split::opened(
-    const thread Creased_sheet& sheet, const Surface_location at, const Dual<2> edge, const uint field) const -> Split_opening {
+MEANING("Nearest of an opening along the nearest fold, one in from the edge and one at its crossing, where one of the two folds gives way") inline auto material_split::opened(
+    const thread Creased_sheet& sheet, const Surface_location& at, const Dual<2> edge, const uint field) const -> Split_opening {
     constexpr float clean = 0.12F;
     constexpr float farthest = 64.0F;
     const Nearest_crease near = sheet.nearest;
     const float side = width > 0.0F ? undulation(at, 2.0F * length, branch(field, 1U)).value : 0.0F;
     const auto chance = [](const float wanted) { return normal_quantile(metal::clamp(wanted, FLT_EPSILON, 1.0F - FLT_EPSILON)); };
-    const auto nearer = [&](const Split_opening before, const Dual<2> off, const Dual<2> gaping) __attribute__((always_inline)) -> Split_opening {
+    const auto nearer = [&](const Split_opening& before, const Dual<2> off, const Dual<2> gaping) -> Split_opening {
         const Dual<2> breadth = max(gaping, 0.0F) * width;
         const Dual<2> outside = ::length(off, max(-gaping, 0.0F) * (0.5F * length)) - breadth * 0.5F;
         const float rim = baring * (off.value * side > 0.0F ? 1.0F : clean);
@@ -213,8 +213,8 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
 
     const float distance = metal::abs(near.away.value);
     const float pixel = at.footprint();
-    const auto nearing = [&](const float reach) { return exp(squared(near.away * (1.0F / reach)) * -0.5F); };
-    const auto accompanied = [&] {
+    const auto nearing = [&](const float reach) __attribute__((always_inline)) { return exp(squared(near.away * (1.0F / reach)) * -0.5F); };
+    const auto accompanied = [&]() __attribute__((always_inline)) {
         const auto own = with<&material_strands::seed>(companions, branch(companions.seed, near.name));
         const auto beside = [&](const int way) { return own.relief(Strand_guide{near.run[way], near.away, false}); };
         const Dual<2> lines = beside(0) * (1.0F - near.turned) + (near.turned > 0.0F ? beside(1) * near.turned : Dual<2>());
@@ -236,7 +236,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     const Dual<2> rim = kink > 0.0F && distance < farthest * metal::max(kink, pixel) ? kinked() : Dual<2>();
 
     const Split_opening torn = split.opened(folds.count > 0U ? folded : found, at, held.edge, branch(seed, ~0U));
-    const auto sound = [](const Dual<2> lines, const float deepest, const float wear) { return 1.0F - wear * metal::saturate(safe_div(lines.value, deepest)); };
+    const auto sound = [](const Dual<2> lines, const float deepest, const float wear) __attribute__((always_inline)) { return 1.0F - wear * metal::saturate(safe_div(lines.value, deepest)); };
     const float whole =
         (1.0F - found.strain) * sound(fallen, creases.depth, crease_wear) * sound(lined, companions.depth, companion_wear) * (1.0F - crossing_wear * found.crossing) * (1.0F - torn.bared);
     const float spread = metal::length(float2(face.spread, pixel));
@@ -273,9 +273,9 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     const Dual<2> line = outline.field != 0U ? -outline.edge(at) : Dual<2>(INFINITY);
     const Dual<2> nearest = share > 0.0F && size > 0.0F ? min(line, around()) : line;
 
-    const auto torn = [&]() -> Surface_state {
+    const auto torn = [&]() __attribute__((always_inline)) -> Surface_state {
         const float shown = bevel * (0.5F + 0.5F * pull);
-        const auto stepped = [&] {
+        const auto stepped = [&]() __attribute__((always_inline)) {
             const Dual<2> across = plane_axis(at, float2(-metal::sin(stepping), metal::cos(stepping)));
             const float lean = metal::dot(nearest.slope, across.slope) / metal::length_squared(across.slope);
             return nearest + sin(across * (math_tau / step)) * (lean * step / math_tau);
@@ -285,7 +285,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         const Dual<2> breadth = shown > 0.0F ? uneven(laid, bevel_reach * bevel, unevenness, branch(seed, 3U)).without_unresolved_variance() * shown : Dual<2>();
         const Dual<2> kept = shape_coverage(-distance);
         const Dual<2> left = 1.0F - (1.0F - (shown > 0.0F ? saturate(distance / breadth) : kept)) * depth;
-        const auto standing = [&] {
+        const auto standing = [&]() __attribute__((always_inline)) {
             const auto own = with<&material_strands::seed>(fibers, branch(fibers.seed, seed));
             return own.sampled(straight_guide(at, grain, held.period)).coverage() * metal::saturate(1.0F + distance.value / fringe) * (1.0F - kept.value);
         };
@@ -294,7 +294,9 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         const Surface_state broken = face(held, bared, bared.value, branch(seed, 4U));
         const shading_surface_properties sheet = broken.surface;
         const bool divides = sheet.thin_wall >= 1.0F && sheet.conductor.a <= 0.0F && sheet.transmission.a <= 0.0F && left.value < 1.0F;
-        const auto thinned = [&] { return shading::repigmented(sheet, [&](const Pigment own) { return own * metal::max(metal::mix(left.value, loose, past), thinnest); }); };
+        const auto thinned = [&]() __attribute__((always_inline)) {
+            return shading::repigmented(sheet, [&](const Pigment own) { return own * metal::max(metal::mix(left.value, loose, past), thinnest); });
+        };
         const auto surface = with<&shading_surface_properties::opacity, &shading_surface_properties::thickness>(
             divides ? thinned() : sheet, sheet.opacity * (depth < 1.0F ? 1.0F : kept.value + past), sheet.thickness * left.value);
         const Dual<2> lip = lift > 0.0F ? exp(-max(distance, 0.0F) / curl) * kept * lift : Dual<2>();

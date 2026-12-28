@@ -61,7 +61,7 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
 
 // --- [CEMENT]
 
-inline auto material_cement::set(const material_matrix matrix, const float gained, const float3 tint) const -> material_matrix {
+[[gnu::always_inline]] inline auto material_cement::set(const material_matrix matrix, const float gained, const float3 tint) const -> material_matrix {
     constexpr float water_stated = 0.5F;
     constexpr float hydration_stated = 0.8F;
     constexpr float gel_scattering = 0.05F;
@@ -108,7 +108,7 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
         .aggregate = aggregate,
         .exposure = with<&material_exposure::debonding>(exposure, face.state.unit.sawn == 0U ? exposure.debonding * face.state.unit.broken.value : 0.0F)
     };
-    const auto trapped = [&]() -> Matrix_face {
+    const auto trapped = [&]() __attribute__((always_inline)) -> Matrix_face {
         const float left = metal::mix(1.0F, metal::exp2(-aggregate.packing.effort / halving), 1.0F - held_air);
         const float volume = metal::min(air.volume * left * lognormal(form.variety, face.draw != 0U ? face.standard : lift.standard), 0.9F);
         const Packed hole = with<&material_packing::volume, &material_packing::seed>(air, volume, branch(air.seed, face.draw)).pores(face.state.stock);

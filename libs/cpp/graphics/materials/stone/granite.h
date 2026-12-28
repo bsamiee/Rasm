@@ -95,7 +95,8 @@ struct Crystal_section {
 
 // --- [PARTING]
 
-static inline auto sample_parting(const material_crystal_planes planes, const Crystallite crystal, const float3 axis, const Dual<3> mottle, const Surface_location at) -> Parting {
+[[gnu::always_inline]] static inline auto sample_parting(const material_crystal_planes planes, const Crystallite crystal, const float3 axis, const Dual<3> mottle, const Surface_location at)
+    -> Parting {
     const float opening = 0.5F * planes.width;
     const float mean = metal::min(safe_div(opening, planes.pitch), 0.5F);
     const auto split = [&] {
@@ -108,7 +109,8 @@ static inline auto sample_parting(const material_crystal_planes planes, const Cr
 
 // --- [CRYSTAL_SECTIONS]
 
-static inline auto sample_crystal_section(const material_granite_phase phase, const Crystallite crystal, const Surface_location at, const shading_surface_properties blank) -> Crystal_section {
+[[gnu::always_inline]] static inline auto sample_crystal_section(const material_granite_phase phase, const Crystallite crystal, const Surface_location at, const shading_surface_properties blank)
+    -> Crystal_section {
     constexpr uint tone_octaves = 4U;
     const auto mineral = phase.mineral;
     const float pixel = at.footprint();
@@ -116,7 +118,7 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
     const float2 cores = 0.5F + (crystal.draw.zw - 0.5F) * metal::rsqrt(crystal.population);
     const material_crystal_grain grain = mineral.grain;
     const float3 stretch(safe_div(1.0F, grain.length), 1.0F, 1.0F);
-    const auto mottled = [&] {
+    const auto mottled = [&]() __attribute__((always_inline)) {
         constexpr float deviation = 0.5F;
         const auto axes = metal::transpose(metal::float3x3(crystal.frame[0] * stretch.x, crystal.frame[1], crystal.frame[2]));
         const Surface_location within{crystal.local * stretch, axes * at.dx, axes * at.dy};
@@ -149,7 +151,7 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
         .edge = distinct ? edge : Dual<2>(-FLT_MAX),
         .breadth = phase.growth.habit.size
     };
-    const auto lustrous = [&] {
+    const auto lustrous = [&]() __attribute__((always_inline)) {
         const float spread = roughness_variance(mineral.luster_roughness);
         const float3 planes = metal::normalize(float3(broad.turn, cross.turn, 1.0F));
         const Facet mirrors = crystal.facet(planes, ior - metal::sqrt(ior * ior - 1.0F) + metal::sqrt(spread), at);
@@ -169,11 +171,11 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
 
 // --- [MINERAL_PHASES]
 
-inline auto material_granite::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_granite::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state sawn = slabs(held);
     const Rock_place place = veined(motions, veins, sawn);
     const auto grown_at = [&](const Surface_location at) {
-        const auto banded = [&] {
+        const auto banded = [&]() __attribute__((always_inline)) {
             const Layer deposit = layering.graded_layer(layering.restored(at), foliation);
             return Crystal_setting{deposit.normal, banding * log(max(deposit.grade[0], FLT_EPSILON)), layering.attitude()[0]};
         };
@@ -184,7 +186,7 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
             at,
             banding > 0.0F ? banded() : growth.setting(),
             bare,
-            [&](const Crystal_section before, const Crystallite crystal, const Dual<2> share) {
+            [&](const Crystal_section before, const Crystallite crystal, const Dual<2> share) __attribute__((always_inline)) {
                 const Crystal_section next = sample_crystal_section(phases[crystal.phase], crystal, at, sawn.surface);
                 const Crystal_section most = share.value > 0.5F ? next : before;
                 return share.value < 1.0F

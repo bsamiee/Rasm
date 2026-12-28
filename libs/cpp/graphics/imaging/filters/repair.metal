@@ -107,7 +107,7 @@ inline auto known_texel(const metal::texture2d<float, metal::access::read> level
 
 inline auto straight(const float4 weighed) -> float3 { return weighed.rgb / metal::max(weighed.a, FLT_MIN); }
 
-inline auto staged(const float3 light, const imaging_repair repair) -> float3 {
+[[gnu::always_inline]] inline auto staged(const float3 light, const imaging_repair repair) -> float3 {
     const float3 amount = metal::abs(light);
     switch (repair.stage) {
     case imaging_repair_stage_light:
@@ -119,7 +119,7 @@ inline auto staged(const float3 light, const imaging_repair repair) -> float3 {
     }
 }
 
-inline auto unstaged(const float3 level, const imaging_repair repair) -> float3 {
+[[gnu::always_inline]] inline auto unstaged(const float3 level, const imaging_repair repair) -> float3 {
     const float3 amount = metal::abs(level);
     switch (repair.stage) {
     case imaging_repair_stage_light:

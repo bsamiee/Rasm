@@ -186,7 +186,7 @@
         const float2 moved = step * midway(path.at, -step, velocity);
         return Path{path.at - moved, path.length + metal::length(moved * float2(domain.texel_size)), span_level(metal::length(moved))};
     };
-    const auto weight = [&](const Path path) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
+    const auto weight = [&](const Path path) __attribute__((always_inline)) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
     const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], domain, path.at, path.level); };
     const auto planes = [&](const auto plane) { return collected<imaging_relief_planes>([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }); };
     const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });

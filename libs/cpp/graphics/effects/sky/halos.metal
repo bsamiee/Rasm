@@ -63,7 +63,7 @@ struct Crystal_ray {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto advanced(const Sphere_waves held, const float order, const float3 size, const float3 index, const float cosine) -> Sphere_waves {
+[[gnu::always_inline]] auto advanced(const Sphere_waves held, const float order, const float3 size, const float3 index, const float cosine) -> Sphere_waves {
     const float3 last = size + 4.0F * metal::powr(size, 1.0F / 3.0F) + 2.0F;
     const auto live = order <= last;
     const float3 inner = order / (index * size);
@@ -224,7 +224,7 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
     const float2 height = bearing(ice.elevation);
     const float3 sun(height.x, height.y, 0.0F);
     const float3 incident = -sun * frame;
-    const auto struck = [&](const uint face) { return prism.area(face) * metal::max(-metal::dot(prism.normal(face), incident), 0.0F); };
+    const auto struck = [&](const uint face) __attribute__((always_inline)) { return prism.area(face) * metal::max(-metal::dot(prism.normal(face), incident), 0.0F); };
     const float section = fold(Steps<Prism::faces>(), 0.0F, [&](const uint face, const float held) { return held + struck(face); });
     const uint entry = weighted_index(Steps<Prism::faces>(), chance.w, section, struck);
     const float3 normal = prism.normal(entry);

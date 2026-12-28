@@ -17,8 +17,8 @@ typedef struct SUBJECT(light) effect_bokeh {
     float rim PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light a bright rim adds") USUAL(0.0F, 1.0F);
     float rim_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius that rim takes") USUAL(0.1F, 0.4F);
 #ifdef __METAL_VERSION__
-    MEANING("Light of a disc of this radius at an offset from its middle, by channel, with what it covers. The place runs from -1 to 1 over the frame")
-    [[gnu::always_inline]] auto operator()(const float2 offset, const float radius, const float ramp, const float2 place) const -> float4 {
+    MEANING("Light of a disc of this radius at an offset from its middle, by channel, with what it covers. The place runs from -1 to 1 over the frame") auto operator()(
+        const float2 offset, const float radius, const float ramp, const float2 place) const -> float4 {
         const float2 oblique = clipping * radius * place;
         const auto outlines = iris_outline(iris);
         const auto weights = iris_weights(iris, fringe);

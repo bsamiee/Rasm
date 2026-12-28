@@ -205,7 +205,7 @@ typedef struct imaging_contours {
 
 template <typename Read>
 [[gnu::always_inline]] inline auto edge_matted(const Read read, const float2 at, const imaging_edge_matte edge) -> float4 {
-    const auto slope = [&]() __attribute__((always_inline)) {
+    const auto slope = [&]() {
         const auto level = [&](const float2 point) __attribute__((always_inline)) { return luminance(read(point), float3(edge.matte.luminance)); };
         const auto across = [&](const float2 axis) __attribute__((always_inline)) { return level(at + edge.reach * axis) - level(at - edge.reach * axis); };
         const float down = across(float2(1.0F, 1.0F));

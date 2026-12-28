@@ -27,7 +27,7 @@ typedef struct SUBJECT(joints) material_sheet_contact {
 #ifdef __METAL_VERSION__
     auto kind(const uint index, const uint seed) const -> material_patches;
 
-    auto met(const Surface_state held, const Surface_location own, const uint seed, const Dual<2> tented = 0.0F, const bool stuck = true) const -> struct Sheet_rest;
+    auto met(const Surface_state& held, const Surface_location& own, const uint seed, const Dual<2> tented = 0.0F, const bool stuck = true) const -> struct Sheet_rest;
 #endif
 } material_sheet_contact;
 
@@ -70,7 +70,7 @@ inline auto material_sheet_contact::kind(const uint index, const uint seed) cons
     return with<&material_patches::seed>(stated, branch(branch(seed, 2U), index) + stated.seed);
 }
 
-[[gnu::always_inline]] inline auto material_sheet_contact::met(const Surface_state held, const Surface_location own, const uint seed, const Dual<2> tented, const bool stuck) const -> Sheet_rest {
+inline auto material_sheet_contact::met(const Surface_state& held, const Surface_location& own, const uint seed, const Dual<2> tented, const bool stuck) const -> Sheet_rest {
     constexpr float parting = 2.0e-5F;
     constexpr float surest = 4.0F;
     const bool spans = stuck && drawing * held.surroundings.finest > 0.0F;
@@ -96,7 +96,7 @@ inline auto material_sheet_contact::kind(const uint index, const uint seed) cons
     const float laid = thickness > 0.0F ? thickness : second.surface.thickness;
     const bool shaped = outline.field != 0U;
     const Dual<2> inside = shaped ? ragged_edge(held.site, raggedness, branch(seed, 1U)) - outline.edge(held.site) : Dual<2>(INFINITY);
-    const auto turned = [&] {
+    const auto turned = [&]() __attribute__((always_inline)) {
         const Dual<2> lip = saturate(inside / laid);
         return laid * (sqrt(max(lip * (2.0F - lip), 0x1p-12F)) - smoothstep(roll, roll + 2.0F * laid, inside));
     };

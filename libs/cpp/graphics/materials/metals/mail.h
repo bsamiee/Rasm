@@ -315,7 +315,8 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
     const bool draped = fall.stated() || length > 0.0F;
     const Repeating_lattice lattice = repeating(spacings()[0], draped || around.stated() ? Pattern_period() : held.period.on(held.stock));
     const metal::float2x2 axes = metal::transpose(lattice.stated);
-    const auto guided = [&](const material_guide& guide, const int axis) { return guide.stated() ? guide(held.stock).without_unresolved_variance() : plane_axis(held.stock, axes[axis]); };
+    const auto guided = [&](const material_guide& guide, const int axis)
+                            __attribute__((always_inline)) { return guide.stated() ? guide(held.stock).without_unresolved_variance() : plane_axis(held.stock, axes[axis]); };
     const Dual<2> course = guided(around, 0);
     const Dual<2> drop = guided(fall, 1);
     const auto spreading = [&]() -> float2 {
@@ -339,7 +340,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
         const Dual<2> below_of = (across - site.y) * scale.y;
         const metal::float2x2 pixels = inverted(metal::transpose(metal::float2x2(right_of.slope, below_of.slope)));
         const float3 bends = held.stock.normal() * held.stock.curvature;
-        const auto proud = [&](const float2 beside) {
+        const auto proud = [&](const float2 beside) __attribute__((always_inline)) {
             const float2 away = pixels * beside;
             return -0.5F * metal::dot(bends, float3(away.x * away.x, 2.0F * away.x * away.y, away.y * away.y));
         };
@@ -373,7 +374,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
                 .key = words.x
             };
         };
-        const auto within = [&](const material_link own, const Link_pose pose, const float2 at, const float margin) __attribute__((always_inline)) {
+        const auto within = [&](const material_link& own, const Link_pose pose, const float2 at, const float margin) {
             const float2 half_extent = own.extent();
             const float2 bounds(half_extent.x, half_extent.y * pose.lean.x + 0.5F * own.wire.thickness * metal::abs(pose.lean.y));
             return own.radius > 0.0F && metal::all(metal::abs(at) < bounds * (1.0F + farthest * irregularity) + own.join.swell * own.wire.width + margin);
@@ -405,7 +406,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
 
             const material_link_join join = own.join;
             const float half_lap = 0.5F * join.length;
-            const auto lapped = [&] {
+            const auto lapped = [&]() __attribute__((always_inline)) {
                 const float blunt = metal::min(0.9F * join.broad(own.wire.width), half_lap);
                 const Dual<2> beyond = max(beside - (half_lap - blunt), 0.0F);
                 const Dual<2> tongue = mix(::length(beyond, offset), beyond + abs(offset), Dual<2>(join.point)) - blunt;

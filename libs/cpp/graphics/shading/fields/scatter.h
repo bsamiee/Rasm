@@ -238,7 +238,7 @@ struct Scatter {
 
     auto margin() const -> float { return metal::abs(settings.attraction) + settings.wander + (settings.lifetime > 0.0F ? settings.launch + metal::length(float2(settings.fall)) : 0.0F); }
 
-    [[gnu::always_inline]] auto lattice(const int stratum) const -> Scatter_lattice {
+    auto lattice(const int stratum) const -> Scatter_lattice {
         const int strata = int(levels()) - start();
         const int behind = layers() > 1 ? layers() - 1 - (stratum - start()) / strata : 0;
         const int level = layers() > 1 ? start() + (stratum - start()) % strata : stratum;
@@ -277,7 +277,7 @@ struct Scatter {
         };
         const float open = offset.z < settings.density ? place.share(raw) : 0.0F;
         const float2 site = open <= 0.0F ? raw : level.margin == 0.0F ? place(raw) : moved();
-        const auto standing = [&](const float excess, const Scatter_numbers there) __attribute__((always_inline)) -> Scatter_element {
+        const auto standing = [&](const float excess, const Scatter_numbers there) -> Scatter_element {
             const float2 ends = tails(level.depth);
             const float tail = metal::mix(ends.x, ends.y, draws.w);
             const uint4 second = pcg(words);
@@ -294,7 +294,7 @@ struct Scatter {
             const float held = settings.fade > 0.0F ? metal::saturate(excess / settings.fade) : 1.0F;
             return {float4(1.0F - places.zw, draw.zw), site, radius, scaled.y * kept * kept, -0.5F * metal::log2(tail), held * envelope * level.share, age, words.x};
         };
-        const auto entered = [&]() __attribute__((always_inline)) {
+        const auto entered = [&]() {
             const Scatter_numbers there = read(settings, site);
             const float excess = there.density * open - offset.z;
             return excess > 0.0F ? standing(excess, there) : Scatter_element{};
@@ -321,7 +321,7 @@ struct Scatter {
 
     // --- [EXPECTATIONS]
 
-    [[gnu::always_inline]] auto most(const Scatter_lattice level) const -> float2 {
+    auto most(const Scatter_lattice level) const -> float2 {
         const float2 ends = tails(level.depth);
         const auto largest = [&](const Distribution law, const float correlation) { return law(correlation >= 1.0F ? ends.x : correlation <= -1.0F ? 1.0F - ends.y : 0.0F); };
         const float2 limits = metal::max(float2(settings.size, settings.gain), 0.0F) * metal::exp2(metal::abs(float2(settings.variation)));
@@ -337,7 +337,7 @@ struct Scatter {
         return (risen(filled.x) - risen(filled.y)) * (settings.lifetime > 0.0F ? M_2_PI_F : 1.0F);
     }
 
-    [[gnu::always_inline]] auto moments(const Scatter_lattice level) const -> float2 {
+    auto moments(const Scatter_lattice level) const -> float2 {
         const float2 stops = M_LN2_F * float2(2.0F, 1.0F) * float2(settings.variation);
         const float2 spread = safe_div(metal::sinh(stops), stops, float2(1.0F));
         const auto ranked = [&](const float tail) {
@@ -369,8 +369,7 @@ struct Scatter {
 
     // --- [TRAVERSAL]
 
-    [[gnu::always_inline]] static auto window(
-        const Scatter_lattice level, const float2 at, const float2 low, const float2 high, const float jitter, const float2 axis = float2(0.0F), const float width = 0.0F) -> Band {
+    static auto window(const Scatter_lattice level, const float2 at, const float2 low, const float2 high, const float jitter, const float2 axis = float2(0.0F), const float width = 0.0F) -> Band {
         const float2 point = (at - level.origin) / level.cell - 0.5F;
         const float margin = 0.5F * jitter + level.margin / level.cell;
         const int2 first = int2(metal::ceil(metal::nextafter(point + low / level.cell - margin, float2(-INFINITY))));
@@ -399,7 +398,7 @@ struct Scatter {
 
     template <uint Most = shading_scatter_visits, typename T, typename Reach, typename Read, typename Paint>
     [[gnu::always_inline]] auto fold(const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint, const float area = 0.0F) const -> T {
-        const auto opened = [&](const uint stratum) __attribute__((always_inline)) {
+        const auto opened = [&](const uint stratum) {
             const Scatter_lattice whole = lattice(start() + int(stratum));
             return window(with<&Scatter_lattice::share>(whole, whole.share * resolved(whole, area)), at, reach, finest);
         };
@@ -507,7 +506,7 @@ template <typename Read>
         const Dual<2> rim = (1.0F - smoothstep(element.size - width - 0.5F * pixel, element.size + 0.5F * pixel, apart)) * metal::saturate(safe_div(element.size, pixel, 1.0F));
         return with<&Dual<2>::value, &Dual<2>::variance>(rim, covered, covered * (1.0F - covered) * metal::saturate(1.0F - safe_div(width, pixel)));
     };
-    const auto averaged = [&](const Topmost held, const Scatter_lattice level, const float count) __attribute__((always_inline)) {
+    const auto averaged = [&](const Topmost& held, const Scatter_lattice level, const float count) {
         const float2 moments = drawn.moments(level);
         const float gain = moments.y * metal::max(elements.gain, 0.0F);
         const float side = metal::max(elements.size, 0.0F);
@@ -522,7 +521,7 @@ template <typename Read>
         0.0F,
         Scatter_plain{},
         beneath,
-        [&](const Topmost held, const Scatter_element element, const float2 offset, const Scatter_lattice) {
+        [&](const Topmost& held, const Scatter_element element, const float2 offset, const Scatter_lattice) {
             const Dual<2> rim = rimmed(element, offset);
             const Dual<2> open = held.bare * (1.0F - rim * metal::saturate(element.gain * element.share));
             return rim.value > 0.0F ? Topmost{element, open} : held;

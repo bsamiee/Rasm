@@ -171,7 +171,7 @@ struct Prepared_pages {
             const Page_place found = prepared(from, point);
             const auto lanes = image_duals(map, imaging_relief_domain{packed_float2(1.0F), shading_texture_wrap_clamp, shading_texture_wrap_clamp}, found.at);
             const metal::float2x2 density(float2(1.0F / found.texel.x, 0.0F), float2(0.0F, 1.0F / found.texel.y));
-            return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(density); });
+            return collected<4>([&](const uint lane) __attribute__((always_inline)) { return lanes[lane].pulled_back(density); });
         };
         const auto fine = read(below);
         const auto between = [&]() __attribute__((always_inline)) {
@@ -185,10 +185,10 @@ struct Prepared_pages {
     [[gnu::always_inline]] auto seen(const Texture map, const Surface_location over) const -> metal::array<Dual<2>, 4> {
         const metal::float2x2 steps(over.dx.xy, over.dy.xy);
         const auto lanes = duals(map, over.point.xy, level_of(steps));
-        return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(steps); });
+        return collected<4>([&](const uint lane) __attribute__((always_inline)) { return lanes[lane].pulled_back(steps); });
     }
 
-    auto relief(const metal::texture2d<float, metal::access::sample> heights, const Surface_location over, const float radius) const -> Dual<2> {
+    auto relief(const metal::texture2d<float, metal::access::sample> heights, const Surface_location& over, const float radius) const -> Dual<2> {
         return duals(heights, over.point.xy, metal::max(level_of(metal::float2x2(over.dx.xy, over.dy.xy)), level_of(radius)))[0];
     }
 };
@@ -211,7 +211,7 @@ static inline auto footprint_along(const metal::float2x2 steps, const float fine
     return metal::float2x2(float2(metal::max(metal::abs(metal::determinant(steps)) / height, least), 0.0F), float2(metal::dot(right, down) / height, height));
 }
 
-static inline auto listed_point(const Surface_location at, const uint target, const uint entry, const material_sampled_object own, const float coverage) -> material_point {
+static inline auto listed_point(const Surface_location& at, const uint target, const uint entry, const material_sampled_object own, const float coverage) -> material_point {
     return {packed_float3(at.point), packed_float3(float3(at.dx.x, at.dy.xy)), target, entry, own.object, own.instance, own.face, coverage};
 }
 

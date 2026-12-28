@@ -130,7 +130,7 @@ struct Layer_ray {
         const shading::Face face = light.seen_from(point);
         const float3 toward = safe_normalize(face.middle);
         const float3 arriving = shading::Lamps<1U, const device shading_light*>{lamp, 1U}.irradiance(point, toward);
-        const auto deviation = [&](const float3 axis) {
+        const auto deviation = [&](const float3 axis) __attribute__((always_inline)) {
             const float share = safe_div(light.round() ? 0.5F : metal::rsqrt(3.0F), metal::max(metal::length(face.middle), metal::length(axis)));
             return turned * share * (axis - metal::dot(axis, toward) * toward);
         };
@@ -160,7 +160,7 @@ struct Layer_finish {
         const float radius = metal::length(point);
         const float2 place = point * relief.grain;
         const float2 leaned = point * rotation(relief.angle);
-        const auto wavy = [&](const auto phase, const auto rate) { return metal::cos(phase) * sinc(pixel * rate / math_tau); };
+        const auto wavy = [&](const auto phase, const auto rate) __attribute__((always_inline)) { return metal::cos(phase) * sinc(pixel * rate / math_tau); };
         const auto waved = [&] {
             const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN)) + math_tau * relief.circles * radius;
             const float along = metal::length(float2(relief.arms, relief.winding * M_LOG2E_F + math_tau * relief.circles * radius)) / metal::max(radius, pixel);
@@ -184,7 +184,7 @@ struct Layer_finish {
                + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
     }
 
-    [[gnu::always_inline]] static auto split(const thread effect_layer_foil& foil, const metal::float3x3 frame, const float angle, const Layer_ray ray) -> float3 {
+    static auto split(const thread effect_layer_foil& foil, const metal::float3x3 frame, const float angle, const Layer_ray ray) -> float3 {
         constexpr float faintest = 3.5F;
         constexpr float sharpest = 0x1p-16F;
         const auto grooves = rotation(angle);
@@ -215,7 +215,7 @@ struct Layer_finish {
         return metal::abs(across.y) < faintest * along ? parted() : float3(0.0F);
     }
 
-    [[gnu::always_inline]] auto grooved(const metal::float3x3 frame, const device shading_light* const lamps, const float3 point) const -> float3 {
+    auto grooved(const metal::float3x3 frame, const device shading_light* const lamps, const float3 point) const -> float3 {
         const effect_layer_foil foil = record.foil;
         const float2 place = (at.site.local() - float2(foil.center)) / foil.span;
         const float angle = math_tau * (foil.turn + turned(foil.relief, place, at.site.pixel / foil.span, foil.seed));
@@ -229,7 +229,7 @@ struct Layer_finish {
 
     // --- [FLAKES]
 
-    [[gnu::always_inline]] auto sparkled(const metal::float3x3 frame, const device shading_light* const lamps, const float3 point) const -> float4 {
+    auto sparkled(const metal::float3x3 frame, const device shading_light* const lamps, const float3 point) const -> float4 {
         const effect_layer_flake flake = record.flake;
         const uint count = record.body.light.lamps;
         const auto rays = collected<effect_layer_most_lamps>([&](const uint index) { return index < count ? Layer_ray::of(lamps + index, point) : Layer_ray{}; });
@@ -266,7 +266,7 @@ struct Layer_finish {
         return metal::mix(float3(1.0F), whole, metal::saturate(record.foil.strength * (1.0F + record.foil.crossing)));
     }
 
-    [[gnu::always_inline]] auto operator()(const Layer_form form, const device shading_light* const lamps, const float3 point) const -> Layer_finished {
+    auto operator()(const Layer_form form, const device shading_light* const lamps, const float3 point) const -> Layer_finished {
         const metal::float3x3 frame = shading::basis(slope_normal(form.front.slope), float3(1.0F, 0.0F, 0.0F));
         const Layer_finished foil = foiled() ? Layer_finished{mirrored(), grooved(frame, lamps, point)} : Layer_finished{};
         const float4 flakes = flaked() ? sparkled(frame, lamps, point) : float4(0.0F);

@@ -41,7 +41,7 @@ struct Layer_loss {
 
     auto beside(const float reach) const -> Dual<2> { return reach > 0.0F && metal::isfinite(inside.value) ? exp(max(inside, 0.0F) * (-1.0F / reach)) : Dual<2>(); }
 
-    auto joined(const Layer_loss other) const -> Layer_loss {
+    [[gnu::always_inline]] auto joined(const Layer_loss other) const -> Layer_loss {
         const bool twice = metal::isfinite(since) && metal::isfinite(other.since);
         return {
             1.0F - (1.0F - share) * (1.0F - other.share),
@@ -54,12 +54,12 @@ struct Layer_loss {
         };
     }
 
-    auto before(const float years) const -> Layer_loss {
+    [[gnu::always_inline]] auto before(const float years) const -> Layer_loss {
         constexpr float mean_age = 0.25F;
         const Dual<2> edge = inside + pace * years;
         const float grown = metal::saturate(1.0F - safe_div(mean_age * years, standing.value, 1.0F));
         const auto shrunk = [&](const Dual<2> area) { return 1.0F - powr(max(1.0F - area, FLT_MIN), grown * grown * grown); };
-        const auto receded = [&]() -> Layer_loss {
+        const auto receded = [&]() __attribute__((always_inline)) -> Layer_loss {
             return {
                 min(shape_coverage(edge), shrunk(share)),
                 edge,
@@ -114,15 +114,15 @@ typedef struct SUBJECT(age) material_detachment {
 
     auto sheeted() const -> bool { return metal::min(sheet, tread) > 0.0F; }
 
-    auto crazed(const Layer_loss gone) const -> Dual<2> { return crazing > 0.0F ? gone.beside(crazing) : Dual<2>(1.0F); }
+    auto crazed(const Layer_loss& gone) const -> Dual<2> { return crazing > 0.0F ? gone.beside(crazing) : Dual<2>(1.0F); }
 
-    auto bared(const Layer_loss gone, const Dual<2> thickness) const -> Dual<2> { return sheeted() ? positive_share(sheets(gone) - thickness) : gone.share; }
+    auto bared(const Layer_loss& gone, const Dual<2> thickness) const -> Dual<2> { return sheeted() ? positive_share(sheets(gone) - thickness) : gone.share; }
 
-    auto removed(const Layer_loss gone, const Dual<2> thickness) const -> Dual<2> { return thickness - profile(gone, thickness) * (1.0F - bared(gone, thickness)); }
+    auto removed(const Layer_loss& gone, const Dual<2> thickness) const -> Dual<2> { return thickness - profile(gone, thickness) * (1.0F - bared(gone, thickness)); }
 
     auto lost(const Surface_state ground, const Layer_hold hold = {}) const -> Layer_loss;
-    auto profile(const Layer_loss gone, const Dual<2> thickness, const Dual<2> rim = INFINITY) const -> Dual<2>;
-    auto sheets(const Layer_loss gone) const -> Dual<2>;
+    auto profile(const Layer_loss& gone, const Dual<2> thickness, const Dual<2> rim = INFINITY) const -> Dual<2>;
+    auto sheets(const Layer_loss& gone) const -> Dual<2>;
 #endif
 } material_detachment;
 
@@ -132,8 +132,7 @@ struct Layer_section {
     Dual<2> area MEANING("Share of a pixel the layer still covers");
     Dual<2> thickness MEANING("Meters it stands there");
 
-    MEANING("What of a layer of that height a pixel shows, the relief it hides counted, below 0 where nothing is left") [[gnu::always_inline]] static auto remaining(const Dual<2> height)
-        -> Layer_section {
+    MEANING("What of a layer of that height a pixel shows, the relief it hides counted, below 0 where nothing is left") static auto remaining(const Dual<2> height) -> Layer_section {
         const Dual<2> seen = height.without_unresolved_variance();
         const Dual<2> width = length(length(gradient(seen)), Dual<2>(metal::sqrt(12.0F * height.variance)));
         const auto partial = [&] {
@@ -147,7 +146,7 @@ struct Layer_section {
         return height.value <= -0.5F * width.value ? Layer_section{} : height.value >= 0.5F * width.value ? Layer_section{1.0F, height} : partial();
     }
 
-    MEANING("The same with a share of it cut down to a floor") [[gnu::always_inline]] auto grooved(const Dual<2> gap, const Layer_section floor) const -> Layer_section {
+    MEANING("The same with a share of it cut down to a floor") auto grooved(const Dual<2> gap, const Layer_section& floor) const -> Layer_section {
         const Dual<2> lower = gap * floor.area;
         const Dual<2> kept = (1.0F - gap) * area + lower;
         return gap.value >= 1.0F                                  ? floor
@@ -177,7 +176,7 @@ struct Dried_layer {
         const Dual<2> reached = cracks.active(thickness) ? cracks.reached(ground) : Dual<2>();
         const Dual<2> opening = reached * thicker;
         const float reach = cracks.depth > 0.0F ? metal::min(cracks.depth, thickness) : thickness;
-        const auto parted = [&]() -> Dried_layer {
+        const auto parted = [&]() __attribute__((always_inline)) -> Dried_layer {
             const material_fractures drawn = cracks.cracks(thickness);
             const auto scaled = with<&material_fractures::network>(drawn, with<&material_fracture_network::depth>(drawn.network, reach));
             const auto flat = with<&material_fractures::motion>(scaled, with<&material_fracture_motion::curl>(scaled.motion, 0.0F));
@@ -242,19 +241,19 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
 
 // --- [BLISTERS]
 
-inline auto material_blisters::operator()(const Surface_location at, const uint seed) const -> Layer_loss {
+[[gnu::always_inline]] inline auto material_blisters::operator()(const Surface_location at, const uint seed) const -> Layer_loss {
     constexpr float narrowest = 0.5F;
     constexpr float mean_mouth = 7.0F / 12.0F;
     const float slope = rise / radius;
     const auto strewed = [&] {
         const Dual<2> opened = mouth * burst > 0.0F ? saturate(mouth * (1.0F + rough(at, patch_wavelength * radius, brownian, branch(seed, 1U)) / farthest_deviation)) : Dual<2>();
-        const auto lifted = [&](const Layer_loss held, const Boolean_element<2> place) {
+        const auto lifted = [&](const Layer_loss held, const Boolean_element<2> place) __attribute__((always_inline)) {
             const Dual<2> away = length(place.local);
             const Dual<2> opening = opened * metal::mix(narrowest, 1.0F, place.draw.y);
             const Dual<2> edge = place.draw.z < burst && opening.value > 0.0F ? (away - opening) * place.radius : Dual<2>(INFINITY);
             return held.joined({.share = shape_coverage(edge), .inside = edge, .lift = squared(max(1.0F - squared(away), 0.0F)) * (slope * place.radius)});
         };
-        const auto merged = [&](const Layer_loss, const Layer_loss found, const Boolean_level level) {
+        const auto merged = [&](const Layer_loss, const Layer_loss found, const Boolean_level level) __attribute__((always_inline)) {
             const Dual<2> domes = level.share * level.radius * slope * (1.0F - level.seen) / 3.0F + at.hidden(4.0F / 3.0F * level.share * slope * slope, level.seen);
             return with<&Layer_loss::share, &Layer_loss::lift>(found, found.share * level.seen + level.covered(burst * mean_mouth * opened.value * opened.value), found.lift * level.seen + domes);
         };
@@ -266,7 +265,7 @@ inline auto material_blisters::operator()(const Surface_location at, const uint 
 
 // --- [SHEETS]
 
-inline auto material_detachment::sheets(const Layer_loss gone) const -> Dual<2> {
+inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2> {
     const Dual<2> steps = max(-gone.inside, 0.0F) * (1.0F / tread) + 1.0F;
     const float whole = metal::rint(steps.value);
     const float center = steps.value - whole;
@@ -288,7 +287,7 @@ inline auto material_detachment::sheets(const Layer_loss gone) const -> Dual<2> 
 
 // --- [LOSS]
 
-inline auto material_detachment::lost(const Surface_state ground, const Layer_hold hold) const -> Layer_loss {
+[[gnu::always_inline]] inline auto material_detachment::lost(const Surface_state ground, const Layer_hold hold) const -> Layer_loss {
     enum Stream : uint { plates = 2U, crumbs = 3U };
 
     constexpr float quarter_wave = 0.25F;
@@ -336,7 +335,7 @@ inline auto material_detachment::lost(const Surface_state ground, const Layer_ho
     return lift > 0.0F ? with<&Layer_loss::lift>(gone, gone.beside(crazing) * (1.0F - gone.share) * lift) : gone;
 }
 
-inline auto material_detachment::profile(const Layer_loss gone, const Dual<2> thickness, const Dual<2> rim) const -> Dual<2> {
+inline auto material_detachment::profile(const Layer_loss& gone, const Dual<2> thickness, const Dual<2> rim) const -> Dual<2> {
     const Dual<2> inside = sheeted() ? rim : min(rim, gone.inside);
     const auto rolled = [&] {
         const Dual<2> along = saturate(inside / (edge * thickness));
@@ -348,15 +347,15 @@ inline auto material_detachment::profile(const Layer_loss gone, const Dual<2> th
 
 // --- [RIND]
 
-inline auto material_rind::lost(const Surface_state held) const -> Surface_loss {
-    const auto parted = [&]() -> Surface_loss {
+[[gnu::always_inline]] inline auto material_rind::lost(const Surface_state held) const -> Surface_loss {
+    const auto parted = [&]() __attribute__((always_inline)) -> Surface_loss {
         const Layer_loss gone = loss.lost(held);
         return {loss.removed(gone, thickness), gone.share.value};
     };
     return thickness > 0.0F ? parted() : Dual<2>();
 }
 
-inline auto material_rind::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_rind::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const auto skin = recolored(held.surface, tinted(held.surface.base.rgb, float3(tint)));
     const Dual<2> stands = saturate(1.0F - taken * safe_div(1.0F, thickness));
     const Dual<2> lifted = loss.lift > 0.0F && stands.value > 0.0F ? loss.lost(held).lift * stands : Dual<2>();

@@ -105,7 +105,7 @@ template <uint Visits>
 [[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity) const -> Cloth_layer {
     const float kept = 1.0F - shorn;
     const float3 ground = held.surface.base.rgb;
-    const auto loose = [&]() -> Cloth_layer {
+    const auto loose = [&]() __attribute__((always_inline)) -> Cloth_layer {
         const material_strands cut = with<&material_strands::length>(strands, strands.length * kept);
         const Strand_sample sample = cut.sampled<Visits>(straight_guide(held.stock, 0.0F, held.period), fiber);
         const float seen = sample.order > 0.0F ? frequency_clamp(held.stock.footprint() / cut.width) : 0.0F;
@@ -138,19 +138,18 @@ template <uint Visits>
     const float longest = cut.length * metal::exp2(strands.length_spread);
     const float turned = metal::sin(metal::min(metal::abs(strands.orientation) + strands.orientation_spread, M_PI_2_F));
     const float reach = metal::max(1.25F * longest * turned, strands.pitch);
-    const auto standing = [&] {
+    const auto standing = [&]() __attribute__((always_inline)) {
         const Boolean_model law{.share = M_PI_F * reach / strands.pitch, .size = 2.0F * reach};
         const float far = 1.0F - metal::min(strands.density * strands.width / strands.pitch, 1.0F) * metal::saturate(1.0F - beyond.value / longest) * shape_coverage(-beyond).value;
-        const auto grown = [&](const Strand_sample before, const Boolean_element<2> site) {
+        const auto grown = [&](const Strand_sample before, const Boolean_element<2> site) __attribute__((always_inline)) {
             const float2 apart = site.local.value() * site.radius;
             const float length = cut.length * metal::exp2(strands.length_spread * triangular_quantile(site.draw.y));
             const Strand_guide path{beyond - (0.5F - seated) * length, Dual<2>(metal::dot(apart, aside), at.differential(float3(aside, 0.0F))), false};
             const bool rooted = site.draw.x < strands.density && 2.0F * metal::abs(metal::dot(apart, out)) < site.radius;
             return rooted ? before + with<&material_strands::length>(cut, length).placed(path, site.words.x, 1.0F, fiber) : before;
         };
-        const auto seen = [&](const Strand_sample, const Strand_sample drawn, const Boolean_level level) {
-            return with<&Strand_sample::clear, &Strand_sample::edge>(drawn, metal::mix(far, drawn.clear, level.seen), drawn.edge * level.seen);
-        };
+        const auto seen = [&](const Strand_sample, const Strand_sample drawn, const Boolean_level level)
+                              __attribute__((always_inline)) { return with<&Strand_sample::clear, &Strand_sample::edge>(drawn, metal::mix(far, drawn.clear, level.seen), drawn.edge * level.seen); };
         const Strand_sample sample = boolean_fold<2>(law, at.shifted(float3(-out * beyond.value, 0.0F)), branch(strands.seed, 1U), Strand_sample{}, grown, seen);
         const float3 tint = metal::mix(held.surface.base.rgb, color(metal::saturate(beyond.value / longest), 0.0F, sample.element, 1.0F), paling);
         return sample.coverage() > 0.0F ? laid_fibers(held, sample, fiber, tint, out * raster_plane(at), 1.0F) : held;

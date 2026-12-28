@@ -63,11 +63,11 @@ struct Coat_frame {
     Dual<2> neck;
     metal::float2x2 sides MEANING("Sides of a tile along the body and across it, 0 where the body widens or bends");
 
-    static auto of(const material_anatomy anatomy, const Surface_location at, const uint seed) -> Coat_frame {
+    [[gnu::always_inline]] static auto of(const material_anatomy anatomy, const Surface_location at, const uint seed) -> Coat_frame {
         constexpr float finest = 0x1p-20F;
         const float step = metal::max(at.footprint(), finest);
         const Skin_place skin = anatomy.mapped(Surface_location{.point = at.point, .dx = float3(step, 0.0F, 0.0F), .dy = float3(0.0F, step, 0.0F), .sides = at.sides}, seed);
-        const auto metric = [&](const Dual<2> field) { return field.pulled_back(metal::float2x2(1.0F / step)); };
+        const auto metric = [&](const Dual<2> field) __attribute__((always_inline)) { return field.pulled_back(metal::float2x2(1.0F / step)); };
         return {at.point.xy, metric(skin.along), metric(skin.across), metric(skin.belly), metric(skin.neck), skin.at.tile()};
     }
 
@@ -79,13 +79,13 @@ struct Coat_frame {
 
     auto region(const float2 step) const -> float2 { return metal::saturate(float2(level(belly, step), level(neck, step))); }
 
-    auto ground(const Surface_location at, const float2 step, const float fall) const -> Nap_ground {
+    [[gnu::always_inline]] auto ground(const Surface_location at, const float2 step, const float fall) const -> Nap_ground {
         const float2 here = place(step);
         const metal::float2x2 axes(safe_normalize(rise(along, step)), safe_normalize(rise(across, step)));
         return {at.shifted(float3(step, 0.0F)), here, sides, axes, fall * region(step).x * metal::sign(here.y)};
     }
 
-    auto rooted(const float2 step, const Surface_location at) const -> Surface_location {
+    auto rooted(const float2 step, const Surface_location& at) const -> Surface_location {
         const metal::float2x2 axes(rise(along, step), rise(across, step));
         const auto turned = [&](const float3 way) { return float3(way.xy * axes, way.z); };
         return {float3(place(step), at.point.z), turned(at.dx), turned(at.dy), at.outward, {{float3(sides[0], 0.0F), float3(sides[1], 0.0F)}}};
@@ -94,7 +94,7 @@ struct Coat_frame {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_fur::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_fur::operator()(const Surface_state held) const -> Surface_state {
     constexpr float packed = 0.55F;
     constexpr float uniform = 0.57735027F;
     constexpr float widening = 1.5F;
@@ -114,7 +114,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
     const Nap_lie lie = lying(0.0F);
 
     const Surface_state bare = held.replaced(dielectric_surface(float3(skin), 0.6F), skinned, held.constituent);
-    const auto wooled = [&](const Dual<2> covered) -> Surface_state {
+    const auto wooled = [&](const Dual<2> covered) __attribute__((always_inline)) -> Surface_state {
         const float kept = metal::min(cut(wool.strands.length), 1.0F);
         const material_strands turned = with<&material_strands::orientation>(wool.strands, wool.strands.orientation + anatomy.heading);
         const material_hairs own = with<&material_hairs::strands, &material_hairs::lift, &material_hairs::shorn>(wool, turned, wool.lift * kept, 1.0F - kept * (1.0F - wool.shorn));
@@ -186,7 +186,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         };
         const Dual<2> thatch = canopy.ground * canopy.covered();
 
-        const auto combed = [&](const Cloth_sample before, const Found_strand found) -> Cloth_sample {
+        const auto combed = [&](const Cloth_sample before, const Found_strand& found) -> Cloth_sample {
             const auto shown = [&] {
                 const Strand_course<Dual<2>> course = found.course;
                 const uint bundled = found.strand.key;

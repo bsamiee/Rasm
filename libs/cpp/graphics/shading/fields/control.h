@@ -176,7 +176,7 @@ inline auto field_response::operator()(const float level, const float variance) 
 
 inline auto field_response::operator()(const Dual<2> field) const -> Dual<2> { return knots.count == 0U ? field : lanes(field, 0.0F)[0]; }
 
-inline auto field_response::lanes(const Dual<2> field, const float4 absent) const -> Dual_vector<4, 2> {
+[[gnu::always_inline]] inline auto field_response::lanes(const Dual<2> field, const float4 absent) const -> Dual_vector<4, 2> {
     const auto answer = [&] {
         const auto found = answered([&](const uint index) { return knots.first[index]; }, knots.count, blend, field.value, field.variance + metal::length_squared(field.slope) / 12.0F);
         return Dual_vector<4, 2>::made(

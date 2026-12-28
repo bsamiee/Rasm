@@ -48,7 +48,7 @@ static_assert(sizeof(material_piece_shade) == 36U && sizeof(material_shade_varia
 [[gnu::always_inline]] inline auto material_bevel::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state faces = faced(held);
     const Surface_corner corner = held.corner.rounded(section.corner);
-    const auto trimmed = [&] {
+    const auto trimmed = [&]() __attribute__((always_inline)) {
         const Dual<2> edge = held.edge + corner.visibility * (corner.distance() - held.corner.distance());
         const Dual<2> gap = held.gap + (max(edge, 0.0F) - max(held.edge, 0.0F));
         return faces.with<&Surface_state::edge, &Surface_state::corner, &Surface_state::gap>(edge, corner, gap);

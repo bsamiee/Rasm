@@ -719,7 +719,7 @@ private:
         return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
     }
 
-    auto sighted(const Face face, const Mirror_lobe lobe) const -> Sight {
+    auto sighted(const Face face, const Mirror_lobe& lobe) const -> Sight {
         struct Outline {
             float3 flux;
             float3 leaving;
@@ -757,7 +757,7 @@ private:
         return {metal::saturate(flux.z), lobe.emerging(lobe.from_cosine(flux))};
     }
 
-    auto part_seen(const Face face, const Mirror_lobe shown, const float3 heading) const -> Part {
+    auto part_seen(const Face face, const Mirror_lobe& shown, const float3 heading) const -> Part {
         const float widths = held.mask_count > 0U || pictured() > 0.0F || graded() ? 2.0F : 1.5F;
         const float2 met = face.placed(face.reach(heading) * heading);
         const float2 mean = round() ? met / metal::max(metal::length(met), 1.0F) : metal::clamp(met, -1.0F, 1.0F);
@@ -835,7 +835,7 @@ struct Lamps {
     // --- [INTEGRATION]
 
     template <typename Response>
-    auto received(const float3 point, const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
+    auto received(const float3 point, const Mirror_lobe& lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
         return summed(response.metamerism, body, [&](const Light light) { return light.received(point, lobe, response); });
     }
 

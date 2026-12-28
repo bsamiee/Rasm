@@ -30,8 +30,8 @@ typedef struct SUBJECT(relief) material_roughness {
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return amplitude > 0.0F && wavelength > 0.0F; }
 
-    auto operator()(const Surface_location at, const uint seed) const -> Dual<2>;
-    auto volume(const Surface_location at, const uint seed) const -> Dual<3>;
+    auto operator()(const Surface_location& at, const uint seed) const -> Dual<2>;
+    auto volume(const Surface_location& at, const uint seed) const -> Dual<3>;
 #endif
 } material_roughness;
 
@@ -46,12 +46,12 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
     float stretch PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Length of a patch in that direction over its width, alike every way up to 1") USUAL(1.0F, 20.0F) SUBJECT(pattern) PER_PIECE;
     uint32_t seed SEED("Draw of the patches");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const Dual<2> lean = 0.0F) const -> Dual<2>;
+    auto operator()(const Surface_location& at, const Dual<2> lean = 0.0F) const -> Dual<2>;
     auto level(const Surface_location at) const -> Dual<2>;
     auto covered(const Dual<2> level) const -> Dual<2>;
 
     template <typename Read>
-    auto operator()(const Field_site at, const Read) const -> Field_sample {
+    auto operator()(const Field_site& at, const Read) const -> Field_sample {
         return (*this)(at.location());
     }
 #endif
@@ -77,26 +77,27 @@ static inline auto lay_axes(const float direction, const float stretch) -> metal
 // --- [HEIGHT]
 
 template <uint Octaves = shading_octaves_limit_count>
-static inline auto rough(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<2> {
+static inline auto rough(const Surface_location& at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<2> {
     return self_affine<Octaves>(at, wavelength, hurst, seed, finest).height;
 }
 
 template <uint Octaves = shading_octaves_limit_count>
-static inline auto rough_volume(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<3> {
+static inline auto rough_volume(const Surface_location& at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<3> {
     return self_affine<Octaves>(placed(at), at.tile(), wavelength, hurst, finest, 0.0F, gradient_steepness, gradient_noise(seed)).height;
 }
 
-static inline auto uneven(const Surface_location at, const float patch, const float deviation, const uint seed) -> Dual<2> {
+static inline auto uneven(const Surface_location& at, const float patch, const float deviation, const uint seed) -> Dual<2> {
     return deviation * patch > 0.0F ? uneven(rough(at, patch_wavelength * patch, brownian, seed), deviation) : Dual<2>(1.0F);
 }
 
-MEANING("How far a cut or torn edge lies from its line, by the standard deviation of it") static inline auto ragged_edge(const Surface_location at, const float deviation, const uint seed) -> Dual<2> {
+MEANING("How far a cut or torn edge lies from its line, by the standard deviation of it") static inline auto ragged_edge(const Surface_location& at, const float deviation, const uint seed)
+    -> Dual<2> {
     return deviation > 0.0F ? rough(at, 2.0F * deviation, brownian, seed) * deviation : Dual<2>();
 }
 
-inline auto material_roughness::operator()(const Surface_location at, const uint seed) const -> Dual<2> { return along(volume(at, seed), at); }
+inline auto material_roughness::operator()(const Surface_location& at, const uint seed) const -> Dual<2> { return along(volume(at, seed), at); }
 
-inline auto material_roughness::volume(const Surface_location at, const uint seed) const -> Dual<3> {
+inline auto material_roughness::volume(const Surface_location& at, const uint seed) const -> Dual<3> {
     constexpr float oblique = 0.6F;
     const auto drawn = [&] {
         const auto axes = lay_axes(oblique, 1.0F) * lay_axes(direction, stretch);
@@ -113,7 +114,7 @@ inline auto material_roughness::volume(const Surface_location at, const uint see
     return active() ? drawn() : Dual<3>();
 }
 
-static inline auto local_relief(const Surface_state held, const float radius) -> Dual<2> {
+static inline auto local_relief(const Surface_state& held, const float radius) -> Dual<2> {
     const auto surveyed = [&] {
         const float felt = metal::min(radius / held.surroundings.finest, 1.0F);
         const Surface_shape shape = held.shape(radius);
@@ -136,6 +137,6 @@ inline auto material_patches::level(const Surface_location at) const -> Dual<2> 
 
 inline auto material_patches::covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, size, hurst)); }
 
-inline auto material_patches::operator()(const Surface_location at, const Dual<2> lean) const -> Dual<2> { return share > 0.0F && size > 0.0F ? covered(level(at) + lean) : Dual<2>(); }
+inline auto material_patches::operator()(const Surface_location& at, const Dual<2> lean) const -> Dual<2> { return share > 0.0F && size > 0.0F ? covered(level(at) + lean) : Dual<2>(); }
 
 #endif

@@ -68,7 +68,7 @@ static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_cu
     const Step_texels lattice = payload.texels(parameters.lattice);
     const bool solid = !metal::is_null_texture(parameters.volume);
     const auto read = [&](const uint3 at) { return (solid ? parameters.volume.read(at, 0U) : table_entry(lattice, at.x + parameters.size * (at.y + parameters.size * at.z))).rgb; };
-    const auto sampled = [&](const float3 place) __attribute__((always_inline)) {
+    const auto sampled = [&](const float3 place) {
         const auto interpolated = [&] {
             const float3 position = linearstep(float3(parameters.domain_minimum), float3(parameters.domain_maximum), place) * float(parameters.size - 1U);
             const uint3 node = metal::min(uint3(position), parameters.size - 2U);
@@ -104,7 +104,7 @@ static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_cu
         const float3 first = table_entry(table, index.x).rgb;
         return metal::all(index == index.x) ? first : float3(first.r, table_entry(table, index.y).g, table_entry(table, index.z).b);
     };
-    const auto coded = [&] {
+    const auto coded = [&]() __attribute__((always_inline)) {
         constexpr float limit = float(metal::numeric_limits<half>::max());
         constexpr half infinity = metal::numeric_limits<half>::infinity();
         const float3 bounded = metal::select(color, metal::clamp(color, -limit, limit), metal::isfinite(color));
@@ -112,7 +112,7 @@ static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_cu
         const float3 offset = bounded - float3(code);
         const float3 at = entries(uint3(as_type<ushort3>(code)));
         const bool3 between = metal::isfinite(code) & (offset != 0.0F);
-        const auto interpolated = [&] {
+        const auto interpolated = [&]() __attribute__((always_inline)) {
             const half3 next = metal::nextafter(code, metal::select(half3(-infinity), half3(infinity), offset > 0.0F));
             const half3 sample = metal::select(code, next, between);
             const float3 share = safe_div(offset, float3(sample) - float3(code));
@@ -120,7 +120,7 @@ static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_cu
         };
         return metal::any(between) ? interpolated() : at;
     };
-    const auto linear = [&] {
+    const auto linear = [&]() __attribute__((always_inline)) {
         const float3 position = linearstep(float3(parameters.domain_minimum), float3(parameters.domain_maximum), color) * float(parameters.length - 1U);
         const float3 lower = metal::floor(position);
         const float3 sample = entries(uint3(lower));
@@ -142,13 +142,13 @@ static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_cu
         const float low = float3(parameters.domain_minimum)[channel];
         return metal::mix(low, float3(parameters.domain_maximum)[channel], safe_div(position, float(parameters.length - 1U)));
     };
-    const auto restored = [&](const float3 mapped) {
+    const auto restored = [&](const float3 mapped) __attribute__((always_inline)) {
         const uint3 order = 2U - channel_order(color.bgr);
         const float share = linearstep(color[order.z], color[order.x], color[order.y]);
         const float middle = share == 0.0F ? mapped[order.z] : share == 1.0F ? mapped[order.x] : metal::mix(mapped[order.z], mapped[order.x], share);
         return metal::select(mapped, float3(middle), uint3(0U, 1U, 2U) == order.y);
     };
-    const auto mapped = [&] {
+    const auto mapped = [&]() __attribute__((always_inline)) {
         const float3 value = (parameters.flags & imaging_channel_curve_flag_inverted) != 0U      ? float3(inverse(parameters.red, 0U), inverse(parameters.green, 1U), inverse(parameters.blue, 2U))
                              : (parameters.flags & imaging_channel_curve_flag_half_domain) != 0U ? coded()
                                                                                                  : linear();

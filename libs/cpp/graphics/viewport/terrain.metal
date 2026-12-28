@@ -21,7 +21,7 @@ struct Height_cell {
     metal::array<float, count> heights;
     int2 cell;
 
-    [[gnu::always_inline]] static auto read(const metal::texture2d<float, metal::access::read> picture, const uint2 cell) -> Height_cell {
+    static auto read(const metal::texture2d<float, metal::access::read> picture, const uint2 cell) -> Height_cell {
         const float own = picture.read(cell).r;
         const auto height = [&](const uint index) {
             const float stored = clamped(picture, int2(cell), int2(uint2(index % side, index / side)) - int(side / 2U)).r;
@@ -48,7 +48,7 @@ struct Height_cell {
         const float4 across = weights(share.x);
         const float4 leaning = rates(share.x);
         const auto rowed = [&](const float4 weight) {
-            const auto row = [&](const int down) {
+            const auto row = [&](const int down) __attribute__((always_inline)) {
                 const uint start = uint(first.y + down) * side + uint(first.x);
                 return metal::dot(weight, float4(heights[start], heights[start + 1U], heights[start + 2U], heights[start + 3U]));
             };
@@ -71,7 +71,7 @@ struct Terrain {
         return float3(metal::dot(way, float3(ground.plane.across)) / ground.cell[0], -metal::dot(way, float3(ground.plane.up)) / ground.cell[1], metal::dot(way, ground.plane.normal()));
     }
 
-    [[gnu::always_inline]] auto surface(const float2 point, const float3 eye) const thread -> viewport::Surface {
+    auto surface(const float2 point, const float3 eye) const thread -> viewport::Surface {
         const uint2 cell = uint2(metal::clamp(int2(metal::floor(point)), int2(0), int2(extent()) - 1));
         const Height_cell read = Height_cell::read(heights, cell);
         const float3 found = ground.rise * read.at(point);
@@ -83,7 +83,7 @@ struct Terrain {
         return {position, safe_normalize(ground.plane.normal() - slope.x * across + slope.y * up), eye, float(inside), ground.identity};
     }
 
-    [[gnu::always_inline]] auto crossing(const Ray ray, const float farthest) const thread -> float3 {
+    auto crossing(const Ray ray, const float farthest) const thread -> float3 {
         constexpr uint parts = 4U;
         constexpr uint halvings = 10U;
 

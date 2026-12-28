@@ -348,7 +348,7 @@ static inline auto bilinear(const Texture texture, const float2 point, const sha
     const float2 share = at - float2(base);
     const int2 columns = wrapped_index(across, base.x + int2(0, 1), size.x);
     const int2 rows = wrapped_index(down, base.y + int2(0, 1), size.y);
-    const auto horizontal = [&](const int y) __attribute__((always_inline)) {
+    const auto horizontal = [&](const int y) {
         const float4 first = fetched(texture, int2(columns.x, y), map);
         return share.x > 0.0F && columns.x != columns.y ? metal::mix(first, fetched(texture, int2(columns.y, y), map), share.x) : first;
     };
@@ -434,13 +434,12 @@ template <typename Texture, typename Weights = Cubic_bspline>
     const float2 base = metal::floor(grid);
     const metal::float3x4 x = weights(grid.x - base.x);
     const metal::float3x4 y = weights(grid.y - base.y);
-    const auto reached = [](const shading_texture_wrap wrap, const float first, const int extent, const metal::float3x4 held) {
-        return metal::select(wrapped_index(wrap, int(first) + int4(-1, 0, 1, 2), extent), int4(-1), held[0] == 0.0F && held[1] == 0.0F);
-    };
+    const auto reached = [](const shading_texture_wrap wrap, const float first, const int extent, const metal::float3x4 held)
+                             __attribute__((always_inline)) { return metal::select(wrapped_index(wrap, int(first) + int4(-1, 0, 1, 2), extent), int4(-1), held[0] == 0.0F && held[1] == 0.0F); };
     const int4 columns = reached(across, base.x, size.x, x);
     const int4 rows = reached(down, base.y, size.y, y);
-    const auto line = [&](const int row) __attribute__((always_inline)) {
-        const auto tap = [&](const int column) __attribute__((always_inline)) { return fetched(texture, int2(column, row)); };
+    const auto line = [&](const int row) {
+        const auto tap = [&](const int column) { return fetched(texture, int2(column, row)); };
         return metal::float4x4(tap(columns.x), tap(columns.y), tap(columns.z), tap(columns.w));
     };
     const metal::array<metal::float4x4, 4> taps{{line(rows.x), line(rows.y), line(rows.z), line(rows.w)}};
@@ -556,7 +555,7 @@ template <typename State, typename Step>
 }
 
 template <typename Value, typename Pair>
-static inline auto area_sum(const float2 center, const float2 footprint, const Value none, const Pair pair) -> Value {
+[[gnu::always_inline]] static inline auto area_sum(const float2 center, const float2 footprint, const Value none, const Pair pair) -> Value {
     const Footprint covered(center, footprint);
     const uint pairs = (covered.count.x + 1U) / 2U;
     return fold(Steps<Footprint::side * Footprint::side / 2U>(pairs * covered.count.y), none, [&](const uint index, const Value held) {

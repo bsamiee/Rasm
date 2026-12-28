@@ -177,7 +177,7 @@ struct Lit_surface {
         return enters ? Interior{base.flesh(), surface.subsurface_radius.a} : front ? Interior{base.glass(), surface.scattering.a} : Interior{};
     }
 
-    auto passage(const float3 toward, const float exterior_ior) const -> Passage {
+    [[gnu::always_inline]] auto passage(const float3 toward, const float exterior_ior) const -> Passage {
         return {.view = toward, .ior = exterior_ior, .within = !front && !is_pane(), .walked = front && walks, .glints = glints, .softened = softened, .inner = inner};
     }
 

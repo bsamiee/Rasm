@@ -62,7 +62,8 @@ struct Bucket_line {
             const device chart_bucket& held = bucket(index + 1.0F);
             return held.rows > 0U ? held.first : held.last;
         };
-        const auto between = [&](const chart_sample from, const chart_sample to) { return metal::mix(from.up, to.up, metal::saturate(safe_div(across - from.across, to.across - from.across))); };
+        const auto between = [&](const chart_sample from, const chart_sample to)
+                                 __attribute__((always_inline)) { return metal::mix(from.up, to.up, metal::saturate(safe_div(across - from.across, to.across - from.across))); };
         const chart_sample first = own.first;
         const chart_sample last = own.last;
         const auto inside = [&] { return across < first.across ? between(before(), first) : across > last.across ? between(last, after()) : between(first, last); };

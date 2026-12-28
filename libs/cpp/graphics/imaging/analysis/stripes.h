@@ -256,7 +256,7 @@ static inline auto stripe_beside(const float2 own, const float2 other, const flo
     return own + rise + away - metal::rint(away);
 }
 
-[[gnu::always_inline]] static inline auto solved_rows(const metal::texture2d<float, metal::access::read> stripes,
+static inline auto solved_rows(const metal::texture2d<float, metal::access::read> stripes,
     const metal::texture2d<float, metal::access::read> waves,
     const float2 uv,
     const float2 pixel,

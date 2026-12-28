@@ -369,7 +369,7 @@ struct Star_walk {
 
     auto recorded() const -> bool { return record.spread.instrument_radius > 0.0F && !metal::is_null_texture(record.spread.instrument); }
 
-    [[gnu::always_inline]] auto reach(const float size, const float gain) const -> float {
+    auto reach(const float size, const float gain) const -> float {
         const effect_star_spread spread = record.spread;
         const auto ringed = [&] {
             const float light = effect_star_light(size, gain);
@@ -456,8 +456,9 @@ struct Star_walk {
             const float2 whole = smear(at, lattice) / remaining;
             return whole * metal::min(1.0F, safe_div(widest * lattice.pitch, metal::length(whole), 1.0F));
         };
-        const auto lit = [&](const float3 held, const Scatter_element star, const float2 offset, const Scatter_lattice lattice)
-                             __attribute__((always_inline)) { return held + light(star, turn * offset, turn * smear(star.site, lattice), radius(star.size, star.gain, lattice), tint); };
+        const auto lit = [&](const float3 held, const Scatter_element star, const float2 offset, const Scatter_lattice lattice) {
+            return held + light(star, turn * offset, turn * smear(star.site, lattice), radius(star.size, star.gain, lattice), tint);
+        };
         const Scatter drawn(elements);
         const auto mean = [&](const Scatter_lattice level) {
             const float2 moments = drawn.moments(level);
@@ -480,8 +481,8 @@ template <typename Layer, typename Element>
     const Site site = at;
     const float side = site.side();
     const metal::float2x2 turn = rotation(record.turn);
-    const auto color = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
-    const auto inked = [&](const uint begins, const uint count, const float draw) __attribute__((always_inline)) {
+    const auto color = [&](const uint index) { return site.linear(site.colors[index]).rgb; };
+    const auto inked = [&](const uint begins, const uint count, const float draw) {
         const auto interpolated = [&] {
             const uint last = count - 1U;
             const float place = metal::saturate(draw) * float(last);
@@ -491,7 +492,7 @@ template <typename Layer, typename Element>
         };
         return count != 0U ? interpolated() : float3(0.0F);
     };
-    const auto tint = [&](const float draw) __attribute__((always_inline)) { return inked(0U, record.colors, draw); };
+    const auto tint = [&](const float draw) { return inked(0U, record.colors, draw); };
     const auto read = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), side * turn); };
     const auto shone = [&] {
         return Star_walk{record, site.pixel / side, turn}(

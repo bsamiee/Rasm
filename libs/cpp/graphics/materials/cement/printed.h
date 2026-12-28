@@ -53,7 +53,7 @@ inline auto material_printed_wall::spacings() const -> metal::array<shading_patt
     return {{along(surge > 0.0F ? pulse : 0.0F), along(weave > 0.0F ? wavelength : 0.0F), along(splice > 0.0F ? run : 0.0F)}};
 }
 
-inline auto material_printed_wall::operator()(const Surface_state substrate) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_printed_wall::operator()(const Surface_state substrate) const -> Surface_state {
     const Surface_location at = substrate.site;
     const Pattern_period period = substrate.period;
     const Dual<2> travel = plane_axis(at, float2(1.0F, 0.0F));
@@ -67,7 +67,7 @@ inline auto material_printed_wall::operator()(const Surface_state substrate) con
     const Dual<2> mean = Dual<2>(fullness / (fullness + 1.0F)) + hidden(place, 4.0F * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0.5F), seen.value);
     const Dual<2> across = 2.0F * place - 1.0F;
     const Dual<2> profile = mix(mean, seen.value > 0.0F ? crowned(fullness)(across + sag * (1.0F - squared(across))) : Dual<2>(), seen);
-    const auto beat = [&](const float span, const float phase) {
+    const auto beat = [&](const float span, const float phase) __attribute__((always_inline)) {
         const Dual<2> turns = travel * (1.0F / span) + phase;
         return cospi(2.0F * turns) * frequency_clamp(length(gradient(turns.without_unresolved_variance())));
     };
@@ -85,7 +85,7 @@ inline auto material_printed_wall::operator()(const Surface_state substrate) con
     const Dual<2> feed = run * splice > 0.0F ? restarted() : Dual<2>(1.0F);
     const Dual<2> strayed = stray * seen.value > 0.0F ? undulation(at, courses.reach, branch(key, 1U)) * stray : Dual<2>();
     const Dual<2> pumped = pulse * surge > 0.0F ? beat(closed(pulse).pitch.x, draw.y) * surge : Dual<2>();
-    const auto swinging = [&] {
+    const auto swinging = [&]() __attribute__((always_inline)) {
         const Lattice_repeat swing = closed(wavelength);
         const float led = swing.count.y > 0.0F ? metal::rint(shift * swing.count.y) / swing.count.y : shift;
         return beat(swing.pitch.x, float(bead.course) * -led) * weave;

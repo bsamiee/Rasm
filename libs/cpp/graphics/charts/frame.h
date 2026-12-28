@@ -281,9 +281,9 @@ struct Interval {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto shares_at(const chart_frame frame, const float2 point) -> float2 { return float2(chart_frame_shares(frame, point.x, point.y)); }
+static inline auto shares_at(const chart_frame frame, const float2 point) -> float2 { return float2(chart_frame_shares(frame, point.x, point.y)); }
 
-[[gnu::always_inline]] static inline auto shares_beside(const chart_frame frame, const float2 shares, const float2 point) -> float2 {
+static inline auto shares_beside(const chart_frame frame, const float2 shares, const float2 point) -> float2 {
     const float whole = math_tau / metal::abs(frame.sweep);
     const float2 beside = shares_at(frame, point);
     return frame.layout == chart_layout_round ? float2(beside.x - whole * metal::rint((beside.x - shares.x) / whole), beside.y) : beside;

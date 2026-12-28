@@ -40,7 +40,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_metal_finish::lost(const Surface_state held) const -> Surface_loss {
-    const auto cut = [&]() -> Surface_loss {
+    const auto cut = [&]() __attribute__((always_inline)) -> Surface_loss {
         const Worked_relief met = Worked_relief::found(held);
         const Worked_face made = tool.over(Tool_contact(met).grained(held), tool.path(held, held.stock, seed), held.stock);
         const Dual<2> gone = max(met.height - made.relief.height, 0.0F);
@@ -93,7 +93,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const float intact = contact.intact * (blows.depth > film ? 1.0F - beaten : 1.0F);
         const float opened = metal::saturate(safe_div(1.0F - intact, area));
 
-        const auto mottled = [&] {
+        const auto mottled = [&]() __attribute__((always_inline)) {
             const float stretch = metal::mix(1.0F, patch_stretch, tool.grit.alignment() * metal::abs(metal::cos(tool.grit.grooves.crossing)));
             const Dual<2> patches = material_waviness{mottle, mottle_size, stretch}(at, tool.lay.direction + tool.grit.grooves.orientation, branch(seed, 16U));
             return metal::saturate(roughness * metal::exp2(patches.value + 2.0F * M_LN2_F * patches.variance));

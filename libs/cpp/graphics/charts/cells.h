@@ -297,14 +297,14 @@ struct Lattice {
     chart_lattice held;
     float2 counts;
 
-    [[gnu::always_inline]] explicit Lattice(const chart_lattice lattice)
+    explicit Lattice(const chart_lattice lattice)
         : held(lattice), counts(float2(uint2(lattice.columns, lattice.rows))) {}
 
-    [[gnu::always_inline]] auto place(const chart_frame frame, const float2 shares) const thread -> float2 {
+    auto place(const chart_frame frame, const float2 shares) const thread -> float2 {
         return counts * float2(shading_value_scale_share_from(held.across, frame.across, shares.x), shading_value_scale_share_from(held.up, frame.up, shares.y));
     }
 
-    [[gnu::always_inline]] auto shares(const chart_frame frame, const float2 place) const thread -> float2 {
+    auto shares(const chart_frame frame, const float2 place) const thread -> float2 {
         const float2 share = place / counts;
         return float2(shading_value_scale_share_from(frame.across, held.across, share.x), shading_value_scale_share_from(frame.up, held.up, share.y));
     }

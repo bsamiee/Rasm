@@ -57,7 +57,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(relief) material_crests {
 
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{way.field != 0U ? shading_pattern_steps{} : grid_steps(float2(wavelength, 0.0F), direction)}}; }
 
-    auto operator()(const Surface_location at, const Pattern_period period = {}) const -> Dual<2>;
+    auto operator()(const Surface_location& at, const Pattern_period period = {}) const -> Dual<2>;
 
 private:
     struct Crest {
@@ -108,7 +108,7 @@ private:
 
     auto coherence() const -> float;
     auto reached(const float supply) const -> float;
-    auto traveled(const Surface_location at, const Pattern_period period, const float2 pitch) const -> Dual<2>;
+    auto traveled(const Surface_location& at, const Pattern_period period, const float2 pitch) const -> Dual<2>;
     auto formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> Crest;
 
 public:
@@ -134,7 +134,7 @@ inline auto material_crests::coherence() const -> float {
     return metal::sqrt(tapering / metal::max(left, tapering / (widest * widest)));
 }
 
-inline auto material_crests::traveled(const Surface_location at, const Pattern_period period, const float2 pitch) const -> Dual<2> {
+inline auto material_crests::traveled(const Surface_location& at, const Pattern_period period, const float2 pitch) const -> Dual<2> {
     const auto straight = [&] {
         const float2 wave = metal::transpose(repeating(spacings()[0], period).stated)[0] / wavelength;
         return Dual<2>(metal::dot(wave, at.point.xy), wave * pitch);
@@ -171,7 +171,7 @@ inline auto material_crests::reached(const float supply) const -> float {
     const auto kept = course * (pace.value > 0.0F ? powr(pace, compression - 1.0F) : Dual<2>(1.0F));
     const float seen = frequency_clamp(metal::length(local.across(passed)));
     const auto strayed = [&]() __attribute__((always_inline)) {
-        const auto wave = splatted<2>(Dual_vector<2, 2>{}, local, Steps<impulses>(), [&](const Dual_vector<2, 2> sum, const Impulse<2> packet) __attribute__((always_inline)) {
+        const auto wave = splatted<2>(Dual_vector<2, 2>{}, local, Steps<impulses>(), [&](const Dual_vector<2, 2> sum, const Impulse<2>& packet) {
             const float2 draw = unit_draws(pcg(packet.words)).xy;
             const float2 heading = bearing(M_PI_F * spread * (draw.x - 0.5F));
             const auto offset = Dual_vector<2, 2>::variables(packet.delta);
@@ -210,9 +210,7 @@ inline auto material_crests::reached(const float supply) const -> float {
     return {level, max(level + beyond * (covered * safe_div(1.0F, ridge.top)), 0.0F), covered};
 }
 
-[[gnu::always_inline]] inline auto material_crests::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
-    return active() ? formed(at, period, 1.0F).level : Dual<2>();
-}
+inline auto material_crests::operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2> { return active() ? formed(at, period, 1.0F).level : Dual<2>(); }
 
 // --- [LOOSE_MATTER]
 

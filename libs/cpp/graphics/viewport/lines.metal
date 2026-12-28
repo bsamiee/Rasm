@@ -24,7 +24,7 @@ struct Triangle {
     metal::float3x3 points;
     metal::float3x3 normals;
 
-    [[gnu::always_inline]] static auto of(const device viewport_body& body, const viewport::Placement placement, const uint face) -> Triangle {
+    static auto of(const device viewport_body& body, const viewport::Placement& placement, const uint face) -> Triangle {
         const auto point = [&](const uint corner) { return placement.point(body.corner(3U * face + corner)); };
         const auto normal = [&](const uint corner) { return safe_normalize(placement.outward(body.normal(3U * face + corner))); };
         return {metal::float3x3(point(0U), point(1U), point(2U)), metal::float3x3(normal(0U), normal(1U), normal(2U))};
@@ -126,7 +126,7 @@ private:
                 const int corner = sides.x == place ? 0 : sides.y == place ? 1 : 2;
                 const int far = (corner + 1) % 3;
                 const bool along = metal::all(triangle.points[corner] == start);
-                const auto cosine = [&](const int at) { return metal::dot(triangle.normals[at], view.toward_eye(triangle.points[at])); };
+                const auto cosine = [&](const int at) __attribute__((always_inline)) { return metal::dot(triangle.normals[at], view.toward_eye(triangle.points[at])); };
                 const float3 heading = triangle.points[far] - triangle.points[corner];
                 return {
                     safe_normalize(triangle.normals[corner] + triangle.normals[far]),
@@ -186,9 +186,10 @@ private:
                     return each_corner([&](const int corner) { return plane.beyond(triangle.points[corner]); }) + (level.cut > 0U ? section.tolerance : 0.0F);
                 }
                 case viewport_field_facing:
-                    return each_corner([&](const int corner) { return metal::dot(triangle.normals[corner], view.toward_eye(triangle.points[corner])); });
+                    return each_corner([&](const int corner) __attribute__((always_inline)) { return metal::dot(triangle.normals[corner], view.toward_eye(triangle.points[corner])); });
                 case viewport_field_light:
-                    return each_corner([&](const int corner) { return metal::dot(triangle.normals[corner], safe_normalize(light.xyz - light.w * triangle.points[corner])); });
+                    return each_corner(
+                        [&](const int corner) __attribute__((always_inline)) { return metal::dot(triangle.normals[corner], safe_normalize(light.xyz - light.w * triangle.points[corner])); });
                 case viewport_field_attribute:
                     return topology.attributes != nullptr ? each_corner([&](const int corner) { return topology.attributes[body.triangles[3U * face + uint(corner)]]; }) : float3(NAN);
                 }
@@ -234,7 +235,7 @@ struct Drawn_part {
     float2 weights;
     uint count;
 
-    [[gnu::always_inline]] static auto of(const viewport::View view, const device viewport_segment& segment, constant viewport_lines& lines) -> Drawn_part {
+    static auto of(const viewport::View& view, const device viewport_segment& segment, constant viewport_lines& lines) -> Drawn_part {
         const float3 start(segment.start);
         const float3 end(segment.end);
         const float3 first = (view.projection * float4(start, 1.0F)).xyw;

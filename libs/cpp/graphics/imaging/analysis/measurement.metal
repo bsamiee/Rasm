@@ -400,7 +400,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
             total,
             {wave, waves},
             [](const Measured_part part) { return part.across(); },
-            [](const Measured_part held, const Measured_part part) { return held.joined(part); });
+            [](const Measured_part& held, const Measured_part part) { return held.joined(part); });
     };
     each(Steps<uint(measured_batch_rows)>(batch.count), [&](const uint row) {
         const Measured_picture picture = Measured_picture::of(pictures, selection, rows[row]);
@@ -701,7 +701,8 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
     };
     const auto traced = [&](const uint plane) { return -expm1(-drawing.gain * spread(plane, inside * density, bool2(true))); };
     const auto curved = [&](const uint plane) {
-        const auto height = [&](const float across) { return panel.y * metal::saturate(drawing.gain * spread(plane, float2(across * density.x, 0.0F), bool2(true, false))); };
+        const auto height = [&](const float across)
+                                __attribute__((always_inline)) { return panel.y * metal::saturate(drawing.gain * spread(plane, float2(across * density.x, 0.0F), bool2(true, false))); };
         const float2 ends(height(inside.x - 0.5F), height(inside.x + 0.5F));
         const float low = metal::min(ends.x, ends.y) - 0.5F * drawing.width;
         const float high = metal::max(ends.x, ends.y) + 0.5F * drawing.width;

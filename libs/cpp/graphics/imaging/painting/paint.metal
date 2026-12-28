@@ -776,7 +776,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         const float4 end = after.sample(edge_linear, place, plane);
         return fine * metal::min(safe_div(end, start, float4(1.0F)), 1.0F) + metal::max(end - start, 0.0F) * gathering;
     };
-    const auto followed = [&](const float4 fine, const float4 around) {
+    const auto followed = [&](const float4 fine, const float4 around) __attribute__((always_inline)) {
         const float4 share = safe_div(fine, around);
         return metal::mix(float4(room), metal::min(share, 2.0F), metal::smoothstep(float4(0.0F), float4(0.5F), share));
     };
@@ -996,7 +996,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const float film = micrometers * brush.film;
     const auto texel_of = [&](const float2 place) { return uint2(metal::clamp(int2(metal::floor(place / sheet.pixel)), int2(0), int2(last))); };
 
-    const auto marked = [&](const thread Paint_layer& held, const Paint_mark mark, const metal::array<Paint_film, stroke_colors> colors) -> Paint_layer {
+    const auto marked = [&](const thread Paint_layer& held, const Paint_mark mark, const metal::array<Paint_film, stroke_colors> colors) __attribute__((always_inline)) -> Paint_layer {
         const float aside = mark.across * reach;
         const float hair = aside / brush.bristle;
         const float4 strays = signed_draws(pcg(uint4(as_type<uint>(int(metal::floor(hair))), brush.seed, mark.key, 0U)));
@@ -1090,7 +1090,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         };
         return laid.w > 0.0F ? drawn() : start;
     };
-    const auto painted = [&](const Paint_layer start) {
+    const auto painted = [&](const Paint_layer& start) {
         const float farthest = float(imaging_paint_limit_reach) * side;
         const int2 first = int2(metal::floor(point / side)) + int(imaging_paint_limit_margin) - int(imaging_paint_limit_reach);
         const auto cell = [&](const uint visit) { return first + int2(uint2(visit % stroke_side, visit / stroke_side)); };
@@ -1192,10 +1192,10 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const Surface_location place{float3(point, 0.0F), float3(sheet.pixel, 0.0F, 0.0F), float3(0.0F, sheet.pixel, 0.0F)};
     const Boolean_model law = with<&Boolean_model::share>(sizes, metal::min(wanted, most_drops)).within(boolean_visits, place);
     const float apart = safe_div(law.share, wanted);
-    const auto thrown = [&](const float reached) { return metal::saturate(safe_div(reached, apart)); };
+    const auto thrown = [&](const float reached) __attribute__((always_inline)) { return metal::saturate(safe_div(reached, apart)); };
     const float kept = thrown(share);
 
-    const auto drop = [&](const Landed held, const Boolean_element<2> element) {
+    const auto drop = [&](const Landed held, const Boolean_element<2>& element) {
         const float2 local(element.local[0].value, element.local[1].value);
         const uint2 middle = uint2(metal::clamp(int2(metal::floor((point - local * element.radius) / sheet.pixel)), int2(0), int2(last)));
         const bool lands = element.draw.y < thrown(read_or(mist, middle, float4(1.0F)).x) && labeled(middle) && numbered(middle);

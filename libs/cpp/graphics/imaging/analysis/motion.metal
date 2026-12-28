@@ -57,7 +57,7 @@ struct Relighting {
     float share;
     float contrast;
 
-    [[gnu::always_inline]] static auto over(const thread Patch& patch, const float noise) -> Relighting {
+    static auto over(const thread Patch& patch, const float noise) -> Relighting {
         const float3 mean = Patch::mean([&](const int2 spot) { return patch.lightness(spot); });
         const float contrast = Patch::mean([&](const int2 spot) { return metal::length_squared(patch.lightness(spot) - mean); });
         const float steepness = Patch::mean([&](const int2 spot) { return squared(patch.slope(spot)); });
@@ -69,7 +69,7 @@ struct Relighting {
     template <int Stride = 1, typename Change>
     [[gnu::always_inline]] auto drift(const Change change) const -> Drift {
         const float3 offset = share * Patch::mean<Stride>(change);
-        return {offset, share * Patch::mean<Stride>([&](const int2 spot) { return metal::dot(patch.lightness(spot) - mean, change(spot) - offset); }) / contrast};
+        return {offset, share * Patch::mean<Stride>([&](const int2 spot) __attribute__((always_inline)) { return metal::dot(patch.lightness(spot) - mean, change(spot) - offset); }) / contrast};
     }
 
     auto light(const Drift drift, const int2 spot) const -> float3 { return drift.offset + drift.gain * (patch.lightness(spot) - mean); }
@@ -101,14 +101,14 @@ struct Matcher {
     template <int Stride>
     [[gnu::always_inline]] auto errors(const float2 motion) const {
         const auto difference = [&](const int2 spot) { return root_light(target.sample(edge_linear, at + float2(spot) + motion)) - patch.lightness(spot); };
-        const auto raw = collected<uint(patch_texels)>([&](const uint tap) __attribute__((always_inline)) { return int(tap) % Stride == 0 ? difference(Patch::spot(int(tap))) : float3(0.0F); });
+        const auto raw = collected<uint(patch_texels)>([&](const uint tap) { return int(tap) % Stride == 0 ? difference(Patch::spot(int(tap))) : float3(0.0F); });
         const Drift drift = relighting.drift<Stride>([&](const int2 spot) { return raw[Patch::tap(spot)]; });
         return [=, held = relighting](const int2 spot) __attribute__((always_inline)) { return raw[Patch::tap(spot)] - held.light(drift, spot); };
     }
 
     auto trust(const float3 error) const -> float { return 1.0F / (1.0F + metal::length_squared(error) * doubt); }
 
-    [[gnu::always_inline]] auto cost(const float2 motion) const -> float {
+    auto cost(const float2 motion) const -> float {
         const auto error = errors<2>(motion);
         return Patch::mean<2>([&](const int2 spot) {
             const float3 missed = error(spot);
@@ -116,7 +116,7 @@ struct Matcher {
         });
     }
 
-    [[gnu::always_inline]] auto measured(const float2 motion) const -> metal::float2x3 {
+    auto measured(const float2 motion) const -> metal::float2x3 {
         const auto error = errors<1>(motion);
         return Patch::mean([&](const int2 spot) {
             const float3 missed = error(spot);
@@ -126,7 +126,7 @@ struct Matcher {
         });
     }
 
-    [[gnu::always_inline]] auto refined(const float2 start, const float2 prior, const uint steps) const -> float3 {
+    auto refined(const float2 start, const float2 prior, const uint steps) const -> float3 {
         const float3 motion = fold(
             Steps<imaging_flow_most_steps>(steps),
             float3(start, MAXFLOAT),
@@ -155,9 +155,8 @@ auto matched(const metal::texture2d<float> reference, const metal::texture2d<flo
         float rival;
     };
 
-    const Patch patch{collected<uint(window_side * window_side)>([&](const uint tap) __attribute__((always_inline)) {
-        return half3(root_light(reference.read(edge_texels, int2(id), int2(int(tap) % window_side, int(tap) / window_side) - patch_radius - 1)));
-    })};
+    const Patch patch{collected<uint(window_side * window_side)>(
+        [&](const uint tap) { return half3(root_light(reference.read(edge_texels, int2(id), int2(int(tap) % window_side, int(tap) / window_side) - patch_radius - 1))); })};
     const Matcher matcher = Matcher::over(target, patch, shading::sample_position(id), settings);
     const float guide = metal::dot(patch.lightness(int2(0)), 1.0F / 3.0F);
     const bool coarsest = metal::is_null_texture(coarse);

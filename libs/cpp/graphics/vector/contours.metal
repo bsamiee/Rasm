@@ -197,7 +197,7 @@ struct Field_reader {
 
     // --- [CELLS]
 
-    [[gnu::always_inline]] auto cell(const int2 at) const -> Field_cell {
+    auto cell(const int2 at) const -> Field_cell {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
         const bool ruled = !metal::is_null_texture(slopes);
@@ -238,7 +238,7 @@ struct Field_reader {
     // --- [CURVES]
 
     auto slopes_at(const int2 at) const -> metal::array<float2, cell_edges> {
-        const auto value = [&](const int2 place) { return metal::dot(float4(view.channels), clamped(field, place)); };
+        const auto value = [&](const int2 place) __attribute__((always_inline)) { return metal::dot(float4(view.channels), clamped(field, place)); };
         const auto measured = [&](const int2 corner) {
             const auto change = [&](const int2 step) { return wrapped(value(corner + step) - value(corner)) + wrapped(value(corner) - value(corner - step)); };
             return float2(change(int2(1, 0)), change(int2(0, 1))) / float2(metal::min(corner + 1, extent()) - metal::max(corner - 1, 0));
@@ -249,7 +249,7 @@ struct Field_reader {
         });
     }
 
-    [[gnu::always_inline]] auto crossing(const int2 at, const Field_cell cell, const metal::array<float2, cell_edges> corner, const Cell_end end) const -> Level_crossing {
+    auto crossing(const int2 at, const Field_cell& cell, const metal::array<float2, cell_edges> corner, const Cell_end end) const -> Level_crossing {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
         constexpr metal::array<int2, cell_edges> ends{{int2(0, 1), int2(1, 2), int2(3, 2), int2(0, 3)}};
@@ -273,7 +273,7 @@ struct Field_reader {
         return {placed(start.point), placed(start.point + handle(start.inward, chord)), placed(end.point + handle(end.inward, -chord)), placed(end.point), 1.0F};
     }
 
-    [[gnu::always_inline]] auto traced(const int2 at, const Field_cell cell, const metal::array<float2, cell_edges> corner, const Cell_end start, const Cell_end end) const -> vector_curve {
+    auto traced(const int2 at, const Field_cell& cell, const metal::array<float2, cell_edges> corner, const Cell_end start, const Cell_end end) const -> vector_curve {
         const Level_crossing met = crossing(at, cell, corner, start.inside() ? end : start);
         const auto ending = [&] {
             const float2 center = float2(at) + 1.0F;

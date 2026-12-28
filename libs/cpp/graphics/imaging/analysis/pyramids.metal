@@ -77,7 +77,7 @@ struct Reduction {
     }
 
     auto read(const float4 texel) const -> Weighed {
-        const auto counted = [&] {
+        const auto counted = [&]() __attribute__((always_inline)) {
             const float4 bounded = metal::select(texel, metal::copysign(float4(float(HALF_MAX)), texel), metal::isinf(texel));
             return metal::select(bounded, float4(0.0F), metal::isnan(texel));
         };

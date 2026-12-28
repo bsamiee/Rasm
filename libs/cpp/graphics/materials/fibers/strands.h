@@ -61,7 +61,7 @@ typedef struct SUBJECT(pattern) material_strands {
     auto active() const -> bool { return metal::min3(density, width, length) > 0.0F; }
 
     template <uint Visits = material_strand_visits>
-    [[gnu::always_inline]] auto relief(const Strand_guide guide) const -> Dual<2> {
+    auto relief(const Strand_guide guide) const -> Dual<2> {
         return sampled<Visits>(guide).height;
     }
 
@@ -396,7 +396,7 @@ template <typename Finish>
         const auto grade = gradient(beside) - gradient(radius) * at;
         const Dual<2> span = max(sqrt(length_squared(grade)), finest * radius);
         const Dual<2> fraction = radius / span;
-        const auto partial = [&]() __attribute__((always_inline)) -> Section {
+        const auto partial = [&]() -> Section {
             const Dual<2> first_edge = beside - 0.5F * span;
             const Dual<2> last_edge = beside + 0.5F * span;
             const Dual<2> low = first_edge.value < -radius.value ? Dual<2>(-1.0F) : first_edge / radius;
@@ -518,7 +518,8 @@ template <typename Finish>
         const auto axes = closed ? stated : rotation(tile.cell[0] / run);
         const float2 step = closed ? float2(0.0F, pitch) : tile.cell[1] * axes;
         const int rows = tile.rows();
-        const auto component = [&](const float2 axis) { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; };
+        const auto component = [&](const float2 axis)
+                                   __attribute__((always_inline)) { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; };
         const Dual<2> x = component(axes[0]);
         const Dual<2> y = component(axes[1]);
         const float first = metal::max(metal::ceil((y.value - reach) / step.y), metal::rint(y.value / step.y) - float(material_strand_lines / 2U));
@@ -652,7 +653,7 @@ template <uint Visits, typename Finish>
         return bounded ? float2(low.x + low.y, high.x + high.y) : float2(-unending, unending);
     };
 
-    const auto family = [&](const uint group) __attribute__((always_inline)) -> Family {
+    const auto family = [&](const uint group) -> Family {
         const uint own = group / copies;
         const uint copy = group % copies;
         const float side = (float(own & 1U) - 0.5F) * crossing;
@@ -737,7 +738,8 @@ template <uint Visits, typename Finish>
                 return speed > ending || apart * apart <= met * met * (1.0F + tilt * tilt);
             };
             const auto crossed = [&]() __attribute__((always_inline)) -> Strand_sample {
-                const auto component = [&](const float2 axis) { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; };
+                const auto component = [&](const float2 axis)
+                                           __attribute__((always_inline)) { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; };
                 const Dual<2> linear = component(among.axes[0]);
                 const Dual<2> radial = with<&Dual<2>::value>(component(among.axes[1]), drop);
                 const Dual<2> angle(turn, math_tau * guide.along.slope, math_tau * guide.along.curvature);

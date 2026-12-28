@@ -71,7 +71,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
 // --- [FILM]
 
 [[gnu::always_inline]] inline auto material_tarnish::over(const Surface_state held, const float relief) const -> Surface_state {
-    const auto filmed = [&] {
+    const auto filmed = [&]() __attribute__((always_inline)) {
         constexpr float micrometer = 1.0e-6F;
         constexpr float thickest = 10.0F;
         constexpr float green = 0.55F;

@@ -157,7 +157,7 @@ template <typename Read>
 
 inline auto imaging_canvas::lengths(const float2 pixels) const -> float2 { return metal::any(float2(extent) <= 0.0F) ? pixels : float2(extent); }
 
-inline auto imaging_canvas::site(const float2 at, const float2 pixels) const -> Field_site {
+[[gnu::always_inline]] inline auto imaging_canvas::site(const float2 at, const float2 pixels) const -> Field_site {
     const float2 pitch = lengths(pixels) / pixels;
     return Field_site(Surface_location{float3(at * pitch, 0.0F), float3(pitch.x, 0.0F, 0.0F), float3(0.0F, pitch.y, 0.0F)}, time, shutter);
 }
@@ -187,9 +187,11 @@ struct Selection_host {
 
     auto picture(const uint slot) const -> Selection_picture { return {textures.picture(slot), under, slot == 0U}; }
 
-    auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const auto turned = [&](const float3 way) { return float3(piece[0] * way.x + piece[1] * way.y, way.z); };
-        const auto within = [&] { return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, turned(at.point) + float3(piece[2], 0.0F), turned(at.dx), turned(at.dy)); };
+        const auto within = [&]() __attribute__((always_inline)) {
+            return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, turned(at.point) + float3(piece[2], 0.0F), turned(at.dx), turned(at.dy));
+        };
         return basis == field_basis_piece ? within() : textures.placed(at, basis);
     }
 };

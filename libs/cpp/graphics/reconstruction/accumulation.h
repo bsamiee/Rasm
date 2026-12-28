@@ -118,7 +118,7 @@ static inline auto history_decay(const float interval, const float half_life) ->
 static inline auto mean_square(const float3 color) -> float { return metal::length_squared(color) / 3.0F; }
 
 template <uint Taps>
-[[gnu::always_inline]] static inline auto accumulated(const reconstruction_accumulation settings, const thread Neighborhood<Taps>& window, const Reprojected_history before) -> History {
+static inline auto accumulated(const reconstruction_accumulation settings, const thread Neighborhood<Taps>& window, const Reprojected_history before) -> History {
     const History prior = before.history.exposed(settings.exposure);
     const History around = before.around.exposed(settings.exposure);
     const float4 center = window.levels[Taps / 2U];
@@ -180,7 +180,7 @@ template <typename Agreement>
         const float3 stored = metal::all(texel < extent) ? read_or(state, texel, float4(float(HALF_MAX), 0.0F, 0.0F, 0.0F)).xyz : float3(0.0F);
         return present(stored) ? stored : float3(0.0F);
     };
-    const auto joined = [&](const History_taps held, const uint2 texel, const float central, const float broad, const float cubic) __attribute__((always_inline)) {
+    const auto joined = [&](const History_taps& held, const uint2 texel, const float central, const float broad, const float cubic) {
         const float trust = metal::all(texel < extent) && (broad > 0.0F || cubic != 0.0F) ? confidence * agreement(texel) : 0.0F;
         const float4 stored = trust > 0.0F ? mean.read(texel) : float4(NAN);
         const float agreed = present(stored) ? trust : 0.0F;

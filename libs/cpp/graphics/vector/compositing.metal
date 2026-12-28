@@ -68,9 +68,9 @@ struct Pixel_region {
     bool blended MEANING("Its area went in as opacity, so no second region is needed");
     bool divided MEANING("A second edge was met, so the pixel starts again with samples");
 
-    static auto whole() -> Pixel_region { return {Pixel_samples::whole(), Pixel_samples::whole(), vector_none, vector_none, 0.0F, 0U, false, false}; }
+    [[gnu::always_inline]] static auto whole() -> Pixel_region { return {Pixel_samples::whole(), Pixel_samples::whole(), vector_none, vector_none, 0.0F, 0U, false, false}; }
 
-    static auto around(const thread Pixel_samples& left, const uint taken) -> Pixel_region { return {left, left, left.first(), vector_none, 0.0F, taken, false, false}; }
+    [[gnu::always_inline]] static auto around(const thread Pixel_samples& left, const uint taken) -> Pixel_region { return {left, left, left.first(), vector_none, 0.0F, taken, false, false}; }
 };
 
 struct Pixel_progress {
@@ -86,7 +86,7 @@ struct Pixel_progress {
     uint identity;
     bool finished;
 
-    static auto start() -> Pixel_progress { return {Pixel_region::whole(), 0U, vector_none, vector_none, 0U, 0U, packed_float4(0.0F), 0.0F, 0.0F, 0U, false}; }
+    [[gnu::always_inline]] static auto start() -> Pixel_progress { return {Pixel_region::whole(), 0U, vector_none, vector_none, 0U, 0U, packed_float4(0.0F), 0.0F, 0.0F, 0U, false}; }
 };
 
 static_assert(sizeof(Held_level) == vector_held_bytes && sizeof(Pixel_progress) == vector_progress_bytes);
@@ -259,7 +259,7 @@ struct Pixel_compositor {
         at.region.divided ? divided() : void();
     }
 
-    [[gnu::always_inline]] auto operator()(thread Pixel_progress& at, const float4 page) const -> void {
+    auto operator()(thread Pixel_progress& at, const float4 page) const -> void {
         fold(Steps<vector_composite_steps>(), 0U, [&](const uint, const uint) { return (stepped(at, page), 0U); }, [&](const uint) { return !at.finished; });
     }
 };
@@ -306,7 +306,7 @@ template <typename Levels>
 
 auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uint2(drawn_window->place[0], drawn_window->place[1]) + uint2(drawn_window->first[0], drawn_window->first[1]); }
 
-auto composited(const uint2 pixel, const float4 page) -> Pixel_progress {
+[[gnu::always_inline]] auto composited(const uint2 pixel, const float4 page) -> Pixel_progress {
     metal::array<Held_level, vector_held_levels + 1U> held;
     held[0] = Held_level::on(page, 1.0F);
     Pixel_progress progress = Pixel_progress::start();
@@ -314,7 +314,7 @@ auto composited(const uint2 pixel, const float4 page) -> Pixel_progress {
     return progress;
 }
 
-auto continued(constant vector_deep_request& request, device Pixel_progress& saved, device Held_level* const held, const uint2 pixel, const float4 page) -> Pixel_progress {
+[[gnu::always_inline]] auto continued(constant vector_deep_request& request, device Pixel_progress& saved, device Held_level* const held, const uint2 pixel, const float4 page) -> Pixel_progress {
     const bool begins = request.round == 0U;
     begins ? void(held[0] = Held_level::on(page, 1.0F)) : void();
     Pixel_progress progress = begins ? Pixel_progress::start() : Pixel_progress(saved);

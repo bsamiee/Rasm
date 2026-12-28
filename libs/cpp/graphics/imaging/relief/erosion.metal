@@ -143,7 +143,7 @@ struct Level {
     }
 
     template <typename State, typename Step>
-    auto fold_neighbors(const uint2 pixel, const State start, const Step step) const -> State {
+    [[gnu::always_inline]] auto fold_neighbors(const uint2 pixel, const State start, const Step step) const -> State {
         const float3 center = layer_heights(held[plane_state].read(pixel));
         const float4 stance = held[plane_stance].read(pixel);
         const float2 size(domain->texel_size);
@@ -177,7 +177,7 @@ struct Level {
         const float4 share = held[plane_share].read(pixel);
         const float2 salts = read_or(held[plane_crust], pixel, float4(0.0F)).xy;
         const float dose = doses->x / held[plane_stance].read(pixel).w;
-        return fold_neighbors(pixel, Exchange{arrived, float4(0.0F), float3(0.0F)}, [&](const Neighbor neighbor, const Exchange sum) {
+        return fold_neighbors(pixel, Exchange{arrived, float4(0.0F), float3(0.0F)}, [&](const Neighbor& neighbor, const Exchange sum) {
             const auto moved = [&](const float4 rates, const float3 flux, const float grade) { return rates.xyz * float3(flux.y, float2(flux.z * safe_div(drawn(grade), drawn(rates.w)))); };
             const auto beside = [&](const uint plane) { return neighbor.inside ? read_or(held[plane], neighbor.at, float4(0.0F)) : float4(0.0F); };
             const float inner = float(neighbor.inside);

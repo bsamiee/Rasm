@@ -102,18 +102,18 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
         return hollow * (1.0F - sky);
     }
 
-    MEANING("The drawn line or the fold of the sheet the fibers part along, whichever lies nearer") [[gnu::always_inline]] auto parted(const struct Nap_ground ground) const -> Surface_fold;
+    MEANING("The drawn line or the fold of the sheet the fibers part along, whichever lies nearer") [[gnu::always_inline]] auto parted(const struct Nap_ground& ground) const -> Surface_fold;
 
-    [[gnu::always_inline]] auto lying(const struct Nap_ground ground) const -> struct Nap_lie;
+    [[gnu::always_inline]] auto lying(const struct Nap_ground& ground) const -> struct Nap_lie;
 
-    [[gnu::always_inline]] auto tufted(const struct Nap_ground ground) const -> struct Nap_tuft;
+    [[gnu::always_inline]] auto tufted(const struct Nap_ground& ground) const -> struct Nap_tuft;
 
-    [[gnu::always_inline]] auto rooted(const struct Nap_ground ground, const uint4 key, const float grown, const float looped) const -> struct Tuft_growth;
+    [[gnu::always_inline]] auto rooted(const struct Nap_ground& ground, const uint4 key, const float grown, const float looped) const -> struct Tuft_growth;
 
     [[gnu::always_inline]] auto averaged(const struct Nap_lie lie, const float told, const float grown, const float looped) const -> struct Tuft_growth;
 
     template <typename Lying>
-    [[gnu::always_inline]] auto farthest(const struct Nap_lie lie, const struct Nap_ground ground, const float grown, const float looped, const Lying lying_at) const -> struct Tuft_growth;
+    [[gnu::always_inline]] auto farthest(const struct Nap_lie lie, const struct Nap_ground& ground, const float grown, const float looped, const Lying lying_at) const -> struct Tuft_growth;
 #endif
     STAGE
 } material_nap;
@@ -156,8 +156,7 @@ typedef struct SUBJECT(form) material_tufts {
         return tall * slope * metal::mix(metal::rsqrt(1.0F + slope * slope + least * least), T(upright), level);
     }
 
-    MEANING("As clippers leave them with that share of their length: level, without the tips that draw into points and droop") [[gnu::always_inline]] auto shorn(const float left) const
-        -> material_tufts {
+    MEANING("As clippers leave them with that share of their length: level, without the tips that draw into points and droop") auto shorn(const float left) const -> material_tufts {
         const float kept = metal::min(left, 1.0F);
         const float uneven = metal::max(metal::length(float2(unevenness, height_spread)), 0x1p-6F);
         const float uncut = normal_survival(metal::clamp((1.0F - left) / uneven, -8.0F, 8.0F));
@@ -165,8 +164,7 @@ typedef struct SUBJECT(form) material_tufts {
             *this, bunched * kept, unevenness * uncut, height_spread * uncut, metal::mix(1.0F, level, uncut), droop * kept / (1.0F + droop * (1.0F - kept)));
     }
 
-    MEANING("Drawn into points, straightened and pressed flat by water that fills that share of the space between the strands") [[gnu::always_inline]] auto wetted(const float wet) const
-        -> material_tufts {
+    MEANING("Drawn into points, straightened and pressed flat by water that fills that share of the space between the strands") auto wetted(const float wet) const -> material_tufts {
         constexpr float clinging = 0.3F;
         constexpr float pressed = 0.6F;
         const float held = metal::mix(1.0F, clinging, wet);
@@ -346,7 +344,7 @@ struct Tuft_strand {
 
     auto planted(const Tuft tuft) const -> float2 { return looped ? tuft.center : crest - stand * tuft.growth.lean; }
 
-    [[gnu::always_inline]] auto shortened(const float kept) const -> Tuft_strand {
+    auto shortened(const float kept) const -> Tuft_strand {
         const float2 down = (1.0F - kept) * (looped ? 0.5F * (runs[0] + runs[1]) : runs[0]);
         return with<&Tuft_strand::crest, &Tuft_strand::runs, &Tuft_strand::stand, &Tuft_strand::length, &Tuft_strand::swing, &Tuft_strand::wound>(
             *this, crest + down, runs - metal::float2x2(down, down), stand * kept, length * kept, swing * kept, float2(wound.x * kept, wound.y));
@@ -439,7 +437,7 @@ struct Found_strand {
 
 struct Tuft_search {
     struct Whole {
-        auto operator()(const Tuft, const Tuft_strand strand) const -> Tuft_strand { return strand; }
+        auto operator()(const Tuft, const Tuft_strand& strand) const -> Tuft_strand { return strand; }
     };
 
     material_tufts tufts;
@@ -481,7 +479,7 @@ struct Tuft_search {
         const Tuft root = tufts.rooted(place, grid, seed);
         const uint4 key = root.key;
         const float2 center = root.center;
-        const auto rooted = [&]() __attribute__((always_inline)) -> Tuft {
+        const auto rooted = [&]() -> Tuft {
             const Tuft_growth growth = grown(center, key);
             const uint4 more = pcg(key);
             const float2 chance = unit_draws(more.xy);
@@ -501,7 +499,7 @@ struct Tuft_search {
         return metal::all(center >= low && center <= high) ? rooted() : Tuft{};
     }
 
-    [[gnu::always_inline]] auto strand(const Tuft tuft, const uint item) const -> Tuft_strand {
+    auto strand(const Tuft tuft, const uint item) const -> Tuft_strand {
         constexpr float2 golden(0.7548776662F, 0.5698402910F);
         const float many = float(tufts.strands);
         const uint4 words = pcg(uint4(tuft.key.xy, item, 4U));
@@ -577,11 +575,11 @@ struct Tuft_search {
 
     template <uint Kept = material_tuft_layers, typename Grown, typename Shaped = Whole>
     [[gnu::always_inline]] auto highest(const float2 point, const Grown grown, const Shaped shaped = {}) const -> Tuft_layers<Kept> {
-        const auto opened = [&](const uint index) __attribute__((always_inline)) {
+        const auto opened = [&](const uint index) {
             const Tuft own = tuft(index, grown);
             return own.count > 0U && reaches(own, point) ? own : Tuft{};
         };
-        const auto offered = [&](const Tuft own, const uint item, const Tuft_layers<Kept> held) __attribute__((always_inline)) -> Tuft_layers<Kept> {
+        const auto offered = [&](const Tuft own, const uint item, const Tuft_layers<Kept>& held) -> Tuft_layers<Kept> {
             const Tuft_strand whole = strand(own, item);
             const float broadest = whole.radius * (1.0F + metal::max(whole.splay, 0.0F)) * metal::rsqrt(whole.flatness);
             const float clearance = broadest + 0.5F * fringe(broadest) + metal::abs(whole.bow) + whole.swing + material_tufts::farthest * whole.stray;
@@ -589,8 +587,8 @@ struct Tuft_search {
             const bool met = whole.looped || passing(point - whole.crest, whole.runs[0]);
             const Tuft_strand laid = met ? shaped(own, whole) : whole;
             const float2 offset = point - laid.crest;
-            const auto reached = [&](const uint leg, const Tuft_layers<Kept> layers) __attribute__((always_inline)) -> Tuft_layers<Kept> {
-                const auto traced = [&]() __attribute__((always_inline)) -> Tuft_layers<Kept> {
+            const auto reached = [&](const uint leg, const Tuft_layers<Kept>& layers) -> Tuft_layers<Kept> {
+                const auto traced = [&]() -> Tuft_layers<Kept> {
                     const Strand_course<float> at = laid.course(leg, point.x, point.y);
                     const float broad = at.radius * metal::rsqrt(laid.flatness);
                     const float away = metal::length(float2(at.beyond, at.across));
@@ -703,13 +701,13 @@ inline auto material_swaths::laid(const float2 point, const float pixel) const -
     return {way * (strength * swing * size), Dual<2>::outer(way * turning, side)};
 }
 
-inline auto material_nap::parted(const Nap_ground ground) const -> Surface_fold {
+inline auto material_nap::parted(const Nap_ground& ground) const -> Surface_fold {
     const Surface_fold pressed = with<&Surface_fold::away>(ground.fold, ground.fold.away.field().pulled_back(ground.axes));
     const Surface_fold nearest = parting.active() ? pressed.nearer({ground.followed(parting.line), parting.lean, parting.reach}) : pressed;
     return with<&Surface_fold::tilt>(nearest, metal::clamp(nearest.tilt, -flattest, flattest));
 }
 
-inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
+inline auto material_nap::lying(const Nap_ground& ground) const -> Nap_lie {
     constexpr float steepest = 3.0F;
     constexpr float fan = 0.9F;
     const Surface_location at = ground.at;
@@ -740,7 +738,7 @@ inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
     return ground.mapped(magnitude > most ? pressed() : laid);
 }
 
-inline auto material_nap::tufted(const Nap_ground ground) const -> Nap_tuft {
+inline auto material_nap::tufted(const Nap_ground& ground) const -> Nap_tuft {
     const Nap_lie swept = lying(ground);
     const auto gathered = [&]() -> Nap_tuft {
         const Dual<2> tuft = perlin_noise(branch(seed, 2U)).repeating(ground.sides, float2(clump))(ground.place, ground.at.footprint());
@@ -750,7 +748,7 @@ inline auto material_nap::tufted(const Nap_ground ground) const -> Nap_tuft {
     return clump > 0.0F ? gathered() : Nap_tuft{swept, 0.0F};
 }
 
-MEANING("One tuft as it grows from its root, with its own turn") inline auto material_nap::rooted(const Nap_ground ground, const uint4 key, const float grown, const float looped) const
+MEANING("One tuft as it grows from its root, with its own turn") inline auto material_nap::rooted(const Nap_ground& ground, const uint4 key, const float grown, const float looped) const
     -> Tuft_growth {
     const float drawn = turning > 0.0F ? turning * (2.0F * unit_draws(pcg(key + 1U)).x - 1.0F) : 0.0F;
     return {rotation(drawn) * (disorder * clump > 0.0F ? tufted(ground).lie : lying(ground)).lean, 0.0F, grown, looped, cover};
@@ -764,7 +762,7 @@ MEANING("The tufts over a place as one, told being the share of their own leans 
 }
 
 MEANING("The tufts whose fibers reach a place, by the lie there and the most one of them leans away from it. The lie is asked a step in meters away") template <typename Lying>
-inline auto material_nap::farthest(const Nap_lie lie, const Nap_ground ground, const float grown, const float looped, const Lying lying_at) const -> Tuft_growth {
+inline auto material_nap::farthest(const Nap_lie lie, const Nap_ground& ground, const float grown, const float looped, const Lying lying_at) const -> Tuft_growth {
     const float2 step = grown * lie.leaning();
     const float steep = metal::length(lie.lean);
     const float beside = metal::max(metal::distance(lie.lean, lying_at(-step).lean), metal::distance(lie.lean, lying_at(step).lean));
@@ -792,7 +790,8 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
     return rooted(float2(metal::floor(point.x / grid.pitch.x - middle(float2(0.0F, row)).x + 0.5F), row), grid, seed);
 }
 
-inline auto material_tufts::around(const float2 point, const Lattice_repeat grid, const Tuft_growth longest, const Tuft_yarn yarn, const float pixel, const uint seed) const -> Tuft_search {
+[[gnu::always_inline]] inline auto material_tufts::around(const float2 point, const Lattice_repeat grid, const Tuft_growth longest, const Tuft_yarn yarn, const float pixel, const uint seed) const
+    -> Tuft_search {
     const float many = float(strands);
     const float strand_width = width(yarn.thickness);
     const float seen = strand_width / metal::max(pixel, strand_width);
@@ -824,8 +823,8 @@ inline auto material_tufts::around(const float2 point, const Lattice_repeat grid
     return {*this, yarn, grid, window, low, high, metal::max(cells.x, cells.y) / float(material_tuft_window), opened, pixel, metal::clamp(many * seen, 1.0F, metal::min(many, room)), seed};
 }
 
-inline auto material_tufts::canopy(const float2 point, const metal::float2x2 footprint, const Lattice_repeat grid, const Tuft_growth growth, const Dual<2> standing, const Tuft_yarn yarn) const
-    -> Tuft_canopy {
+[[gnu::always_inline]] inline auto material_tufts::canopy(
+    const float2 point, const metal::float2x2 footprint, const Lattice_repeat grid, const Tuft_growth growth, const Dual<2> standing, const Tuft_yarn yarn) const -> Tuft_canopy {
     constexpr float uniform = 0.28867513F;
     const float2 spacing = grid.pitch;
     const float told = frequency_clamp(footprint_width(footprint) / metal::min(spacing.x, spacing.y));
@@ -906,7 +905,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
 
 // --- [SHADE]
 
-inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
     const auto raised = [&] {
         const Surface_location at = held.stock;
         const Nap_tuft tuft = closing(held.period.on(at)).tufted(Nap_ground::over(held, at));

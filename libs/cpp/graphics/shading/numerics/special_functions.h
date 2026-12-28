@@ -151,13 +151,13 @@ template <typename T>
     const auto central = w < 5.0F;
     const T argument = metal::select(metal::fast::sqrt(metal::select(w, T(0.0F), w == INFINITY)) - 3.0F, w - 2.5F, central);
     const auto coefficient = [&](const float2 row) { return metal::select(T(row.y), T(row.x), central); };
-    const T value = fold(Steps<uint(erfinv_coefficients.size()) - 1U>(), coefficient(erfinv_coefficients[0]), [&](const uint term, const T total) {
+    const T value = fold(Steps<uint(erfinv_coefficients.size()) - 1U>(), coefficient(erfinv_coefficients[0]), [&](const uint term, const T total) __attribute__((always_inline)) {
         return metal::fma(total, argument, coefficient(erfinv_coefficients[term + 1U]));
     });
     return x * metal::select(value, w, w == INFINITY);
 }
 
-[[gnu::always_inline]] static inline auto erfinv(const float x) -> float {
+static inline auto erfinv(const float x) -> float {
 #pragma METAL fp math_mode(safe)
     return erfinv(x, -metal::precise::log(metal::fma(-x, x, 1.0F)));
 }

@@ -207,7 +207,7 @@ struct Funnel_sample {
 // --- [CAMERA]
 
 template <typename Pictures>
-[[gnu::always_inline]] static inline auto sighted(const effect_transition_camera& camera, const Transition_location at, const bool incoming, const Pictures& pictures) -> Camera_sight {
+static inline auto sighted(const effect_transition_camera& camera, const Transition_location at, const bool incoming, const Pictures& pictures) -> Camera_sight {
     const float middle = at.excursion();
     const float phase = at.progress - float(incoming);
     const float2 meters = at.meters();
@@ -248,8 +248,7 @@ template <typename Pictures>
 }
 
 template <typename Pictures>
-[[gnu::always_inline]] static inline auto pictured(const effect_transition_scene& scene, const Transition_location at, const Camera_sight first, const Camera_sight second, const Pictures& pictures)
-    -> float4 {
+static inline auto pictured(const effect_transition_scene& scene, const Transition_location& at, const Camera_sight first, const Camera_sight second, const Pictures& pictures) -> float4 {
     const auto passage = Front_passage<Pictures>::of(scene, at, first.uv, first.steps, pictures);
     const float share = passage.opening.changed;
     const auto held = [&] {

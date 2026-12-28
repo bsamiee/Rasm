@@ -129,7 +129,7 @@ inline auto film_applied(const float3 color, const imaging_film parameters, cons
 // --- [STEPS]
 
 template <auto& Applied, shading_color_alpha Alpha, shading_color_alpha Given = Alpha, typename Answers = Step_numbers>
-[[gnu::always_inline]] inline auto color_worked(const float4 given, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
+inline auto color_worked(const float4 given, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
     constexpr bool premultiplied = Alpha == shading_color_alpha_premultiplied;
     const float4 color = Given != Alpha ? associated(given) : given;
     const imaging_color_step held = answers.stated(*reinterpret_cast<const device imaging_color_step*>(step), place);
@@ -138,7 +138,7 @@ template <auto& Applied, shading_color_alpha Alpha, shading_color_alpha Given = 
         const bool maps = held.space == imaging_working_space_logarithm || held.space == imaging_working_space_display;
         return !maps ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
     };
-    const auto worked = [&]() __attribute__((always_inline)) {
+    const auto worked = [&]() {
         const shading_log_curve curve = shading_log_curve_working_logarithm;
         const float4 entered =
             mapped(color, [&](const float3 light) { return curve(light, false); }, [](const float3 light) { return metal::select(srgb_encoded(light), 12.92F * light, light < 0.0F); });
@@ -176,7 +176,7 @@ template <typename Answers = Step_numbers>
             return {stored.primaries, shading_color_transfer_linear};
         }
     };
-    const auto stepped_by = [&](const imaging_color_step_code code, const float4 light, const device uchar* const step, const uint place) __attribute__((always_inline)) -> float4 {
+    const auto stepped_by = [&](const imaging_color_step_code code, const float4 light, const device uchar* const step, const uint place) -> float4 {
         switch (code) {
 #define IMAGING_COLOR_STEP_RUN(code, alpha, applied) \
     case imaging_color_step_code_##code: \

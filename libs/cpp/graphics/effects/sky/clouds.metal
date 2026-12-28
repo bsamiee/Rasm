@@ -81,7 +81,7 @@
         const float3 halo = body == 0U && !metal::is_null_texture(traced) ? crystal_phase(traced, view.direction, sun) : float3(-1.0F);
         return Cloud_phase{droplets[here.deck], rainbow, rows[here.deck].deck.matter.diameter, float3(here.ice, beside), halo};
     };
-    const auto source = [&](const Cloud_decks::Strode here, const shading::Segment<> segment) {
+    const auto source = [&](const Cloud_decks::Strode& here, const shading::Segment<> segment) {
         const float3 point = view.origin + view.direction * segment.place;
         const float3 level = over_ground(point, clouds.ground);
         const auto lit = [&] {

@@ -54,11 +54,11 @@ struct Dual {
 
     template <typename Column>
     [[gnu::always_inline]] static auto columns(const Column column) -> metal::matrix<float, N, N> {
-        return [&]<int... Axis>(metal::integer_sequence<int, Axis...>) __attribute__((always_inline)) { return metal::matrix<float, N, N>(column(Axis)...); }(metal::make_integer_sequence<int, N>{});
+        return [&]<int... Axis>(metal::integer_sequence<int, Axis...>) { return metal::matrix<float, N, N>(column(Axis)...); }(metal::make_integer_sequence<int, N>{});
     }
 
     static auto outer(const metal::vec<float, N> a, const metal::vec<float, N> b) -> metal::matrix<float, N, N> {
-        return columns([&](const int axis) __attribute__((always_inline)) {
+        return columns([&](const int axis) {
 #pragma METAL fp math_mode(fast)
             return a * b[axis];
         });
@@ -404,24 +404,26 @@ template <int N>
 
 template <int Rank, int L, int N>
 [[gnu::always_inline]] static inline auto composed(const Dual<L>& outer, const Dual_vector<L, N>& inner) -> Dual<N> {
+    return by_reference([&]() -> Dual<N> {
 #pragma METAL fp math_mode(fast)
-    const metal::matrix<float, N, L> jacobian = [&]<int... Axis>(metal::integer_sequence<int, Axis...>) __attribute__((always_inline)) {
-        return metal::transpose(metal::matrix<float, L, N>((Axis < Rank ? inner[Axis].slope : metal::vec<float, N>(0.0F))...));
-    }(metal::make_integer_sequence<int, L>{});
-    const auto variance = lanes_of<L, float>([&](const int axis) { return axis < Rank ? inner[axis].variance : 0.0F; });
-    const auto base = outer.pulled_back(jacobian);
-    return unrolled<0, Rank>(base, [&](const int axis, const Dual<N>& held) __attribute__((always_inline)) {
-        const auto& coordinate = inner[axis];
-        const float rate = outer.slope[axis];
-        const float power = rate * rate + outer.slope_covariance[axis][axis] + metal::dot(variance, outer.curvature[axis] * outer.curvature[axis]);
-        const auto varying = outer.curvature[axis] * jacobian;
-        return Dual<N>{
-            held.value,
-            held.slope,
-            held.curvature + coordinate.curvature * rate,
-            held.variance + rate * rate * coordinate.variance,
-            held.slope_covariance + coordinate.slope_covariance * power + Dual<N>::outer(varying, varying * coordinate.variance)
-        };
+        const metal::matrix<float, N, L> jacobian = [&]<int... Axis>(metal::integer_sequence<int, Axis...>) __attribute__((always_inline)) {
+            return metal::transpose(metal::matrix<float, L, N>((Axis < Rank ? inner[Axis].slope : metal::vec<float, N>(0.0F))...));
+        }(metal::make_integer_sequence<int, L>{});
+        const auto variance = lanes_of<L, float>([&](const int axis) { return axis < Rank ? inner[axis].variance : 0.0F; });
+        const auto base = outer.pulled_back(jacobian);
+        return unrolled<0, Rank>(base, [&](const int axis, const Dual<N>& held) __attribute__((always_inline)) {
+            const auto& coordinate = inner[axis];
+            const float rate = outer.slope[axis];
+            const float power = rate * rate + outer.slope_covariance[axis][axis] + metal::dot(variance, outer.curvature[axis] * outer.curvature[axis]);
+            const auto varying = outer.curvature[axis] * jacobian;
+            return Dual<N>{
+                held.value,
+                held.slope,
+                held.curvature + coordinate.curvature * rate,
+                held.variance + rate * rate * coordinate.variance,
+                held.slope_covariance + coordinate.slope_covariance * power + Dual<N>::outer(varying, varying * coordinate.variance)
+            };
+        });
     });
 }
 

@@ -193,7 +193,7 @@ struct Outlined_line {
 
     auto local(const float2 point) const -> float2 { return point - region_middle(around.region); }
 
-    [[gnu::always_inline]] auto turns(const float2 point, const float through) const -> float3 {
+    auto turns(const float2 point, const float through) const -> float3 {
         const effect_layer_wave wave = line.wave;
         const float4 stated(line.across);
         const float4 swept = metal::all(stated.zw > 0.0F) ? stated : around.region.rectangle;
@@ -227,7 +227,7 @@ struct Outlined_line {
         return periodic_mean(split + first, span * (metal::abs(turns.y) + metal::abs(turns.z)), float3(pulse.hold + 0.5F * (pulse.rise + pulse.fall)), passed, level);
     }
 
-    [[gnu::always_inline]] auto level(const float2 point, const float3 crested, const float span) const -> float3 {
+    auto level(const float2 point, const float3 crested, const float span) const -> float3 {
         const float2 half_size = 0.5F * around.region.rectangle.zw;
         const float2 at = local(point);
         const float3 raised = metal::mix(float3(line.wave.trough), float3(1.0F), crested);
@@ -239,7 +239,7 @@ struct Outlined_line {
         return line.corner.x > 0.0F ? cornered() : raised;
     }
 
-    [[gnu::always_inline]] auto width(const float2 point) const -> float {
+    auto width(const float2 point) const -> float {
         const auto swollen = [&] {
             const float2 slope = around.contour.slope;
             const float2 nearest = point - around.contour.distance * safe_div(1.0F, metal::length_squared(slope)) * slope;

@@ -142,7 +142,7 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
         const Raster_place seat = raster_place(texel.pixel, held.site, region);
         const float2 windowed = seat.at + float2(window_origin(region));
         const auto nearest = [&](const float2 at, const imaging_relief_domain domain, const auto image) { return Raster_place{at}.texel(domain, texture_extent(image)); };
-        const auto spread = [&](const auto image) { return spanning_duals(image, seat, region); };
+        const auto spread = [&](const auto image) __attribute__((always_inline)) { return spanning_duals(image, seat, region); };
         const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
         const Supplies known{supplies, seat, region};
         const auto measured = [&] {
@@ -171,7 +171,7 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
             const auto lanes = spread(runoff);
             return metal::array<Differential, 2>{{lanes[0], lanes[1]}};
         };
-        const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn, const float laid) -> Surface_surroundings {
+        const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn, const float laid) __attribute__((always_inline)) -> Surface_surroundings {
             return with<&Surface_surroundings::sky,
                 &Surface_surroundings::visibility,
                 &Surface_surroundings::shapes,

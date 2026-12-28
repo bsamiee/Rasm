@@ -80,7 +80,7 @@ struct Plaster_sample {
 
     const Surface_state thrown = mix.formed(unformed(stock).with<&Surface_state::coat>(filled), {.lost = max(ground.surroundings.worn, 0.0F)}).raised(mix.exposure.recess);
     const float peak = mix.crest() + mix.exposure.recess;
-    const auto dragged = [&] {
+    const auto dragged = [&]() __attribute__((always_inline)) {
         const float grain = metal::max(mix.matrix.pitch, mix.aggregate.packing.grading.coarsest());
         return rough(lay_axes(tool.direction, tool.pass[0] / grain) * stock, float3(grain), mix.matrix.hurst, branch(mix.matrix.seed, catching)) * saturate(thrown.height / peak) * tear;
     };
@@ -106,7 +106,7 @@ struct Plaster_sample {
     enum Stream : uint { drumming = 4U };
 
     constexpr float softest = 0.05F;
-    const auto plastered = [&] {
+    const auto plastered = [&]() __attribute__((always_inline)) {
         const bool mending = mended > 0.0F;
         const Layer_loss beneath = mending ? Layer_loss{} : torn;
         const bool faced = metal::isfinite(ground.bed.value);
@@ -133,7 +133,7 @@ struct Plaster_sample {
         const Strand_guide lie = straight_guide(dry.crack.stock, tool.direction, ground.period);
         const Surface_state set = face.state.with<&Surface_state::height, &Surface_state::coat, &Surface_state::constituent>(remains.height, remains.height, kind);
         const Surface_state shown = fibers.bared(dry.cracked ? mineralized(set, dry.shown(remains.crazed), uint2(kind)) : set, lie, ground.surroundings.worn);
-        const auto patched = [&] {
+        const auto patched = [&]() __attribute__((always_inline)) {
             const float pace = safe_div(metal::max(-torn.inside.value, 0.0F), torn.since);
             const Dual<2> border = torn.inside + pace * mended - lap;
             return lap > 0.0F ? saturate(border * (-1.0F / lap)) : shape_coverage(border);
@@ -147,8 +147,8 @@ struct Plaster_sample {
         // --- [LAYER]
 
         const float3 path(mix.matrix.body.solved().free_path);
-        const auto covering = [&](const Dual<2> area, const Dual<2> depth) {
-            const auto veiled = [&] {
+        const auto covering = [&](const Dual<2> area, const Dual<2> depth) __attribute__((always_inline)) {
+            const auto veiled = [&]() __attribute__((always_inline)) {
                 const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path, .ior = 1.0F};
                 return recolored(shown.surface, paste.over(shading_surface_color(ground.surface), depth.value));
             };
@@ -182,9 +182,9 @@ struct Plaster_sample {
 
 // --- [PLASTER]
 
-inline auto material_plaster::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_plaster::operator()(const Surface_state held) const -> Surface_state {
     const Steps<field_rows_limit> layers(coats.count);
-    const auto coated = [&](const uint index, const Plaster_sample& below) {
+    const auto coated = [&](const uint index, const Plaster_sample& below) __attribute__((always_inline)) {
         const float buried = fold(layers, 0.0F, [&](const uint next, const float depth) {
             const device material_plaster_coat& later = coats.first[next];
             return next > index && later.mended == 0.0F ? depth + later.thickness : depth;

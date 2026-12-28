@@ -14,7 +14,8 @@ namespace {
 
 auto source_pixel(const constant material_region& region, const uint2 local) -> uint2 { return uint2(region.continued.x, region.continued.y) + local; }
 
-auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const constant material_region& region, const uint2 stored, const material_texel formed, const float stated) -> void {
+[[gnu::always_inline]] auto write_rows(
+    metal::texture2d_array<float, metal::access::write> rows, const constant material_region& region, const uint2 stored, const material_texel formed, const float stated) -> void {
     const auto held = with<&material_texel::coverage>(formed, region.whole != 0U ? metal::max(stated, 0.0F) : stated);
     each_row(held, [&](const uint row, const float4 value) {
         (region.rows >> row & 1UL) != 0UL ? rows.write(value, stored, material_row_slice(region.rows, row)) : void();

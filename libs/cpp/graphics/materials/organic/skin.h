@@ -121,7 +121,7 @@ typedef struct SUBJECT(pattern) material_marking_pattern {
 #ifdef __METAL_VERSION__
     auto drawn() const -> bool { return band > 0.0F || (share > 0.0F && (stripe > 0.0F || patches.laid())); }
 
-    auto shares(const Surface_location root, const float footprint, const float own) const -> struct Marking_shares;
+    auto shares(const Surface_location& root, const float footprint, const float own) const -> struct Marking_shares;
 #endif
 } material_marking_pattern;
 
@@ -134,7 +134,7 @@ typedef struct SUBJECT(color) material_marking {
     packed_float3 middle COLOR("Color inside a ring, linear Rec.709");
     float middle_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of that color, 0 for the skin's own");
 #ifdef __METAL_VERSION__
-    auto over(const float3 bare, const Surface_location root, const float footprint, const float own) const -> float3;
+    auto over(const float3 bare, const Surface_location& root, const float footprint, const float own) const -> float3;
 #endif
 } material_marking;
 
@@ -174,8 +174,7 @@ struct Row_borders {
 
     static auto of(const float rounding) -> Row_borders { return {metal::exp2(3.0F - 2.0F * rounding)}; }
 
-    MEANING("All of them joined into one, so that no line shows where a farther member comes or goes") [[gnu::always_inline]] auto met(const Dual<2> away, const float weight = 1.0F) const
-        -> Row_borders {
+    MEANING("All of them joined into one, so that no line shows where a farther member comes or goes") auto met(const Dual<2> away, const float weight = 1.0F) const -> Row_borders {
         const float next = metal::min(least, away.value);
         const float kept = mass.value > 0.0F ? metal::powr(next / least, falling) : 0.0F;
         const Dual<2> share = powr(away / next, -falling);
@@ -209,7 +208,7 @@ struct Marking_shares {
 
 // --- [COORDINATES]
 
-[[gnu::always_inline]] static inline auto skin_location(const Dual<2> x, const Dual<2> y, const Surface_location at) -> Surface_location {
+static inline auto skin_location(const Dual<2> x, const Dual<2> y, const Surface_location& at) -> Surface_location {
     return Surface_location::of({{{x, y, at.along(float3(0.0F, 0.0F, 1.0F))}}}, at.outward, at.sides);
 }
 
@@ -244,7 +243,7 @@ inline auto material_anatomy::widened(const float counted) const -> float {
         Dual<2> share = 0.0F;
     };
 
-    const auto strayed = [&](const uint lane) {
+    const auto strayed = [&](const uint lane) __attribute__((always_inline)) {
         return drift * region > 0.0F ? rough<octaves>(at, patch_wavelength * region, softness, branch(seed, lane)).without_unresolved_variance() * drift : Dual<2>();
     };
     const float2 rearward = bearing(heading);
@@ -260,7 +259,7 @@ inline auto material_anatomy::widened(const float counted) const -> float {
     const float side = metal::copysign(1.0F, beside.value);
     const float2 joints(limbs);
     const Dual<2> below = side * beside - (breadth + transition);
-    const Lie lie = fold(Steps<2U>(reach > 0.0F ? 2U : 0U), Lie{behind, beside, 0.0F}, [&](const uint limb, const Lie held) {
+    const Lie lie = fold(Steps<2U>(reach > 0.0F ? 2U : 0U), Lie{behind, beside, 0.0F}, [&](const uint limb, const Lie held) __attribute__((always_inline)) {
         const Dual<2> past = behind - joints[int(limb)];
         const Dual<2> near = exp((squared(past) + squared(below)) * (-0.5F / (reach * reach)));
         return Lie{held.along + past * near * gathering, held.across + below * near * (side * gathering), max(held.gathered, near)};
@@ -356,7 +355,7 @@ MEANING("Mean of a crease over its half width, then the square of its slope over
     return {2.0F * metal::exp(log_gamma(1.0F + inverse)) / scale, 2.0F * fullness * metal::exp2(inverse - 2.0F) * metal::exp(log_gamma(2.0F - inverse)) * scale};
 }
 
-[[gnu::always_inline]] static inline auto crease_profile(const Dual<2> distance, const Dual<2> reach, const float fullness, const Dual<2> pixel) -> Dual<2> {
+static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, const float fullness, const Dual<2> pixel) -> Dual<2> {
     constexpr float faded = 3.8F;
     const auto fallen = [&] {
         const Dual<2> span = length(distance, 0.5F * pixel);
@@ -374,9 +373,9 @@ MEANING("Mean of a crease over its half width, then the square of its slope over
     const Dual<2> pixel = max(skin.at.pixel(), FLT_MIN);
     const float tail = 0.5F * metal::powr(halvings, 1.0F / metal::max(set.fullness, sharpest)) * lines.aperture * metal::exp(lines.aperture_spread);
     const Fracture_frame frame = Fracture_frame::of(cracks, skin.at, tail, 0.5F * lines.finest);
-    const auto creased = [&](const Fracture_frame::Approach near, const float radius, const Crease_relief& held) {
+    const auto creased = [&](const Fracture_frame::Approach near, const float radius, const Crease_relief& held) __attribute__((always_inline)) {
         const Fractured line = opened(cracks, frame, near, radius, Fractured{.stock = skin.at});
-        const auto pressed = [&] {
+        const auto pressed = [&]() __attribute__((always_inline)) {
             const Dual<2> away = max(line.edge + line.opening, 0.0F);
             const Dual<2> breadth = length(line.opening, 0.5F * pixel);
             const Dual<2> depth = line.presence * line.opening * crease_profile(away, line.opening, set.fullness, pixel);
@@ -421,7 +420,7 @@ MEANING("Shows it wherever wear went through the layer over it, or a grinder tha
 
 // --- [MARKINGS]
 
-[[gnu::always_inline]] inline auto material_marking_pattern::shares(const Surface_location root, const float footprint, const float own) const -> Marking_shares {
+inline auto material_marking_pattern::shares(const Surface_location& root, const float footprint, const float own) const -> Marking_shares {
     const float2 pitch(patches.pitch);
     const float narrow = metal::min(pitch.x, pitch.y);
     const Surface_location wide = root.widened(safe_div(footprint, root.footprint(), 1.0F));
@@ -470,7 +469,7 @@ MEANING("Shows it wherever wear went through the layer over it, or a grinder tha
     return (band > 0.0F ? lined() : Marking_shares{}) + (share * narrow > 0.0F ? patched() : Marking_shares{}) + (share * stripe > 0.0F ? striped() : Marking_shares{});
 }
 
-[[gnu::always_inline]] inline auto material_marking::over(const float3 bare, const Surface_location root, const float footprint, const float own) const -> float3 {
+inline auto material_marking::over(const float3 bare, const Surface_location& root, const float footprint, const float own) const -> float3 {
     const auto painted = [&] {
         const Marking_shares held = pattern.shares(root, footprint, own);
         const float3 hollowed = metal::mix(bare, float3(middle), held.within * middle_strength);

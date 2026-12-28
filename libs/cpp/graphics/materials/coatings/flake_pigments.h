@@ -41,14 +41,14 @@ typedef struct SUBJECT(light) material_flakes {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_flakes::over(const Surface_state held, const Surface_location at, const Dual<2> carrier) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_flakes::over(const Surface_state held, const Surface_location at, const Dual<2> carrier) const -> Surface_state {
     struct Flake {
         Dual<2> plane;
         float gauge = 1.0F;
         float cover;
     };
 
-    const auto apply_flakes = [&] {
+    const auto apply_flakes = [&]() __attribute__((always_inline)) {
         const float seen = frequency_clamp(at.footprint() / size);
         const auto sample_flake = [&] {
             const uint stream = branch(seed, 1U);

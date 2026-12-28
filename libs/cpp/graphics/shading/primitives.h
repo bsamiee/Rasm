@@ -94,9 +94,24 @@ struct Pixel_bounds {
 // --- [RECORDS]
 
 template <auto... Member, typename Held, typename... Value>
-static inline auto with(Held next, const Value... values) -> Held {
+[[gnu::always_inline]] static inline auto with(Held next, const Value... values) -> Held {
     ((next.*Member = values), ...);
     return next;
+}
+
+// --- [CALLS]
+
+template <typename Work, typename Result>
+[[gnu::flatten]] static inline auto delivered(const thread Work& work, thread Result& result) -> void {
+    result = work();
+}
+
+MEANING("What a piece of work gives. The compiler may leave it a real call however large that is, as it goes back by reference. Apple GPUs lose fields of a record over 128 bytes a real call takes or "
+        "gives by value") template <typename Work>
+[[gnu::always_inline]] static inline auto by_reference(const thread Work& work) {
+    decltype(work()) result;
+    delivered(work, result);
+    return result;
 }
 
 // --- [ARITHMETIC]

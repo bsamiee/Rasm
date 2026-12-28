@@ -183,7 +183,7 @@ struct Volume_lighting {
     }
 
     auto fluence(const float3 point) const -> float4 {
-        const auto passed = [&](const float3 toward, const float distance) { return metal::exp(-buried(point, toward, distance, false).toward); };
+        const auto passed = [&](const float3 toward, const float distance) __attribute__((always_inline)) { return metal::exp(-buried(point, toward, distance, false).toward); };
         const float3 up(frame.view.up);
         const float3 sky = M_PI_F * 2.0F * (float3(frame.view.sky.above) * passed(up, INFINITY) + float3(frame.view.sky.below) * passed(-up, INFINITY));
         const float3 burning = over_flames(sky, [&](const uint, const Volume_emitter source) {
@@ -479,7 +479,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     const auto lit = [&] {
         const Volume_mixture here = volumes.standing(point);
         const auto diffusion = shading::diffusion_of(here.medium, here.phase.asymmetry());
-        const auto through = [&](const float3 toward, const float distance) {
+        const auto through = [&](const float3 toward, const float distance) __attribute__((always_inline)) {
             const float3 taken = volumes.depth(point, toward, distance, metal::min(frame.view.shadow_samples, fewest), 1.0F, middle);
             return metal::exp(-taken) + diffusion.redirected * shading::point_glow(diffusion, shading::Optical_depths<>{taken, float3(metal::min(sky.x, sky.y)), 1.0F, 1.0F});
         };

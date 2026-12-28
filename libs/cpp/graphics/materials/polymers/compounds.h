@@ -123,7 +123,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         const Dual<2> hollow = (bowl * seen + mean * (1.0F - seen)) * open * (size * depth) + held.stock.hidden(steep * open.value * open.value * (1.0F - cell.covered.value), seen);
 
         const Surface_location face = (metal::transpose(shading::basis(outward, float3(1.0F, 0.0F, 0.0F))) * held.site).shifted(float3(cell.draw.value, metal::fract(cell.draw.value * 0x1p12F), 0.0F));
-        const Dual<2> sunk = fold(Steps<field_rows_limit>(openings.count), hollow, [&](const uint index, const Dual<2> before) {
+        const Dual<2> sunk = fold(Steps<field_rows_limit>(openings.count), hollow, [&](const uint index, const Dual<2> before) __attribute__((always_inline)) {
             return max(before - openings.first[index].landed(face, turn).rise * smoothstep(0.0F, floors * size * depth, before), min(before, 0.0F));
         });
 
@@ -155,7 +155,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 // --- [BLOOM]
 
 [[gnu::always_inline]] inline auto material_bloom::operator()(const Surface_state held) const -> Surface_state {
-    const auto risen = [&] {
+    const auto risen = [&]() __attribute__((always_inline)) {
         const float share = metal::saturate(cover * uneven(held.site, patch, contrast, seed).value) * (1.0F - held.wear);
         const shading_surface_properties host = held.surface;
         const auto dull = with<&shading_surface_properties::roughness, &shading_surface_properties::haze_roughness, &shading_surface_properties::coat_roughness>(

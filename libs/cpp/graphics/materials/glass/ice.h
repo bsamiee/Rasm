@@ -79,7 +79,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
     return {axes[1], axes[2], axes[0]};
 }
 
-[[gnu::always_inline]] static inline auto grown_past(const Surface_state held, const float3 along) -> Dual<2> {
+static inline auto grown_past(const Surface_state& held, const float3 along) -> Dual<2> {
     constexpr float3 inward(1.0F, -1.0F, -1.0F);
     const float3 half_extent(held.unit.half_extent);
     return present(half_extent.xy) ? (held.unit.within * inward).along(along) + metal::dot(metal::abs(along.xy), half_extent.xy) : (held.stock * into_body).along(along);
@@ -93,7 +93,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
     constexpr float level = 0x1p-7F;
     const Surface_location at = held.stock * into_body;
     const float body = held.surface.thickness;
-    const auto risen = [&] {
+    const auto risen = [&]() __attribute__((always_inline)) {
         const float pixel = at.footprint();
         const metal::float3x3 frame = growth_frame(growth);
         const float3 pole = -at.normal();
@@ -162,13 +162,13 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
 
 [[gnu::always_inline]] inline auto material_ice_tubes::operator()(const Surface_state held) const -> Surface_state {
     constexpr float eased = 0.25F;
-    const auto piped = [&] {
+    const auto piped = [&]() __attribute__((always_inline)) {
         const Surface_location at = held.stock;
         const float3 way = growth()[0];
         const Dual<2> passed = one_way > 0U ? grown_past(held, way) : -held.edge;
         const float2 inward = one_way > 0U ? safe_normalize(way.xy) : -planar_normal(at, held.edge);
         const float window = smootherstep(from, metal::mix(from, to, eased), passed.value) * (1.0F - smootherstep(metal::mix(to, from, eased), to, passed.value));
-        const auto drawn = [&] {
+        const auto drawn = [&]() __attribute__((always_inline)) {
             const Strand_guide path{passed, plane_axis(at, float2(-inward.y, inward.x)), false};
             const float share = window * frosting * strands.sampled(path).coverage();
             return Embedded_body{}.clouded(float3(1.0F), share, metal::min(from, held.surface.thickness)).seen_in(held, uint(material_solid_constituent_inclusion));

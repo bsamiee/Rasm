@@ -172,7 +172,7 @@ static inline auto shading_mixed_word(const metal::vec<uint, Lanes> words) -> me
 }
 
 template <int Axis = 0, int L>
-[[gnu::always_inline]] static inline auto mixed_cell(const uint held, const metal::vec<uint, L> cell) -> uint {
+static inline auto mixed_cell(const uint held, const metal::vec<uint, L> cell) -> uint {
     if constexpr (Axis < L) {
         return mixed_cell<Axis + 1>(shading_mixed_word(held + cell[Axis]), cell);
     } else {
@@ -197,7 +197,7 @@ static inline auto cell_word(const uint4 mixed, const int word) -> uint4 {
 }
 
 template <int L>
-[[gnu::always_inline]] static inline auto hashed(const metal::vec<int, L> cell, const uint field) -> uint4 {
+static inline auto hashed(const metal::vec<int, L> cell, const uint field) -> uint4 {
     return cell_words(mixed_cell(cell_root(field), as_type<metal::vec<uint, L>>(cell)));
 }
 
@@ -360,7 +360,7 @@ static inline auto unit_draws(const metal::vec<int, L> cell, const uint field) -
 }
 
 template <int L>
-[[gnu::always_inline]] static inline auto normal_draws(const metal::vec<int, L> cell, const uint field) -> float4 {
+static inline auto normal_draws(const metal::vec<int, L> cell, const uint field) -> float4 {
     return normal_quantile(unit_draws(cell, field));
 }
 #endif

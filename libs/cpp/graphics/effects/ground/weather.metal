@@ -84,7 +84,9 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
         const float2 reached = open * float2(metal::smoothstep(0.0F, 0.3F, seen_sky), metal::smoothstep(0.0F, 0.6F, seen_sky)) * share_of(cover);
         const Settled found = Ground_weather{ground}({point, normal, footprint, seen_sky, lit * metal::max(metal::dot(normal, sunward), 0.0F), reached}, spells, stated.storm.count);
 
-        const auto arriving = [&](const float3 facing) { return lit * metal::max(metal::dot(facing, sunward), 0.0F) * float3(light.sun) + seen_sky * (0.5F + 0.5F * facing.y) * float3(light.sky); };
+        const auto arriving = [&](const float3 facing) __attribute__((always_inline)) {
+            return lit * metal::max(metal::dot(facing, sunward), 0.0F) * float3(light.sun) + seen_sky * (0.5F + 0.5F * facing.y) * float3(light.sky);
+        };
         const auto wet = [&] {
             constexpr float brightest = 0.95F;
             constexpr float ringing = 3.0e-4F;

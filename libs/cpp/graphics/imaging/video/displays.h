@@ -369,7 +369,7 @@ struct Mask {
     auto extent() const -> float2 { return float2(1.0F, screen->layout.aspect); }
 
     template <typename State, typename Step>
-    auto fold_openings(const State start, const Step step) const -> State {
+    [[gnu::always_inline]] auto fold_openings(const State start, const Step step) const -> State {
         const auto layout = &screen->layout;
         const float2 triad = layout->triad;
         const bool split = metal::any(triad != 0.0F);
@@ -508,7 +508,7 @@ static inline auto aimed(const float2 turns) -> metal::float3x3 {
 
 // --- [WALLS]
 
-[[gnu::always_inline]] static inline auto wall_face(const imaging_display_face face, const imaging_display_wall wall, const uint2 at) -> Wall_face {
+static inline auto wall_face(const imaging_display_face face, const imaging_display_wall wall, const uint2 at) -> Wall_face {
     const float2 count = float2(imaging_display_faces(wall));
     const float2 size = face.size;
     const float2 pitch = size + float2(wall.gap);
@@ -564,7 +564,7 @@ static inline auto emitted(const float3 energy, const float3 prior, const Afterg
     return window.y > 0.0F ? (until(start + window.y) - until(start)) / window.y : energy;
 }
 
-static inline auto kept(const float3 even, const float3 cells, const float3 open, const imaging_display_viewing view) -> float3 {
+[[gnu::always_inline]] static inline auto kept(const float3 even, const float3 cells, const float3 open, const imaging_display_viewing view) -> float3 {
     const float spare = brightest(view) / metal::max(metal::max3(even.r, even.g, even.b), FLT_MIN) - 1.0F;
     const float needed = 1.0F / metal::min3(open.r, open.g, open.b) - 1.0F;
     return metal::mix(even, cells, metal::mix(1.0F, metal::saturate(spare / metal::max(needed, FLT_EPSILON)), view.spill));
@@ -574,7 +574,7 @@ static inline auto kept(const float3 even, const float3 cells, const float3 open
 
 static inline auto lamp(const imaging_display_viewing view) -> float3 { return metal::normalize(float3(view.lamp) * float3(1.0F, -1.0F, 1.0F)); }
 
-static inline auto mirrored(const imaging_display_glass glass, const imaging_display_viewing view, const Sight sight) -> float {
+static inline auto mirrored(const imaging_display_glass glass, const imaging_display_viewing view, const Sight& sight) -> float {
     const float away = metal::precise::acos(metal::clamp(metal::dot(metal::reflect(-sight.toward, sight.normal), lamp(view)), -1.0F, 1.0F));
     const float spread = metal::max(glass.coating, FLT_EPSILON);
     const float past = metal::max(away - view.lamp_radius, 0.0F) / spread;
@@ -591,7 +591,7 @@ struct Beam {
 };
 
 template <uint Most, typename State, typename Step>
-static inline auto fold_reached(const float2 reached, const float count, const State start, const Step step) -> State {
+[[gnu::always_inline]] static inline auto fold_reached(const float2 reached, const float count, const State start, const Step step) -> State {
     const float2 ends = metal::clamp(float2(metal::floor(reached.x), metal::ceil(reached.y)), 0.0F, count);
     const float stride = metal::max(metal::ceil((ends.y - ends.x) / float(Most)), 1.0F);
     const auto stepped = [&](const uint index, const State held) { return step(held, ends.x + (float(index) + 0.5F) * stride, stride); };
@@ -753,7 +753,7 @@ template <typename Display, typename Masked, typename Read, typename Zones>
         const auto shade = [&](const float4 passed, const float3 held) { return passed.w - (cells->reflective != 0U ? passed.rgb * metal::mix(held, 1.0F, screen->leak) : float3(0.0F)); };
         const auto dimmed = [&](const float3 covered) { return 1.0F - covered * (1.0F - float3(cells->dye)); };
         const auto celled = [&](const Footprint at) { return mask(at, float2(0.0F), [&](const float4 passed, const Footprint cell) { return shade(passed, state(cell, false)); }); };
-        const auto inked = [&] {
+        const auto inked = [&]() __attribute__((always_inline)) {
             const auto capsule = Cells<>{{}, 1.0F, 0.0F}(placed(seen.center / cells->capsule));
             const float2 middle = seen.center + cells->capsule * capsule.first.from;
             const float3 tone = shade(float4(1.0F), state(Footprint{(metal::floor(middle / tile) + 0.5F) * tile, tile}, false));
@@ -773,7 +773,7 @@ template <typename Display, typename Masked, typename Read, typename Zones>
 
 // --- [PROJECTION]
 
-[[gnu::always_inline]] static inline auto projected(const imaging_display_projection projection, const imaging_display_face face, const float pitch, const Sight seen) {
+static inline auto projected(const imaging_display_projection projection, const imaging_display_face face, const float pitch, const Sight& seen) {
     struct Beamed {
         Sight sight;
         float light;
@@ -803,7 +803,7 @@ template <typename Display, typename Light, typename Glow, typename Surface>
     const imaging_display_projection projection = display->projection;
     const float2 center = view.center;
     const imaging_display_face flat = with<&imaging_display_face::curvature>(face, packed_float2(0.0F));
-    const auto direct = [&] {
+    const auto direct = [&]() __attribute__((always_inline)) {
         const float2 count = float2(imaging_display_faces(wall));
         const float tall = count.y * (face.size[1] + wall.gap[1]) - wall.gap[1];
         const auto pointed = [&] { return sighted(flat, tall, view, center, pixel, output).point / (float2(face.size) + float2(wall.gap)) + 0.5F * count; };
@@ -813,7 +813,7 @@ template <typename Display, typename Light, typename Glow, typename Surface>
         const float edge = metal::max(sight.step.x, sight.step.y) + sight.blur;
         const bool met = metal::all(metal::isfinite(sight.point));
         const float inside = met ? metal::saturate(0.5F - outside.value / edge) : 0.0F;
-        const auto framed = [&] {
+        const auto framed = [&]() __attribute__((always_inline)) {
             const float fading = metal::saturate(1.0F - outside.value / face.bezel);
             const float3 reflected = display->screen.layout.indexed != 0U ? float3(0.0F) : fading * fading * glow(sight.point - 2.0F * outside.value * outside.slope, shown);
             return metal::saturate(0.5F - (outside.value - face.bezel) / edge) * float4(float3(face.frame) * view.ambient + (face.gloss + float3(face.frame)) * reflected, 1.0F);

@@ -41,7 +41,7 @@ typedef struct SUBJECT(form) material_strip {
         USUAL(0.0F, 0.002F);
     float paling PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Light that stretched lip scatters over what the sheet does") USUAL(0.0F, 4.0F);
 #ifdef __METAL_VERSION__
-    auto met(const Surface_location own, const material_interlacing scrim, const uint seed) const -> struct Strip_edge;
+    auto met(const Surface_location& own, const material_interlacing scrim, const uint seed) const -> struct Strip_edge;
 #endif
 } material_strip;
 
@@ -102,7 +102,7 @@ struct Lapped_sheet {
 
 // --- [STRIPS]
 
-[[gnu::always_inline]] inline auto material_strip::met(const Surface_location own, const material_interlacing scrim, const uint seed) const -> Strip_edge {
+inline auto material_strip::met(const Surface_location& own, const material_interlacing scrim, const uint seed) const -> Strip_edge {
     const Dual<2> along = plane_axis(own, float2(1.0F, 0.0F));
     const Dual<2> across = plane_axis(own, float2(0.0F, 1.0F));
     const auto strayed = [&](const Surface_location at) { return rough(at, metal::max(width, tear), hurst, seed) * tear; };
@@ -136,17 +136,18 @@ struct Lapped_sheet {
 
 [[gnu::always_inline]] inline auto material_lapping::wound(const Surface_location at, const Pattern_period period, const uint seed) const -> Lapped_sheet {
     constexpr uint most = 12U;
-    const auto turned = [&] {
+    const auto turned = [&]() __attribute__((always_inline)) {
         const Repeating_guide turns = straight_guide(at, lean, float2(0.0F, advance), period);
         const Dual<2> climb = turns.path.across;
         const float first = metal::floor((climb.value - width - stray) / turns.step.y);
-        const Lapped_sheet found = fold(Steps<most>(metal::ceil((width + 2.0F * stray) / turns.step.y) + 1.0F), Lapped_sheet{0.0F}, [&](const uint index, const Lapped_sheet held) -> Lapped_sheet {
-            const float number = first + float(index);
-            const float2 draw = stray * (2.0F * unit_draws(as_type<uint>(turns.row(number)), seed).xy - 1.0F);
-            const Dual<2> above = climb - (number * turns.step.y + draw.x);
-            const Dual<2> inside = min(above, width + draw.y - draw.x - above);
-            return {held.layers + shape_coverage(-inside), held.ridge + mound(inside, Dual<2>(3.0F * bead), Dual<2>(at.footprint())) * bead, min(held.edge, abs(inside))};
-        });
+        const Lapped_sheet found = fold(
+            Steps<most>(metal::ceil((width + 2.0F * stray) / turns.step.y) + 1.0F), Lapped_sheet{0.0F}, [&](const uint index, const Lapped_sheet held) __attribute__((always_inline)) -> Lapped_sheet {
+                const float number = first + float(index);
+                const float2 draw = stray * (2.0F * unit_draws(as_type<uint>(turns.row(number)), seed).xy - 1.0F);
+                const Dual<2> above = climb - (number * turns.step.y + draw.x);
+                const Dual<2> inside = min(above, width + draw.y - draw.x - above);
+                return {held.layers + shape_coverage(-inside), held.ridge + mound(inside, Dual<2>(3.0F * bead), Dual<2>(at.footprint())) * bead, min(held.edge, abs(inside))};
+            });
         return with<&Lapped_sheet::layers>(found, max(found.layers, 1.0F));
     };
     return metal::min(width, advance) > 0.0F ? turned() : Lapped_sheet{};
@@ -161,7 +162,7 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
 }
 
 [[gnu::always_inline]] inline auto material_sheeting::operator()(const Surface_state held) const -> Surface_state {
-    const auto laid_on = [&] {
+    const auto laid_on = [&]() __attribute__((always_inline)) {
         const Surface_location at = held.site;
         const float2 nearest = float2(strip.place) + held.period.length * metal::rint(safe_div(at.point.xy - float2(strip.place), held.period.length));
         const Surface_location own = lay_axes(strip.direction, 1.0F) * at.shifted(float3(-nearest, 0.0F));
@@ -194,7 +195,7 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
         // --- [BODY]
 
         const auto dusted = [&](const shading_surface_properties faced, const float share) __attribute__((always_inline)) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
-        const auto freed = [&] {
+        const auto freed = [&]() __attribute__((always_inline)) {
             const auto sheet = sheeted(film.filling(dielectric_surface(float3(1.0F), roughness), mass));
             return dusted(with<&shading_surface_properties::ior>(sheet, stacked_index(film.index(), 1.0F + gaps + float(behind))), rest.speck);
         };
@@ -206,7 +207,9 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
             return film.over(phase_mixed(lying, parted, rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
         };
         const auto clear = stuck ? adhered() : freed();
-        const auto silvered = [&] { return phase_mixed(clear, film.over(material_constituent{.color = metal, .metalness = 1.0F, .roughness = roughness}.surface(), mass, roughness), metallizing); };
+        const auto silvered = [&]() __attribute__((always_inline)) {
+            return phase_mixed(clear, film.over(material_constituent{.color = metal, .metalness = 1.0F, .roughness = roughness}.surface(), mass, roughness), metallizing);
+        };
         const auto drawn = phase_mixed(turbid(metallizing > 0.0F ? silvered() : clear, strip.paling * border.pulled.value), tension.eyelet(), pulled.ring.value);
 
         // --- [FACE]
@@ -218,7 +221,9 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
             folding.over(held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(drawn, bed, face, max(held.edge, edge)), creases);
         const auto covered = phase_mixed(held.surface, flat.surface, cover.value);
         const auto seen = with<&shading_surface_properties::opacity>(stuck ? covered : flat.surface, stuck ? covered.opacity : held.surface.opacity * cover.value);
-        const auto caught = [&] { return soiling * metal::exp(-min(abs(edge), wound.edge).value / soiled) * metal::saturate(1.0F + undulation(at, float3(soiled), branch(seed, 5U)).value); };
+        const auto caught = [&]() __attribute__((always_inline)) {
+            return soiling * metal::exp(-min(abs(edge), wound.edge).value / soiled) * metal::saturate(1.0F + undulation(at, float3(soiled), branch(seed, 5U)).value);
+        };
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear, &Surface_state::constituent>(
             soiling * soiled > 0.0F ? dusted(seen, caught()) : seen,
             mix(held.height, flat.height, cover),

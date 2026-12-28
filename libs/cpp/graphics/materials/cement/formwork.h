@@ -45,7 +45,7 @@ typedef struct ROLE(finish, 3.0F) SUBJECT(joints) material_lifts {
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{{float2(0.0F, height), float2(0.0F), 0.0F}}}; }
 
-    auto laid(const Surface_location at, const Pattern_period period = {}) const -> struct Lift;
+    auto laid(const Surface_location& at, const Pattern_period period = {}) const -> struct Lift;
 #endif
     STAGE
 } material_lifts;
@@ -57,7 +57,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(joints) LANES("below", "above") materia
     uint32_t surface SURFACE("Surface placed in them, whose tile they come round with");
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(Field_site at, Read read) const -> Field_sample;
+    auto operator()(const Field_site& at, Read read) const -> Field_sample;
 #endif
 } material_lift_joints;
 
@@ -79,7 +79,7 @@ typedef struct SUBJECT(pattern) material_ties {
 
     auto nearest(const Surface_state held) const -> struct Fixing;
 
-    auto rim(const Surface_state held) const -> Dual<2>;
+    auto rim(const Surface_state& held) const -> Dual<2>;
 
     auto operator()(const Surface_state held) const -> Surface_state;
 #endif
@@ -134,7 +134,7 @@ struct Lift {
 
     auto visibility(const Surface_location at) const -> Dual<2> { return frequency_clamp(safe_div(at.footprint(), above + below)); }
 
-    auto gathered(const material_lifts& lifts, const Surface_location at) const -> float {
+    auto gathered(const material_lifts& lifts, const Surface_location& at) const -> float {
         const float mean = safe_div(lifts.depth, lifts.height) * -expm1(-safe_div(lifts.height, lifts.depth, INFINITY));
         return lifts.bleed * metal::mix(mean, metal::exp(-safe_div(metal::max(below.value, 0.0F), lifts.depth, INFINITY)), visibility(at).value);
     }
@@ -152,7 +152,7 @@ struct Formed_face {
 
 // --- [LIFTS]
 
-inline auto material_lifts::laid(const Surface_location at, const Pattern_period period) const -> Lift {
+inline auto material_lifts::laid(const Surface_location& at, const Pattern_period period) const -> Lift {
     constexpr float farthest = 3.0F;
     const Repeating_lattice courses = repeating(spacings()[0], period);
     const float pitch = metal::length(courses.cell[0]);
@@ -181,7 +181,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
         const Dual<2> seen = lift.visibility(held.site);
         const Dual<2> width = max(2.0F * seam, length(gradient(gap.without_unresolved_variance())));
         const Dual<2> groove = seam > 0.0F ? exp(-max(gap, 0.0F) / width) * -seam : Dual<2>();
-        const auto creased = [&] {
+        const auto creased = [&]() __attribute__((always_inline)) {
             const Dual<2> left = saturate(1.0F - max(held.surroundings.worn, 0.0F) / (farthest_deviation * folds.amplitude));
             return folds(held.site, branch(seed, lift.key)) * left * (1.0F - smoothstep(0.0F, folded, lift.above));
         };
@@ -193,7 +193,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 }
 
 template <typename Read>
-inline auto material_lift_joints::operator()(const Field_site at, const Read read) const -> Field_sample {
+inline auto material_lift_joints::operator()(const Field_site& at, const Read read) const -> Field_sample {
     const auto measured = [&]() -> Field_sample {
         const Lift lift = lifts.laid(at.location(), read.surface(surface).period);
         return {max(lift.below, 0.0F), max(lift.above, 0.0F)};
@@ -206,7 +206,7 @@ inline auto material_lift_joints::operator()(const Field_site at, const Read rea
 [[gnu::always_inline]] inline auto material_formwork::pressed(const Surface_state held, const Dual<2> tied) const -> Formed_face {
     enum Stream : uint { sheets = 1U, openings, crumbs };
 
-    const auto against = [&]() -> Formed_face {
+    const auto against = [&]() __attribute__((always_inline)) -> Formed_face {
         const Surface_state lining = faced(held);
         const bool divided = metal::isfinite(lining.bed.value);
         const uint key = lining.unit.own.element;
@@ -214,7 +214,7 @@ inline auto material_lift_joints::operator()(const Field_site at, const Read rea
 
         // --- [LEAKS]
 
-        const auto near = [&](const Dual<2> distance) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
+        const auto near = [&](const Dual<2> distance) __attribute__((always_inline)) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
         const Dual<2> beside = divided ? near(-lining.edge) : Dual<2>();
         const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
         const Dual<2> parted = divided ? patches(undulation(held.site, run, branch(seed, openings)), opened) : Dual<2>();
@@ -238,7 +238,7 @@ inline auto material_lift_joints::operator()(const Field_site at, const Read rea
                 .with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap>(level, level, lining.edge, -plane, lining.gap);
         const Surface_state wall =
             shaped.with<&Surface_state::corner, &Surface_state::element, &Surface_state::lot, &Surface_state::unit, &Surface_state::object>(lining.corner, key, lining.lot, whole, held.object);
-        const auto closed = [&] {
+        const auto closed = [&]() __attribute__((always_inline)) {
             const Dual<2> crumbled = saturate(0.5F + 0.5F * rough(held.site, metal::max(leakage, finest_relief), brownian, branch(seed, crumbs)));
             const Dual<2> standing = joint.recess < 0.0F ? parted * crumbled : parted;
             return pointed(wall, joint.bedded(wall).raised((1.0F - standing) * joint.recess));
@@ -259,11 +259,11 @@ inline auto material_lift_joints::operator()(const Field_site at, const Read rea
 [[gnu::always_inline]] inline auto material_formwork::marked(const Surface_state body, const Surface_state lining, const Dual<2> skin) const -> Surface_state {
     const float bled = skin.value * lining.pores.value * stain / metal::max(uses, 1.0F);
     const Dual<2> left = skin * fibers;
-    const auto dyed = [&] {
+    const auto dyed = [&]() __attribute__((always_inline)) {
         const Band_spectrum bath = Pigment::from(lining.surface.base.rgb).absorption * bled;
         return redyed(body, [&](const Band_spectrum own) { return own + bath; });
     };
-    const auto shown = [&] {
+    const auto shown = [&]() __attribute__((always_inline)) {
         const Surface_state stained = bled > 0.0F ? dyed() : body;
         return left.value > 0.0F ? stained.replaced(lining.surface, left, 3U + uint(material_particle_kinds) + lining.constituent, lining.pores) : stained;
     };
@@ -274,10 +274,10 @@ inline auto material_lift_joints::operator()(const Field_site at, const Read rea
 
 [[gnu::always_inline]] inline auto material_ties::nearest(const Surface_state held) const -> Fixing { return fixings.on(held.site, held.period, held.object).nearest(); }
 
-[[gnu::always_inline]] inline auto material_ties::rim(const Surface_state held) const -> Dual<2> { return laid() ? nearest(held).distance() - radius : Dual<2>(INFINITY); }
+inline auto material_ties::rim(const Surface_state& held) const -> Dual<2> { return laid() ? nearest(held).distance() - radius : Dual<2>(INFINITY); }
 
 [[gnu::always_inline]] inline auto material_ties::operator()(const Surface_state held) const -> Surface_state {
-    const auto bored = [&] {
+    const auto bored = [&]() __attribute__((always_inline)) {
         const Fixing tie = nearest(held);
         const Dual<2> distance = tie.distance();
         const Dual<2> mouth = shape_coverage(distance - radius);

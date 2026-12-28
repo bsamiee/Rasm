@@ -275,7 +275,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const float2 first = float2(uint2(sheet.origin.x, sheet.origin.y));
     const imaging_contour_line plain = line;
     const imaging_canvas canvas = sheet.canvas;
-    const auto followed = [&](const float2 at, const float depth) __attribute__((always_inline)) {
+    const auto followed = [&](const float2 at, const float depth) {
         const Field_site flat = canvas.site(first + at, pixels);
         const Field_site site = with<&Field_site::point>(flat, float3(flat.point.xy, depth));
         const imaging_contour_line found = fields_followed(fields, shared_fields(fields_form), site, Field_textures::behind(fields, canvas.lengths(pixels)), plain);
@@ -288,13 +288,13 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
         return float2(position) + here.wobble * float2(perlin_noise(site, branch(here.seed, 0U)), perlin_noise(site, branch(here.seed, 1U)));
     };
     const float2 at = plain.wobble > 0.0F ? wandering() : float2(position);
-    const auto inked = [&](const float4 label) __attribute__((always_inline)) {
+    const auto inked = [&](const float4 label) {
         const int4 sites = labeled_sites(label);
         const float4 offsets = at.xyxy - float4(sites);
         const float2 reach = metal::select(float2(INFINITY), float2(metal::length(offsets.xy), metal::length(offsets.zw)), sites.xz >= 0);
         const bool behind = reach.y < reach.x;
         const bool paired = metal::abs(reach.x - reach.y) < farthest_partner;
-        const auto painted = [&](const int2 site) __attribute__((always_inline)) {
+        const auto painted = [&](const int2 site) {
             const float2 across = behind == paired ? offsets.xy : offsets.zw;
             const float2 center = float2(site) + 0.5F;
             const float depth = marks.read(uint2(site)).z;
@@ -318,7 +318,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     };
     const float2 corner = metal::floor(at);
     const float2 share = at - corner;
-    const float4 ink = fold(Steps<4U>(metal::any(share > 0.0F) ? 4U : 1U), float4(0.0F), [&](const uint tap, const float4 held) __attribute__((always_inline)) {
+    const float4 ink = fold(Steps<4U>(metal::any(share > 0.0F) ? 4U : 1U), float4(0.0F), [&](const uint tap, const float4 held) {
         const uint2 side(tap & 1U, tap >> 1U);
         const float2 weights = metal::select(1.0F - share, share, side != 0U);
         const int2 place = metal::clamp(int2(corner) + int2(side), int2(0), int2(extent) - 1);

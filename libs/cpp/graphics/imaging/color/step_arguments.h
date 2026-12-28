@@ -80,7 +80,7 @@ struct Step_numbers {
 
 struct Step_call {
     template <auto& Only, typename Answers = Step_numbers>
-    [[gnu::always_inline]] static auto run(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
+    static auto run(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
         const auto with = [&](const auto call, const auto arguments) __attribute__((always_inline)) { return with_arguments(step, answers, place, call, arguments); };
         return stepped<Only>(color, site, with, Only);
     }
@@ -100,7 +100,7 @@ private:
     template <typename Parameters>
     struct Record<const device Parameters&> {
         template <typename Answers>
-        [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers&, const uint) -> const device Parameters& {
+        static auto of(const device uchar* const step, const thread Answers&, const uint) -> const device Parameters& {
             return *reinterpret_cast<const device Parameters*>(step + sizeof(parameter_step));
         }
     };

@@ -208,7 +208,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     // --- [DIRECTION]
 
     const float2 rate = float2(texture_extent(picture)) / table.whole;
-    const auto light = [&](const float4 color) { return metal::dot(luminance, unpremultiply(color).rgb); };
+    const auto light = [&](const float4 color) __attribute__((always_inline)) { return metal::dot(luminance, unpremultiply(color).rgb); };
     const auto placed = [&](const float2 offset) {
         return gridded ? float(parts.side) * (shading::sample_position(cell) + offset) : rate * (own.middle + own.turned(2.0F * own.half_extent * offset));
     };

@@ -67,7 +67,7 @@ struct Film_run {
 
     auto scaled(const imaging_film_frame frame) const -> imaging_film_frame { return with<&imaging_film_frame::pixel>(frame, frame.pixel * at.pixel); }
 
-    [[gnu::always_inline]] auto fogged(const float4 light, const float2 place) const -> float4 {
+    auto fogged(const float4 light, const float2 place) const -> float4 {
         const auto lit = [&](const uint index, const float4 held) {
             imaging_light_leak leak = at.items<imaging_light_leak>()[index];
             leak.frame = scaled(leak.frame);
@@ -77,17 +77,17 @@ struct Film_run {
         return film.leaks > 0U && film.fogged > 0.0F ? leaked(light, film.fogged * fold(Steps<imaging_light_leak_limit_leaks>(film.leaks), float4(0.0F), lit)) : light;
     }
 
-    [[gnu::always_inline]] auto worn(const float4 light, const float2 place, const float blur, const thread effect_film_strip& strip) const -> float4 {
+    auto worn(const float4 light, const float2 place, const float blur, const thread effect_film_strip& strip) const -> float4 {
         imaging_film_damage wear = strip.wear;
         const imaging_film_frame placed = scaled(wear.marking.frame);
         const imaging_film_frame frame = with<&imaging_film_frame::stage>(placed, strip.crystals.unexposed != 0U ? imaging_film_stage_kind_print : placed.stage);
         wear.marking.frame = frame;
-        const auto grained = [&]() __attribute__((always_inline)) {
+        const auto grained = [&]() {
             const float kept = metal::rsqrt(1.0F + M_PI_F * blur * blur / (frame.pixel * frame.pixel));
             return apply_picture_grain(light, place - 0.5F, {frame, packed_float3(kept * float3(strip.grain)), strip.crystals}, strip.chroma);
         };
         const float4 developed = metal::any(float3(strip.grain) > 0.0F) ? grained() : light;
-        const auto damaged_here = [&]() __attribute__((always_inline)) {
+        const auto damaged_here = [&]() {
             imaging_film_marking softened = wear.marking;
             softened.frame.pixel = metal::length(float2(frame.pixel, 2.0F * blur));
             return damaged_picture(developed, place, wear, marks(at.payload + strip.rows, softened, imaging_film_place_strip, strip.marked, wound(wear.contact)));
@@ -97,9 +97,7 @@ struct Film_run {
         return marked || aged ? damaged_here() : developed;
     }
 
-    [[gnu::always_inline]] auto shown(const float4 light, const float2 place, const float blur) const -> float4 {
-        return worn(worn(fogged(light, place), place, blur, film.camera), place, blur, film.print);
-    }
+    auto shown(const float4 light, const float2 place, const float blur) const -> float4 { return worn(worn(fogged(light, place), place, blur, film.camera), place, blur, film.print); }
 };
 
 // --- [PROJECTION]
@@ -110,7 +108,7 @@ template <typename Layer, typename Read, typename Element>
     const imaging_film_frame frame = Film_run{record, site}.scaled(record.gate.marking.frame);
     const float2 corner = float2(record.corner) / site.pixel;
     const auto position = [&](const float2 texel) { return site.bounds.xy + site.pixel * (texel - corner); };
-    const auto strip = [&](const float4 light, const float2 place, const float blur) __attribute__((always_inline)) {
+    const auto strip = [&](const float4 light, const float2 place, const float blur) {
         const float2 scene = position(frame.picture(rotation(frame.gauge.travel) * frame.point(place)).texel);
         const float share = mask(scene);
         const auto worn = [&]() __attribute__((always_inline)) {
@@ -123,7 +121,7 @@ template <typename Layer, typename Read, typename Element>
     const auto run = [&]() __attribute__((always_inline)) {
         imaging_film_gate gate = record.gate;
         gate.marking.frame = frame;
-        const auto content = [&](const float2 texel, const bool) __attribute__((always_inline)) { return site.linear(at.clamped(position(texel))); };
+        const auto content = [&](const float2 texel, const bool) { return site.linear(at.clamped(position(texel))); };
         return projected(content, place, gate, Film_run::marks(site.payload + record.gate_rows, gate.marking, imaging_film_place_gate, record.gate_marked), mask(site.position), strip);
     };
     return site.shown(record.gated != 0U ? run() : strip(site.linear(site.color), place, 0.0F));

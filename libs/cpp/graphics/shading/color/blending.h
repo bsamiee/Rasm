@@ -336,7 +336,7 @@ static inline auto composite(const shading_blend_settings blending, const shadin
                                 | (0b11'11UL << (4U * shading_blend_operator_xor))
                                 | (0b01'01UL << (4U * shading_blend_operator_plus));
         const Light_layer over = layer.weighted(share);
-        const auto factor = [&](const uint slot, const float covered, const float4 bare) {
+        const auto factor = [&](const uint slot, const float covered, const float4 bare) __attribute__((always_inline)) {
             const uint code = uint(codes >> (4U * uint(mode) + slot)) & 3U;
             return metal::select(float4(float(code & 1U)), metal::select(float4(covered), bare, bool4(code & 1U)), bool4(code > 1U));
         };

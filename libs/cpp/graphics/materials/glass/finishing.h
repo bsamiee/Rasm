@@ -121,7 +121,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const float cosine = metal::cos(phase.value);
         return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(pixel / wavelength));
     };
-    const auto strained = [&] {
+    const auto strained = [&]() __attribute__((always_inline)) {
         constexpr float grouped = 4.0F;
         const auto& surface = held.surface;
         const float2 place = repeating(spacings()[1], held.period.on(at)).stated * at.point.xy;
@@ -141,7 +141,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
 // --- [ON_A_FACE]
 
 [[gnu::always_inline]] inline auto material_glass_coating::operator()(const Surface_state held) const -> Surface_state {
-    const auto coated = [&] {
+    const auto coated = [&]() __attribute__((always_inline)) {
         constexpr float micrometer = 1.0e-6F;
         const Dual<2> worn = held.surroundings.worn;
         const float covered = side > 0U ? 0.0F : depth * (held.surface.thickness + worn.value);
@@ -163,7 +163,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
                 .raised(area * (1.0F - lost.share) * (thickness * micrometer * (1.0F - depth)));
         };
         const Surface_state laid = share <= 0.0F ? held : side > 0U ? held.replaced(matter(backing), area * share, material_glass_constituent_backing) : painted();
-        const auto filmed = [&] {
+        const auto filmed = [&]() __attribute__((always_inline)) {
             const Dual<2> grown = uneven(held.stock, film_reach, film_drift, seed) * film - worn * (1.0F / micrometer);
             const auto colored = with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
                 laid.surface, 1.0F, metal::max(grown.value, 0.0F), film_ior);
@@ -177,7 +177,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
 // --- [AROUND_A_PANE]
 
 [[gnu::always_inline]] inline auto material_glass_edge::operator()(const Surface_state held) const -> Surface_state {
-    const auto worked = [&] {
+    const auto worked = [&]() __attribute__((always_inline)) {
         const Surface_state cut = held >> bevel;
         const float width = bevel.section.width;
         const float inside = unit_coverage(cut.edge).value;

@@ -76,7 +76,7 @@ static inline auto limited(const float3 lab, const float3 displacement, const im
     return change / metal::sqrt(1.0F + excess * excess);
 }
 
-[[gnu::always_inline]] static inline auto part_at(const metal::texture2d<float> matte, const float2 uv) -> float { return metal::saturate(matte.sample(picture_uv, uv).r); }
+static inline auto part_at(const metal::texture2d<float> matte, const float2 uv) -> float { return metal::saturate(matte.sample(picture_uv, uv).r); }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

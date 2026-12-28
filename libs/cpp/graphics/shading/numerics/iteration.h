@@ -63,8 +63,7 @@ template <uint Most, typename State, typename Source, typename Next, typename St
         const auto entered = [&]() __attribute__((always_inline)) { return Cursor{next(held.source), 0U, held.state}; };
         return held.item < held.source.count ? visited() : entered();
     };
-    const auto wanted = [&](const thread Cursor& held)
-                            __attribute__((always_inline)) { return (held.item < held.source.count || held.source.pending()) && (... && continuing(held.source, held.state)); };
+    const auto wanted = [&](const thread Cursor& held) { return (held.item < held.source.count || held.source.pending()) && (... && continuing(held.source, held.state)); };
     return fold(budget, Cursor{first, 0U, start}, advanced, wanted).state;
 }
 
@@ -159,7 +158,7 @@ template <int L, typename T, typename Lane>
 }
 
 template <int L>
-[[gnu::always_inline]] static inline auto highest_lane(const metal::vec<float, L> held) -> int {
+static inline auto highest_lane(const metal::vec<float, L> held) -> int {
     return unrolled<1, L>(0, [&](const int axis, const int peak) { return held[axis] > held[peak] ? axis : peak; });
 }
 

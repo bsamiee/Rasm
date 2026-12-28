@@ -138,7 +138,9 @@ namespace toning {
 
 // --- [LEVELS]
 
-static inline auto level_of(const float4 color, const imaging_local_tone tone) -> float { return metal::clamp(tone.light.stops(color) - tone.pivot, tone.darkest, tone.brightest); }
+[[gnu::always_inline]] static inline auto level_of(const float4 color, const imaging_local_tone tone) -> float {
+    return metal::clamp(tone.light.stops(color) - tone.pivot, tone.darkest, tone.brightest);
+}
 
 template <typename T>
 static inline auto pulled(const T offset, const float edge) -> T {
@@ -148,12 +150,12 @@ static inline auto pulled(const T offset, const float edge) -> T {
 
 // --- [TONE]
 
-static inline auto tone_change(const float base, const imaging_local_tone tone) -> float {
+[[gnu::always_inline]] static inline auto tone_change(const float base, const imaging_local_tone tone) -> float {
     const bool dark = base < 0.0F;
     return ((dark ? tone.contrast.x : tone.contrast.y) - 1.0F) * base + (dark ? tone.lift.x : tone.lift.y) * tone.extremity(base);
 }
 
-static inline auto kept_detail(const float band, const float level, const uint octave, const imaging_local_tone tone) -> float {
+[[gnu::always_inline]] static inline auto kept_detail(const float band, const float level, const uint octave, const imaging_local_tone tone) -> float {
     const float squared = band * band;
     const float grain = tone.noise * tone.noise * metal::exp2(-level - 2.0F * float(octave));
     return band * squared / (squared + grain + FLT_MIN) * metal::mix(1.0F, level < 0.0F ? tone.detail.x : tone.detail.y, tone.extremity(level));
@@ -164,7 +166,7 @@ template <typename Tap>
     const imaging_local_tone tone = record.tone;
     const float level = level_of(color, tone);
     constexpr uint taps = 16U;
-    const float2 sum = fold(Steps<taps>(), float2(0.0F, 1.0F), [&](const uint index, const float2 held) {
+    const float2 sum = fold(Steps<taps>(), float2(0.0F, 1.0F), [&](const uint index, const float2 held) __attribute__((always_inline)) {
         const float4 seen = tap(record.radius * fibonacci_point(index, taps).disc());
         return held + metal::saturate(seen.a) * float2(pulled(level_of(seen, tone) - level, tone.edge), 1.0F);
     });

@@ -103,7 +103,7 @@ struct Fog_fields {
 
     auto picture(const uint slot) const -> Texture_picture { return textures.picture(slot); }
 
-    auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const Surface_location seen{float3(uv * extent(), 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)};
         return basis == field_basis_frame || basis == field_basis_side ? textures.placed(Field_site(seen, at.time, at.shutter), basis) : at;
     }
@@ -206,7 +206,7 @@ template <typename Standing>
     const Air_mapping::Start start = Air_mapping::covering(medium, extent.y).start(float2(pixel) / float2(extent - 1U));
     const float3 origin(0.0F, start.altitude, 0.0F);
     const float3 ray(metal::precise::sqrt(shading::difference_of_squares(1.0F, start.cosine)), start.cosine, 0.0F);
-    const auto taken = [](const float4 held, const float3, const Air_sample here, const float, const float width) { return held + width * here.extinction; };
+    const auto taken = [](const float4 held, const float3, const Air_sample& here, const float, const float width) { return held + width * here.extinction; };
     output.write(air_marched(origin, ray, {0.0F, start.distance}, medium, Air_phases{}, Steps<64U>(), float4(0.0F), taken), pixel);
 }
 
@@ -233,7 +233,7 @@ template <typename Standing>
     const float3 toward = heading(metal::copysign(turn * turn, turn), 0.0F);
     const float3 origin(0.0F, Air_rows::of(medium, extent.y).altitude(uv.y), 0.0F);
     const Atmosphere atmosphere{&medium, depths, metal::texture2d<float>{}};
-    const auto crossed = [&](const Scattered held, const float3 point, const Air_sample here, const float, const float width) {
+    const auto crossed = [&](const Scattered held, const float3 point, const Air_sample& here, const float, const float width) {
         const float4 taken = here.extinction * width;
         const float4 left = metal::exp(-taken);
         const float4 sent = held.left * here.scattering * (width * exprel(-taken, left));

@@ -103,7 +103,7 @@ typedef struct SUBJECT(age) material_corrosion_system {
     uint32_t reserved;
     material_streaking streaking MEANING("Tracks running water cuts into the crust");
 #ifdef __METAL_VERSION__
-    auto air(const Surface_state held, const shading_climate climate) const -> struct Local_air;
+    auto air(const Surface_state& held, const shading_climate climate) const -> struct Local_air;
 
     auto balanced(const struct Local_air air, const Dual<2> years) const -> struct Corrosion_balance;
 
@@ -172,10 +172,10 @@ struct Corrosion_layers {
 
 static inline auto taken_up(const float settling, const float half_saturation) -> float { return half_saturation > 0.0F ? settling / (settling + half_saturation) : 1.0F; }
 
-[[gnu::always_inline]] static inline auto first_year_loss(const material_corrodibility metal, const shading_climate climate) -> float {
+static inline auto first_year_loss(const material_corrodibility metal, const shading_climate& climate) -> float {
     constexpr float micrometer = 1.0e-6F;
     constexpr float parts = 1.0e+10F;
-    const auto lost = [&](const material_pollutant_response answer, const float settling) {
+    const auto lost = [&](const material_pollutant_response answer, const float settling) __attribute__((always_inline)) {
         const float over = climate.temperature - answer.reference;
         const float settled = answer.exponent > 0.0F ? metal::powr(metal::max(settling, 0.0F), answer.exponent) : 1.0F;
         return answer.loss * settled * metal::exp(answer.humidity * climate.humidity + over * metal::select(answer.warming, answer.cooling, over < 0.0F));
@@ -183,7 +183,7 @@ static inline auto taken_up(const float settling, const float half_saturation) -
     return micrometer * (lost(metal.sulfur, climate.sulfur) + lost(metal.chloride, climate.chloride) + lost(metal.sulfide, climate.sulfide * parts));
 }
 
-[[gnu::always_inline]] static inline auto loss_after(const float first_year, const material_corrodibility metal, const Dual<2> years) -> Dual<2> {
+static inline auto loss_after(const float first_year, const material_corrodibility& metal, const Dual<2> years) -> Dual<2> {
     constexpr float day = 1.0F / 365.25F;
     const auto slowing = [&](const Dual<2> passed, const float first) {
         const float held = metal::clamp(passed.value, day, metal::max(day, metal.steady));
@@ -196,7 +196,7 @@ static inline auto taken_up(const float settling, const float half_saturation) -
     return metal.restart > 0.0F && years.value > metal.restart ? loss + slowing(years - metal.restart, first_year * metal.restarted) : loss;
 }
 
-[[gnu::always_inline]] inline auto material_corrosion_system::air(const Surface_state held, const shading_climate climate) const -> Local_air {
+inline auto material_corrosion_system::air(const Surface_state& held, const shading_climate climate) const -> Local_air {
     const float gap = metal::min(held.contact, metal::max(-held.edge.value, 0.0F));
     const float closed = crevice > 0.0F ? metal::exp(-gap / crevice) : 0.0F;
     const float pooled = crevice > 0.0F ? -expm1(-held.surroundings.water.value / crevice) : 0.0F;
@@ -296,7 +296,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
 
 // --- [APPEARANCE]
 
-[[gnu::always_inline]] static inline auto crust_matter(const material_corrosion_system& system, const float4 shares, const float4 places, const float seen, const Deposit layer) -> material_deposit {
+static inline auto crust_matter(const material_corrosion_system& system, const float4 shares, const float4 places, const float seen, const Deposit& layer) -> material_deposit {
     struct Shown {
         material_deposit matter{};
         float whole = 0.0F;

@@ -243,7 +243,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     const Surface_location wall = laid.site * wall_axes;
     const Surface_unit unit = laid.unit;
     const float3 extent(unit.half_extent);
-    const auto drawn_back = [&](const Dual<2> side, const float3 along, const float3 half_extent, const float2 strain) {
+    const auto drawn_back = [&](const Dual<2> side, const float3 along, const float3 half_extent, const float2 strain) __attribute__((always_inline)) {
         const Dual_vector<2, 2> normal = border_normal(wall, side);
         return side + abs(dot(normal, along.xy)) * (half_extent.x * strain.x) + abs(dot(normal, float2(-along.y, along.x))) * (half_extent.y * strain.y);
     };
@@ -254,7 +254,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     };
     const Surface_corner corner = unit.sawn == 0U ? reduced() : laid.corner;
     const Dual<2> edge = laid.edge + corner.visibility * (corner.distance() - laid.corner.distance());
-    const auto widened = [&] {
+    const auto widened = [&]() __attribute__((always_inline)) {
         const Dual<2> beyond = laid.gap - max(laid.edge, 0.0F);
         return max(edge, 0.0F) + max(drawn_back(beyond, float3(unit.neighbor_along), float3(unit.neighbor_half_extent), distorted(unit.neighbor, clays).strain), 0.0F);
     };
@@ -291,7 +291,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     return fold(Steps<field_rows_limit>(flames.count), still, [&](const uint index, const Kiln_heat before) __attribute__((always_inline)) {
         const material_flame flame = flames.first[index];
         const uint stream = branch(seed, flame.licked.seed + 4U);
-        const auto licked = [&] {
+        const auto licked = [&]() __attribute__((always_inline)) {
             const float apart = metal::min(flame.between, most);
             const float mean = normal_quantile(metal::clamp(flame.licked.share, 1.0F - most, most));
             const float own = normal_draws(int2(as_type<int>(held.element), 0), stream).x;
@@ -334,7 +334,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     const Kiln_heat heat = reached(held, piece);
     const material_clay first = entry_named<material_clay>(clays, lot.clay);
     const auto shade = [&](const thread material_clay& clay) { return clay.body.matrix.body.stated() ? float3(clay.body.matrix.body.solved().color) : held.surface.base.rgb; };
-    const auto throughout = [&](const thread material_clay& clay) { return clay.fired(shade(clay), held.pores, held.hardness, heat); };
+    const auto throughout = [&](const thread material_clay& clay) __attribute__((always_inline)) { return clay.fired(shade(clay), held.pores, held.hardness, heat); };
     const Fired_body own = throughout(first);
     const auto kneaded = [&] {
         const bool even = lot.streak <= 0.0F;
@@ -355,7 +355,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     const float3 color = tinted(clay.color.color(), float3(metal::exp(lot.stray * piece.departure.x)));
     const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::metamerism>(
         recolored(held.surface, color), mixed_roughness(held.surface.roughness, sintered, glass.value), clay.color.metamerism());
-    const auto ashed = [&] {
+    const auto ashed = [&]() __attribute__((always_inline)) {
         const material_flame flame = flames.first[heat.flame];
         const Dual<2> melted = heat.ashed * glass;
         const Dual<2> thickness = max(flame.ash + flame.peel(held.stock, branch(seed, flame.licked.seed)) - max(held.surroundings.worn, 0.0F), 0.0F);

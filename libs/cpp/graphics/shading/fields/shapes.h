@@ -189,8 +189,7 @@ struct Cap_shape {
 
     static auto meeting(const float angle) -> Cap_shape { return {1.0F / metal::tan(angle)}; }
 
-    MEANING("Height of a drop at rest over half its width, where inside is 1 less the square of the way from its middle to its rim") [[gnu::always_inline]] auto operator()(const Dual<2>& inside) const
-        -> Dual<2> {
+    MEANING("Height of a drop at rest over half its width, where inside is 1 less the square of the way from its middle to its rim") auto operator()(const Dual<2>& inside) const -> Dual<2> {
         const Dual<2> rise = sqrt(inside + slant * slant);
         return slant < 0.0F ? rise - slant : inside / (rise + slant);
     }
@@ -326,7 +325,7 @@ struct Outline_side {
         return {level, float2(metal::dot(normal, at.dx.xy), metal::dot(normal, at.dy.xy)), Dual<2>::outer(turn, turn * bend)};
     }
 
-    [[gnu::always_inline]] auto measured(const Dual_vector<2, 2>& at) const -> Dual<2> {
+    auto measured(const Dual_vector<2, 2>& at) const -> Dual<2> {
         const float2 tangent(-normal.y, normal.x);
         return composed<2>(Dual<2>(level, normal, Dual<2>::outer(tangent, tangent * bend)), at);
     }
@@ -396,7 +395,7 @@ struct Closed_outline {
             uint ring;
         };
 
-        const auto passed = [&](const uint index, const Lines held) {
+        const auto passed = [&](const uint index, const Lines& held) {
             const uint own = ring(index);
             const bool opens = index == 0U || own != held.ring;
             const uint opening = opens ? index : held.first;
@@ -427,7 +426,7 @@ struct Closed_outline {
         const Dual<2> shift = inset(varying_direction(first.normal, turn));
         const float ahead = (first.index + 1U) % count == second.index ? 1.0F : (second.index + 1U) % count == first.index ? -1.0F : 0.0F;
         const float sine = wedge(first.normal, second.normal);
-        const auto cornered = [&] {
+        const auto cornered = [&]() __attribute__((always_inline)) {
             const Dual<2> next = second.turning(at);
             const Dual<2> angle = next - turn;
             const float alignment = metal::clamp(metal::dot(first.normal, second.normal), -1.0F, 1.0F);
@@ -453,7 +452,7 @@ struct Closed_outline {
 // --- [PULSES]
 
 template <typename T, typename Passed, typename Level>
-static inline auto periodic_mean(const T position, const float footprint, const T whole, const Passed passed, const Level level) -> T {
+[[gnu::always_inline]] static inline auto periodic_mean(const T position, const float footprint, const T whole, const Passed passed, const Level level) -> T {
 #pragma METAL fp math_mode(safe)
     constexpr float least = 0x1p-16F;
     const T at = metal::fract(position);
@@ -483,7 +482,7 @@ static inline auto strip_coverage(const float position, const float footprint, c
 static inline auto primal(const float level) -> float { return level; }
 
 template <int N>
-static inline auto primal(const Dual<N> level) -> float {
+static inline auto primal(const Dual<N>& level) -> float {
     return level.value;
 }
 
@@ -561,7 +560,7 @@ template <int N>
         const float2 share = float2(1.0F, scaled.x) / total;
         const float2 power = share * share;
         const metal::vec<float, N> slope = share.x * high.slope + share.y * low.slope;
-        const auto bent = [&](const Dual<N>& side) __attribute__((always_inline)) { return side.curvature + Dual<N>::outer(side.slope, (side.slope - slope) / rounding); };
+        const auto bent = [&](const Dual<N>& side) { return side.curvature + Dual<N>::outer(side.slope, (side.slope - slope) / rounding); };
         return Dual<N>{
             high.value + rounding * metal::log(total),
             slope,
@@ -855,7 +854,7 @@ MEANING("Distance to the figure a step reads from a picture, laid about the midd
     const float4 stated = step.first;
     const float outline = step.second.x;
     const float2 size = float2(texture_extent(picture));
-    const auto read = [&]() __attribute__((always_inline)) -> Dual<2> {
+    const auto read = [&]() -> Dual<2> {
         const Filtered_picture<Texture> distances{picture, field_sampling_smooth, {{shading_texture_wrap_clamp, shading_texture_wrap_clamp}}};
         const metal::float2x2 sides(float2(across.slope.x, up.slope.x), float2(across.slope.y, up.slope.y));
         const metal::float2x2 pixel(0.5F * sides[0] / stated.xy, 0.5F * sides[1] / stated.xy);
@@ -972,8 +971,11 @@ struct Shape_stack<Number, metal::integer_sequence<ushort, Slot...>, Carried> {
     [[gnu::always_inline]] auto after(const field_instruction instruction, const Number x, const Number y, const Pictures pictures = {}, const Carried own = {}) const -> Shape_stack {
         constexpr uint most = field_limit_repeats;
         const uint step = passed + 1U;
-        const auto outward = [](const metal::array<Frame, most> held) { return collected<most>([&](const uint level) { return level + 1U < most ? held[level + 1U] : Frame{}; }); };
-        const auto left = [&] { return unrolled<0, int(most)>(frames, [&](const int, const metal::array<Frame, most> held) { return held[0].last < step ? outward(held) : held; }); };
+        const auto outward = [](const metal::array<Frame, most> held)
+                                 __attribute__((always_inline)) { return collected<most>([&](const uint level) { return level + 1U < most ? held[level + 1U] : Frame{}; }); };
+        const auto left = [&] {
+            return unrolled<0, int(most)>(frames, [&](const int, const metal::array<Frame, most> held) __attribute__((always_inline)) { return held[0].last < step ? outward(held) : held; });
+        };
         const metal::array<Frame, most> open = frames[0].last < step ? left() : frames;
         const auto entered = [&]() __attribute__((always_inline)) -> Shape_stack {
             const auto frame = transform(instruction.frame);
@@ -1043,7 +1045,7 @@ static inline auto shape_coverage(const float distance, const float band) -> flo
 template <int N, typename Blend = float>
 [[gnu::always_inline]] static inline auto shape_coverage(const Dual<N>& distance, const Blend blend = 0.0F) -> Dual<N> {
     const auto width = length(length(gradient(distance.without_unresolved_variance())), Dual<N>(blend));
-    const auto edge = [&] { return smoothstep(-0.5F, 0.5F, -distance / max(width, 0x1p-60F)); };
+    const auto edge = [&]() __attribute__((always_inline)) { return smoothstep(-0.5F, 0.5F, -distance / max(width, 0x1p-60F)); };
     return metal::abs(distance.value) > 0.5F * width.value ? Dual<N>(float(distance.value < 0.0F)) : edge();
 }
 
@@ -1062,10 +1064,10 @@ template <typename Shape>
     const float cut = 0.25F * (1.0F - bounds.filled) * span.x * span.y;
     const float resolved = metal::smoothstep(0.75F, 1.5F, metal::min(span.x, span.y)) * metal::smoothstep(0.0F, 0.1F, cut);
     const float averaged = bounds.filled * inside.x * inside.y;
-    const auto drawn = [&]() __attribute__((always_inline)) {
+    const auto drawn = [&]() {
         const float distance = shape(point.x, point.y).distance;
         const float reach = 0.5F * (metal::length(step[0]) + metal::length(step[1]));
-        const auto edged = [&]() __attribute__((always_inline)) {
+        const auto edged = [&]() {
             const float sum = fold(Steps<taps>(), 0.0F, [&](const uint index, const float held) {
                 const float2 cell = (float2(uint2(index % side, index / side)) + 0.5F) / float(side) - 0.5F;
                 return held + Shape_contour::of(shape, point + step * cell).turned(across).area(float2(1.0F / float(side)));
@@ -1089,9 +1091,9 @@ template <int N, typename Width, typename Blend = float>
     const auto footprint = length(Dual_vector<3, N>{{{projected(center), projected(radius), Dual<N>(blend)}}});
     const float distance = metal::abs(center.value);
     const float edge = distance - radius.value;
-    const auto partial = [&] {
+    const auto partial = [&]() __attribute__((always_inline)) {
         const Dual<N> span = max(footprint, 0x1p-60F);
-        const auto narrow = [&] {
+        const auto narrow = [&]() __attribute__((always_inline)) {
             const auto coordinates = Dual_vector<3, N>{{{center, radius, span}}} * (1.0F / span.value);
             const float2 at = coordinates.value().xy;
             const float area = metal::saturate(at.y * (3.0F - 12.0F * at.x * at.x - 4.0F * at.y * at.y));
@@ -1274,7 +1276,7 @@ MEANING("Way along a side to the place beside a point, below 0 before its start"
     return from.z != 0.0F ? arced() : metal::dot(point - from.xy, safe_normalize(chord));
 }
 
-static inline auto curve_side_along(const Outline_side side, const float3 from, const float2 to, const Surface_location at) -> Dual<2> {
+static inline auto curve_side_along(const Outline_side side, const float3 from, const float2 to, const Surface_location& at) -> Dual<2> {
     const float2 chord = to - from.xy;
     const float bulge = from.z;
     const auto arced = [&] { return side.turning(at) * (metal::length(chord) * (1.0F + bulge * bulge) / (4.0F * bulge)); };
@@ -1330,8 +1332,8 @@ template <typename Read>
     const Field_site now = read.timed(at, clock);
     const auto offset = place_duals(read.placed(at, basis));
     const auto rows = read.rows(touches);
-    const auto fallen = [](const Dual<2> passed, const float length_there) { return length_there > 0.0F ? exp(-passed / length_there) : Dual<2>(1.0F); };
-    const auto answered = [&](const uint index, const Answered_touches held) {
+    const auto fallen = [](const Dual<2> passed, const float length_there) __attribute__((always_inline)) { return length_there > 0.0F ? exp(-passed / length_there) : Dual<2>(1.0F); };
+    const auto answered = [&](const uint index, const Answered_touches held) __attribute__((always_inline)) {
         const field_touch touch = rows[index];
         const auto way = offset - float3(touch.place);
         const auto faceted = [&] {
@@ -1341,7 +1343,7 @@ template <typename Read>
         };
         const Dual<2> distance = facets > 2U ? faceted() : length(way);
         const float elapsed = now.time - touch.began;
-        const auto spread = [&] {
+        const auto spread = [&]() __attribute__((always_inline)) {
             const Dual<2> since = speed > 0.0F ? elapsed - distance / speed : Dual<2>(elapsed);
             const float rising = metal::max(attack, metal::length(since.slope));
             const Dual<2> risen = rising > 0.0F ? smoothstep(0.0F, rising, since) : Dual<2>(1.0F);

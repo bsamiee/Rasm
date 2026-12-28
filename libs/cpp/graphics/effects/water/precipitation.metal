@@ -224,7 +224,7 @@ static inline auto streaked(const constant effect_precipitation_frame& frame, co
     const float when = length > spread ? metal::saturate(0.5F - 0.5F * before / length) : 1.0F;
     const float width = spread * metal::mix(look.tail_width, 1.0F, when);
     const float chord = metal::sqrt(metal::max(width * width - beside * beside, 0.0F));
-    const auto hidden = [&](const float2 moments) {
+    const auto hidden = [&](const float2 moments) __attribute__((always_inline)) {
         const float middle = before + length * (1.0F - moments.x - moments.y);
         const float half_way = metal::max(length * (moments.y - moments.x), 1e-3F * spread);
         return metal::saturate((metal::min(middle + chord, half_way) - metal::max(middle - chord, -half_way)) / (2.0F * half_way));
@@ -361,7 +361,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
     const uint sheets = look.sheets + 1U;
     const shading::Depth_shade above{frame.scene.shelter, shelter, 0.0F};
 
-    const auto opened = [&](const uint group) __attribute__((always_inline)) {
+    const auto opened = [&](const uint group) {
         const uint population = group / (near * sheets);
         const uint face = faces[group / sheets % near];
         const constant uint2& axes = sheet_axes[face];
@@ -375,7 +375,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
         const float2 ends = float2(away - drops.start * straight, metal::min(2.0F * drops.start, look.farthest) * straight - away) / drops.pitch + 0.5F;
         const float opacity = metal::saturate(ends.x) * metal::saturate(ends.y);
         const float distance = (metal::copysign(away, heading) - aside[face]) / heading;
-        const auto met = [&]() __attribute__((always_inline)) {
+        const auto met = [&]() {
             const float slice = 2.0F * metal::log2(metal::max(distance / look.nearest, 1.0F)) + 0.5F;
             const float4 gust = metal::is_null_texture(gusts) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : gusts.sample(scene_light, float3(whole_uv, slice / float(gusts.get_depth())), metal::level(0.0F));
             const float3 velocity = float3(drops.velocity) + gust.xyz;
@@ -398,7 +398,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
         return reached ? met() : Drop_sheet{};
     };
 
-    const auto visited = [&](const Drop_sheet sheet, const uint index, const Drops_passed held) __attribute__((always_inline)) {
+    const auto visited = [&](const Drop_sheet& sheet, const uint index, const Drops_passed held) {
         const constant effect_precipitation_population& drops = populations[sheet.population];
         const constant uint2& axes = sheet_axes[sheet.face];
         const int2 cell = sheet.window[index];
@@ -406,7 +406,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
         const float4 draw = unit_draws(site, drops.key);
         const float2 sides = sheet.face == 1U ? float2(drops.side) : float2(drops.cell);
         const float2 along = (float2(cell) + draw.xy - sheet.place) * sides;
-        const auto hung = [&]() __attribute__((always_inline)) {
+        const auto hung = [&]() {
             const float height = sheet.face == 1U ? 0.0F : along.y;
             const float3 in_sheet = sheet.gust.xyz * frame.carried;
             const float3 lying = lanes_of<3, float>([&](const int axis) {
@@ -415,7 +415,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
             const float3 away = metal::abs(lying);
             const bool owned = parallel || away[int(sheet.face)] >= metal::max(away[int(axes.x)], away[int(axes.y)]);
             const float gap = metal::abs(sheet.depth) + (draw.z - 0.5F) * drops.pitch;
-            const auto drawn = [&]() __attribute__((always_inline)) {
+            const auto drawn = [&]() {
                 const float4 second = unit_draws(site, branch(drops.key, 1U));
                 const float radius = 0.5F * look.width * effect_precipitation_width(drops.kind, melted_width(drops, second.x));
                 const Flake flake{site, drops.key, radius, frame.moment, drops.temperature, drops.kind == effect_precipitation_kind_graupel};
@@ -424,7 +424,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
                 const float3 toward = across(direction, drop - aside);
                 const Streak streak = streaked(frame, blur_at(frame, pixel(sheet.distance), sheet.distance), radius, toward, across(direction, float3(drops.velocity) + sheet.gust.xyz + swing[1]));
 
-                const auto rain = [&]() __attribute__((always_inline)) {
+                const auto rain = [&]() {
                     constexpr float magnified = 1.7F;
                     const float turned = magnified * (streak.blur + streak.smeared) / radius;
                     const auto inverted = [&] {
@@ -445,7 +445,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
                     const float3 lit = lamplight(lamps, frame.scene.lamp_count, eye + drop, [&](const float3 lamp) { return Water_sphere::scattered(metal::dot(lamp, direction)); });
                     return float4(passing + beaded * lit, 1.0F);
                 };
-                const auto snow = [&]() __attribute__((always_inline)) {
+                const auto snow = [&]() {
                     constexpr float facet = 0.02F;
                     const float detail = streak.smeared < radius ? streak.sharp * metal::smoothstep(1.0F, 2.5F, radius / streak.blur) : 0.0F;
                     const metal::float3x3 plane = shading::basis(safe_normalize(drop), float3(drop.z, 0.0F, -drop.x));
@@ -462,7 +462,7 @@ static inline auto lamplight(const constant shading_light* const lamps, const ui
                 };
 
                 const float share = metal::saturate(streak.shown * drops.stands_for * sheet.opacity * shown);
-                const auto added = [&]() __attribute__((always_inline)) {
+                const auto added = [&]() {
                     const float4 own = drops.kind == effect_precipitation_kind_drop ? rain() : snow();
                     const float closed = share * own.a;
                     return Drops_passed{held.light + held.transmission * closed * own.rgb, held.transmission * (1.0F - closed)};

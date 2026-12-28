@@ -238,21 +238,21 @@ static inline auto mixed_roughness(const float first, const float second, const 
 
 static inline auto slope_moment(const float anisotropy, const float angle) -> float2 { return shading_surface_anisotropy_stretch(anisotropy) * bearing(2.0F * angle); }
 
-static inline auto dielectric_surface(const float3 color = shading_surface_properties_dielectric.base.rgb, const float roughness = shading_surface_properties_dielectric.roughness)
-    -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto dielectric_surface(
+    const float3 color = shading_surface_properties_dielectric.base.rgb, const float roughness = shading_surface_properties_dielectric.roughness) -> shading_surface_properties {
     return with<&shading_surface_properties::base, &shading_surface_properties::roughness>(
         shading_surface_properties_dielectric, float4(color, shading_surface_properties_dielectric.base.a), roughness);
 }
 
 MEANING("A wider highlight on the face, the share of its shine it takes. A surface holds one second highlight, so where a flash from inside the body has it, that share returns as a pale "
-        "veil") static inline auto
+        "veil") [[gnu::always_inline]] static inline auto
 hazed(const shading_surface_properties surface, const float share, const float spread) -> shading_surface_properties {
     const float veil = share * surface.specular.a * shading_surface_index_reflect(surface.ior);
-    const auto veiled = [&] {
+    const auto veiled = [&]() __attribute__((always_inline)) {
         return with<&shading_surface_properties::base, &shading_surface_properties::specular>(
             surface, float4(metal::mix(surface.base.rgb, float3(1.0F), veil), surface.base.a), float4(surface.specular.rgb, surface.specular.a * (1.0F - share)));
     };
-    const auto widened = [&] {
+    const auto widened = [&]() __attribute__((always_inline)) {
         return with<&shading_surface_properties::haze, &shading_surface_properties::haze_roughness, &shading_surface_properties::haze_anisotropy, &shading_surface_properties::haze_within>(
             surface, float4(float3(1.0F), share), metal::mix(surface.roughness, 1.0F, spread), surface.anisotropy, 0.0F);
     };
@@ -311,10 +311,10 @@ struct Highlight {
             return metal::mix(at.specular.rgb * (at.specular.a * shading_surface_index_reflect(at.ior)), at.conductor.rgb * at.conductor_weight, at.conductor.a);
         };
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
-        const auto matte = [&](const thread shading_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); };
+        const auto matte = [&](const thread shading_surface_properties& at) __attribute__((always_inline)) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); };
         const auto colored = carrying(matte);
-        const auto flashing = [&](const thread shading_surface_properties& at) { return matte(at) * at.haze.a * at.haze_within; };
-        const auto edged = carrying([&](const thread shading_surface_properties& at) { return metallic(at) * at.conductor_weight + flashing(at); });
+        const auto flashing = [&](const thread shading_surface_properties& at) __attribute__((always_inline)) { return matte(at) * at.haze.a * at.haze_within; };
+        const auto edged = carrying([&](const thread shading_surface_properties& at) __attribute__((always_inline)) { return metallic(at) * at.conductor_weight + flashing(at); });
         const float flash = colored.mean(first.haze.a * first.haze_within, second.haze.a * second.haze_within);
         const metal::float2x3 colors(reflectance(first), reflectance(second));
         const metal::float2x3 scattered(first.haze.rgb * first.haze.a, second.haze.rgb * second.haze.a);
@@ -426,7 +426,7 @@ struct Highlight {
             .haze_lean = carrying(flashing).mean(first.haze_lean, second.haze_lean),
         };
     };
-    return share <= 0.0F ? first : share >= 1.0F ? second : blended();
+    return share <= 0.0F ? first : share >= 1.0F ? second : by_reference(blended);
 }
 
 #endif

@@ -22,8 +22,8 @@ struct Population_fields {
 
     auto picture(const uint slot) const -> Texture_picture { return textures.picture(slot); }
 
-    auto placed(const Field_site at, const field_basis basis) const -> Field_site {
-        const auto shown = [&] {
+    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+        const auto shown = [&]() __attribute__((always_inline)) {
             const metal::float3x3 share(float3(within[0], 0.0F), float3(within[1], 0.0F), float3(0.0F, 0.0F, 1.0F));
             const Field_site turned(share * at.location(), at.time, at.shutter);
             return with<&Field_site::point>(turned, turned.point + float3(within[2], 0.0F));

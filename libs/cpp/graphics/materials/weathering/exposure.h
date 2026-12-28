@@ -50,7 +50,7 @@ static_assert(sizeof(material_eaves) == 12U);
     const bool grained = held.body_hardness > 0.0F && metal::isfinite(held.constituent_breadth);
     const Surface_state worn = held.with<&Surface_state::surface, &Surface_state::wear>(face, metal::max(held.wear, polish)).raised(grained ? standing() : Dual<2>());
     const Dual<2> lying = max(held.surroundings.loose - held.surroundings.worn, 0.0F);
-    const auto laid = [&] {
+    const auto laid = [&]() __attribute__((always_inline)) {
         return worn.with<&Surface_state::surroundings>(with<&Surface_surroundings::loose>(held.surroundings, Dual<2>()))
             .strewn(lying, dielectric_surface(held.surroundings.matter, loose_roughness), 1.0F - exp(lying * (-1.0F / opaque)), loose_pores);
     };
@@ -61,7 +61,7 @@ static_assert(sizeof(material_eaves) == 12U);
     const auto& around = held.surroundings;
     const float3 gravity = surface_axes(held.site) * (around.facing * float3(1.0F, 1.0F, -1.0F));
     const float beneath = height + metal::dot(held.site.point, gravity);
-    const auto sheltered = [&] {
+    const auto sheltered = [&]() __attribute__((always_inline)) {
         const float reached = metal::exp(-overhang * slant / beneath);
         return held.with<&Surface_state::surroundings, &Surface_state::local_visibility>(
             with<&Surface_surroundings::rain>(around, around.rain * reached), held.local_visibility * beneath * metal::rsqrt(beneath * beneath + overhang * overhang));

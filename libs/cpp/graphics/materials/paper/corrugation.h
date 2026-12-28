@@ -74,12 +74,12 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_board_edge {
     const float kept = 1.0F - squeezed;
     const Steps<field_rows_limit> count(walls.count);
     const auto deep = [&](const material_flute wall) { return metal::abs(wall.flutes.depth) * kept + wall.caliper + liner; };
-    const float thickness = fold(count, liner, [&](const uint index, const float sum) { return sum + deep(walls.first[index]); });
+    const float thickness = fold(count, liner, [&](const uint index, const float sum) __attribute__((always_inline)) { return sum + deep(walls.first[index]); });
     const Dual<2> down = plane_axis(at, float2(0.0F, 1.0F)) - face;
     const float stack = spacing > 0.0F ? thickness + spacing : 0.0F;
     const float board = metal::floor(down.value * safe_div(1.0F, stack));
     const Dual<2> depth = down - board * stack + (fray > 0.0F ? rough(at, fiber, ragged, branch(seed, 0U)) * fray : Dual<2>());
-    const auto sheet = [&](const Dual<2> middle, const float caliper) {
+    const auto sheet = [&](const Dual<2> middle, const float caliper) __attribute__((always_inline)) {
         const Dual<2> from = depth - middle;
         return abs(from) * safe_div(metal::length(depth.slope), metal::length(from.slope), 1.0F) - 0.5F * caliper;
     };

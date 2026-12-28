@@ -76,7 +76,7 @@ struct Field_site {
     float time;
     float shutter;
 
-    explicit Field_site(const Surface_location at, const float now = 0.0F, const float open = 0.0F)
+    explicit Field_site(const Surface_location& at, const float now = 0.0F, const float open = 0.0F)
         : point(at.point), dx(at.dx), dy(at.dy), outward(at.outward), sides(at.sides), curvature(at.curvature), time(now), shutter(open) {}
 
     auto location() const -> Surface_location { return {point, dx, dy, outward, sides, curvature}; }
@@ -174,13 +174,13 @@ static inline auto attitude_of(const float3 turn) -> float4 {
     return float4(tilt.y * bearing(half_turn.x - half_turn.z), tilt.x * bearing(half_turn.x + half_turn.z).yx);
 }
 
-static inline auto place_duals(const Field_site at) -> Dual_vector<3, 2> {
+[[gnu::always_inline]] static inline auto place_duals(const Field_site at) -> Dual_vector<3, 2> {
     return Dual_vector<3, 2>::made([&](const int axis) { return Dual<2>(at.point[axis], float2(at.dx[axis], at.dy[axis])); });
 }
 
-inline auto field_placement::operator()(const Field_site at) const -> Field_site {
+[[gnu::always_inline]] inline auto field_placement::operator()(const Field_site at) const -> Field_site {
     const Field_site moved = with<&Field_site::point>(at, at.point - float3(origin));
-    const auto turned = [&] {
+    const auto turned = [&]() __attribute__((always_inline)) {
         const float4 attitude = attitude_of(turn);
         const float4 back(-attitude.xyz, attitude.w);
         const metal::float3x3 axes(rotated(back, float3(1.0F, 0.0F, 0.0F)), rotated(back, float3(0.0F, 1.0F, 0.0F)), rotated(back, float3(0.0F, 0.0F, 1.0F)));

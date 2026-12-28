@@ -214,7 +214,7 @@ static inline auto raised(const effect_layer_brushing brushing, const Place<2, 2
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto raised(const effect_layer_relief relief, const Place<2, 2, true>& at, const Read read) -> Dual<2> {
-    const auto embossed = [&]() __attribute__((always_inline)) {
+    const auto embossed = [&]() {
         const auto height = [&](const float2 place) { return read(relief.source, place); };
         const float2 point = at.at.value();
         const float step = metal::max(relief.softness, at.pixel[0].x);
@@ -234,7 +234,7 @@ static inline auto beaded(const effect_layer_beading beading, const Place<2, 2, 
         const uint grades = metal::max(beading.grades, 1U);
         const float share = beading.share / float(grades);
         const auto joined = [&](const Dual<2>& first, const Dual<2>& second) { return smooth_maximum(first, second, metal::min3(beading.flow, first.value, second.value)); };
-        const auto stood = [&](const Layer_drops drawn, const Boolean_element<2> place) {
+        const auto stood = [&](const Layer_drops drawn, const Boolean_element<2>& place) {
             const float lived = beading.age + place.draw.w;
             const float gone = metal::fract(lived);
             const uint life = beading.lives + uint(lived);
@@ -249,7 +249,7 @@ static inline auto beaded(const effect_layer_beading beading, const Place<2, 2, 
             };
             return half_width > 0.0F ? grown() : drawn;
         };
-        const auto laid = [&](const Layer_drops held, const Layer_drops drawn, const Boolean_level sieve) {
+        const auto laid = [&](const Layer_drops& held, const Layer_drops drawn, const Boolean_level sieve) {
             const float cover = metal::mix(share, drawn.cover, sieve.seen);
             return Layer_drops{joined(held.height, drawn.height * sieve.seen), held.cover + cover - held.cover * cover, held.hidden + share * sieve.hidden() * cap.steepness()};
         };
@@ -273,7 +273,7 @@ template <typename Read>
 
 // --- [EDGES]
 
-static inline auto beveled(const effect_layer_outline outline, const Shape_contour contour, const float corner, const Place<2, 2, true>& at, const device uchar* const rows) -> Dual<2> {
+static inline auto beveled(const effect_layer_outline& outline, const Shape_contour contour, const float corner, const Place<2, 2, true>& at, const device uchar* const rows) -> Dual<2> {
     const float width = metal::max(outline.bezel.x, outline.bezel.y * corner);
     const auto sloped = [&] {
         const Dual<2> inward(-contour.distance / width, -contour.slope / width);

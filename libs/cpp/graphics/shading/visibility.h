@@ -84,7 +84,7 @@ struct Sky_slice {
 
     MEANING("Light its hidden sectors would give a face, what the whole half circle gives, then the open light across and ahead") auto flux(const float2 normal) const -> float4 {
         const float horizon = inclination(normal) - M_PI_2_F;
-        const auto primitive = [&](const float at) {
+        const auto primitive = [&](const float at) __attribute__((always_inline)) {
             const float2 turn = bearing(metal::abs(at));
             const float radial = metal::fma(-turn.x, turn.y, metal::abs(at));
             const float axial = metal::copysign(turn.y * turn.y, at);

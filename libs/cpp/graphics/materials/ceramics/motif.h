@@ -26,7 +26,7 @@ typedef struct SUBJECT(pattern) material_piece_selection {
     uint32_t sides PARAMETER(parameter_unit_one, 0, 7, "Sides of such a piece, 1 the laid face, 2 the ends and 4 the beds added together, 0 for all");
     float missed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of such pieces passed over") USUAL(0.0F, 0.5F);
 #ifdef __METAL_VERSION__
-    [[gnu::always_inline]] auto holds(const Surface_unit unit, const uint seed) const -> bool {
+    auto holds(const Surface_unit& unit, const uint seed) const -> bool {
         const auto drawn = [&] { return unit_draws(int4(as_type<int>(unit.own.element), 0, 0, 1), seed).x >= missed; };
         return (kind == 0U || kind == unit.own.kind) && (lot == 0U || lot == unit.own.lot) && on_side(unit, sides) && (missed <= 0.0F || drawn());
     }
@@ -80,7 +80,7 @@ struct Tile_frame {
     bool rejoined MEANING("Its pieces lie side by side again");
     material_motif_panel panel{};
 
-    [[gnu::always_inline]] static auto of(const Surface_unit unit, const material_cut_tile source = {}, const uint seed = 0U, const material_motif_panel panel = {}) -> Tile_frame {
+    static auto of(const Surface_unit& unit, const material_cut_tile source = {}, const uint seed = 0U, const material_motif_panel panel = {}) -> Tile_frame {
         const float2 finished = float3(unit.half_extent).xy;
         const float2 whole = 0.5F * float2(source.size);
         const float3 center(unit.center);
@@ -99,20 +99,20 @@ struct Tile_frame {
         return with<&Tile_frame::panel>(!sawn ? fired_alone() : source.rejoined != 0U ? matched() : drawn(), panel);
     }
 
-    [[gnu::always_inline]] static auto placed(const Surface_location within, const metal::float2x2 turn, const float3 middle) -> Surface_location {
+    static auto placed(const Surface_location& within, const metal::float2x2 turn, const float3 middle) -> Surface_location {
         const metal::float3x3 frame(float3(turn[0], 0.0F), float3(turn[1], 0.0F), float3(0.0F, 0.0F, 1.0F));
         return (frame * within).shifted(middle) * down;
     }
 
-    [[gnu::always_inline]] auto on_tile(const Surface_state held) const -> Surface_location { return placed(held.unit.within, turned, float3(middle, 0.0F)); }
+    auto on_tile(const Surface_state& held) const -> Surface_location { return placed(held.unit.within, turned, float3(middle, 0.0F)); }
 
-    [[gnu::always_inline]] auto on_panel(const Surface_state held) const -> Surface_location {
+    auto on_panel(const Surface_state& held) const -> Surface_location {
         const float2 step = copy_steps(held.period, float2(panel.repeat));
         const float2 copy = step * metal::rint(safe_div(center.xy + laid * held.unit.within.point.xy - float2(panel.middle), step));
         return placed(held.unit.within, laid, center - float3(float2(panel.middle) + copy, 0.0F));
     }
 
-    [[gnu::always_inline]] auto fired_at(const Surface_state held) const -> Surface_location {
+    auto fired_at(const Surface_state& held) const -> Surface_location {
         constexpr float apart = 64.0F;
         const auto shared = [&] {
             const Surface_location at = on_tile(held);
@@ -121,7 +121,7 @@ struct Tile_frame {
         return rejoined ? shared() : held.stock;
     }
 
-    [[gnu::always_inline]] auto rim(const Surface_state held) const -> Dual<2> {
+    auto rim(const Surface_state& held) const -> Dual<2> {
         const auto measured = [&] {
             const Surface_location at = on_tile(held);
             const Dual<2> inside = max(abs(plane_axis(at, float2(1.0F, 0.0F))) - half_extent.x, abs(plane_axis(at, float2(0.0F, 1.0F))) - half_extent.y);
@@ -138,7 +138,7 @@ struct Motif_trace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto unfolded(const Surface_location at, const shading_symmetry symmetry) -> Surface_location {
+static inline auto unfolded(const Surface_location& at, const shading_symmetry symmetry) -> Surface_location {
     const auto folded = [&] {
         const float sector = symmetry.mirrored != 0U ? 0.5F * M_PI_F / float(metal::max(symmetry.turns, 1U)) : 0.0F;
         const Pattern_copy own = repeating(symmetry, metal::float2x2(0.0F)).nearest(bearing(symmetry.axis - sector), at.point.xy);

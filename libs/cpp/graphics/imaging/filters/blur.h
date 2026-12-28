@@ -496,7 +496,7 @@ template <typename Place, typename Picture, typename Flow>
     const float gap = metal::max(filled, length / allowed);
     const float shift = gap > filled ? (drawn_at(site).y - 0.5F) * (1.0F - filled / gap) : 0.0F;
     const Streamline line = Streamline::of(site.position, span + gap * float2(-0.5F, 0.5F), record.zoom == 0.0F && record.spin == 0.0F && record.shutter.seconds == 0.0F, length / walk.gap, flow);
-    const auto read = [&](const float time) __attribute__((always_inline)) {
+    const auto read = [&](const float time) {
         const float covered = metal::saturate((metal::min(time + 0.5F * gap, span.y) - metal::max(time - 0.5F * gap, span.x)) / gap);
         const float weight = covered * record.passing(2.0F * (metal::clamp(time, span.x, span.y) / length - middle), gap / length);
         const float2 at = line(time);

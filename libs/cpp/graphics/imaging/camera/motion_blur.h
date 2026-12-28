@@ -186,7 +186,7 @@ struct Moving_picture {
         return speed * (tiles.span.y - tiles.span.x);
     }
 
-    [[gnu::always_inline]] auto landed(const float2 at, const float2 followed, const float when) const -> Moved_light {
+    auto landed(const float2 at, const float2 followed, const float when) const -> Moved_light {
 #pragma METAL fp math_mode(safe)
         constexpr float settled = 0.25F;
         const auto refined = [&](const uint round, const Trace held) {
@@ -202,7 +202,7 @@ struct Moving_picture {
         return share > 0.0F ? Moved_light{share * source.sample(edge_linear, trace.place), share, depth(trace.place)} : Moved_light{float4(0.0F), 0.0F, INFINITY};
     }
 
-    [[gnu::always_inline]] auto seen(const float2 at, const float2 own, const float when) const -> Moved_light {
+    auto seen(const float2 at, const float2 own, const float when) const -> Moved_light {
         constexpr float apart = 0.5F;
         return fold(Steps<uint(imaging_motion_choice_limit)>(), landed(at, own, when), [&](const uint index, const Moved_light held) {
             const float2 other = choice(at, index);

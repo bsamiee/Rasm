@@ -74,7 +74,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto page_key(constant material_pages& table, const uint object, const Surface_location over) -> uint {
+auto page_key(constant material_pages& table, const uint object, const Surface_location& over) -> uint {
     const Prepared_pages pages{table, nullptr, nullptr, object};
     const uint level = uint(pages.held_level(pages.level_of(metal::float2x2(over.dx.xy, over.dy.xy))));
     const material_level held = table.level[level];

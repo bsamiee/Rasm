@@ -37,14 +37,14 @@ typedef struct SUBJECT(pattern) material_clustering {
 #ifdef __METAL_VERSION__
     auto ceiling() const -> float;
 
-    auto accepted(const Surface_location middle, const float breadth, const uint seed) const -> float;
+    auto accepted(const Surface_location& middle, const float breadth, const uint seed) const -> float;
 
-    auto crowd(const Surface_location at, const uint seed) const -> struct Crowd;
+    auto crowd(const Surface_location& at, const uint seed) const -> struct Crowd;
 
-    auto alike(const float own, const Surface_location middle, const uint seed) const -> float;
+    auto alike(const float own, const Surface_location& middle, const uint seed) const -> float;
 
 private:
-    auto wave(const Surface_location at, const uint seed) const -> Dual<2> { return undulation(at, metal::select(float3(reach), float3(INFINITY), float3(reach) == 0.0F), seed); }
+    auto wave(const Surface_location& at, const uint seed) const -> Dual<2> { return undulation(at, metal::select(float3(reach), float3(INFINITY), float3(reach) == 0.0F), seed); }
 
     auto crowds() const -> bool { return contrast > 0.0F && metal::any(float3(reach) > 0.0F); }
 
@@ -168,17 +168,17 @@ struct Impression {
     uint name MEANING("Draw of the mark this place lies in, 0 outside all of them") = 0U;
     float tone MEANING("Draw of its color from 0 to 1 of each mark here, times the share it presses") = 0.0F;
 
-    MEANING("With a share of what is still bare pressed too, and the tone that share brings") auto shown(const Dual<2>& share, const float brought) const -> Impression {
+    MEANING("With a share of what is still bare pressed too, and the tone that share brings") [[gnu::always_inline]] auto shown(const Dual<2>& share, const float brought) const -> Impression {
         return with<&Impression::pressed, &Impression::tone>(*this, pressed + share * (1.0F - pressed), tone + brought * (1.0F - pressed.value));
     }
 
-    auto bounded(const Dual<2>& edge, const float deep, const uint mark) const -> Impression {
+    [[gnu::always_inline]] auto bounded(const Dual<2>& edge, const float deep, const uint mark) const -> Impression {
         const bool inside = mark != 0U;
         const bool nearer = inside || metal::abs(edge.value) < metal::abs(wall.value);
         return with<&Impression::wall, &Impression::depth, &Impression::name>(*this, select(wall, edge, nearer), inside ? deep : depth, inside ? mark : name);
     }
 
-    auto joined(const Impression& next, const float ridge = 0.0F) const -> Impression {
+    [[gnu::always_inline]] auto joined(const Impression& next, const float ridge = 0.0F) const -> Impression {
         const Dual<2> first = rise * next.pressed;
         const Dual<2> second = next.rise * pressed;
         const float width = ridge * pressed.value * next.pressed.value;
@@ -187,7 +187,7 @@ struct Impression {
         return with<&Impression::rise>(shown(next.pressed, next.tone), rise * (1.0F - next.pressed) + next.rise * (1.0F - pressed) + farther).bounded(next.wall, next.depth, next.name);
     }
 
-    auto marked(const Surface_state held) const -> Surface_state {
+    [[gnu::always_inline]] auto marked(const Surface_state held) const -> Surface_state {
         const Dual<2> edge = metal::isfinite(wall.value) ? max(held.edge, -abs(wall)) : held.edge;
         const bool parted = name != 0U && depth > 0.0F && 2.0F * depth >= held.pieces.within.depth;
         return held.with<&Surface_state::edge, &Surface_state::pieces>(edge, parted ? held.pieces.parted(name, depth) : held.pieces);
@@ -200,13 +200,13 @@ struct Impression {
 
 inline auto material_clustering::ceiling() const -> float { return richest() / average(); }
 
-inline auto material_clustering::accepted(const Surface_location middle, const float breadth, const uint seed) const -> float {
+inline auto material_clustering::accepted(const Surface_location& middle, const float breadth, const uint seed) const -> float {
     const auto crowded = [&] { return metal::exp(contrast * metal::min(wave(middle, seed).value - 1.0F, 0.0F)); };
     const float share = rich.stated() ? metal::saturate(safe_div(rich.mean(middle.point.xy, metal::float2x2(breadth)), richest())) : 1.0F;
     return crowds() ? share * crowded() : share;
 }
 
-inline auto material_clustering::crowd(const Surface_location at, const uint seed) const -> Crowd {
+inline auto material_clustering::crowd(const Surface_location& at, const uint seed) const -> Crowd {
     const auto gathered = [&]() -> Crowd {
         constexpr float sharpest = 0.05F;
         const Dual<2> found = wave(at, seed);
@@ -224,7 +224,7 @@ inline auto material_clustering::crowd(const Surface_location at, const uint see
     return rich.stated() ? around.enriched(min(max(rich(at), 0.0F), richest())) : around;
 }
 
-inline auto material_clustering::alike(const float own, const Surface_location middle, const uint seed) const -> float {
+inline auto material_clustering::alike(const float own, const Surface_location& middle, const uint seed) const -> float {
     const auto shared = [&] { return normal_survival(-(likeness * wave(middle.widened(0.0F), seed).value + metal::sqrt(1.0F - likeness * likeness) * normal_quantile(own))); };
     return likeness > 0.0F && metal::any(float3(reach) > 0.0F) ? shared() : own;
 }
@@ -244,7 +244,7 @@ template <typename Rich>
 
     enum Stream : uint { outline = 63U, crowd, lean };
 
-    const auto pressed = [&] {
+    const auto pressed = [&]() __attribute__((always_inline)) {
         const uint crowds = branch(seed, crowd);
         const uint leans = branch(seed, lean);
         const float narrowing = metal::exp2(stretch);
@@ -286,7 +286,7 @@ template <typename Rich>
         const float power = 2.0F * depth * depth * easing;
         const Dual<2> slanted = hidden(plane_axis(at, heading), power * (1.0F + flatness - order)) + hidden(plane_axis(at, float2(-heading.y, heading.x)), power * (1.0F + flatness + order));
 
-        const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) -> Impression {
+        const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) __attribute__((always_inline)) -> Impression {
             const float3 away = float3(mark.local.value() * -mark.radius, 0.0F) * float3(shortened * shortened, 1.0F, 1.0F);
             const Surface_location middle = at.shifted(away * frame).widened(0.0F);
             const auto lying = [&] {
@@ -316,11 +316,11 @@ template <typename Rich>
             const Impression met = lands && touched ? sunk() : before;
             return lands && open > 0.0F ? with<&Impression::wall>(met, min(before.wall, (sqrt(max(apart, faintest)) - metal::sqrt(open)) * (mark.radius / slender))) : met;
         };
-        const auto settled = [&](const thread Impression& before, const thread Impression& drawn, const Boolean_level level) -> Impression {
+        const auto settled = [&](const thread Impression& before, const thread Impression& drawn, const Boolean_level level) __attribute__((always_inline)) -> Impression {
             const Dual<2> under = before.rise * nesting;
             const Impression near = with<&Impression::rise, &Impression::wall>(
                 before.shown(drawn.pressed, drawn.tone), resolved_maximum(before.rise, under + drawn.rise, ridge, under.value), min(before.wall, drawn.wall));
-            const auto faded = [&]() -> Impression {
+            const auto faded = [&]() __attribute__((always_inline)) -> Impression {
                 const float2 deep = depths * level.size;
                 const float count = level.laid(1.0F / slender) / ceiling;
                 const auto bare = [&](const auto below) {
@@ -360,7 +360,7 @@ template <typename Rich>
 
 [[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks) -> Surface_state {
     const float thickness = held.surface.thickness;
-    const auto opened = [&] {
+    const auto opened = [&]() __attribute__((always_inline)) {
         const float share = safe_div(1.0F, marks.pressed.value);
         const Dual<2> deep = marks.rise * -share;
         const float scatter = (marks.rise.variance + marks.rise.value * marks.rise.value) * share - deep.value * deep.value + metal::length_squared(deep.slope) / 12.0F;

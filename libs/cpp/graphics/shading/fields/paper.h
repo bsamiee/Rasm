@@ -32,7 +32,7 @@ typedef struct SUBJECT(color) shading_paper_grade {
 #ifdef __METAL_VERSION__
     auto caliper() const -> float { return weight / density; }
 
-    MEANING("Clouds of the pulp at a place, with a deviation of 1") [[gnu::always_inline]] auto clouds(const Surface_location at, const uint field) const -> Dual<2> {
+    MEANING("Clouds of the pulp at a place, with a deviation of 1") auto clouds(const Surface_location& at, const uint field) const -> Dual<2> {
         constexpr float flocculation = 0.15F;
         return self_affine(at, float3(M_SQRT2_F * floc), flocculation, field).height;
     }
@@ -70,19 +70,18 @@ struct Paper_relief {
     Dual<2> seen MEANING("Height within the pixel in meters, with its slope and what of both the pixel hides");
     Dual<2> whole MEANING("Variance of the height and of the slope over the whole sheet");
 
-    friend auto operator+(const Paper_relief a, const Paper_relief b) -> Paper_relief { return {a.seen + b.seen, a.whole + b.whole}; }
+    friend auto operator+(const Paper_relief& a, const Paper_relief b) -> Paper_relief { return {a.seen + b.seen, a.whole + b.whole}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto grained_relief(
-    const uint seed, const metal::float2x2 axes, const shading_octaves spectrum, const float2 at, const metal::float2x2 step, const float deviation) -> Paper_relief {
+static inline auto grained_relief(const uint seed, const metal::float2x2 axes, const shading_octaves spectrum, const float2 at, const metal::float2x2 step, const float deviation) -> Paper_relief {
     constexpr float everything = 0x1p20F;
     const auto noise = fbm(seed, spectrum).turned(axes);
     return {noise(placed(at, step)) * deviation, noise(placed(float2(0.0F), metal::float2x2(everything))) * deviation};
 }
 
-[[gnu::always_inline]] inline auto shading_paper_tooth::operator()(const float2 at, const metal::float2x2 step, const metal::texture2d<float> heights, const uint field) const -> Paper_relief {
+inline auto shading_paper_tooth::operator()(const float2 at, const metal::float2x2 step, const metal::texture2d<float> heights, const uint field) const -> Paper_relief {
     const uint own = branch(seed, field);
     const auto ruled = [&](const auto valley, const float2 rate) -> Paper_relief {
         const Response<float> cycle = valley.whole();

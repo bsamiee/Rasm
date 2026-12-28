@@ -292,7 +292,7 @@ struct Cordage {
         return {along.value + metal::dot(along.slope, nearest), across.value + metal::dot(across.slope, nearest)};
     }
 
-    MEANING("The stretch cut out of the strand along these two coordinates, which reaches this far to either side") [[gnu::always_inline]] auto cut(
+    MEANING("The stretch cut out of the strand along these two coordinates, which reaches this far to either side") auto cut(
         const material_strand_stretch_rows stretches, const Dual<2> along, const Dual<2> across, const float beside, const float2 point) const -> Cut_stretch {
         return fold(Steps<field_rows_limit>(stretches.count), Cut_stretch{}, [&](const uint index, const Cut_stretch held) {
             const material_strand_stretch stretch = stretches.first[index];
@@ -314,7 +314,7 @@ struct Cordage {
             const bool met = stretch.bow != 0.0F && metal::abs(place.y) < beside && metal::abs(path.along.value - place.x) < 0.5F * stretch.length;
             return met ? held + squared(cospi((path.along - place.x) * (1.0F / stretch.length))) * stretch.bow : held;
         });
-        const auto bowed = [&] {
+        const auto bowed = [&]() __attribute__((always_inline)) {
             const float slope = metal::dot(aside.slope, path.along.slope) * safe_div(1.0F, metal::length_squared(path.along.slope));
             const float narrowing = metal::rsqrt(1.0F + slope * slope);
             const float2 heading = narrowing * (path.heading + slope * float2(-path.heading.y, path.heading.x));
@@ -330,10 +330,10 @@ struct Cordage {
 
     auto state(material_strand_break breaking, Cut_stretch cut, Strand_place place, float2 heading, float2 point, float pixel) const -> Strand_state;
     auto missing(material_strand_break breaking, float thickness, float spacing) const -> float;
-    auto dyed(material_yarn yarn, float3 own, const Cord_path& path, Dual<2> along, float2 heading, float2 point, float span) const -> float3;
+    auto dyed(const material_yarn& yarn, float3 own, const Cord_path& path, Dual<2> along, float2 heading, float2 point, float span) const -> float3;
 
     MEANING("Strings a cord along a path over what already lies there") [[gnu::always_inline]] auto strung(
-        const Cloth_sample below, const uint named, const Cut_stretch cut, const Cord_path& path, const float2 point, const metal::float2x2 footprint) const -> Cloth_sample;
+        const Cloth_sample& below, const uint named, const Cut_stretch cut, const Cord_path& path, const float2 point, const metal::float2x2 footprint) const -> Cloth_sample;
 
     MEANING("Strings a cord through the points of a course, each placed in meters from the point sampled") template <typename Placed>
     [[gnu::always_inline]] auto strung(
@@ -397,7 +397,7 @@ struct Net_knot {
 
 // --- [STACKING]
 
-[[gnu::always_inline]] static inline auto stacked(const Cloth_sample first, const Cloth_sample second, const metal::float2x2 footprint) -> Cloth_sample {
+static inline auto stacked(const Cloth_sample& first, const Cloth_sample& second, const metal::float2x2 footprint) -> Cloth_sample {
     const auto met = [&] {
         const Cloth_sample a = first.resolved();
         const Cloth_sample b = second.resolved();
@@ -448,8 +448,7 @@ inline auto Cordage::missing(const material_strand_break breaking, const float t
 
 // --- [DYES]
 
-[[gnu::always_inline]] inline auto Cordage::dyed(
-    const material_yarn yarn, const float3 own, const Cord_path& path, const Dual<2> along, const float2 heading, const float2 point, const float span) const -> float3 {
+inline auto Cordage::dyed(const material_yarn& yarn, const float3 own, const Cord_path& path, const Dual<2> along, const float2 heading, const float2 point, const float span) const -> float3 {
     const Surface_location cloth = at;
     const float2 aside(-path.heading.y, path.heading.x);
     const auto counted = [&] { return (repeating(yarn.dyeing.steps(1.0F), Pattern_period(float2(path.round, 0.0F))).inverse * float2(along.value, path.number + 0.5F)).x; };
@@ -568,8 +567,7 @@ inline auto material_cord::strand_at(const Cord_form form, const float2 place) c
     return laid() ? found() : 0.0F;
 }
 
-[[gnu::always_inline]] inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, const Cut_stretch cut, const float2 point, const metal::float2x2 footprint) const
-    -> Cloth_sample {
+inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, const Cut_stretch cut, const float2 point, const metal::float2x2 footprint) const -> Cloth_sample {
     constexpr uint beside = 3U;
     const Cord_form form = formed();
     const float flatness = 1.0F - compression;
@@ -577,10 +575,11 @@ inline auto material_cord::strand_at(const Cord_form form, const float2 place) c
     const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
     const float first = cut.strands > 0U ? strand_at(form, cut.place) : 0.0F;
     const auto concerned = [&](const float number) { return cut.strands == 0U || (number >= 0.0F && wrapped(number - first, count()) < float(cut.strands)); };
-    const auto dyed_at = [&](const material_yarn yarn, const float3 own, const float2 heading)
-                             __attribute__((always_inline)) { return work.dyed(yarn, own, path, path.along, heading, point, pixel * metal::length(path.along.slope)); };
+    const auto dyed_at = [&](const material_yarn& yarn, const float3 own, const float2 heading) {
+        return work.dyed(yarn, own, path, path.along, heading, point, pixel * metal::length(path.along.slope));
+    };
 
-    const auto alone = [&](const material_yarn yarn, const float squash, const float number, const Strand_crown crown) __attribute__((always_inline)) {
+    const auto alone = [&](const material_yarn& yarn, const float squash, const float number, const Strand_crown crown) {
         const float radius = 0.5F * yarn.diameter;
         const float pressed = metal::sqrt(squash);
         const Yarn_path own{
@@ -724,8 +723,7 @@ inline auto material_cord::averaged(const Cordage& work, const Cord_path& path, 
 
 // --- [STRINGING]
 
-[[gnu::always_inline]] inline auto Cordage::strung(const Cloth_sample below, const uint named, const Cut_stretch cut, const Cord_path& path, const float2 point, const metal::float2x2 footprint) const
-    -> Cloth_sample {
+inline auto Cordage::strung(const Cloth_sample& below, const uint named, const Cut_stretch cut, const Cord_path& path, const float2 point, const metal::float2x2 footprint) const -> Cloth_sample {
     const float edge = 0.5F * metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
     const uint entry = (cut.mended() ? cut.cord : named) - 1U;
     const auto seen = [&] {
@@ -831,7 +829,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {
         const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
         const auto reach = [&](const uint way) { return loosest * form(way).breadth + Cordage::gaping(ways.first[way].stretches) + pixel; };
-        const auto laid = [&](const Cloth_sample below, const Crossing_strand strand) __attribute__((always_inline)) {
+        const auto laid = [&](const Cloth_sample below, const Crossing_strand& strand) {
             const Strand_way own = weave.way_of(strand.way);
             const float2 heading = own.turn()[0];
             const float between = own.members > 1U ? own.spacing : own.pitch;
@@ -866,7 +864,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
         return weave.walked<beside>(Cloth_sample{}, weave.stated * point, weave.stated, reach, laid);
     };
     const auto far = [&](const float width) {
-        const auto covered = [&](const uint way) {
+        const auto covered = [&](const uint way) __attribute__((always_inline)) {
             const Strand_way own = weave.way_of(way);
             return metal::saturate(2.0F * form(way).breadth * float(own.members) / own.pitch);
         };
@@ -971,7 +969,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
             };
             return knot.count > 0U ? fold(Steps<2U>(upright > 0.0F ? 2U : 1U), bars, tied_in) : bars;
         };
-        const auto far = [&](const float) {
+        const auto far = [&](const float) __attribute__((always_inline)) {
             const float2 knots = knot.count > 0U ? 2.0F * exit * thickness : float2(0.0F);
             const float area = metal::abs(metal::determinant(mesh));
             const float whole_cover = (2.0F * form.breadth * float(lanes) * (2.0F * bar + half_way.z) + 0.75F * knots.x * knots.y * (upright > 0.0F ? 2.0F : 1.0F)) / area;

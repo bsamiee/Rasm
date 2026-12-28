@@ -52,9 +52,9 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
 
 [[gnu::always_inline]] inline auto material_embedded_fibers::bared(const Surface_state held, const Strand_guide path, const Dual<2> depth) const -> Surface_state {
     constexpr float sharpness = 8.0F;
-    const auto lying = [&] {
+    const auto lying = [&]() __attribute__((always_inline)) {
         const Strand_sample fiber = strands.sampled(path);
-        const auto opened = [&] {
+        const auto opened = [&]() __attribute__((always_inline)) {
             const Dual<2> hidden = cover * exp(max(depth, 0.0F) * safe_div(-1.0F, strands.width));
             const Dual<2> open = fiber.element != 0U ? saturate(0.5F + sharpness * (unit_draws(fiber.element, strands.seed).x - hidden)) : 1.0F - hidden;
             return shown(held, fiber, open);
@@ -65,9 +65,9 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
 }
 
 [[gnu::always_inline]] inline auto material_embedded_fibers::spanning(const Surface_state held, const Strand_guide path, const Dual<2> inside, const Dual<2> level) const -> Surface_state {
-    const auto hanging = [&] {
+    const auto hanging = [&]() __attribute__((always_inline)) {
         const Strand_sample fiber = strands.sampled(path);
-        const auto held_fast = [&] {
+        const auto held_fast = [&]() __attribute__((always_inline)) {
             const float2 ahead = metric_relief(held.site, fiber.run).slope;
             const float climb = metal::dot(metric_relief(held.site, inside).slope, safe_normalize(ahead));
             const Dual<2> middle = inside - fiber.run * climb;
@@ -80,6 +80,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
     return strands.active() && inside.value < 0.0F && inside.value > -0.5F * strands.length ? hanging() : held;
 }
 
-inline auto material_embedded_fibers::operator()(const Surface_state held) const -> Surface_state { return bared(held, straight_guide(held.stock, 0.0F, held.period), held.surroundings.worn); }
+[[gnu::always_inline]] inline auto material_embedded_fibers::operator()(const Surface_state held) const -> Surface_state {
+    return bared(held, straight_guide(held.stock, 0.0F, held.period), held.surroundings.worn);
+}
 
 #endif

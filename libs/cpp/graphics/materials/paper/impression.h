@@ -50,7 +50,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 [[gnu::always_inline]] static inline auto glowing(const shading_surface_properties printed, const imaging_ink_fluorescence glow, const float share) -> shading_surface_properties {
     constexpr uint samples = sizeof(glow.excitation.values) / sizeof(float);
     constexpr float half_height = 2.3548F;
-    const auto lit = [&] {
+    const auto lit = [&]() __attribute__((always_inline)) {
         const float3 moments = fold(Steps<samples>(), float3(0.0F), [&](const uint index, const float3 sum) {
             const float wave = glow.excitation.shortest + float(index) * glow.excitation.interval;
             return sum + glow.excitation.values[index] * float3(1.0F, wave, wave * wave);
@@ -65,7 +65,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 }
 
 [[gnu::always_inline]] static inline auto metallized(const shading_surface_properties printed, const imaging_ink_metal leaf, const float share) -> shading_surface_properties {
-    const auto flaked = [&] {
+    const auto flaked = [&]() __attribute__((always_inline)) {
         const float3 facing = metal::max(flakes_reflectance(leaf, 1.0F).color(), 0.0F);
         const float3 along = metal::max(flakes_reflectance(leaf, least_binder_cosine).color(), 0.0F);
         const float peak = leaf.titania > 0.0F ? metal::max3(facing.x, facing.y, facing.z) : 1.0F;
@@ -106,7 +106,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 
 [[gnu::always_inline]] inline auto material_printed_sheet::operator()(const Surface_state held) const -> Surface_state {
     const auto printed = printed_surface(color.rgb, mirrored, passed, emission);
-    const auto rubbed = [&](const float bared) {
+    const auto rubbed = [&](const float bared) __attribute__((always_inline)) {
         const float3 bare(paper);
         const float3 crossed = metal::sqrt(metal::saturate(safe_div(color.rgb, bare, float3(1.0F))));
         const float3 clear = metal::min(safe_div(passed.rgb, crossed), 1.0F - bare);

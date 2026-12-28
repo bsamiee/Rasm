@@ -39,14 +39,14 @@ inline auto flattened(
         const float support = 1.0F + (feather > 0.0F ? padding : 0.0F);
         const int2 bound = int2(metal::floor(float2(metal::length(radii * flow.along), metal::length(radii * flow.along.yx)) + 0.5F));
         const Brush_reader read{
-            [&](const float2 offset) __attribute__((always_inline)) {
+            [&](const float2 offset) {
                 const int2 at = int2(position) + int(stride) * int2(offset);
                 return same_region(at) ? clamped(source, at) : float4(0.0F);
             },
             pixel,
             straight
         };
-        const auto sectors = fold(Steps<kuwahara_reach + 1U>(uint(bound.y + 1)), read.start(), [&](const uint row, const Brush_sectors held) {
+        const auto sectors = fold(Steps<kuwahara_reach + 1U>(uint(bound.y + 1)), read.start(), [&](const uint row, const Brush_sectors& held) {
             const float down = float(row);
             const float reach = metal::sqrt(metal::max(metal::fma(-determinant * down, down, support * support * form[0].x), 0.0F));
             const float2 ends = (float2(-reach, reach) - form[0].y * down) / form[0].x;
@@ -78,7 +78,7 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
         const float4 color = unpremultiply(stored);
         return float4(color.rgb, 1.0F) * (share * color.a * (metal::exp(-contrast * metal::length_squared((color.rgb - straight) / tone)) + least));
     };
-    const auto row = [&](const int down, const float share) {
+    const auto row = [&](const int down, const float share) __attribute__((always_inline)) {
         const auto [left, right] = clamped_pair<2, 1>(paint, int2(corner), int2(0, down));
         return agreed(left, (1.0F - blend.x) * share) + agreed(right, blend.x * share);
     };
@@ -105,7 +105,7 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
     const imaging_kuwahara brush = record.scaled(side, metal::is_null_texture(radii) ? 1.0F : metal::mix(record.least, 1.0F, coverage_read(radii, place)));
     const auto labeled = same_chart(labels, at);
     const auto numbered = same_chart(numbers, at);
-    const auto same_region = [&](const int2 beside) __attribute__((always_inline)) {
+    const auto same_region = [&](const int2 beside) {
         const uint2 held = uint2(metal::clamp(beside, int2(0), int2(extent) - 1));
         return labeled(held) && numbered(held);
     };

@@ -66,12 +66,12 @@ struct Etched_steel {
 [[gnu::always_inline]] inline auto material_forging::undone(const Surface_location at, const Pattern_period period, const bool beyond) const -> Billet_place {
     constexpr float slices = 64.0F;
     const float2 pitch(pieces);
-    const auto worked = [&]() -> Billet_place {
+    const auto worked = [&]() __attribute__((always_inline)) -> Billet_place {
         const Repeating_lattice lattice = repeating(steps(), period.on(at));
         const auto face = lattice.stated * in_plane(at);
         const Dual<2> depth = at.along(float3(0.0F, 0.0F, 1.0F));
         const float2 nearest = metal::rint(safe_div(face.value(), pitch));
-        const auto margin = [&](const int axis) { return pitch[axis] > 0.0F ? 0.5F * pitch[axis] - abs(face[axis] - nearest[axis] * pitch[axis]) : Dual<2>(FLT_MAX); };
+        const auto margin = [&](const int axis) __attribute__((always_inline)) { return pitch[axis] > 0.0F ? 0.5F * pitch[axis] - abs(face[axis] - nearest[axis] * pitch[axis]) : Dual<2>(FLT_MAX); };
         const int side = int(margin(1).value < margin(0).value);
         const float2 across = metal::copysign(float2(float(side == 0), float(side == 1)), face.value() - nearest * pitch);
         const float2 cell = beyond ? nearest + across : nearest;
@@ -99,7 +99,7 @@ struct Etched_steel {
         const Strata_point at = billet.restored(cut);
         const Layer bed = billet.bed(at, Layer_grading{});
         const Layer lamina = laminated ? billet.laminated(at, bed, Layer_grading{}).lamina : bed;
-        const auto order = [&](const Layer band, const material_rhythm rhythm) {
+        const auto order = [&](const Layer& band, const material_rhythm rhythm) {
             const float width = rhythm.gradation * rhythm.thickness / (1.0F + metal::abs(rhythm.fading));
             const float shift = width * rhythm.fading * (band.nearest == band.index ? 1.0F : -1.0F);
             const Dual<2> across = shape_coverage(along(band.contact, cut) - shift, metal::length(float2(undercut, 2.0F * width)));

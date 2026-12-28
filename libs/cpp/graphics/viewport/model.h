@@ -176,7 +176,7 @@ struct Placement {
     float3 origin;
     bool mirrored;
 
-    [[gnu::always_inline]] static auto of(const device viewport_body& body) -> Placement {
+    static auto of(const device viewport_body& body) -> Placement {
         const metal::float3x3 axes{float3(body.x), float3(body.y), float3(body.z)};
         const metal::float3x3 facing(metal::cross(axes[1], axes[2]), metal::cross(axes[2], axes[0]), metal::cross(axes[0], axes[1]));
         return {axes, facing, float3(body.origin), metal::dot(axes[0], facing[0]) < 0.0F};

@@ -185,7 +185,7 @@ struct Cell_path {
     float overhang;
 
     template <typename Held, typename Step, typename Continue>
-    auto operator()(const Held initial, const Step step, const Continue continuing) const -> Held {
+    [[gnu::always_inline]] auto operator()(const Held initial, const Step step, const Continue continuing) const -> Held {
         constexpr uint side = effect_transition_limit_prisms;
         constexpr uint columns_a_row = 3U;
         constexpr uint most = side + columns_a_row * (side - 1U);
@@ -270,8 +270,8 @@ template <typename Solid, typename Shown>
 }
 
 template <typename Pictures>
-[[gnu::always_inline]] static inline auto second_behind(
-    const effect_transition_scene& scene, const Transition_location at, const float perspective, const float height, const Sheet_layer sheet, const float shade, const Pictures& pictures) -> float4 {
+static inline auto second_behind(
+    const effect_transition_scene& scene, const Transition_location& at, const float perspective, const float height, const Sheet_layer sheet, const float shade, const Pictures& pictures) -> float4 {
     const auto shown = [&](const float2 uv, const metal::float2x2 steps) { return pictures.second(uv + sheet.beyond, steps); };
     return bared(scene, at, printed(at, perspective, [&](const Eye_ray eye) { return eye.at(height).xy; }, shown), shade);
 }

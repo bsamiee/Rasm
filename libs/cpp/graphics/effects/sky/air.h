@@ -296,7 +296,7 @@ struct Air_sample {
     float4 extinction;
     metal::float4x4 toward;
 
-    [[gnu::always_inline]] static auto between(const float2 altitudes, const constant effect_sky_medium& medium, const thread Air_phases& phases) -> Air_sample {
+    static auto between(const float2 altitudes, const constant effect_sky_medium& medium, const thread Air_phases& phases) -> Air_sample {
         return fold(Steps<effect_sky_most_matter>(medium.count), Air_sample{float4(0.0F), float4(0.0F), metal::float4x4(0.0F)}, [&](const uint index, const Air_sample held) {
             const float density = effect_sky_density(medium.matter[index], altitudes.x, altitudes.y);
             const float4 scattered = density * float4(medium.matter[index].scattering);
@@ -401,7 +401,7 @@ struct Atmosphere {
 
     auto above(const float altitude) const -> float4 { return table_sample(depths, float2(0.0F, Air_rows::of(*medium, depths.get_height()).row(altitude))); }
 
-    [[gnu::always_inline]] auto passed(const float3 point, const float3 toward, const float angular_radius = 0.0F) const -> float4 {
+    auto passed(const float3 point, const float3 toward, const float angular_radius = 0.0F) const -> float4 {
         const Air_level level = Air_level::of(point, toward, medium->radius);
         const float clearance = (level.projection + level.rho()) / metal::max(medium->radius * metal::fast::sin(angular_radius), FLT_EPSILON);
         const float chord = metal::clamp(clearance, -1.0F, 1.0F);
@@ -466,7 +466,7 @@ struct Atmosphere {
                 return held + direct(point, body) * open(point, index) * toward(index, float3(body.direction)) + diffuse(point, body) * scattering;
             });
         };
-        const auto crossed = [&](const shading::Traversal<4> held, const float3 point, const Air_sample here, const float first, const float width) {
+        const auto crossed = [&](const shading::Traversal<4> held, const float3 point, const Air_sample& here, const float first, const float width) {
             return held.through({here.extinction - here.scattering, here.scattering}, first, first + 0.5F * width, width, 0.5F, [&](const shading::Medium<4>, const shading::Segment<4> segment) {
                 return segment.attenuated() * lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[int(index)]; });
             });

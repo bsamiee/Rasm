@@ -185,7 +185,7 @@ struct Styled_shape {
         return {-deviation * normal_quantile(covered), safe_normalize(-sum.yz)};
     }
 
-    auto run(const float2 offset, const float deviation) const -> Outline_run {
+    [[gnu::always_inline]] auto run(const float2 offset, const float deviation) const -> Outline_run {
         const Site place = moved(offset);
         const effect_layer_region region = outline.around(place);
         const Shape_contour stated = outline.measured() ? outline.contour(place) : traced(offset, deviation);
@@ -281,7 +281,7 @@ struct Styled_shape {
 
     // --- [SHARES]
 
-    [[gnu::always_inline]] auto copied(const thread effect_layer_style& style, const float2 offset, const float deviation) const -> float {
+    auto copied(const thread effect_layer_style& style, const float2 offset, const float deviation) const -> float {
         const bool inner = style.side == effect_layer_style_side_within;
         const auto blurred = [&] {
             const float copy = covered(offset, deviation, inner ? -style.spread : style.spread);
@@ -290,7 +290,7 @@ struct Styled_shape {
         return style.measure == effect_layer_style_measure_blurred ? blurred() : faded(offset, deviation, style.spread, inner);
     }
 
-    [[gnu::always_inline]] auto shaded(const thread effect_layer_style& style, const device field_knot* const knots, const float2 offset, const float whole) const -> float {
+    auto shaded(const thread effect_layer_style& style, const device field_knot* const knots, const float2 offset, const float whole) const -> float {
         const bool faces = metal::any(float2(style.facing) != 0.0F);
         const float lit = faces && whole > 0.0F ? whole * turned(offset, float2(style.facing), style.radius) : whole;
         const auto bent = [&] { return answered([=, first = style.first_knot](const uint index) { return knots[first + index]; }, style.knot_count, field_blend_smooth, lit, 0.0F).level.x; };
@@ -300,7 +300,7 @@ struct Styled_shape {
         return style.noise > 0.0F ? metal::mix(share, grain(), style.noise) : share;
     }
 
-    [[gnu::always_inline]] auto share(const thread effect_layer_style& style, const device field_knot* const knots) const -> float {
+    auto share(const thread effect_layer_style& style, const device field_knot* const knots) const -> float {
         const float2 offset(style.offset);
         const float deviation = style.radius / effect_layer_style_deviations;
         const auto mirrored = [&] { return metal::abs(covered(offset, deviation, style.spread) - covered(-offset, deviation, style.spread)); };
@@ -342,16 +342,16 @@ struct Style_lamps {
 
         const float3 upward(0.0F, 0.0F, 1.0F);
         const Shade start{shading::Studio{room, layer_upright}.irradiance(upward), float3(0.0F), float3(0.0F)};
-        const Shade shade = fold(Steps<effect_layer_most_lamps>(count), start, [&](const uint index, const Shade held) __attribute__((always_inline)) {
+        const Shade shade = fold(Steps<effect_layer_most_lamps>(count), start, [&](const uint index, const Shade held) {
             const shading::Light lamp{rows[index]};
             const float3 offset = float3(lamp.held.center) - (lamp.distant() ? float3(0.0F) : point);
             const float distance = metal::length(offset);
             const float3 toward = safe_div(offset, float3(distance));
             const float breadth = lamp.distant() ? metal::tan(lamp.held.angular_radius) : metal::length(float3(lamp.held.across)) / metal::max(distance, FLT_MIN);
-            const auto thrown = [&]() __attribute__((always_inline)) -> Shade {
+            const auto thrown = [&]() -> Shade {
                 const float3 arriving = lamp.irradiance(point, upward);
                 const float3 whole = lamp.held.mask_count > 0U ? shading::Light{with<&shading_light::mask_count>(lamp.held, 0U)}.irradiance(point, upward) : arriving;
-                const Hidden hidden = fold(Steps<effect_layer_most_styles>(cast), Hidden{0.0F, 0U}, [&](const uint row, const Hidden most) __attribute__((always_inline)) {
+                const Hidden hidden = fold(Steps<effect_layer_most_styles>(cast), Hidden{0.0F, 0U}, [&](const uint row, const Hidden most) {
                     const effect_layer_style style = styles[row];
                     const float way = style.height / toward.z;
                     const float2 moved = way * float2(-toward.x, toward.y);
@@ -387,15 +387,15 @@ template <typename Shape>
     return fold(Steps<effect_layer_most_styles>(count), start, [&](const uint index, const Layer_stack held) {
         const effect_layer_style style = rows.styles[index];
         const bool cast = lamps.casts(style);
-        const auto filled = [&]() __attribute__((always_inline)) -> Ink { return {packed_layer(premultiply(shape.inked(style), shape.share(style, rows.knots))), float3(0.0F)}; };
-        const auto walled = [&]() __attribute__((always_inline)) -> Ink {
+        const auto filled = [&]() -> Ink { return {packed_layer(premultiply(shape.inked(style), shape.share(style, rows.knots))), float3(0.0F)}; };
+        const auto walled = [&]() -> Ink {
             const auto sweep = shape.swept(float2(style.offset), style.spread);
             const float edge = metal::max(style.radius / effect_layer_style_deviations, 0.5F * shape.at.site.pixel);
             const float4 color = shape.inked(style);
             const float3 lit = (1.0F - style.foot * sweep.way) * lamps.toned(sweep.facing) * color.rgb;
             return {packed_layer(premultiply(float4(lit, color.a), shape.shaded(style, rows.knots, float2(style.offset), shape_coverage(sweep.distance, 2.0F * edge)))), float3(0.0F)};
         };
-        const auto lined = [&]() __attribute__((always_inline)) -> Ink {
+        const auto lined = [&]() -> Ink {
             constexpr float flattest = 0.5F;
             const effect_layer_line line = rows.lines[style.line - 1U];
             const Outline_run copy = shape.run(float2(style.offset), 0.5F * metal::max(line.width.x, line.width.y));
@@ -404,7 +404,7 @@ template <typename Shape>
             const Lit_layer lit = drawn(line, with<&Site::position>(shape.at.site, shape.at.site.position - float2(style.offset)), even, shape.inked(style));
             return {packed_layer(lit.matter), lit.light};
         };
-        const auto thrown = [&]() __attribute__((always_inline)) -> Ink {
+        const auto thrown = [&]() -> Ink {
             const uint run =
                 fold(Steps<effect_layer_most_styles>(count - index), 0U, [&](const uint step, const uint reached) { return reached == step && joins(style, index + step) ? step + 1U : reached; });
             return {lamps.shadowed(rows.styles + index, run, shape, rows.knots), float3(0.0F)};
@@ -421,7 +421,7 @@ template <typename Shape>
                 return false;
             }
         };
-        const auto laid = [&]() __attribute__((always_inline)) -> Layer_stack {
+        const auto laid = [&]() -> Layer_stack {
             const Ink ink = cast ? thrown() : style.line > 0U ? lined() : style.copies == effect_layer_style_copies_swept ? walled() : filled();
             const auto threshold = [&] { return dissolve_threshold(as_type<uint2>(int2(metal::floor(shape.at.site.texel()))), style.seed); };
             const auto over = [&](const float4 backdrop, const Light_layer layer) {

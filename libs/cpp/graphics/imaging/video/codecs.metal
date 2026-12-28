@@ -85,7 +85,7 @@ struct Coding {
     bool differences;
     uint2 shift;
 
-    [[gnu::always_inline]] explicit Coding(const imaging_jpeg parameters)
+    explicit Coding(const imaging_jpeg parameters)
         : record(parameters), planes(uint(parameters.color) & 7U), differences((uint(parameters.color) >> 4U & 1U) != 0U), shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U) {}
 
     auto encoded(const float3 straight) const -> float4 {
@@ -148,7 +148,7 @@ struct Coding {
         return float(metal::clamp((base * scale + 50) / 100, 1, 255));
     }
 
-    [[gnu::always_inline]] auto recode(const threadgroup float* const basis, threadgroup float* const block, const uint plane) const -> void {
+    auto recode(const threadgroup float* const basis, threadgroup float* const block, const uint plane) const -> void {
         const Worker lane{tile_lane, tile_lanes};
         const auto loaded = [](const threadgroup float* const from, const bool turned) __attribute__((always_inline)) {
             metal::simdgroup_float8x8 matrix(0.0F);
@@ -196,7 +196,7 @@ struct Block_reading {
 
     auto picture(const uint slot) const -> Texture_picture { return slot != 0U ? textures.picture(slot) : Texture_picture{under}; }
 
-    auto placed(const Field_site at, const field_basis basis) const -> Field_site { return textures.placed(at, basis); }
+    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site { return textures.placed(at, basis); }
 
     auto measured(const imaging_codec_quantity quantity, const float4) const -> Field_sample { return Field_sample(found[uint(quantity)]); }
 };
@@ -210,7 +210,7 @@ struct Carried_block {
 
 namespace jpeg {
 
-[[gnu::always_inline]] static inline auto recoded(const Coding coding, const float4 codes, threadgroup float4* const texels, threadgroup float* const samples) -> float4 {
+static inline auto recoded(const Coding coding, const float4 codes, threadgroup float4* const texels, threadgroup float* const samples) -> float4 {
     texels[tile_thread] = codes;
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each_share<tile_samples>(coding.blocks() * block_samples, {tile_thread, tile_texels}, [&](const uint at) {
@@ -326,7 +326,7 @@ template <typename Read>
 
     // --- [CONTROLS]
 
-    const auto site = [&](const uint width) {
+    const auto site = [&](const uint width) __attribute__((always_inline)) {
         return Field_site(Surface_location{float3(block_center(cell, width), 0.0F), float3(float(width), 0.0F, 0.0F), float3(0.0F, float(width), 0.0F)}, plain.time);
     };
     const Block_reading read{

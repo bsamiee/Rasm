@@ -299,7 +299,7 @@ private:
         auto operator()(const Scatter_lattice) const -> bool { return false; }
 
         template <typename T, typename Mean>
-        auto operator()(const T held, const float, const Scatter_lattice, const Mean) const -> T {
+        [[gnu::always_inline]] auto operator()(const T held, const float, const Scatter_lattice, const Mean) const -> T {
             return held;
         }
     };
@@ -554,8 +554,8 @@ template <typename Layer, typename Element>
     const auto followed = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), side * turn); };
     const auto read = followed(__builtin_offsetof(effect_population_layer, population.elements));
     const Scatter scattered(layer.population.elements);
-    const auto reach = [&](const float size, const float, const Scatter_lattice lattice) __attribute__((always_inline)) { return sprite.reach(size, lattice.scale); };
-    const auto mean = [&](const Scatter_lattice level) __attribute__((always_inline)) {
+    const auto reach = [&](const float size, const float, const Scatter_lattice lattice) { return sprite.reach(size, lattice.scale); };
+    const auto mean = [&](const Scatter_lattice level) {
         return Average{scattered.moments(level), scattered.tint(level, [&](const float draw) __attribute__((always_inline)) { return premultiply(tint(draw)); })};
     };
     const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) __attribute__((always_inline)) {
@@ -568,7 +568,7 @@ template <typename Layer, typename Element>
     const bool holed = layer.sprite.style.inverted != 0U;
     const Population_view view{place, sprite.pixel * sprite.pixel, holed ? 0.0F : layer.sprite.crowding};
     const auto walked = [&](const auto paint) __attribute__((always_inline)) {
-        const auto near = [&](const float4 held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
+        const auto near = [&](const float4 held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) {
             const float limit = sprite.reach(element.size, lattice.scale);
             const auto met = [&]() __attribute__((always_inline)) { return paint(held, Stamp{element, scattered.attitude(element, read), offset, lattice.scale}); };
             return metal::length(offset) < limit && sprite.framed(element, limit) ? met() : held;
@@ -586,7 +586,7 @@ template <typename Layer, typename Element>
     const auto outlined = [&]() __attribute__((always_inline)) {
         metal::array<Stamp, most_outlined> latest;
         uint found = 0U;
-        const float4 under = walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) {
+        const float4 under = walked([&](const float4 held, const Stamp placed) {
             latest[found % most_outlined] = placed;
             ++found;
             return held;

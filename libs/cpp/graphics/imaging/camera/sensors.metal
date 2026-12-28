@@ -210,7 +210,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
         const float detail = capture.development.detail * (itself - safe_div(found.own, found.beside, itself));
         return metal::select(safe_div(found.light, found.weight, float3(itself)) + detail, float3(itself), uint3(0U, 1U, 2U) == center);
     };
-    const auto colored = [&](const float3 camera) {
+    const auto colored = [&](const float3 camera) __attribute__((always_inline)) {
         const metal::float3x3 seen(float4(sensor.response[0]).rgb / whites.r, float4(sensor.response[1]).rgb / whites.g, float4(sensor.response[2]).rgb / whites.b);
         const metal::float3x3 facing(metal::cross(seen[1], seen[2]), metal::cross(seen[2], seen[0]), metal::cross(seen[0], seen[1]));
         return facing * camera / metal::dot(seen[0], facing[0]);
@@ -221,7 +221,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
     };
     const auto single = [&] { return float3(capture.development.screen) * toned(balanced(raw.read(position).r, balance.g)); };
     const auto layered = [&] { return colored(balanced(raw.read(position).rgb, balance)); };
-    const auto seen = [&] {
+    const auto seen = [&]() __attribute__((always_inline)) {
         switch (sensor.filter) {
         case imaging_sensor_filter_bayer:
         case imaging_sensor_filter_quad_bayer:

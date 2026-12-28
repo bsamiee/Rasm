@@ -52,7 +52,7 @@ struct Boolean_model {
         return float2(metal::sqrt(M_PI_4_F * moment.x), metal::powr(moment.y * moment.y / (moment.x * moment.x * moment.x), 1.5F) / metal::max(kept, FLT_EPSILON) - float(staggered));
     }
 
-    MEANING("The model with no more over a point than a search of so many visits finds all of") auto within(const uint visits, const Surface_location at) const -> Boolean_model {
+    MEANING("The model with no more over a point than a search of so many visits finds all of") auto within(const uint visits, const Surface_location& at) const -> Boolean_model {
         constexpr float spare = 3.0F;
         const float3 pixel = at.span();
         const float side = metal::sqrt(float(visits - 2U) / float(boolean_members)) - spare;
@@ -164,7 +164,7 @@ struct Poisson_points {
 
     static auto cell_of(const metal::vec<float, L> reach, const float least) -> metal::vec<float, L> { return metal::exp2(metal::ceil(metal::log2(metal::max(2.0F * reach, least)))); }
 
-    static auto around(
+    [[gnu::always_inline]] static auto around(
         const Lattice<L> lattice, const metal::vec<float, L> side, const metal::vec<float, L> margin, const float most, const uint crowd, const uint field, const metal::vec<float, L> aside = 0.0F)
         -> Poisson_points {
         constexpr uint widest = 256U;
@@ -209,12 +209,12 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <int L>
-static inline auto disc_moments(const Boolean_element<L> element) -> Disc_moments {
+static inline auto disc_moments(const Boolean_element<L>& element) -> Disc_moments {
     return disc_moments(float2(element.local[0].value, element.local[1].value), float2(element.local[0].slope.x, element.local[1].slope.x), float2(element.local[0].slope.y, element.local[1].slope.y));
 }
 
 template <int L, uint Visits = boolean_visits, typename State, typename Paint, typename Merge>
-static inline auto boolean_fold(const Boolean_model law,
+[[gnu::always_inline]] static inline auto boolean_fold(const Boolean_model law,
     const metal::vec<float, L> point,
     const metal::matrix<float, 2, L> steps,
     const uint field,
@@ -256,7 +256,7 @@ static inline auto boolean_fold(const Boolean_model law,
     };
 
     const auto margin = 0.5F * (metal::abs(steps[0] * axes) + metal::abs(steps[1] * axes));
-    const auto opened = [&](const Opened above) {
+    const auto opened = [&](const Opened above) __attribute__((always_inline)) {
         const uint level = levels.count - above.below;
         const uint below = above.below - 1U;
         const float2 shrunk = level > 0U ? metal::exp2(float(level) * finer) : float2(1.0F);
@@ -282,7 +282,7 @@ static inline auto boolean_fold(const Boolean_model law,
         const Boolean_level sieve{share * number.share, size, drawn ? seen : 0.0F, radius, spread, crossing, share * law.kept * number.variance};
         return Opened{sieve, points, metal::saturate(safe_div(count, float(points.slots))), drawn ? points.count() + 1U : 1U, below, above.left - (drawn ? most : 2U)};
     };
-    const auto visited = [&](const Opened open, const uint index, const Laid laid) {
+    const auto visited = [&](const Opened& open, const uint index, const Laid laid) {
         const auto placed = [&] {
             const Poisson_point<L> found = open.points(index, [&](const metal::vec<int, L> cell, const float4 draw) {
                 const float odd = float(cell[L - 1] & 1);
@@ -310,7 +310,7 @@ static inline auto boolean_fold(const Boolean_model law,
 }
 
 template <int L, uint Visits = boolean_visits, typename State, typename Paint, typename Merge>
-static inline auto boolean_fold(const Boolean_model law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
+[[gnu::always_inline]] static inline auto boolean_fold(const Boolean_model law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
     const auto kept = [](const float3 held) { return lanes_of<L, float>([&](const int axis) { return held[axis]; }); };
     const auto pair = [&](const float3 first, const float3 second) { return metal::matrix<float, 2, L>(kept(first), kept(second)); };
     return boolean_fold<L, Visits>(law, kept(at.point), pair(at.dx, at.dy), field, empty, paint, merged, pair(at.sides[0], at.sides[1]));

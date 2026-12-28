@@ -246,7 +246,7 @@ struct Spans {
         const bool limited = record.length > 1U;
         const int first = limited ? metal::max(0, edge(run(at), at.y)) : 0;
         const int last = limited ? metal::min(extent, edge(run(at) + 1, at.y)) : extent;
-        const auto ordered = [&](const int index) __attribute__((always_inline)) {
+        const auto ordered = [&](const int index) {
             const float held = level(light(index), moved);
             return order(held, holds(held));
         };
@@ -288,8 +288,8 @@ struct Spans {
         const float reach = record.length > 0U ? 0.5F * float(record.length) : side;
         const float stride = metal::max(reach / side, 1.0F);
         const Steps<middle - 1U> steps(metal::min(reach / stride, side - 1.0F));
-        const auto advanced = [&](const float2 at, const float2 before) __attribute__((always_inline)) {
-            const auto headed = [&](const float2 point) __attribute__((always_inline)) {
+        const auto advanced = [&](const float2 at, const float2 before) {
+            const auto headed = [&](const float2 point) {
                 const shading::Motion seen = heading(point);
                 const float2 way = safe_normalize(seen.offset);
                 return seen.confidence <= 0.0F ? before : metal::dot(way, before) < 0.0F ? -way : way;
@@ -301,11 +301,11 @@ struct Spans {
         const uint own = ordered(center);
         orders[middle] = own;
         const float2 start = safe_normalize(heading(center).offset);
-        const auto met = [&](const int toward) __attribute__((always_inline)) {
+        const auto met = [&](const int toward) {
             return fold(
                 steps,
                 Walk{center, float(toward) * start, 0U, own != absent && metal::any(start != 0.0F)},
-                [&](const uint index, const Walk held) __attribute__((always_inline)) {
+                [&](const uint index, const Walk held) {
                     const metal::float2x2 next = advanced(held.at, held.way);
                     const uint order = metal::any(next[1] != 0.0F) ? ordered(next[0]) : absent;
                     orders[uint(int(middle) + toward * (int(index) + 1))] = order;
@@ -319,7 +319,7 @@ struct Spans {
         const auto moved = [&]() __attribute__((always_inline)) {
             const int chosen = selected([&](const int index) { return orders[uint(index)]; }, int(middle - behind), behind + ahead + 1U, behind, own) - int(middle);
             const metal::float2x2 first(center, chosen < 0 ? -start : start);
-            return fold(Steps<middle>(uint(metal::abs(chosen))), first, [&](const uint, const metal::float2x2 held) __attribute__((always_inline)) { return advanced(held[0], held[1]); })[0] - center;
+            return fold(Steps<middle>(uint(metal::abs(chosen))), first, [&](const uint, const metal::float2x2 held) { return advanced(held[0], held[1]); })[0] - center;
         };
         return behind + ahead > 0U ? moved() : float2(0.0F);
     }

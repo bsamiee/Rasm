@@ -34,7 +34,7 @@ typedef struct SUBJECT(pattern) material_lanes {
     template <typename State, typename Step>
     auto followed(const struct Lane_place& place, const float margin, const State start, const Step step) const -> State;
 
-    auto passing(const Surface_location at, const float width, const Pattern_period period) const -> Dual<2>;
+    auto passing(const Surface_location& at, const float width, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_lanes;
 
@@ -44,7 +44,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(pattern) material_wheel_paths {
     uint32_t surface SURFACE("Surface they run over, whose tile they come round with");
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(const Field_site at, const Read read) const -> Field_sample {
+    auto operator()(const Field_site& at, const Read read) const -> Field_sample {
         return lanes.passing(at.location(), width, read.surface(surface).period);
     }
 #endif
@@ -75,7 +75,7 @@ struct Track_lane {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_lanes::placed(const Surface_location at, const float step, const Pattern_period period) const -> Lane_place {
+[[gnu::always_inline]] inline auto material_lanes::placed(const Surface_location at, const float step, const Pattern_period period) const -> Lane_place {
     const float2 ahead = bearing(direction);
     const Repeating_lattice lattice = repeating(metal::float2x2(ahead * step, float2(-ahead.y, ahead.x) * spacing), period);
     const metal::float2x2 rates = metal::transpose(lattice.inverse);
@@ -87,7 +87,7 @@ inline auto material_lanes::placed(const Surface_location at, const float step, 
 }
 
 template <typename State, typename Step>
-inline auto material_lanes::followed(const Lane_place& place, const float margin, const State start, const Step step) const -> State {
+[[gnu::always_inline]] inline auto material_lanes::followed(const Lane_place& place, const float margin, const State start, const Step step) const -> State {
     const float span = margin + 0.5F * (place.stray + gauge + place.pixel.value);
     const float first = metal::ceil((place.across.value - span) / spacing);
     const float count = metal::floor((place.across.value + span) / spacing) - first + 1.0F;
@@ -99,7 +99,7 @@ inline auto material_lanes::followed(const Lane_place& place, const float margin
     });
 }
 
-inline auto material_lanes::passing(const Surface_location at, const float width, const Pattern_period period) const -> Dual<2> {
+inline auto material_lanes::passing(const Surface_location& at, const float width, const Pattern_period period) const -> Dual<2> {
     constexpr float farthest = 3.0F;
     const bool followed_on = reach > 0.0F;
     const float breadth = metal::sqrt(2.0F * ((followed_on ? 0.0F : wander * wander) + width * width / 12.0F));

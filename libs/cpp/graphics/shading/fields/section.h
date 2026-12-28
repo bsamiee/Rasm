@@ -72,7 +72,7 @@ typedef struct field_pressing {
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
-    auto operator()(Surface_location at, Pattern_period period, const device field_section_corner* drawn) const -> Dual<2>;
+    auto operator()(const Surface_location& at, Pattern_period period, const device field_section_corner* drawn) const -> Dual<2>;
     auto operator()(Dual<2> x, Dual<2> y, const device field_section_corner* drawn) const -> Dual<2>;
     auto steps() const -> shading_pattern_steps;
     auto levels(const device field_section_corner* drawn) const -> float2;
@@ -400,7 +400,7 @@ struct Drawn_section {
             const float left = room(behind, back.radius * metal::abs(turned(far.heading, behind.heading)), own.radius * metal::abs(turn));
             return {held, own, next, ahead, behind.heading, float2(-INFINITY, 0.0F), turn, left};
         };
-        const auto reached = [&](const thread Walk& walk) __attribute__((always_inline)) { return !Rising || walk.from.x <= end; };
+        const auto reached = [&](const thread Walk& walk) { return !Rising || walk.from.x <= end; };
         const auto advanced = [&](const uint index, const thread Walk& walk) __attribute__((always_inline)) -> Walk {
             const field_section_corner far = corner(first + int(index) + 2);
             const Flank beyond = flank(walk.next, far, walk.ahead.heading);
@@ -442,7 +442,7 @@ struct Drawn_section {
     }
 
     template <size_t Count>
-    auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
+    [[gnu::always_inline]] auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
         return Rising ? swept(windows, metal::make_integer_sequence<uint, Count>{}) : each_window(windows, [&](const Section_window window) { return stacked(window); });
     }
 
@@ -508,7 +508,7 @@ struct Drawn_section {
 
 private:
     template <size_t Count, uint... Index>
-    MEANING("Several windows over an outline of one height at each place, in one walk") auto swept(
+    MEANING("Several windows over an outline of one height at each place, in one walk") [[gnu::always_inline]] auto swept(
         const metal::array<Section_window, Count> windows, const metal::integer_sequence<uint, Index...>) const -> metal::array<Section_span, Count> {
         const float end = fold(Steps<Count>(), -INFINITY, [&](const uint index, const float held) { return metal::max(held, windows[index].x + windows[index].to); });
         const auto parts = walked(
@@ -560,7 +560,7 @@ struct Pressed_rib {
     float fillet;
     float seam MEANING("Height the first corner is left at by its bend") = 0.0F;
 
-    static auto of(const device field_section_corner* const drawn, const uint count, const float steepness, const float fillet) -> Drawn_section<Pressed_rib, true> {
+    [[gnu::always_inline]] static auto of(const device field_section_corner* const drawn, const uint count, const float steepness, const float fillet) -> Drawn_section<Pressed_rib, true> {
         constexpr float deepest = 0.4F;
         const auto stood = [&](const Pressed_rib rib) { return Drawn_section<Pressed_rib, true>::of(rib, metal::max(count, 2U), 1.0F, false, false); };
         const Pressed_rib rib{drawn, count, count > 1U ? steepness : metal::min(steepness, deepest), fillet};
@@ -585,7 +585,7 @@ struct Pressed_axis {
     Dual<2> place MEANING("Ribs passed from the origin");
     Alternated_moments rib MEANING("Over the depth of the figure");
 
-    [[gnu::always_inline]] static auto of(const Dual<2>& across, const float pitch, const Drawn_section<Pressed_rib, true> drawn) -> Pressed_axis {
+    static auto of(const Dual<2>& across, const float pitch, const Drawn_section<Pressed_rib, true>& drawn) -> Pressed_axis {
         const Dual<2> passed = across / pitch;
         return {passed, drawn.laps().alternated(passed.value, Blur::of(passed.slope, passed.variance)).stretched(1.0F / drawn.corners.rise)};
     }
@@ -611,8 +611,8 @@ struct Pressed_face {
     float twist;
     float shared MEANING("Covariance of the two slopes");
 
-    static auto swelled(const Pressed_axis x, const Pressed_axis y, const float crossing, const float alternation) -> Pressed_face {
-        const auto summed = [](const metal::float3x3 a, const metal::float3x3 b) { return metal::dot(a[0], b[0]) + metal::dot(a[1], b[1]) + metal::dot(a[2], b[2]); };
+    static auto swelled(const Pressed_axis& x, const Pressed_axis y, const float crossing, const float alternation) -> Pressed_face {
+        const auto summed = [](const metal::float3x3 a, const metal::float3x3 b) __attribute__((always_inline)) { return metal::dot(a[0], b[0]) + metal::dot(a[1], b[1]) + metal::dot(a[2], b[2]); };
         const float both = 1.0F - crossing;
         const metal::float3x3 joined(float3(-both, both, 0.0F), float3(both, crossing - alternation, 0.0F), float3(0.0F, 0.0F, alternation));
         const auto across = x.mean<&Section_moments::height>(1.0F);
@@ -636,7 +636,7 @@ struct Pressed_face {
         };
     }
 
-    static auto mitred(const Pressed_axis x, const Pressed_axis y, const float2 levels, const float alternation) -> Pressed_face {
+    static auto mitred(const Pressed_axis& x, const Pressed_axis y, const float2 levels, const float alternation) -> Pressed_face {
         constexpr float finest = 0x1p-20F;
         constexpr float level_seam = 0x1p-6F;
         const Section_moments a = x.rib.even;
@@ -674,7 +674,7 @@ struct Pressed_face {
 static inline auto crowned(const float fullness, const bool level = false) -> Profile<Crowned_shape> { return {{fullness, level}}; }
 
 template <int Axes = 1>
-static inline auto mound(const Dual<2> from, const Dual<2> breadth, const Dual<2> pixel) -> Dual<2> {
+static inline auto mound(const Dual<2>& from, const Dual<2> breadth, const Dual<2> pixel) -> Dual<2> {
     constexpr float faded = 64.0F;
     const auto spread = [&] {
         const auto width = length(breadth, pixel);
@@ -766,7 +766,7 @@ inline auto field_pressing::operator()(const Dual<2> x, const Dual<2> y, const d
     return pressed(x * heading.x + y * heading.y - metal::dot(float2(origin), heading), y * heading.x - x * heading.y - wedge(heading, float2(origin)), drawn);
 }
 
-inline auto field_pressing::operator()(const Surface_location at, const Pattern_period period, const device field_section_corner* const drawn) const -> Dual<2> {
+inline auto field_pressing::operator()(const Surface_location& at, const Pattern_period period, const device field_section_corner* const drawn) const -> Dual<2> {
     const float2 heading = bearing(turn);
     const metal::float2x2 axes = metal::transpose(repeating(steps(), period.on(at)).stated);
     return pressed(plane_axis(at, axes[0]) - metal::dot(float2(origin), heading), plane_axis(at, axes[1]) - wedge(heading, float2(origin)), drawn);

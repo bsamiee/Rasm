@@ -234,18 +234,18 @@ struct Surface_pieces {
         return stopped ? Surface_piece{through.key ^ within.key, within.depth, shape.middle, shape.spread, through.wall.nearer(within.wall)} : through;
     }
 
-    auto parted(const Surface_piece piece) const -> Surface_pieces {
+    [[gnu::always_inline]] auto parted(const Surface_piece piece) const -> Surface_pieces {
         const float reach = within.key != 0U ? metal::min(within.depth, piece.depth) : piece.depth;
         return piece.depth > 0.0F ? with<&Surface_pieces::within>(*this, within.parted(piece, reach)) : with<&Surface_pieces::through>(*this, through.parted(piece, INFINITY));
     }
 
     auto parted(const uint name, const float depth) const -> Surface_pieces { return parted(Surface_piece{name, depth}); }
 
-    auto cracked(const Surface_wall wall) const -> Surface_pieces { return with<&Surface_pieces::crack>(*this, crack.nearer(wall)); }
+    [[gnu::always_inline]] auto cracked(const Surface_wall wall) const -> Surface_pieces { return with<&Surface_pieces::crack>(*this, crack.nearer(wall)); }
 
     auto wall() const -> Surface_wall { return through.wall.nearer(within.wall).nearer(crack); }
 
-    MEANING("The same pieces once the face stands that much higher, or lower below 0") auto raised(const float rise) const -> Surface_pieces {
+    MEANING("The same pieces once the face stands that much higher, or lower below 0") [[gnu::always_inline]] auto raised(const float rise) const -> Surface_pieces {
         return {with<&Surface_piece::wall>(through, through.wall.raised(rise)), within.raised(rise), crack.raised(rise)};
     }
 };
@@ -392,9 +392,8 @@ struct Surface_state {
         return share <= 0.0F ? color_ior : share >= 1.0F || most <= 1.0F ? other : metal::mix(counted(color_ior, pores.value), counted(other, open), share);
     }
 
-    MEANING("What this surface shows soaked under a porous film, by the light the ground sends into it dry. Pores of the film and of the surface leave that share of the face open")
-    [[gnu::always_inline]] auto
-    soaked_under(const Band_spectrum ground, const Pigment film, const float index, const float porosity, const float open) const -> shading::Soaked_face {
+    MEANING("What this surface shows soaked under a porous film, by the light the ground sends into it dry. Pores of the film and of the surface leave that share of the face open") auto soaked_under(
+        const Band_spectrum ground, const Pigment film, const float index, const float porosity, const float open) const -> shading::Soaked_face {
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
         const auto left = [&](const float matter, const float filled) { return shading::imbibed_scattering(matter, filled, moisture_ior); };
         const auto cleared = [](const Pigment body, const float scattered) { return Pigment{body.absorption, body.scattering * scattered}; };
@@ -404,7 +403,7 @@ struct Surface_state {
                 return cleared(Pigment::from(dry), left(matter, shading::drinking_share(hollow))).opaque().color();
             };
             const bool across = surface.transmission.a > 0.0F;
-            const auto passed = [&](const Pigment layer) {
+            const auto passed = [&](const Pigment layer) __attribute__((always_inline)) {
                 const float straight = metal::exp((across ? -1.0F : -2.0F) * layer.scattering.longer.x);
                 return across ? metal::mix(strength(shading::layer_light(layer).transmitted), 1.0F, straight) : straight;
             };
@@ -421,9 +420,8 @@ struct Surface_state {
             };
         };
         const auto wall = [&]() -> shading::Soaked_face {
-            const auto wetted = [&](const shading::Sheet dry, const float matter, const float hollow) {
-                return shading::layer_light(cleared(shading::layer_of(dry, surface.metamerism), left(matter, float(hollow > 0.0F))));
-            };
+            const auto wetted = [&](const shading::Sheet dry, const float matter, const float hollow)
+                                    __attribute__((always_inline)) { return shading::layer_light(cleared(shading::layer_of(dry, surface.metamerism), left(matter, float(hollow > 0.0F)))); };
             const shading::Sheet bare = shading::sheet_light(surface.base, surface.subsurface, surface.thin_wall, surface.subsurface_radius.a);
             const shading::Sheet under = wetted(bare, surface.ior, pores.value);
             const shading::Sheet seen = laid_over(shading::layer_light(wet), shading::Sheet{under.reflected * soaked.tint, metal::max(under.transmitted + soaked.view, 0.0F)});
@@ -508,7 +506,7 @@ inline auto Surface_unit::piece(const Dual<2> edge) const -> Surface_piece {
     return present(float3(half_extent).xy) ? shaped() : Surface_piece{.key = own.element};
 }
 
-static inline auto metric_relief(const Surface_location at, const Dual<2> relief) -> Dual<2> {
+static inline auto metric_relief(const Surface_location& at, const Dual<2> relief) -> Dual<2> {
     const metal::float3x3 axes = surface_axes(at);
     const float across = safe_div(1.0F, metal::length(at.dx));
     const float down = safe_div(1.0F, metal::dot(at.dy, axes[1]));
@@ -548,14 +546,14 @@ template <typename Stage>
 
 // --- [PIECES]
 
-MEANING("Share of the outline of its piece a texel still shows, none of one smaller than it") [[gnu::always_inline]] static inline auto outline_seen(const Surface_state held) -> float {
+MEANING("Share of the outline of its piece a texel still shows, none of one smaller than it") static inline auto outline_seen(const Surface_state& held) -> float {
     const float2 extent = float3(held.unit.half_extent).xy;
     return present(extent) ? frequency_clamp(0.5F * held.site.footprint() / metal::min(extent.x, extent.y)) : 1.0F;
 }
 
 MEANING("How near a place that far inside a piece lies to its border: 1 there and 1/e at the reach. A layout answers a way in that grows with the texel once the piece is smaller than one, so this "
-        "turns into the mean over the piece, and over the joint around it where that is asked for") [[gnu::always_inline]] static inline auto
-bordering(const Surface_state held, const Dual<2> inward, const float reach, const float joint = 0.0F) -> Dual<2> {
+        "turns into the mean over the piece, and over the joint around it where that is asked for") static inline auto
+bordering(const Surface_state& held, const Dual<2> inward, const float reach, const float joint = 0.0F) -> Dual<2> {
     const float closeness = safe_div(1.0F, reach);
     const float near = reach > 0.0F ? metal::exp(-inward.value * closeness) : 0.0F;
     const auto over_the_piece = [&] {

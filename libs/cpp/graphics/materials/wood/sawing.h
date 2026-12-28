@@ -103,7 +103,7 @@ struct Wood_cut {
     const float growth = round && pieced ? radius / half_extent.y : 1.0F;
     const float drawn = round ? safe_div(growth, metal::length(metric_relief(held.site, plane_axis(within, float2(1.0F, 0.0F))).slope), growth) : 1.0F;
     const auto own = (within * float3(drawn, growth, growth)).coordinates() + motion;
-    const auto bowed = [&] {
+    const auto bowed = [&]() __attribute__((always_inline)) {
         const float span = 2.0F * half_extent.x * drawn;
         const float waves = pieced ? metal::max(metal::rint(span / bow_length), 1.0F) / span : 1.0F / bow_length;
         return own[1] - (0.5F * bow * radius) * cospi(2.0F * (own[0] * waves + unit_draws(held.element, seed).x) - 0.5F);
@@ -166,7 +166,7 @@ struct Wood_cut {
     const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
     const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, place.z));
     const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};
-    const auto rounded = [&]() -> Wood_cut {
+    const auto rounded = [&]() __attribute__((always_inline)) -> Wood_cut {
         const float seen = frequency_clamp(held.site.footprint() * growth / (2.0F * radius));
         const Dual<2> rise = (front / growth - radius) * seen + hidden(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
         return with<&Wood_cut::rise, &Wood_cut::beyond>(flat, rise, (abs(face[1]) - radius) / growth);

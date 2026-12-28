@@ -103,11 +103,11 @@ struct Moments {
         return {repeated(slice(0U)), slice(1U), slice(2U).xyz, slice(3U).xyz};
     }
 
-    [[gnu::always_inline]] friend auto operator+(const Moments held, const Moments other) -> Moments {
+    friend auto operator+(const Moments& held, const Moments other) -> Moments {
         return {held.joint + other.joint, held.level + other.level, held.squares + other.squares, held.products + other.products};
     }
 
-    [[gnu::always_inline]] friend auto operator*(const float share, const Moments held) -> Moments { return {share * held.joint, share * held.level, share * held.squares, share * held.products}; }
+    friend auto operator*(const float share, const Moments held) -> Moments { return {share * held.joint, share * held.level, share * held.squares, share * held.products}; }
 
     auto line(const float tolerance) const -> metal::float4x4 {
         const float whole = 1.0F / metal::max(level.w, FLT_MIN);

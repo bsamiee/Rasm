@@ -42,7 +42,7 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
 
 // --- [CURVATURE]
 
-[[gnu::always_inline]] inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const viewport::Surface center, const float reach) -> float {
+inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const viewport::Surface center, const float reach) -> float {
     constexpr uint around = 8U;
     constexpr float least = 1e-4F;
 
@@ -85,7 +85,7 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
 
 // --- [LIGHT]
 
-[[gnu::always_inline]] inline auto received(constant shading_light* const lamps, const uint count, const float3 point, const float3 normal, const float3 ground, const float aspect) -> float {
+inline auto received(constant shading_light* const lamps, const uint count, const float3 point, const float3 normal, const float3 ground, const float aspect) -> float {
     const auto level = [&](const float3 direction) { return safe_normalize(direction - metal::dot(direction, ground) * ground); };
     const float3 downhill = level(normal);
     return fold(Steps<shading_most_lamps>(count), 0.0F, [&](const uint index, const float held) {

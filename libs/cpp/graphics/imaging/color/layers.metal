@@ -84,7 +84,7 @@ struct Layer_site {
     const float2 pixels = float2(extent);
     const float2 at = site.place(from.position.xy);
     const float covered = layer.opacity * site.covered(at, layer.corner);
-    const auto followed = [&]() __attribute__((always_inline)) {
+    const auto followed = [&]() {
         const imaging_canvas laid = canvas;
         const float2 lengths = laid.lengths(pixels);
         const float2 pitch = pixels / lengths;
@@ -92,12 +92,12 @@ struct Layer_site {
         const metal::float3x2 piece(site.frame[0] * pitch.x, site.frame[1] * pitch.y, site.frame[2]);
         return selected(chain, laid.site(from.position.xy, pixels), Selection_host{Field_textures::behind(chain, lengths), under, piece});
     };
-    const auto masked = [&]() __attribute__((always_inline)) {
+    const auto masked = [&]() {
         const float matte = metal::is_null_texture(layer.mask) ? 1.0F : metal::saturate(layer.mask.sample(smooth, from.position.xy / pixels).r);
         const bool layers_follow = is_function_constant_defined(chains_stated) && chains_stated;
         return layers_follow && layer.fields != 0U && matte > 0.0F ? matte * followed() : matte;
     };
-    const auto laid = [&]() __attribute__((always_inline)) {
+    const auto laid = [&]() {
         const float4 light = site.read(layer.picture, at, float4(0.0F));
         const auto tinted = [&] {
             const float3 through = site.read(layer.transmission, at, float4(1.0F)).rgb;

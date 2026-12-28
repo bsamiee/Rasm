@@ -110,7 +110,7 @@ struct Moment {
 
     auto heaviness(const metal::texture3d<float, metal::access::read> loads) const -> Heaviness { return {flow.grid, loads, record.even != 0U}; }
 
-    auto lift(const simulation_fluid_parameters fluid, const Heaviness heaviness, const float surplus) const -> float3 {
+    auto lift(const simulation_fluid_parameters fluid, const Heaviness& heaviness, const float surplus) const -> float3 {
         return fluid.buoyancy * surplus * heaviness.yielding(surplus) * float3(fluid.gravity);
     }
 };
@@ -131,8 +131,7 @@ struct Moment {
     return occupied(box, point, width) > 0.0F ? given() : Fed{stated, 0.0F, 0.0F};
 }
 
-[[gnu::always_inline]] static inline auto numbers_at(constant simulation_fluid_frame& step, const device uchar* const rows, const Grid grid, const float3 point, const bool followed)
-    -> simulation_fluid_numbers {
+static inline auto numbers_at(constant simulation_fluid_frame& step, const device uchar* const rows, const Grid grid, const float3 point, const bool followed) -> simulation_fluid_numbers {
     const simulation_fluid_numbers stated = step.numbers;
     return followed ? row_followed(rows, stated, domain_shape(step.domain), cell_site(grid, point, step.time, step.interval)).record : stated;
 }

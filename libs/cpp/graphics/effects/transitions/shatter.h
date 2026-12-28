@@ -272,7 +272,7 @@ struct Shard_pane {
     }
 
     template <typename Pictures>
-    [[gnu::always_inline]] auto laid(const Transition_location at, const uint slot, const Laid prior, const Pictures& pictures) const -> Laid {
+    auto laid(const Transition_location at, const uint slot, const Laid prior, const Pictures& pictures) const -> Laid {
         const float wall = pane_wall(scene, settings);
         const Eye_ray sight = Eye_ray::through(scene, at);
         const Ray falling{float3(sight.point, 0.0F), -sight.rising()};
@@ -301,7 +301,7 @@ struct Shard_pane {
     }
 
     template <typename Pictures>
-    [[gnu::always_inline]] auto drawn(const Transition_location at, const Pictures& pictures) const -> float4 {
+    auto drawn(const Transition_location at, const Pictures& pictures) const -> float4 {
         const uint words = (grid.count + lanes - 1U) / lanes;
         const uint2 tile = uint2(metal::floor(at.uv * at.extent + grid.origin)) / uint(effect_transition_limit_tile);
         const uint mask = lane < words ? tiles[(tile.y * grid.across + tile.x) * words + lane] : 0U;

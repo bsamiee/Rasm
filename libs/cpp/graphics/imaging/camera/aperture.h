@@ -254,7 +254,7 @@ static inline auto iris_point(const imaging_iris iris, const float2 square) -> f
 }
 
 [[gnu::always_inline]] static inline auto iris_outline(const imaging_iris iris) {
-    return [axes = float2(iris.squeeze, 1.0F), boundary = imaging_iris_bounds(iris)](const float2 point) __attribute__((always_inline)) { return boundary.outline(point * axes); };
+    return [axes = float2(iris.squeeze, 1.0F), boundary = imaging_iris_bounds(iris)](const float2 point) { return boundary.outline(point * axes); };
 }
 
 // --- [WEIGHTS]
@@ -267,7 +267,7 @@ static inline auto iris_radii(const float radius, const float fringe) -> float3 
     const float2 axes = float2(iris.squeeze, 1.0F);
     const float2 direction = safe_normalize(radial * axes);
     const float clipping = metal::length(radial);
-    return [=](const float2 offset, const float4 radii) __attribute__((always_inline)) -> float4 {
+    return [=](const float2 offset, const float4 radii) -> float4 {
         const float2 point = offset * axes;
         const float4 edge = radii * iris.circumradius;
         const float4 shift = edge * clipping;
@@ -284,7 +284,7 @@ static inline auto iris_channels(const float3 rgb) -> float4 { return float4(rgb
     return [obstruction = metal::saturate(iris.obstruction), spread = iris_radii(1.0F, fringe)](const float2 outline, const auto radius, const float ramp) __attribute__((always_inline)) {
         const float3 outer = (radius * outline.y) * spread;
         const float distance = outline.x * outline.y;
-        const auto disk = [&](const float3 edge) {
+        const auto disk = [&](const float3 edge) __attribute__((always_inline)) {
             const float3 band = metal::min(float3(ramp), 2.0F * edge);
             const float3 hard = metal::select(float3(0.0F), float3(1.0F), edge > 0.0F && distance <= edge);
             return metal::select(hard, metal::saturate(safe_div(edge - distance, band) + 0.5F), band > 0.0F);

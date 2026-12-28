@@ -231,7 +231,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     constexpr float browning = 25.0F;
     constexpr float weakening = 0.4F;
     constexpr float finest = 1.0e-6F;
-    const auto burnt = [&] {
+    const auto burnt = [&]() __attribute__((always_inline)) {
         const Wood_sample wood = Wood_sample::met(held);
         const float fading = metal::max(scorch, finest);
         const Dual<2> front = powr(max(wood.solid * (1.0F / lightest), 1.0F), -slowing) * (thickness * degree) + fading * metal::log(degree);
@@ -320,11 +320,11 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const metal::float3x3 into = surface_axes(held.unit.within) * metal::transpose(surface_axes(held.site));
         const float2 fall = safe_normalize((into * run.on(held).down).xy);
         const float carried = washed * metal::saturate(held.surroundings.rain);
-        const Dual<2> iron = fixings.uphill(held, fall, carried > 0.0F ? run.farthest() : 0.0F, Dual<2>(), [&](const Dual<2> before, const Fixing nail) -> Dual<2> {
+        const Dual<2> iron = fixings.uphill(held, fall, carried > 0.0F ? run.farthest() : 0.0F, Dual<2>(), [&](const Dual<2> before, const Fixing& nail) -> Dual<2> {
             const float size = metal::exp2(strength_spread * triangular_quantile(unit_draws(nail.key).x));
             const Dual<2> down = nail.along * fall.x + nail.across * fall.y;
             const Dual<2> aside = nail.across * fall.x - nail.along * fall.y;
-            const auto soaked = [&] { return exp((squared(nail.along) + squared(nail.across * narrowing)) * (-1.0F / (halo * halo))); };
+            const auto soaked = [&]() __attribute__((always_inline)) { return exp((squared(nail.along) + squared(nail.across * narrowing)) * (-1.0F / (halo * halo))); };
             return before + ((nail.own && halo > 0.0F ? soaked() : Dual<2>()) + (carried > 0.0F ? run.below(down, aside, size) * carried : Dual<2>())) * size;
         });
         const float grown = -expm1(-metal::min(years, held.age) / run.filling);

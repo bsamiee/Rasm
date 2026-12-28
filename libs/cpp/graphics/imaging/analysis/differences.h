@@ -77,7 +77,7 @@ MEANING("What a picture shows at a place given in shares of another one of so ma
     return metal::all(place >= 0.0F && place <= 1.0F) ? read() : float4(0.0F);
 }
 
-[[gnu::always_inline]] static inline auto seen(const float4 light) -> float4 { return float4(rgb_to_oklab(unpremultiply(light).rgb) * light.a, light.a); }
+static inline auto seen(const float4 light) -> float4 { return float4(rgb_to_oklab(unpremultiply(light).rgb) * light.a, light.a); }
 
 template <typename First, typename Second>
 [[gnu::always_inline]] static inline auto between(const First first, const Second second, const uint most) -> Step {

@@ -25,8 +25,9 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     return metal::is_null_texture(source) ? float4(shade, coverage, 0.0F, 1.0F) : darkened();
 }
 
-[[gnu::always_inline]] inline auto reflection_distance(
-    const metal::texture2d<float, metal::access::read> pyramid, const viewport::View view, const Ray ray, const uint2 source, const float farthest, const float thickness, const float steps) -> float {
+inline auto reflection_distance(
+    const metal::texture2d<float, metal::access::read> pyramid, const viewport::View& view, const Ray ray, const uint2 source, const float farthest, const float thickness, const float steps)
+    -> float {
     struct March {
         float distance;
         uint mip;

@@ -200,12 +200,12 @@ template <typename Content>
     const auto bent = [&](const float length) { return path(indices({float4(length), 0.0F}).x).offset; };
     const float smallest = metal::sqrt(metal::max(metal::determinant(spread), pixel * pixel));
     const float lanes = material.dispersion > 0.0F ? metal::ceil(metal::length(bent(shading_spectrum_samples_visible.shortest) - bent(shading_spectrum_samples_visible.longest)) / smallest) : 0.0F;
-    const auto split = [&]() __attribute__((always_inline)) {
+    const auto split = [&]() {
         const float count = metal::min(lanes, float(shading_spectrum_samples_visible.count));
         return dispersed(uint(count), [&](const float length) __attribute__((always_inline)) { return content(point + bent(length), spread, count); });
     };
     const auto graded = [&](const float4 seen) { return float4(backing.brightness * metal::max(metal::mix(float3(luminance(seen.rgb)), seen.rgb, backing.saturation), 0.0F), seen.a); };
-    const auto wide = [&]() __attribute__((always_inline)) { return graded(content(point + straight.offset, metal::float2x2(M_SQRT1_2_F * path.reach()), 1.0F)); };
+    const auto wide = [&]() { return graded(content(point + straight.offset, metal::float2x2(M_SQRT1_2_F * path.reach()), 1.0F)); };
     const float4 through = graded(lanes > 1.0F ? split() : content(point + straight.offset, spread, 1.0F));
     const float narrow = 4.0F * shading::crossing_spread(path.index - 1.0F) * (front.mean_variance() + form.front.slope_variance());
     return {through, spreads ? wide() : through, straight.passed, metal::min(narrow, widest)};
@@ -215,7 +215,7 @@ template <typename Content>
 
 template <typename Content>
 [[gnu::always_inline]] static inline auto lettered(const effect_layer_backing backing, const float2 point, const float pixel, const Content content) -> float {
-    const auto step = [&](const float2 offset) {
+    const auto step = [&](const float2 offset) __attribute__((always_inline)) {
         const float4 first = content(point + offset);
         const float4 last = content(point - offset);
         return metal::length(unpremultiply(first).rgb - unpremultiply(last).rgb) + metal::abs(first.a - last.a);
@@ -255,7 +255,7 @@ template <typename Content>
     const auto placed = painted(with<&shading_surface_properties::thickness, &shading_surface_properties::thin_wall, &shading_surface_properties::roughness>(
                                     worn, form.depth(), 1.0F, smoothed * metal::max(worn.roughness, frosted)),
         float4(body.paint, body.painted));
-    const auto pictured = [&]() -> shading_surface_properties {
+    const auto pictured = [&]() __attribute__((always_inline)) -> shading_surface_properties {
         switch (body.content) {
         case effect_layer_content_beneath:
             return placed;
@@ -371,13 +371,13 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
         };
         return source == effect_layer_relief_source_picture ? float(site.image.sample(linear, place / site.extent()).r) : shown();
     };
-    const auto laid = [&]() __attribute__((always_inline)) -> Lit_layer {
+    const auto laid = [&]() -> Lit_layer {
         const Layer_edge edge = edge_of(outline, site);
         const float cover = own ? under.a : edge.contour.area(float2(metal::max(body.outline.feather, site.pixel)));
         const float share = opacity * cover;
         const float4 below = own ? under : cover * under;
         const float4 beneath = (1.0F - opacity) * below;
-        const auto made = [&]() __attribute__((always_inline)) -> Lit_layer {
+        const auto made = [&]() -> Lit_layer {
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
             const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, edge.plate, layer_place(point, site.pixel), read, site.payload);
@@ -385,7 +385,7 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
             const Tiled_surface worn = body.tile != 0U ? varied() : Tiled_surface{body.material, float2(0.0F)};
             const Dual<2> lean(0.0F, float2(body.lean));
             const Layer_form form{flattened(raised.front + Dual<2>(0.0F, worn.slope), plain) + lean, flattened(raised.back, plain) - lean, raised.shown};
-            const auto bodied = [&]() __attribute__((always_inline)) {
+            const auto bodied = [&]() {
                 return lit_body(body, worn.surface, rows.lamps, form, edge.contour, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
             };
             const Lit_layer seen = Bodied && share * form.shown > 0.0F ? bodied() : Lit_layer{};

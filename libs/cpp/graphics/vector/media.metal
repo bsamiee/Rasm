@@ -60,7 +60,7 @@
         const vector_pen_sample from = samples[after - 1U];
         const vector_pen_sample to = samples[after];
         const float way = to.distance - from.distance;
-        const auto lean = [](const vector_pen_sample at) { return metal::cos(at.altitude) * bearing(at.azimuth); };
+        const auto lean = [](const vector_pen_sample at) __attribute__((always_inline)) { return metal::cos(at.altitude) * bearing(at.azimuth); };
         const float share = metal::saturate(safe_div(along - from.distance, way));
         return Hand{metal::mix(from.pressure, to.pressure, share), metal::mix(lean(from), lean(to), share), to.time > from.time ? page.unit * way / (to.time - from.time) : medium.speed};
     };

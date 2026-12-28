@@ -197,7 +197,7 @@ struct Placed_outline {
     Projection projection;
     Region region;
 
-    static auto of(const device vector_placed& placed) -> Placed_outline {
+    [[gnu::always_inline]] static auto of(const device vector_placed& placed) -> Placed_outline {
         constexpr float side = float(vector_tile_side);
         const float2 low = float2(placed.tiles.first) * side;
         return {{transform(placed.matrix)}, {low, low + float2(placed.tiles.extent) * side}};

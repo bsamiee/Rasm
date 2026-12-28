@@ -136,7 +136,7 @@ struct Transition_textures {
     }
 
     template <typename Geometry>
-    [[gnu::always_inline]] auto drawn(const uint2 pixel, const effect_transition_scene& scene, const Geometry& geometry) const -> float4 {
+    auto drawn(const uint2 pixel, const effect_transition_scene& scene, const Geometry& geometry) const -> float4 {
         const Transition_location at = location(pixel, scene);
         const Picture_pair pair = pictures(scene);
         const auto endpoint = [&](const bool incoming) { return (incoming ? pair.second : pair.first).endpoint(pixel, at, shading_color_pixel(scene.frame.output)); };

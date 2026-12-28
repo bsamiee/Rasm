@@ -82,7 +82,7 @@ struct Neighbor_cells {
     auto bucket(const uint3 cell) const -> uint { return cell.x + grid.cells[0] * (cell.y + grid.cells[1] * cell.z); }
 
     template <typename State, typename Step>
-    auto rows(const device uint* const offsets, const float3 point, const State initial, const Step step) const -> State {
+    [[gnu::always_inline]] auto rows(const device uint* const offsets, const float3 point, const State initial, const Step step) const -> State {
         const uint3 cell = at(point);
         const uint3 low = metal::subsat(cell, uint3(1U));
         const uint3 high = metal::min(cell + 1U, last());
@@ -108,7 +108,7 @@ struct Neighbor_cells {
     }
 
     template <typename State, typename Step>
-    auto sampled(const device uint* const offsets, const float3 point, const uint draw, const State initial, const Step step) const -> State {
+    [[gnu::always_inline]] auto sampled(const device uint* const offsets, const float3 point, const uint draw, const State initial, const Step step) const -> State {
         return rows(offsets, point, initial, [&](const uint row, const uint start, const uint end, const State held) { return drawn(start, end, branch(draw, row), held, step); });
     }
 
@@ -142,7 +142,7 @@ struct Neighbor_cells {
                 };
                 return with<&Nearest_points<Most>::covered>(fold(Steps<widest * widest>(across * across), found, row_read), float(shell) * grid.reach);
             },
-            [&](const Nearest_points<Most> found) { return !found.full(wanted); });
+            [&](const Nearest_points<Most>& found) { return !found.full(wanted); });
     }
 };
 

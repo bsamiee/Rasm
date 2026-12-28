@@ -69,7 +69,7 @@ template <typename Layer, typename Read, typename Element>
     const Site site = at;
     const bool measured = record.depth >= 0.0F;
     const imaging_defocus lens = record.defocus;
-    const auto radius_at = [&](const float2 place) __attribute__((always_inline)) {
+    const auto radius_at = [&](const float2 place) {
         const float2 inside = site.within(place);
         const float blur = measured ? lens_blur(lens, elements(inside).depth, (inside - site.bounds.xy) / site.extent()) : lens.radius;
         return metal::isfinite(blur) ? mask(inside) * metal::clamp(blur, -lens.limit, lens.limit) * site.extent().y : 0.0F;
@@ -87,7 +87,7 @@ template <typename Layer>
 template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_glare& record, const Layer_site<Layer> at, const Effect_elements<Read> elements) -> float4 {
     const Site site = at;
-    const auto sent = [&](const float2 offset) __attribute__((always_inline)) {
+    const auto sent = [&](const float2 offset) {
         const float2 place = site.position + site.pixel * offset;
         const effect_glare here = elements(site.within(place));
         return record.glare.sent(light_at(at, place), here.from, here.meters);
@@ -107,9 +107,9 @@ template <typename Layer>
 template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_shafts& record, const Layer_site<Layer> at, const Effect_elements<Read> elements) -> float4 {
     const Site site = at;
-    const auto tap = [&](const float2 position, const float radius, const float2 across) __attribute__((always_inline)) {
+    const auto tap = [&](const float2 position, const float radius, const float2 across) {
         const float2 place = site.bounds.xy + position + radius * across;
-        const auto read = [&]() __attribute__((always_inline)) {
+        const auto read = [&]() {
             const float4 color = light_at(at, place);
             const float coverage = association(color.a);
             const float3 light = elements(site.within(place)).from * bright_light(color.rgb, record.threshold * coverage, record.knee * coverage);

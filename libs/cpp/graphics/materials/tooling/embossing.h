@@ -41,17 +41,17 @@ typedef struct SUBJECT(pattern) material_shapes {
 
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{rows.steps(alternated())}}; }
 
-    auto united(const Surface_state held) const -> bool { return ground == material_shape_ground_unit && present(float3(held.unit.half_extent).xy); }
+    auto united(const Surface_state& held) const -> bool { return ground == material_shape_ground_unit && present(float3(held.unit.half_extent).xy); }
 
-    auto repeated(const Surface_state held) const -> bool { return metal::min(extent[1], rows.spacing[0]) > 0.0F && (united(held) || rows.spacing[1] > 0.0F); }
+    auto repeated(const Surface_state& held) const -> bool { return metal::min(extent[1], rows.spacing[0]) > 0.0F && (united(held) || rows.spacing[1] > 0.0F); }
 
-    auto stated(const Surface_state held) const -> bool { return outline.field != 0U || repeated(held); }
+    auto stated(const Surface_state& held) const -> bool { return outline.field != 0U || repeated(held); }
 
-    auto located(const Surface_state held) const -> Surface_location;
+    auto located(const Surface_state& held) const -> Surface_location;
 
     auto nearest(const Surface_state held) const -> struct Nearest_shape;
 
-    auto operator()(const Surface_state held) const -> Dual<2>;
+    auto operator()(const Surface_state& held) const -> Dual<2>;
 #endif
 } material_shapes;
 
@@ -83,7 +83,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_etching {
     float undercut PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width of the wall around an island over that depth");
     uint32_t seed SEED("Draw of the resist");
 #ifdef __METAL_VERSION__
-    auto bitten(const Surface_state held) const -> Dual<2>;
+    auto bitten(const Surface_state& held) const -> Dual<2>;
 #endif
     WEAR
 } material_etching;
@@ -145,7 +145,7 @@ struct Nearest_shape {
 
 // --- [SHAPES]
 
-[[gnu::always_inline]] inline auto material_shapes::located(const Surface_state held) const -> Surface_location {
+inline auto material_shapes::located(const Surface_state& held) const -> Surface_location {
     switch (ground) {
     case material_shape_ground_stock:
         return held.stock;
@@ -186,7 +186,7 @@ struct Nearest_shape {
         const float visible = frequency_clamp(2.0F * at.footprint() / metal::min(step.x, step.y));
         const float2 measure = float2(metal::max(area, 0.0F), around + math_tau * radius + 4.0F * drawn) * safe_div(members, step.x * step.y);
         const Nearest_shape clear = with<&Nearest_shape::visible, &Nearest_shape::measure>(figure, outline.field != 0U ? 1.0F : visible, measure);
-        return laid.near(clear, [&](const Nearest_shape before, const Fixing shape) {
+        return laid.near(clear, [&](const Nearest_shape before, const Fixing shape) __attribute__((always_inline)) {
             const float2 heading = bearing(turn + metal::dot(float2(alternate), shape.number) + (spin > 0.0F ? spin * math_tau * unit_draws(shape.key.x, 2U).x : 0.0F));
             const Dual<2> beside = shape.across * heading.x - shape.along * heading.y;
             const float bar = metal::clamp(metal::rint(safe_div(beside.value, gap) + 0.5F * (members - 1.0F)), 0.0F, members - 1.0F);
@@ -202,7 +202,7 @@ struct Nearest_shape {
     return with<&Nearest_shape::outside, &Nearest_shape::place>(whole, whole.outside + ragged_edge(at, raggedness, branch(rows.seed, 3U)), laid.place);
 }
 
-[[gnu::always_inline]] inline auto material_shapes::operator()(const Surface_state held) const -> Dual<2> { return stated(held) ? nearest(held).covered() : Dual<2>(1.0F); }
+inline auto material_shapes::operator()(const Surface_state& held) const -> Dual<2> { return stated(held) ? nearest(held).covered() : Dual<2>(1.0F); }
 
 // --- [STAMPING]
 
@@ -216,16 +216,16 @@ struct Nearest_shape {
             const float half_width = 0.5F * shapes.extent[1];
             const float flats = 3.0F + metal::floor(draw.z * float(metal::max(facets, 3U) - 2U));
             const float2 peak = bearing(math_tau * draw.w) * (0.5F * half_width);
-            return fold(Steps<material_most_facets>(flats), formed, [&](const uint index, const Dual<2> below) {
+            return fold(Steps<material_most_facets>(flats), formed, [&](const uint index, const Dual<2> below) __attribute__((always_inline)) {
                 const float2 way = bearing(math_tau * (float(index) + draw.z) / flats);
                 const Dual<2> passed = (shape.along - peak.x) * way.x + (shape.across - peak.y) * way.y;
                 return min(below, (1.0F - passed / (half_width - metal::dot(peak, way))) * (2.0F * gauge * (1.0F - slump * draw.y) * visible));
             });
         };
-        const auto sunken = [&] { return facets > 0U ? creased() : formed - formed * abs(formed) * (draw.y * slump / gauge); };
+        const auto sunken = [&]() __attribute__((always_inline)) { return facets > 0U ? creased() : formed - formed * abs(formed) * (draw.y * slump / gauge); };
         const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
-        const auto trodden = [&] {
+        const auto trodden = [&]() __attribute__((always_inline)) {
             return (gauge - saturate(undulation(Strand_guide{shape.place[0], shape.place[1], false}.location(), float3(traffic), branch(shapes.rows.seed, 1U)) * 0.5F + 0.5F) * worn) * visible;
         };
         const Dual<2> crest = worn * traffic > 0.0F ? trodden() : Dual<2>(INFINITY);
@@ -253,7 +253,7 @@ struct Nearest_shape {
 
 // --- [ETCHING]
 
-[[gnu::always_inline]] inline auto material_etching::bitten(const Surface_state held) const -> Dual<2> {
+inline auto material_etching::bitten(const Surface_state& held) const -> Dual<2> {
     const auto resisted = [&] {
         const Dual<2> resist = rough(held.stock, pitch, hurst, seed);
         return patches(resist, share, metal::length(resist.slope) * safe_div(undercut * metal::abs(depth), held.stock.footprint()));
@@ -289,7 +289,7 @@ struct Nearest_shape {
         const Dual<2> standing = with<&Dual<2>::variance>(above, metal::max(give * give, hardest * hardest) + held.height.variance + plate.variance);
         return {positive_share(standing).value, positive_part(standing)};
     };
-    const auto watered = [&] {
+    const auto watered = [&]() __attribute__((always_inline)) {
         const Dual<2> first = plane_axis(at, bearing(across)) * (1.0F / rib);
         const Dual<2> other = (plane_axis(at, bearing(across + skew)) + undulation(at, float3(reach), seed) * stray) * (1.0F / (rib * (1.0F + stretch)));
         return (cospi((other - first).without_unresolved_variance() * 2.0F) + 1.0F) * 0.5F;
@@ -307,7 +307,7 @@ struct Nearest_shape {
     const float shut = closing * borne * held.pores.value;
     const float deepened = metal::exp2(darkening * borne);
     const auto dyed = darkening > 0.0F ? redyed(held, [&](const Band_spectrum own) { return own * deepened; }).surface : held.surface;
-    const auto cleared = [&] { return shading::repigmented(dyed, [&](const Pigment own) { return Pigment{own.absorption, own.scattering * (1.0F - shut)}; }); };
+    const auto cleared = [&]() __attribute__((always_inline)) { return shading::repigmented(dyed, [&](const Pigment own) { return Pigment{own.absorption, own.scattering * (1.0F - shut)}; }); };
     const float standing_fibers = 1.0F - pressure * borne;
     const auto finished = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::thickness>(
         shut > 0.0F ? cleared() : dyed,

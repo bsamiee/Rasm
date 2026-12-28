@@ -177,7 +177,7 @@ template <typename Read, typename Drag>
     };
     const auto scattered = [&] {
         const auto reach = [&](const float size, const float, const Scatter_lattice) { return size + 0.5F / metal::min(unit.x, unit.y); };
-        return Scatter(blocks).fold(point / unit, reach, 0.0F, read, Damage{float4(0.0F), 0.0F}, [&](const Damage held, const Scatter_element block, const float2 offset, const Scatter_lattice) {
+        return Scatter(blocks).fold(point / unit, reach, 0.0F, read, Damage{float4(0.0F), 0.0F}, [&](const Damage held, const Scatter_element& block, const float2 offset, const Scatter_lattice) {
             const float2 covered = metal::clamp(0.5F + (block.size - metal::abs(offset)) * unit, 0.0F, metal::min(2.0F * block.size * unit, 1.0F));
             const float share = metal::saturate(covered.x * covered.y * block.share);
             return share > 0.0F ? broken(held, block.draw, offset, block.gain, share) : held;
@@ -230,7 +230,7 @@ template <typename Read, typename Drag>
         const float height = metal::max(strip, pixel);
         const float own = slice(stream, height);
         const auto slide = [&](const float index) {
-            const auto dragged = [&] {
+            const auto dragged = [&]() __attribute__((always_inline)) {
                 const float middle = 0.5F * height * (edge(stream, index) + edge(stream, index + 1.0F));
                 const shading::Motion way = drag(side * middle * float2(-along.y, along.x));
                 return carried * way.confidence * pixel * metal::dot(way.offset, along);

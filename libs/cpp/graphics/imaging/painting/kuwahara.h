@@ -119,7 +119,7 @@ struct Brush_reader {
         return {metal::float2x3(unpremultiply(pair[0]).rgb - straight, unpremultiply(pair[1]).rgb - straight), metal::saturate(float2(pair[0].a, pair[1].a) / pixel.a)};
     }
 
-    auto start() const -> Brush_sectors { return Brush_sectors{}.with(0.5F * Brush_sectors::weights(float2(0.0F)), {metal::float2x3(0.0F), float2(1.0F)}); }
+    [[gnu::always_inline]] auto start() const -> Brush_sectors { return Brush_sectors{}.with(0.5F * Brush_sectors::weights(float2(0.0F)), {metal::float2x3(0.0F), float2(1.0F)}); }
 };
 
 template <typename Tap>
@@ -149,7 +149,7 @@ template <typename Tap>
         const Steps<64U> pairs(metal::max(0.5F * M_PI_F * brush.radius * brush.radius / (pixel * pixel), 1.0F));
         const float3 straight = unpremultiply(center).rgb;
         const Brush_reader read{tap, center, straight};
-        return fold(pairs, read.start(), [&](const uint index, const Brush_sectors held) {
+        return fold(pairs, read.start(), [&](const uint index, const Brush_sectors held) __attribute__((always_inline)) {
             const float2 disk = fibonacci_point(index, pairs.count).disc();
             return held.with(Brush_sectors::weights(disk), read(spread * disk));
         }).flattened(center, straight, brush.sharpness);

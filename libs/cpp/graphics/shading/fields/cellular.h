@@ -254,7 +254,7 @@ struct Rounded_least {
         return {mass * kept + exp((next - face) * (1.0F / rounding)), next};
     }
 
-    auto level(const float rounding) const -> Dual<N> { return least - log(mass) * rounding; }
+    [[gnu::always_inline]] auto level(const float rounding) const -> Dual<N> { return least - log(mass) * rounding; }
 };
 
 // --- [CELLS]
@@ -445,7 +445,7 @@ struct Cellular {
         return {words, cell, offset, from, drawn, order(from, draw.w) - drawn};
     }
 
-    [[gnu::always_inline]] auto batch(const metal::vec<int, L> corner) const -> Batch {
+    auto batch(const metal::vec<int, L> corner) const -> Batch {
         const int4 along = corner[Tail] + int4(0, 1, 2, 3);
         const uint4 mixed = lattice.template row<At::repeats>(corner, at.stream);
         const auto placed = [&](const int axis) {
@@ -479,7 +479,8 @@ struct Cellular {
         const auto taken = [&](const Ranking held, const metal::vec<int, L> corner, const bool again) __attribute__((noinline)) {
             const int4 along = corner[Tail] + int4(0, 1, 2, 3);
             const auto beside = lanes_of<L, int>([&](const int axis) { return axis == Tail ? 0 : corner[axis]; });
-            const auto apart = [&](const metal::vec<int, L> center) { return metal::abs(beside - lanes_of<L, int>([&](const int axis) { return axis == Tail ? 0 : center[axis]; })); };
+            const auto apart = [&](const metal::vec<int, L> center)
+                                   __attribute__((always_inline)) { return metal::abs(beside - lanes_of<L, int>([&](const int axis) { return axis == Tail ? 0 : center[axis]; })); };
             const auto itself = along == own[Tail] && metal::all(apart(own) == 0);
             const auto seen = along >= middle[Tail] - 1 && along <= middle[Tail] + 2 && (again && metal::all(apart(middle) <= 1));
             const float4 levels = metal::select(level(batch(corner)), float4(INFINITY), itself || seen);
@@ -523,7 +524,7 @@ struct Cellular {
     }
 
     template <typename T, typename Step, typename Bound>
-    auto searched(const metal::vec<float, L> around, const T start, const Step step, const Bound bound) const -> T {
+    [[gnu::always_inline]] auto searched(const metal::vec<float, L> around, const T start, const Step step, const Bound bound) const -> T {
         const metal::vec<int, L> middle = metal::vec<int, L>(metal::floor(around));
         const T inner = neighborhood<Rank>(start, [&](const T held, const metal::vec<int, L> offset) { return step(held, middle + offset); });
         const auto rows = Rows::about(around, bound(inner), cells.jitter);
@@ -633,7 +634,7 @@ struct Cellular {
             }
         };
         const float lead = beyond.order - first.order;
-        return cells.norm.quadratic() ? Dual<L>{0.5F * lead / apart, -toward / apart} : lead < 2.0F * cells.norm.limits(Rank).y * nearest ? cornered() : Dual<L>{INFINITY};
+        return cells.norm.quadratic() ? Dual<L>{0.5F * lead / apart, -toward / apart} : lead < 2.0F * cells.norm.limits(Rank).y * nearest ? by_reference(cornered) : Dual<L>{INFINITY};
     }
 
     auto within(const float gap) const -> Reach {
@@ -642,34 +643,36 @@ struct Cellular {
     }
 
     [[gnu::always_inline]] auto nearest_wall() const -> Wall {
-        struct Nearest {
-            float gap;
-            metal::vec<int, L> beyond;
-        };
+        return by_reference([&]() -> Wall {
+            struct Nearest {
+                float gap;
+                metal::vec<int, L> beyond;
+            };
 
-        const auto bound = [&](const Nearest held) { return within(metal::max(held.gap, 0.0F)); };
-        const auto level = [&](const Batch sites) {
-            const auto toward = collected<uint(L)>([&](const uint axis) { return sites.from[axis] - first.from[int(axis)]; });
-            return 0.5F * (squared_length(sites.from) - sites.weight - first.order) * metal::rsqrt(squared_length(toward));
-        };
-        const auto halved = [&] { return ranked<1U>(lattice.local, first.offset, level, [&](const float gap) { return bound(Nearest{gap, first.offset}); }).first; };
-        const auto walked = [&] {
-            return searched(
-                lattice.local,
-                Nearest{INFINITY, first.offset},
-                [&](const Nearest held, const metal::vec<int, L> offset) {
-                    const auto met = [&] {
-                        const float gap = wall(site(offset), held.gap).value;
-                        return gap < held.gap ? Nearest{gap, offset} : held;
-                    };
-                    return metal::all(offset == first.offset) ? held : met();
-                },
-                bound)
-                .beyond;
-        };
-        const auto found = cells.norm.quadratic() ? halved() : walked();
-        const auto beyond = site(found);
-        return {metal::all(found == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY), beyond};
+            const auto bound = [&](const Nearest held) { return within(metal::max(held.gap, 0.0F)); };
+            const auto level = [&](const Batch sites) {
+                const auto toward = collected<uint(L)>([&](const uint axis) { return sites.from[axis] - first.from[int(axis)]; });
+                return 0.5F * (squared_length(sites.from) - sites.weight - first.order) * metal::rsqrt(squared_length(toward));
+            };
+            const auto halved = [&] { return ranked<1U>(lattice.local, first.offset, level, [&](const float gap) { return bound(Nearest{gap, first.offset}); }).first; };
+            const auto walked = [&] {
+                return searched(
+                    lattice.local,
+                    Nearest{INFINITY, first.offset},
+                    [&](const Nearest held, const metal::vec<int, L> offset) {
+                        const auto met = [&] {
+                            const float gap = wall(site(offset), held.gap).value;
+                            return gap < held.gap ? Nearest{gap, offset} : held;
+                        };
+                        return metal::all(offset == first.offset) ? held : met();
+                    },
+                    bound)
+                    .beyond;
+            };
+            const auto found = cells.norm.quadratic() ? halved() : walked();
+            const auto beyond = site(found);
+            return {metal::all(found == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY), beyond};
+        });
     }
 
     auto border_spectrum(const float mean, const float variance) const -> Spectrum {
@@ -693,7 +696,7 @@ struct Cellular {
         const auto met = searched(
             lattice.local,
             Rounded_least<L>{},
-            [&](const Rounded_least<L> held, const metal::vec<int, L> offset) {
+            [&](const Rounded_least<L> held, const metal::vec<int, L> offset) __attribute__((always_inline)) {
                 const auto faced = [&] {
                     const Site beyond = site(offset);
                     const float drawn = unit_draws(pcg(first.words + beyond.words)).x;
@@ -701,11 +704,11 @@ struct Cellular {
                 };
                 return metal::all(offset == first.offset) ? held : faced();
             },
-            [&](const Rounded_least<L> held) { return within((held.least + further) * spacing); });
+            [&](const Rounded_least<L>& held) { return within((held.least + further) * spacing); });
         return lifted(met.level(rounding));
     }
 
-    auto section(const metal::vec<float, L> origin, const metal::vec<float, L> axis) const -> Section {
+    [[gnu::always_inline]] auto section(const metal::vec<float, L> origin, const metal::vec<float, L> axis) const -> Section {
 #pragma METAL fp math_mode(safe)
 
         struct Clipped {
@@ -793,7 +796,7 @@ struct Cellular {
             float4 draw;
         };
 
-        const Blend sum = blended(width, Blend{0.0F, 0.0F, 0.0F}, [](const Blend held, const Batch sites, const float4 shares) __attribute__((always_inline)) {
+        const Blend sum = blended(width, Blend{0.0F, 0.0F, 0.0F}, [](const Blend held, const Batch& sites, const float4 shares) {
             return Blend{
                 held.mass + metal::dot(shares, float4(1.0F)),
                 held.from + lanes_of<L, float>([&](const int axis) { return metal::dot(shares, sites.from[uint(axis)]); }),
@@ -902,7 +905,7 @@ struct Voronoi_section {
             const float2 room = safe_div(0.5F - origin * metal::sign(cross), metal::abs(cross), float2(INFINITY));
             const uint rim = count + (room.x < room.y ? (cross.x > 0.0F ? 2U : 0U) : (cross.y > 0.0F ? 3U : 1U));
             const float3 base = equation(site);
-            const auto clipped = [&](const uint index, const Exit held) __attribute__((always_inline)) {
+            const auto clipped = [&](const uint index, const Exit held) {
                 const auto& row = projected[index];
                 const uint4 candidates = 4U * index + uint4(0U, 1U, 2U, 3U);
                 const float4 x = row[0] - base.x;
@@ -919,7 +922,7 @@ struct Voronoi_section {
             return hit.side[lane + (hit.distance[lane] <= hit.distance[lane + 2U] ? 0U : 2U)];
         };
         const auto segment = [&](const uint site, const uint side, const float2 first, const float2 last) {
-            const auto movement = [&] {
+            const auto movement = [&]() __attribute__((always_inline)) {
                 const float3 toward = float3(sites[side].from) - float3(sites[site].from);
                 const float2 normal = toward * steps;
                 const float2 middle = 0.5F * (first + last);
@@ -1019,12 +1022,13 @@ static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, tr
 
 MEANING("Cells with walls that have a body, which close where they cover all. Each further set stands in the walls of the one before, its cells smaller by the ratio. Solid ones show what the cut "
         "through them opens, whose spacing is then the unit") template <uint Ranked, typename At>
-static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_walls walls, const At at, const uint sets = 0U, const float ratio = 0.5F) -> Walled_cell<At::variables> {
+[[gnu::always_inline]] static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_walls walls, const At at, const uint sets = 0U, const float ratio = 0.5F)
+    -> Walled_cell<At::variables> {
     constexpr uint most = 3U;
     constexpr int N = At::variables;
     const float share = walls.share(cells.weight);
     const float closed = metal::smoothstep(0.95F, 1.0F, share);
-    const auto standing = [&](const uint index, const Walled_cell<N> held) -> Walled_cell<N> {
+    const auto standing = [&](const uint index, const Walled_cell<N> held) __attribute__((always_inline)) -> Walled_cell<N> {
         const float size = index > 0U ? metal::powr(ratio, float(index)) : 1.0F;
         const auto place = at.scaled(1.0F / size).branched(index);
         const auto found = cells.nearest()(place);
@@ -1040,14 +1044,14 @@ static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_
         const Dual<N> shown = place.resolved(found.border_spectrum(middle, 0.5F * mean * mean), [&]() __attribute__((always_inline)) { return face; }) * size;
         const Dual<N> covered = place.resolved(found.border_spectrum(share, share * (1.0F - share)), beneath) * (1.0F - closed) + closed;
         const Dual<N> draw = place.resolved({0.5F, 1.0F / 12.0F, level_samples.x, level_samples.y}, [&]() __attribute__((always_inline)) { return Dual<N>(unit_draws(pcg(found.first.words)).y); });
-        const auto nested = [&] {
+        const auto nested = [&]() __attribute__((always_inline)) {
             const Dual<N> seen = place.resolved(found.border_spectrum(0.0F, 0.0F), []() __attribute__((always_inline)) { return Dual<N>(1.0F); });
             const bool open = shown.value > held.face.value;
             return Walled_cell<N>{mix(held.face, max(held.face, shown), seen), held.covered * covered, open ? mix(held.draw, draw, seen) : held.draw};
         };
         return index > 0U ? nested() : Walled_cell<N>{shown, covered, draw};
     };
-    return fold(Steps<most + 1U>(1U + (ratio > 0.0F ? metal::min(sets, most) : 0U)), Walled_cell<N>{0.0F, 1.0F, 0.0F}, [&](const uint index, const Walled_cell<N> held) {
+    return fold(Steps<most + 1U>(1U + (ratio > 0.0F ? metal::min(sets, most) : 0U)), Walled_cell<N>{0.0F, 1.0F, 0.0F}, [&](const uint index, const Walled_cell<N> held) __attribute__((always_inline)) {
         return held.covered.value > 0.0F ? standing(index, held) : held;
     });
 }

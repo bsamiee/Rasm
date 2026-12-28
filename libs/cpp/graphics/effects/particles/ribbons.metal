@@ -56,7 +56,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float3 size(flight.size);
     const float4 lasting = unit_draws(index, flight.seed);
     const float ending = metal::mix(flight.ending.x, flight.ending.y, lasting.x);
-    const auto birth = [&](const uint phase, const float left) __attribute__((always_inline)) -> effect_ribbon_station {
+    const auto birth = [&](const uint phase, const float left) -> effect_ribbon_station {
         const Scatter elements(starts);
         const float2 sides = size.xy / metal::min(size.x, size.y);
         const float rank = unit_draws(index, flight.seed, phase).x;

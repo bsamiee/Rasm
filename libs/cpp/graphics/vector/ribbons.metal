@@ -192,7 +192,7 @@ struct Ribbon_hand {
 // --- [DASHES]
 
 template <typename State, typename Step>
-auto each_dash(const Dash_pattern pattern, const State start, const Step step) -> State {
+[[gnu::always_inline]] auto each_dash(const Dash_pattern pattern, const State start, const Step step) -> State {
     struct Walked {
         Dash_pattern::Walk at;
         State state;
@@ -235,8 +235,8 @@ struct Ribbon_line {
     float2 offset;
     float2 passed;
 
-    static auto of(const Ribbon_piece piece, const vector_stroke stroke, const device vector_width* const widths, const Ribbon_hand hand, constant vector_ribbon_view& view, const float2 pixel)
-        -> Ribbon_line {
+    [[gnu::always_inline]] static auto of(
+        const Ribbon_piece piece, const vector_stroke stroke, const device vector_width* const widths, const Ribbon_hand hand, constant vector_ribbon_view& view, const float2 pixel) -> Ribbon_line {
         const metal::float2x3 axes = nib_axes(stroke.nib);
         const metal::float2x2 inverse = Pen_frame::symmetric(axes[1]);
         const float2 chord = inverse * (piece.end.xy - piece.start.xy);

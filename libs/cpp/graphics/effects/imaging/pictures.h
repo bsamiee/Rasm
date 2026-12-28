@@ -112,7 +112,7 @@ template <typename Layer, typename Element>
         return record.range > 0.0F ? (2.0F * stored.a - 1.0F) * record.range : stored.r;
     };
     const float d = distance(site.position);
-    const auto edge = [&] {
+    const auto edge = [&]() __attribute__((always_inline)) {
         const float2 rise = central_difference(distance, site.position, site.pixel) / (2.0F * site.pixel);
         const float2 shift = d * rise / metal::max(metal::length_squared(rise), 1e-4F);
         return site.position - metal::clamp(shift, -metal::abs(d), metal::abs(d));
@@ -148,7 +148,7 @@ static inline auto drawn(const imaging_gain_map record, const Site at) -> float4
 template <typename Layer, typename Filter>
 [[gnu::always_inline]] static inline auto filtered(const Layer_site<Layer> at, const bool acts, const Filter filter) -> float4 {
     const Site site = at;
-    const auto around = [&](const float2 offset) __attribute__((always_inline)) { return site.linear(at.clamped(site.position + offset)); };
+    const auto around = [&](const float2 offset) { return site.linear(at.clamped(site.position + offset)); };
     return acts && site.color.a > 0.0F ? site.shown(filter(site.linear(site.color), around)) : site.color;
 }
 
@@ -178,7 +178,7 @@ template <typename Layer, typename Read>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread imaging_edge_matte& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const auto read = [&](const float2 texel) __attribute__((always_inline)) { return site.linear(at.clamped(metal::fma(texel, float2(site.pixel), site.bounds.xy))); };
+    const auto read = [&](const float2 texel) { return site.linear(at.clamped(metal::fma(texel, float2(site.pixel), site.bounds.xy))); };
     return site.shown(edge_matted(read, site.texel(), record));
 }
 
@@ -186,7 +186,7 @@ template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const imaging_deband record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const shading_color_encoding codes{site.encoding.primaries, shading_color_transfer_srgb};
-    const auto coded = [&](const float2 point) __attribute__((always_inline)) { return convert_display_encoding(at.clamped(point), site.encoding, codes); };
+    const auto coded = [&](const float2 point) { return convert_display_encoding(at.clamped(point), site.encoding, codes); };
     return convert_display_encoding(debanded(coded, site.position, int2(metal::floor(site.texel())), record), codes, site.encoding);
 }
 
@@ -196,7 +196,7 @@ template <typename Layer>
     const imaging_light_weights weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))};
     const imaging_antialias settings = with<&imaging_antialias::light, &imaging_antialias::encoded>(record, weights, uint(site.encoding.transfer != shading_color_transfer_linear));
     const auto color = [&](const float2 point) __attribute__((always_inline)) { return at.clamped(point); };
-    const auto signal = [&](const float2 point) __attribute__((always_inline)) { return edge_signal(color(point), settings); };
+    const auto signal = [&](const float2 point) { return edge_signal(color(point), settings); };
     const auto kept = [&](const float2 point) { return site.image.sample(with<&Site::position>(site, point).uv()).r; };
     return antialiased(signal, color, kept, site.position, site.pixel, settings);
 }
@@ -207,7 +207,7 @@ static inline auto beyond_layer(const imaging_blur_edge edge) -> imaging_blur_ed
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto edged(const Layer_site<Layer> at, const imaging_blur_edge edge) {
-    return [=, wrap = blurs::wrap_of(edge)](const float2 place) __attribute__((always_inline)) {
+    return [=, wrap = blurs::wrap_of(edge)](const float2 place) {
         const float4 bounds = at.site.bounds;
         const auto repeated = [&] { return bounds.xy + wrapped_point(wrap, wrap, place - bounds.xy, bounds.zw).xy; };
         return at.site.linear(edge == imaging_blur_edge_transparent ? at.sample(place) : at.clamped(wrap_period(wrap, 1.0F) > 0.0F ? repeated() : place));
@@ -367,7 +367,7 @@ template <typename Layer>
             });
             return metal::mix(seen.x, seen.y, 0.75F);
         };
-        const auto zones = [&](const float2 place) {
+        const auto zones = [&](const float2 place) __attribute__((always_inline)) {
             const Backlight_zones dimmed{uint2(backlight.columns, backlight.rows), level};
             return metal::all(dimmed.count > 0U) ? metal::saturate(bilinear(dimmed, place * float2(dimmed.count)).r) : 1.0F;
         };

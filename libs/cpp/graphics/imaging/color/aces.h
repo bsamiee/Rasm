@@ -68,7 +68,7 @@ typedef struct imaging_aces_rendering {
         return Inverse ? to_rgb(reach_from_cone, aab) : metal::clamp(to_rgb(limit_from_cone, aab), 0.0F, ceiling);
     }
 
-    [[gnu::always_inline, gnu::flatten]] auto table_entry(const uint2 position, const uint width) const -> float4 {
+    auto table_entry(const uint2 position, const uint width) const -> float4 {
         const uint intervals = metal::max(width - 1U, 1U);
         const float nominal = float(position.x % intervals) * (imaging_aces_hues / float(intervals));
         return position.y == 0U ? float4(reach_limit(nominal), 0.0F, 0.0F, 0.0F) : float4(cusp_at(knotted<1U>(nominal)), 0.0F);
@@ -169,7 +169,7 @@ private:
 
     template <bool Inverse>
     auto chroma_compressed(const float2 jm, const float toned, const float2 scale) const -> float {
-        const auto compressed = [&]() __attribute__((always_inline)) -> float {
+        const auto compressed = [&]() -> float {
             const float relative = toned / limit_j;
             const float remaining = metal::max(0.0F, 1.0F - relative);
             const float limit = metal::fast::powr(relative, 1.0F / gamma) * scale.x / scale.y;

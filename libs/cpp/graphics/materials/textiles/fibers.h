@@ -35,7 +35,7 @@ typedef struct SUBJECT(form) material_fiber {
     float flash PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light in its body a clear fiber turns back as a highlight in the color of its dye, which moves as you walk past")
         USUAL(0.0F, 0.4F);
 #ifdef __METAL_VERSION__
-    auto operator()(const Dual<2> across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture;
+    auto operator()(const Dual<2>& across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture;
 #endif
 } material_fiber;
 
@@ -127,18 +127,17 @@ struct Cloth_sample {
         };
     }
 
-    [[gnu::always_inline]] friend auto operator+(const Cloth_sample a, const Cloth_sample b) -> Cloth_sample {
+    friend auto operator+(const Cloth_sample& a, const Cloth_sample b) -> Cloth_sample {
         const Cloth_sample sum = stepped([](const auto held, const auto added) { return held + added; }, a, b);
         return with<&Cloth_sample::lead, &Cloth_sample::element>(sum, metal::max(a.lead, b.lead), b.lead > a.lead ? b.element : a.element);
     }
 
-    [[gnu::always_inline]] friend auto operator*(const Cloth_sample a, const Dual<2> share) -> Cloth_sample {
+    friend auto operator*(const Cloth_sample& a, const Dual<2> share) -> Cloth_sample {
         const Cloth_sample scaled = stepped([&](const auto held) { return held * share.value; }, a);
         return with<&Cloth_sample::edge, &Cloth_sample::grade>(scaled, scaled.edge + a.cover * share.slope, scaled.grade + a.height * share.slope);
     }
 
-    [[gnu::always_inline]] static auto lying(const material_fiber fiber, const float3 color, const float3 tangent, const float3 normal, const Dual<2> height, const float packing, const uint element)
-        -> Cloth_sample {
+    static auto lying(const material_fiber& fiber, const float3 color, const float3 tangent, const float3 normal, const Dual<2> height, const float packing, const uint element) -> Cloth_sample {
         const float loose = metal::min(fiber.disorder * fiber.disorder, 1.0F);
         const float alpha = metal::clamp(fiber.roughness * fiber.roughness, shading::slimmest_fiber * shading::slimmest_fiber, 1.0F);
         const float slender = 1.0F - alpha * alpha;
@@ -208,7 +207,7 @@ struct Cloth_sample {
         const float3 hidden(metal::max(turned.xy, 0.0F), turned.z);
         const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
         const float total = hidden.x + hidden.y;
-        const auto fibered = [&] {
+        const auto fibered = [&]() __attribute__((always_inline)) {
             const float share = safe_div(1.0F, 1.0F - mean.solid);
             const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
             const float2 combed = total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F);
@@ -298,9 +297,9 @@ struct Crossed_sample {
         const metal::float2x2 plane = raster_plane(held.stock);
         const Cloth_sample seen = whole.warped(plane);
         const auto optics = seen.lit(held.surface);
-        const auto crossed = [&] {
+        const auto crossed = [&]() __attribute__((always_inline)) {
             const bool flashing = caliper > 0.0F && metal::min(first.flash, second.flash) > 0.0F;
-            const auto one = [&](const Cloth_sample system) {
+            const auto one = [&](const Cloth_sample system) __attribute__((always_inline)) {
                 const auto own = with<&shading_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F);
                 return flashing ? shining(own) : own;
             };
@@ -323,7 +322,7 @@ static inline auto fiber_edge_radius(const Dual<2> width) -> Dual<2> { return sq
 
 // --- [FIBERS]
 
-[[gnu::always_inline]] static inline auto sample_resolved_fibers(const material_fiber fiber, const Fiber_path section, const Dual<2> width) -> Fiber_bundle {
+static inline auto sample_resolved_fibers(const material_fiber fiber, const Fiber_path& section, const Dual<2> width) -> Fiber_bundle {
     const float bend = fiber.disorder / Strand_sway::steepness;
     const Dual<2> rim = fiber_edge_radius(max(2.0F * width, FLT_EPSILON));
     return fold(Steps<2U>(), Fiber_bundle{}, [&](const uint layer, const Fiber_bundle held) {
@@ -344,8 +343,7 @@ static inline auto fiber_edge_radius(const Dual<2> width) -> Dual<2> { return sq
     });
 }
 
-[[gnu::always_inline]] static inline auto sample_fiber_bundles(const material_fiber fiber, const Fiber_path section, const Dual<2> tuft, const metal::float2x2 footprint, const float end_face)
-    -> Fiber_course {
+static inline auto sample_fiber_bundles(const material_fiber fiber, const Fiber_path& section, const Dual<2> tuft, const metal::float2x2 footprint, const float end_face) -> Fiber_course {
     constexpr uint neighbors = 7U;
     const Dual<2> pitch = fiber.diameter * tuft;
     const float run = fiber.diameter * fiber.run;
@@ -421,7 +419,7 @@ static inline auto fiber_edge_radius(const Dual<2> width) -> Dual<2> { return sq
     };
 }
 
-[[gnu::always_inline]] inline auto material_fiber::operator()(const Dual<2> across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture {
+inline auto material_fiber::operator()(const Dual<2>& across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture {
     const auto resolved = [&]() -> Strand_texture {
         const Fiber_path path{across, along, element};
         const Dual<2> count = min(tuft, max(1.0F, breadth / diameter));
@@ -441,7 +439,7 @@ static inline auto fiber_edge_radius(const Dual<2> width) -> Dual<2> { return sq
 
 // --- [COMPOSITING]
 
-[[gnu::always_inline]] static inline auto plane_field(const Surface_location at, const Dual<2> field) -> Dual<2> { return {field.value, raster_plane(at) * metric_relief(at, field).slope}; }
+static inline auto plane_field(const Surface_location& at, const Dual<2> field) -> Dual<2> { return {field.value, raster_plane(at) * metric_relief(at, field).slope}; }
 
 [[gnu::always_inline]] inline auto Cloth_sample::bedded(const Surface_state ground) const -> Surface_state {
     const float share = metal::saturate(cover);

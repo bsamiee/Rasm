@@ -80,11 +80,11 @@ struct Energy {
     float3 entering;
     float3 emitted;
 
-    friend auto operator+(const Energy a, const Energy b) -> Energy {
+    friend auto operator+(const Energy& a, const Energy b) -> Energy {
         return {a.mirrored + b.mirrored, a.spread + b.spread, a.passed + b.passed, a.upward + b.upward, a.downward + b.downward, a.entering + b.entering, a.emitted + b.emitted};
     }
 
-    friend auto operator*(const Energy a, const Sheet layer) -> Energy {
+    friend auto operator*(const Energy a, const Sheet& layer) -> Energy {
         const auto [up, down] = layer;
         return {a.mirrored * up, a.spread * up, a.passed * down, a.upward * up, a.downward * down, a.entering * down, a.emitted * up};
     }
@@ -136,7 +136,7 @@ struct Interface {
         return Interface{.beneath = metal::select(inner, passage.ior, within), .ambient = metal::select(passage.ior, inner, within), .film = film}.lit(passage, dispersed);
     }
 
-    auto lit(const thread Passage& passage, const bool dispersed = false) const -> Interface {
+    [[gnu::always_inline]] auto lit(const thread Passage& passage, const bool dispersed = false) const -> Interface {
         const bool alone = passage.lane < wavelength_lanes;
         const bool spectral = dispersed || (alone && film.weight * film.layer.thickness > 0.0F);
         return with<&Interface::light, &Interface::split>(*this, spectral ? passage.observer() : Seen_bundle{}, alone);
@@ -263,7 +263,9 @@ struct Substance {
 
     auto through(const float cosine) const -> float3 { return metal::exp(-depth * metal::mix(1.0F, slant(index, cosine), walled)); }
 
-    [[gnu::noinline]] auto wall(const float cosine) const -> Sheet { return Sheet::clear(interface(cosine), through(cosine)); }
+    [[gnu::always_inline]] auto wall(const float cosine) const -> Sheet {
+        return by_reference([&] { return Sheet::clear(interface(cosine), through(cosine)); });
+    }
 
     auto wall_facets(const float added = 0.0F) const -> Hazy_facets { return facets.scaled(crossing_spread(index - 1.0F), added); }
 
@@ -734,7 +736,7 @@ struct Over_lobes {
             const Energy uncovered = coverage < 1.0F ? exposed.average() * (1.0F - coverage) : Energy{};
             const Energy again = exchanged(entered * stack.trapped(local, refracted(view, top.frame[2], bend)), float3(1.0F));
             const Energy mirrored = top.own(coverage * (1.0F - top.lobe.entered(local)));
-            const auto emerging = [&](const uint medium, const Energy sum) {
+            const auto emerging = [&](const uint medium, const Energy sum) __attribute__((always_inline)) {
                 const Energy leaves = below[medium].outgoing;
                 const float3 share = reaching(medium, entered, coverage);
                 return sum + with<&Energy::upward>(leaves * Sheet{share, share}, leaves.upward * reaching(medium, entered * sent, coverage));

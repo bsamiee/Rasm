@@ -44,7 +44,7 @@ typedef struct SUBJECT(form) material_fallen_leaf {
 
     auto rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> struct Fallen_shape;
 
-    auto section(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Heaped_section;
+    auto section(const Heaped& piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Heaped_section;
 
     auto over(const Surface_state beneath, const Heaped piece, const struct Fallen fallen) const -> Surface_state;
 #endif
@@ -62,7 +62,7 @@ typedef struct SUBJECT(form) material_debris {
 #ifdef __METAL_VERSION__
     auto reach(const float beyond) const -> Heap_reach { return piece.reach(beyond); }
 
-    auto section(const Heaped own, const Dual<2> along, const Dual<2> across, const float) const -> Heaped_section { return piece.section(own, along, across); }
+    auto section(const Heaped& own, const Dual<2> along, const Dual<2> across, const float) const -> Heaped_section { return piece.section(own, along, across); }
 
     auto over(const Surface_state beneath, const Heaped own, const struct Fallen fallen) const -> Surface_state;
 #endif
@@ -99,7 +99,7 @@ struct Fallen {
 
     auto dryness() const -> float { return 1.0F - moisture; }
 
-    [[gnu::always_inline]] auto years(const material_heap heap, const Heaped piece) const -> float { return age * (1.0F - safe_div(piece.foot, heap.depth)); }
+    auto years(const material_heap& heap, const Heaped piece) const -> float { return age * (1.0F - safe_div(piece.foot, heap.depth)); }
 
     [[gnu::always_inline]] auto laid(const Surface_state beneath, const Surface_state top, const Heaped piece, const material_heap heap, const Heaped_section lying, const float body) const
         -> Surface_state {
@@ -177,7 +177,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
     return {section, form, {{{run, lying.across}}}, fallen || lying.over};
 }
 
-inline auto material_fallen_leaf::section(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Heaped_section {
+inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Heaped_section {
     return rested(piece, along, across, dryness).lying;
 }
 
@@ -235,12 +235,12 @@ inline auto material_fallen_leaf::section(const Heaped piece, const Dual<2> alon
     const auto chosen = [&](const uint kind, const auto read) { return kind < species ? read(leaves.first[kind]) : read(debris.first[kind - species]); };
     const auto heap_of = [&](const uint kind) { return chosen(kind, [](const device auto& matter) { return material_heap(matter.heap); }); };
     const auto reach_of = [&](const uint kind) { return chosen(kind, [&](const device auto& matter) { return matter.reach(beyond); }); };
-    const auto section = [&](const Heaped piece, const Dual<2> along, const Dual<2> across) {
+    const auto section = [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) {
         const Heaped_section shape = chosen(piece.kind, [&](const device auto& matter) { return matter.section(piece, along, across, dryness); });
         return with<&Heaped_section::lies>(shape, piece.kind >= species || piece.drawn(3U).x >= blown);
     };
     const auto left = [&](const uint kind) { return heap_of(kind).unseen(ground.stock, reach_of(kind)) * (kind < species ? 1.0F - blown : 1.0F); };
-    const Heap heap = fold(kinds, Heap{}, [&](const uint kind, const Heap held) { return heap_of(kind).laid(held, ground.stock, reach_of(kind), kind, section); });
+    const Heap heap = fold(kinds, Heap{}, [&](const uint kind, const Heap& held) { return heap_of(kind).laid(held, ground.stock, reach_of(kind), kind, section); });
     const uint count = heap.shown();
     const float load = fold(kinds, 0.0F, [&](const uint kind, const float held) { return held + left(kind); });
     const float hidden_area = -expm1(-load);
@@ -250,7 +250,7 @@ inline auto material_fallen_leaf::section(const Heaped piece, const Dual<2> alon
     const Band_spectrum leached = Pigment::from(float3(tannin)).absorption * (staining * soaked);
     const Surface_state damp = (staining * soaked > 0.0F ? redyed(ground, [&](const Band_spectrum own) { return own + leached; }) : ground)
                                    .with<&Surface_state::moisture>(max(ground.moisture.field(), Dual<2>(moisture * soaked)));
-    const auto laying = [&](const uint index, const Laying held) {
+    const auto laying = [&](const uint index, const Laying held) __attribute__((always_inline)) {
         const bool spread = index < spreads;
         const Heaped piece = spread ? heap_of(index).typical(ground.stock, reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
         const float portion = spread ? hidden_area * left(index) / load : 0.0F;

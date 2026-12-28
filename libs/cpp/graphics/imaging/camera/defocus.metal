@@ -356,7 +356,7 @@ template <typename Opening>
     const auto opening = opening_at(record, glass, level, place);
     const Blurred_levels front{front_reaches, front_light, front_share, level, place};
     const Blurred_levels back{back_reaches, back_light, back_share, level, place};
-    const auto finest = [&](const float side, const Blurred_levels levels) __attribute__((always_inline)) {
+    const auto finest = [&](const float side, const Blurred_levels levels) {
         const Blur_level plane = Blur_level::of(scene, blur, record, with<&imaging_defocus_level::side, &imaging_defocus_level::hidden>(level, side, side < 0.0F ? 0.0F : level.hidden));
         const float arriving = read_or(levels.reaches[0U], position / tile_side, float4(0.0F)).r;
         return arriving_light(plane, position, place, arriving, float4(record.channel_scale), levels.share, opening);

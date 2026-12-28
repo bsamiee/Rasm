@@ -119,7 +119,7 @@ struct Unit_rows {
     }
 
     template <typename Placed>
-    auto write(const constant material_unit_search& search, const packed_float3 stock, const Listed_unit unit, const float4 piece, const float4 whole, const uint4 joints, const Placed placed) const
+    auto write(const constant material_unit_search& search, const packed_float3 stock, const Listed_unit& unit, const float4 piece, const float4 whole, const uint4 joints, const Placed placed) const
         -> void {
         const bool4 sawn(piece.xy > whole.xy, piece.zw < whole.zw);
         write(search, stock, unit, 4U, [&](const uint index) {
@@ -151,8 +151,8 @@ MEANING("Place within a piece nearest the middle of its whole unit, short of the
     return metal::clamp(0.5F * (whole.xy + whole.zw), piece.xy, metal::max(piece.xy, piece.zw - inward));
 }
 
-MEANING("Lists the courses of the wall under 0, or those of the panel of a number, in the square of a search") [[gnu::always_inline]] static inline auto bond_listed(const material_units laid,
-    const material_unit_object wall,
+MEANING("Lists the courses of the wall under 0, or those of the panel of a number, in the square of a search") static inline auto bond_listed(const material_units& laid,
+    const material_unit_object& wall,
     const uint object,
     const uint number,
     const Pattern_period period,
@@ -175,7 +175,7 @@ MEANING("Lists the courses of the wall under 0, or those of the panel of a numbe
         place[frame.lanes.y] += squares.y * frame.cell.y;
         return place;
     };
-    const auto visited = [&](const uint held, const Unit_place unit) __attribute__((always_inline)) {
+    const auto visited = [&](const uint held, const Unit_place& unit) {
         const auto boxed = [&](const Unit_box box) { return float4(seen(float3(box.low) + from), seen(float3(box.high) + from)); };
         const float4 piece = boxed(unit.piece);
         const float4 whole = boxed(unit.whole);
@@ -246,8 +246,8 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     };
 }
 
-[[gnu::always_inline]] static inline auto outlines_listed(const material_units laid,
-    const material_unit_object wall,
+static inline auto outlines_listed(const material_units& laid,
+    const material_unit_object& wall,
     const uint object,
     const Pattern_period period,
     const constant material_unit_search& search,
@@ -270,7 +270,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             },
             count,
             laid.joint);
-        const auto listed = [&](const Unit_place place, const Unit_frame frame_of, const uint own, const uint all, const auto corner) {
+        const auto listed = [&](const Unit_place& place, const Unit_frame frame_of, const uint own, const uint all, const auto corner) {
             const float2 middle_of = start + grid.tile.laid * frame_of.middle;
             const auto written = [&] {
                 const Unit_frame on_wall{middle_of, frame_of.half_extent * scale, safe_normalize(grid.tile.laid * frame_of.axis), frame_of.joint, frame_of.kind};
@@ -304,8 +304,8 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     layout.outlines(middle, metal::length(frame.cell), 0U, visited);
 }
 
-[[gnu::always_inline]] static inline auto zones_listed(const material_units laid,
-    const material_unit_object wall,
+static inline auto zones_listed(const material_units& laid,
+    const material_unit_object& wall,
     const uint object,
     const Pattern_period period,
     const constant material_unit_search& search,
@@ -381,7 +381,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     });
 }
 
-[[gnu::always_inline]] static inline auto listing_of(const material_units laid, const material_unit_object wall) -> material_unit_listing {
+static inline auto listing_of(const material_units& laid, const material_unit_object& wall) -> material_unit_listing {
     const bool2 ended = float3(wall.high).xy > float3(wall.low).xy;
     const auto rounded = [&](const uint index, const bool found) { return found || laid.bond.tiling.outlines.first[index].ring > 0.0F; };
     const bool rounds = fold(Steps<field_rows_limit>(laid.bond.tiling.outlines.count), false, rounded);
@@ -391,7 +391,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     return !laid.divided() ? material_unit_listing_undivided : loose ? material_unit_listing_loose : material_unit_listing_whole;
 }
 
-[[gnu::always_inline]] static inline auto repeat_of(const material_units laid) -> float2 {
+static inline auto repeat_of(const material_units& laid) -> float2 {
     constexpr float near = 0x1p-10F;
     constexpr uint most = 64U;
     const auto unlike = [&](const float share, const uint times) { return metal::abs(float(times) * share - metal::rint(float(times) * share)) >= near; };

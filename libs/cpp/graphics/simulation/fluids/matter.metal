@@ -61,7 +61,7 @@ struct Load {
     auto joined(const Load other) const -> Load { return {amounts + other.amounts, stain + other.stain, mass + other.mass}; }
 
     auto bent(const Load below, const Load above, const float reach) const -> Load {
-        const auto turned = [&](const auto before, const auto own, const auto after) {
+        const auto turned = [&](const auto before, const auto own, const auto after) __attribute__((always_inline)) {
             const auto fall = own - before;
             const auto rise = after - own;
             const auto steepest = metal::min(2.0F * metal::min(metal::abs(fall), metal::abs(rise)), 0.5F * metal::abs(fall + rise));
@@ -196,7 +196,7 @@ struct Standing {
         return metal::is_null_texture(earlier) ? own : displaced();
     }
 
-    auto delayed(const simulation_fluid_numbers numbers, const Flow flow, const int3 cell, const Matter held) const -> float {
+    [[gnu::always_inline]] auto delayed(const simulation_fluid_numbers numbers, const Flow flow, const int3 cell, const Matter held) const -> float {
         constexpr float strained_turn = 0.8F;
         constexpr float stillest = 1e-6F;
         constexpr float apart = 4.0F;
@@ -233,9 +233,9 @@ struct Standing {
     const float3 point = fine.center(int3(index));
     const bool open = pictured(faces, fine, float3(index) + 0.5F, float4(1.0F)).w > 0.0F;
     const Field_site at = cell_site(fine, point, step.time, step.interval);
-    fold_chain<simulation_most_sources>(next_record(rows), step.sources, 0U, [&](const device uchar* const row, const uint count) __attribute__((always_inline)) {
+    fold_chain<simulation_most_sources>(next_record(rows), step.sources, 0U, [&](const device uchar* const row, const uint count) {
         const uint slot = row_record<simulation_fluid_feed>(row).slot;
-        const auto summed = [&]() __attribute__((always_inline)) {
+        const auto summed = [&]() {
             const float within = open ? feed_at(row, fine, point, at, matter_followed != 0U).within : 0.0F;
             const int part = metal::simd_sum(int(metal::rint(within * part_steps)));
             metal::simd_is_first() ? void(add_wide(parts[slot - 1U].within, long(part))) : void();

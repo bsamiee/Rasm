@@ -18,7 +18,7 @@ struct Surface_location {
     metal::array<metal::packed_float3, 2> sides MEANING("The two sides of the tile in the coordinates of the point, 0 for a side that does not repeat") = {};
     metal::float3x3 curvature MEANING("Change of dx to the right, of dx down and of dy down, 0 where the place is flat") = metal::float3x3(0.0F);
 
-    static auto of(const Dual_vector<3, 2> at, const float outward = 1.0F, const metal::array<metal::packed_float3, 2> sides = {}) -> Surface_location {
+    static auto of(const Dual_vector<3, 2>& at, const float outward = 1.0F, const metal::array<metal::packed_float3, 2> sides = {}) -> Surface_location {
         const auto lanes = [&](const auto lane) { return float3(lane(at[0]), lane(at[1]), lane(at[2])); };
         return {
             at.value(),
@@ -50,7 +50,7 @@ struct Surface_location {
 
     auto along(const float3 direction) const -> Dual<2> { return {metal::dot(point, direction), differential(direction), bent(direction)}; }
 
-    auto coordinates() const -> Dual_vector<3, 2> { return {{{along(float3(1.0F, 0.0F, 0.0F)), along(float3(0.0F, 1.0F, 0.0F)), along(float3(0.0F, 0.0F, 1.0F))}}}; }
+    [[gnu::always_inline]] auto coordinates() const -> Dual_vector<3, 2> { return {{{along(float3(1.0F, 0.0F, 0.0F)), along(float3(0.0F, 1.0F, 0.0F)), along(float3(0.0F, 0.0F, 1.0F))}}}; }
 
     auto moved(const float3 direction, const Dual<2> distance) const -> Surface_location {
         const metal::float3x3 change(direction * distance.curvature[0].x, direction * distance.curvature[0].y, direction * distance.curvature[1].y);
@@ -71,7 +71,7 @@ struct Surface_location {
     MEANING("The two sides of the tile in its plane") auto tile() const -> metal::float2x2 { return metal::float2x2(float3(sides[0]).xy, float3(sides[1]).xy); }
 
     MEANING("Length after which it repeats along each of its own axes, 0 where no side of the tile runs along one") auto period() const -> float3 {
-        const auto alone = [](const float3 side) {
+        const auto alone = [](const float3 side) __attribute__((always_inline)) {
             constexpr float straight = 0x1p-12F;
             const float3 size = metal::abs(side);
             const float whole = metal::max3(size.x, size.y, size.z);
@@ -109,20 +109,20 @@ static inline auto hidden(const Dual<2> across, const float power, const float s
     return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (across.slope_covariance + Dual<2>::outer(across.slope, across.slope)) * (power * (1.0F - seen * seen))};
 }
 
-static inline auto along(const Dual<3> field, const Surface_location at) -> Dual<2> {
+static inline auto along(const Dual<3>& field, const Surface_location& at) -> Dual<2> {
     const Dual<2> flat = along(field, at.dx, at.dy);
     return with<&Dual<2>::curvature>(flat, flat.curvature + at.bent(field.slope));
 }
 
-static inline auto plane_axis(const Surface_location at, const float2 heading) -> Dual<2> { return at.along(float3(heading, 0.0F)); }
+static inline auto plane_axis(const Surface_location& at, const float2 heading) -> Dual<2> { return at.along(float3(heading, 0.0F)); }
 
 static inline auto in_plane(const Surface_location at) -> Dual_vector<2, 2> { return {{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}; }
 
-static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location {
+static inline auto operator*(const metal::float3x3 frame, const Surface_location& at) -> Surface_location {
     return at.mapped([=](const float3 step) { return frame * step; }, metal::determinant(frame));
 }
 
-static inline auto rotated(const float4 turn, const Surface_location at) -> Surface_location {
+static inline auto rotated(const float4 turn, const Surface_location& at) -> Surface_location {
     return at.mapped([=](const float3 step) { return rotated(turn, step); }, 1.0F);
 }
 
@@ -140,13 +140,13 @@ MEANING("Right and down of the raster in the plane of a place. A vector of that 
 }
 
 MEANING("A direction in the plane of a place as it lies on the raster, both as the cosine and the sine of twice their angle") static inline auto raster_moment(
-    const Surface_location at, const float2 moment) -> float2 {
+    const Surface_location& at, const float2 moment) -> float2 {
     const metal::float2x2 plane = raster_plane(at);
     const metal::float2x2 seen = metal::transpose(plane) * metal::float2x2(moment, float2(moment.y, -moment.x)) * plane;
     return float2(0.5F * (seen[0].x - seen[1].y), seen[0].y);
 }
 
-static inline auto planar_normal(const Surface_location at, const Dual<2> edge) -> float2 {
+static inline auto planar_normal(const Surface_location& at, const Dual<2> edge) -> float2 {
     const float2 across(edge.slope.x * at.dy.y - edge.slope.y * at.dx.y, edge.slope.y * at.dx.x - edge.slope.x * at.dy.x);
     const float determinant = at.dx.x * at.dy.y - at.dx.y * at.dy.x;
     return safe_normalize(across * metal::sign(determinant));

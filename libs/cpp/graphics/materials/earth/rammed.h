@@ -71,7 +71,7 @@ inline auto material_rammed_earth::pressure(const Dual<2> below, const Dual<2> a
 
 // --- [WALL]
 
-inline auto material_rammed_earth::operator()(const Surface_state substrate) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_rammed_earth::operator()(const Surface_state substrate) const -> Surface_state {
     enum Stream : uint { earths = 1U, bowing = 3U };
 
     constexpr float closing = 0.25F;
@@ -109,7 +109,7 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
         return whole.a > 0.0F ? whole.rgb / whole.a : color_of(0U);
     };
 
-    const auto rammed = [&](const Surface_state wall) {
+    const auto rammed = [&](const Surface_state wall) __attribute__((always_inline)) {
         const Lift lift = layered ? layers.laid(wall.site, wall.period) : Lift{};
         const Dual<2> seen = layered ? lift.visibility(wall.site) : Dual<2>();
         const uint row = layered ? row_of(lift) : 0U;

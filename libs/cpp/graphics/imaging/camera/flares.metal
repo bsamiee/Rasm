@@ -87,7 +87,7 @@ struct Reflection_path {
 
 inline auto reflection_light() -> Spectral_sample { return with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_spectrum_samples_visible), 4U)(0U); }
 
-[[gnu::always_inline]] inline auto traced_row(constant imaging_lens_prescription& lens, const uint index) -> Row {
+inline auto traced_row(constant imaging_lens_prescription& lens, const uint index) -> Row {
     constexpr float small = 0x1p-7F;
     const Wavelengths at = reflection_light().at;
     const uint far = uint(metal::rint(metal::sqrt(float(2U * index + 2U))));
@@ -267,11 +267,10 @@ struct Lens_reflections {
             const float4 area = metal::max(metal::max(metal::abs(slope[0] * slope[3] - slope[1] * slope[2]), narrow), blur * blur);
             const float4 grain = pixel * metal::rsqrt(area);
             const auto softness = [&](const metal::float2x4 clip) { return metal::abs(clip[0]) * grain + 2.0F * spread * metal::abs(clip[1] - clip[0] * ghost.shift / ghost.size); };
-            const auto inside = [&](const float edge, const float4 distance, const metal::float2x4 clip) {
-                return metal::saturate(0.5F + safe_div(edge - distance, softness(clip), metal::copysign(float4(1.0F), edge - distance)));
-            };
+            const auto inside = [&](const float edge, const float4 distance, const metal::float2x4 clip)
+                                    __attribute__((always_inline)) { return metal::saturate(0.5F + safe_div(edge - distance, softness(clip), metal::copysign(float4(1.0F), edge - distance))); };
             const auto placed = [&](const metal::float2x4 clip) { return scaled(clip[0], pupil) + scaled(clip[1], angle); };
-            const auto disc = [&](const metal::float2x4 clip) {
+            const auto disc = [&](const metal::float2x4 clip) __attribute__((always_inline)) {
                 const metal::float2x4 spot = placed(clip);
                 return inside(1.0F, metal::sqrt(dotted(spot, spot)), clip);
             };

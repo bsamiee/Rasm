@@ -58,7 +58,7 @@ struct Effect_fields {
         return Effect_source<Content, decltype(pictures(0U))>{content, bound, bounds, pixel, slot == 0U};
     }
 
-    auto placed(const Field_site at, const field_basis basis) const -> Field_site { return textures.placed(at, basis); }
+    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site { return textures.placed(at, basis); }
 
     auto located(const float2 place) const -> Field_site { return Field_site(Surface_location{float3(place - bounds.xy, 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)}, time, shutter); }
 

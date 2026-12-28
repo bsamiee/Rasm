@@ -401,7 +401,7 @@ static inline auto curved(const imaging_plate_curve curve, const float tone) -> 
     return curve.full > curve.onset ? metal::powr(linearstep(curve.onset, curve.full, tone), metal::exp2(-curve.lift)) : tone;
 }
 
-static inline auto spread_tone(const imaging_print_screen screen, const float tone, const float spread) -> float {
+[[gnu::always_inline]] static inline auto spread_tone(const imaging_print_screen screen, const float tone, const float spread) -> float {
     return metal::saturate(tone + spread * screen.ruling / meters_per_inch * dot_perimeter(tone));
 }
 
@@ -421,7 +421,7 @@ static inline auto spread_tone(const imaging_print_screen screen, const float to
     };
 }
 
-[[gnu::always_inline]] static inline auto ink_over(const Printed_light held, const Laid_ink near, const Laid_ink wide, const float contrast) -> Printed_light {
+static inline auto ink_over(const Printed_light held, const Laid_ink& near, const Laid_ink& wide, const float contrast) -> Printed_light {
     const float apart = contrast * near.share * (1.0F - near.share);
     const Band_spectrum turned = near.solid.reflected * Band_spectrum(near.share);
     const Band_spectrum returned = near.passed() * wide.passed() + near.solid.passed.mapped([&](const float4 passed) { return apart * (1.0F - passed) * (1.0F - passed); });
@@ -448,9 +448,9 @@ static inline auto plate_place(const device imaging_print_process& process, cons
 
 // --- [EXPOSURE]
 
-static inline auto screen_bend(const metal::texture2d<float, metal::access::sample> bends, const float2 size, const float2 point) -> Screen_bend {
+[[gnu::always_inline]] static inline auto screen_bend(const metal::texture2d<float, metal::access::sample> bends, const float2 size, const float2 point) -> Screen_bend {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const auto bent = [&] {
+    const auto bent = [&]() __attribute__((always_inline)) {
         const float2 step = size / float2(texture_extent(bends));
         const auto shift = [&](const float2 offset) { return bends.sample(smooth, (point + offset) / size + 0.5F).xy; };
         const float2 across = (shift(float2(step.x, 0.0F)) - shift(float2(-step.x, 0.0F))) / (2.0F * step.x);
@@ -461,7 +461,7 @@ static inline auto screen_bend(const metal::texture2d<float, metal::access::samp
 }
 
 template <typename Fields>
-static inline auto followed_bend(
+[[gnu::always_inline]] static inline auto followed_bend(
     const imaging_print_screen screen, const Screen_bend bend, const Fields stripes, const Fields waves, const Fields swells, const Fields swell_waves, const float2 size, const float2 point)
     -> Screen_bend {
     const uint field = metal::min(screen.field, uint(imaging_screen_tile_fields) - 1U);
@@ -483,7 +483,7 @@ static inline auto exposed_edge(const device imaging_print_plate& plate,
     const float2 point,
     const float texel,
     const uint field,
-    const Screen_bend bend,
+    const Screen_bend& bend,
     const float compensation) -> float {
     const imaging_print_screen screen = plate.screen;
     const auto cut = [&](const float2 at) {
@@ -511,7 +511,7 @@ static inline auto exposed_edge(const device imaging_print_plate& plate,
     };
     const Plate_tone held = screen.tool > 0.5F * texel ? rounded(screen.tool) : Plate_tone{laid(point), float2(0.0F)};
     const bool uneven = screen.uneven() || (screen.grain.dot == 0.0F && !metal::is_null_texture(mark));
-    const auto order = [&](const Screen_place place, const Screen_names names) {
+    const auto order = [&](const Screen_place place, const Screen_names& names) {
         return uneven && names.followed() && names.parted() ? named_order(thresholds, index, screen, place.cell, {screen.mark, mark}, names) : tile_order(thresholds, index, screen, place);
     };
     const auto screened = [&] {
@@ -598,23 +598,22 @@ static inline auto plate_films(const metal::texture2d_array<float, metal::access
 }
 
 template <typename Table, typename Look>
-static inline auto print_face(const device imaging_print_process& process, const Table inks, const Look look) -> Print_face {
+[[gnu::always_inline]] static inline auto print_face(const device imaging_print_process& process, const Table inks, const Look look) -> Print_face {
     const device imaging_print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;
     const float spread = process.stock.spread;
-    const auto inked = [&](const uint index, const uint, const Print_place place, const Print_face held) {
+    const auto inked = [&](const uint index, const uint, const Print_place place, const Print_face held) __attribute__((always_inline)) {
         const device imaging_print_plate& plate = plates[index];
         const float2 near = place.near[index % 4U];
         const float2 wide = place.wide[index % 4U];
-        const auto covered = [&] {
+        const auto covered = [&]() __attribute__((always_inline)) {
             const Ink_layer ink = solved_ink(inks, index);
             const float contrast = plate.screen.unresolved_contrast(spread, texel);
             const float own = near.x * plate.ink.metal.cover;
             const float4 facing = inks.read(uint2(imaging_ink_table_facing, index));
             const float4 edge = inks.read(uint2(imaging_ink_table_edge, index));
-            const auto laid = [&](const float2 film, const Wet_ink before) {
-                return laid_ink(plate, ink, before, metal::saturate(film.x), safe_div(film.y, film.x * before.beneath(plate).area.taken()));
-            };
+            const auto laid = [&](const float2 film, const Wet_ink before)
+                                  __attribute__((always_inline)) { return laid_ink(plate, ink, before, metal::saturate(film.x), safe_div(film.y, film.x * before.beneath(plate).area.taken())); };
             const Laid_ink here = laid(near, held.inks.near);
             const Laid_ink around = laid(wide, held.inks.wide);
             const float3 tint = (here.passed() * here.passed()).color();

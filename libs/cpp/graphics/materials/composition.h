@@ -129,7 +129,7 @@ struct Departure {
         return float3((*this)(float2(own.xy), float2(level.xy), float2(second.xy)), (*this)(own.z, level.z, second.z));
     }
 
-    auto operator()(const Dual<2> own, const Dual<2> level, const Dual<2> second) const -> Dual<2> {
+    auto operator()(const Dual<2>& own, const Dual<2> level, const Dual<2> second) const -> Dual<2> {
         const Dual<2> step = (second.without_unresolved_variance() - level.without_unresolved_variance()).pulled_back(metal::float2x2(rate));
         return present(step.value) ? with<&Dual<2>::value>(own + step, (*this)(own.value, level.value, second.value)) : second;
     }
@@ -166,7 +166,7 @@ static inline auto restored(const Field_sample sample, const T) -> T {
     return sample.lane(field_lane_x);
 }
 
-static inline auto spread_of(const Surface_state first, const Surface_state second, const float4 share, const float4 occupied) -> float4 {
+[[gnu::always_inline]] static inline auto spread_of(const Surface_state first, const Surface_state second, const float4 share, const float4 occupied) -> float4 {
     const float4 step = second.spreading() - first.spreading();
     return ((1.0F - share) * (1.0F - share) + occupied) * first.spread + (share * share + occupied) * second.spread + occupied * step * step;
 }
@@ -193,7 +193,7 @@ inline auto material_contribution::lanes() const -> bool4 {
     const uint named = uint(property);
     const bool relief = named == uint(material_property_height);
     const Departure departed{safe_div(held.site.footprint(), held_level.site.footprint(), 1.0F), relief || named == uint(material_property_coat_height)};
-    const auto faced = [&] {
+    const auto faced = [&]() __attribute__((always_inline)) {
         const auto rows_of = [](const thread Surface_state& state) { return *reinterpret_cast<const thread Surface_rows*>(&state.surface); };
         const uint row = named / 4U;
         const float4 own = rows_of(held).held[row];
@@ -219,14 +219,14 @@ inline auto material_contribution::lanes() const -> bool4 {
     const uint named = uint(property);
     const bool replaces = operation == field_operation_over;
     const bool counted = operation == field_operation_sum || operation == field_operation_difference;
-    const auto meeting = [&](const Field_sample own, const Field_sample other, const Field_sample by) {
+    const auto meeting = [&](const Field_sample& own, const Field_sample& other, const Field_sample by) {
         const field_combination met{
             .operation = operation, .first = 1U, .second = 2U, .mask = 3U, .first_lane = field_lane_each, .second_lane = field_lane_each, .mask_lane = field_lane_each, .share = 1.0F
         };
         return met(Field_site(held.site), Sample_meeting{own, other, by});
     };
     const auto met = [&](const auto own, const auto other) { return replaces ? mixed_by(own, other, share) : restored(meeting(sample_of(own), sample_of(other), share), own); };
-    const auto faced = [&] {
+    const auto faced = [&]() __attribute__((always_inline)) {
         const uint row = named / 4U;
         Surface_rows rows = *reinterpret_cast<const thread Surface_rows*>(&held.surface);
         const float4 own = rows.held[row];
@@ -239,17 +239,16 @@ inline auto material_contribution::lanes() const -> bool4 {
             named == uint(material_property_conductor) ? alloyed() : held.conductor,
             replaces && named == uint(material_property_base) ? held.color_ior_beside(second.color_ior, second.pores.value, share.value) : held.color_ior);
     };
-    const auto relieved = [&] {
+    const auto relieved = [&]() __attribute__((always_inline)) {
         const Dual<2> raised = second.height + (counted ? Dual<2>() : lift);
         const Dual<2> height = met(held.height, raised);
         const auto moved = held.with<&Surface_state::height, &Surface_state::coat>(height, counted ? met(held.coat, raised) : height + (held.coat - held.height).without_unresolved_variance());
         return replaces ? moved.with<&Surface_state::recess, &Surface_state::recess_extent>(mix(held.recess, second.recess, share), share.value > 0.5F ? second.recess_extent : held.recess_extent)
                         : moved;
     };
-    const auto glinting = [&](const uint fine, const uint coarse, const float2 own, const float2 other) {
-        return metal::select(own, float2(met(own.x, other.x), met(own.y, other.y)), bool2(named == fine, named == coarse));
-    };
-    const auto stated = [&] {
+    const auto glinting = [&](const uint fine, const uint coarse, const float2 own, const float2 other)
+                              __attribute__((always_inline)) { return metal::select(own, float2(met(own.x, other.x), met(own.y, other.y)), bool2(named == fine, named == coarse)); };
+    const auto stated = [&]() __attribute__((always_inline)) {
         const auto area = [&](const uint wanted, const auto own, const auto other) { return named == wanted ? met(own, other) : own; };
         const auto front = [&](const uint wanted, const auto own, const auto other) { return named == wanted && share.value > 0.5F ? other : own; };
         const auto own = front;
@@ -304,7 +303,7 @@ inline auto material_contribution::lanes() const -> bool4 {
 
 [[gnu::always_inline]] static inline auto contributed(const material_contribution_rows gives, const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift = 0.0F)
     -> Surface_state {
-    return fold(Steps<field_rows_limit>(gives.count), held, [&](const uint index, const Surface_state before) {
+    return fold(Steps<field_rows_limit>(gives.count), held, [&](const uint index, const Surface_state& before) {
         const material_contribution own = gives.first[index];
         return own.joined(before, second, share, lift);
     });
@@ -313,7 +312,7 @@ inline auto material_contribution::lanes() const -> bool4 {
 template <typename Join, typename = decltype(Join::gives)>
 [[gnu::always_inline]] static inline auto broadened(const Join& join, const Surface_state held, const Surface_state second, const Surface_state held_level, const Surface_state second_level, const int)
     -> Surface_state {
-    return fold(Steps<field_rows_limit>(join.gives.count), second, [&](const uint index, const Surface_state before) {
+    return fold(Steps<field_rows_limit>(join.gives.count), second, [&](const uint index, const Surface_state before) __attribute__((always_inline)) {
         const material_contribution own = join.gives.first[index];
         return own.detail > 0.0F ? own.broad(held, before, held_level, second_level) : before;
     });
@@ -431,7 +430,7 @@ MEANING("One property stated without a second surface, an identity by its name")
     return blended(first, second, with<&Dual<2>::variance>(area, area.value * (1.0F - area.value)), carried);
 }
 
-inline auto material_mixture::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_mixture::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const Dual<2> offset = area - 0.5F;
     const auto raised = [&] {
         const Dual<2> rise = (second.coat - held.coat) * (4.0F * relief);
@@ -449,12 +448,12 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
     return gives.count > 0U ? contributed(gives, held, second, shared) : blended(held, second, shared);
 }
 
-inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const float carried = 1.0F - leveling;
     const Dual<2> lift = held.coat * carried + thickness - held.surroundings.worn;
     const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * second.surface.opacity;
     const Surface_state whole = second.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(second.surface, 1.0F));
-    const auto lying = [&] {
+    const auto lying = [&]() __attribute__((always_inline)) {
         const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::matter>(second.surroundings, held.surroundings.loose, held.surroundings.matter);
         return whole.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
             around, held.ice.value != 0.0F ? held.bed : second.bed, held.ice, held.overburden);
@@ -463,7 +462,7 @@ inline auto material_layer::operator()(const Surface_state held, const Surface_s
     return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift) : covered(held, over.raised(lift), covering, carried);
 }
 
-inline auto material_texture::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_texture::operator()(const Surface_state held) const -> Surface_state {
     auto surface = dielectric_surface(color.rgb, roughness);
     surface.conductor = float4(color.rgb, metalness);
     surface.emission = emission;
@@ -492,7 +491,7 @@ inline auto material_texture::operator()(const Surface_state held) const -> Surf
         .raised((leans() ? leaning() : Dual<2>(height)) * color.a);
 }
 
-inline auto material_displacement::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_displacement::operator()(const Surface_state held) const -> Surface_state {
     return held.raised(height).with<&Surface_state::bed>(held.ice.value != 0.0F ? held.bed + height : held.bed);
 }
 

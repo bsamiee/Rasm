@@ -100,7 +100,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_wiping {
     float heaped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what it took that it pushed into a ridge along each side, the rest carried away") USUAL(0.0F, 0.6F);
     uint32_t seed SEED("Draw of the streaks");
 #ifdef __METAL_VERSION__
-    MEANING("Share of what lies loose there that it takes") auto swept(const Surface_state held) const -> Dual<2>;
+    MEANING("Share of what lies loose there that it takes") auto swept(const Surface_state& held) const -> Dual<2>;
 #endif
     WEAR
 } material_wiping;
@@ -182,7 +182,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     constexpr float micrometers = 1.0e+6F;
     const float depth = layer.depth.value;
     const float solid = (1.0F - host.conductor.a) * (1.0F - host.transmission.a);
-    const auto covered = [&] {
+    const auto covered = [&]() __attribute__((always_inline)) {
         const material_tone tone = matter.tone(layer);
         const Pigment film = Pigment::from(float3(tone.color), matter.scattering) * depth;
         const Band_spectrum straight = (film * (host.transmission.a > 0.0F ? 1.0F : 2.0F)).direct();
@@ -208,23 +208,26 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
 }
 
 [[gnu::always_inline]] inline auto Deposit::laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const uint kind) const -> Surface_state {
-    const material_tone shown = matter.tone(*this);
-    const shading_surface_properties cover = shade_deposit(held.surface, matter, *this);
-    const Dual<2> lying = depth * area;
-    const Surface_state holding = held.replaced(cover, area, kind, held.pores).raised(lying * (1.0F - matter.loose));
-    const Surface_state stood = matter.loose > 0.0F ? holding.strewn(lying * matter.loose, matter.face(shown)) : holding;
-    const Dual<2> hidden = area * -expm1(depth * -matter.scattering);
-    const Dual<2> open = mix(held.pores, matter.porosity, hidden);
-    const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
-    const auto veiled = [&]() -> shading::Soaked_face {
-        const float hides = hiding(matter);
-        return {metal::mix(held.soaked.tint, float3(1.0F), hides), held.soaked.view * (1.0F - hides), held.soaked.roughness, held.soaked.mirror};
-    };
-    return stood.with<&Surface_state::deposit, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::flakes, &Surface_state::soaked>(held.deposit + (1.0F - held.deposit) * hidden.value,
-        held.color_ior_beside(1.0F, matter.porosity, hidden.value),
-        open,
-        held.flakes.thinned(1.0F - hidden.value),
-        held.soaked_beside(cover, depth.value * matter.porosity > 0.0F ? cleared() : veiled(), area.value));
+    return by_reference([&]() -> Surface_state {
+        const material_tone shown = matter.tone(*this);
+        const shading_surface_properties cover = shade_deposit(held.surface, matter, *this);
+        const Dual<2> lying = depth * area;
+        const Surface_state holding = held.replaced(cover, area, kind, held.pores).raised(lying * (1.0F - matter.loose));
+        const Surface_state stood = matter.loose > 0.0F ? holding.strewn(lying * matter.loose, matter.face(shown)) : holding;
+        const Dual<2> hidden = area * -expm1(depth * -matter.scattering);
+        const Dual<2> open = mix(held.pores, matter.porosity, hidden);
+        const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
+        const auto veiled = [&]() -> shading::Soaked_face {
+            const float hides = hiding(matter);
+            return {metal::mix(held.soaked.tint, float3(1.0F), hides), held.soaked.view * (1.0F - hides), held.soaked.roughness, held.soaked.mirror};
+        };
+        return stood.with<&Surface_state::deposit, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::flakes, &Surface_state::soaked>(
+            held.deposit + (1.0F - held.deposit) * hidden.value,
+            held.color_ior_beside(1.0F, matter.porosity, hidden.value),
+            open,
+            held.flakes.thinned(1.0F - hidden.value),
+            held.soaked_beside(cover, depth.value * matter.porosity > 0.0F ? cleared() : veiled(), area.value));
+    });
 }
 
 [[gnu::always_inline]] static inline auto stained(const Surface_state held, const material_deposit matter, const Dual<2> depth) -> Surface_state {
@@ -237,7 +240,8 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     struct Fiber_left {
         float share;
 
-        MEANING("Whether that fiber lies there, over the share of them that do") auto operator()(const Dual<2>, const Dual<2>, const Dual<2>, const uint key) const -> Strand_texture {
+        MEANING("Whether that fiber lies there, over the share of them that do") [[gnu::always_inline]] auto operator()(const Dual<2>, const Dual<2>, const Dual<2>, const uint key) const
+            -> Strand_texture {
             return {.tone = float(unit_draws(key).x < share) - share};
         }
     };
@@ -257,7 +261,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const Deposit layer = laid.worn(around.worn);
     const float left = 1.0F - around.bared(laid.depth.value);
     const float shadow = layer.depth.value * matter.scattering;
-    const auto speck = [&](const float clear, const Boolean_element<2> place) {
+    const auto speck = [&](const float clear, const Boolean_element<2>& place) {
         const auto lying = rotation(math_tau * place.draw.z) * place.local;
         return clear * (1.0F - shape_coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
     };
@@ -276,14 +280,14 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const shading_surface_properties grains = matter.face(shown);
     const auto lying = [&](const float depth)
                            __attribute__((always_inline)) { return shading::lying_on(held.surface, grains, shading::grain_light(float3(shown.color), shading::grains_behind(-expm1(-depth)))); };
-    const auto backlit = [&] { return phase_mixed(lying(shadow * (1.0F - specks)), lying(0.5F * grain * matter.scattering), safe_div(1.0F - bare, hidden)); };
+    const auto backlit = [&]() __attribute__((always_inline)) { return phase_mixed(lying(shadow * (1.0F - specks)), lying(0.5F * grain * matter.scattering), safe_div(1.0F - bare, hidden)); };
     const Surface_state dusted = held.replaced(held.surface.transmission.a > 0.0F ? backlit() : grains, hidden, held.constituent, matter.porosity).strewn(layer.depth, grains);
     return dusted.with<&Surface_state::coat, &Surface_state::deposit>(dusted.coat + hairs.height * lying_there, held.deposit + (1.0F - held.deposit) * hidden);
 }
 
 // --- [WIPING]
 
-[[gnu::always_inline]] inline auto material_wiping::swept(const Surface_state held) const -> Dual<2> {
+inline auto material_wiping::swept(const Surface_state& held) const -> Dual<2> {
     const auto along = [&] {
         const Dual<2> beside = abs(path(held.site)).without_unresolved_variance();
         const float streaked = left * uneven(Surface_location::of(Dual_vector<3, 2>{{{beside, Dual<2>(), Dual<2>()}}}), streak, streaking, seed).value;
@@ -300,7 +304,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const Dual<2> share = swept(held);
     const Dual<2> stayed = share.value > touched ? taken * (1.0F / share - 1.0F) : held.surroundings.loose;
     const Surface_state wiped = held.with<&Surface_state::surroundings>(with<&Surface_surroundings::loose>(held.surroundings, stayed));
-    const auto heaped_beside = [&] {
+    const auto heaped_beside = [&]() __attribute__((always_inline)) {
         const Dual<2> beyond = abs(path(held.site)).without_unresolved_variance() - 0.5F * width;
         const float crest = metal::sqrt(held.surroundings.loose.value * 0.5F * width * (1.0F - left) * heaped * repose);
         const Dual<2> ridge = max(crest - abs(beyond - crest / repose) * repose - held.surroundings.worn, 0.0F);
@@ -316,7 +320,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const float pixel = held.site.footprint();
     const float4 skin = lanes_of<4, float>([&](const int lane) { return rough(held.site, patch_wavelength * extent.x, brownian, branch(branch(seed, 1U), uint(lane))).value; });
     const float shown = frequency_clamp(2.0F * pixel / ridge) * (1.0F - slide * normal_survival(skin.z));
-    const auto touched = [&](const float over, const Boolean_element<2> place) {
+    const auto touched = [&](const float over, const Boolean_element<2> place) __attribute__((always_inline)) {
         const auto finger = rotation(-direction - disorder * (2.0F * place.draw.x - 1.0F)) * place.local;
         const float2 at = place.radius * float2(finger[1].value, finger[0].value) + strain * skin.xy;
         const float2 spot = at / half_size;

@@ -396,12 +396,12 @@ static inline auto flakes_of(const material_texel& texel) -> shading::Flakes {
     const float retained = mean.coverage * mean.surface.opacity;
     const float visible = next.coverage * next.surface.opacity;
     const float hot = visible * float(next.heat > 0.0F);
-    const auto alone = [&] {
+    const auto alone = [&]() __attribute__((always_inline)) {
         const auto& shown = retained > 0.0F ? mean : next;
         const auto surface = with<&shading_surface_properties::opacity>(shown.surface, (retained + visible) / covered);
         return with<&material_texel::surface, &material_texel::coverage>(shown, surface, covered);
     };
-    const auto together = [&]() -> material_texel {
+    const auto together = [&]() __attribute__((always_inline)) -> material_texel {
         const float share = safe_div(visible, retained + visible, next.coverage / covered);
         const auto front = [nearer = visible > largest](const auto a, const auto b) { return nearer ? b : a; };
         const auto area = [&](const auto a, const auto b) { return metal::mix(a, b, share); };

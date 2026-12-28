@@ -39,7 +39,7 @@ constant bool gate_drawn = is_function_constant_defined(gate_drawn_stated) && ga
     };
 }
 
-static inline auto rolled(const imaging_film_damage damage) -> float { return wound(damage.contact); }
+static inline auto rolled(const imaging_film_damage& damage) -> float { return wound(damage.contact); }
 
 static inline auto rolled(const imaging_film_gate) -> float { return 0.0F; }
 

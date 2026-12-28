@@ -16,7 +16,7 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
     const float2 point = shading::sample_position(position);
     const auto steepest = [](const auto field, const float2 at, const float reach) {
         const float middle = field(at);
-        const auto rise = [&](const float2 offset) { return metal::max(metal::abs(field(at + offset) - middle), metal::abs(field(at - offset) - middle)); };
+        const auto rise = [&](const float2 offset) __attribute__((always_inline)) { return metal::max(metal::abs(field(at + offset) - middle), metal::abs(field(at - offset) - middle)); };
         return metal::length(float2(rise(float2(reach, 0.0F)), rise(float2(0.0F, reach)))) / reach;
     };
     const auto read = [&](const float2 at) {

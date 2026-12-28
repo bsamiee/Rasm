@@ -95,12 +95,12 @@ struct Hole {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto field_of(const imaging_film_burn_pass pass) -> uint {
+[[gnu::always_inline]] inline auto field_of(const imaging_film_burn_pass pass) -> uint {
     constexpr uint stream = 0x6275726EU;
     return branch(pass.frame.draws(stream), uint(pass.stopped));
 }
 
-inline auto creep_of(const imaging_film_burn_pass pass) -> float2 { return metal::transpose(rotation(pass.frame.gauge.travel)) * float2(0.0F, pass.crawled); }
+[[gnu::always_inline]] inline auto creep_of(const imaging_film_burn_pass pass) -> float2 { return metal::transpose(rotation(pass.frame.gauge.travel)) * float2(0.0F, pass.crawled); }
 
 inline auto neutral_density(const float4 dye) -> float { return metal::dot(dye.xyz, float3(1.0F / 3.0F)) + dye.w; }
 
@@ -293,8 +293,7 @@ template <typename Cooked, typename Thick>
 
 // --- [OPENING]
 
-[[gnu::always_inline]] inline auto opened(
-    const imaging_film_burn_support support, const uint field, const float2 at, const float smooth, const float window, const Burn_grid grid, const Burn_state state) -> Hole {
+inline auto opened(const imaging_film_burn_support support, const uint field, const float2 at, const float smooth, const float window, const Burn_grid grid, const Burn_state state) -> Hole {
     const auto torn = [&] {
         const int2 cell = int2(metal::floor(at / support.shards));
         const float2 pieces = fold(Steps<9U>(support.facets > 0.0F ? 9U : 0U), float2(0.0F, FLT_MIN), [&](const uint index, const float2 held) {
@@ -323,7 +322,7 @@ template <typename Dyes, typename Show>
     const float2 cell = grid.cell(at);
     const Burnt_film film = Burnt_film::of(grid.holds(at) ? state.smooth(cell) : float4(0.0F, 0.0F, 0.0F, burn_unopened));
 
-    const auto shown = [&]() __attribute__((always_inline)) {
+    const auto shown = [&]() {
         constexpr float flattest = 0.25F;
         const uint field = field_of(pass);
         const auto noise = [&](const float size, const uint stream) { return perlin_noise(branch(field, stream))(at / size, pixel / size).value; };
@@ -397,7 +396,7 @@ template <typename Dyes, typename Show>
 
 // --- [DYES]
 
-inline auto dyes_of(const imaging_film_burn_pass pass, const metal::texture2d<float, metal::access::sample> film) {
+[[gnu::always_inline]] inline auto dyes_of(const imaging_film_burn_pass pass, const metal::texture2d<float, metal::access::sample> film) {
     return [=](const float2 texel) {
         constexpr float darkest = 1e-4F;
         const float4 held = film.sample(edge_linear, texel);

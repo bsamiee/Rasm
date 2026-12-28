@@ -52,7 +52,7 @@ typedef struct field_follower {
     uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto control() const -> field_control;
-    auto answer(Field_sample followed, float moved = 0.0F) const device -> float4;
+    auto answer(const Field_sample& followed, float moved = 0.0F) const device -> float4;
     auto straight(float4 level) const device -> float4;
 #endif
 } field_follower;
@@ -100,9 +100,9 @@ struct Field_textures {
 
     auto volume(const uint slot) const -> Texture_volume { return bound<Texture_volume>(slot); }
 
-    auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const float2 whole = metal::max(size, FLT_MIN);
-        const auto shown = [&](const float2 origin, const float3 share) {
+        const auto shown = [&](const float2 origin, const float3 share) __attribute__((always_inline)) {
             const Surface_location from = with<&Field_site::point>(at, at.point - float3(origin, 0.0F)).location();
             const auto straight = [&] { return metal::float3x3(float3(along.x, -along.y, 0.0F), float3(along.y, along.x, 0.0F), float3(0.0F, 0.0F, 1.0F)) * from; };
             return Field_site((along.y != 0.0F || along.x < 0.0F ? straight() : from) * share, at.time, at.shutter);
@@ -154,7 +154,7 @@ struct Field_reading {
 
     auto before(const uint place) const -> Field_sample { return place != 0U ? held[place - 1U] : Field_sample(); }
 
-    auto timed(const Field_site at, const uint clock) const -> Field_site {
+    [[gnu::always_inline]] auto timed(const Field_site at, const uint clock) const -> Field_site {
         const float4 now = clock != 0U ? held[clock - 1U].value : float4(at.time, 0.0F, at.shutter, 0.0F);
         return with<&Field_site::time, &Field_site::shutter>(at, now.x, now.z);
     }
@@ -188,24 +188,20 @@ struct Field_reading {
     // --- [EVALUATION]
 
     template <typename Type>
-    [[gnu::always_inline]] auto sampled(const Field_site at) const -> Field_sample {
+    [[gnu::noinline]] auto sampled(const Field_site& at) const -> Field_sample {
         const device field_follower* const own = followers();
         const uint count = step().own;
-        const device Type& stored = *reinterpret_cast<const device Type*>(own + count + step().followers);
-        const auto driven = [&]() __attribute__((always_inline)) {
-            Type taken = stored;
-            each(Steps<field_controls_limit>(count), [&](const uint index) {
-                const device field_follower& row = own[index];
-                const Field_sample followed = before(row.place);
-                row.control().store(row.answer(field_reach(row.reach) == field_reach_texel ? followed : Field_sample(followed.value)), reinterpret_cast<thread uchar*>(&taken));
-            });
-            return taken(at, *this);
-        };
-        return count != 0U ? driven() : stored(at, *this);
+        Type taken = *reinterpret_cast<const device Type*>(own + count + step().followers);
+        each(Steps<field_controls_limit>(count), [&](const uint index) {
+            const device field_follower& row = own[index];
+            const Field_sample followed = before(row.place);
+            row.control().store(row.answer(field_reach(row.reach) == field_reach_texel ? followed : Field_sample(followed.value)), reinterpret_cast<thread uchar*>(&taken));
+        });
+        return taken(at, *this);
     }
 
     template <uint Number, typename First, typename... Rest>
-    [[gnu::always_inline]] auto chosen_from(const Field_site at) const -> Field_sample {
+    auto chosen_from(const Field_site& at) const -> Field_sample {
         if constexpr (sizeof...(Rest) == 0U) {
             return sampled<First>(at);
         } else {
@@ -247,7 +243,7 @@ inline auto field_follower::control() const -> field_control {
     return {.response = {.knots = {.first = nullptr, .count = knots, .offset = first}, .blend = blend}, .lane = lane, .reach = field_reach(reach), .offset = offset, .lanes = lanes, .scalar = scalar};
 }
 
-inline auto field_follower::answer(const Field_sample followed, const float moved) const device -> float4 {
+inline auto field_follower::answer(const Field_sample& followed, const float moved) const device -> float4 {
     const device field_knot* const points = reinterpret_cast<const device field_knot*>(reinterpret_cast<const device uchar*>(this) + first);
     return control()(followed, [=](const uint index) { return points[index]; }, moved);
 }
@@ -302,13 +298,13 @@ template <typename Record, typename Host, typename... Type>
         });
     };
     const device field_chain_header* const head = static_cast<const device field_chain_header*>(chain);
-    const auto walked = [&]() __attribute__((always_inline)) {
+    const auto walked = [&]() {
         fields_read(chain, types, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
             followed(read.followers() + read.step().own, read.step().followers, [&](const device field_follower& row) { return row.answer(found); });
             return count + 1U;
         });
     };
-    const auto masked = [&]() __attribute__((always_inline)) {
+    const auto masked = [&]() {
         const device field_step* const step = reinterpret_cast<const device field_step*>(head + 1);
         const device field_follower* const following = reinterpret_cast<const device field_follower*>(step + 1);
         const field_picture mask = *reinterpret_cast<const device field_picture*>(following + step->followers);
@@ -360,9 +356,9 @@ struct Scatter_fields {
     metal::float2x3 axes MEANING("Way one length of the scatter goes in the place its fields are laid in");
     uint first MEANING("Where the scatter lies in the record its controls were lowered for") = 0U;
 
-    auto at(const float2 place) const -> Field_site { return with<&Field_site::point>(middle, middle.point + axes * place); }
+    [[gnu::always_inline]] auto at(const float2 place) const -> Field_site { return with<&Field_site::point>(middle, middle.point + axes * place); }
 
-    [[gnu::always_inline]] auto operator()(const shading_scatter_settings& scatter, const float2 place) const -> Scatter_numbers {
+    auto operator()(const shading_scatter_settings& scatter, const float2 place) const -> Scatter_numbers {
         static_assert(__builtin_offsetof(shading_scatter_settings, attractor) == 3U * sizeof(float));
         const float4 plain(scatter.density, scatter.size, scatter.gain, scatter.attractor);
         const float4 found = fields_followed(chain, types, at(place), host, plain, field_reach_element, first);

@@ -353,7 +353,7 @@ template <typename Layer>
         const float room = metal::min(surface.height - surface.top, below);
         const float amplitude = metal::min(record.amplitude, 0.5F * room);
         const float meniscus = metal::min(record.meniscus, room);
-        const auto climbing = [&] {
+        const auto climbing = [&]() __attribute__((always_inline)) {
             return meniscus * (metal::exp(metal::min(mark.contour.distance, 0.0F) / meniscus) * metal::abs(metal::dot(safe_normalize(mark.contour.slope), sideways)) - 2.0F * meniscus / span);
         };
         const float climbed = meniscus > 0.0F && mark.contour.distance < INFINITY ? climbing() : 0.0F;

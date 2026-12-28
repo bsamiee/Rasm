@@ -107,7 +107,7 @@ MEANING("Farthest the opening reaches in any color, over the radius of the blur"
 
 // --- [RADIUS]
 
-[[gnu::always_inline]] static inline auto lens_blur(const thread imaging_defocus& defocus, const float depth, const float2 uv) -> float {
+static inline auto lens_blur(const thread imaging_defocus& defocus, const float depth, const float2 uv) -> float {
     const float inverse = inverse_distance(depth);
     const float sharp = defocus.lens.sharp(uv * extent_of(defocus.lens.projection));
     const float2 kept = float2(defocus.zone) * sharp;
@@ -150,7 +150,7 @@ template <typename Tap, typename Radius>
     const float widest = bounds.w * defocus.limit * imaging_defocus_spread(pupil, defocus.channel_scale);
     const float texels = M_PI_F * widest * widest / (pixel * pixel);
     const Steps<most_reads> steps(metal::min(metal::ceil(texels), float(reads)));
-    const auto gathered = [&]() __attribute__((always_inline)) {
+    const auto gathered = [&]() {
         const auto opening = lens_opening(pupil, defocus.lens.field(position - bounds.xy, bounds.zw));
         const float each_read = texels / float(steps.count);
 

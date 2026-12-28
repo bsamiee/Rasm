@@ -230,7 +230,7 @@ struct Front_passage {
     Front_state opening;
     Carriage way;
 
-    static auto passed(const effect_transition_scene& scene, const Transition_location at, const Fronts fronts, const uint count, const float4 color) -> Held {
+    static auto passed(const effect_transition_scene& scene, const Transition_location at, const Fronts& fronts, const uint count, const float4 color) -> Held {
         return fold(Steps<effect_transition_limit_fronts>(count), Held{0.0F, 0.0F, color}, [&](const uint index, const Held held) {
             const effect_transition_front& front = scene.fronts[index];
             const float delay = held.lag + front.lag;
@@ -302,7 +302,7 @@ struct Front_passage {
 
     // --- [LAYER]
 
-    auto layer(const float2 uv, const metal::float2x2 steps, const Sheet_view seen) const -> Sheet_layer {
+    auto layer(const float2 uv, const metal::float2x2 steps, const Sheet_view& seen) const -> Sheet_layer {
         const effect_transition_front& front = scene.fronts[last];
         const float open = opening.changed;
         const float opacity = seen.opacity * (1.0F - faded(scene.camera.dissolve.leaving, at.progress, 0.0F));
@@ -320,8 +320,8 @@ struct Front_passage {
 };
 
 template <typename Pictures>
-[[gnu::always_inline]] static inline auto sheet_layer(
-    const effect_transition_scene& scene, const Transition_location at, const float2 uv, const metal::float2x2 steps, const Sheet_view seen, const Pictures& pictures) -> Sheet_layer {
+static inline auto sheet_layer(const effect_transition_scene& scene, const Transition_location at, const float2 uv, const metal::float2x2 steps, const Sheet_view& seen, const Pictures& pictures)
+    -> Sheet_layer {
     return Front_passage<Pictures>::of(scene, at, uv, steps, pictures).layer(uv, steps, seen);
 }
 

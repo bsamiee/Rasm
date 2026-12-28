@@ -54,7 +54,7 @@ static inline auto ranked(const uint bits) -> uint {
     return bits == sign ? sign : bits ^ ((bits & sign) != 0U ? ~0U : sign);
 }
 
-static inline auto note_range(device material_texel_range& range, const material_texel held, const bool covered) -> void {
+[[gnu::always_inline]] static inline auto note_range(device material_texel_range& range, const material_texel held, const bool covered) -> void {
     const bool noting = metal::simd_is_first();
     each(Steps<material_texel_lanes>(), [&](const uint lane) {
         const uint rank = ranked(reinterpret_cast<const thread uint*>(&held)[lane]);

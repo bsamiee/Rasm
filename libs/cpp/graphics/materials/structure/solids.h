@@ -47,7 +47,7 @@ typedef struct SUBJECT(light) material_figure {
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cuts in ranks at 0, strewn at 1");
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of size, large cuts overrunning small ones");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const uint field) const -> Dual<2>;
+    auto operator()(const Surface_location& at, const uint field) const -> Dual<2>;
 #endif
 } material_figure;
 
@@ -58,7 +58,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_face {
     uint32_t seed SEED("Draw of the face");
     STAGE
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const uint field) const -> Dual<2>;
+    auto operator()(const Surface_location& at, const uint field) const -> Dual<2>;
 
     MEANING("The body with its face that much higher, and thicker by it where light passes through") [[gnu::always_inline]] static auto thickened(const Surface_state held, const Dual<2> rise)
         -> Surface_state {
@@ -84,7 +84,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_zoning {
 #ifdef __METAL_VERSION__
     auto active(const float thickness) const -> bool { return share > 0.0F && thickness > 0.0F && second.stated(); }
 
-    auto dispersed(const Surface_state held, const material_constituent first, const float thickness) const -> material_constituent;
+    auto dispersed(const Surface_state& held, const material_constituent first, const float thickness) const -> material_constituent;
 #endif
     STAGE
 } material_zoning;
@@ -148,12 +148,12 @@ typedef struct ROLE(substance, 0.2F) SUBJECT(light) material_solid {
 
 template <typename Stage, uint Count>
 [[gnu::always_inline]] static inline auto operator>>(const Surface_state held, const Stage (&stages)[Count]) -> Surface_state {
-    return fold(Steps<Count>(), held, [&](const uint index, const Surface_state before) { return stages[index](before); });
+    return fold(Steps<Count>(), held, [&](const uint index, const Surface_state& before) { return stages[index](before); });
 }
 
 // --- [SURFACE_TEXTURE]
 
-[[gnu::always_inline]] inline auto material_figure::operator()(const Surface_location at, const uint field) const -> Dual<2> {
+inline auto material_figure::operator()(const Surface_location& at, const uint field) const -> Dual<2> {
     constexpr float sharpest = 0x1p-6F;
     constexpr float fading = 4.0F;
     const float window = 1.5F - 0.5F * scatter;
@@ -192,7 +192,7 @@ template <typename Stage, uint Count>
     return depth != 0.0F && rate.x > 0.0F ? impressed() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_face::operator()(const Surface_location at, const uint field) const -> Dual<2> {
+inline auto material_face::operator()(const Surface_location& at, const uint field) const -> Dual<2> {
     return fold(Steps<material_solid_figures>(), swell(at, field), [&](const uint index, const Dual<2> held) { return held + figures[index](at, branch(field, index + 1U)); });
 }
 
@@ -202,7 +202,7 @@ template <typename Stage, uint Count>
 
 // --- [INTERNAL_STRUCTURE]
 
-[[gnu::always_inline]] inline auto material_zoning::dispersed(const Surface_state held, const material_constituent first, const float thickness) const -> material_constituent {
+inline auto material_zoning::dispersed(const Surface_state& held, const material_constituent first, const float thickness) const -> material_constituent {
     const float side = metal::max(-held.edge.value, 0.0F);
     const float3 inward = -held.stock.normal();
     const uint piece = held.pieces.finest().key;
@@ -228,7 +228,7 @@ template <typename Stage, uint Count>
 [[gnu::always_inline]] inline auto material_inclusions::operator()(const Surface_state held) const -> Surface_state {
     const Clear_matter host = Clear_matter::of(held.surface);
     const float body = host.thickness;
-    const auto suspended = [&] {
+    const auto suspended = [&]() __attribute__((always_inline)) {
         const float3 inward = -held.stock.normal();
         const auto drawn = lay_axes(direction, stretch);
         const float rate = metal::length(drawn * inward);
@@ -275,13 +275,13 @@ template <typename Older>
     };
     const bool splits = depth > 0.0F && cracks.network.active();
     const Fractured found = splits ? fractures(cracks, held) : Fractured{};
-    const auto parted = [&] {
+    const auto parted = [&]() __attribute__((always_inline)) {
         const Surface_wall wall = healed(found.nearest);
         const Fractured face = with<&Fractured::nearest, &Fractured::shape>(found, wall, with<&Surface_piece::wall>(found.shape, healed(found.shape.wall)));
         return held.with<&Surface_state::stock, &Surface_state::pieces>(found.stock, parted_by(cracks, held.pieces, face, depth).cracked(wall));
     };
     const Surface_state body = older(splits ? parted() : held);
-    const auto opened = [&] {
+    const auto opened = [&]() __attribute__((always_inline)) {
         const Dual<2> mouth = found.presence.value > 0.0F ? found.presence * found.within(found.opening) : Dual<2>();
         return material_face::thickened(mineralized(body, filled(cracks, found), uint2(uint(material_solid_constituent_crack))), mouth * -groove);
     };
@@ -328,7 +328,7 @@ template <uint Count, typename Body>
     if constexpr (Count == 0U) {
         return body(held);
     } else {
-        const auto older = [&](const Surface_state before) { return cleaved<Count - 1U>(before, body); };
+        const auto older = [&](const Surface_state before) __attribute__((always_inline)) { return cleaved<Count - 1U>(before, body); };
         const Surface_state cut = clefts[Count - 1U].over(held, older);
         return cut.with<&Surface_state::stock>(held.stock);
     }
@@ -336,7 +336,7 @@ template <uint Count, typename Body>
 
 [[gnu::always_inline]] inline auto material_solid::operator()(const Surface_state held) const -> Surface_state {
     const float left = thickness > 0.0F ? metal::max(thickness - held.surroundings.worn.value, FLT_EPSILON) : 0.0F;
-    return cleaved(held, [&, body = with<&material_solid::thickness>(*this, left)](const Surface_state stock) { return body.formed(stock); });
+    return cleaved(held, [&, body = with<&material_solid::thickness>(*this, left)](const Surface_state& stock) { return body.formed(stock); });
 }
 
 #endif

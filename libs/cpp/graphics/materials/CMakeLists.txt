@@ -75,6 +75,5 @@ if(TARGET rasm-scheduling)
         KERNELS ${PROJECT_NAME} rasm-reconstruction rasm-scheduling-abi rasm-shading
         SOURCES ${relief}
         INCLUDE_TARGETS rasm-imaging rasm-viewport
-        OPTIONS -mllvm -inline-threshold=1000000
     )
 endif()

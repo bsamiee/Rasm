@@ -22,7 +22,7 @@
     device Differential* tops [[buffer(6)]]) {
     const uint index = Bake_pixel{region}.index;
     const float share = reached[index];
-    const auto merge = [&]() __attribute__((always_inline)) {
+    const auto merge = [&]() {
         const Surface_state found = formed[index];
         const auto beside = [&]() __attribute__((always_inline)) {
             const Surface_state held = state[index];

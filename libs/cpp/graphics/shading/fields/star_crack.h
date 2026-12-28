@@ -225,7 +225,7 @@ template <typename Side>
     constexpr float widest = 1.45F;
     const float apart = forking * float(metal::max(radials, 1U)) / math_tau;
     const float2 climb(metal::tan(metal::min(fork_angle, widest)), metal::tan(metal::max(fork_angle - widest, 0.0F)));
-    return fold(Steps<field_star_crack_forks>(apart > 0.0F ? forks : 0U), whole, [&](const uint level, const Crack_sector held) -> Crack_sector {
+    return fold(Steps<field_star_crack_forks>(apart > 0.0F ? forks : 0U), whole, [&](const uint level, const Crack_sector held) __attribute__((always_inline)) -> Crack_sector {
         const Dual<2> gap = held.high.turn - held.low.turn;
         const auto forked = [&](const Radial_crack crack, const float hand) __attribute__((always_inline)) -> Fork {
             const uint4 words = pcg(uint4(crack.key, level, 3U, 0U));
@@ -315,7 +315,7 @@ inline auto field_star_crack::standing(const thread Crack_sector& sector, const 
     const Radial_crack other = before || after ? radial(key, before ? whole - 1 : whole + 2, octave) : next;
     const Radial_crack low = before ? other : after ? next : near;
     const Radial_crack high = before ? near : after ? other : next;
-    const Crack_sector sector = divided(Crack_sector::between(low, high, key), radius, [&](const uint, const Radial_crack left, const Radial_crack right) {
+    const Crack_sector sector = divided(Crack_sector::between(low, high, key), radius, [&](const uint, const Radial_crack& left, const Radial_crack right) {
         return radius.value > left.from && turn.value < left.turn.value ? Fork_side::low : radius.value > right.from && turn.value >= right.turn.value ? Fork_side::high : Fork_side::between;
     });
 

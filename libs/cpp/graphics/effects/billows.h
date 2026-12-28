@@ -68,7 +68,7 @@ static inline auto lobes(const float3 point, const uint field) -> Lobe {
 }
 
 MEANING("Distance to a surface once billows of ever smaller size have risen on it. They cost a cell of lobes each, and only where they can reach") template <uint Octaves>
-[[gnu::always_inline]] static inline auto billowed(const float3 point,
+static inline auto billowed(const float3 point,
     const float distance,
     const float finest,
     const effect_billows billows,

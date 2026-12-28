@@ -155,7 +155,7 @@ struct Water_surface {
     // --- [WAVES]
 
     template <typename Held, typename Add>
-    auto over(const float footprint, const Held start, const Add add) const -> Held {
+    [[gnu::always_inline]] auto over(const float footprint, const Held start, const Add add) const -> Held {
         const uint count = metal::is_null_texture(waves) ? 0U : bands.count;
         return fold(Steps<effect_water_most_bands>(count), start, [&](const uint band, const Held held) { return add(held, band, resolved(footprint, bands.sizes[band] / float(waves.get_width()))); });
     }
@@ -175,7 +175,7 @@ struct Water_surface {
         constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
         constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const auto place = [&](const float2 at) { return (at - float2(region.corner)) / float2(region.size); };
-        const auto texel = [&] { return metal::abs(region.size.x) / float(ripples.get_width()); };
+        const auto texel = [&]() __attribute__((always_inline)) { return metal::abs(region.size.x) / float(ripples.get_width()); };
         const float carried = !metal::is_null_texture(ripples) && metal::all(place(origin) >= 0.0F && place(origin) <= 1.0F) ? resolved(footprint, texel()) : 0.0F;
         const auto rippled = [&] {
             const auto height = [&](const float2 at) { return ripples.sample(smooth, float3(place(at), 0.5F), metal::level(0.0F)).r; };

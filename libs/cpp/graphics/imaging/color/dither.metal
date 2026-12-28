@@ -270,7 +270,7 @@ struct Void_candidates {
     fold(steps, initial, [&](const uint step, const Void_candidates local_minimum) {
         const auto combine = [](const Void_candidates a, const Void_candidates b) { return a.sparsest(b); };
         const uint4 sites = group_reduced(local_minimum, Void_candidates::none(), simd_candidates, group_candidate, {simdgroup, simdgroups}, reduce_simdgroup, combine).sites;
-        const auto density_exponent = [&](const float3 center, const float3 radius) {
+        const auto density_exponent = [&](const float3 center, const float3 radius) __attribute__((always_inline)) {
             const auto periodic_distance = [](const uint4 points, const uint period, const float middle, const float half_width) {
                 const float4 delta = metal::abs(float4(points) - middle);
                 return metal::max(metal::min(delta, float(period) - delta) - half_width, 0.0F);

@@ -74,7 +74,7 @@ inline auto sky_color(const float4 texel) -> float3 {
 inline auto sky_lab(const float3 rgb) -> float3 { return present(rgb) ? rgb_to_oklab(rgb) : rgb; }
 
 inline auto local_gradient(const metal::texture2d<float, metal::access::read> frame, const int2 position, const float3 center, const int step) -> float {
-    const auto change = [&](const int2 axis) {
+    const auto change = [&](const int2 axis) __attribute__((always_inline)) {
         const auto seen = [&](const int2 way) {
             const float3 lab = sky_lab(sky_color(clamped(frame, position + way)));
             return present(lab) ? lab : center;
@@ -153,7 +153,7 @@ struct Sky_mode {
     };
     const float2 brightest(percentile(0U, 0.95F), percentile(1U, 0.90F));
     const bool matted = !metal::is_null_texture(matte);
-    const auto classified = [&](const uint sample) __attribute__((always_inline)) {
+    const auto classified = [&](const uint sample) {
         const float2 share = site(sample) * float2(1.0F, matted ? 1.0F : settings.band);
         const uint2 at = place(share);
         const float3 rgb = sky_color(frame.read(at));
@@ -190,7 +190,7 @@ struct Sky_mode {
         });
     };
     const auto spread = [](const float4 moment, const float3 most) { return metal::clamp(metal::sqrt(moment.xyz / metal::max(moment.w, 1.0F)), float3(0.024F, 0.012F, 0.014F), most); };
-    const auto center = [&](const float4 moment) __attribute__((always_inline)) { return moment.w > 0.0F ? moment.xyz / moment.w : mean; };
+    const auto center = [&](const float4 moment) { return moment.w > 0.0F ? moment.xyz / moment.w : mean; };
     const float3 deviation = spread(moments(mean, mean, true)[0], float3(0.14F, 0.055F, 0.065F));
     const auto fitted = [&] {
         const float3 offset = deviation * float3(0.5F, 0.0F, 0.6F);

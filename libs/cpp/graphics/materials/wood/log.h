@@ -227,7 +227,7 @@ typedef struct SUBJECT(pattern) material_fibers {
     float cloud PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Width of a cloud") USUAL(0.02F, 0.2F);
     float cloud_length PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Length of a cloud along the stem over its width") USUAL(1.0F, 10.0F);
 #ifdef __METAL_VERSION__
-    auto sample_mottle(const Surface_location at, const uint field) const -> float;
+    auto sample_mottle(const Surface_location& at, const uint field) const -> float;
     auto faced(const Surface_state held, const Surface_location at, const float3 axis, const struct Cut_wood wood) const -> Surface_state;
 #endif
 } material_fibers;
@@ -249,7 +249,7 @@ typedef struct SUBJECT(age) material_shakes {
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Mean opening at the pith, closing toward the bark") USUAL(0.0005F, 0.004F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Depth of a split over its width") USUAL(2.0F, 10.0F);
 #ifdef __METAL_VERSION__
-    auto opened(const struct Grain_point at, const float scale, const uint field) const -> struct Lumen_sample;
+    auto opened(const struct Grain_point& at, const float scale, const uint field) const -> struct Lumen_sample;
 #endif
 } material_shakes;
 
@@ -273,7 +273,7 @@ typedef struct SUBJECT(age) material_log_stain {
     float line PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of that line, 0 for none") USUAL(0.0F, 0.0015F);
     float sapwood PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Wood it keeps to: sapwood alone at 1, heartwood alone at -1, both at 0");
 #ifdef __METAL_VERSION__
-    auto reached(const struct Grain_point at, const float radius, const uint field) const -> float2;
+    auto reached(const struct Grain_point& at, const float radius, const uint field) const -> float2;
 #endif
 } material_log_stain;
 
@@ -368,9 +368,9 @@ struct Lumen_sample {
     Dual<2> share MEANING("Share of the face they open") = 0.0F;
     Dual<2> depth MEANING("Mean meters they reach below the whole face") = 0.0F;
 
-    [[gnu::always_inline]] friend auto operator*(const Lumen_sample a, const Dual<2> weight) -> Lumen_sample { return {a.share * weight, a.depth * weight}; }
+    friend auto operator*(const Lumen_sample& a, const Dual<2> weight) -> Lumen_sample { return {a.share * weight, a.depth * weight}; }
 
-    [[gnu::always_inline]] friend auto operator+(const Lumen_sample a, const Lumen_sample b) -> Lumen_sample { return {a.share + b.share, a.depth + b.depth}; }
+    friend auto operator+(const Lumen_sample& a, const Lumen_sample b) -> Lumen_sample { return {a.share + b.share, a.depth + b.depth}; }
 
     auto crossed(const Lumen_sample later) const -> Lumen_sample { return {share + later.share * (1.0F - share), depth * (1.0F - later.share) + later.depth}; }
 
@@ -510,7 +510,7 @@ static inline auto between_lumens(const float3 mean, const float mouth, const fl
     const Dual<3> swell = likely * (buds.swelling + (1.0F - seen) * mean.x);
     const float dark = (1.0F - seen.value) * mean.y;
     const Stem_point grown = with<&Stem_point::growth, &Stem_point::resin>(stem, stem.growth + swell, metal::max(stem.resin, dark));
-    return fold(Steps<cells * cells>(seen.value > 0.0F ? cells * cells : 0U), grown, [&](const uint index, const thread Stem_point& held) {
+    return fold(Steps<cells * cells>(seen.value > 0.0F ? cells * cells : 0U), grown, [&](const uint index, const thread Stem_point& held) __attribute__((always_inline)) {
         const float2 cell = first + float2(index % cells, index / cells) - 1.0F;
         const float4 draw = unit_draws(int4(int(cell.x), int(cell.y - count * metal::floor(cell.y / count)), 0, 0), field);
         const auto dimpled = [&]() __attribute__((always_inline)) -> Stem_point {
@@ -594,7 +594,7 @@ struct Grown_branch {
             const Dual<3> aside = side * give;
             const Dual<3> around = rise * give;
             const float soaked = metal::max(knot.value * set.stain * metal::mix(0.5F, 1.0F, ripening * ripening), bark);
-            const auto entered = [&] {
+            const auto entered = [&]() __attribute__((always_inline)) {
                 return with<&Stem_point::growth, &Stem_point::along, &Stem_point::across, &Stem_point::through, &Stem_point::limb, &Stem_point::size, &Stem_point::swing>(
                     held, live ? held.growth - lift + (radius - reach) / size : radius / size - cut.pith, run, side, rise, name, size, 0.0F);
             };
@@ -646,7 +646,7 @@ struct Grown_branch {
     const Dual<3> depth = dimpled.through - dimpled.through.value;
     const Strata_point bent = tree.grain.waves.restored({dimpled.across, depth, dimpled.along, 0.0F, pixel, float3(0.0F, dimpled.through.value, 0.0F)}, branch(field, 5U));
     const Dual<3> reach = max(length(bent.along, dimpled.through), FLT_EPSILON);
-    const auto swung = [&] {
+    const auto swung = [&]() __attribute__((always_inline)) {
         const Dual<3> layers = dimpled.growth * (1.0F / tree.wood.interlock_span);
         const Dual<3> drift = perlin_noise(branch(field, 7U))(Place<1, 3, true>{{{{layers, Dual<3>()}}}, pixel, int2(0), 0U, 0U});
         return cospi(2.0F * (layers + drift) - 0.5F);
@@ -760,7 +760,7 @@ template <typename Present>
 
 // --- [RAYS]
 
-[[gnu::always_inline]] static inline auto rays_cut(const material_rays set, const Grain_point at, const uint field, const float sight) -> Lumen_sample {
+static inline auto rays_cut(const material_rays set, const Grain_point& at, const uint field, const float sight) -> Lumen_sample {
     constexpr float golden = 0.618034F;
     const float faded = metal::abs(sight);
     const float way = sight > 0.0F ? -1.0F : 1.0F;
@@ -827,7 +827,7 @@ template <typename Present>
 
 // --- [FIBERS]
 
-[[gnu::always_inline]] inline auto material_fibers::sample_mottle(const Surface_location at, const uint field) const -> float {
+inline auto material_fibers::sample_mottle(const Surface_location& at, const uint field) const -> float {
     const float3 size = float3(cloud_length, 1.0F, 1.0F) * cloud;
     return clouding * cloud > 0.0F ? clouding * undulation(at, size, field).value : 0.0F;
 }
@@ -873,7 +873,9 @@ template <typename Present>
         {point.across * rate, age * rate, point.along * rate, point.through * rate, metal::float2x3(at.dx, at.dy), float3(0.0F, cut.pith * rate, 0.0F)},
         field ^ years.rhythm.seed);
     const Dual<2> usual = (wood.rows > 0.0F ? wood.latewood : wood.latewood / broader) * composed<3>(year.grade[0], cut.point);
-    const auto leaning = [&] { return composed<3>(max(-point.across / max(length(point.across, point.through), wood.ring), 0.0F) * year.grade[2], cut.point) * stem.reaction; };
+    const auto leaning = [&]() __attribute__((always_inline)) {
+        return composed<3>(max(-point.across / max(length(point.across, point.through), wood.ring), 0.0F) * year.grade[2], cut.point) * stem.reaction;
+    };
     const Dual<2> share = saturate(stem.reaction > 0.0F ? usual + leaning() : usual);
     const Dual<2> resolved = composed<3>(year.resolved, cut.point);
     const Dual<2> width = resolved.value > 0.0F ? composed<3>(year.thickness, cut.point) : Dual<2>(years.rhythm.thickness * wood.ring * broader);
@@ -927,7 +929,7 @@ inline auto material_log_anatomy::tissue(const float ripe) const -> float3 {
 
 static inline auto kept_to(const float sapwood, const float ripe) -> float { return metal::mix(1.0F, sapwood < 0.0F ? ripe : 1.0F - ripe, metal::abs(sapwood)); }
 
-[[gnu::always_inline]] inline auto material_shakes::opened(const Grain_point at, const float scale, const uint field) const -> Lumen_sample {
+inline auto material_shakes::opened(const Grain_point& at, const float scale, const uint field) const -> Lumen_sample {
     const float turns = float(count);
     const Dual<2> radius = length(at.across, at.through);
     const Dual<2> place = turn(at.across, at.through) * turns;
@@ -940,7 +942,7 @@ static inline auto kept_to(const float sapwood, const float ripe) -> float { ret
     return {share, share * gape * depth};
 }
 
-[[gnu::always_inline]] inline auto material_log_stain::reached(const Grain_point at, const float radius, const uint field) const -> float2 {
+inline auto material_log_stain::reached(const Grain_point& at, const float radius, const uint field) const -> float2 {
     const Dual<2> outline = with<&material_patches::seed>(places, field).level(at.wedged(radius, radial).location());
     const Dual<2> metric = metric_relief(at.location(), outline);
     const float beside = 0.5F * line * metal::max(metal::sqrt(metal::length_squared(metric.slope) + metric.slope_variance()), 0.5F / places.size);
@@ -988,141 +990,143 @@ static inline auto kept_to(const float sapwood, const float ripe) -> float { ret
 }
 
 [[gnu::always_inline]] inline auto material_log::grown(const Surface_state held, const Wood_cut flat) const -> Surface_state {
-    const uint tree = branch(seed, flat.log % (metal::min(trees, 1000000U) + 1U));
-    const Stem_point stood = sample_stem(*this, flat, tree);
-    const Dual<2> cleft = riven > 0.0F ? composed<3>(stood.cleft, flat.point) : Dual<2>();
-    const Wood_cut cut = riven > 0.0F ? flat.raised(cleft) : flat;
-    const Surface_location at = cut.location();
-    const float3 normal = at.normal();
-    const Stem_point point = riven > 0.0F ? stood.moved(at.point - flat.location().point) : stood;
-    const Grain_point straight = point.on(cut);
-    const uint body = point.limb != 0U ? branch(tree, point.limb) : tree;
-    const material_fibers fibers = grain.fibers;
+    return by_reference([&]() -> Surface_state {
+        const uint tree = branch(seed, flat.log % (metal::min(trees, 1000000U) + 1U));
+        const Stem_point stood = sample_stem(*this, flat, tree);
+        const Dual<2> cleft = riven > 0.0F ? composed<3>(stood.cleft, flat.point) : Dual<2>();
+        const Wood_cut cut = riven > 0.0F ? flat.raised(cleft) : flat;
+        const Surface_location at = cut.location();
+        const float3 normal = at.normal();
+        const Stem_point point = riven > 0.0F ? stood.moved(at.point - flat.location().point) : stood;
+        const Grain_point straight = point.on(cut);
+        const uint body = point.limb != 0U ? branch(tree, point.limb) : tree;
+        const material_fibers fibers = grain.fibers;
 
-    // --- [FIBERS]
+        // --- [FIBERS]
 
-    const float3 outward = safe_normalize(point.growth.slope);
-    const float3 grained = safe_normalize(metal::cross(point.across.slope, point.through.slope));
-    const Dual<2> angle = wood.interlock > 0.0F ? wood.spiral + wood.interlock * composed<3>(point.swing, cut.point) : Dual<2>(wood.spiral);
-    const float lean = metal::tan(angle.value);
-    const float gain = 1.0F + lean * lean;
-    const float3 heading = safe_normalize(grained + lean * metal::cross(outward, grained));
-    const Grain_point wound = wood.interlock > 0.0F || lean != 0.0F ? straight.wound(angle.mapped(lean, gain, 2.0F * lean * gain), metal::max(fibers.bundle, wood.ring)) : straight;
-    const Dual<2> bundle = self_affine(wound.coordinates(), float3(fibers.length, fibers.bundle, fibers.bundle), fibers.hurst, branch(branch(body, 10U), 2U)).height;
-    const Growth_ring_sample year = sample_growth_ring(wood, stem, point, bundle * fibers.fray, cut, branch(tree, 11U));
-    const float cloud = fibers.sample_mottle(straight.location(), branch(body, 15U));
-    const float ripe = shape_coverage(straight.growth - (stem.radius - wood.living) + cloud * wood.ring, wood.ring).value;
+        const float3 outward = safe_normalize(point.growth.slope);
+        const float3 grained = safe_normalize(metal::cross(point.across.slope, point.through.slope));
+        const Dual<2> angle = wood.interlock > 0.0F ? wood.spiral + wood.interlock * composed<3>(point.swing, cut.point) : Dual<2>(wood.spiral);
+        const float lean = metal::tan(angle.value);
+        const float gain = 1.0F + lean * lean;
+        const float3 heading = safe_normalize(grained + lean * metal::cross(outward, grained));
+        const Grain_point wound = wood.interlock > 0.0F || lean != 0.0F ? straight.wound(angle.mapped(lean, gain, 2.0F * lean * gain), metal::max(fibers.bundle, wood.ring)) : straight;
+        const Dual<2> bundle = self_affine(wound.coordinates(), float3(fibers.length, fibers.bundle, fibers.bundle), fibers.hurst, branch(branch(body, 10U), 2U)).height;
+        const Growth_ring_sample year = sample_growth_ring(wood, stem, point, bundle * fibers.fray, cut, branch(tree, 11U));
+        const float cloud = fibers.sample_mottle(straight.location(), branch(body, 15U));
+        const float ripe = shape_coverage(straight.growth - (stem.radius - wood.living) + cloud * wood.ring, wood.ring).value;
 
-    // --- [CELLS]
+        // --- [CELLS]
 
-    const auto met = [&](const Dual<3> axis) { return metal::dot(normal, safe_normalize(axis.slope)); };
-    const float2 facing(met(point.across), met(point.through));
-    const auto strayed = [&] {
-        constexpr float apart = 0.015F;
-        return undulation(straight.location(), float3(apart), branch(body, 20U)) * (fibers.straying * apart * metal::rsqrt(gradient_steepness));
-    };
-    const Dual<2> swerve = bundle * (0.25F * wood.earlywood_vessels.diameter) + (fibers.straying > 0.0F ? strayed() : Dual<2>());
-    const Grain_point bent{straight.growth, straight.along, straight.across - swerve * outward[2], straight.through + swerve * outward[1]};
-    const Dual<2> core = wood.pith_width > 0.0F ? shape_coverage(length(straight.across, straight.through) - 0.5F * wood.pith_width * metal::sqrt(point.size)) : Dual<2>();
-    const float2 seat = straight.section();
-    const float sight = fibers.light_depth * safe_div(wedge(seat, facing), metal::length(seat));
-    const Lumen_sample ray = rays_cut(wood.broad_rays, bent, branch(body, 13U), sight) + rays_cut(wood.fine_rays, bent, branch(body, 14U), sight);
-    const Dual<2> radiating = saturate(ray.share) * (1.0F - point.knot) * (1.0F - core);
-    const material_vessels opening = wood.latewood_vessels.diameter > 0.0F && year.closed.value > 0.5F ? wood.latewood_vessels : wood.earlywood_vessels;
-    const float reach = light_spread * fibers.light_depth;
-    const Lumen_sample vessels = sample_vessel_relief(wood, wound, year, facing, fibers.length, branch(body, 12U)).shaded(opening.diameter, reach);
-
-    // --- [HOLES]
-
-    const auto bored = [&] {
-        const material_borers borers = defects.borers;
-        const float likely = kept_to(borers.sapwood, ripe);
-        const auto tunneled = [&](const Grain_point run, const float2 turned, const float share, const uint stream) __attribute__((always_inline)) {
-            const material_vessels tunnels{
-                .diameter = borers.diameter,
-                .crowding = 1.0e-6F * share / (borers.spacing * borers.spacing),
-                .spread = borers.spread,
-                .disorder = 0.4F,
-                .weave = 0.2F,
-                .element = 5.0F * borers.diameter
-            };
-            return share > 0.0F ? tunnels.seen(run, turned, borers.run, branch(body, stream), likely, [&](const float) { return likely; }) : Lumen_sample{};
+        const auto met = [&](const Dual<3> axis) __attribute__((always_inline)) { return metal::dot(normal, safe_normalize(axis.slope)); };
+        const float2 facing(met(point.across), met(point.through));
+        const auto strayed = [&] {
+            constexpr float apart = 0.015F;
+            return undulation(straight.location(), float3(apart), branch(body, 20U)) * (fibers.straying * apart * metal::rsqrt(gradient_steepness));
         };
-        return tunneled(wound, facing, 1.0F - borers.crossing, 16U) + tunneled({wound.growth, wound.through, wound.along, wound.across}, float2(met(point.along), facing.x), borers.crossing, 19U);
-    };
-    const bool shaken = defects.shakes.count > 0U && defects.shakes.reach * defects.shakes.width > 0.0F;
-    const Lumen_sample split = shaken ? defects.shakes.opened(wound, point.size, branch(body, 17U)) : Lumen_sample{};
-    const Lumen_sample tunnel = defects.borers.diameter * defects.borers.spacing > 0.0F ? bored().shaded(defects.borers.diameter, reach) : Lumen_sample{};
-    const Dual<2> parted = saturate(split.share);
-    const Dual<2> eaten = saturate(tunnel.share) * (1.0F - parted);
-    const Dual<2> sound = (1.0F - parted - eaten) * (1.0F - core);
-    const Dual<2> porous = saturate(vessels.share) * (1.0F - radiating) * sound;
-    const Dual<2> hollow = vessels.depth * ((1.0F - radiating) * sound * (1.0F - wood.deposit_share)) + tunnel.depth * ((1.0F - parted) * (1.0F - defects.borers.packed)) + split.depth;
-    const Lumen_sample pore{saturate(porous + eaten + parted), hollow};
+        const Dual<2> swerve = bundle * (0.25F * wood.earlywood_vessels.diameter) + (fibers.straying > 0.0F ? strayed() : Dual<2>());
+        const Grain_point bent{straight.growth, straight.along, straight.across - swerve * outward[2], straight.through + swerve * outward[1]};
+        const Dual<2> core = wood.pith_width > 0.0F ? shape_coverage(length(straight.across, straight.through) - 0.5F * wood.pith_width * metal::sqrt(point.size)) : Dual<2>();
+        const float2 seat = straight.section();
+        const float sight = fibers.light_depth * safe_div(wedge(seat, facing), metal::length(seat));
+        const Lumen_sample ray = rays_cut(wood.broad_rays, bent, branch(body, 13U), sight) + rays_cut(wood.fine_rays, bent, branch(body, 14U), sight);
+        const Dual<2> radiating = saturate(ray.share) * (1.0F - point.knot) * (1.0F - core);
+        const material_vessels opening = wood.latewood_vessels.diameter > 0.0F && year.closed.value > 0.5F ? wood.latewood_vessels : wood.earlywood_vessels;
+        const float reach = light_spread * fibers.light_depth;
+        const Lumen_sample vessels = sample_vessel_relief(wood, wound, year, facing, fibers.length, branch(body, 12U)).shaded(opening.diameter, reach);
 
-    // --- [COLOR]
+        // --- [HOLES]
 
-    const float4 board = float4(fibers.variety, fibers.soaking, fibers.unlikeness, fibers.hue) * triangular_quantile(unit_draws(int4(as_type<int>(cut.log), 1, 0, 0), tree));
-    const float usual = metal::mix(wood.earlywood_density, wood.latewood_density, wood.latewood);
-    const Dual<2> gravity = mix(wood.earlywood_density, wood.closing_density(year.grade.z), year.late);
-    const Dual<2> fibrous = saturate(mix(mix(gravity * (1.0F + bundle * fibers.contrast), usual, radiating), wood.latewood_density, max(point.knot, radiating)) * (1.0F / wall_density));
-    const Dual<2> solid = mix(fibrous, pith_solid, core);
-    const float late = year.late.value;
-    const float tissue = metal::min(gravity.value * wood.packed(late) / metal::mix(wood.earlywood_density, wood.latewood_density, late), densest_tissue);
-    const float leaning = wood.affinity < 0.0F ? (1.0F - late) / metal::max(1.0F - year.share.value, FLT_EPSILON) : late / metal::max(year.share.value, FLT_EPSILON);
-    const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, leaning, metal::abs(wood.affinity))) * (1.0F - point.resin);
-    const float3 clear = metal::mix(steepened(wood.tissue(ripe), board.w), kubelka_munk_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
-    const float upright = metal::dot(outward, safe_normalize(float3(0.0F, at.point.yz)));
-    const float ringed = point.limb == 0U ? 1.0F + grain.buds.rim * metal::max(1.0F - upright * upright, 0.0F) : 1.0F;
-    const auto furrowed = [&] {
-        constexpr float crests = 2.3F;
-        const Dual<2> cells = undulation(
-            Surface_location::of({{{wound.along * (crests / wood.fiber_length), wound.across * (crests / wood.fiber), wound.through * (crests / wood.fiber)}}}), float3(1.0F), branch(body, 21U));
-        return cells * (wood.fiber / crests * metal::rsqrt(gradient_steepness));
-    };
-    const Dual<2> furrows = wood.fiber * wood.fiber_length > 0.0F && at.footprint() < wood.fiber ? furrowed() : Dual<2>();
-    const float shade = ringed * metal::exp(board.x * (1.0F + (1.0F - ripe) * safe_div(wood.living_variety, fibers.variety)) + cloud + fibers.contrast * bundle.value)
-                        * (1.0F + wood.ray_tone * radiating.value) / (1.0F + wood.ray_tone * metal::saturate(wood.broad_rays.share() + wood.fine_rays.share()));
-    const float3 woody = metal::mix(wood.reflectance(clear * shade, metal::mix(tissue, wood.packed(wood.latewood), radiating.value)), toned(float3(wood.extractive), shade, board.w), taken);
-    const float3 grown_color = metal::mix(woody, float3(wood.pith), core.value);
-    const auto stained = [&] {
-        const material_log_stain spot = defects.stain;
-        const float2 spread = spot.reached(straight, stem.radius, branch(body, 18U)) * kept_to(spot.sapwood, ripe);
-        const Pigment soaked = mix(Pigment::from(grown_color), Pigment::from(float3(spot.color)), spot.strength * spread.x);
-        return mix(soaked, Pigment::from(float3(spot.border)), spread.y).opaque().color();
-    };
-    const float3 tint = defects.stain.places.share > 0.0F ? stained() : grown_color;
+        const auto bored = [&] {
+            const material_borers borers = defects.borers;
+            const float likely = kept_to(borers.sapwood, ripe);
+            const auto tunneled = [&](const Grain_point& run, const float2 turned, const float share, const uint stream) {
+                const material_vessels tunnels{
+                    .diameter = borers.diameter,
+                    .crowding = 1.0e-6F * share / (borers.spacing * borers.spacing),
+                    .spread = borers.spread,
+                    .disorder = 0.4F,
+                    .weave = 0.2F,
+                    .element = 5.0F * borers.diameter
+                };
+                return share > 0.0F ? tunnels.seen(run, turned, borers.run, branch(body, stream), likely, [&](const float) { return likely; }) : Lumen_sample{};
+            };
+            return tunneled(wound, facing, 1.0F - borers.crossing, 16U) + tunneled({wound.growth, wound.through, wound.along, wound.across}, float2(met(point.along), facing.x), borers.crossing, 19U);
+        };
+        const bool shaken = defects.shakes.count > 0U && defects.shakes.reach * defects.shakes.width > 0.0F;
+        const Lumen_sample split = shaken ? defects.shakes.opened(wound, point.size, branch(body, 17U)) : Lumen_sample{};
+        const Lumen_sample tunnel = defects.borers.diameter * defects.borers.spacing > 0.0F ? bored().shaded(defects.borers.diameter, reach) : Lumen_sample{};
+        const Dual<2> parted = saturate(split.share);
+        const Dual<2> eaten = saturate(tunnel.share) * (1.0F - parted);
+        const Dual<2> sound = (1.0F - parted - eaten) * (1.0F - core);
+        const Dual<2> porous = saturate(vessels.share) * (1.0F - radiating) * sound;
+        const Dual<2> hollow = vessels.depth * ((1.0F - radiating) * sound * (1.0F - wood.deposit_share)) + tunnel.depth * ((1.0F - parted) * (1.0F - defects.borers.packed)) + split.depth;
+        const Lumen_sample pore{saturate(porous + eaten + parted), hollow};
 
-    // --- [SURFACE]
+        // --- [COLOR]
 
-    const float3 axis = safe_normalize(metal::mix(heading, outward, radiating.value));
-    const float slant = metal::saturate(metal::length(facing));
-    const float sunk = safe_div(vessels.depth.value, vessels.share.value * opening.diameter, mean_sunk);
-    const float mouth = lumen_mouth(slant, safe_div(opening.cell(), opening.diameter), sunk);
-    const float filled = metal::saturate(wood.deposit_share * metal::mix(1.0F, sunk / mean_sunk, slant));
-    const float endwise = (1.0F - metal::mix(usual / wall_density, solid.value, metal::max(point.knot.value, core.value))) * metal::abs(metal::dot(axis, normal));
-    const float3 sawn = reflectance_scaled(tint, float3(1.0F + end_absorption * endwise));
-    const float3 cell_floor = metal::mix(lumen_light(tint, mouth), float3(wood.deposit), filled);
-    const float3 tunnel_floor = metal::mix(lumen_light(tint, M_2_PI_F), float3(defects.borers.dust), defects.borers.packed);
-    const float3 split_floor = lumen_light(tint, lumen_mouth(0.0F, defects.shakes.depth));
-    const float3 floors = porous.value * cell_floor + eaten.value * tunnel_floor + parted.value * split_floor;
-    const Surface_state faced = fibers.faced(held.with<&Surface_state::stock, &Surface_state::element>(at, held.unit.own.element != 0U ? held.unit.own.element : cut.log),
-        at,
-        axis,
-        {uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain),
-            {solid, pore},
-            sawn,
-            safe_div(floors, float3(porous.value + eaten.value + parted.value), cell_floor),
-            mouth,
-            cleft + (year.late - year.share) * fibers.swelling,
-            wood.chatoyance * metal::exp2(board.z) * (1.0F - fibrous.value) / (1.0F - usual / wall_density) * (1.0F - core.value),
-            furrows});
-    const auto ended = [&] {
-        const Dual<2> beyond = (straight.growth - stem.radius) * point.size;
-        return faced.with<&Surface_state::surface, &Surface_state::edge>(
-            with<&shading_surface_properties::opacity>(faced.surface, faced.surface.opacity * shape_coverage(beyond).value), max(faced.edge, beyond));
-    };
-    return dried(waned != 0U ? ended() : faced, cut);
+        const float4 board = float4(fibers.variety, fibers.soaking, fibers.unlikeness, fibers.hue) * triangular_quantile(unit_draws(int4(as_type<int>(cut.log), 1, 0, 0), tree));
+        const float usual = metal::mix(wood.earlywood_density, wood.latewood_density, wood.latewood);
+        const Dual<2> gravity = mix(wood.earlywood_density, wood.closing_density(year.grade.z), year.late);
+        const Dual<2> fibrous = saturate(mix(mix(gravity * (1.0F + bundle * fibers.contrast), usual, radiating), wood.latewood_density, max(point.knot, radiating)) * (1.0F / wall_density));
+        const Dual<2> solid = mix(fibrous, pith_solid, core);
+        const float late = year.late.value;
+        const float tissue = metal::min(gravity.value * wood.packed(late) / metal::mix(wood.earlywood_density, wood.latewood_density, late), densest_tissue);
+        const float leaning = wood.affinity < 0.0F ? (1.0F - late) / metal::max(1.0F - year.share.value, FLT_EPSILON) : late / metal::max(year.share.value, FLT_EPSILON);
+        const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, leaning, metal::abs(wood.affinity))) * (1.0F - point.resin);
+        const float3 clear = metal::mix(steepened(wood.tissue(ripe), board.w), kubelka_munk_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
+        const float upright = metal::dot(outward, safe_normalize(float3(0.0F, at.point.yz)));
+        const float ringed = point.limb == 0U ? 1.0F + grain.buds.rim * metal::max(1.0F - upright * upright, 0.0F) : 1.0F;
+        const auto furrowed = [&] {
+            constexpr float crests = 2.3F;
+            const Dual<2> cells = undulation(
+                Surface_location::of({{{wound.along * (crests / wood.fiber_length), wound.across * (crests / wood.fiber), wound.through * (crests / wood.fiber)}}}), float3(1.0F), branch(body, 21U));
+            return cells * (wood.fiber / crests * metal::rsqrt(gradient_steepness));
+        };
+        const Dual<2> furrows = wood.fiber * wood.fiber_length > 0.0F && at.footprint() < wood.fiber ? furrowed() : Dual<2>();
+        const float shade = ringed * metal::exp(board.x * (1.0F + (1.0F - ripe) * safe_div(wood.living_variety, fibers.variety)) + cloud + fibers.contrast * bundle.value)
+                            * (1.0F + wood.ray_tone * radiating.value) / (1.0F + wood.ray_tone * metal::saturate(wood.broad_rays.share() + wood.fine_rays.share()));
+        const float3 woody = metal::mix(wood.reflectance(clear * shade, metal::mix(tissue, wood.packed(wood.latewood), radiating.value)), toned(float3(wood.extractive), shade, board.w), taken);
+        const float3 grown_color = metal::mix(woody, float3(wood.pith), core.value);
+        const auto stained = [&] {
+            const material_log_stain spot = defects.stain;
+            const float2 spread = spot.reached(straight, stem.radius, branch(body, 18U)) * kept_to(spot.sapwood, ripe);
+            const Pigment soaked = mix(Pigment::from(grown_color), Pigment::from(float3(spot.color)), spot.strength * spread.x);
+            return mix(soaked, Pigment::from(float3(spot.border)), spread.y).opaque().color();
+        };
+        const float3 tint = defects.stain.places.share > 0.0F ? stained() : grown_color;
+
+        // --- [SURFACE]
+
+        const float3 axis = safe_normalize(metal::mix(heading, outward, radiating.value));
+        const float slant = metal::saturate(metal::length(facing));
+        const float sunk = safe_div(vessels.depth.value, vessels.share.value * opening.diameter, mean_sunk);
+        const float mouth = lumen_mouth(slant, safe_div(opening.cell(), opening.diameter), sunk);
+        const float filled = metal::saturate(wood.deposit_share * metal::mix(1.0F, sunk / mean_sunk, slant));
+        const float endwise = (1.0F - metal::mix(usual / wall_density, solid.value, metal::max(point.knot.value, core.value))) * metal::abs(metal::dot(axis, normal));
+        const float3 sawn = reflectance_scaled(tint, float3(1.0F + end_absorption * endwise));
+        const float3 cell_floor = metal::mix(lumen_light(tint, mouth), float3(wood.deposit), filled);
+        const float3 tunnel_floor = metal::mix(lumen_light(tint, M_2_PI_F), float3(defects.borers.dust), defects.borers.packed);
+        const float3 split_floor = lumen_light(tint, lumen_mouth(0.0F, defects.shakes.depth));
+        const float3 floors = porous.value * cell_floor + eaten.value * tunnel_floor + parted.value * split_floor;
+        const Surface_state faced = fibers.faced(held.with<&Surface_state::stock, &Surface_state::element>(at, held.unit.own.element != 0U ? held.unit.own.element : cut.log),
+            at,
+            axis,
+            {uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain),
+                {solid, pore},
+                sawn,
+                safe_div(floors, float3(porous.value + eaten.value + parted.value), cell_floor),
+                mouth,
+                cleft + (year.late - year.share) * fibers.swelling,
+                wood.chatoyance * metal::exp2(board.z) * (1.0F - fibrous.value) / (1.0F - usual / wall_density) * (1.0F - core.value),
+                furrows});
+        const auto ended = [&]() __attribute__((always_inline)) {
+            const Dual<2> beyond = (straight.growth - stem.radius) * point.size;
+            return faced.with<&Surface_state::surface, &Surface_state::edge>(
+                with<&shading_surface_properties::opacity>(faced.surface, faced.surface.opacity * shape_coverage(beyond).value), max(faced.edge, beyond));
+        };
+        return dried(waned != 0U ? ended() : faced, cut);
+    });
 }
 
 [[gnu::always_inline]] inline auto material_log::operator()(const Surface_state held) const -> Surface_state { return grown(held, {held.stock.coordinates(), held.element, held.stock.outward}); }

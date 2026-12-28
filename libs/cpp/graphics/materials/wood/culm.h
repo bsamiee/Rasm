@@ -91,12 +91,12 @@ struct Culm_node {
     const float pitch = beat.pitch.x;
     const float first = metal::rint(along.value / pitch) - 1.0F;
     const float side = unit_draws(uint2(stalk)).y;
-    return fold(Steps<3U>(), Culm_node{}, [&](const uint index, const Culm_node held) -> Culm_node {
+    return fold(Steps<3U>(), Culm_node{}, [&](const uint index, const Culm_node held) __attribute__((always_inline)) -> Culm_node {
         const float number = first + float(index);
         const int place = int(beat.wrapped(float2(number, 0.0F)).x);
         const float4 draw = unit_draws(int4(place, 1, 0, 0), stalk);
         const Dual<2> above = along - (number + stray * (2.0F * draw.x - 1.0F)) * pitch;
-        const auto dusted = [&] { return shape_coverage(above) * exp(min(above, 0.0F) / dust_reach) * dusting; };
+        const auto dusted = [&]() __attribute__((always_inline)) { return shape_coverage(above) * exp(min(above, 0.0F) / dust_reach) * dusting; };
         const Dual<2> beyond = above * (1.0F / width) - 0.5F;
         const Dual<2> crossing = exp(-squared(beyond));
         const bool branched = draw.y < buds && bud > 0.0F;
@@ -108,7 +108,7 @@ struct Culm_node {
             dusting * dust_reach > 0.0F ? max(held.dust, dusted()) : held.dust,
             max(held.crossing, crossing),
             crossing.value > held.crossing.value ? -2.0F / width * beyond.value * crossing.value : held.veering);
-        const auto budded = [&] {
+        const auto budded = [&]() __attribute__((always_inline)) {
             const Dual<2> turned = angle - (side + 0.5F * float(place & 1));
             const Dual<2> beside = (turned - metal::rint(turned.value)) * (math_tau * radius);
             const Dual<2> spear = exp(-squared((above - width - bud) / bud) - squared(beside * (2.0F / bud)));
@@ -152,7 +152,7 @@ struct Culm_node {
     const Dual<2> scale = 1.0F + bundle * fibers.fray / max(reach, fibers.bundle);
     const Grain_point frayed{grain.growth, grain.along, grain.across * scale, grain.through * scale};
     const Dual<2> depth = (radius - reach) / wall;
-    const auto standing = [&](const float beyond) { return 1.0F - thinning * saturate(depth - beyond / wall); };
+    const auto standing = [&](const float beyond) __attribute__((always_inline)) { return 1.0F - thinning * saturate(depth - beyond / wall); };
     const auto bundled = [&] { return strands.seen(frayed, normal.yz, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; }); };
     const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F ? bundled().shaded(strands.diameter, light_spread * fibers.light_depth) : Lumen_sample{};
     const float inside = float(depth.value > 0.0F && depth.value < 1.0F);

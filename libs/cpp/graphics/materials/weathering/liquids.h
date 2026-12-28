@@ -134,15 +134,15 @@ typedef struct SUBJECT(age) material_run {
 
     auto farthest() const -> float { return 1.5F * length; }
 
-    [[gnu::always_inline]] auto filled(const Dual<2> since) const -> Dual<2> { return filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : shape_coverage(-since); }
+    auto filled(const Dual<2> since) const -> Dual<2> { return filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : shape_coverage(-since); }
 
     struct Course;
 
-    auto on(const Surface_state held) const -> Course;
+    auto on(const Surface_state& held) const -> Course;
     auto below(const Dual<2> down, const Dual<2> aside, const float scale = 1.0F, const float opening = 0.0F, const float stop = 0.0F) const -> Dual<2>;
     auto operator()(const Front_ground field, const Surface_state held, const Dual<2> years, const float retention = 0.0F) const -> Dual<2>;
-    auto operator()(const material_line_source line, const Surface_state held, const Dual<2> years) const -> Dual<2>;
-    auto operator()(const material_spring_rows springs, const material_fronts sites, const Surface_state held, const Dual<2> years) const -> Dual<2>;
+    auto operator()(const material_line_source& line, const Surface_state& held, const Dual<2> years) const -> Dual<2>;
+    auto operator()(const material_spring_rows springs, const material_fronts& sites, const Surface_state& held, const Dual<2> years) const -> Dual<2>;
 #endif
 } material_run;
 
@@ -225,7 +225,7 @@ struct material_run::Course {
         };
         const Dual<2> lace = hole > 0.0F ? laced() : dense;
         const float packed = -metal::log(1.0F - 0.5F * M_PI_F * metal::rsqrt(3.0F));
-        const auto domed = [](const Dual<2> over, const Boolean_element<2> place) {
+        const auto domed = [](const Dual<2> over, const Boolean_element<2>& place) {
             const Dual<2> inside = 1.0F - length_squared(place.local);
             return inside.value > 0.0F ? max(over, sqrt(inside) * place.radius) : over;
         };
@@ -264,7 +264,7 @@ struct material_run::Course {
     const bool flooded = standing.value > film;
     const float filmed = 1.0F - metal::exp(-safe_div(film, metal::max(held.pores.value, porosity) * skin));
     const Dual<2> damp = max(flooded || rise <= 0.0F ? Dual<2>(float(flooded)) : 1.0F - smootherstep(saturate(ground / rise)), filmed);
-    const auto imbibed = [&] {
+    const auto imbibed = [&]() __attribute__((always_inline)) {
         return held.with<&Surface_state::pores, &Surface_state::moisture, &Surface_state::moisture_ior>(
             max(held.pores, porosity), max(held.moisture.field(), damp), damp.value > held.moisture.value ? body.index() : held.moisture_ior);
     };
@@ -283,7 +283,7 @@ struct material_run::Course {
     };
     const Surface_state filled = depth.value > 0.0F ? poured() : soaked;
     const Dual<2> thickness = max(standing + swell, film);
-    const auto iced = [&] {
+    const auto iced = [&]() __attribute__((always_inline)) {
         const Snowpack older = Snowpack::of(held, held.coat);
         const bool snowed = older.depth.value > 0.0F;
         const bool stands = depth.value > Snowpack::thinnest;
@@ -310,7 +310,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     const Dual<2> along(local.x - neck, at.differential(float3(down, 0.0F)) / radius);
     const Dual<2> across(local.y, at.differential(float3(-down.y, down.x, 0.0F)) / radius);
     const Dual<2> square = squared(across) + squared(along * (along.value < 0.0F ? 1.0F / neck : 1.0F));
-    const auto wetted = [&] {
+    const auto wetted = [&]() __attribute__((always_inline)) {
         const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const Dual<2> rise = sqrt(max(1.0F - square, 0.0F)) * radius;
         const float open = 1.0F - held.surface.opacity;
@@ -331,7 +331,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
         float hidden = 0.0F;
         Dual<2> way MEANING("Meters to the border of the way a run cleared") = INFINITY;
 
-        auto beside(const Drops next) const -> Drops {
+        [[gnu::always_inline]] auto beside(const Drops next) const -> Drops {
             return {max(rise, next.rise), water + next.water, ring + next.ring, min(clear, next.clear), open * next.open, hidden + next.hidden, min(way, next.way)};
         }
     };
@@ -350,8 +350,8 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     const float pixel = at.footprint();
     const Cap_shape cap = Cap_shape::meeting(contact);
     const auto left = [&](const float base) { return metal::saturate(1.0F - dried * (widest / base) * (widest / base)); };
-    const auto limed = [&](const float base) { return (1.0F - left(base)) * metal::min(base / widest, 1.0F); };
-    const auto resting = [&](const Dual<2> square, const Dual<2> base) {
+    const auto limed = [&](const float base) __attribute__((always_inline)) { return (1.0F - left(base)) * metal::min(base / widest, 1.0F); };
+    const auto resting = [&](const Dual<2> square, const Dual<2> base) __attribute__((always_inline)) {
         const Dual<2> full = cap(max(1.0F - square, 0.0F)) * base;
         const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const float standing = left(base.value);
@@ -369,7 +369,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
         const float lean = metal::dot(heading, lanes.cell[1]);
         const float longest = metal::max(metal::min(run_length, span - widest * (1.0F + tail)), 0.0F);
         const float bend = 0.5F * runs;
-        return fold(Steps<3U>(), Drops{}, [&](const uint index, const Drops over) {
+        return fold(Steps<3U>(), Drops{}, [&](const uint index, const Drops over) __attribute__((always_inline)) {
             const int2 cell = int2(metal::floor(place.value())) + int2(0, int(index) - 1);
             const uint4 words = hashed(int4(lanes.wrapped(cell), 0, 5), seed);
             const float4 draw = unit_draws(words);
@@ -389,13 +389,13 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     };
     const Drops ran = metal::min3(runs, run_length, share) > 0.0F ? trailed() : Drops{};
 
-    const Drops wet = fold(Steps<material_condensation_grades>(coverage > 0.0F ? grades : 0U), ran, [&](const uint grade, const Drops over) {
+    const Drops wet = fold(Steps<material_condensation_grades>(coverage > 0.0F ? grades : 0U), ran, [&](const uint grade, const Drops& over) {
         const float size = metal::ldexp(largest * margin, -int(grade));
         const Dual<2> room = size < regrowth * largest * margin ? over.clear : min(over.clear, over.way);
-        const auto grown = [&](const Joined_drops drawn, const Boolean_element<2> place) {
+        const auto grown = [&](const Joined_drops drawn, const Boolean_element<2> place) __attribute__((always_inline)) {
             const float2 middle = pixels * (place.local.value() * place.radius);
             const float radius = metal::min(place.radius, margin * (room.value - metal::dot(room.slope, middle)));
-            const auto joined = [&] {
+            const auto joined = [&]() __attribute__((always_inline)) {
                 const auto lying = rotation(math_tau * place.draw.z) * place.local * (place.radius / radius);
                 const Dual<2> square = squared(lying[0]) + squared(lying[1] * (1.0F + unevenness * place.draw.y));
                 const Dual<2> pulled = squared(max(1.0F - square, 0.0F)) * (1.0F - drawn.pull);
@@ -408,7 +408,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
             branch(seed, 3U + grade),
             Joined_drops{},
             grown,
-            [](const Joined_drops, const Joined_drops laid, const Boolean_level sieve) { return with<&Joined_drops::sieve>(laid, sieve); });
+            [](const Joined_drops, const Joined_drops laid, const Boolean_level sieve) __attribute__((always_inline)) { return with<&Joined_drops::sieve>(laid, sieve); });
         const float seen = drawn.sieve.seen;
         const float base = drawn.sieve.radius / margin;
         const float standing = left(base);
@@ -424,7 +424,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
                 covering * drawn.sieve.hidden() * cap.steepness() * standing});
     });
 
-    const auto dripping = [&](const Surface_state wetted) {
+    const auto dripping = [&](const Surface_state wetted) __attribute__((always_inline)) {
         constexpr float level = 0.05F;
         constexpr float apart = 0.024F;
         constexpr float gathering = 8.0F * level / apart;
@@ -486,8 +486,8 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
         at,
         seed,
         Dried_matter{},
-        [&](const Dried_matter before, const Boolean_element<2> spill) { return dried(before, (1.0F + stray - length(spill.local)) * spill.radius, spill.radius); },
-        [&](const Dried_matter before, const Dried_matter after, const Boolean_level level) -> Dried_matter {
+        [&](const Dried_matter before, const Boolean_element<2>& spill) { return dried(before, (1.0F + stray - length(spill.local)) * spill.radius, spill.radius); },
+        [&](const Dried_matter& before, const Dried_matter after, const Boolean_level level) -> Dried_matter {
             const float share = 1.0F - level.bare();
             return {
                 before.kept * metal::mix(1.0F, after.kept, level.seen),
@@ -496,7 +496,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
             };
         });
     const Dried_matter found = front > 0.0F ? dried(spilled, front - abs(stray) * size, size) : spilled;
-    const auto stained_by = [&] {
+    const auto stained_by = [&]() __attribute__((always_inline)) {
         const float filled = wet * found.reached;
         const auto dye = [&](const Band_spectrum own) { return own * found.kept + Pigment::from(float3(color)).absorption * found.left.value; };
         const Surface_state dyed = washing > 0.0F || metal::any(float3(color) < 1.0F) ? redyed(held, dye) : held;
@@ -510,7 +510,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
 
 // --- [RUNS]
 
-[[gnu::always_inline]] inline auto material_run::on(const Surface_state held) const -> Course {
+inline auto material_run::on(const Surface_state& held) const -> Course {
     const auto& around = held.surroundings;
     const float2 pulled = around.along_gravity(bearing(fall));
     const float steep = metal::length(pulled);
@@ -518,7 +518,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     return {with<&material_run::length>(*this, metal::max(length * steep, width)), way, surface_axes(held.site) * float3(way, 0.0F)};
 }
 
-[[gnu::always_inline]] inline auto material_run::below(const Dual<2> down, const Dual<2> aside, const float scale, const float opening, const float stop) const -> Dual<2> {
+inline auto material_run::below(const Dual<2> down, const Dual<2> aside, const float scale, const float opening, const float stop) const -> Dual<2> {
     const float dry = length * scale;
     const Dual<2> fallen = max(down, 0.0F);
     const Dual<2> half_width = squared(fallen) * (spreading / (stop > 0.0F ? metal::min(stop, dry) : dry)) + metal::length(float2(width * scale, opening));
@@ -534,7 +534,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     return stop > 0.0F ? left * shape_coverage(down - stop) : left;
 }
 
-[[gnu::always_inline]] inline auto material_run::operator()(const material_line_source line, const Surface_state held, const Dual<2> years) const -> Dual<2> {
+inline auto material_run::operator()(const material_line_source& line, const Surface_state& held, const Dual<2> years) const -> Dual<2> {
     struct Climb {
         float up;
         Dual<2> load;
@@ -550,14 +550,14 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     return strength.value > 0.0F ? traced() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_run::operator()(const material_spring_rows springs, const material_fronts sites, const Surface_state held, const Dual<2> years) const -> Dual<2> {
+inline auto material_run::operator()(const material_spring_rows springs, const material_fronts& sites, const Surface_state& held, const Dual<2> years) const -> Dual<2> {
     constexpr float pooled = 1.5F;
     const Course face = on(held);
     const float2 down = face.down.xy;
     const auto poured = [&](const uint index, const Dual<2> sum) {
         const material_spring spring = springs.first[index];
         const float pieces = spring.length > 0.0F ? metal::max(metal::rint(safe_div(spring.length, spring.piece)), 1.0F) : 0.0F;
-        const auto leaked = [&](const Dual_vector<2, 2> at, const Dual<2> before) {
+        const auto leaked = [&](const Dual_vector<2, 2>& at, const Dual<2> before) {
             const Dual<2> fallen = dot(at, down);
             const Dual<2> along = dot(at, float2(down.y, -down.x));
             const float joint = metal::clamp(metal::rint(safe_div(along.value * pieces, spring.length) + 0.5F * pieces), 0.0F, pieces);
@@ -597,9 +597,9 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     const float walked = (float(rows.count) - 2.0F) * row_pitch.value;
     const Dual<2> pixel = field.footprint();
     const auto drainage_age = [&](const float pace) { return exposure - safe_div(retention, pace); };
-    const auto average_load = [&](const float pace) {
+    const auto average_load = [&](const float pace) __attribute__((always_inline)) {
         const Dual<2> elapsed = max(drainage_age(pace), 0.0F);
-        const auto empty = [&](const float time) { return time > 0.0F ? exp(elapsed * (-1.0F / time)) : Dual<2>(); };
+        const auto empty = [&](const float time) __attribute__((always_inline)) { return time > 0.0F ? exp(elapsed * (-1.0F / time)) : Dual<2>(); };
         const Dual<2> waiting = empty(field.sites.delay);
         const float settling = metal::abs(field.sites.delay - filling) > 0.01F * field.sites.delay ? filling : 1.02F * filling;
         const Dual<2> delayed = (waiting - empty(settling)) * safe_div(settling, field.sites.delay - settling);
@@ -644,21 +644,21 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     constexpr float closed = 0.05F;
     constexpr float parting = 1.2F;
     const float exposure = metal::max(years.value, age);
-    const auto left = [&] {
+    const auto left = [&]() __attribute__((always_inline)) {
         const float3 facing = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) * float3(-1.0F, -1.0F, 1.0F) : fed.surroundings.facing;
         const Surface_state source = fed.with<&Surface_state::surroundings>(with<&Surface_surroundings::facing>(fed.surroundings, facing));
         const auto& around = source.surroundings;
         const material_run::Course face = run.on(source);
-        const auto spilt = [&](const material_fronts from, const material_spring_rows chosen, const Dual<2> elapsed) {
+        const auto spilt = [&](const material_fronts& from, const material_spring_rows chosen, const Dual<2> elapsed) {
             const auto poured = [&] {
                 const Dual<2> scattered = from.sites.spacing > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
                 return run(chosen, from, source, elapsed) + scattered + (from.line.distance.stated() ? run(from.line, source, elapsed) : Dual<2>());
             };
             return metal::min3(run.length, run.width, elapsed.value) > 0.0F ? poured() : Dual<2>();
         };
-        const auto lower = [&] {
+        const auto lower = [&]() __attribute__((always_inline)) {
             const float here = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
-            const auto of_the_sides = [&] {
+            const auto of_the_sides = [&]() __attribute__((always_inline)) {
                 const float2 extent = float3(held.unit.half_extent).xy;
                 return metal::dot(metal::abs(raster_plane(held.unit.within) * face.way), extent.yx) / (2.0F * (extent.x + extent.y));
             };
@@ -666,7 +666,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
             return seen < 1.0F ? metal::mix(of_the_sides(), here, seen) : here;
         };
         const Dual<2> hung = hanging > 0.0F ? bordering(held, -min(held.edge, 0.0F), hanging, held.gap.value) * lower() + 1.0F : Dual<2>(1.0F);
-        const auto lines = [&] {
+        const auto lines = [&]() __attribute__((always_inline)) {
             const Dual<2> drawn = rough(source.site, metal::mix(float3(run.drip), float3(face.run.length), metal::abs(face.down)), brownian, branch(sources.seed, 3U)).without_unresolved_variance();
             return 1.0F + (exp(drawn * parting - 0.5F * parting * parting) - 1.0F) * (run.gathering * frequency_clamp(source.site.footprint() / run.drip));
         };
@@ -683,7 +683,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
         const Surface_state dried = Deposit{depth, elapsed, {}, depth.value}.laid(held, matter, 1.0F, held.constituent);
         const Dual<2> running = min((prior + fresh).without_unresolved_variance(), 1.0F);
         const auto wetted = [&](const uint axis) -> Differential { return held.surroundings.runoff[axis].field() + running * (film * face.way[int(axis)]); };
-        const auto wet = [&] { return with<&Surface_surroundings::runoff>(held.surroundings, metal::array<Differential, 2>{{wetted(0U), wetted(1U)}}); };
+        const auto wet = [&]() __attribute__((always_inline)) { return with<&Surface_surroundings::runoff>(held.surroundings, metal::array<Differential, 2>{{wetted(0U), wetted(1U)}}); };
         return film > 0.0F ? dried.with<&Surface_state::surroundings, &Surface_state::moisture>(wet(), max(held.moisture.field(), running)) : dried;
     };
     return exposure > 0.0F && metal::max(thickness, film) > 0.0F ? left() : held;

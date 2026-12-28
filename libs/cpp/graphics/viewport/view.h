@@ -98,7 +98,7 @@ template <typename Mark>
     constexpr float least = 1e-3F;
     const float3 facing = metal::abs(normal);
     const float peak = metal::max3(facing.x, facing.y, facing.z);
-    const auto blended = [&] {
+    const auto blended = [&]() __attribute__((always_inline)) {
         const float3 weight = metal::max(metal::select(float3(0.0F), metal::powr(metal::max(facing / peak, FLT_MIN), float3(sharpness)), facing > 0.0F) - least, 0.0F);
         const auto at = [&](const uint axis) { return weight[axis] > 0.0F ? mark(axis) * weight[axis] : float4(0.0F); };
         return (at(0U) + at(1U) + at(2U)) / metal::dot(weight, float3(1.0F));
@@ -175,11 +175,11 @@ struct View {
     }
 };
 
-[[gnu::always_inline]] static inline auto world_ray(const View view, const float2 pixel) -> Ray { return view.ray(pixel); }
+static inline auto world_ray(const View& view, const float2 pixel) -> Ray { return view.ray(pixel); }
 
-[[gnu::always_inline]] static inline auto camera_pixel(const View view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
+static inline auto camera_pixel(const View& view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
 
-[[gnu::always_inline]] static inline auto world_point(const View view, const float2 pixel, const float depth) -> float3 {
+static inline auto world_point(const View& view, const float2 pixel, const float depth) -> float3 {
     return view.origin + view.screen * float3(pixel, 1.0F) * metal::mix(1.0F, depth, view.spread) + view.forward * depth;
 }
 
@@ -202,7 +202,7 @@ struct Surfaces {
 
     auto named(const uint2 at) const thread -> uint2 { return read_or(identities, at, uint4(0U)).xy; }
 
-    [[gnu::always_inline]] auto place(const int2 at) const thread -> float4 {
+    auto place(const int2 at) const thread -> float4 {
         const auto rebuilt = [&] {
             const float meters = view.depth(depths.read(uint2(at)).r);
             return metal::isfinite(meters) ? float4(world_point(view, shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);
@@ -211,14 +211,14 @@ struct Surfaces {
     }
 
     auto places() const thread {
-        return [&](const int2 at) __attribute__((always_inline)) { return place(at); };
+        return [&](const int2 at) { return place(at); };
     }
 
-    [[gnu::always_inline]] auto distance(const int2 at) const thread -> float {
+    auto distance(const int2 at) const thread -> float {
         return !holds(at) ? INFINITY : metal::is_null_texture(positions) ? view.depth(depths.read(uint2(at)).r) : view.distance(positions.read(uint2(at)));
     }
 
-    [[gnu::always_inline]] auto facing(const uint2 pixel, const float3 center, const float3 eye) const thread -> float3 {
+    auto facing(const uint2 pixel, const float3 center, const float3 eye) const thread -> float3 {
         const uint2 name = named(pixel);
         const float3 stored = sampled_normal(normals, pixel);
         const auto faced = [&] {
@@ -238,7 +238,7 @@ struct Surfaces {
         return metal::all(stored == 0.0F) ? face : metal::faceforward(-stored, face, stored);
     }
 
-    [[gnu::always_inline]] auto at(const uint2 pixel) const thread -> Surface {
+    auto at(const uint2 pixel) const thread -> Surface {
         const float4 center = place(int2(pixel));
         const float3 eye = -world_ray(view, shading::sample_position(pixel)).direction;
         return {center.xyz, facing(pixel, center.xyz, eye), eye, shading::covered(center) ? metal::saturate(center.w) : 0.0F, viewport_identity_unpacked(named(pixel))};

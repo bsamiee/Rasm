@@ -36,7 +36,7 @@ template <typename Read>
     });
 }
 
-[[gnu::always_inline]] inline auto confined(const Moment moment, const float strength, const metal::texture3d<float> vorticity, const float3 place) -> float3 {
+inline auto confined(const Moment& moment, const float strength, const metal::texture3d<float> vorticity, const float3 place) -> float3 {
     const Grid grid = moment.flow.grid;
     const auto spun = [&](const float3 at) { return vorticity.sample(grid_linear, grid.coordinate(at)); };
     const auto gathered = [&] {

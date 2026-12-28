@@ -427,7 +427,7 @@ public:
 
     auto gaps(const material_bond_drawing drawing) const -> float2 { return float2(between(drawing.perpend, 0).width, between(drawing.bed, drawing.plan != 0U ? 2 : 1).width); }
 
-    [[gnu::always_inline]] auto blocked(const material_division row) const -> float2 { return pitch.xy - joint + float2(between(row.joint, 0).width, between(row.joint, 1).width); }
+    auto blocked(const material_division& row) const -> float2 { return pitch.xy - joint + float2(between(row.joint, 0).width, between(row.joint, 1).width); }
 
     auto squared(const material_bond_drawing drawing) const -> float2 { return float2(spanned(float3(drawing.across)), spanned(float3(drawing.rise))) + gaps(drawing) - joint; }
 
@@ -508,7 +508,7 @@ public:
         const float2 give = parting.give() + float2(-slack, slack);
         const float least = spanned(float3(row.least));
 
-        const auto ended = [&](const bool stands, const Bond_corner corner, const material_division by, const material_division_unit_rows defaults) -> Row_end {
+        const auto ended = [&](const bool stands, const Bond_corner corner, const material_division& by, const material_division_unit_rows defaults) -> Row_end {
             const bool meets = lane == 0 && outer;
             const uint named = meets && corner.ending != 0U ? row_named<&material_row_ending::name>(by.endings, corner.ending) : by.endings.count;
             const material_division_unit_rows units = named < by.endings.count ? by.endings.first[named].units : defaults;
@@ -717,7 +717,7 @@ public:
         };
         const Part part = fold(Steps<material_bond_halvings>(row.halvings), Part{block(cell), 0U}, parted);
         const int2 own = wrapped(cell);
-        const auto cut = [&](const Unit_place found, const int lane) {
+        const auto cut = [&](const Unit_place& found, const int lane) {
             const float2 clay = float2(part.box[lane], part.box[lane + 2]) + start[lane] + 0.5F * float2(gap[lane], -gap[lane]);
             return found.cut(lane, clay, float2(held.piece.low[lane], held.piece.high[lane]), gap[lane], row.joint, own[lane]);
         };
@@ -762,7 +762,7 @@ public:
         const uint own = drawing.letter(place);
         const material_bond_letter letter = row_at(drawing.letters, own);
         const int2 whole(extent.x, extent.y * (drawing.step != 0U ? extent.x : 1));
-        const auto parted = [&](const Unit_place found, const int side, const uint seam) {
+        const auto parted = [&](const Unit_place& found, const int side, const uint seam) {
             const Drawn_places grid = grids[side];
             const int2 one(int(side == 0), int(side == 1));
             const auto joined = [&](const int way) {
@@ -786,12 +786,12 @@ public:
     }
 
     [[gnu::always_inline]] auto at(const float3 point, const Unit_box wall, const Bond_corners corners = {}) const -> Unit_place {
-        const auto divided = [&](const uint, const Unit_place held) {
+        const auto divided = [&](const uint, const Unit_place held) __attribute__((always_inline)) {
             const material_division row = bond.divisions.first[held.inside - 1U];
             return row.drawing - 1U < bond.drawings.count ? drawn(held, row, point) : row.halvings > 0U ? halved(held, row, point) : rowed(held, row, point, corners);
         };
-        const Unit_place found = fold(Steps<material_bond_depth>(), Unit_place{wall, wall, wall}, divided, [&](const Unit_place held) { return held.inside - 1U < bond.divisions.count; });
-        const auto patterned = [&] {
+        const Unit_place found = fold(Steps<material_bond_depth>(), Unit_place{wall, wall, wall}, divided, [&](const Unit_place& held) { return held.inside - 1U < bond.divisions.count; });
+        const auto patterned = [&]() __attribute__((always_inline)) {
             const material_bond_drawing drawing = bond.drawings.first[bond.diaper - 1U];
             const float2 squares = squared(drawing) * metal::select(float2(1.0F), safe_div(period, closed), closed > 0.0F);
             const float2 middle = 0.5F * (float3(found.whole.low).xy + float3(found.whole.high).xy);

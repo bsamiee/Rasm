@@ -277,7 +277,7 @@ auto curvature(const Light light) {
     const float3 light = unpremultiply(color).rgb;
     const float level = metal::max(settings.light(light), FLT_MIN);
     const float3 tint = light / level;
-    const auto fringed = [&](const float3 rgb) {
+    const auto fringed = [&](const float3 rgb) __attribute__((always_inline)) {
         const float offset = hexcone_hue(rgb) - red - settings.hue;
         return 1.0F - metal::smoothstep(settings.width, (1.0F + feather) * settings.width, metal::abs(offset - metal::rint(offset)));
     };

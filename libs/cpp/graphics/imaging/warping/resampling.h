@@ -264,21 +264,19 @@ struct Warp_path {
             const metal::float2x2 stretch = middle.stretched(within);
             return at.coverage > 0.0F && sampling.shows(stretch) ? take(with<&Warp_place::at>(middle, at.at + shift)(within), at, stretch) : Warp_exposure{float4(0.0F), 0.0F};
         };
-        const auto lit = [&](const float2 at, const Warp_point point, const metal::float2x2 stretch)
-                             __attribute__((always_inline)) { return Warp_exposure{point.coverage * read(at, point.delay, stretch), point.coverage}; };
+        const auto lit = [&](const float2 at, const Warp_point point, const metal::float2x2 stretch) { return Warp_exposure{point.coverage * read(at, point.delay, stretch), point.coverage}; };
         const auto summed = [&](const auto take) __attribute__((always_inline)) {
-            const Warp_exposure sum =
-                fold(Steps<uint(imaging_warp_most_taps)>(count), Warp_exposure{float4(0.0F), 0.0F}, [&](const uint index, const Warp_exposure held) __attribute__((always_inline)) {
-                    const Warp_exposure next = seen(index, float2(0.0F), take);
-                    return Warp_exposure{held.light + next.light, held.covered + next.covered};
-                });
+            const Warp_exposure sum = fold(Steps<uint(imaging_warp_most_taps)>(count), Warp_exposure{float4(0.0F), 0.0F}, [&](const uint index, const Warp_exposure held) {
+                const Warp_exposure next = seen(index, float2(0.0F), take);
+                return Warp_exposure{held.light + next.light, held.covered + next.covered};
+            });
             return Warp_exposure{sum.light / float(count), sum.covered / float(count)};
         };
-        const auto spread = [&]() __attribute__((always_inline)) {
+        const auto spread = [&]() {
             const float shortest = 0.5F * (shading_spectrum_samples_visible.shortest + shading_spectrum_samples_visible.longest);
             const float half_range = shading_spectrum_samples_visible.longest - shortest;
             const uint waves = metal::min(count, most_wavelengths);
-            const float4 light = dispersed<most_wavelengths>(waves, [&](const float length) __attribute__((always_inline)) {
+            const float4 light = dispersed<most_wavelengths>(waves, [&](const float length) {
                 const float along = (length - shortest) / half_range;
                 return seen(metal::min(uint((0.5F + 0.5F * along) * float(waves)), waves - 1U), along * fringe, lit).light;
             });
@@ -315,7 +313,7 @@ template <typename Trace>
         Traced{{{}, middle, sampling, place, period, float2(0.0F), float2(0.0F), uint2(1U), 1U}, warp_moment_at(first, from)},
         [&](const uint step, Traced held) __attribute__((always_inline)) {
             const uint index = from + step;
-            const auto seen = [&]() __attribute__((always_inline)) {
+            const auto seen = [&]() {
                 const Warp_point point = trace(held.moment, imaging_warp_moment(sampling, index));
                 return float4(point.at, point.delay, point.coverage);
             };
@@ -358,7 +356,7 @@ template <typename Read>
     const float4 color = read(float2(x, at.y));
     const float offset = left ? across : width - across;
     const float overlap = 0.5F * width * band;
-    const auto joined = [&] { return metal::mix(read(float2(x + (left ? span : -span), at.y)), color, metal::smoothstep(-overlap, overlap, offset)); };
+    const auto joined = [&]() __attribute__((always_inline)) { return metal::mix(read(float2(x + (left ? span : -span), at.y)), color, metal::smoothstep(-overlap, overlap, offset)); };
     return offset < overlap ? joined() : color;
 }
 

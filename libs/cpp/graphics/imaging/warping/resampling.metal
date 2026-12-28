@@ -104,12 +104,12 @@ struct Chains {
     [[gnu::always_inline]] auto sampling(const float2 at) const -> imaging_warp_sampling { return Table_host{extent, pixel}.answers(buffer, stated.fields, at, stated.time).stated(stated); }
 
     [[gnu::always_inline]] auto strength() const {
-        return [this](const float2 at) __attribute__((always_inline)) { return warp_followed && stated.fields != 0U ? sampling(at).share : stated.share; };
+        return [this](const float2 at) { return warp_followed && stated.fields != 0U ? sampling(at).share : stated.share; };
     }
 
     auto first() const -> const device uchar* { return step_after<imaging_warp_sampling>(buffer); }
 
-    [[gnu::always_inline]] auto chain(const device uchar* const moment, const float seconds) const -> Warp_chain<Table_host> {
+    auto chain(const device uchar* const moment, const float seconds) const -> Warp_chain<Table_host> {
         return {moment + sizeof(parameter_step), next_record(moment), extent, stated.period(extent), {extent, pixel}, stated.time + seconds, warp_kinds, posed};
     }
 
@@ -158,13 +158,13 @@ auto holds(const imaging_warp_content content) -> bool {
     const bool glazed = !metal::is_null_texture(sampling.softened);
     const float frosted = glazed ? metal::min(metal::abs(strength(start)), 1.0F) : 0.0F;
 
-    each(Steps<uint(imaging_warp_most_planes)>(plane_count()), [&](const uint plane) __attribute__((always_inline)) {
+    each(Steps<uint(imaging_warp_most_planes)>(plane_count()), [&](const uint plane) {
         const device imaging_warp_frame* const own = frames + plane * sampling.frames;
         const Source source{own, sampling, extent, float2(held), float2(texture_extent(own[0].picture)), sampling.filter(content_of(plane) == imaging_warp_content_color)};
         const auto exact = [&] {
             return source.nearest(with<&Warp_point::coverage>(path.during(0.5F), path.gathered([](const float2, const float, const metal::float2x2) { return float4(0.0F); }).covered));
         };
-        const auto averaged = [&](const bool colored) {
+        const auto averaged = [&](const bool colored) __attribute__((always_inline)) {
             const bool soft = plane == 0U && glazed;
             const Warp_exposure seen = path.gathered(
                 [&](const float2 at, const float delay, const metal::float2x2) __attribute__((always_inline)) {
@@ -178,8 +178,8 @@ auto holds(const imaging_warp_content content) -> bool {
             return meters.x == own[0].absent ? meters : float4(meters.x * scaled, meters.yzw);
         };
         const auto turned = [&] {
-            const Warp_exposure seen = path.gathered(
-                [&](const float2 at, const float delay, const metal::float2x2 stretch) __attribute__((always_inline)) { return float4(source(at, delay).xyz * walk.attitude.turned(stretch), 0.0F); });
+            const Warp_exposure seen =
+                path.gathered([&](const float2 at, const float delay, const metal::float2x2 stretch) { return float4(source(at, delay).xyz * walk.attitude.turned(stretch), 0.0F); });
             return float4(safe_normalize(seen.light.xyz), metal::saturate(seen.covered));
         };
         const auto carried = [&] {
@@ -256,7 +256,7 @@ auto holds(const imaging_warp_content content) -> bool {
     const uint moments = chains.stated.moments;
     const Bounds bounds = fold(Steps<uint(imaging_warp_most_cuts) * uint(imaging_warp_most_cuts) * uint(imaging_warp_most_moments)>(metal::all(cell > 0.0F) ? cuts * cuts * moments : 0U),
         Bounds{float4(INFINITY), float2(INFINITY)},
-        [&](const uint index, const Bounds held) __attribute__((always_inline)) {
+        [&](const uint index, const Bounds held) {
             const uint place = index / moments;
             const float2 start = first + (float2(place % cuts, place / cuts) + 0.5F) * cell;
             const imaging_warp_sampling sampling = chains.sampling(start);

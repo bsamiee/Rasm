@@ -16,7 +16,7 @@ struct Shard_outline {
     uint count = 0U;
     uint cracked = 0U;
 
-    auto with(const float2 corner, const bool crack) const -> Shard_outline {
+    [[gnu::always_inline]] auto with(const float2 corner, const bool crack) const -> Shard_outline {
         const auto placed = [&]<uint... Slot>(metal::integer_sequence<uint, Slot...>) { return metal::array<float2, Most>{{(Slot == count ? corner : corners[Slot])...}}; };
         return {placed(metal::make_integer_sequence<uint, Most>{}), count + 1U, cracked | (crack && count < Most ? 1U << count : 0U)};
     }
@@ -26,13 +26,13 @@ struct Shard_outline {
     auto splits(const uint index) const -> bool { return (cracked >> index & 1U) != 0U; }
 
     template <typename Held, typename Step>
-    auto along(const Held start, const Step step) const -> Held {
+    [[gnu::always_inline]] auto along(const Held start, const Step step) const -> Held {
         return fold(Steps<Most>(count), start, [&](const uint index, const Held held) { return step(held, corners[index], next(index)); });
     }
 
-    auto clipped(const float3 border, const bool crack) const -> Shard_outline {
-        const auto cut = [&] {
-            const Shard_outline left = fold(Steps<Most>(count), Shard_outline{}, [&](const uint index, const Shard_outline held) {
+    [[gnu::always_inline]] auto clipped(const float3 border, const bool crack) const -> Shard_outline {
+        const auto cut = [&]() __attribute__((always_inline)) {
+            const Shard_outline left = fold(Steps<Most>(count), Shard_outline{}, [&](const uint index, const Shard_outline held) __attribute__((always_inline)) {
                 const float2 beyond = float2(metal::dot(corners[index], border.xy), metal::dot(next(index), border.xy)) - border.z;
                 const Shard_outline kept = beyond.x <= 0.0F ? held.with(corners[index], splits(index)) : held;
                 return beyond.x * beyond.y < 0.0F ? kept.with(metal::mix(corners[index], next(index), beyond.x / (beyond.x - beyond.y)), beyond.x > 0.0F ? splits(index) : crack) : kept;
@@ -42,13 +42,15 @@ struct Shard_outline {
         return along(false, [&](const bool held, const float2 corner, const float2) { return held || metal::dot(corner, border.xy) > border.z; }) ? cut() : *this;
     }
 
-    auto part(const uint number) const -> Shard_outline<> {
+    [[gnu::always_inline]] auto part(const uint number) const -> Shard_outline<> {
         constexpr uint side = effect_transition_limit_corners - 2U;
         const uint first = 1U + side * number;
-        return fold(Steps<side + 1U>(metal::subsat(count, first)), Shard_outline<>{}.with(corners[0], number == 0U && splits(0U)), [&](const uint step, const Shard_outline<> held) {
-            const uint index = first + step;
-            return held.with(corners[index], splits(index) && (step < side || index + 1U == count));
-        });
+        return fold(Steps<side + 1U>(metal::subsat(count, first)),
+            Shard_outline<>{}.with(corners[0], number == 0U && splits(0U)),
+            [&](const uint step, const Shard_outline<> held) __attribute__((always_inline)) {
+                const uint index = first + step;
+                return held.with(corners[index], splits(index) && (step < side || index + 1U == count));
+            });
     }
 
     auto moment() const -> float3 {
@@ -102,7 +104,7 @@ struct Broken_pane {
 
     auto reach() const -> float { return metal::length(half_size + metal::abs(origin)); }
 
-    auto around_blow(const uint index) const -> Shard_part {
+    [[gnu::always_inline]] auto around_blow(const uint index) const -> Shard_part {
         const Shard_piece piece = settings.cracks.piece(key, index);
         const Shard shard = settings.cracks.shard(key, piece.shard, half_size);
         const auto cut = [&] {
@@ -124,7 +126,7 @@ struct Broken_pane {
         };
     }
 
-    auto around_site(const uint index) const -> Shard_part {
+    [[gnu::always_inline]] auto around_site(const uint index) const -> Shard_part {
         constexpr uint most = 2U + effect_transition_limit_parts * (effect_transition_limit_corners - 2U);
         const uint sites = settings.sites;
         const float2 size = 2.0F * half_size;
@@ -151,12 +153,12 @@ struct Broken_pane {
             return {place, drawn.words.x, chosen && (metal::is_null_texture(density) || kept())};
         };
         const Shard_site own = site(int2(0));
-        const auto cut = [&](const Shard_outline<most> held, const int2 offset) {
+        const auto cut = [&](const Shard_outline<most> held, const int2 offset) __attribute__((always_inline)) {
             const Shard_site other = site(offset);
             const float2 toward = other.place - own.place;
             return metal::any(offset != 0) && other.stands ? held.clipped(float3(toward, 0.5F * metal::dot(toward, own.place + other.place)), true) : held;
         };
-        const auto spread = [&](const Shard_outline<most> held) {
+        const auto spread = [&](const Shard_outline<most>& held) {
             const float farthest = safe_div(2.0F * held.reach(own.place), metal::min(pitch.x, pitch.y) * (1.0F - settings.concentration), float(Pane_norm::window(2)));
             return found.extent(farthest * farthest);
         };

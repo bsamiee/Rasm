@@ -228,7 +228,7 @@ typedef struct SUBJECT(pattern) imaging_print_screen {
 #ifdef __METAL_VERSION__
     auto heading() const -> int2 { return run == 0 && rise == 0 ? int2(1, 0) : int2(run, rise); }
 
-    auto place(float2 point, Plate_tone tone, uint draw, Screen_bend bent) const -> Screen_place;
+    auto place(float2 point, Plate_tone tone, uint draw, const Screen_bend& bent) const -> Screen_place;
     auto density(float2 along, float2 across) const -> float;
 
     auto uneven() const -> bool {
@@ -327,7 +327,7 @@ MEANING("Angle between two screens of one ruling whose figure repeats after so m
 
 // --- [ROWS]
 
-inline auto imaging_print_screen::place(const float2 point, const Plate_tone tone, const uint draw, const Screen_bend bent) const -> Screen_place {
+inline auto imaging_print_screen::place(const float2 point, const Plate_tone tone, const uint draw, const Screen_bend& bent) const -> Screen_place {
     struct Axes {
         float2 local;
         float2 right;
@@ -433,7 +433,7 @@ struct Mark_growth {
 };
 
 template <typename Name>
-static inline auto marks_order(const imaging_print_screen screen, const float2 cell, const Mark_growth growth, const Name name) -> float {
+[[gnu::always_inline]] static inline auto marks_order(const imaging_print_screen screen, const float2 cell, const Mark_growth growth, const Name name) -> float {
     constexpr uint reach = 2U;
     constexpr uint span = 2U * reach + 1U;
     const imaging_screen_lattice lattice = screen.lattice;
@@ -443,7 +443,7 @@ static inline auto marks_order(const imaging_print_screen screen, const float2 c
     const uint doublings = lattice.columns > 1U ? 32U - metal::clz(lattice.columns - 1U) : 0U;
     const float grown = metal::mix(1.0F / float(columns * columns), 1.0F, 1.0F - sequence.dispersion);
     const float2 home = metal::floor(cell);
-    const auto sized = [&](const float2 offset) {
+    const auto sized = [&](const float2 offset) __attribute__((always_inline)) {
         const float2 placed(offset.x + lattice.stagger * offset.y, lattice.aspect * offset.y);
         const auto turned = [&](const float turn) { return growth(rotation(-turn) * placed); };
         const float first = turned(shape.turn);
@@ -475,7 +475,8 @@ static inline auto order_share(const Table thresholds, const uint plate, const f
 }
 
 template <typename Table>
-static inline auto named_order(const Table thresholds, const uint plate, const imaging_print_screen screen, const float2 cell, const Mark_growth growth, const Screen_names names) -> float3 {
+[[gnu::always_inline]] static inline auto named_order(
+    const Table thresholds, const uint plate, const imaging_print_screen screen, const float2 cell, const Mark_growth growth, const Screen_names names) -> float3 {
     constexpr float step = 1.0F / 64.0F;
     const auto share = [&](const float2 offset) { return order_share(thresholds, plate, marks_order(screen, cell + offset, growth, names)); };
     const float held = share(float2(0.0F));
@@ -483,7 +484,7 @@ static inline auto named_order(const Table thresholds, const uint plate, const i
 }
 
 template <typename Table>
-static inline auto tile_order(const Table thresholds, const uint plate, const imaging_print_screen screen, const Screen_place place) -> float3 {
+[[gnu::always_inline]] static inline auto tile_order(const Table thresholds, const uint plate, const imaging_print_screen screen, const Screen_place place) -> float3 {
     constexpr int side = int(imaging_screen_tile_side);
     const float2 at = metal::fract(place.cell / float(screen.lattice.columns)) * float(side) - 0.5F;
     const int2 low = int2(metal::floor(at));
@@ -565,7 +566,7 @@ inline auto Plate_tone::cut(const float radius, const float texel) const -> floa
 }
 
 template <typename Threshold>
-static inline auto screened_edge(
+[[gnu::always_inline]] static inline auto screened_edge(
     const imaging_print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend, const float allowed)
     -> float {
     const bool ruled = screen.mark.growth.x == 0.0F && screen.mark.crossing == 0.0F && metal::all(screen.heading() == int2(1, 0));
@@ -592,7 +593,7 @@ static inline auto screened_edge(
     return screen.ruling > 0.0F ? screened() : tone.cut(screen.tool, texel);
 }
 
-static inline auto screened_coverage(const imaging_print_screen screen, const float edge, const float inside, const float gained, const float texel, const float band) -> float {
+[[gnu::always_inline]] static inline auto screened_coverage(const imaging_print_screen screen, const float edge, const float inside, const float gained, const float texel, const float band) -> float {
     const float cells = screen.ruling / meters_per_inch * texel;
     const float tone = 0.5F - edge;
     const float mean = metal::saturate(tone + gained / texel * cells * dot_perimeter(metal::saturate(tone)));

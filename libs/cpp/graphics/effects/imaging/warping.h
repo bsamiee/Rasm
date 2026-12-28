@@ -126,7 +126,7 @@ struct Layer_plane {
 
     auto get_height() const -> uint { return record.source == effect_plane_source_image ? image().get_height() : record.height; }
 
-    [[gnu::always_inline]] auto read(const uint2 texel) const -> float4 {
+    auto read(const uint2 texel) const -> float4 {
         const Site site = *steps.at;
         const float2 point = (float2(texel) + 0.5F) / float2(record.width, record.height) * site.extent();
         const auto raised = [](const float height) { return float4(0.0F, 0.0F, height, 1.0F); };
@@ -170,7 +170,7 @@ struct Layer_texels {
         }
     }
 
-    [[gnu::always_inline]] auto operator()(const float2 point, const Texture_filter filter) const -> float4 {
+    auto operator()(const float2 point, const Texture_filter filter) const -> float4 {
         const float2 whole = size();
         const float3 place = filter.wrapped(point, whole);
         const bool2 joins = bool2(filter.across == shading_texture_wrap_periodic, filter.down == shading_texture_wrap_periodic) && (place.xy < 0.5F || place.xy > whole - 0.5F);
@@ -209,7 +209,7 @@ struct Table_plane {
         return chosen([&] { return table.get_height(); }, [&] { return texels().get_height(); }, [&] { return layer.get_height(); });
     }
 
-    [[gnu::always_inline]] auto read(const uint2 texel) const -> float4 {
+    auto read(const uint2 texel) const -> float4 {
         return chosen([&] { return table.read(texel); }, [&] { return table.read(texels().stored(texel)); }, [&] { return layer.read(texel); });
     }
 };
@@ -256,7 +256,7 @@ template <typename Layer, typename Read, typename Element>
     };
     const Layer_steps<Layer, Element> steps{&at, &elements};
     const imaging_warp_sampling sampling = with<&imaging_warp_sampling::share>(record.sampling, strength(start));
-    const auto chain = [&](const device uchar* const moment, const float seconds) __attribute__((always_inline)) {
+    const auto chain = [&](const device uchar* const moment, const float seconds) {
         return Warp_chain<Layer_steps<Layer, Element>>{moment + sizeof(parameter_step), next_record(moment), extent, sampling.period(extent), steps, sampling.time + seconds};
     };
     const uint own = warp_middle(sampling, start / extent);
@@ -270,8 +270,7 @@ template <typename Layer, typename Read, typename Element>
     const Layer_texels<Layer> texels{&at};
     const auto content = [&](const float2 point) __attribute__((always_inline)) { return texels(point / site.pixel, filter); };
     const bool seamed = sampling.feather > 0.0F && sampling.across == shading_texture_wrap_periodic;
-    const auto read = [&](const float2 point, const float, const metal::float2x2)
-                          __attribute__((always_inline)) { return seamed ? joined_seam(point, extent.x, sampling.feather, content) : content(point); };
+    const auto read = [&](const float2 point, const float, const metal::float2x2) { return seamed ? joined_seam(point, extent.x, sampling.feather, content) : content(point); };
     return site.shown(path.gathered(read, true).light);
 }
 
@@ -299,13 +298,13 @@ template <typename Layer, typename Read>
     const imaging_spans stated = record.spans;
     const uint2 picture = uint2(metal::max(metal::ceil(site.extent() / site.pixel), 1.0F));
     const int2 pixel = int2(metal::floor(site.texel()));
-    const auto light = [&](const int2 place) __attribute__((always_inline)) { return site.linear(at.tap(site.pixel * float2(place - pixel))); };
-    const auto lined = [&]() __attribute__((always_inline)) {
+    const auto light = [&](const int2 place) { return site.linear(at.tap(site.pixel * float2(place - pixel))); };
+    const auto lined = [&]() {
         const float2 heading = metal::abs(bearing(stated.angle));
         const auto lines = sorting::Lines::over(stated.angle, picture, heading.y > heading.x);
         const int2 place = lines.place(pixel);
         const int2 own = lines.counted(place);
-        const auto along = [&](const int index) __attribute__((always_inline)) {
+        const auto along = [&](const int index) {
             const int2 next(index, place.y);
             return lines.counted(next).y == own.y ? light(lines.pixel(next)) : float4(0.0F);
         };
@@ -316,11 +315,11 @@ template <typename Layer, typename Read>
         const auto spans = sorting::Spans::of(stated, false);
         const Row_plane headings{site.items<packed_float4>(), record.headings};
         const float2 cells = float2(texture_extent(headings)) / float2(picture);
-        const auto ordered = [&](const float2 place) __attribute__((always_inline)) {
+        const auto ordered = [&](const float2 place) {
             const float level = shading::inside_extent(place, picture) ? spans.level(light(int2(place))) : NAN;
             return spans.order(level, spans.holds(level));
         };
-        const auto heading = [&](const float2 place) __attribute__((always_inline)) {
+        const auto heading = [&](const float2 place) {
             const float2 way = bilinear(headings, place * cells).xy;
             return shading::Motion{way, metal::length(way), 0.0F};
         };

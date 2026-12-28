@@ -44,7 +44,7 @@ typedef struct SUBJECT(age) material_preference {
     float least PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Rate a place has to beat before anything grows there, over that of an ordinary one, as mold needs a damp wall. 0 grows everywhere")
         USUAL(0.0F, 4.0F);
 #ifdef __METAL_VERSION__
-    MEANING("Rate of a place over that of an ordinary one") auto operator()(const Surface_state held, const uint seed, const Dual<2> vigor = 1.0F) const -> Dual<2>;
+    MEANING("Rate of a place over that of an ordinary one") auto operator()(const Surface_state& held, const uint seed, const Dual<2> vigor = 1.0F) const -> Dual<2>;
 #endif
 } material_preference;
 
@@ -90,7 +90,7 @@ typedef struct SUBJECT(form) material_round_body {
         float scale MEANING("Meters around the body here for each of those");
     };
 
-    auto around(const Surface_state held) const -> Around;
+    auto around(const Surface_state& held) const -> Around;
 #endif
 } material_round_body;
 
@@ -115,7 +115,7 @@ struct Ground_frame {
     metal::float2x2 pull MEANING("That right and down along the first two, shorter the flatter the face lies");
     bool flat;
 
-    [[gnu::always_inline]] static auto of(const Surface_state held) -> Ground_frame {
+    static auto of(const Surface_state& held) -> Ground_frame {
         const auto& around = held.surroundings;
         const metal::float3x3 raster = surface_axes(held.site);
         const float3 right = raster * float3(around.along_gravity(float2(1.0F, 0.0F)), 0.0F);
@@ -269,13 +269,13 @@ struct Front_ground {
 
 // --- [PLACE]
 
-[[gnu::always_inline]] static inline auto height_over(const Surface_state held, const float foot) -> Dual<2> {
+static inline auto height_over(const Surface_state& held, const float foot) -> Dual<2> {
     const auto& around = held.surroundings;
     const float3 gravity = surface_axes(held.site) * (around.facing * float3(1.0F, 1.0F, -1.0F));
     return {around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(held.site.point, gravity), -held.site.differential(gravity)};
 }
 
-[[gnu::always_inline]] inline auto material_round_body::around(const Surface_state held) const -> Around {
+inline auto material_round_body::around(const Surface_state& held) const -> Around {
     const float3 up = surface_axes(held.site) * (held.surroundings.facing * float3(-1.0F, -1.0F, 1.0F));
     const float3 out = held.site.point - float3(axis);
     const float3 level = out - up * metal::dot(out, up);
@@ -288,32 +288,32 @@ struct Front_ground {
 
 // --- [PREFERENCE]
 
-[[gnu::always_inline]] static inline auto slope_field(const Surface_location at, const Dual<2> relief) -> Dual_vector<2, 2> {
+static inline auto slope_field(const Surface_location& at, const Dual<2> relief) -> Dual_vector<2, 2> {
     const Dual<2> metric = metric_relief(at, relief);
     const metal::float3x3 frame = surface_axes(at);
     return Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(metric.slope[axis], at.differential(frame * float3(metric.curvature[axis], 0.0F))); });
 }
 
-[[gnu::always_inline]] static inline auto soaked_share(const Surface_state held, const float reach) -> Dual<2> {
+static inline auto soaked_share(const Surface_state& held, const float reach) -> Dual<2> {
     const auto& around = held.surroundings;
     return max(max(-expm1(around.water * -safe_div(1.0F, reach)), held.moisture.field()), metal::min(around.splash, 1.0F));
 }
 
-MEANING("Rain that reaches a face over what one like it takes upright and free, less the farther it looks down, as a host states what stands around it and not that no rain meets a soffit")
-[[gnu::always_inline]] static inline auto
-rain_met(const Surface_state held) -> float {
+MEANING("Rain that reaches a face over what one like it takes upright and free, less the farther it looks down, as a host states what stands around it and not that no rain meets a "
+        "soffit") static inline auto
+rain_met(const Surface_state& held) -> float {
     const auto& around = held.surroundings;
     return around.rain * metal::saturate(metal::length(around.facing.xy) + metal::min(around.facing.z, 0.0F) + float(around.facing.z >= 0.0F));
 }
 
-MEANING("Share of the rain a stage states for the face as it stands that arrives there, none on one that looks straight down, whatever was stated") [[gnu::always_inline]] static inline auto rain_left(
-    const Surface_state held) -> float {
+MEANING("Share of the rain a stage states for the face as it stands that arrives there, none on one that looks straight down, whatever was stated") static inline auto rain_left(
+    const Surface_state& held) -> float {
     constexpr float level = 0.1F;
     const auto& around = held.surroundings;
     return around.rain * metal::saturate((1.0F + around.facing.z) / level);
 }
 
-[[gnu::always_inline]] inline auto material_preference::operator()(const Surface_state held, const uint seed, const Dual<2> vigor) const -> Dual<2> {
+inline auto material_preference::operator()(const Surface_state& held, const uint seed, const Dual<2> vigor) const -> Dual<2> {
     constexpr float strongest = 0.25F * float(FLT_MAX_EXP) * M_LN2_F;
     const auto around = held.surroundings;
     const float closeness = safe_div(1.0F, reach);
@@ -382,7 +382,7 @@ MEANING("Share of the rain a stage states for the face as it stands that arrives
         return {mean * (1.0F / sites.speed), met * (sides - met) * (border.unseen / (border.extent.x * border.extent.y))};
     };
     const Mean_front closed_in = border.unseen > 0.0F ? closing() : Mean_front{};
-    const auto entered = [&]() -> Front {
+    const auto entered = [&]() __attribute__((always_inline)) -> Front {
         const Dual<2> passed = exposure - entry.arrival;
         const Dual<2> reached = shape_coverage(-passed);
         const Dual<2> spotted = (1.0F - reached) * closed_in.share;
@@ -391,12 +391,12 @@ MEANING("Share of the rain a stage states for the face as it stands that arrives
         const Dual<2> depth = mix(passed, closed_in.age, spotted) * sites.speed;
         return {.age = behind / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = covered, .parent = entry.name, .since = dose.value - entry.wait / rate.value};
     };
-    const auto spread = [&]() -> Front {
+    const auto spread = [&]() __attribute__((always_inline)) -> Front {
         const Steps<material_nucleation_generations> sizes(metal::max(sites.generations, 1U));
         const Dual<2> pixel = footprint();
         const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
 
-        const auto runner = [&](const int size, const Colony from, const Dual<2> outline) -> Front_arrival {
+        const auto runner = [&](const int size, const Colony from, const Dual<2> outline) __attribute__((always_inline)) -> Front_arrival {
             const float2 support = size == 0 ? float2(1.0F, 1.5F) : float2(0.5F, 1.0F);
             const Dual<2> beside = along - from.origin.x;
             const Dual<2> x = beside - min(max(beside, -from.cut.x), from.cut.y);
@@ -408,7 +408,7 @@ MEANING("Share of the rain a stage states for the face as it stands that arrives
             const Dual<2> arrival = bent * (1.0F / from.pace) + from.wait;
             return {arrival + closed * (arrival + exposure), x, y, bent, from.pace, from.wait};
         };
-        const auto again = [&](const int4 site) { return runner(site.w, colony(site), strayed(site.w)); };
+        const auto again = [&](const int4 site) __attribute__((always_inline)) { return runner(site.w, colony(site), strayed(site.w)); };
         const Nearest_arrivals race = fold(sizes, Nearest_arrivals{float2(INFINITY), int4(0), int4(0), -INFINITY, int4(0)}, [&](const uint generation, const Nearest_arrivals before) {
             const int size = int(generation);
             const int side = size == 0 ? 4 : 3;
@@ -504,7 +504,7 @@ MEANING("Share of the rain a stage states for the face as it stands that arrives
     return metal::min(sites.spacing, sites.speed) > 0.0F ? spread() : entry.open ? entered() : Front{};
 }
 
-inline auto material_fronts::within(const material_nucleation_sites others, const uint index) const -> material_fronts {
+[[gnu::always_inline]] inline auto material_fronts::within(const material_nucleation_sites others, const uint index) const -> material_fronts {
     return {.sites = others, .grain = grain, .wander = wander, .seed = branch(seed, index)};
 }
 
@@ -522,7 +522,8 @@ inline auto material_fronts::within(const material_nucleation_sites others, cons
     const float even = metal::sqrt(stretched.x * stretched.y);
     const float3 waves = patch_wavelength * (frame.flat ? float3(stretched, even) : float3(even));
     const metal::float3x3 axes(frame.axes * float3(turned[0], 0.0F), frame.axes * float3(turned[1], 0.0F), frame.axes[2]);
-    const auto bent = [&](const uint lane) { return wander > 0.0F ? rough(held.site, waves, brownian, branch(seed, 16U + lane)).without_unresolved_variance() * wander : Dual<2>(); };
+    const auto bent = [&](const uint lane)
+                          __attribute__((always_inline)) { return wander > 0.0F ? rough(held.site, waves, brownian, branch(seed, 16U + lane)).without_unresolved_variance() * wander : Dual<2>(); };
     const Dual<2> along = bent(0U);
     const Dual<2> across = bent(1U);
     return {
@@ -553,7 +554,7 @@ inline auto material_fronts::within(const material_nucleation_sites others, cons
         const auto entered = [&](const bool open, const Dual<2> path, const Dual<2> opened) {
             return open ? Front_entry{path * safe_div(1.0F, sites.speed) + opened, path, opened.value, held.element, true} : Front_entry{};
         };
-        const auto read = [&](const material_guide& guide) { return guide.stated() ? max(guide(held.site).without_unresolved_variance(), 0.0F) : Dual<2>(); };
+        const auto read = [&](const material_guide& guide) __attribute__((always_inline)) { return guide.stated() ? max(guide(held.site).without_unresolved_variance(), 0.0F) : Dual<2>(); };
         const Front_entry border = entered(bordered, max(-held.edge, 0.0F), edge_delay);
         const Front_entry stroke = entered(line.stated() && (sites.speed > 0.0F || !line.distance.stated()), read(line.distance), read(line.arrival) * ground.rate);
         const Front_entry first = stroke.open && (!border.open || stroke.arrival.value < border.arrival.value) ? stroke : border;

@@ -52,7 +52,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
     const thread Surface_state& held = bed.state;
     const auto laid = [&] {
         const float worn = metal::max(held.surroundings.worn.value, 0.0F);
-        const auto finished = [&](const Particle_mineral& mineral, const Aggregate_sample& found) {
+        const auto finished = [&](const Particle_mineral& mineral, const Aggregate_sample& found) __attribute__((always_inline)) {
             const shading_surface_properties fresh = mineral.surface;
             const float spread = metal::length(float2(fresh.roughness * fresh.roughness, roughness * roughness));
             const auto dry = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(fresh, metal::sqrt(metal::saturate(spread)), roughness);

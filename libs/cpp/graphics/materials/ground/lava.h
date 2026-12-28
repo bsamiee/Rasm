@@ -46,7 +46,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_lava::operator()(const Surface_state substrate) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_lava::operator()(const Surface_state substrate) const -> Surface_state {
     constexpr float hour = 3600.0F;
     constexpr float apart = 10.0F;
     constexpr float thinnest = 0.4F;
@@ -54,7 +54,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
     constexpr float oxide = 1.6F;
     const Surface_location at = substrate.stock;
     const Heap_reach reach = toe.reach(0.0F);
-    const Heap heap = toes.laid(Heap{}, at, reach, 0U, [&](const Heaped piece, const Dual<2> along, const Dual<2> across) { return toe.section(piece, along, across); });
+    const Heap heap = toes.laid(Heap{}, at, reach, 0U, [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) { return toe.section(piece, along, across); });
     const uint count = heap.shown();
     const uint sheets = heap.sealed(count) ? 0U : 1U;
     const float2 heading = bearing(folds.direction);
@@ -67,7 +67,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         return metal::clamp(hourly - decade * metal::log10(metal::max(hours, 1.0F / hour)), air, metal::max(core, air));
     };
 
-    const auto flowing = [&](const uint index, const Surface_state beneath) -> Surface_state {
+    const auto flowing = [&](const uint index, const Surface_state beneath) __attribute__((always_inline)) -> Surface_state {
         constexpr float cracking = 0.11F;
         constexpr float setting = 0.0779F;
         const bool spread = index < sheets;
@@ -88,7 +88,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
 
         const auto chilled = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(age * (1.0F + crest.value)).rgb) : crust, branch(crust.seed, piece.name));
-        const auto skinned = [&](const Surface_state plate) {
+        const auto skinned = [&](const Surface_state& plate) {
             const Surface_state skin = chilled(plate);
             return skin.with<&Surface_state::surface>(
                 with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide));
@@ -109,7 +109,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Surface_state glowing = cooled >> material_glow{.heat = {.temperature = warm, .ambient = warm}};
         const Surface_state top = glowing.with<&Surface_state::height, &Surface_state::age, &Surface_state::constituent>(glowing.height + roped, age, 0U);
 
-        const auto swelled = [&] {
+        const auto swelled = [&]() __attribute__((always_inline)) {
             const float steepness = safe_div(4.0F * toe.thickness, reach.width);
             const Dual<2> height = beneath.height + swell(at, branch(seed, 2U)) + hidden_toes * 0.5F * toes.depth + at.hidden(hidden_toes * steepness * steepness) + top.height;
             return top.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(at, height, height);

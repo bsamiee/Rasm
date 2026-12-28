@@ -61,12 +61,12 @@ struct Shape_fields {
 
     auto surface(const uint) const -> Field_sample { return Field_sample(); }
 
-    auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const auto turned = [&](const float3 way) { return shading::inverse_rotated(float4(shape.turn), way); };
         const Field_site piece = with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::sides>(
             at, turned(at.point - float3(shape.center)), turned(at.dx), turned(at.dy), metal::array<metal::packed_float3, 2>{});
         const float3 half_size = metal::max(float3(shape.extent), FLT_MIN);
-        const auto shown = [&](const float3 origin, const float3 whole) {
+        const auto shown = [&](const float3 origin, const float3 whole) __attribute__((always_inline)) {
             const float3 share = float3(0.5F, -0.5F, 0.5F) / whole;
             return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(piece, origin + piece.point * share, piece.dx * share, piece.dy * share);
         };
@@ -86,7 +86,7 @@ struct Shape_fields {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cell_site(const Grid grid, const float3 point, const float time, const float interval) -> Field_site {
+[[gnu::always_inline]] static inline auto cell_site(const Grid grid, const float3 point, const float time, const float interval) -> Field_site {
     const float3 reach = metal::select(float3(0.0F), grid.spacing, grid.cells > 1);
     return Field_site(Surface_location{point, float3(reach.x, 0.0F, 0.0F), float3(0.0F, reach.yz)}, time, interval);
 }

@@ -269,7 +269,7 @@ struct Layer_site {
     auto clamped(const float2 at) const -> float4 { return held(site, layer, at); }
 
     auto clamped_linear() const {
-        return [at = site, source = layer](const float2 point) __attribute__((always_inline)) { return at.linear(held(at, source, point)); };
+        return [at = site, source = layer](const float2 point) { return at.linear(held(at, source, point)); };
     }
 
     auto tap(const float2 offset) const -> float4 { return sample(site.position + offset); }
@@ -355,7 +355,7 @@ struct Followed_effect {
         }
     }
 
-    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const {
+    auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const {
         if constexpr (Varied) {
             return fields.scattered(chain, center, axes, sizeof(effect_placement) + first);
         } else {
@@ -431,7 +431,7 @@ inline auto Layer_site<Layer>::alone(const float2 at, const metal::float2x2 spre
         const auto ended = with<&Texture_layer::across, &Texture_layer::down>(layer, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black);
         return Layer_site{with<&Site::bounds>(site, layer.canvas), ended}.soft(at, spread);
     } else {
-        return blurs::gathered([own = *this](const float2 point) __attribute__((always_inline)) { return own.site.linear(own.layer.sample(point)); }, at, spread, site.reads, site.draw());
+        return blurs::gathered([own = *this](const float2 point) { return own.site.linear(own.layer.sample(point)); }, at, spread, site.reads, site.draw());
     }
 }
 
@@ -480,18 +480,18 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
         }
     };
     const Effect_fields fields{site.bounds, site.pixel, placed.time, placed.shutter, textures, content, pictures};
-    const auto share = [&](const float2 place) __attribute__((always_inline)) -> float {
+    const auto share = [&](const float2 place) -> float {
         if constexpr (Varied) {
             return metal::saturate(fields.driven(chain, place, placed).mix);
         } else {
             return metal::saturate(placed.mix);
         }
     };
-    const auto laid = [&](const thread effect_placement& here, const thread Effect& effect) __attribute__((always_inline)) {
+    const auto laid = [&](const thread effect_placement& here, const thread Effect& effect) {
         const float amount = site.touches(site.position, float2(here.spread)) ? metal::saturate(here.mix) : 0.0F;
         const Followed_effect<Effect, Varied, decltype(fields)> element{fields, chain, placed, effect};
         const shading_blend_settings blending = here.blending;
-        const auto in_quad = [&]() __attribute__((always_inline)) {
+        const auto in_quad = [&]() {
             const Altered found = altered(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, Effect_elements{element}, placed.keeps_reach != 0U);
             const auto dissolved = [&] { return float(dissolve_threshold(as_type<uint2>(int2(metal::floor(site.texel()))), 0U) < found.share); };
             const float shown = blending.mode == shading_blend_mode_dissolve ? dissolved() : found.share;
@@ -507,7 +507,7 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
         };
         return metal::quad_any(amount > 0.0F) ? in_quad() : at.center();
     };
-    const auto held = [&](const thread Effect& effect) __attribute__((always_inline)) -> float4 {
+    const auto held = [&](const thread Effect& effect) -> float4 {
         if constexpr (Varied) {
             const auto driven = fields.driven(chain, site.position, Placed_effect<effect_placement, Effect>{placed, effect});
             return laid(driven.placement, driven.effect);

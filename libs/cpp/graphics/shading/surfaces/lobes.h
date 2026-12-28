@@ -132,7 +132,7 @@ struct Mirror_lobe {
             const float3 center = forward(0.5F);
             const float aside = slope_at(0.75F, 0.0F, widths.y / rising, critical - center.x * center.x);
             const float3 middle = safe_normalize(emerging(surface * center));
-            const auto beside = [&](const float3 inside, const float3 way) {
+            const auto beside = [&](const float3 inside, const float3 way) __attribute__((always_inline)) {
                 const float3 out = emerging(surface * inside);
                 return width_over_quartile * metal::dot(out, way) / metal::max(metal::dot(out, middle), narrowest);
             };

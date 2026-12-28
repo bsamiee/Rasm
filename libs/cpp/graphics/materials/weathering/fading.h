@@ -55,7 +55,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto incident_daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
+static inline auto incident_daylight(const Surface_state& held, const float sun, const float lean, const float heading) -> float {
     constexpr float path = 0.4F;
     const Surface_surroundings around = held.surroundings;
     const float3 toward = held.toward(lean, heading);
@@ -73,7 +73,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
     const float light =
         metal::min(years, held.age) * brightness * (1.0F - hidden) * metal::mix(incident_daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, patch, unevenness, seed).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
-    const auto kept = [&](const float lasting) {
+    const auto kept = [&](const float lasting) __attribute__((always_inline)) {
         const float dose = lasting > 0.0F ? light * daylight_year * noticed / material_fading_dose(lasting, filtered) : 0.0F;
         return metal::exp(-dose - rubbing * crown);
     };

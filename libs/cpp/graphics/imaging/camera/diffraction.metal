@@ -58,7 +58,7 @@ template <typename Power>
             metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
     };
     const auto banded = [&](const float middle) {
-        return fold(rounds, 0.0F, [&](const uint round, const float held) {
+        return fold(rounds, 0.0F, [&](const uint round, const float held) __attribute__((always_inline)) {
             const uint4 index = 4U * round + uint4(0U, 1U, 2U, 3U);
             const float4 spread = lanes_of<4, float>([&](const int lane) { return places(index[lane], 1U).square.x; });
             return held + metal::dot(landed(index, middle * (1.0F + star.bandwidth * (spread - 0.5F))), float4(0.25F));

@@ -57,7 +57,7 @@ typedef struct SUBJECT(form) imaging_noise_density {
     float bank PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Height at which the matter has thinned to nothing, 0 to leave it whole");
 #ifdef __METAL_VERSION__
     auto operator()(const float3 place, const metal::float2x2 pixel = metal::float2x2(0.0F)) const -> struct Density_sample;
-    auto shaded(const struct Density_sample here, const float3 toward) const -> float;
+    auto shaded(const struct Density_sample& here, const float3 toward) const -> float;
 #endif
 } imaging_noise_density;
 
@@ -187,8 +187,8 @@ template <typename Table>
         const float3 center = carried(float2(0.0F));
         const auto stepped = [&](const float2 step) { return metal::any(step != 0.0F) ? carried(step) - center : float3(0.0F); };
         const Surface_location still{center, stepped(pixel[0]), stepped(pixel[1])};
-        const auto bent = [&]() __attribute__((always_inline)) {
-            const auto pulled = [&](const uint axis) __attribute__((always_inline)) { return with<&field_noise::seed>(bend, branch(bend.seed, 1U + axis)).share(Field_site(still)); };
+        const auto bent = [&]() {
+            const auto pulled = [&](const uint axis) { return with<&field_noise::seed>(bend, branch(bend.seed, 1U + axis)).share(Field_site(still)); };
             const Dual<2> across = pulled(0U);
             const Dual<2> up = pulled(1U);
             return Surface_location{
@@ -207,7 +207,7 @@ template <typename Table>
     return kept > 0.0F ? formed() : Density_sample{0.0F, 0.0F, height, 0.0F, Surface_location{place, float3(pixel[0], 0.0F), float3(pixel[1], 0.0F)}};
 }
 
-[[gnu::always_inline]] inline auto imaging_noise_density::shaded(const Density_sample here, const float3 toward) const -> float {
+inline auto imaging_noise_density::shaded(const Density_sample& here, const float3 toward) const -> float {
     const auto rise = [&] { return contrast * (noise.share(Field_site(with<&Surface_location::point>(here.place, here.place.point + toward))).value - here.level); };
     return here.kept > 0.0F && metal::any(toward != 0.0F) ? rise() : 0.0F;
 }

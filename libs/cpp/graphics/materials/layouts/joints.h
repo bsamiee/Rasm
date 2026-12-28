@@ -29,7 +29,7 @@ typedef struct SUBJECT(joints) material_joint_line {
     float ruled PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "How far it keeps to the grid the wall was set out on: 0 halfway between the pieces as they came to lie, 1 true, whatever they do beneath it");
 #ifdef __METAL_VERSION__
-    auto across(const Surface_state unit) const -> Dual<2>;
+    auto across(const Surface_state& unit) const -> Dual<2>;
 #endif
 } material_joint_line;
 
@@ -85,9 +85,9 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
 
     MEANING("Bed its mortar was laid in, deeper in one place of a joint than in another") auto laid(const Surface_state held) const -> Surface_state;
 
-    MEANING("Depth of the gap between its mortar and a unit it shrank from") auto shrunk(const Surface_state held) const -> Dual<2>;
+    MEANING("Depth of the gap between its mortar and a unit it shrank from") auto shrunk(const Surface_state& held) const -> Dual<2>;
 
-    MEANING("Color of the batch that filled this joint over the mean of all") auto batched(const Surface_state held) const -> float;
+    MEANING("Color of the batch that filled this joint over the mean of all") auto batched(const Surface_state& held) const -> float;
 #endif
     STAGE
 } material_pointing;
@@ -98,8 +98,8 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
 
 // --- [JOINT_PROFILE]
 
-MEANING("Distance from the middle of the line over half its width, far off where neither a neighbor nor the grid is near") [[gnu::always_inline]] inline auto material_joint_line::across(
-    const Surface_state unit) const -> Dual<2> {
+MEANING("Distance from the middle of the line over half its width, far off where neither a neighbor nor the grid is near") inline auto material_joint_line::across(const Surface_state& unit) const
+    -> Dual<2> {
     constexpr float far = 0x1p20F;
     const Dual<2> between = unit.gap.value > 0.0F ? 0.5F * (unit.gap - max(unit.edge, 0.0F) - unit.edge) : Dual<2>(far);
     const Dual<2> grid = abs(unit.unit.set_out.field());
@@ -151,7 +151,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
 }
 
 [[gnu::always_inline]] inline auto material_joint_filler::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
-    const auto filled = [&] {
+    const auto filled = [&]() __attribute__((always_inline)) {
         const Surface_state bed = section.bedded(held);
         const Surface_state filling =
             second.raised(bed.height)
@@ -168,7 +168,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
         const float2 upright = 2.0F * half_extent.y * float2(along.y, along.x);
         return adhesion.mean(float2(middle.x, -middle.y), metal::float2x2(lengthwise, upright));
     };
-    const auto told = [&] {
+    const auto told = [&]() __attribute__((always_inline)) {
         const float own = strength(held.unit.center, held.unit.half_extent, held.unit.along);
         const float other = held.unit.neighbor.element != 0U ? strength(held.unit.neighbor_center, held.unit.neighbor_half_extent, held.unit.neighbor_along) : own;
         return wall.with<&Surface_state::unit, &Surface_state::pieces>(
@@ -179,7 +179,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
 
 [[gnu::always_inline]] inline auto material_pointing::laid(const Surface_state held) const -> Surface_state {
     constexpr float beside = 0.1F;
-    const auto strayed = [&] {
+    const auto strayed = [&]() __attribute__((always_inline)) {
         const Dual_vector<2, 2> facing = border_normal(held.site, held.edge);
         const float along = run / patch_distance;
         const float across = beside * along;
@@ -191,7 +191,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
     return stray * run > 0.0F ? bed.raised(-strayed()) : bed;
 }
 
-[[gnu::always_inline]] inline auto material_pointing::shrunk(const Surface_state held) const -> Dual<2> {
+inline auto material_pointing::shrunk(const Surface_state& held) const -> Dual<2> {
     constexpr float deep = 8.0F;
     const auto opened = [&] {
         const float rim = safe_div(metal::min(joint.recess, 0.0F), joint.feather);
@@ -203,7 +203,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
     return hairline * parted * run > 0.0F ? opened() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_pointing::batched(const Surface_state held) const -> float {
+inline auto material_pointing::batched(const Surface_state& held) const -> float {
     const auto drawn = [&] {
         const float2 own = float3(held.unit.center).xy;
         const float2 other = float3(held.unit.neighbor_center).xy;
@@ -228,7 +228,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
         const float tone = batched(held);
         return tone != 1.0F ? plain.with<&Surface_state::surface>(recolored(plain.surface, plain.surface.base.rgb * tone)) : plain;
     };
-    const auto worked = [&] {
+    const auto worked = [&]() __attribute__((always_inline)) {
         const auto fallen = [&] {
             const Dual<2> detached = parting > 0.0F ? smootherstep(saturate(held.edge * (1.0F / parting))) : Dual<2>(1.0F);
             const Dual<2> failed = patches(rough(held.site, crumble, hurst, branch(seed, 1U)), missing, 1.0F / farthest_deviation);
@@ -247,7 +247,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
         };
         const Dual<2> drag = pressure.value * mortar.exposure.recess * mortar.aggregate.packing.volume * grain > 0.0F ? tooled() : Dual<2>();
         const Surface_state filling = mixed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(drag);
-        const auto smeared = [&] {
+        const auto smeared = [&]() __attribute__((always_inline)) {
             const Dual<2> thickness = positive_part(rough(held.site, 2.0F * reach, hurst, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach));
             const Dual<2> share = -expm1(thickness * -farthest_deviation);
             const Surface_state residue =
@@ -257,7 +257,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
         const Surface_state face = beside ? smeared() : held;
         return filled ? pointed(face, filling, joint.recess) : face.with<&Surface_state::gap_depth>(0.0F);
     };
-    const auto ribboned = [&] {
+    const auto ribboned = [&]() __attribute__((always_inline)) {
         const Dual<2> cover = shape_coverage((abs(joint.line.across(held)) - 1.0F) * (0.5F * joint.line.width)) * (1.0F - held.surroundings.pierced(joint.line.rise));
         const Surface_state strip = mixed(bed.with<&Surface_state::constituent>(held.constituent + 1U), {.pressed = tooling, .openness = 1.0F, .standing = 0.0F});
         return cover.value > 0.0F ? covered(held, strip, cover).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, held.gap_depth) : held;

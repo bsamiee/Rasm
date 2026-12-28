@@ -41,7 +41,7 @@ public:
 
     auto reach() const -> float { return active() ? inside(0.5F * size, rarest) + 0.5F * size * (1.0F + stray()) : 0.0F; }
 
-    auto lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> struct Chipped;
+    auto lost(const Dual<2> outline, const Dual<2> face, const Surface_location& stock, const uint key) const -> struct Chipped;
 #endif
     WEAR
 } material_chipping;
@@ -57,24 +57,24 @@ struct Chipped {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto border_normal(const Surface_location at, const Dual<2> outline) -> Dual_vector<2, 2> {
+static inline auto border_normal(const Surface_location& at, const Dual<2> outline) -> Dual_vector<2, 2> {
     const float2 transverse(-outline.slope.y, outline.slope.x);
     const float2 along = at.dx.xy * transverse.x + at.dy.xy * transverse.y;
     const float scale = safe_div(wedge(at.dx.xy, at.dy.xy), metal::length_squared(along));
     return varying_direction(planar_normal(at, outline), Dual<2>(0.0F, outline.curvature * (transverse * scale)));
 }
 
-inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> Chipped {
+inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, const Surface_location& stock, const uint key) const -> Chipped {
     const auto broken = [&] {
         const Dual_vector<2, 2> normal = border_normal(stock, outline);
         const Dual<2> jagged = min(rough(stock, size, hurst, branch(key, 1U)) * jag, farthest_deviation * jag);
-        const auto bitten = [&](const Chipped held, const Boolean_element<2> chip) {
+        const auto bitten = [&](const Chipped held, const Boolean_element<2>& chip) {
             const Dual<2> middle = outline - dot(normal, chip.local) * chip.radius + inside(chip.radius, chip.draw.y);
             const Dual<2> attached = shape_coverage(-middle, metal::sqrt(metal::max(middle.slope_variance(), 0.0F)));
             const Dual<2> cut = (1.0F - length_squared(chip.local) + jagged) * (slope * chip.radius);
             return Chipped{max(held.loss, cut * attached), max(held.share, shape_coverage(-cut) * attached)};
         };
-        const auto joined = [&](const Chipped held, const Chipped drawn, const Boolean_level level) {
+        const auto joined = [&](const Chipped& held, const Chipped drawn, const Boolean_level& level) {
             constexpr float straddling = 2.36F;
             const Dual<2> beside = shape_coverage(-outline - nearest * level.radius, straddling * level.radius);
             const Dual<2> attached = gathering > 0.0F ? mix(exp(min(outline, 0.0F) * (1.0F / gathering)), 1.0F, beside) : beside;
@@ -106,7 +106,7 @@ inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, c
     constexpr float lip = 0x1p-4F;
     const float stray = metal::min(metal::max(taken.value, 0.0F), metal::sqrt(taken.variance));
     const float struck = safe_div(stray * stray, stray * stray + taken.variance);
-    const auto bared = [&](const float beyond) { return saturate((taken + beyond) * safe_div(1.0F, lip * 0.5F * size * slope)); };
+    const auto bared = [&](const float beyond) __attribute__((always_inline)) { return saturate((taken + beyond) * safe_div(1.0F, lip * 0.5F * size * slope)); };
     return Chipped{taken, mix(bared(-stray), bared(safe_div(stray, struck) - stray), struck)}.marked(held);
 }
 

@@ -43,10 +43,10 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_metal_leaf::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_metal_leaf::operator()(const Surface_state held) const -> Surface_state {
     constexpr float micrometer = 1.0e-6F;
     constexpr float round_trip = 4.0F * math_tau;
-    const auto laid = [&] {
+    const auto laid = [&]() __attribute__((always_inline)) {
         const Surface_state leaf = recessed(leaves.laid(held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>())));
         const Surface_location stock = leaf.stock;
         const float4 draws = unit_draws(int4(as_type<int>(leaf.element), 0, 0, 0), leaves.seed);

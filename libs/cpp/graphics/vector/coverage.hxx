@@ -41,7 +41,7 @@ struct Pixel_samples {
     static auto down(const uint group) -> float4 { return (float4(row_indices(group)) + 0.5F) / float(height); }
 
     template <typename Word, typename Point>
-    static auto begins(const Point at, const Word row) -> Word {
+    [[gnu::always_inline]] static auto begins(const Point at, const Word row) -> Word {
         const Point shift = Point(metal::reverse_bits(row)) * 0x1p-32F + 0.5F / float(height);
         return Word(metal::clamp(metal::ceil(metal::fma(at, Point(width), -shift)), 0.0F, float(width)));
     }

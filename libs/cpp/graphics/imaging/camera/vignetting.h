@@ -32,7 +32,7 @@ static_assert(sizeof(imaging_vignette) == 448U && alignof(imaging_vignette) == 8
 
 #ifdef __METAL_VERSION__
 [[gnu::always_inline]] inline auto vignette_applied(const float4 color, const Step_site site, const imaging_vignette vignette, const Step_payload payload) -> float4 {
-    const auto fitted = [&] {
+    const auto fitted = [&]() __attribute__((always_inline)) {
         const float2 stated = vignette.window;
         const float2 window = metal::select(float2(1.0F), stated, stated > 0.0F) * site.extent / (0.5F * metal::length(site.extent));
         imaging_lens held = vignette.lens;

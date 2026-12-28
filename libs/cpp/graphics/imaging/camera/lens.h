@@ -320,7 +320,7 @@ static inline auto opening_light(
 }
 
 [[gnu::always_inline]] static inline auto opening_glass(const metal::texture2d<float, metal::access::sample> opening, const float circumradius) {
-    return [=](const float2 point, const float spacing) __attribute__((always_inline)) {
+    return [=](const float2 point, const float spacing) {
         constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
         const float across = 0.5F / circumradius;
         const float deviation = metal::rsqrt(12.0F) * across * spacing * float(uint(imaging_lens_opening_side));
@@ -349,7 +349,7 @@ template <typename Glass>
                bent = metal::any(field != 0.0F) && (pupil.coma != 0.0F || pupil.astigmatism != 0.0F),
                passed = iris_cat_eye(pupil.iris, pupil.barrel * (turn * field), pupil.around()),
                behind = pupil.channels(),
-               before = pupil.channels(-1.0F)](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F) __attribute__((always_inline)) -> float4 {
+               before = pupil.channels(-1.0F)](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F) -> float4 {
         const float4 channels = side < 0.0F ? before : behind;
         const float4 seen = radii * channels;
         const float4 covered = area * seen * seen;
@@ -357,11 +357,11 @@ template <typename Glass>
         const float aberration = pupil.aberration(side);
         const float spacing = 1.0F / metal::max(seen.a, FLT_MIN);
         const float2 at = turn * (sign * offset);
-        const auto middle = [&] {
+        const auto middle = [&]() __attribute__((always_inline)) {
             const float4 height = imaging_lens_pupil::height(metal::sqrt(metal::min((1.0F - hole) / covered, 1.0F)), aberration);
             return metal::max(safe_div(height * height - hole, float4(1.0F - hole), float4(1.0F)), 0.0F) * metal::select(float4(1.0F), glass(float2(0.0F), spacing), covered > 1.0F);
         };
-        const auto around = [&](const float2 landed) __attribute__((always_inline)) {
+        const auto around = [&](const float2 landed) {
             const float2 shape = outline(landed);
             const float2 across = metal::abs((safe_normalize(landed * axes) * axes) * turn);
             const float ramp = softness + (round ? 1.0F : across.x + across.y);

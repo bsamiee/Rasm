@@ -240,7 +240,7 @@ static_assert(sizeof(imaging_paper_sheet) == 256U && alignof(imaging_paper_sheet
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto tooth_of(const imaging_paper_stock stock, const metal::texture2d<float> heights, const float2 point, const float texel, const shading_random_seed draw) -> Paper_relief {
+static inline auto tooth_of(const imaging_paper_stock& stock, const metal::texture2d<float> heights, const float2 point, const float texel, const shading_random_seed draw) -> Paper_relief {
     const metal::float2x2 along = rotation(-stock.grade.grain);
     const auto own = with<&shading_paper_tooth::seed>(stock.tooth, stock.tooth.seed + as_type<uint>(draw.seed) + draw.draw + draw.stream);
     const Paper_relief laid = own(along * point, along * texel, heights);

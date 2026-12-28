@@ -416,7 +416,7 @@ struct Ornament {
             const int2 address = closed ? pattern.lattice.wrapped(site + place.part + step) : int2(0);
             return Laid_piece{closed ? laid.placed(tiled + moved + cell * float2(step) + float2(piece.middle)) : float2(0.0F), address};
         };
-        const Found found = fold(Steps<2U>(held ? strap.stray > 0.0F ? 2U : 1U : 0U), Found{}, [&](const uint index, const Found before) __attribute__((always_inline)) {
+        const Found found = fold(Steps<2U>(held ? strap.stray > 0.0F ? 2U : 1U : 0U), Found{}, [&](const uint index, const Found before) {
             const float2 shift = index > 0U && before.met.near_distance < INFINITY ? view.strap.stray * told_by(before.met, before.met.left, strap.seed, copied).strayed : float2(0.0F);
             return Found{walked(pattern, view, drawn.value() - moved - shift, site + place.part, uint2(bucket)), shift};
         });
@@ -569,15 +569,15 @@ private:
         return (share < 0.0F && band.from.joint == shading_ornament_joint_round) || (share > 1.0F && band.to.joint == shading_ornament_joint_round);
     }
 
-    [[gnu::always_inline]] auto walked(const Repeating_pattern pattern, const View view, const float2 point, const int2 site, const uint2 place) const -> Met {
+    auto walked(const Repeating_pattern& pattern, const View& view, const float2 point, const int2 site, const uint2 place) const -> Met {
         constexpr float overlap = 0x1p-14F;
         constexpr float nearness = 0.125F;
         const shading_ornament_strap strap = view.strap;
         const shading_ornament_bucket named = row<shading_ornament_bucket>(sizeof(shading_ornament_rows), place.y * rows.side + place.x);
-        const auto visited = [&](const uint index, const Met held) __attribute__((always_inline)) {
+        const auto visited = [&](const uint index, const Met held) {
             const Entry entry = unpacked(row<uint>(rows.entries, named.first + index));
             const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, entry.band);
-            const auto measured = [&]() __attribute__((always_inline)) {
+            const auto measured = [&]() {
                 const Line line = line_at(entry, view, point);
                 const auto owned = [&](const shading_ornament_end end, const float2 joint, const float2 away, const float inside) {
                     const float2 inward(end.inward);
@@ -625,8 +625,8 @@ private:
         const Line line = line_at(entry, view, point);
         const float half_width = half_width_at(band, strap, line.share) + shift;
         const Dual<2> across = line.length > 0.0F ? -line.side.measured(at) : Dual<2>();
-        const auto turned = [&](const Edges held, const shading_ornament_end end, const float2 joint, const float2 away, const bool last) __attribute__((always_inline)) {
-            const auto rounded = [&]() __attribute__((always_inline)) {
+        const auto turned = [&](const Edges& held, const shading_ornament_end end, const float2 joint, const float2 away, const bool last) {
+            const auto rounded = [&]() {
                 const float2 inward(end.inward);
                 const float2 into = metal::dot(away, inward) < 0.0F ? -inward : inward;
                 const float turn = wedge(away, into);
@@ -635,7 +635,7 @@ private:
                 const float inner = metal::min(strap.inner, metal::max(most - half_width, 0.0F));
                 const float outer = metal::min(strap.outer, most + half_width);
                 const bool left = (turn > 0.0F) != last;
-                const auto arced = [&](const Dual<2> edge, const float inset, const float radius, const float side) __attribute__((always_inline)) {
+                const auto arced = [&](const Dual<2> edge, const float inset, const float radius, const float side) {
                     const float2 center = joint + into * (inset / slope);
                     return radius > 0.0F && metal::dot(point - center, away) < 0.0F ? (length(at - center) - radius) * side : edge;
                 };
@@ -659,7 +659,7 @@ private:
         };
     }
 
-    [[gnu::always_inline]] static auto raised(const Laid strand, const View view) -> Dual<2> {
+    static auto raised(const Laid& strand, const View view) -> Dual<2> {
         const shading_ornament_strap strap = view.strap;
         const float inverse = safe_div(1.0F, strand.half_width);
         const auto rolled = [&] {
@@ -739,7 +739,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float period) const -> Border_place {
+inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float period) const -> Border_place {
     struct Side {
         Dual<2> depth;
         Dual<2> along MEANING("Way from its middle, clockwise");

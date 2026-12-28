@@ -78,7 +78,7 @@ typedef struct SUBJECT(form) material_glass_forming {
     uint32_t seed SEED("Draw of the sheet or the disc");
 #ifdef __METAL_VERSION__
     auto guide(const Surface_location at) const -> Strand_guide;
-    auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
+    auto operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_glass_forming;
 
@@ -88,7 +88,7 @@ typedef struct SUBJECT(relief) material_glass_roller {
     float girth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Travel of the sheet over one turn of the roller, 0 where no joint shows") USUAL(0.3F, 1.5F);
     float joint PARAMETER(parameter_unit_meter, -0.002F, 0.002F, "Height of the line the joint of the engraving prints once a turn") USUAL(-0.0001F, 0.0001F);
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
+    auto operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_glass_roller;
 
@@ -98,7 +98,7 @@ typedef struct SUBJECT(light) material_glass_trails {
     float sway PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a thread from its line") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length over which it strays") USUAL(0.02F, 0.2F);
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
+    auto operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_glass_trails;
 
@@ -134,7 +134,7 @@ typedef struct ROLE(substance, 0.5F) SUBJECT(form) material_glass {
     float cavity PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Gas between a pane laid in front and what stands behind it, 0 where it lies on it") USUAL(0.0F, 0.02F);
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<shading_pattern_steps, 3>;
-    auto dyed(const Surface_state held) const -> material_constituent;
+    auto dyed(const Surface_state& held) const -> material_constituent;
     auto stacked(const Surface_state held, const float depth) const -> struct Glass_stack;
 #endif
     STAGE
@@ -197,7 +197,7 @@ inline auto material_glass_forming::guide(const Surface_location at) const -> St
     return radius > 0.0F ? spun() : straight_guide(at, direction);
 }
 
-[[gnu::always_inline]] inline auto material_glass_forming::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+inline auto material_glass_forming::operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2> {
     const Strand_guide path = guide(at);
     const auto middle = [&] {
         const auto torn = [&] {
@@ -229,7 +229,7 @@ inline auto material_glass_forming::guide(const Surface_location at) const -> St
 
 // --- [IMPRESSED_FIGURES]
 
-[[gnu::always_inline]] inline auto material_glass_roller::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+inline auto material_glass_roller::operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2> {
     const float blunted = chill * safe_div(figure.pitch.x * figure.pitch.x, 16.0F * metal::abs(figure.depth));
     const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + blunted);
     const Dual<2> engraved = filled_in(at, period, figure.corners.first);
@@ -242,7 +242,7 @@ inline auto material_glass_forming::guide(const Surface_location at) const -> St
     return girth > 0.0F && joint != 0.0F ? engraved + printed() : engraved;
 }
 
-[[gnu::always_inline]] inline auto material_glass_trails::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+inline auto material_glass_trails::operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2> {
     const auto laid = [&] {
         const Surface_location swayed = sway > 0.0F ? at.moved(float3(bearing(threads.orientation + M_PI_2_F), 0.0F), undulation(at, float3(reach), threads.seed) * sway) : at;
         const Strand_guide path = straight_guide(swayed, 0.0F, period);
@@ -263,7 +263,7 @@ inline auto material_glass::spacings() const -> metal::array<shading_pattern_ste
     };
 }
 
-[[gnu::always_inline]] inline auto material_glass::dyed(const Surface_state held) const -> material_constituent {
+inline auto material_glass::dyed(const Surface_state& held) const -> material_constituent {
     const float4 draw = unit_draws(held.unit.own.element, seed, 1U);
     const Steps<field_rows_limit> colors(palette.count);
     const auto weight = [&](const uint index) { return palette.first[index].share; };
@@ -281,7 +281,7 @@ inline auto material_glass::spacings() const -> metal::array<shading_pattern_ste
     const float left = metal::max(depth - (side > 0U ? 0.0F : worn), 0.0F);
     const material_constituent cut = dyed(held);
     const material_constituent near = sheet.zoning.active(left) ? sheet.zoning.dispersed(held, cut, left) : cut;
-    return fold(Steps<count>(), Glass_stack{.taken = worn}, [&](const uint index, const Glass_stack before) {
+    return fold(Steps<count>(), Glass_stack{.taken = worn}, [&](const uint index, const Glass_stack before) __attribute__((always_inline)) {
         const uint place = side > 0U ? count - 1U - index : index;
         const material_constituent medium = place > 0U ? plies[place - 1U].medium.solved() : near;
         const float whole = place > 0U ? plies[place - 1U].thickness : depth;
@@ -337,7 +337,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
     const auto own = with<&material_glass_forming::seed>(forming, forming.seed ^ piece);
     const float depth = sheet.thickness + (rim > 0.0F ? unit_coverage(-held.edge - rim, 0.5F * rim).value * rim_depth : 0.0F);
     const float share = safe_div(depth, fold(Steps<material_glass_plies>(), depth, [&](const uint index, const float sum) { return sum + plies[index].thickness; }));
-    const auto formed = [&](const Surface_state at) {
+    const auto formed = [&](const Surface_state& at) {
         const Glass_stack stack = stacked(at, depth);
         const float thickness = stack.body.share;
         const float drawn = forming.radius > 0.0F ? math_tau * own.guide(at.stock).along.value + M_PI_2_F : forming.direction;
@@ -375,7 +375,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
 }
 
 [[gnu::always_inline]] inline auto material_wires::operator()(const Surface_state held) const -> Surface_state {
-    const auto meshed = [&] {
+    const auto meshed = [&]() __attribute__((always_inline)) {
         const float reach = 4.0F * net.ways.first[0].pitch;
         const Dual<2> dragged = material_roughness{.amplitude = stray, .wavelength = reach, .hurst = 2.0F, .ductility = 1.0F}(held.stock, net.seed);
         const Interlacing_sample seen = net(held.stock.moved(float3(1.0F, 1.0F, 0.0F), dragged), held.period);
@@ -387,7 +387,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
 }
 
 [[gnu::always_inline]] inline auto material_fluorescence::operator()(const Surface_state held) const -> Surface_state {
-    const auto glowing = [&] {
+    const auto glowing = [&]() __attribute__((always_inline)) {
         const auto& surface = held.surface;
         const float index = metal::max(surface.ior, 1.0F);
         const float cone = 1.0F - metal::sqrt(metal::max(1.0F - 1.0F / (index * index), 0.0F));

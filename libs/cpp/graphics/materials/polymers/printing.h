@@ -100,7 +100,7 @@ static inline auto terraced(const Dual<2> across, const float layer, const float
         const Dual<2> own = offset(line);
         return (share.value > 0.0F ? mix(own, offset(line + metal::sign(side.value)), share) : own) * frequency_clamp(pixel / pitch);
     };
-    const auto rung = [&] {
+    const auto rung = [&]() __attribute__((always_inline)) {
         const Dual<2> since = path.along - metal::floor(path.along.value / lap) * lap;
         const Dual<2> swing = exp(since * (-1.0F / ringing.decay)) * ringing.height;
         const float seen = frequency_clamp(pixel / ringing.wavelength);

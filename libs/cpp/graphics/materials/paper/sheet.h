@@ -33,11 +33,11 @@ typedef struct SUBJECT(pattern) material_mold {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of that sheet");
     float deckle PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance over which pulp that crept under the deckle thins out, 0 for a cut edge") USUAL(0.002F, 0.015F);
 #ifdef __METAL_VERSION__
-    static auto relief(const material_interlacing laid, const Surface_location at, const Pattern_period period) -> Dual<2>;
+    static auto relief(const material_interlacing laid, const Surface_location& at, const Pattern_period period) -> Dual<2>;
 
     auto bounded() const -> bool { return size.x > 0.0F && size.y > 0.0F; }
 
-    auto rim(const Surface_location at, const uint field) const -> Dual<2>;
+    auto rim(const Surface_location& at, const uint field) const -> Dual<2>;
 #endif
 } material_mold;
 
@@ -105,7 +105,7 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
 
 // --- [MOLD]
 
-[[gnu::always_inline]] inline auto material_mold::relief(const material_interlacing laid, const Surface_location at, const Pattern_period period) -> Dual<2> {
+inline auto material_mold::relief(const material_interlacing laid, const Surface_location& at, const Pattern_period period) -> Dual<2> {
     constexpr float distant = 64.0F;
     const auto settled = [&] {
         const float span = distant * fold(Steps<field_rows_limit>(laid.ways.count), 0.0F, [&](const uint way, const float widest) { return metal::max(widest, laid.ways.first[way].pitch); });
@@ -114,11 +114,12 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
     return laid.ways.count > 0U ? laid(at, period).height - settled() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_mold::rim(const Surface_location at, const uint field) const -> Dual<2> {
+inline auto material_mold::rim(const Surface_location& at, const uint field) const -> Dual<2> {
     constexpr float raggedness = 0.3F;
     constexpr float tongue = 6.0F;
     constexpr float torn = 0.75F;
-    const auto beyond = [&](const int axis) { return abs(plane_axis(at, axis == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F)) - float2(center)[axis]) - 0.5F * float2(size)[axis]; };
+    const auto beyond = [&](const int axis)
+                            __attribute__((always_inline)) { return abs(plane_axis(at, axis == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F)) - float2(center)[axis]) - 0.5F * float2(size)[axis]; };
     const Dual<2> cut = max(beyond(0), beyond(1));
     return deckle > 0.0F ? cut + rough(at, float3(tongue * deckle), torn, field) * (raggedness * deckle) : cut;
 }
@@ -157,10 +158,10 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
     };
 
     const Strewn_sheet plain{.light = {{shading::layer_light(pulps[0]), shading::layer_light(pulps[1])}}, .element = web.coverage() > 0.5F ? web.element : held.element};
-    const Strewn_sheet strewn = fold(Steps<field_rows_limit>(inclusions.count), plain, [&](const uint index, const Strewn_sheet before) {
+    const Strewn_sheet strewn = fold(Steps<field_rows_limit>(inclusions.count), plain, [&](const uint index, const Strewn_sheet before) __attribute__((always_inline)) {
         const material_paper_inclusion own = inclusions.first[index];
         const auto strands = with<&material_strands::seed>(own.strands, branch(own.strands.seed, branch(seed, 3U + index)));
-        const auto laid = [&]() -> Strewn_sheet {
+        const auto laid = [&]() __attribute__((always_inline)) -> Strewn_sheet {
             const Strand_sample found = strands.sampled<4U * material_strand_visits>(run);
             const float covered = found.coverage();
             const Pigment matter = Pigment::from(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth));
@@ -193,7 +194,7 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
 
 [[gnu::always_inline]] inline auto material_paper_coating::operator()(const Surface_state held) const -> Surface_state {
     constexpr float farthest = 32.0F;
-    const auto coated = [&] {
+    const auto coated = [&]() __attribute__((always_inline)) {
         const float depth = weight / density;
         const auto bridged = [&] {
             const Dual<2> fill = laid_over(held, material_film{.thickness = depth, .filling = reach}).level.without_unresolved_variance() - held.coat.without_unresolved_variance();
@@ -206,7 +207,7 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
         const Dual<2> left = standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth) * (1.0F - held.surroundings.bared(laid));
         const Dual<2> face = added(held.height, left, -1.0F);
         const float covered = metal::saturate(2.0F * left.value / depth);
-        const auto lit = [&](const float thick) { return shading::layer_light(Pigment::from(float3(color), scattering) * (density * thick)); };
+        const auto lit = [&](const float thick) __attribute__((always_inline)) { return shading::layer_light(Pigment::from(float3(color), scattering) * (density * thick)); };
         const shading::Sheet layer = lit(left.value);
         const shading::Sheet front = laid_over(layer, shading::sheet_light(held.surface));
         const float4 beneath = held.surface.fluorescence;

@@ -139,13 +139,13 @@ struct Terrazzo_floor {
     const bool slabs = paving < mixes.count && !mixes.first[paving].matrix.body.stated();
     const uint pointing = slabs && !divided ? row_where(mixes, [&](const uint at) { return at > paving && mixes.first[at].matrix.body.stated() && mixes.first[at].fits(own); }) : mixes.count;
 
-    const auto parted = [](const Surface_state bed) { return bed.with<&Surface_state::pieces>(bed.pieces.parted(bed.unit.piece(bed.edge))); };
-    const auto jointed = [&](const Surface_state piece) { return material_joint{}.bedded(piece); };
-    const auto dated = [&](const uint mix, const Dual<2> edge, const Surface_state face) {
+    const auto parted = [](const Surface_state& bed) { return bed.with<&Surface_state::pieces>(bed.pieces.parted(bed.unit.piece(bed.edge))); };
+    const auto jointed = [&](const Surface_state& piece) { return material_joint{}.bedded(piece); };
+    const auto dated = [&](const uint mix, const Dual<2> edge, const Surface_state face) __attribute__((always_inline)) {
         const float age = mix < mixes.count ? mixes.first[mix].age : 0.0F;
         return face.with<&Surface_state::edge, &Surface_state::age>(edge, age > 0.0F ? metal::min(age, held.age) : held.age);
     };
-    const auto barred = [&](const uint strip, const uint mix, const Surface_state piece) {
+    const auto barred = [&](const uint strip, const uint mix, const Surface_state piece) __attribute__((always_inline)) {
         const auto firm = [&] {
             const material_terrazzo_mix beside = mixes.first[mix];
             return beside.chips.hardness(beside.matrix.body.resistance(held.hardness).value);
@@ -157,16 +157,19 @@ struct Terrazzo_floor {
     const Terrazzo_floor figured = fold(
         Steps<field_rows_limit>(paving),
         Terrazzo_floor{panel},
-        [&](const uint index, const Terrazzo_floor& before) {
+        [&](const uint index, const Terrazzo_floor& before) __attribute__((always_inline)) {
             const material_terrazzo_mix mixed = mixes.first[index];
-            const auto inlaid = [&] {
+            const auto inlaid = [&]() __attribute__((always_inline)) {
                 const uint strip = mixed.outline > 0.0F ? strip_of(0U, uint2(mixed.kind)) : strips.count;
                 const bool bent = strip < strips.count;
                 const Surface_state piece = mixed.drawn(held, own, bent ? mixed.outline : 0.0F);
                 const Dual<2> inside = unit_coverage(piece.edge);
                 const Dual<2> reached = shape_coverage(piece.edge - piece.gap);
-                const Terrazzo_floor made = before.joined(before.bare * inside, [&] { return dated(index, piece.edge, mixed.filled(bent ? parted(piece) : piece, max(piece.edge, before.border))); })
-                                                .joined(before.bare * (reached - inside), [&] { return barred(strip, index, piece); });
+                const Terrazzo_floor made =
+                    before
+                        .joined(
+                            before.bare * inside, [&]() __attribute__((always_inline)) { return dated(index, piece.edge, mixed.filled(bent ? parted(piece) : piece, max(piece.edge, before.border))); })
+                        .joined(before.bare * (reached - inside), [&]() __attribute__((always_inline)) { return barred(strip, index, piece); });
                 return with<&Terrazzo_floor::bare, &Terrazzo_floor::border>(made, before.bare * (1.0F - reached), max(before.border, piece.gap - piece.edge));
             };
             return mixed.figure.stated() ? inlaid() : before;
@@ -175,15 +178,15 @@ struct Terrazzo_floor {
 
     const Dual<2> area = unit_coverage(panel.edge);
     const Dual<2> joint = panel.gap.value > 0.0F ? figured.bare * (1.0F - area) : Dual<2>();
-    const auto laid = [&](const uint mix, const Surface_state bed) {
-        const auto poured = [&] {
+    const auto laid = [&](const uint mix, const Surface_state bed) __attribute__((always_inline)) {
+        const auto poured = [&]() __attribute__((always_inline)) {
             const material_terrazzo_mix mixed = mixes.first[mix];
             return dated(mix, panel.edge, mixed.filled(bed, max(bed.edge, figured.border)));
         };
         return mix < mixes.count ? poured() : panel;
     };
-    const Terrazzo_floor paved = figured.joined(figured.bare * area, [&] { return laid(paving, divided || slabs ? parted(panel) : panel); });
-    const Surface_state whole = paved.joined(joint, [&] { return divided ? barred(divider, paving, panel) : laid(pointing, jointed(panel)); }).face;
+    const Terrazzo_floor paved = figured.joined(figured.bare * area, [&]() __attribute__((always_inline)) { return laid(paving, divided || slabs ? parted(panel) : panel); });
+    const Surface_state whole = paved.joined(joint, [&]() __attribute__((always_inline)) { return divided ? barred(divider, paving, panel) : laid(pointing, jointed(panel)); }).face;
     const bool open = joint.value > Terrazzo_floor::least && !divided && pointing >= mixes.count;
     return pierced(recessed(whole.with<&Surface_state::gap_depth>(open ? panel.gap_depth : 0.0F)));
 }

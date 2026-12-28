@@ -45,7 +45,7 @@ typedef struct SUBJECT(form) material_wafer {
     float twin PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Mean breadth of a twin band") USUAL(0.0003F, 0.003F);
     uint32_t seed SEED("Draw of the films and crystals");
 #ifdef __METAL_VERSION__
-    auto etched(const Surface_location at, const uint cell) const -> float;
+    auto etched(const Surface_location& at, const uint cell) const -> float;
     auto reflected(const float coating, const float etching, const float ambient) const -> float3;
 #endif
 } material_wafer;
@@ -107,11 +107,11 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
 
 // --- [CRYSTAL_AND_FILM]
 
-[[gnu::always_inline]] inline auto material_wafer::etched(const Surface_location at, const uint cell) const -> float {
+inline auto material_wafer::etched(const Surface_location& at, const uint cell) const -> float {
     constexpr float uneven_bands = 0.8F;
     const material_crystals block{.confluent = 1U, .seed = branch(seed, cell)};
-    const auto lying = [&](const float draw) { return metal::saturate(texture + crystal_spread * normal_quantile(draw)); };
-    const auto share = [&](const Crystallite grain) {
+    const auto lying = [&](const float draw) __attribute__((always_inline)) { return metal::saturate(texture + crystal_spread * normal_quantile(draw)); };
+    const auto share = [&](const Crystallite& grain) {
         const float4 draw = unit_draws(grain.key, 1U);
         const auto banded = [&] {
             const Lamella band = grain.lamella(float3(bearing(M_PI_F * draw.x), 0.0F) * grain.frame, twin, uneven_bands, 0.0F, at);
@@ -128,7 +128,7 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
             at,
             Crystal_setting{float3(0.0F, 0.0F, 1.0F)},
             texture,
-            [&](const float before, const Crystallite grain, const Dual<2> cover) { return metal::mix(before, share(grain), cover.value); });
+            [&](const float before, const Crystallite& grain, const Dual<2> cover) { return metal::mix(before, share(grain), cover.value); });
     };
     return crystal.size > 0.0F && crystal_spread > 0.0F ? sawn() : texture;
 }
@@ -190,7 +190,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
         const auto conductor = material_constituent{.color = float3(ribbon.color) * passed * stained, .metalness = 1.0F, .roughness = ribbon.roughness}.surface();
         return before.replaced(conductor, cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
     };
-    const auto celled = [&] {
+    const auto celled = [&]() __attribute__((always_inline)) {
         const float side = metal::max(extent.x, extent.y);
         const float drift = wafer.film_drift > 0.0F && side > 0.0F ? rough<2U>(at, patch_wavelength * side, brownian, branch(branch(wafer.seed, cell), 4U)).value : 0.0F;
         const float coating = wafer.film * metal::max(1.0F + wafer.film_spread * normal_quantile(draw.y) + wafer.film_drift * drift, 0.0F);

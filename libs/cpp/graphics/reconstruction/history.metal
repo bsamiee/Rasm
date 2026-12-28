@@ -73,7 +73,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     const float3 axis = facing(int2(0));
     const float rough = metal::saturate(read_or(roughness, id, float4(0.0F)).r);
     const float follows = (1.0F - rough) * (metal::sqrt(1.0F - rough) + rough);
-    const auto strength = [&](const metal::texture2d<float, metal::access::read> albedo) { return metal::dot(read_or(albedo, id, float4(0.0F)).rgb, float3(1.0F)); };
+    const auto strength = [&](const metal::texture2d<float, metal::access::read> albedo) __attribute__((always_inline)) { return metal::dot(read_or(albedo, id, float4(0.0F)).rgb, float3(1.0F)); };
     const bool mirrors = surface && !metal::is_null_texture(reflections) && follows * strength(specular) >= strength(diffuse);
     const auto bend = [&](const int2 step) {
         const float3 along = world_point(camera, steady + float2(step), metal::min(distance(step), depth_background_limit)) - world;
@@ -128,9 +128,8 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
         return float4(light.rgb - apart.rgb, light.a) / reflectance(scattered, mirrored);
     };
     const auto here = [&](const metal::texture2d<float, metal::access::read> plane) { return read_or(plane, id, float4(0.0F)); };
-    const auto around = [&](const metal::texture2d<float, metal::access::read> plane) {
-        return metal::is_null_texture(plane) ? metal::array<float4, 9>{} : clamped_window(plane, int2(id), plane.read(id));
-    };
+    const auto around = [&](const metal::texture2d<float, metal::access::read> plane)
+                            __attribute__((always_inline)) { return metal::is_null_texture(plane) ? metal::array<float4, 9>{} : clamped_window(plane, int2(id), plane.read(id)); };
     const auto window = [&] {
         const auto light = around(current);
         const auto apart = around(reflected);

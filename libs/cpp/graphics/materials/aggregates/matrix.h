@@ -28,7 +28,7 @@ struct Particle_bed {
     Dual<2> covered MEANING("Share of the face its skin still closes over the bodies, 0 where they lie bare to the depth washed around them") = 0.0F;
     float3 host MEANING("Dry color of the matter bodies lie in, without its skin and the tone between its grains") = state.surface.base.rgb;
 
-    auto surface() const -> Surface_state { return state.raised(grains); }
+    [[gnu::always_inline]] auto surface() const -> Surface_state { return state.raised(grains); }
 };
 
 struct Matrix_face {
@@ -93,7 +93,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
     constexpr float steadiness = 3.0F;
     constexpr uint speckles = 4U;
     const Surface_location at = held.stock;
-    const auto set = [&]() -> Particle_bed {
+    const auto set = [&]() __attribute__((always_inline)) -> Particle_bed {
         const bool closed = skin.thickness > 0.0F;
         const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
         const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F) ? self_affine(at, float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands<>{};

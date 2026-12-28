@@ -121,7 +121,7 @@ typedef struct vector_medium {
     float sides PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pressure lost at the sides of a mark, as a round brush presses hardest in its middle, so a dry stroke opens from there");
     uint32_t seed SEED("Draw of the point's face");
 #ifdef __METAL_VERSION__
-    [[gnu::always_inline]] auto face(const Page_place place, const uint stroke) const -> Paper_relief {
+    auto face(const Page_place place, const uint stroke) const -> Paper_relief {
         constexpr float persistence = 0.5F;
         constexpr float lacunarity = 2.03F;
         const auto grained = [&] {
@@ -130,7 +130,7 @@ typedef struct vector_medium {
         return grain > 0.0F ? grained() : Paper_relief{};
     }
 
-    [[gnu::always_inline]] auto deposit(const Pen_place pen, const Paper_relief relief) const -> Deposit {
+    auto deposit(const Pen_place pen, const Paper_relief& relief) const -> Deposit {
         constexpr float rarest = 0x1p-24F;
         constexpr float meters = 1.0e-6F;
         const float outward = 1.0F - metal::saturate(safe_div(pen.inside(), pen.half_width));
@@ -158,7 +158,7 @@ typedef struct vector_medium {
         return {pigment * film * touched * (rim > 0.0F ? carried() : 1.0F), water * film * touched, load, touched};
     }
 
-    [[gnu::always_inline]] auto laid(const vector_page page, const Pen_place pen, const Page_place flat, const uint stroke, const metal::texture2d<float> heights) const -> Deposit {
+    auto laid(const vector_page page, const Pen_place& pen, const Page_place& flat, const uint stroke, const metal::texture2d<float> heights) const -> Deposit {
         const Page_place followed = pen.stroke();
         const Page_place under = page.under(followed, flat);
         return deposit(pen, leaned(page.tooth(under.at, under.step, heights), tilt_reach * pen.drawing.onto(under, pen.lean)) + face(followed, stroke));

@@ -104,7 +104,7 @@ constant bool material_has_losses [[function_constant(3)]];
         held.height + body, held.coat + cut, held.pieces.raised(-metal::max(loss.value, 0.0F)), held.taken.field() + loss);
 }
 
-static inline auto bury(const Dual<2> ground, const Dual<2> bed, const Dual<2> loose, device Surface_state& after) -> void {
+static inline auto bury(const Dual<2>& ground, const Dual<2> bed, const Dual<2> loose, device Surface_state& after) -> void {
     const Dual<2> face = after.coat;
     const Dual<2> foot = after.bed;
     const Differential overburden = after.overburden;
@@ -119,9 +119,9 @@ static inline auto bury(const Dual<2> ground, const Dual<2> bed, const Dual<2> l
 
 // --- [PLACES]
 
-static inline auto sunk(const Surface_location at, const Dual<2> depth) -> Surface_location { return at.moved(-at.normal(), depth); }
+static inline auto sunk(const Surface_location& at, const Dual<2> depth) -> Surface_location { return at.moved(-at.normal(), depth); }
 
-static inline auto carried(const Surface_location at, const Surface_location from, const Surface_location into) -> Surface_location {
+static inline auto carried(const Surface_location& at, const Surface_location& from, const Surface_location& into) -> Surface_location {
     const auto turned = [&] {
         const metal::float3x3 turn = surface_axes(into) * metal::transpose(surface_axes(from));
         return (turn * at.shifted(-from.point)).shifted(into.point);
@@ -159,7 +159,7 @@ struct Stage_history {
         return opened.with<&Surface_state::surroundings, &Surface_state::stock>(around, later.value > 0.0F ? sunk(held.stock, later) : held.stock);
     }
 
-    [[gnu::always_inline]] auto settle(const Surface_location stock, const Dual<2> ground, const Surface_location given, device Surface_state& after) const -> void {
+    auto settle(const Surface_location& stock, const Dual<2> ground, const Surface_location& given, device Surface_state& after) const -> void {
         const Dual<2> coat = after.coat;
         const auto leveled = [&] {
             const Dual<2> height = after.height;

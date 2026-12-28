@@ -73,7 +73,7 @@ static inline auto softened(const metal::texture2d<float, metal::access::sample>
     return blurs::softened(blurs::Overlapping_levels{picture, extent}, uv * extent, float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp);
 }
 
-static inline auto settled_debris(const imaging_scan_debris debris, const float2 point, const float texel, const uint field) -> float {
+[[gnu::always_inline]] static inline auto settled_debris(const imaging_scan_debris debris, const float2 point, const float texel, const uint field) -> float {
     const auto settled = [&](const imaging_scattered_marks marks, const uint stream) { return scattered(marks, point, texel, branch(field, stream)).covered; };
     return metal::max3(settled(debris.dust, 9U), settled(debris.hairs, 10U), settled(debris.flakes, 17U));
 }

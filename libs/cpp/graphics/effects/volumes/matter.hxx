@@ -141,7 +141,7 @@ struct Volume_spans {
 
     static constexpr constant float focus = 0.0F;
 
-    [[gnu::always_inline]] auto joined(const uint row, const shading::Ray_interval span) const -> Volume_spans {
+    auto joined(const uint row, const shading::Ray_interval span) const -> Volume_spans {
         const auto longer = [&] {
             Volume_spans next = *this;
             next.held[count] = span;
@@ -153,7 +153,7 @@ struct Volume_spans {
     }
 
     template <typename Step, typename State>
-    auto over(const State start, const Step step) const -> State {
+    [[gnu::always_inline]] auto over(const State start, const Step step) const -> State {
         return fold(Steps<volume_most_crossed>(count), start, [&](const uint index, const State state) { return step(held[index], state); });
     }
 
@@ -181,7 +181,7 @@ struct Volume_spans {
         return metal::isfinite(around.above.x) ? metal::fma((shared - around.below.y) / step.y, step.x, around.below.x) : around.below.x;
     }
 
-    [[gnu::always_inline]] auto within(const float from, const float to) const -> Volume_spans {
+    auto within(const float from, const float to) const -> Volume_spans {
         return fold(Steps<volume_most_crossed>(count), Volume_spans{}, [&](const uint index, const Volume_spans clipped) __attribute__((always_inline)) {
             return clipped.joined(rows[index], {metal::max(held[index].first, from), metal::min(held[index].last, to)});
         });
@@ -393,7 +393,7 @@ struct Volumes {
         return held.flaming() ? flaming() : filled();
     }
 
-    [[gnu::always_inline]] auto mixed(const thread Volume_spans& spans, const Ray sight, const float first, const float width, const float draw) const -> Volume_mixture {
+    auto mixed(const thread Volume_spans& spans, const Ray sight, const float first, const float width, const float draw) const -> Volume_mixture {
         struct Summed {
             shading::Medium<> medium;
             metal::array<float, volume_most_crossed> scattered;
@@ -401,7 +401,7 @@ struct Volumes {
             uint densest;
         };
 
-        const Summed summed = fold(Steps<volume_most_crossed>(spans.count), Summed{}, [&](const uint index, Summed held) __attribute__((always_inline)) {
+        const Summed summed = fold(Steps<volume_most_crossed>(spans.count), Summed{}, [&](const uint index, Summed held) {
             const uint row = spans.rows[index];
             const float near = metal::max(first, spans.held[index].first);
             const float inside = metal::min(first + width, spans.held[index].last) - near;
@@ -423,7 +423,7 @@ struct Volumes {
         return mixture;
     }
 
-    [[gnu::always_inline]] auto standing(const float3 point) const -> Volume_mixture {
+    auto standing(const float3 point) const -> Volume_mixture {
         constexpr float brief = 1.0e-4F;
         const Ray here{point, float3(0.0F, 0.0F, 1.0F)};
         const Volume_spans around = spans(here, INFINITY);
@@ -443,8 +443,8 @@ struct Volumes {
 
     // --- [RAYS]
 
-    [[gnu::always_inline]] auto spans(const Ray sight, const float farthest) const -> Volume_spans {
-        return fold(Steps<effect_volume_most>(count), Volume_spans{}, [&](const uint index, const Volume_spans held) __attribute__((always_inline)) {
+    auto spans(const Ray sight, const float farthest) const -> Volume_spans {
+        return fold(Steps<effect_volume_most>(count), Volume_spans{}, [&](const uint index, const Volume_spans held) {
             const device Volume_matter& own = matter[index];
             const float away = metal::distance(own.box.point(float3(0.5F)), sight.origin);
             const auto [first, last] = own.box.crossed(sight, own.flaming() ? pixel(away) : 0.0F);

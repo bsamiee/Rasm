@@ -71,16 +71,15 @@ template <typename Plane>
     const uint2 nodes(plane.get_width(), (plane.get_height() + 1U) / 2U);
     const uint2 cells = nodes - 1U;
 
-    const auto sought = [&](const uint2 cell, const bool folds, const Landing highest) __attribute__((always_inline)) {
-        const auto held = collected<16U>(
-            [&](const uint index) __attribute__((always_inline)) { return float4(plane.read(uint2(metal::clamp(int2(cell) + int2(index % 4U, index / 4U) - 1, int2(0), int2(cells))))); });
-        const auto lane = [&](const int axis) __attribute__((always_inline)) {
+    const auto sought = [&](const uint2 cell, const bool folds, const Landing highest) {
+        const auto held = collected<16U>([&](const uint index) { return float4(plane.read(uint2(metal::clamp(int2(cell) + int2(index % 4U, index / 4U) - 1, int2(0), int2(cells))))); });
+        const auto lane = [&](const int axis) {
             const auto row = [&](const uint first) { return float4(held[first][axis], held[first + 1U][axis], held[first + 2U][axis], held[first + 3U][axis]); };
             return metal::float4x4(row(0U), row(4U), row(8U), row(12U));
         };
         const metal::float4x4 right = lane(0);
         const metal::float4x4 down = lane(1);
-        const auto stepped = [&](const uint, const Sought from) __attribute__((always_inline)) {
+        const auto stepped = [&](const uint, const Sought from) {
             const metal::float2x4 across = mesh_weights(from.at.x, cell.x, cells.x);
             const metal::float2x4 along = mesh_weights(from.at.y, cell.y, cells.y);
             const auto traced = [&](const metal::float4x4 way) {
@@ -95,7 +94,7 @@ template <typename Plane>
             const float2 way = safe_div(float2(wedge(rest, slope_down), wedge(slope_across, rest)), float2(wedge(slope_across, slope_down)), float2(1.0F));
             return Sought{metal::clamp(from.at + metal::clamp(way, -0.5F, 0.5F), -0.25F, 1.25F), metal::max(metal::abs(way.x), metal::abs(way.y))};
         };
-        const auto tried = [&](const uint index, const Landing best) __attribute__((always_inline)) {
+        const auto tried = [&](const uint index, const Landing best) {
             const float2 corner = float2(index & 1U, (index >> 1U) & 1U) - 0.5F;
             const Sought found = fold(Steps<most_steps>(), Sought{index == 0U ? float2(0.5F) : 0.5F + 0.7F * corner, 1.0F}, stepped, [&](const Sought at) { return at.missed > settled; });
             const float2 place = (float2(cell) + found.at) / float2(cells);
@@ -110,7 +109,7 @@ template <typename Plane>
         const Landing found = fold(Steps<most_tries>(), Landing{highest.rank, highest.place, false}, tried, [](const Landing best) { return !best.settled; });
         return Landing{found.rank, found.place, false};
     };
-    const auto covered = [&](const uint index, const Landing highest) __attribute__((always_inline)) {
+    const auto covered = [&](const uint index, const Landing highest) {
         const uint2 cell(index % cells.x, index / cells.x);
         const float4 bounds(plane.read(uint2(cell.x, nodes.y + cell.y)));
         const bool within = metal::all(share >= metal::min(bounds.xy, bounds.zw)) && metal::all(share <= metal::max(bounds.xy, bounds.zw));

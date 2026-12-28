@@ -33,7 +33,7 @@ typedef struct SUBJECT(pattern) material_marbling_throw {
     packed_float2 place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Where the first of those places lies");
     float stray PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of the hand from them") USUAL(0.0F, 0.003F);
 #ifdef __METAL_VERSION__
-    auto fallen(const struct Floating_paint above, const uint field) const -> Floating_paint;
+    auto fallen(const struct Floating_paint& above, const uint field) const -> Floating_paint;
 #endif
 } material_marbling_throw;
 
@@ -59,7 +59,7 @@ typedef struct SUBJECT(pattern) material_marbling_comb {
     float wave PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Farthest the hand sways to the side, below 0 for a comb that starts to the other one") USUAL(0.0F, 0.02F);
     float wavelength PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance from sway to sway") USUAL(0.01F, 0.1F);
 #ifdef __METAL_VERSION__
-    auto undone(const struct Floating_paint above, const float4 ground, const uint field) const -> Floating_paint;
+    auto undone(const struct Floating_paint& above, const float4 ground, const uint field) const -> Floating_paint;
 #endif
 } material_marbling_comb;
 
@@ -114,7 +114,7 @@ struct Floating_paint {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_marbling_throw::fallen(const Floating_paint above, const uint field) const -> Floating_paint {
+inline auto material_marbling_throw::fallen(const Floating_paint& above, const uint field) const -> Floating_paint {
     const Steps<field_rows_limit> count(drops.count);
     const float turns = float(1U + repeats);
     const float whole = fold(count, 0.0F, [&](const uint index, const float held) { return held + drops.first[index].size * drops.first[index].size; });
@@ -179,7 +179,7 @@ struct Floating_paint {
     return drop.inside.value < 0.0F && drop.pushing.value > 0.0F ? pushed() : painted;
 }
 
-[[gnu::always_inline]] inline auto material_marbling_comb::undone(const Floating_paint above, const float4 ground, const uint field) const -> Floating_paint {
+inline auto material_marbling_comb::undone(const Floating_paint& above, const float4 ground, const uint field) const -> Floating_paint {
     const auto combed = [&]() -> Floating_paint {
         struct Drawn_teeth {
             float passed = 0.0F;
@@ -190,7 +190,7 @@ struct Floating_paint {
         const float set = fold(Steps<field_rows_limit>(gaps.count), 0.0F, [&](const uint index, const float held) { return held + gaps.first[index].width; });
         const float2 heading = bearing(direction);
         const Dual_vector<2, 2> run = above.place.turned<2>(float2(heading.x, -heading.y));
-        const auto swayed = [&](const Dual<2> along) { return wave != 0.0F ? cospi(along * (2.0F / wavelength)) * wave : Dual<2>(); };
+        const auto swayed = [&](const Dual<2> along) __attribute__((always_inline)) { return wave != 0.0F ? cospi(along * (2.0F / wavelength)) * wave : Dual<2>(); };
         const Dual<2> across = run[1] - swayed(run[0]);
         const Drawn_teeth teeth = fold(Steps<2U * field_rows_limit>(2U * gaps.count), Drawn_teeth{}, [&](const uint index, const Drawn_teeth held) -> Drawn_teeth {
             const uint gap = index / 2U;
@@ -207,7 +207,7 @@ struct Floating_paint {
         constexpr float farthest = 12.0F;
         const Path_tree tree = path.tree();
         const uint last = tree.held->waypoint_count;
-        return fold(Steps<field_rows_limit>(last), above, [&](const uint index, const Floating_paint held) -> Floating_paint {
+        return fold(Steps<field_rows_limit>(last), above, [&](const uint index, const Floating_paint& held) -> Floating_paint {
             const field_waypoint to = tree.waypoints()[last - 1U - index];
             const float2 end = float3(to.position).xy;
             const float2 start = to.from != field_none ? float3(tree.waypoints()[to.from].position).xy : end;
@@ -247,11 +247,11 @@ struct Floating_paint {
         uint left;
     };
 
-    const auto thrown = [&](const uint index, const Worked_bath bath) -> Worked_bath {
+    const auto thrown = [&](const uint index, const Worked_bath bath) __attribute__((always_inline)) -> Worked_bath {
         const uint order = throws.count - 1U - index;
         const material_marbling_throw last = throws.first[order];
         const uint until = metal::min(last.combed, bath.left);
-        const Floating_paint stilled = fold(Steps<field_rows_limit>(bath.left - until), bath.paint, [&](const uint drawn, const Floating_paint paint) {
+        const Floating_paint stilled = fold(Steps<field_rows_limit>(bath.left - until), bath.paint, [&](const uint drawn, const Floating_paint& paint) {
             const material_marbling_drop_rows first = throws.first[0].drops;
             const material_marbling_drop ground = first.first[first.count - 1U];
             const uint number = bath.left - 1U - drawn;
@@ -261,13 +261,13 @@ struct Floating_paint {
         return {last.drops.count > 0U ? last.fallen(stilled, branch(seed, order)) : stilled, until};
     };
     const Worked_bath still{{.place = in_plane(held.stock)}, throws.count > 0U && throws.first[0].drops.count > 0U ? combs.count : 0U};
-    const Floating_paint paint = fold(Steps<field_rows_limit>(throws.count), still, thrown, [](const Worked_bath bath) { return bath.paint.open > spent; }).paint;
+    const Floating_paint paint = fold(Steps<field_rows_limit>(throws.count), still, thrown, [](const Worked_bath& bath) { return bath.paint.open > spent; }).paint;
 
-    const auto lifted = [&]() -> Surface_state {
+    const auto lifted = [&]() __attribute__((always_inline)) -> Surface_state {
         const float4 mean = paint.color / paint.painted;
         const float coats = strength * paint.coats / paint.painted;
         const float left = coats * (1.0F - held.surroundings.bared(thickness * coats));
-        const auto absorbed = [&](const float4 band_color) {
+        const auto absorbed = [&](const float4 band_color) __attribute__((always_inline)) {
             const float4 shown = metal::max(band_color, 0x1p-10F);
             return metal::mix(-0.5F * metal::log(shown), kubelka_munk_ratio(shown) * covering, mean.a);
         };

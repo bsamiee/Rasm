@@ -31,7 +31,7 @@ typedef struct SUBJECT(relief) material_clay_crack {
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Standard deviation of a crack from its straight line") USUAL(0.0F, 0.004F);
     uint32_t seed SEED("Draw of the cracks");
 #ifdef __METAL_VERSION__
-    auto opened(const Surface_state held, const float cracked) const -> Dual<2>;
+    auto opened(const Surface_state& held, const float cracked) const -> Dual<2>;
 #endif
 } material_clay_crack;
 
@@ -76,9 +76,9 @@ template <typename Entry, typename Rows>
     return row_at(rows, found < rows.count ? found + 1U : 1U);
 }
 
-[[gnu::always_inline]] static inline auto on_side(const Surface_unit unit, const uint sides) -> bool { return sides == 0U || ((sides >> unit.face) & 1U) != 0U; }
+static inline auto on_side(const Surface_unit& unit, const uint sides) -> bool { return sides == 0U || ((sides >> unit.face) & 1U) != 0U; }
 
-[[gnu::always_inline]] inline auto material_clay_crack::opened(const Surface_state held, const float cracked) const -> Dual<2> {
+inline auto material_clay_crack::opened(const Surface_state& held, const float cracked) const -> Dual<2> {
     const float4 draw = unit_draws(int2(as_type<int>(held.element), 0), seed);
     const float2 half_extent = float3(held.unit.half_extent).xy;
     const auto split = [&] {
@@ -111,7 +111,7 @@ template <typename Entry, typename Rows>
     });
     const Dual<2> cut = struck + crack.opened(held, cracked);
     const Dual<2> torn = skin > 0.0F ? unit_coverage(cut + skin) * face : Dual<2>();
-    const auto stepped = [&] {
+    const auto stepped = [&]() __attribute__((always_inline)) {
         constexpr float riser = 0.15F;
         const Dual<2> layers = body.depth * (1.0F / lamination) + rough(held.stock, 32.0F * lamination, 0.8F, branch(seed, 3U)) * 0.25F;
         const float whole = metal::floor(layers.value);

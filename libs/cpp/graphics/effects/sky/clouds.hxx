@@ -109,7 +109,7 @@ struct Cloud_place {
     float refinement;
     float share MEANING("What the group leaves of its clouds there");
 
-    [[gnu::always_inline]] static auto of(const device Cloud_row& row, const float2 place) -> Cloud_place {
+    static auto of(const device Cloud_row& row, const float2 place) -> Cloud_place {
         constexpr float faintest = 0.05F;
         const float extent = row.deck.extent;
         const float held = extent > 0.0F ? metal::exp(-metal::length_squared((place - float2(row.deck.center)) / extent)) : 1.0F;
@@ -181,7 +181,7 @@ struct Cloud_surface {
     float across MEANING("Width of the body there, infinite where it goes on");
     Cloud_traits traits;
 
-    [[gnu::always_inline]] static auto of(const Shape_join<metal::float3x4> join) -> Cloud_surface {
+    static auto of(const Shape_join<metal::float3x4> join) -> Cloud_surface {
         const Shape_contour contour = join.contour();
         return {contour.distance, contour.width, Cloud_traits::from(join.mixed())};
     }
@@ -268,7 +268,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     return row.deck.base_spread > 0.0F ? row.deck.base_spread * cloud_wave(row, place / size, Cloud_stream::moisture) : 0.0F;
 }
 
-[[gnu::always_inline]] static inline auto updrafts(const float3 point, const device Cloud_row& row) -> Cloud_surface {
+static inline auto updrafts(const float3 point, const device Cloud_row& row) -> Cloud_surface {
     constexpr float joint = 0.3F;
     constexpr float smallest = 0.55F;
     constexpr float least = 0.0025F;
@@ -288,7 +288,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float2 place = point.xz - slant * (point.y - row.deck.base_height);
     const int2 home = int2(metal::floor(place / body.spacing));
     const float gap = 0.4F * row.deck.edge.billows.turbulence * row.deck.edge.billows.protrusion + body.cap;
-    const Crowd found = neighborhood<2>(Crowd{{joint * body.radius, {}}, INFINITY}, [&](const Crowd held, const int2 offset) {
+    const Crowd found = neighborhood<2>(Crowd{{joint * body.radius, {}}, INFINITY}, [&](const Crowd& held, const int2 offset) {
         const int2 cell = home + offset;
         const Cloud_age age = cloud_age(row, cell);
         const uint field = age.field(row.deck.seed);
@@ -350,7 +350,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     return body.cap > 0.0F ? capped() : towers;
 }
 
-[[gnu::always_inline]] static inline auto sheet(const float3 point, const device Cloud_row& row) -> Cloud_surface {
+static inline auto sheet(const float3 point, const device Cloud_row& row) -> Cloud_surface {
     struct Cell {
         float2 offset;
         int2 index;
@@ -425,7 +425,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     return half_depth > 0.0F ? Cloud_surface{corner_distance(side, metal::abs(point.y - low - half_depth) - half_depth), layer.across, traits} : Cloud_surface::none();
 }
 
-[[gnu::always_inline]] static inline auto streaks(const float3 point, const device Cloud_row& row) -> Cloud_surface {
+static inline auto streaks(const float3 point, const device Cloud_row& row) -> Cloud_surface {
     const effect_cloud_streaks body = row.deck.streaks;
     const float2 slant(body.slant);
     const float2 bend(body.bend);
@@ -492,7 +492,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     return body.path.count > 1U ? drawn() : scattered();
 }
 
-[[gnu::always_inline]] static inline auto gridded(const float3 point, const device Cloud_row& row) -> Cloud_surface {
+static inline auto gridded(const float3 point, const device Cloud_row& row) -> Cloud_surface {
     constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const effect_cloud_volume body = row.deck.volume;
     const Cloud_place here = Cloud_place::of(row, point.xz);
@@ -509,7 +509,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     return age.fullness > 0.0F && traits.water > 0.0F ? Cloud_surface{outside > 0.0F ? outside + metal::max(inside, 0.0F) : inside, INFINITY, traits} : Cloud_surface::none();
 }
 
-[[gnu::always_inline]] static inline auto drifting(const float3 point, const float width, const device Cloud_row& row) -> Cloud_surface {
+static inline auto drifting(const float3 point, const float width, const device Cloud_row& row) -> Cloud_surface {
     const effect_cloud_noise body = row.deck.noise;
     const Cloud_place here = Cloud_place::of(row, point.xz);
     const Cloud_age age = Cloud_age::of(row, 0.0F);
@@ -525,7 +525,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     return level > 0.0F && half_depth > 0.0F ? Cloud_surface{distance, INFINITY, traits} : Cloud_surface::none();
 }
 
-[[gnu::always_inline]] static inline auto cloud_surface(const float3 point, const float width, const device Cloud_row& row) -> Cloud_surface {
+static inline auto cloud_surface(const float3 point, const float width, const device Cloud_row& row) -> Cloud_surface {
     switch (row.deck.body) {
     case effect_cloud_body_updrafts:
         return updrafts(point, row);
@@ -543,7 +543,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
 // --- [BILLOWS]
 
 template <uint Octaves>
-[[gnu::always_inline]] static inline auto shredded(const float3 point, const float finest, const thread effect_cloud_edge& edge, const uint seed) -> float {
+static inline auto shredded(const float3 point, const float finest, const thread effect_cloud_edge& edge, const uint seed) -> float {
     const float size = 0.45F * edge.billows.turbulence;
     const float3 at = point / (size * float3(edge.stretch, 1.0F, edge.stretch));
     const float kept = edge.curl * frequency_clamp(finest / size);
@@ -565,7 +565,7 @@ template <uint Octaves>
 }
 
 template <uint Octaves = 8U>
-[[gnu::always_inline]] static inline auto cloud_form(const float3 point, const float width, const device Cloud_row& row) -> Cloud_form {
+static inline auto cloud_form(const float3 point, const float width, const device Cloud_row& row) -> Cloud_form {
     const effect_cloud_edge edge = row.deck.edge;
     const float finest = metal::max(2.0F * width, 0.5F * edge.finest);
     const Cloud_surface body = cloud_surface(point, width, row);
@@ -598,7 +598,7 @@ static inline auto disc_share(const float widths) -> float {
     return widths < 1.0F ? 6.0F * widths * widths / ((1.0F + widths) * (1.0F + widths) * (1.0F + widths)) : 1.0F / (1.0F + 1.0F / (3.0F * widths * widths));
 }
 
-[[gnu::always_inline]] static inline auto resolved_cloud(const float3 point, const float width, const device Cloud_row& row) -> Cloud_sample {
+static inline auto resolved_cloud(const float3 point, const float width, const device Cloud_row& row) -> Cloud_sample {
     const effect_cloud_edge edge = row.deck.edge;
     const effect_cloud_matter matter = row.deck.matter;
     const Cloud_form form = cloud_form(point, width, row);
@@ -624,7 +624,7 @@ static inline auto disc_share(const float widths) -> float {
                                                                                     : Cloud_sample{0.0F, 0.0F, 0.0F, metal::max(form.clearance() - 0.5F * pixel, 0.0F), form.risen, 0.0F, 0.0F};
 }
 
-[[gnu::always_inline]] static inline auto crowded_cloud(const float3 point, const float width, const device Cloud_row& row) -> Cloud_sample {
+static inline auto crowded_cloud(const float3 point, const float width, const device Cloud_row& row) -> Cloud_sample {
     const Cloud_place here = Cloud_place::of(row, point.xz - float2(row.deck.lean) * (point.y - row.deck.base_height));
     const float depth = here.depth * row.standing;
     const float height = point.y - here.base;
@@ -634,7 +634,7 @@ static inline auto disc_share(const float widths) -> float {
     return {water, covered, depth, -inside, metal::saturate(height / here.depth), height > 0.0F ? 1.0F : 0.0F, 0.0F};
 }
 
-[[gnu::always_inline]] static inline auto cloud_sample(const float3 point, const float width, const device Cloud_row& row) -> Cloud_sample {
+static inline auto cloud_sample(const float3 point, const float width, const device Cloud_row& row) -> Cloud_sample {
     const float crowded = row.filled > 0.0F ? metal::smoothstep(0.5F, 1.5F, width / row.spacing) : 0.0F;
     const auto whole = [&] { return crowded_cloud(point, width, row); };
     const auto apart = [&] {
@@ -659,11 +659,9 @@ MEANING("Rain under a deck in millimeters an hour, less the lower it has fallen 
 
 // --- [MATTER]
 
-[[gnu::always_inline]] static inline auto cloud_ice(const effect_cloud_matter matter, const float height) -> float {
-    return smootherstep(matter.freezing, matter.freezing + matter.glaciation, height);
-}
+static inline auto cloud_ice(const effect_cloud_matter matter, const float height) -> float { return smootherstep(matter.freezing, matter.freezing + matter.glaciation, height); }
 
-[[gnu::always_inline]] static inline auto cloud_medium(const effect_cloud_matter matter, const float ice) -> shading::Medium<> {
+static inline auto cloud_medium(const effect_cloud_matter matter, const float ice) -> shading::Medium<> {
     constexpr float undiffracted = 0.5F;
     const shading::Medium<> drops = shading::medium_of(
         {.code = shading_medium_form_droplets,
@@ -760,7 +758,7 @@ struct Cloud_decks {
         return metal::max(interval.x - height, height - interval.y);
     }
 
-    [[gnu::always_inline]] auto sampled(const uint index, const float3 level, const float width) const -> Cloud_sample {
+    auto sampled(const uint index, const float3 level, const float width) const -> Cloud_sample {
         const device Cloud_row& row = rows[index];
         const float3 point = placed(index, level);
         const Cloud_sample here = cloud_sample(point, width, row);

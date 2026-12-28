@@ -135,7 +135,7 @@ static inline auto sample_of(const float3 held) -> Field_sample { return Field_s
 #define AROUND_READ(name, ...) named == material_property_##name ? sample_of(around.name):
 
 template <typename Read>
-inline auto material_reading::operator()(const Field_site, const Read read) const -> Field_sample {
+[[gnu::always_inline]] inline auto material_reading::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
     const auto& around = held.surroundings;
     const uint named = uint(property);
@@ -172,7 +172,7 @@ inline auto material_identity::key(const thread Surface_state& held) const -> ui
 }
 
 template <typename Read>
-inline auto material_identity::operator()(const Field_site, const Read read) const -> Field_sample {
+[[gnu::always_inline]] inline auto material_identity::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
     const uint own = key(held);
     const auto drawn = [&] {
@@ -189,31 +189,31 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
 // --- [SURROUNDINGS]
 
 template <typename Read>
-inline auto material_shelter::operator()(const Field_site, const Read read) const -> Field_sample {
+[[gnu::always_inline]] inline auto material_shelter::operator()(const Field_site, const Read read) const -> Field_sample {
     const Field_sample sky = read.measured(map, pieces, uint(material_property_sky), radius);
     return Field_sample(sky.value.wxyz, metal::float2x4(sky.slope[0].wxyz, sky.slope[1].wxyz));
 }
 
 template <typename Read>
-inline auto material_curvature::operator()(const Field_site, const Read read) const -> Field_sample {
+[[gnu::always_inline]] inline auto material_curvature::operator()(const Field_site, const Read read) const -> Field_sample {
     return read.measured(map, pieces, uint(material_property_convexity), radius);
 }
 
 template <typename Read>
-inline auto material_facing::operator()(const Field_site, const Read read) const -> Field_sample {
+[[gnu::always_inline]] inline auto material_facing::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
     const float cosine = metal::clamp(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), held.toward(lean, heading)), -1.0F, 1.0F);
     return Field_sample(float4(cosine, metal::acos(cosine), 0.0F, 0.0F));
 }
 
 template <typename Read>
-inline auto material_edge::operator()(const Field_site, const Read read) const -> Field_sample {
+[[gnu::always_inline]] inline auto material_edge::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
     return {-held.edge, Dual<2>(held.corner_distance), Dual<2>(held.boundary_distance), Dual<2>(held.contact)};
 }
 
 template <typename Read>
-inline auto material_piece_side::operator()(const Field_site, const Read read) const -> Field_sample {
+[[gnu::always_inline]] inline auto material_piece_side::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
     const float2 half_extent = float3(held.unit.half_extent).xy;
     const auto measured = [&]() -> Field_sample {

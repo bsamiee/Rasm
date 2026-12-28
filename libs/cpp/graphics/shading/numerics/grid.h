@@ -38,7 +38,7 @@ struct Grid {
     auto around(const int3 cell) const -> int3 { return metal::select(cell, cell + metal::select(int3(0), cells, cell < 0) - metal::select(int3(0), cells, cell >= cells), joined); }
 
     template <typename Value, typename Read>
-    auto beside(const int3 cell, const int3 step, const Value otherwise, const Read read) const -> Value {
+    [[gnu::always_inline]] auto beside(const int3 cell, const int3 step, const Value otherwise, const Read read) const -> Value {
         const int3 next = around(cell + step);
         return holds(next) ? read(next) : otherwise;
     }

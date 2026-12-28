@@ -141,7 +141,7 @@ inline auto shading_stroke_marks::coverage(const Ruled_place place, const float 
         const float2 pressed = metal::mix(float2(pressure), float2(1.0F), grown);
         return float2(pressed.x * pressed.y, metal::saturate(0.5F + metal::min(from.x, from.y)));
     };
-    const auto drawn = [&] {
+    const auto drawn = [&]() __attribute__((always_inline)) {
         const float2 strayed = 0.5F * jitter + float2(0.0F, ended ? 0.5F * unevenness + turned * reach * rows : 0.0F);
         const float2 window = metal::min(strayed + float2(ended ? (reach + 0.5F) * metal::abs(marked) : 0.0F, 0.5F * (pen + 1.0F) * rows), 0.5F * float2(most));
         const float2 center(ended ? place.cell.x : 0.0F, place.cell.y);

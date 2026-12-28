@@ -183,7 +183,7 @@ struct Pigment {
 
     friend auto operator*(const Pigment a, const float amount) -> Pigment { return {a.absorption * amount, a.scattering * amount}; }
 
-    friend auto mix(const Pigment a, const Pigment b, const float share) -> Pigment { return a * (1.0F - share) + b * share; }
+    friend auto mix(const Pigment& a, const Pigment b, const float share) -> Pigment { return a * (1.0F - share) + b * share; }
 };
 
 // --- [MOISTURE]

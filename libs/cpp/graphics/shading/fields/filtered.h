@@ -157,10 +157,12 @@ struct Place {
 
     // --- [FOOTPRINT_FILTERING]
 
-    auto step(const Dual<N>& level, const int side) const -> Dual<N> { return Filtered ? Dual<N>(metal::dot(level.slope, pixel[side]), level.curvature * pixel[side]) : Dual<N>(); }
+    [[gnu::always_inline]] auto step(const Dual<N>& level, const int side) const -> Dual<N> {
+        return Filtered ? Dual<N>(metal::dot(level.slope, pixel[side]), level.curvature * pixel[side]) : Dual<N>();
+    }
 
     [[gnu::always_inline]] auto displacement(const int side) const -> Dual_vector<lanes, N> {
-        return Dual_vector<lanes, N>::made([&](const int axis) { return axis < Rank ? step(at[axis], side) : Dual<N>(); });
+        return Dual_vector<lanes, N>::made([&](const int axis) __attribute__((always_inline)) { return axis < Rank ? step(at[axis], side) : Dual<N>(); });
     }
 
     auto footprint() const -> metal::matrix<float, 2, lanes> { return {displacement(0).value(), displacement(1).value()}; }
@@ -209,7 +211,7 @@ struct Place {
 
     [[gnu::always_inline]] auto filter(const Dual<N>& level) const { return Blur::of(step(level, 0), step(level, 1), Dual<N>(level.variance)); }
 
-    auto blur(const Dual<N>& level) const -> Dual<N> { return filter(level).width; }
+    [[gnu::always_inline]] auto blur(const Dual<N>& level) const -> Dual<N> { return filter(level).width; }
 
     template <typename Profile>
     [[gnu::always_inline]] auto averaged(const Profile profile, const Dual<N>& level) const -> Dual<N> {
@@ -244,21 +246,21 @@ template <int Rank, bool Filtered, int L>
 }
 
 template <int L>
-static inline auto placed(const metal::vec<float, L> point) -> Place<L, L> {
+[[gnu::always_inline]] static inline auto placed(const metal::vec<float, L> point) -> Place<L, L> {
     return placed_at<L, false>(point, metal::matrix<float, 2, L>(0.0F));
 }
 
-static inline auto placed(const float point) -> Place<1, 2> { return placed_at<1, false>(float2(point, 0.0F), metal::float2x2(0.0F)); }
+[[gnu::always_inline]] static inline auto placed(const float point) -> Place<1, 2> { return placed_at<1, false>(float2(point, 0.0F), metal::float2x2(0.0F)); }
 
 template <int L>
-static inline auto placed(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<L, L, true> {
+[[gnu::always_inline]] static inline auto placed(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<L, L, true> {
     return placed_at<L, true>(point, pixel);
 }
 
-static inline auto placed(const float point, const float width) -> Place<1, 2, true> { return placed_at<1, true>(float2(point, 0.0F), metal::float2x2(width)); }
+[[gnu::always_inline]] static inline auto placed(const float point, const float width) -> Place<1, 2, true> { return placed_at<1, true>(float2(point, 0.0F), metal::float2x2(width)); }
 
 template <int L>
-static inline auto placed(const metal::vec<float, L> point, const float width) -> Place<L, L, true> {
+[[gnu::always_inline]] static inline auto placed(const metal::vec<float, L> point, const float width) -> Place<L, L, true> {
     return placed(point, metal::matrix<float, 2, L>(width));
 }
 
@@ -343,12 +345,13 @@ struct Alternated_span {
 };
 
 template <size_t Count, typename Read, uint... Index>
-static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read, const metal::integer_sequence<uint, Index...>) -> metal::array<Section_span, Count> {
+[[gnu::always_inline]] static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read, const metal::integer_sequence<uint, Index...>)
+    -> metal::array<Section_span, Count> {
     return {{(windows[Index].to > windows[Index].from ? read(windows[Index]) : Section_span{})...}};
 }
 
 template <size_t Count, typename Read>
-static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read) -> metal::array<Section_span, Count> {
+[[gnu::always_inline]] static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read) -> metal::array<Section_span, Count> {
     return each_window(windows, read, metal::make_integer_sequence<uint, Count>{});
 }
 
@@ -380,7 +383,7 @@ struct Profile {
     }
 
     template <size_t Count>
-    auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
+    [[gnu::always_inline]] auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
         return each_window(windows, [&](const Section_window window) -> Section_span {
             const float2 reach = window.x + float2(window.from, window.to);
             const float4 left = shape.integral(reach.x);
@@ -394,7 +397,7 @@ struct Profile {
     auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
 
     template <int N>
-    auto averaged(const Dual<N>& level) const -> Dual<N> {
+    [[gnu::always_inline]] auto averaged(const Dual<N>& level) const -> Dual<N> {
         return averaged(level.value, Blur::of(float2(0.0F), level.variance)).applied(level);
     }
 };
@@ -412,7 +415,7 @@ struct Sampled_section {
     }
 
     template <size_t Count>
-    auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
+    [[gnu::always_inline]] auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
         return each_window(windows, [&](const Section_window window) -> Section_span {
             constexpr float2 node(0.4305681558F, 0.1699905218F);
             constexpr float2 weight(0.1739274226F, 0.3260725774F);
@@ -461,7 +464,7 @@ struct Repeated {
         return {{seen[0].even, seen[1].even}};
     }
 
-    auto alternated_over(const metal::array<Section_window, 2> windows) const -> metal::array<Alternated_span, 2> {
+    [[gnu::always_inline]] auto alternated_over(const metal::array<Section_window, 2> windows) const -> metal::array<Alternated_span, 2> {
         struct Laps {
             Section_window opening;
             Section_window closing;
@@ -901,7 +904,7 @@ static inline auto change_across(const float distance, const float wavelength, c
 // --- [DISTRIBUTIONS]
 
 template <int N>
-static inline auto ranked(const Dual<N> field) -> Dual<N> {
+[[gnu::always_inline]] static inline auto ranked(const Dual<N> field) -> Dual<N> {
     const float whole = 1.0F + field.variance;
     const float inverse = metal::rsqrt(whole);
     const float standard = field.value * inverse;
@@ -911,7 +914,7 @@ static inline auto ranked(const Dual<N> field) -> Dual<N> {
 }
 
 template <int N>
-static inline auto uneven(const Dual<N> field, const float deviation) -> Dual<N> {
+[[gnu::always_inline]] static inline auto uneven(const Dual<N> field, const float deviation) -> Dual<N> {
     const float seen = metal::saturate(1.0F - field.variance);
     const float level = metal::exp(deviation * (field.value - 0.5F * deviation * seen));
     const float hidden = expm1(deviation * deviation * field.variance);
@@ -919,9 +922,9 @@ static inline auto uneven(const Dual<N> field, const float deviation) -> Dual<N>
 }
 
 template <int N>
-static inline auto skewed(const Dual<N> field, const float skew) -> Dual<N> {
+[[gnu::always_inline]] static inline auto skewed(const Dual<N> field, const float skew) -> Dual<N> {
     constexpr float least = 0.01F;
-    const auto leaning = [&] {
+    const auto leaning = [&]() __attribute__((always_inline)) {
         const float side = 2.0F * metal::sinh(metal::asinh(0.5F * skew) / 3.0F);
         const float deviation = metal::copysign(metal::sqrt(log1p(side * side)), side);
         return (uneven(field, deviation) - 1.0F) * (1.0F / side);

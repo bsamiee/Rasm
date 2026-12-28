@@ -151,7 +151,7 @@ struct Creased_sheet {
     const float spread = metal::length(float2(zone, pixel));
     const auto fading = [&](const float width) { return kept.value * metal::exp(-0.5F * metal::pow(distance / width, 2.0F)); };
     const Creased_sheet pressed = sheet.worn(crease.wear * fading(spread) * zone / spread, fading(metal::length(float2(stiffness.crossing, pixel))));
-    const auto turned_over = [&] {
+    const auto turned_over = [&]() __attribute__((always_inline)) {
         const Dual<2> moved = 0.5F * pitch * (1.0F - side) + (apart + (0.5F * pitch - half_pitch)) * side - offset;
         const Dual<2> face = beside * side / length(beside, Dual<2>(stiffness.crossing));
         return with<&Creased_sheet::folded, &Creased_sheet::facing>(pressed, sheet.folded + Dual_vector<2, 2>{{{moved * normal.x, moved * normal.y}}}, sheet.facing * face);
@@ -171,7 +171,7 @@ struct Creased_sheet {
 
 // --- [CRUSHING]
 
-[[gnu::always_inline]] static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2, 2> place, const float2 shift, const float rounding, const uint field) -> Dual<2> {
+static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2, 2>& place, const float2 shift, const float rounding, const uint field) -> Dual<2> {
     const auto at = lattice.inverse * place + shift;
     const float2 cell = metal::floor(at.value());
     const auto local = at - cell;
@@ -184,7 +184,7 @@ struct Creased_sheet {
         const int which = (nearest + turn) % 3;
         return corner + int(side) * int2(int(which == 1), int(which == 2));
     };
-    const auto weight = [&](const int turn) {
+    const auto weight = [&](const int turn) __attribute__((always_inline)) {
         const int which = (nearest + turn) % 3;
         return which == 0 ? 1.0F - share[0] - share[1] : select(share[0], share[1], which == 2);
     };
@@ -240,7 +240,7 @@ struct Creased_sheet {
                 const Dual<2> from = held.height - guide;
                 const float steepness = metal::length(from.slope);
                 const Dual<2> crest = length(from, Dual<2>(metal::max(breadth * steepness, FLT_EPSILON * span)));
-                const auto patches = [&] {
+                const auto patches = [&]() __attribute__((always_inline)) {
                     const Dual<2> standard = gradient_noise(branch(field, 1U)).repeating(period.length, crushing.patch)(here, pixel);
                     return smoothstep(-border, border, standard.without_unresolved_variance() + normal_quantile(reached));
                 };
@@ -255,9 +255,9 @@ struct Creased_sheet {
                 const float side = draw.w < 0.5F ? -1.0F : 1.0F;
                 const Creased_sheet ridged = with<&Creased_sheet::height, &Creased_sheet::strain, &Creased_sheet::beside>(
                     held, held.height + (crest * side - from) * share, 1.0F - (1.0F - held.strain) * (1.0F - crushing.wear * fading(blurred) * zone / blurred), metal::max(held.beside, beside));
-                const auto followed = [&]() -> Nearest_crease {
+                const auto followed = [&]() __attribute__((always_inline)) -> Nearest_crease {
                     const float way = metal::precise::atan2(aside.slope.x, -aside.slope.y) / sixty;
-                    const auto run = [&](const float further) { return dot(place, bearing((metal::floor(way) + further) * sixty)); };
+                    const auto run = [&](const float further) __attribute__((always_inline)) { return dot(place, bearing((metal::floor(way) + further) * sixty)); };
                     return {aside, {{{run(0.0F), run(1.0F)}}}, metal::smoothstep(0.3F, 0.7F, metal::fract(way)), severity, -side * steepness * share.value, crushing.wear, field};
                 };
                 return beside > held.beside ? with<&Creased_sheet::nearest>(ridged, followed()) : ridged;

@@ -93,7 +93,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
     const auto lustrous = [&] {
         const Dual<2> thickness = evenness.content(layers, layers.restored(held.stock), held.strain.field(), seed) * tablet;
         const Repeated_layers stack{{ior, thickness.value}, {organic_ior, organic}, disorder, metal::sqrt(thickness.variance), tablets};
-        const auto returned = [&](const float cosine) {
+        const auto returned = [&](const float cosine) __attribute__((always_inline)) {
             return metal::saturate(observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65, [&](const Wavelengths light) { return stack(cosine, light); }).reflectance());
         };
         const float3 straight = returned(1.0F);
@@ -128,7 +128,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
         const float slowed = metal::max(slowing, sharpest);
         const float drawn = strength * (1.0F - irregularity * unit_draws(layer.key).x);
         const float mean = strength * (1.0F - 0.5F * irregularity);
-        const auto crested = [&](const float start, const float peak) { return smoothstep(start, peak, phase) - smoothstep(peak, 1.0F, phase); };
+        const auto crested = [&](const float start, const float peak) __attribute__((always_inline)) { return smoothstep(start, peak, phase) - smoothstep(peak, 1.0F, phase); };
         const float darkened = crested(1.0F - 2.0F * slowed, 1.0F - metal::clamp(width, 0.2F * slowed, slowed)).value * drawn;
         return {
             crested(0.0F, metal::mix(0.5F, 1.0F - metal::clamp(width, sharpest, 0.5F), lap)) * drawn * seen + (0.5F * mean) * (1.0F - seen),
@@ -138,7 +138,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
     const Layer year = lines.bed(grown, Layer_grading{});
     const Lines strong = lines.beds.thickness > 0.0F ? lined(year, 1.0F) : Lines{};
     const Lines fine = lines.laminae.thickness * lesser > 0.0F ? lined(lines.laminated(grown, year, Layer_grading{}).lamina, lesser) : Lines{};
-    const auto ribbed = [&] {
+    const auto ribbed = [&]() __attribute__((always_inline)) {
         const auto place = at.coordinates();
         const Dual<2> phase = place[0] / max(place[1], sharpest * sharpest) * (float(ribs) / math_tau);
         const Dual<2> seen = frequency_clamp(length(gradient(phase.without_unresolved_variance())));

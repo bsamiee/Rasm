@@ -128,7 +128,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     };
     const auto targeted = [&] {
         const float away = marks.distance + 1.5F * marks.target;
-        const auto target = [&](const float2 offset) {
+        const auto target = [&](const float2 offset) __attribute__((always_inline)) {
             const float ring = metal::abs(metal::length(offset) - 0.6F * marks.target) - 0.5F * marks.width;
             const float2 arms = metal::abs(offset);
             return metal::min(ring, metal::min(line(arms.y, 0.0F, marks.target, arms.x), line(arms.x, 0.0F, marks.target, arms.y)));

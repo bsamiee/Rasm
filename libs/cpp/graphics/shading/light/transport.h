@@ -255,7 +255,7 @@ static inline auto point_glow(const Diffusion<N> diffusion, const Optical_depths
 
 template <typename Phase, int N, typename Glow>
 static inline auto scattered_toward(
-    const Phase phase, const Diffusion<N> diffusion, const Optical_depths<N> depths, const float cosine, const uint octaves, const Glow glow, const Segment<N> segment = Segment<N>{})
+    const Phase phase, const Diffusion<N>& diffusion, const Optical_depths<N> depths, const float cosine, const uint octaves, const Glow glow, const Segment<N> segment = Segment<N>{})
     -> metal::vec<float, N> {
     const auto carried = [&](const metal::vec<float, N> rate) { return segment.attenuated(rate, depths.toward); };
     const metal::vec<float, N> direct = carried(metal::vec<float, N>(1.0F));
@@ -302,7 +302,7 @@ template <typename Phase, typename Shadow>
 static inline auto in_scattering(const Light light, const Phase phase, const uint octaves, const Ray sight, const float2 random, const Shadow shadow) {
     return [=](const Medium<> medium, const Segment<> segment) {
         const float2 drawn = metal::fract(random + segment.draw);
-        const auto arriving = [&](const float3 point, const Light_sample found, const Segment<> across, const auto glow) {
+        const auto arriving = [&](const float3 point, const Light_sample& found, const Segment<> across, const auto glow) {
             const auto lit = [&] {
                 const Optical_depths<> depths = shadow(point, found.direction, found.distance);
                 const auto diffusion = diffusion_of(medium, phase.asymmetry());
@@ -342,7 +342,8 @@ static inline auto in_scattering(const Light light, const Phase phase, const uin
 // --- [RAY_MARCHING]
 
 template <uint Most, typename State, typename Step, typename Path = Ray_path, typename... Continue>
-static inline auto marched(const Path path, const Steps<Most> steps, const float growth, const float offset, const State initial, const Step step, const Continue... continuing) -> State {
+[[gnu::always_inline]] static inline auto marched(const Path path, const Steps<Most> steps, const float growth, const float offset, const State initial, const Step step, const Continue... continuing)
+    -> State {
     struct Reached {
         State held;
         float edge;

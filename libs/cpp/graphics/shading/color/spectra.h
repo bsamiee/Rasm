@@ -996,7 +996,7 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
     const Reflecting_stack stack = fold(Steps<Most>(count), Reflecting_stack{base, Phasor(), Phasor(), 1.0F, 1.0F}, deeper);
     const float4 cycles = 2.0F * layer(0U).thickness * stack.medium.across.real * at.spacing / (at.length * at.length);
     const auto fringed = [&](const float order) { return 1.0F - metal::smoothstep(0.5F, 1.0F, order * cycles); };
-    const auto averaged = [&](const Phasor above, const Phasor below, const Phasor held, const float4 passed, const Phasor beneath) {
+    const auto averaged = [&](const Phasor& above, const Phasor below, const Phasor held, const float4 passed, const Phasor beneath) {
         const Phasor face = contrast(above, below);
         const Phasor swing = face * held * -1.0F;
         const Phasor harmonics = Phasor(fringed(1.0F)) + swing * fringed(2.0F) + swing * swing / (unit - swing) * fringed(3.0F);

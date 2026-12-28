@@ -184,8 +184,8 @@ struct Filtered_picture {
     field_sampling sampling;
     metal::array<shading_texture_wrap, 2> sides MEANING("What lies past its edges across and down");
 
-    MEANING("Mean of the picture over a pixel, laid by shares of its width and height, with its slope and what the pixel hides") [[gnu::always_inline]] auto operator()(
-        const float2 at, const metal::float2x2 steps) const -> Field_sample {
+    MEANING("Mean of the picture over a pixel, laid by shares of its width and height, with its slope and what the pixel hides") auto operator()(const float2 at, const metal::float2x2 steps) const
+        -> Field_sample {
         const float2 size = float2(texture_extent(texture));
         const float widest = footprint_axes(metal::float2x2(steps[0] * size, steps[1] * size)).x;
         const float wanted = sampling == field_sampling_nearest ? 0.0F : metal::log2(metal::max(widest, 1.0F));
@@ -232,7 +232,7 @@ private:
         return with<&Field_sample::curvature>(Field_sample(found.value, found.slope * pixel), metal::transpose(pixel) * bend * pixel);
     }
 
-    [[gnu::always_inline]] auto hidden(const uint level, const float2 at, const metal::float2x2 steps) const -> float4 {
+    auto hidden(const uint level, const float2 at, const metal::float2x2 steps) const -> float4 {
         constexpr uint finest = 4U;
         return fold(Steps<finest>(level), float4(0.0F), [&](const uint index, const float4 held) {
             const Texture_level<Texture> finer{texture, level - index - 1U};
@@ -336,7 +336,7 @@ template <typename Read>
             const float3 share = grid - base;
             const auto reached = [&](const uint axis) { return wrapped_index(past[axis], int(base[axis]) + int2(0, 1), int(dimensions[axis])); };
             const metal::array<int2, 3> cells{{reached(0U), reached(1U), reached(2U)}};
-            return unrolled<0, 8>(metal::float4x4(0.0F), [&](const int corner, const metal::float4x4 held) __attribute__((always_inline)) {
+            return unrolled<0, 8>(metal::float4x4(0.0F), [&](const int corner, const metal::float4x4 held) {
                 const int3 far(corner & 1, (corner >> 1) & 1, corner >> 2);
                 const int3 cell(cells[0U][far.x], cells[1U][far.y], cells[2U][far.z]);
                 const float3 blend = metal::select(1.0F - share, share, far == 1);
@@ -347,7 +347,7 @@ template <typename Read>
             });
         };
         const auto faced = [&] {
-            return unrolled<0, 3>(stood(float3(0.5F)), [&](const int axis, const metal::float4x4 held) __attribute__((always_inline)) {
+            return unrolled<0, 3>(stood(float3(0.5F)), [&](const int axis, const metal::float4x4 held) {
                 const auto found = stood(metal::select(float3(0.5F), float3(0.0F), int3(0, 1, 2) == axis));
                 const bool4 own = int4(0, 1, 2, 3) == axis;
                 return metal::float4x4(metal::select(held[0], found[0], own), metal::select(held[1], found[1], own), metal::select(held[2], found[2], own), metal::select(held[3], found[3], own));

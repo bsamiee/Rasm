@@ -220,7 +220,7 @@ struct Repeating_pattern {
             const float2 ends = safe_div(offset + float2(-half_width, half_width), float2(step));
             return step == 0.0F ? float2(-INFINITY, INFINITY) : float2(metal::min(ends.x, ends.y), metal::max(ends.x, ends.y));
         };
-        const auto entered = [&](const Row held) __attribute__((always_inline)) {
+        const auto entered = [&](const Row held) {
             const bool further = held.row < held.last;
             const Pattern_move made = further ? held.made : held.next == 0U ? stated() : following(around, held.made);
             const float2 half_extent = metal::abs(made.axes[0]) * figure.half_extent.x + metal::abs(made.axes[1]) * figure.half_extent.y + room;

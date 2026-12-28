@@ -228,7 +228,7 @@ struct Pen_frame {
     metal::float2x2 inverse;
     bool flat;
 
-    static auto of(const vector_stroke stroke, const Projection projection) -> Pen_frame {
+    [[gnu::always_inline]] static auto of(const vector_stroke stroke, const Projection projection) -> Pen_frame {
         const Projection unchanged{metal::float3x3(1.0F)};
         const metal::float2x3 nib = nib_axes(stroke.nib);
         const bool along_path = stroke.space == vector_width_space_user;
@@ -717,7 +717,7 @@ struct Outline_tracer {
 
     // --- [STROKES]
 
-    [[gnu::always_inline]] auto stroke(const thread Placed_stroke& held, const uint seed, const Region region) const -> void {
+    auto stroke(const thread Placed_stroke& held, const uint seed, const Region region) const -> void {
         const vector_stroke pen = held.stroke;
         const vector_piece piece = held.piece;
         const Curve_place place = held.place;
@@ -763,7 +763,7 @@ struct Outline_tracer {
         (!place.closes() && piece.dash != vector_none && held.run.through && (!continuous || joined.y)) ? joining() : void();
     }
 
-    [[gnu::always_inline]] MEANING("Hands on the arcs of the middle of a stroke, each with the vector_run along it") auto middle(const thread Placed_stroke& held) const -> void {
+    MEANING("Hands on the arcs of the middle of a stroke, each with the vector_run along it") auto middle(const thread Placed_stroke& held) const -> void {
         struct Station {
             Boundary middle;
             float along;

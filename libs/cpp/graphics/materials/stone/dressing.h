@@ -20,11 +20,11 @@ typedef struct SUBJECT(form) material_margin {
     float shoulder PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width the panel falls to it over") USUAL(0.0F, 0.02F);
     float bruising PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Light the skin its chisels crushed scatters over that of the sound matter") USUAL(0.0F, 2.0F);
 #ifdef __METAL_VERSION__
-    auto active(const Surface_state held) const -> bool { return width > 0.0F && held.edge.value > -FLT_MAX; }
+    auto active(const Surface_state& held) const -> bool { return width > 0.0F && held.edge.value > -FLT_MAX; }
 
     auto chiselled() const -> bool { return blades.count > 0U || depth > 0.0F; }
 
-    MEANING("Meters inside the panel it borders, below 0 on the band") auto inside(const Surface_state held) const -> Dual<2>;
+    MEANING("Meters inside the panel it borders, below 0 on the band") auto inside(const Surface_state& held) const -> Dual<2>;
 #endif
 } material_margin;
 
@@ -71,7 +71,7 @@ struct Dressed_face {
 
 // --- [MARKS]
 
-[[gnu::always_inline]] static inline auto split_open(const Surface_state held, const float steepest) -> Dual<2> {
+static inline auto split_open(const Surface_state& held, const float steepest) -> Dual<2> {
     constexpr float4 levels(0.0694318442F, 0.330009478F, 0.669990522F, 0.930568156F);
     constexpr float4 weights(0.173927423F, 0.326072577F, 0.326072577F, 0.173927423F);
     const float limit = steepest * steepest;
@@ -88,14 +88,14 @@ struct Dressed_face {
     return tilt > 0.0F ? parted() : unseen();
 }
 
-static inline auto arris_angle(const Surface_location at, const Dual<2> edge) -> float {
+static inline auto arris_angle(const Surface_location& at, const Dual<2> edge) -> float {
     const metal::float3x3 axes = surface_axes(at);
     const float2 rise = metric_relief(at, edge).slope;
     const float2 outward = axes[0].xy * rise.x + axes[1].xy * rise.y;
     return metal::any(outward != 0.0F) ? metal::precise::atan2(outward.x, -outward.y) : 0.0F;
 }
 
-inline auto material_margin::inside(const Surface_state held) const -> Dual<2> {
+inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> {
     const float4 bands = width * (1.0F - float4(spared));
     const float2 half_extent = float3(held.unit.half_extent).xy;
     const auto parted = [&] {
@@ -126,7 +126,7 @@ inline auto material_margin::inside(const Surface_state held) const -> Dual<2> {
     const Dual<2> band = margin.chiselled() ? 1.0F - panel : Dual<2>();
     const Dual<2> met = panel + band;
 
-    const auto dressed = [&]() -> Dressed_face {
+    const auto dressed = [&]() __attribute__((always_inline)) -> Dressed_face {
         const bool inside = panel.value > 0.5F;
         const bool broken = breaking.active();
         const bool struck = depth > 0.0F;

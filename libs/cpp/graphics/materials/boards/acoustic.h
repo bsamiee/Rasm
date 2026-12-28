@@ -42,13 +42,13 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_acoustic_tile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_acoustic_tile::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_acoustic_tile::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state tile = recessed(tiles.laid(held));
     const auto fitted = [&] {
         const float2 place = float2(int3(tile.unit.address).xy);
         return metal::all(place - fittings * metal::floor(place / fittings) < 1.0F);
     };
-    const auto frame = [&] { return rail.stated() ? rail.surface() : held.surface; };
+    const auto frame = [&]() __attribute__((always_inline)) { return rail.stated() ? rail.surface() : held.surface; };
     const auto covered = [&] {
         const auto cover = fitting.stated() ? fitting.surface() : frame();
         const float3 tint = luminance > 0.0F ? safe_div(cover.base.rgb, float3(::luminance(cover.base.rgb)), float3(1.0F)) : cover.base.rgb;
@@ -59,7 +59,7 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
                 panel, bare ? held.color_ior : 1.0F, bare ? held.soaked : shading::Soaked_face{}, 2U)
             .raised(fitting_rise);
     };
-    const auto punched = [&](const Surface_state face) {
+    const auto punched = [&](const Surface_state face) __attribute__((always_inline)) {
         constexpr float3 shadow(0.02F);
         const Dual<2> hole = perforation.nearest(tile).covered(radius, corner * radius);
         const auto behind = fleece.stated() ? fleece.surface() : dielectric_surface(shadow, 1.0F);
@@ -72,7 +72,7 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
                 frame(), rail.stated() ? 1.0F : held.color_ior, rail.stated() ? shading::Soaked_face{} : held.soaked, held.site, 1U)
             .raised(rail_rise);
     };
-    const auto faced = [&] {
+    const auto faced = [&]() __attribute__((always_inline)) {
         const bool replaced = metal::all(fittings > 0.0F) && fitted();
         const Surface_state face = replaced ? covered() : punched(pinholes.settled(fissures.settled(tile >> body >> wool)));
         return open.value > 0.0F ? blended(face, framed(), open) : face;

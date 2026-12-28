@@ -97,7 +97,6 @@ target_metallib(
     ${PROJECT_NAME}-objects
     SOURCES shading/surfaces.metal viewport/captures.metal widgets/primitives/insets.metal widgets/primitives/strokes.metal ../graphics/imaging/presentation.metal
     INCLUDE_TARGETS rasm-shading
-    OPTIONS -mllvm -inline-threshold=1000000
     EMBEDDED_IN viewport/passes.mm
 )
 

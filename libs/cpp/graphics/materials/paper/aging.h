@@ -51,11 +51,11 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_cockling {
     constexpr float narrowest = 0x1p-10F;
     const Surface_location at = held.stock;
     const uint crowds = branch(seed, 0U);
-    const auto spotted = [&] {
+    const auto spotted = [&]() __attribute__((always_inline)) {
         const float frayed = raggedness * undulation(at, float3(0.5F * size), branch(seed, 1U)).value;
         const float rusted = metal::max(middle * middle, narrowest);
         const float edge = metal::exp(-0.5F / rusted);
-        const auto marked = [&](const float2 sum, const Boolean_element<2> mark) {
+        const auto marked = [&](const float2 sum, const Boolean_element<2>& mark) {
             const float2 local = mark.local.value();
             const float away = metal::length(local) * (1.0F + frayed);
             const float2 doses = metal::exp(variation * (normal_quantile(metal::clamp(mark.draw.zw, FLT_EPSILON, 1.0F - FLT_EPSILON)) - 0.5F * variation));

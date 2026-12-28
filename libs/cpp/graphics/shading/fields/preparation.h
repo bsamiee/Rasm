@@ -99,7 +99,7 @@ static inline auto prepared_texel(const field_texel holds, const field_lane lane
     return holds == field_texel_lanes ? found.value : float4(level.value, level.variance, level.slope);
 }
 
-static inline auto grid_site(const field_grid grid, const uint3 cell) -> Field_site {
+[[gnu::always_inline]] static inline auto grid_site(const field_grid grid, const uint3 cell) -> Field_site {
     const float3 at = float3(grid.origin) + float(cell.x) * float3(grid.across) + float(cell.y) * float3(grid.down) + float(cell.z) * float3(grid.inward);
     return Field_site(Surface_location{at, float3(grid.across), float3(grid.down), 1.0F, {{grid.right, grid.below}}}, grid.time, grid.shutter);
 }

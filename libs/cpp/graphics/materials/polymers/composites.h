@@ -70,7 +70,7 @@ typedef struct SUBJECT(form) material_honeycomb {
         return repeating(shading_symmetry{}, metal::float2x2(float2(cell, 0.0F), cell * bearing(M_PI_F / 3.0F)), period);
     }
 
-    auto dimpled(const Surface_location at, const Pattern_period period) const -> Dual<2>;
+    auto dimpled(const Surface_location& at, const Pattern_period period) const -> Dual<2>;
     auto cut(const Surface_state held, const float depth, const material_constituent adhesive) const -> Surface_state;
 #endif
 } material_honeycomb;
@@ -127,7 +127,7 @@ struct Tow_lay {
     }
 
     auto gaps(const Surface_location at) const -> Dual<2> {
-        const auto along = [&](const int axis) {
+        const auto along = [&](const int axis) __attribute__((always_inline)) {
             const Dual<2> turns = in_plane(at)[axis] / pitch[axis];
             const float width = metal::length(turns.slope);
             return 1.0F + cospi(2.0F * turns) * (4.0F / 3.0F * frequency_clamp(width)) + cospi(4.0F * turns) * (1.0F / 3.0F * frequency_clamp(2.0F * width));
@@ -135,7 +135,7 @@ struct Tow_lay {
         return along(0) * along(1);
     }
 
-    [[gnu::always_inline]] auto section(const material_weave& cloth, const Surface_location at, const Dual<2> rise, const float depth, const int side) const -> Tow_section {
+    auto section(const material_weave& cloth, const Surface_location& at, const Dual<2> rise, const float depth, const int side) const -> Tow_section {
         const float2 facing = side == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
         const Dual<2> across = plane_axis(at, facing);
         const Dual<2> along = plane_axis(at, facing.yx) / pitch[1 - side] - 0.5F;
@@ -165,7 +165,7 @@ struct Tow_lay {
     const float cover = sample.coverage();
     const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset.slope) / chips.width) : 0.0F;
     const float2 draw = normal_quantile(unit_draws(sample.element, 1U).xyz).xy;
-    const auto towed = [&] {
+    const auto towed = [&]() __attribute__((always_inline)) {
         const Dual<2> phase = sample.offset / tow_pitch;
         const Dual<2> seen = sample.order > 0.0F ? frequency_clamp(length(gradient(phase))) : 0.0F;
         const float power = 0.5F * M_PI_F * M_PI_F * tow_rise * tow_rise * cover;
@@ -192,7 +192,7 @@ struct Tow_lay {
 
 // --- [HONEYCOMB]
 
-[[gnu::always_inline]] inline auto material_honeycomb::dimpled(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+inline auto material_honeycomb::dimpled(const Surface_location& at, const Pattern_period period) const -> Dual<2> {
     constexpr float mean = 0.302F;
     constexpr float steepness = 1.21F;
     const auto sunk = [&] {
@@ -226,7 +226,7 @@ struct Tow_lay {
     const Dual<2> foil = shape_coverage(open);
     const Dual<2> solid = shape_coverage(open - climbed);
 
-    const auto reached = [&](const float2 facing) {
+    const auto reached = [&](const float2 facing) __attribute__((always_inline)) {
         const float rate = -metal::dot(outward.xy, facing);
         const float side = metal::copysign(1.0F, rate);
         return side * rate > shallowest ? (0.5F * cell - dot(offset, side * facing)) * (side / rate) : Dual<2>(INFINITY);
@@ -335,7 +335,7 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
         };
         const auto crossed = [&] {
             const Dual<2> rise = above + 0.5F * ply.ply.thickness;
-            return fold(Steps<2U>(spun ? 2U : 0U), body, [&](const uint side, const Surface_state around) {
+            return fold(Steps<2U>(spun ? 2U : 0U), body, [&](const uint side, const Surface_state& around) {
                 const material_yarn yarn = side == 0U ? cloth.warp.yarn : cloth.weft.yarn;
                 const Tow_section found = tows.section(cloth, seat, rise, ply.ply.thickness, int(side));
                 const float tight = 0.5F * yarn.fiber.roundness * yarn.fiber.roundness;
@@ -344,7 +344,7 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
                     .with<&Surface_state::element>(found.area.value > 0.5F ? branch(body.element, found.number) : around.element);
             });
         };
-        const auto poured = [&] {
+        const auto poured = [&]() __attribute__((always_inline)) {
             const material_constituent matter = substances.first[metal::clamp(ply.ply.substance, 1U, substances.count) - 1U];
             const auto face = matter.surface();
             return body.with<&Surface_state::surface, &Surface_state::hardness>(with<&shading_surface_properties::roughness>(face, metal::max(face.roughness, torn)), matter.resistance(body.hardness));

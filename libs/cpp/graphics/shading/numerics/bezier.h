@@ -104,7 +104,7 @@ struct Quadratic_curve {
         return metal::any(crossed) ? (determinant(first, last) == 0.0F ? chord() : curved()) : 0;
     }
 
-    [[gnu::always_inline]] auto closest(const float2 point) const -> Quadratic_nearest {
+    auto closest(const float2 point) const -> Quadratic_nearest {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
         constexpr float rounding = 4.0F * FLT_EPSILON;
@@ -116,7 +116,7 @@ struct Quadratic_curve {
         const float length = metal::length_squared(chord);
         const auto sample = [&](const float t) { return sampled(float2(t), start, control, end, point); };
         const auto curved = [&] {
-            const auto slope = [&](const float t) {
+            const auto slope = [&](const float t) __attribute__((always_inline)) {
                 const auto held = sample(t);
                 return metal::dot(held.position, held.tangent);
             };
@@ -162,7 +162,7 @@ struct Quadratic_curve {
             int winding;
         };
 
-        const auto nearest = fold(steps, Nearest{reach * reach, 0}, [&](const uint index, const Nearest held) __attribute__((always_inline)) {
+        const auto nearest = fold(steps, Nearest{reach * reach, 0}, [&](const uint index, const Nearest held) {
             const Quadratic_curve arc = arc_at(index);
             const float2 low = metal::min3(arc.start, arc.control, arc.end) - point;
             const float2 high = metal::max3(arc.start, arc.control, arc.end) - point;

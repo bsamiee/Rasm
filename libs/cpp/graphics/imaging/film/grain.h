@@ -97,7 +97,7 @@ struct Film_noise {
     float pitch;
     uint field;
 
-    [[gnu::always_inline]] auto operator()(const float2 corner) const -> float4 {
+    auto operator()(const float2 corner) const -> float4 {
         constexpr int widest = 7;
         constexpr uint most = 13U;
         constexpr uint corners = 4U;
@@ -204,19 +204,19 @@ struct Crystal_lattice {
 
 // --- [CRYSTALS]
 
-[[gnu::always_inline]] inline auto imaging_film_crystals::mass(const int speed) const -> float4 {
+inline auto imaging_film_crystals::mass(const int speed) const -> float4 {
     return lanes_of<imaging_film_layer_limit, float>([&](const int layer) { return developed.layers[layer].speeds[speed].mass; });
 }
 
-[[gnu::always_inline]] inline auto imaging_film_crystals::share(const int speed) const -> float4 {
+inline auto imaging_film_crystals::share(const int speed) const -> float4 {
     return lanes_of<imaging_film_layer_limit, float>([&](const int layer) { return developed.layers[layer].speeds[speed].share; });
 }
 
-[[gnu::always_inline]] inline auto imaging_film_crystals::cloud(const int speed) const -> float4 {
+inline auto imaging_film_crystals::cloud(const int speed) const -> float4 {
     return lanes_of<imaging_film_layer_limit, float>([&](const int layer) { return imaging_film_cloud_radius(developed.layers[layer].speeds[speed].mass, developed.cloud_density); });
 }
 
-[[gnu::always_inline]] inline auto imaging_film_crystals::formed(const float4 image) const -> metal::float3x4 {
+inline auto imaging_film_crystals::formed(const float4 image) const -> metal::float3x4 {
     const float4 filled = metal::saturate(safe_div(image, float4(ceiling)));
     const float4 exposed = unexposed != 0U ? 1.0F - filled : filled;
     const float4 waiting = 1.0F - metal::saturate(safe_div(exposed, 2.0F * share(0), float4(1.0F)));
@@ -228,12 +228,12 @@ struct Crystal_lattice {
     return {taken(fast), taken(medium), taken(slow)};
 }
 
-[[gnu::always_inline]] inline auto imaging_film_crystals::clear(const float4 image) const -> float4 {
+inline auto imaging_film_crystals::clear(const float4 image) const -> float4 {
     const float4 fog = lanes_of<imaging_film_layer_limit, float>([&](const int layer) { return developed.layers[layer].fog; });
     return fog * (1.0F - metal::saturate(safe_div(image, float4(ceiling))));
 }
 
-[[gnu::always_inline]] inline auto imaging_film_crystals::size_variance() const -> float { return metal::exp(developed.size_spread * developed.size_spread) - 1.0F; }
+inline auto imaging_film_crystals::size_variance() const -> float { return metal::exp(developed.size_spread * developed.size_spread) - 1.0F; }
 
 // --- [GRAIN]
 
@@ -252,8 +252,8 @@ struct Crystal_lattice {
     const float4 noise = Film_noise{pixel, field}(at);
     const auto density = [&](const int speed) { return safe_div(film.share(speed) * ceiling, film.mass(speed)); };
     const auto counts = [&](const int speed) { return Crystal_count_distribution{density(speed) * area, shares[speed], film.size_variance()}; };
-    const auto dense = [&](const int speed) { return metal::smoothstep(least_population, dense_population, density(speed) * area); };
-    const auto together = [&](const int speed) { return dense(speed) * counts(speed).spread() * film.mass(speed) / area; };
+    const auto dense = [&](const int speed) __attribute__((always_inline)) { return metal::smoothstep(least_population, dense_population, density(speed) * area); };
+    const auto together = [&](const int speed) __attribute__((always_inline)) { return dense(speed) * counts(speed).spread() * film.mass(speed) / area; };
     const float4 fog = metal::sqrt(film.clear(image) / area);
     const metal::float3x4 joined{together(0), together(1), together(2)};
     const float4 whole = metal::sqrt(joined[0] * joined[0] + joined[1] * joined[1] + joined[2] * joined[2] + fog * fog);

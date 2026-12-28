@@ -63,7 +63,7 @@ typedef struct SUBJECT(relief) material_shear {
     float strain PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Mean travel along a band over its width") USUAL(1.0F, 5.0F);
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the travel between bands");
 #ifdef __METAL_VERSION__
-    auto travel(const Dual<3> depth, const uint field) const -> Dual<3>;
+    auto travel(const Dual<3>& depth, const uint field) const -> Dual<3>;
 #endif
 } material_shear;
 
@@ -126,7 +126,7 @@ typedef struct SUBJECT(pattern) material_seam {
     float gradation PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width over which the seam grades into its host on each side") USUAL(0.0F, 0.01F);
     material_contact contact MEANING("Contacts it lies on");
 #ifdef __METAL_VERSION__
-    auto laid(const struct Stratigraphy_sample layers, const uint field) const -> struct Seam_sample;
+    auto laid(const struct Stratigraphy_sample& layers, const uint field) const -> struct Seam_sample;
 #endif
 } material_seam;
 
@@ -187,9 +187,9 @@ typedef struct SUBJECT(color) material_cloud {
     float contrast PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of the content between clouds");
     float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of a cloud, 4 for soft ones and wisps toward 0") USUAL(0.3F, 1.0F);
 #ifdef __METAL_VERSION__
-    auto drift(const struct Strata_point at, const uint field) const -> Dual<2>;
+    auto drift(const struct Strata_point& at, const uint field) const -> Dual<2>;
 
-    auto density(const struct Strata_point at, const uint field) const -> Dual<2>;
+    auto density(const struct Strata_point& at, const uint field) const -> Dual<2>;
 #endif
 } material_cloud;
 
@@ -199,7 +199,7 @@ typedef struct SUBJECT(variation) material_dispersion {
     material_cloud veils MEANING("Fine veils within them");
     float straining PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Content gathered at unit strain over that of the resting body");
 #ifdef __METAL_VERSION__
-    auto content(const material_layering& layers, const struct Strata_point at, const Dual<2> strain, const uint field) const -> Dual<2>;
+    auto content(const material_layering& layers, const struct Strata_point& at, const Dual<2> strain, const uint field) const -> Dual<2>;
 #endif
 } material_dispersion;
 
@@ -251,7 +251,7 @@ typedef struct SUBJECT(pattern) material_layup {
     auto whole() const -> struct Ply_stack;
     auto holds(const material_ply_body body) const -> bool;
     auto laid(const uint index, const struct Ply_stack stack) const -> struct Laid_ply;
-    auto missed(const Surface_location at, const uint element, const uint line, const Dual<2> parting = 0.0F) const -> Dual<2>;
+    auto missed(const Surface_location& at, const uint element, const uint line, const Dual<2> parting = 0.0F) const -> Dual<2>;
 
     template <typename Form>
     auto cut(const Surface_state held, const uint joint, const Form form, const Dual<2> depth, const Dual<2> parting = 0.0F) const -> Surface_state;
@@ -298,7 +298,7 @@ struct Strata_point {
     float3 passed MEANING("Way light goes through the body while it reads this one place, 0 for a face") = 0.0F;
     float side MEANING("1 where right crossed with down points out of the body, counted along, through and across the beds, -1 where it points in") = 1.0F;
 
-    static auto framed(const material_attitude attitude, const Surface_location at, const float3 origin = 0.0F) -> Strata_point {
+    [[gnu::always_inline]] static auto framed(const material_attitude attitude, const Surface_location at, const float3 origin = 0.0F) -> Strata_point {
         const auto axes = attitude();
         const auto axis = [&](const int index) { return Dual<3>(metal::dot(at.point, axes[index]), axes[index]); };
         const auto turned = [&](const float3 step) { return float3(metal::dot(step, axes[1]), metal::dot(step, axes[0]), metal::dot(step, axes[2])); };
@@ -326,25 +326,25 @@ struct Strata_point {
         return {step(along), step(depth), step(strike)};
     }
 
-    auto raised(const Dual<3> height, const float3 normal) const -> Strata_point {
+    [[gnu::always_inline]] auto raised(const Dual<3> height, const float3 normal) const -> Strata_point {
         const auto rise = height.pulled_back(metal::float3x3(1.0F) - Dual<3>::outer(normal, normal));
         const auto moved = [&](const Dual<3> axis) { return axis + metal::dot(normal, axis.slope) * rise; };
         return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike, &Strata_point::bulge, &Strata_point::lift, &Strata_point::outward>(
             *this, moved(along), moved(depth), moved(strike), moved(bulge), rise, normal);
     }
 
-    auto physical(const Dual<3> level) const -> Dual_vector<3, 3> {
+    [[gnu::always_inline]] auto physical(const Dual<3> level) const -> Dual_vector<3, 3> {
         const auto rate = gradient(level);
         return rate - gradient(lift.without_unresolved_variance()) * dot(rate, outward);
     }
 
     template <typename Travel>
-    auto displaced(const Travel travel) const -> Strata_point {
-        const auto carried = [&](const Dual<3> axis) { return axis + dot(physical(axis.without_unresolved_variance()), travel); };
+    [[gnu::always_inline]] auto displaced(const Travel travel) const -> Strata_point {
+        const auto carried = [&](const Dual<3> axis) __attribute__((always_inline)) { return axis + dot(physical(axis.without_unresolved_variance()), travel); };
         return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike, &Strata_point::bulge>(*this, carried(along), carried(depth), carried(strike), carried(bulge));
     }
 
-    auto turned(const float2 heading) const -> Strata_point {
+    [[gnu::always_inline]] auto turned(const float2 heading) const -> Strata_point {
         const auto swung = [&](const float3 step) { return float3(metal::dot(step.xz, heading), step.y, step.z * heading.x - step.x * heading.y); };
         return with<&Strata_point::along, &Strata_point::strike, &Strata_point::origin, &Strata_point::sides>(
             *this, along * heading.x + strike * heading.y, strike * heading.x - along * heading.y, swung(origin), metal::float2x3(swung(sides[0]), swung(sides[1])));
@@ -433,11 +433,11 @@ struct Laid_ply {
     float top;
     float turn;
 
-    auto seat(const Surface_location at, const float turned = 0.0F, const float above = 0.0F) const -> Surface_location {
+    auto seat(const Surface_location& at, const float turned = 0.0F, const float above = 0.0F) const -> Surface_location {
         return (lay_axes(turn - turned, 1.0F) * at).moved(float3(0.0F, 0.0F, 1.0F), top - above);
     }
 
-    auto piece(const Surface_location seat, const uint key) const -> Piece;
+    auto piece(const Surface_location& seat, const uint key) const -> Piece;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -462,11 +462,11 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
     constexpr float lacunarity = 2.0F;
     const Steps<material_fold_octaves> steps(octaves);
     const Strata_point flat = with<&Strata_point::along, &Strata_point::origin>(held, held.along - held.depth * shear, held.origin - float3(held.origin.y * shear, 0.0F, 0.0F));
-    const auto unfolded = [&] {
+    const auto unfolded = [&]() __attribute__((always_inline)) {
         const float2 heading = rotation(bearing)[0];
         const auto place = flat.turned(heading).place().scaled(safe_div(float3(patch_distance), float3(wavelength, persistence, hinge)));
-        const auto crests = perlin_noise(field).then([bent = cuspation](const auto level, const auto at) {
-            const auto cusped = [&] { return (metal::sqrt(M_2_PI_F) / noise_reach - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), bent); };
+        const auto crests = perlin_noise(field).then([bent = cuspation](const auto level, const auto at) __attribute__((always_inline)) {
+            const auto cusped = [&]() __attribute__((always_inline)) { return (metal::sqrt(M_2_PI_F) / noise_reach - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), bent); };
             return bent != 0.0F ? mix(level, cusped(), metal::abs(bent)) : level;
         });
         const Octaves<> halved{.spectrum = {.detail = float(steps.count) - 1.0F, .roughness = roughness, .lacunarity = lacunarity, .turn = math_golden_angle}};
@@ -483,13 +483,13 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
 }
 
 [[gnu::always_inline]] static inline auto unfolded(const material_fold_rows folds, const Strata_point block, const uint seed) -> Strata_point {
-    return fold(Steps<field_rows_limit>(folds.count), block, [&](const uint generation, const Strata_point held) {
+    return fold(Steps<field_rows_limit>(folds.count), block, [&](const uint generation, const Strata_point& held) {
         const material_fold wave = folds.first[generation];
         return wave.restored(held, branch(seed, generation));
     });
 }
 
-inline auto material_shear::travel(const Dual<3> depth, const uint field) const -> Dual<3> {
+inline auto material_shear::travel(const Dual<3>& depth, const uint field) const -> Dual<3> {
     enum Draw : int { travels, bands };
 
     const auto sheared = [&] {
@@ -515,7 +515,7 @@ inline auto material_shear::travel(const Dual<3> depth, const uint field) const 
 
 [[gnu::always_inline]] inline auto material_layering::restored(const Strata_point block) const -> Strata_point {
     const Strata_point flat = unfolded(folds, block, seed);
-    const auto ringed = [&] {
+    const auto ringed = [&]() __attribute__((always_inline)) {
         const Dual<3> along = flat.along + flat.origin.x;
         const Dual<3> height = flat.depth + flat.origin.y;
         const Dual<3> radius = length(along * curvature, height * curvature + 1.0F);
@@ -529,7 +529,7 @@ inline auto material_shear::travel(const Dual<3> depth, const uint field) const 
 
 [[gnu::always_inline]] inline auto material_layering::restored(const Surface_location at) const -> Strata_point { return restored(Strata_point::framed(attitude, at)); }
 
-inline auto material_accretion::grown(const Strata_point floor, const uint field) const -> Strata_point {
+[[gnu::always_inline]] inline auto material_accretion::grown(const Strata_point floor, const uint field) const -> Strata_point {
     const float2 pitch(nuclei);
 
     struct Growth {
@@ -538,11 +538,11 @@ inline auto material_accretion::grown(const Strata_point floor, const uint field
         float base;
     };
 
-    const auto domed = [&] {
+    const auto domed = [&]() __attribute__((always_inline)) {
         constexpr float finest = 0x1p-6F;
         const float2 flank = 2.0F * relief / pitch;
         const float cycle = leveling > 0.0F ? leveling : 0.5F * (pitch.x + pitch.y);
-        const auto grown_from = [&](const float index) {
+        const auto grown_from = [&](const float index) __attribute__((always_inline)) {
             const auto place = floor.surface(branch(field, as_type<uint>(int(index)))).scaled(1.0F / pitch);
             const auto near = Cells<Euclidean_norm, 1U>{{}, 1.0F, 0.0F}(place);
             const auto from = Dual_vector<2, 3>::made([&](const int axis) { return place.at[axis].mapped(-near.first.from[axis] * pitch[axis], pitch[axis]); });
@@ -552,7 +552,7 @@ inline auto material_accretion::grown(const Strata_point floor, const uint field
         const float index = leveling > 0.0F ? metal::floor(floor.position().y / cycle) : 0.0F;
         const Growth lower = grown_from(index);
         const Growth crust = leveling > 0.0F && lower.reach.value > cycle ? grown_from(index + 1.0F) : lower;
-        const auto fanned = [&](const Dual<3> axis, const int lane) {
+        const auto fanned = [&](const Dual<3>& axis, const int lane) {
             const Dual<3> spread = powr(cycle / max(crust.reach, finest * cycle), metal::min(flank[lane] * flank[lane], 1.0F));
             return crust.from[lane] * spread + (axis.value - crust.from[lane].value);
         };
@@ -619,7 +619,7 @@ static inline auto log_variance(const T variation) -> T {
             .index = int(first),
             .key = branch(field, as_type<uint>(int(first)))
         };
-        const auto halved = [&](const uint step, const Group held) {
+        const auto halved = [&](const uint step, const Group held) __attribute__((always_inline)) {
             const Dual<3> body = held.roof - held.base;
             const float4 mineral = portioned(held.enrichment, gradings.coherence, step + 1U);
             const float spread = portioned(held.unevenness, sequence.correlation, step + 1U);
@@ -659,7 +659,7 @@ static inline auto log_variance(const T variation) -> T {
                 .key = branch(held.key, uint(upper))
             };
         };
-        return fold(steps, group, halved, [](const Group held) { return held.resolved.value > 0.0F; });
+        return fold(steps, group, halved, [](const Group& held) { return held.resolved.value > 0.0F; });
     };
 
     const Dual<3> depth = with<&Dual<3>::value>(at.depth, 0.0F);
@@ -696,12 +696,12 @@ static inline auto log_variance(const T variation) -> T {
     };
 }
 
-inline auto material_layering::bed(const Strata_point at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
+[[gnu::always_inline]] inline auto material_layering::bed(const Strata_point at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
 
-inline auto material_layering::laminated(const Strata_point at, const Layer bed, const Layer_grading graded, const bool renewed) const -> Stratigraphy_sample {
+[[gnu::always_inline]] inline auto material_layering::laminated(const Strata_point at, const Layer bed, const Layer_grading graded, const bool renewed) const -> Stratigraphy_sample {
     const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
     const bool own = dipped || renewed;
-    const auto dipping = [&] {
+    const auto dipping = [&]() __attribute__((always_inline)) {
         const float4 draw = unit_draws(int2(0), bed.key);
         const float2 dip = bearing(foreset * draw.y);
         const Strata_point run = at.turned(bearing(wander * (2.0F * draw.x - 1.0F)));
@@ -717,13 +717,13 @@ inline auto material_layering::laminated(const Strata_point at, const Layer bed,
     return {at, bed, lamina, Dual_vector<4, 3>::made(grade), Dual_vector<4, 3>::made(unseen)};
 }
 
-inline auto material_layering::graded_layer(const Strata_point at, const material_variation variation) const -> Layer {
+[[gnu::always_inline]] inline auto material_layering::graded_layer(const Strata_point at, const material_variation variation) const -> Layer {
     const bool bedded = beds.thickness > 0.0F;
     const bool laminated = laminae.thickness > 0.0F;
     const float contrast = variation.contrast;
     const float scale = bedded && laminated ? metal::rsqrt(1.0F + metal::sqrt(1.0F + contrast * contrast)) : 1.0F;
     const Layer_grading graded = Layer_grading::of({contrast * scale, variation.coherence});
-    const auto fine = [&] {
+    const auto fine = [&]() __attribute__((always_inline)) {
         const auto both = this->laminated(at, bed(at, bedded ? graded : Layer_grading{}), graded);
         return with<&Layer::grade, &Layer::unseen>(both.lamina, both.grade, both.unseen);
     };
@@ -737,22 +737,22 @@ inline auto material_layering::graded_layer(const Strata_point at, const materia
 
 // --- [DISPERSION]
 
-inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> {
+inline auto material_cloud::drift(const Strata_point& at, const uint field) const -> Dual<2> {
     const Surface_location place = at.location();
     const float evened = metal::min(0.25F * metal::length(at.passed), 0x1p-4F * size);
     return rough(place.widened(metal::max(1.0F, safe_div(evened, place.footprint()))), size * float3(stretch, 1.0F, stretch), hurst, field);
 }
 
-inline auto material_cloud::density(const Strata_point at, const uint field) const -> Dual<2> { return size * contrast > 0.0F ? uneven(drift(at, field), contrast) : Dual<2>(1.0F); }
+inline auto material_cloud::density(const Strata_point& at, const uint field) const -> Dual<2> { return size * contrast > 0.0F ? uneven(drift(at, field), contrast) : Dual<2>(1.0F); }
 
-inline auto material_dispersion::content(const material_layering& layers, const Strata_point at, const Dual<2> strain, const uint field) const -> Dual<2> {
+inline auto material_dispersion::content(const material_layering& layers, const Strata_point& at, const Dual<2> strain, const uint field) const -> Dual<2> {
     const Dual<2> graded = grading.contrast > 0.0F ? layers.graded_layer(at, grading).grade[0].pulled_back(at.pixel) : Dual<2>(1.0F);
     return max(graded * clouds.density(at, branch(field, 0U)) * veils.density(at, branch(field, 1U)) * (1.0F + straining * strain), 0.0F);
 }
 
 // --- [CONTACTS]
 
-inline auto material_seam::laid(const Stratigraphy_sample layers, const uint field) const -> Seam_sample {
+inline auto material_seam::laid(const Stratigraphy_sample& layers, const uint field) const -> Seam_sample {
     const bool bedded = contact == material_contact_bed;
     const Layer host = bedded ? layers.bed : layers.lamina;
     const Strata_point at = layers.point;
@@ -786,7 +786,7 @@ template <typename Reader, int N>
     return at.averaged(wave_form(run, 0.0F, riser), place) * -run;
 }
 
-inline auto material_terraces::cut(const Layer layer, const Strata_point at, const Dual<2> loss) const -> Terrace_sample {
+[[gnu::always_inline]] inline auto material_terraces::cut(const Layer layer, const Strata_point at, const Dual<2> loss) const -> Terrace_sample {
     const auto projected = [&](const Dual<3> axis) { return along(axis, at.pixel[0], at.pixel[1]); };
     const auto span = [](const Dual<2> axis) { return length(gradient(axis.without_unresolved_variance())); };
     const Dual<2> place = projected(layer.place);
@@ -796,7 +796,9 @@ inline auto material_terraces::cut(const Layer layer, const Strata_point at, con
     const float riser = steepness > 0.0F ? metal::clamp(grade.value / steepness, FLT_EPSILON, 1.0F) : 1.0F;
     const Dual<2> through = place - metal::floor(place.value);
     const bool lifted = curl * grade.value * curl_reach > 0.0F;
-    const auto curled = [&] { return through * min((1.0F - through) / riser, 1.0F) * exp((through - 1.0F) * thickness / (grade * curl_reach)) * frequency_clamp(span(place)) * curl; };
+    const auto curled = [&]() __attribute__((always_inline)) {
+        return through * min((1.0F - through) / riser, 1.0F) * exp((through - 1.0F) * thickness / (grade * curl_reach)) * frequency_clamp(span(place)) * curl;
+    };
     const auto shadowed = [&] {
         const float beyond = through.value * thickness.value / grade.value;
         return 0.5F * (1.0F - beyond * metal::rsqrt(beyond * beyond + curl * curl)) * layer.resolved.value;
@@ -831,7 +833,7 @@ inline auto material_rings::settled(const Dual<2> inward) const -> Dual<2> {
 }
 
 template <typename Read>
-inline auto material_splitting::split(const Strata_point sawn, const Surface_location at, const Read read, const uint field, const float3 origin) const -> Split_face {
+[[gnu::always_inline]] inline auto material_splitting::split(const Strata_point sawn, const Surface_location at, const Read read, const uint field, const float3 origin) const -> Split_face {
     constexpr float steepest = 0.35F;
     constexpr float skin = 0x1p-5F;
     const float3 outward = at.normal();
@@ -894,18 +896,18 @@ inline auto material_layup::met(const float below, const Ply_stack stack) const 
     return seated(held, metal::clamp(metal::floor(safe_div(rest - held.top, held.ply.thickness)), 0.0F, float(held.ply.plies() - 1U)), uint(lap), turned, stack);
 }
 
-inline auto material_layup::missed(const Surface_location at, const uint element, const uint line, const Dual<2> parting) const -> Dual<2> {
+inline auto material_layup::missed(const Surface_location& at, const uint element, const uint line, const Dual<2> parting) const -> Dual<2> {
     return with<&material_patches::seed>(dry, branch(element ^ seed ^ dry.seed, line))(at * float3(1.0F, 1.0F, 0.0F), parting);
 }
 
-inline auto Laid_ply::piece(const Surface_location seat, const uint key) const -> Piece {
+inline auto Laid_ply::piece(const Surface_location& seat, const uint key) const -> Piece {
     const float2 size(ply.piece);
     const bool2 divided = size > 0.0F;
     const float row = divided.y ? metal::floor(seat.point.y / size.y) : 0.0F;
     const float stagger = divided.x ? unit_draws(key, as_type<uint>(int(row))).x : 0.0F;
     const float column = divided.x ? metal::floor(seat.point.x / size.x + stagger) : 0.0F;
     const float2 middle = metal::select(float2(0.0F), (float2(column - stagger, row) + 0.5F) * size, divided);
-    const auto edge = [&](const int axis) {
+    const auto edge = [&](const int axis) __attribute__((always_inline)) {
         const Dual<2> place = plane_axis(seat, float2(float(axis == 0), float(axis == 1))) - middle[axis];
         return divided[axis] ? 0.5F * (size[axis] - ply.opening) - abs(place) : Dual<2>(INFINITY);
     };
@@ -919,7 +921,7 @@ template <typename Form>
     const Ply_stack stack = whole();
     const uint pressed = held.element ^ seed;
     const Dual<2> below = depth.without_unresolved_variance();
-    const auto wandered = [&] {
+    const auto wandered = [&]() __attribute__((always_inline)) {
         const Dual<2> room = saturate(min(below, stack.depth - below) / (easing * waves.amplitude));
         return below + waves(at, branch(pressed, ~0U)).without_unresolved_variance() * room;
     };

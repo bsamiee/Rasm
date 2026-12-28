@@ -127,7 +127,7 @@ static inline auto sheet_crossed(const float2 depths) -> float {
     return metal::abs(apart) > level ? (passed.y - passed.x) / apart : 1.0F - middle * middle;
 }
 
-[[gnu::always_inline]] static inline auto burning_sheet(const thread effect_flame& flame, const float3 from, const float3 to, const float span, const float air) -> Burning_sheet {
+static inline auto burning_sheet(const thread effect_flame& flame, const float3 from, const float3 to, const float span, const float air) -> Burning_sheet {
     const float radius = 0.5F * flame.width;
     const auto risen = [&](const float3 at) { return at.y / flame.height; };
     const auto swing = [&](const float rise) { return flame.turbulence * (effect_flame_root_swing + metal::saturate(rise)); };
@@ -148,7 +148,7 @@ static inline auto sheet_crossed(const float2 depths) -> float {
         const uint field = seeded(flame.seed);
         const auto folds = perlin_noise(branch(field, 0U), flame.octaves);
         const auto wind = perlin_noise(branch(field, 1U));
-        const auto fuel = [&](const float3 at) {
+        const auto fuel = [&](const float3 at) __attribute__((always_inline)) {
             const float rise = risen(at);
             const float2 across = aside(at);
             const float3 raised(across.x, (at.y - flame.climb) / flame.stretch, across.y);

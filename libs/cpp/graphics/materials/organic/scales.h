@@ -137,7 +137,7 @@ struct Nearest_scale {
         const auto over = place * (1.0F / own.half_extent);
         return composed<2>(Minkowski_norm{2.0F / open}.level(over.value(), 0.0F), over);
     };
-    const auto radii = collected<row_neighbors>([&](const uint index) { return radius(members[index], members[index].apart(site)); });
+    const auto radii = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return radius(members[index], members[index].apart(site)); });
     const uint home = least_of(radii);
     const auto seated = [&](const Nearest_scale beside) __attribute__((always_inline)) -> Nearest_scale {
         constexpr float settled = 0x1p-4F;
@@ -164,19 +164,19 @@ struct Nearest_scale {
     };
     const auto pearled = [&](const Nearest_scale beside) __attribute__((always_inline)) -> Nearest_scale {
         constexpr float beyond = 2.0F;
-        const auto reached = collected<row_neighbors>([&](const uint index) { return radius(pearls[index], pearls[index].apart(site)); });
+        const auto reached = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return radius(pearls[index], pearls[index].apart(site)); });
         const uint top = least_of(reached);
         const Dual<2> edge = meters_to(rim - reached[top], steps);
         return reached[top].value > beyond ? beside : edge.value > 0.0F ? Nearest_scale{pearls[top], edge} : with<&Nearest_scale::edge>(beside, min(beside.edge, -edge));
     };
-    const auto abutting = [&]() -> Nearest_scale {
+    const auto abutting = [&]() __attribute__((always_inline)) -> Nearest_scale {
         const Dual<2> border = unrolled<0, int(row_neighbors)>(Row_borders::of(corner), [&](const int index, const Row_borders held) {
             return uint(index) == home ? held : held.met(max(meters_to(radii[uint(index)] - radii[home], steps), FLT_EPSILON));
         }).away();
         const Nearest_scale whole{members[home], corner > 0.0F ? min(border, meters_to(rim - radii[home], steps)) : border};
         return between > 0.0F && whole.edge.value < 0.0F ? seated(whole) : whole;
     };
-    const auto shingled = [&]() -> Nearest_scale {
+    const auto shingled = [&]() __attribute__((always_inline)) -> Nearest_scale {
         const auto outside = collected<row_neighbors>([&](const uint index) { return meters_to(radii[index] - 1.0F, steps); });
         const Pile pile = unrolled<0, int(row_neighbors)>(Pile{home}, [&](const int index, const Pile held) {
             const auto covered = [&] {
@@ -222,7 +222,7 @@ struct Nearest_scale {
 
         const Dual<2> distance = max(found.edge, 0.0F);
         const Dual<2> inside = smoothstep(0.0F, 0.5F, safe_div(distance, pixel, float(distance.value > 0.0F)));
-        const auto hinged = [&] {
+        const auto hinged = [&]() __attribute__((always_inline)) {
             const auto way = [&](const Dual<2> run) { return safe_normalize(metric_relief(held.stock, run).slope); };
             return exp(inside * (M_LN2_F * scales.lap * metal::dot(way(found.edge), way(place[0]))));
         };
@@ -260,7 +260,9 @@ struct Nearest_scale {
             const float2 center = half_extent * float2(organ_place) * float2(1.0F, 2.0F * draw.y - 1.0F);
             return mound<2>(length(place[0] - center.x, place[1] - center.y), organ, pixel) * organ;
         };
-        const auto keeled = [&] { return squared(max(1.0F - length(across, Dual<2>(0.5F * keel_width / half_extent.y)), 0.0F)) * saturate(0.5F + 0.5F * along) * (keel * kept); };
+        const auto keeled = [&]() __attribute__((always_inline)) {
+            return squared(max(1.0F - length(across, Dual<2>(0.5F * keel_width / half_extent.y)), 0.0F)) * saturate(0.5F + 0.5F * along) * (keel * kept);
+        };
         const Dual<2> cleft = slit > 0.0F ? mound(place[1], slit, pixel) * (face * seen * kept) : Dual<2>();
         const Crease_relief lined = wrinkles.formed() ? sample_creases(wrinkles, with<&Skin_place::at>(skin, skin_location(place[0] + draw.x, place[1] + draw.y, {}))) : Crease_relief{};
         const Dual<2> top = dome * (max(1.0F - squared(along), 0.0F) * max(1.0F - squared(across), 0.0F)) + place[0] * leaned.x + place[1] * leaned.y + (keel > 0.0F ? keeled() : Dual<2>())

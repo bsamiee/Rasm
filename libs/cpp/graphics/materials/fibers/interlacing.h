@@ -226,7 +226,7 @@ struct Strand_crossings {
     // --- [ORDER]
 
     template <typename Value, typename Asked>
-    auto named(const uint way, const uint other, const Value none, const Asked asked) const -> Value {
+    [[gnu::always_inline]] auto named(const uint way, const uint other, const Value none, const Asked asked) const -> Value {
         return fold(Steps<field_rows_limit>(crossings.count), none, [&](const uint index, const Value held) {
             const material_crossing order = crossings.first[index];
             const bool turned = order.first == other + 1U && order.second == way + 1U;
@@ -460,9 +460,8 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
         const Dual<2> path = own.course(phase, 0.0F);
         const Dual<2> raised = own.lift == 0.0F ? Dual<2>() : (own.lead > 0.0F ? own.course(phase, own.lead) : path) * own.lift;
         const float together = 1.0F - metal::smoothstep(0.0F, parted, metal::abs(own.sway * metal::dot(path.slope, forward)));
-        const auto coiled = [&](const float quarter, const float reach) {
-            return own.twist > 0.0F ? cospi(along * (2.0F / own.twist) + (laid.number - quarter)) * (0.5F * reach * together) : Dual<2>();
-        };
+        const auto coiled = [&](const float quarter, const float reach)
+                                __attribute__((always_inline)) { return own.twist > 0.0F ? cospi(along * (2.0F / own.twist) + (laid.number - quarter)) * (0.5F * reach * together) : Dual<2>(); };
         const float drift = own.tolerance > 0.0F ? own.tolerance * normal_quantile(unit_draws(words)).x : 0.0F;
         const Dual<2> aside = path * own.sway + coiled(0.0F, own.width) + drift;
         const float slant = metal::dot(aside.slope, forward);
@@ -528,7 +527,7 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
             return own.near(metal::dot(site, own.turn()[1]), 0.0F).x;
         };
         const auto ranked = [&](const uint visit) __attribute__((always_inline)) { return weave.strand(visit / beside, first(visit / beside) + float(visit % beside), site, pixel); };
-        const auto visited = [&](const Reached before, const Crossing_strand laid) __attribute__((always_inline)) -> Reached {
+        const auto visited = [&](const Reached before, const Crossing_strand& laid) -> Reached {
             const Interlacing_sample own = drawn(laid);
             const uint visit = beside * laid.way + uint(laid.number - first(laid.way));
             return {own.area.value > 0.0F ? before.strands.met(-own.height.value, visit) : before.strands, min(before.edge, own.edge)};

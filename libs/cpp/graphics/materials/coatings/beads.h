@@ -36,7 +36,7 @@ typedef struct ROLE(finish, 0.02F) SUBJECT(form) material_beads {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_beads::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_beads::operator()(const Surface_state held) const -> Surface_state {
     struct Bead_sample {
         Dual<2> rise;
         float cover = 0.0F;
@@ -59,7 +59,7 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
     const float cut = 2.0F / 3.0F * (1.0F - metal::abs(draft * draft * draft));
     const float standing = (draft > 0.0F ? cut : 2.0F / 3.0F) - draft * disc;
     const float empty = cut + draft * hole;
-    const auto sample_bead = [&](const Bead_sample before, const Boolean_element<2> bead) {
+    const auto sample_bead = [&](const Bead_sample before, const Boolean_element<2>& bead) {
         const bool torn = bead.draw.y < lost;
         const float region = torn ? hole : disc;
         const auto cap = [&] {
@@ -72,13 +72,13 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
         };
         return region > 0.0F ? cap() : before;
     };
-    const auto combine_bead_sizes = [&](const Bead_sample before, const Bead_sample drawn, const Boolean_level level) {
+    const auto combine_bead_sizes = [&](const Bead_sample& before, const Bead_sample drawn, const Boolean_level level) {
         const Dual<2> sockets = level.bowls(metal::sqrt(lost) * (1.0F + draft));
         const Dual<2> far(level.share * (1.0F - level.seen) * level.radius * (loose * standing - lost * empty), float2(0.0F), metal::float2x2(0.0F), 0.0F, sockets.slope_covariance);
         const float covered = metal::mix(1.0F - level.bare(disc * loose), drawn.cover, level.seen);
         return Bead_sample{before.rise + drawn.rise * level.seen + far, before.cover + covered * (1.0F - before.cover), before.seen + level.share * level.seen};
     };
-    const auto apply_beads = [&] {
+    const auto apply_beads = [&]() __attribute__((always_inline)) {
         const Bead_sample found = boolean_fold<2>(
             Boolean_model{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
         const auto returned = hazed(with<&shading_surface_properties::conductor,

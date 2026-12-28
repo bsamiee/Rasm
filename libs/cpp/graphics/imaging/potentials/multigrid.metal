@@ -74,7 +74,7 @@ struct Conductance {
         constexpr float half_cell = 2.0F;
         const float4 own = openness(uint3(cell));
         const auto beyond = [&](const uint axis) { return grid.beside(cell, axis_unit(axis), own.w, [&](const int3 next) { return openness(uint3(next))[axis]; }); };
-        const auto passing = [&](const float3 open, const bool3 outside, const bool3 opened) {
+        const auto passing = [&](const float3 open, const bool3 outside, const bool3 opened) __attribute__((always_inline)) {
             const float3 walls = metal::select(metal::select(float3(0.0F), float3(half_cell), opened), float3(1.0F), grid.joined);
             return open * metal::select(float3(1.0F), walls, outside) / (grid.spacing * grid.spacing);
         };

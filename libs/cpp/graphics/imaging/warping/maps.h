@@ -401,7 +401,7 @@ template <typename Plane>
     return {found.at + site.side() * float2(picture.shift), found.coverage, found.delay};
 }
 
-[[gnu::always_inline]] static inline auto warp_moved(const imaging_warp_motion motion, const metal::texture2d<float> plane, const Warp_site site) -> Warp_point {
+static inline auto warp_moved(const imaging_warp_motion motion, const metal::texture2d<float> plane, const Warp_site site) -> Warp_point {
     const shading::Motion carried = shading::Motion_reader::over(plane, motion.field, site.extent)(site.at, motion.seconds);
     return {site.at - carried.confidence * carried.offset, 1.0F, 0.0F};
 }
@@ -483,7 +483,7 @@ static inline auto warp_moved(const imaging_warp_waves waves, const Warp_site si
     return site.moved(steps.count == 0U || (rings && reach >= waves.radius) ? float2(0.0F) : rippled());
 }
 
-[[gnu::always_inline]] static inline auto warp_moved(const imaging_warp_turbulence turbulence, const Warp_site site) -> Warp_point {
+static inline auto warp_moved(const imaging_warp_turbulence& turbulence, const Warp_site site) -> Warp_point {
     const float2 offset = site.offset_from(float2(0.5F));
     const field_noise noise = turbulence.noise;
     const Field_site place(Surface_location{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)});
@@ -568,10 +568,9 @@ struct Warp_chain {
     uint kinds = ~0U;
     bool posed = false;
 
-    [[gnu::always_inline]] auto moved(const device uchar* const record, const imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, const float2 at) const
-        -> Warp_point {
+    auto moved(const device uchar* const record, const imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, const float2 at) const -> Warp_point {
         const auto by = [&](const auto plain, const auto... given) __attribute__((always_inline)) {
-            const auto placed = [&]() __attribute__((always_inline)) { return warp_moved(answers.stated(plain), given..., Warp_site{at, extent, period}); };
+            const auto placed = [&]() { return warp_moved(answers.stated(plain), given..., Warp_site{at, extent, period}); };
             return (kinds >> uint(kind) & 1U) != 0U ? placed() : Warp_point{at, 1.0F, 0.0F};
         };
 #define WARP_STATED(name, type) kind == imaging_warp_map_kind_##name ? by(parameters_of<type>(record)):
@@ -589,12 +588,12 @@ struct Warp_chain {
         const auto reads = [&](const imaging_warp_reading reading) { return map.kind == imaging_warp_map_kind_picture && parameters_of<imaging_warp_picture>(record).reading == reading; };
         const bool closes = map.kind == imaging_warp_map_kind_lens || map.kind == imaging_warp_map_kind_polar || reads(imaging_warp_reading_places);
         const bool whole = reads(imaging_warp_reading_offsets) && parameters_of<imaging_warp_picture>(record).sampling == shading_texture_filter_nearest;
-        const auto reached = fold(Steps<uint(Sites)>(), held.sites, [&](const uint index, metal::array<Warp_point, Sites> sites) __attribute__((always_inline)) {
+        const auto reached = fold(Steps<uint(Sites)>(), held.sites, [&](const uint index, metal::array<Warp_point, Sites> sites) {
             const Warp_point still = sites[index];
             const auto answers = host.answers(record + sizeof(parameter_step), map.fields, still.at, time);
             const float share = answers.stated(map).share;
             const float2 beside = whole ? still.at - held.sites[0].at : float2(0.0F);
-            const auto shifted = [&]() __attribute__((always_inline)) {
+            const auto shifted = [&]() {
                 const Warp_point landed = moved(record, map.kind, answers, still.at - beside);
                 return Warp_point{landed.at + beside, landed.coverage, landed.delay}.shared(still.at, share, closes ? period : float2(0.0F));
             };
@@ -602,7 +601,7 @@ struct Warp_chain {
             sites[index] = {next.at, still.coverage * next.coverage, still.delay + next.delay};
             return sites;
         });
-        const auto covered = [&]() __attribute__((always_inline)) {
+        const auto covered = [&]() {
             if constexpr (Sites == 5U) {
                 const Warp_place place = warp_place(reached, period);
                 return float4(place.at, metal::max(0.5F * (metal::abs(place.stretch[0]) + metal::abs(place.stretch[1])), 0x1p-10F));
@@ -612,7 +611,7 @@ struct Warp_chain {
         };
         const bool ends = map.across != imaging_warp_edge_open || map.down != imaging_warp_edge_open;
         const float4 pixel = ends ? covered() : float4(0.0F);
-        const auto kept = fold(Steps<uint(Sites)>(ends ? uint(Sites) : 0U), reached, [&](const uint index, metal::array<Warp_point, Sites> sites) __attribute__((always_inline)) {
+        const auto kept = fold(Steps<uint(Sites)>(ends ? uint(Sites) : 0U), reached, [&](const uint index, metal::array<Warp_point, Sites> sites) {
             sites[index] = reached[index].edged(map, pixel.xy, pixel.zw, extent);
             return sites;
         });
@@ -641,7 +640,7 @@ struct Warp_chain {
             return held.next < end && fold(Steps<uint(Sites)>(), 0.0F, [&](const uint index, const float most) { return metal::max(most, held.walk.sites[index].coverage); }) > 0.0F;
         };
         const Warp_walk<Sites> whole = fold(Steps<uint(imaging_warp_most_maps)>(), Walked{begun, first}, step, goes_on).walk;
-        const auto shared = fold(Steps<uint(Sites)>(), whole.sites, [&](const uint index, metal::array<Warp_point, Sites> sites) __attribute__((always_inline)) {
+        const auto shared = fold(Steps<uint(Sites)>(), whole.sites, [&](const uint index, metal::array<Warp_point, Sites> sites) {
             sites[index] = sites[index].shared(starts[index], strength(starts[index]), period);
             return sites;
         });

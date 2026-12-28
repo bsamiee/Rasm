@@ -29,7 +29,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_dye::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_dye::operator()(const Surface_state held) const -> Surface_state {
     constexpr float ragged = 0.35F;
     const auto crept = [&] {
         const float frayed = metal::exp(ragged * rough(held.stock, 8.0F * rim_reach, brownian, branch(seed, 1U)).value);

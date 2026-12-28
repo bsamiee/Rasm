@@ -211,7 +211,7 @@ static inline auto rubbed(const imaging_paper_rubbing rubbing, const float2 poin
 
 // --- [MARKS]
 
-static inline auto stained(const imaging_paper_marks marks, const float2 point, const float texel, const uint field, const Marked_sheet held) -> Marked_sheet {
+static inline auto stained(const imaging_paper_marks& marks, const float2 point, const float texel, const uint field, const Marked_sheet held) -> Marked_sheet {
     const Mark_cover found = scattered(marks.scattered, point, texel, field, Dried_rim{marks.rim_width, marks.rim_inset});
     const float water = marks.water * found.covered;
     return {
@@ -240,7 +240,7 @@ static inline auto least(const float4 values) -> float { return metal::min(metal
 static inline auto ragged_depths(const float4 reach, const float2 point, const float wander, const float texel, const uint field) -> float4 {
     constexpr float crisp = 1.15F;
     constexpr float extreme_deviations = 2.3F;
-    const auto depth = [&](const uint side) {
+    const auto depth = [&](const uint side) __attribute__((always_inline)) {
         const float along = side % 2U == 0U ? point.y : point.x;
         return reach[side] > 0.0F ? reach[side] * metal::saturate(0.5F + 0.5F / extreme_deviations * roughened(float2(along, 0.5F * wander), wander, texel, branch(field, side), crisp)) : 0.0F;
     };
@@ -293,7 +293,7 @@ static inline auto fastened(const Fastener fastener, const float2 point, const f
     return held > 0.0F ? laid() : Fastened{0.0F, float4(0.0F), 1.0F, 0.0F, float2(0.0F), 0.0F};
 }
 
-static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_face {
+static inline auto laid_on(const Sheet_face& face, const Fastened held) -> Sheet_face {
     const float hides = held.color.a * held.held;
     const float3 tint = metal::mix(float3(1.0F), held.color.rgb, held.held);
     const float wire = held.metal * held.held;

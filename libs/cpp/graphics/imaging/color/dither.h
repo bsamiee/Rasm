@@ -233,7 +233,7 @@ template <uint Most = imaging_dither_palette_limit_entries, typename Distance>
 
 template <typename Light, typename Seen>
 [[gnu::always_inline]] inline auto palette_entry(const imaging_quantized settings, const float3 color, const uint colors, const float3 offset, const Light light, const Seen seen) -> uint {
-    const auto nearest = [&]() __attribute__((always_inline)) {
+    const auto nearest = [&]() {
         const float levels = metal::max(metal::powr(float(colors), 1.0F / 3.0F) - 1.0F, 1.0F);
         const float3 sought = rgb_to_oklab(settings.light(color + settings.lifted(color, levels, offset) / levels));
         return nearest_entry(colors, [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
@@ -274,9 +274,7 @@ template <typename Light, typename Seen>
     const bool shifted = settings.amount != 0.0F || (colors > 0U && settings.mixture > 1U);
     const float3 offset = shifted ? settings.dither.threshold(uint2(point), payload.texels(settings.dither.thresholds)) : float3(0.0F);
     const auto light = [&](const uint at) { return float4(palette.texels[at]).rgb; };
-    const auto painted = [&]() __attribute__((always_inline)) {
-        return transfer_encoded(light(palette_entry(settings, color.rgb, colors, offset, light, [&](const uint at) { return rgb_to_oklab(light(at)); })), settings.curve);
-    };
+    const auto painted = [&]() { return transfer_encoded(light(palette_entry(settings, color.rgb, colors, offset, light, [&](const uint at) { return rgb_to_oklab(light(at)); })), settings.curve); };
     return float4(colors > 0U ? painted() : settings(color.rgb, offset), color.a);
 }
 #endif

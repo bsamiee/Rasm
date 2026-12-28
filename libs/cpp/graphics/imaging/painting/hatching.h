@@ -146,8 +146,8 @@ struct Hatched_rows {
     float length MEANING("Spacings from end to end of the stroke that crosses its patch, 0 for rows that run on") = 0.0F;
 };
 
-MEANING("Spacings by which the rows stray to their sides at a point of the page") static inline auto row_stray(const imaging_hatch_layer layer, const float2 point, const float pixel, const uint field)
-    -> Dual<2> {
+MEANING("Spacings by which the rows stray to their sides at a point of the page") [[gnu::always_inline]] static inline auto row_stray(
+    const imaging_hatch_layer layer, const float2 point, const float pixel, const uint field) -> Dual<2> {
     const auto strayed = [&]() -> Dual<2> {
         const float rate = 1.0F / (layer.spacing * metal::max(layer.wander_length, 2.0F));
         return layer.wander * perlin_noise(field)(point * rate, Dual<2>::diagonal(float2(pixel * rate)));
@@ -207,7 +207,7 @@ template <typename Tap>
         const float4 sample = tap(point);
         const float share = metal::saturate(sample.a);
         const float height = safe_div(sample.r, sample.a);
-        const auto height_at = [&](const float2 at) {
+        const auto height_at = [&](const float2 at) __attribute__((always_inline)) {
             const float4 neighbor = tap(at);
             return metal::mix(height, safe_div(neighbor.r, neighbor.a), metal::saturate(neighbor.a));
         };
@@ -242,10 +242,10 @@ template <typename Layers, typename Rows, typename Ground = Even_ground>
     const auto crosses = [&](const uint index, const imaging_hatch_layer layer) { return layer.counted > 0U && layer.counted <= record.layers && layer.counted != index + 1U; };
     const auto parts = [](const imaging_hatch_layer layer, const imaging_hatch_layer by) { return layer.tool == imaging_hatch_tool_knife && by.tool == imaging_hatch_tool_pen; };
     const auto toned = [&](const imaging_hatch_layer layer, const float area) { return (layer.tool == imaging_hatch_tool_knife ? 1.0F - darkness : darkness) * area; };
-    const auto placed = [&](const imaging_hatch_layer layer, const Ruled_place found) {
+    const auto placed = [&](const imaging_hatch_layer layer, const Ruled_place& found) {
         return Ruled_place{found.cell + float2(metal::dot(found.along, shift), metal::dot(found.across, shift) - layer.phase), found.along, found.across};
     };
-    const auto counted = [&](const uint index, const imaging_hatch_layer layer, const Ruled_place own) {
+    const auto counted = [&](const uint index, const imaging_hatch_layer layer, const Ruled_place& own) {
         const auto met = [&] {
             const uint other = layer.counted - 1U;
             const imaging_hatch_layer by = layers(other);
@@ -277,7 +277,7 @@ template <typename Layers, typename Rows, typename Ground = Even_ground>
     const auto balanced = [&] {
         const float wanted = metal::clamp(darkness, 1.0F - darkest, darkest);
         const float start = metal::max(solid ? 0.0F : metal::log(1.0F - wanted) / laid.x, laid.y / metal::log(wanted));
-        return fold(Steps<3>(), start, [&](const uint, const float power) {
+        return fold(Steps<3>(), start, [&](const uint, const float power) __attribute__((always_inline)) {
             const float bare = solid ? 0.0F : metal::exp(power * laid.x);
             const float cut = laid.y / power;
             return power * metal::exp((metal::log(1.0F - bare) + cut - metal::log(wanted)) / (power * laid.x * bare / (1.0F - bare) + cut));

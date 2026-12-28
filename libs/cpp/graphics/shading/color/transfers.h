@@ -179,8 +179,8 @@ inline auto shading_log_curve::operator()(const float3 value, const bool inverse
     return has_camera != 0U ? camera() : logarithmic(value);
 }
 
-static inline auto transfer_applied(const float3 value, const shading_transfer transfer, const bool inverse) -> float3 {
-    const auto powered = [&](const float3 held) {
+[[gnu::always_inline]] static inline auto transfer_applied(const float3 value, const shading_transfer transfer, const bool inverse) -> float3 {
+    const auto powered = [&](const float3 held) __attribute__((always_inline)) {
         const float3 power(transfer.exponent);
         const float3 offset(transfer.offset);
         const float3 spread = 1.0F + offset;
@@ -193,9 +193,9 @@ static inline auto transfer_applied(const float3 value, const shading_transfer t
         const float3 raised = metal::fast::powr(sample, inverse ? power : 1.0F / power);
         return metal::select(inverse ? raised : metal::select(raised, spread * raised - offset, upper), inverse ? held * slope : held / slope, has_toe && !upper);
     };
-    const auto logarithmic = [&](const float3 held) {
+    const auto logarithmic = [&](const float3 held) __attribute__((always_inline)) {
         const shading_log_curve curve = transfer.logarithm;
-        const auto joined = [&] {
+        const auto joined = [&]() __attribute__((always_inline)) {
             const float3 knee(transfer.joint);
             const float3 joint = inverse ? curve(knee, false) : knee;
             const bool3 straight = bool3(curve.has_camera != 0U) && knee <= float3(curve.linear_side_break);
@@ -207,7 +207,7 @@ static inline auto transfer_applied(const float3 value, const shading_transfer t
         };
         return transfer.segment != shading_transfer_segment_none ? joined() : curve(held, inverse);
     };
-    const auto shaped = [&](const float3 held) {
+    const auto shaped = [&](const float3 held) __attribute__((always_inline)) {
         const Perceptual_quantizer quantizer{transfer.range.white};
         const Hybrid_log_gamma hybrid{transfer.range, transfer.black, float3(transfer.luminance)};
         switch (transfer.law) {
@@ -223,7 +223,7 @@ static inline auto transfer_applied(const float3 value, const shading_transfer t
             return inverse ? hybrid.decoded(held) : hybrid.encoded(held);
         }
     };
-    const auto placed = [&] {
+    const auto placed = [&]() __attribute__((always_inline)) {
         switch (transfer.below) {
         case shading_transfer_below_continued:
             return shaped(value);
@@ -243,11 +243,11 @@ static inline auto transfer_encoded(const float3 light, const shading_transfer t
 
 static inline auto transfer_decoded(const float3 code, const shading_transfer transfer) -> float3 { return transfer_applied(code, transfer, true); }
 
-static inline auto transfer_encoded(const float4 color, const shading_transfer transfer) -> float4 {
+[[gnu::always_inline]] static inline auto transfer_encoded(const float4 color, const shading_transfer transfer) -> float4 {
     return map_unpremultiplied(color, [&](const float3 light) { return transfer_encoded(light, transfer); });
 }
 
-static inline auto transfer_decoded(const float4 color, const shading_transfer transfer) -> float4 {
+[[gnu::always_inline]] static inline auto transfer_decoded(const float4 color, const shading_transfer transfer) -> float4 {
     return map_unpremultiplied(color, [&](const float3 code) { return transfer_decoded(code, transfer); });
 }
 #endif

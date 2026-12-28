@@ -31,7 +31,7 @@ private:
     auto cut(const Surface_state held) const -> Engraved;
 
     MEANING("How far one line leaves another it meets, from 0 beside it to 1 where it runs out into it") auto running_out(
-        const struct Drawn_stroke way, const Surface_location at, const float reach) const -> Dual<2>;
+        const struct Drawn_stroke& way, const Surface_location& at, const float reach) const -> Dual<2>;
 
 public:
 #endif
@@ -50,7 +50,7 @@ public:
 
 // --- [CROSSINGS]
 
-[[gnu::always_inline]] inline auto material_engraving::running_out(const Drawn_stroke way, const Surface_location at, const float reach) const -> Dual<2> {
+inline auto material_engraving::running_out(const Drawn_stroke& way, const Surface_location& at, const float reach) const -> Dual<2> {
     const Path_tree tree = lay.path.tree();
     const field_nearest own = way.line;
     const float3 point = way.seen.point;
@@ -86,19 +86,19 @@ public:
     const float body = held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value;
     const float brittle = (1.0F - held.surface.conductor.a) * metal::smoothstep(yielding.x, yielding.y, body);
     const bool chipping = brittle > 0.0F && chips.active();
-    const auto led = [&](const uint index) -> material_tool_marks {
+    const auto led = [&](const uint index) __attribute__((always_inline)) -> material_tool_marks {
         const material_tool_marks stated = tools.first[index];
         return with<&material_tool_marks::lay, &material_tool_marks::cut>(stated, lay, with<&material_cut::burr>(stated.cut, stated.cut.burr * (1.0F - brittle)));
     };
     const float lip = fold(passes, 0.0F, [&](const uint index, const float widest) { return metal::max(widest, 2.0F * tools.first[index].cut.burr_width); });
     const float beside = metal::max(chipping ? chips.reach() + breakout : 0.0F, lip) + at.footprint();
-    const auto cutting = [&]() -> Engraved {
+    const auto cutting = [&]() __attribute__((always_inline)) -> Engraved {
         const float front = drawn ? 0.0F : metal::saturate(figure.located(held).normal().z);
         const Drawn_stroke way = drawn ? led(0U).drawn(at, beside) : front > 0.0F ? Drawn_stroke{.edge = figure.nearest(held).outside, .upright = front} : Drawn_stroke{};
-        const auto engraved = [&]() -> Engraved {
-            const Abraded made = fold(passes, Abraded{.relief = Worked_relief::found(held), .roughness = roughness}, [&](const uint index, const Abraded& before) {
+        const auto engraved = [&]() __attribute__((always_inline)) -> Engraved {
+            const Abraded made = fold(passes, Abraded{.relief = Worked_relief::found(held), .roughness = roughness}, [&](const uint index, const Abraded& before) __attribute__((always_inline)) {
                 const material_tool_marks tool = led(index);
-                const auto passed = [&] {
+                const auto passed = [&]() __attribute__((always_inline)) {
                     const Worked_face worked = tool.over(Tool_contact(before.relief).whole(held), tool.along(way, at, branch(seed, index)), at);
                     return with<&Abraded::relief, &Abraded::renewed>(before, worked.relief, metal::max(before.renewed, worked.area));
                 };
@@ -137,7 +137,7 @@ public:
             .raised(taken.without_unresolved_variance() - (depth.value > 0.0F ? depth.without_unresolved_variance() : depth));
     };
     const Surface_state face = metal::isfinite(own.edge.value) ? engraved() : held;
-    const auto opened = [&](const Surface_state left, const Abraded made) { return pierced(left, Impression{.rise = -made.loss, .pressed = made.renewed}); };
+    const auto opened = [&](const Surface_state left, const Abraded made) __attribute__((always_inline)) { return pierced(left, Impression{.rise = -made.loss, .pressed = made.renewed}); };
     const auto through = [&] {
         const auto behind = [&](const Surface_location at) { return with<&Surface_location::outward>(at.moved(-at.normal(), thickness), -at.outward); };
         return opened(opened(face, own.made), cut(held.with<&Surface_state::site, &Surface_state::stock>(behind(held.site), behind(held.stock))).made);

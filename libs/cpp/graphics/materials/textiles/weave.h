@@ -286,7 +286,7 @@ template <bool Embedded>
     const auto figured = [&](const float2 at, const float width) -> Dual_vector<2, 2> {
         const Surface_location there = held.stock.shifted(float3(frame.laid * at - held.stock.point.xy, 0.0F)).widened(width / held.stock.footprint());
         const Dual<2> edge = figure.edge(there);
-        return Dual_vector<2, 2>::made([&](const int lane) { return plane_field(there, lane == 0 ? edge : shape_coverage(edge)).pulled_back(frame.laid); });
+        return Dual_vector<2, 2>::made([&](const int lane) __attribute__((always_inline)) { return plane_field(there, lane == 0 ? edge : shape_coverage(edge)).pulled_back(frame.laid); });
     };
 
     const auto wound = [&](const uint side, const float sought, const bool numbered) -> Wound_yarn {
@@ -308,7 +308,7 @@ template <bool Embedded>
         };
         return edged && side == 0U ? within() : across(sought);
     };
-    const auto feed = [&](const uint side, const float number) __attribute__((always_inline)) -> Loom_yarn {
+    const auto feed = [&](const uint side, const float number) -> Loom_yarn {
         const Wound_yarn own = wound(side, number, true);
         const material_yarns* const yarns = yarns_of(side, own.yarn);
         const float2 home = laps[side].homed(number);
@@ -369,7 +369,7 @@ template <bool Embedded>
         const auto place = taken * Dual_vector<2, 2>::variables(point);
         const auto strayed = [&] {
             const auto at = placed(float2(0.0F), pixel).moved(place);
-            return Dual_vector<2, 2>::made([&](const int axis) {
+            return Dual_vector<2, 2>::made([&](const int axis) __attribute__((always_inline)) {
                 const float2 reach = axis == 0 ? float2(distortion_reach).yx : float2(distortion_reach);
                 const auto wave = gradient_noise(branch(seed, uint(axis) + 1U)).repeating(tile, reach)(at);
                 return place[axis] + wave.without_unresolved_variance() * distortion;
@@ -415,10 +415,10 @@ template <bool Embedded>
             const uint square = side == 0U ? cross * window + yarn : yarn * window + cross;
             return (metal::extract_bits(raised_ends, square, 1U) != 0U) == (side == 0U) ? 1.0F : -1.0F;
         };
-        const auto level = [&](const uint side, const uint yarn, const uint cross) {
+        const auto level = [&](const uint side, const uint yarn, const uint cross) __attribute__((always_inline)) {
             const uint cloth = loom[side][yarn].yarns->layer;
             const auto met = [&](const uint at) { return at < window && loom[1U - side][at].yarns->layer == cloth; };
-            const auto between = [&] {
+            const auto between = [&]() __attribute__((always_inline)) {
                 const float2 found(met(cross - 1U) ? stands(side, yarn, cross - 1U) : 0.0F, met(cross + 1U) ? stands(side, yarn, cross + 1U) : 0.0F);
                 return (found.x + found.y) / metal::max(metal::dot(metal::abs(found), float2(1.0F)), 1.0F);
             };
@@ -471,7 +471,8 @@ template <bool Embedded>
             const Dual<2> thinness = sqrt(flatness);
 
             const auto eased = [&](const uint thread_beside) {
-                const float3 at = lanes_of<4, float>([&](const int tap) { return level(side, thread_beside, span.first + uint(tap) - 1U); }) * Cubic_bspline{}(span.share.value);
+                const float3 at =
+                    lanes_of<4, float>([&](const int tap) __attribute__((always_inline)) { return level(side, thread_beside, span.first + uint(tap) - 1U); }) * Cubic_bspline{}(span.share.value);
                 return span.share.mapped(at.x, at.y, at.z);
             };
             const Dual<2> free = eased(own);
@@ -575,7 +576,7 @@ template <bool Embedded>
         const auto sections = collected<2U * neighbors>(laid);
         return composite_yarn_sections<neighbors>(
             sections,
-            [&](const uint index) {
+            [&](const uint index) __attribute__((always_inline)) {
                 const uint side = index / neighbors;
                 const thread Loom_yarn& strand = loom[side][middle - 1U + index % neighbors];
                 const Yarn_section own = sections[index];
@@ -590,15 +591,16 @@ template <bool Embedded>
 
     // --- [DISTANCE]
 
-    const auto near = [&](const float2 straight, const metal::float2x2 footprint) { return tapped(straight, footprint, false); };
+    const auto near = [&](const float2 straight, const metal::float2x2 footprint) __attribute__((always_inline)) { return tapped(straight, footprint, false); };
     const auto far = [&](const float) {
         const auto repeated = [&](const uint side) {
             constexpr float fewest = 8.0F;
             const uint drafted = drawn ? yarn_repeat(ground.repeat()[side], pattern.repeat()[side]) : ground.repeat()[side];
             return float(orders[side].yarns <= fewest ? yarn_repeat(drafted, uint(orders[side].yarns)) : drafted) * pitch[side];
         };
-        return sample_repeating_cloth<24U>(
-            strained(held.stock.point.xy), float2(repeated(0U), repeated(1U)), pixel, [&](const float2 step) { return tapped(held.stock.point.xy + step, pixel * 0.25F, true); });
+        return sample_repeating_cloth<24U>(strained(held.stock.point.xy), float2(repeated(0U), repeated(1U)), pixel, [&](const float2 step) __attribute__((always_inline)) {
+            return tapped(held.stock.point.xy + step, pixel * 0.25F, true);
+        });
     };
 
     // --- [FACE]

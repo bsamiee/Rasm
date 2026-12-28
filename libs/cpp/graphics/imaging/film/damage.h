@@ -591,7 +591,7 @@ struct Film_mark {
 
     auto water(const float2 local, const Film_sight sight, const Film_layers layers) const -> Film_trace {
         const float edge = outline(local * stretched()) + 0.0055F * size * waver(local / (0.09F * size), 10U);
-        const auto ring = [&](const float inside, const float strength, const uint stream) {
+        const auto ring = [&](const float inside, const float strength, const uint stream) __attribute__((always_inline)) {
             const float from = edge + inside * size * (1.0F + 0.22F * waver(local / (0.25F * size), stream));
             const float kept = metal::smoothstep(-0.8F, 1.5F, waver(local / (0.18F * size), stream + 1U));
             return strength * kept * metal::exp(-metal::abs(from) / metal::max(kind.width * (from > 0.0F ? 0.2F : 0.6F + 2.0F * draw.w), 0.5F * sight.pixel));
@@ -687,7 +687,7 @@ struct Film_mark {
 
     // --- [CHOICE]
 
-    [[gnu::always_inline]] auto traced(const float2 local, const Film_rows rows, const Film_drawings drawings, const Film_sight sight, const Film_layers layers) const -> Film_trace {
+    auto traced(const float2 local, const Film_rows rows, const Film_drawings drawings, const Film_sight sight, const Film_layers& layers) const -> Film_trace {
         switch (kind.shape) {
         case imaging_film_mark_stroke:
             return stroke(local, sight, layers);
@@ -744,7 +744,7 @@ struct Film_marked {
         return marking.amount * (kind.density + float(marking.runs) * kind.gained) / square_centimeter;
     }
 
-    auto nearby(const uint order, const float2 point, const float2 half_box) const -> Nearby_marks {
+    [[gnu::always_inline]] auto nearby(const uint order, const float2 point, const float2 half_box) const -> Nearby_marks {
         constexpr float narrowest = 16.0F;
         const imaging_film_marks kind = rows.marks[order];
         const imaging_film_frame frame = marking.frame;
@@ -774,7 +774,7 @@ struct Film_marked {
         return {points, place_of, order, scattered, center, step, step > 0.0F ? copies.x : 0.0F, !shown ? 0U : scattered ? points.count() : repeated};
     }
 
-    [[gnu::always_inline]] auto candidate(const thread Nearby_marks& held, const uint step) const -> Film_candidate { return held.scattered ? scattered(held, step) : set(held, step); }
+    auto candidate(const thread Nearby_marks& held, const uint step) const -> Film_candidate { return held.scattered ? scattered(held, step) : set(held, step); }
 
     auto sight_of(const thread imaging_film_marks& kind) const -> Film_sight {
         const imaging_film_frame frame = marking.frame;
@@ -783,7 +783,7 @@ struct Film_marked {
         return {frame.pixel, marking.defocus, 1.0F, 1.0F, axes() * float2(marking.lamp), marking.wetting, turns, seconds / pitch()};
     }
 
-    [[gnu::always_inline]] auto wear(const Film_found found, const float2 point, const Film_layers layers) const -> float4 {
+    auto wear(const Film_found found, const float2 point, const Film_layers layers) const -> float4 {
         const imaging_film_marks kind = rows.marks[found.kind];
         const imaging_film_frame frame = marking.frame;
         const bool gate = kind.place == imaging_film_place_gate;
@@ -804,7 +804,7 @@ struct Film_marked {
         return level > 0.0F && mark.reached(apart, Film_mark::softness(kind, marking)) ? seen() : float4(0.0F);
     }
 
-    [[gnu::always_inline]] auto wear(const Film_found found, const float2 point, const imaging_film_contact contact) const -> float4 {
+    auto wear(const Film_found found, const float2 point, const imaging_film_contact contact) const -> float4 {
         const imaging_film_marks kind = rows.marks[found.kind];
         const Film_mark mark = Film_mark::dealt(kind, found.key, median(kind), drawings.tall(kind));
         return float4(kind.height > 0.0F ? mark.sheltered(mark.axes * (axes() * point - found.at), rows, contact, sight_of(kind)) : 0.0F);
@@ -814,11 +814,8 @@ struct Film_marked {
     auto worn(const float2 point, const Asked asked) const -> float4 {
         constexpr uint budget = 0x10000U;
         const auto opened = [&](const uint order) __attribute__((always_inline)) { return nearby(order, point, float2(0.0F)); };
-        return fold_groups(Steps<budget>(),
-            metal::min(marking.marks, uint(imaging_film_damage_limit_populations)),
-            float4(0.0F),
-            opened,
-            [&](const thread Nearby_marks& held, const uint step, const float4 sum) __attribute__((always_inline)) {
+        return fold_groups(
+            Steps<budget>(), metal::min(marking.marks, uint(imaging_film_damage_limit_populations)), float4(0.0F), opened, [&](const thread Nearby_marks& held, const uint step, const float4 sum) {
                 const Film_candidate near = candidate(held, step);
                 return near.kept ? sum + wear(near.found, point, asked) : sum;
             });
@@ -827,7 +824,7 @@ struct Film_marked {
 private:
     static auto bursts(const thread imaging_film_marks& kind) -> Mark_bursts { return {kind.gathering, kind.burst}; }
 
-    [[gnu::always_inline]] auto scattered(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
+    auto scattered(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
         const imaging_film_marks kind = rows.marks[held.order];
         const imaging_film_frame frame = marking.frame;
         const Poisson_point<2> mark = held.points(step);
@@ -845,7 +842,7 @@ private:
         return {{at, mark.words.w, held.order}, held.points.near(mark) && mark.rank() < wanted()};
     }
 
-    [[gnu::always_inline]] auto set(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
+    auto set(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
         const imaging_film_marks kind = rows.marks[held.order];
         const float copy = held.first_copy + float(step);
         const uint key = pcg(uint3(held.points.field, 0U, 1U)).x;
@@ -860,7 +857,7 @@ private:
 // --- [STRIP]
 
 template <typename Marks>
-[[gnu::always_inline]] static inline auto damaged(const float4 film, const float2 at, const imaging_film_damage damage, const thread Marks& marks) -> float4 {
+static inline auto damaged(const float4 film, const float2 at, const imaging_film_damage& damage, const thread Marks& marks) -> float4 {
     const imaging_film_frame frame = damage.marking.frame;
     const float2 point = frame.point(at);
     const auto uneven = [&](const float deviation, const float size, const uint stream) {
@@ -883,7 +880,7 @@ template <typename Marks>
 }
 
 template <typename Marks>
-[[gnu::always_inline]] static inline auto damaged_picture(const float4 color, const float2 at, const imaging_film_damage damage, const thread Marks& marks) -> float4 {
+static inline auto damaged_picture(const float4 color, const float2 at, const imaging_film_damage& damage, const thread Marks& marks) -> float4 {
     const imaging_film_frame frame = damage.marking.frame;
     const float3 held = frame.density(unpremultiply(color).rgb);
     const float4 left = damaged(float4(held, 0.0F), at, damage, marks);

@@ -52,7 +52,7 @@ struct Film_quadrature {
     }
 
     template <typename State, typename Weight>
-    static auto integrate(const State none, const Weight draw) -> State {
+    [[gnu::always_inline]] static auto integrate(const State none, const Weight draw) -> State {
         return fold(Steps<imaging_film_wavelengths>(), none, [&](const uint sample, const State sum) { return sum + weight(sample) * draw(sample); });
     }
 };
@@ -144,7 +144,7 @@ struct Film_curve {
 
     auto developed(const float4 exposure) const -> float4 {
         const float4 seen = pivot + grade * (exposure - pivot) + speed();
-        const auto bend = [&](const float4 from, const float4 width) {
+        const auto bend = [&](const float4 from, const float4 width) __attribute__((always_inline)) {
             const float4 past = seen - from;
             return metal::max(past, 0.0F) + width * metal::log(1.0F + metal::exp(-safe_div(metal::abs(past), width)));
         };
@@ -269,7 +269,7 @@ struct Film_pipeline {
 
     // --- [EXPOSURE]
 
-    [[gnu::always_inline]] auto metered() const -> Film_metering {
+    auto metered() const -> Film_metering {
         const Film_light balanced = Film_light::of({}, negative.stock->balance);
         const Film_light given = scene();
         const float4 gray = Film_quadrature::integrate(float4(0.0F), [&](const uint sample) {
@@ -283,21 +283,19 @@ struct Film_pipeline {
         return {gray, light.x, light.y};
     }
 
-    [[gnu::always_inline]] auto layer_response(const float wavelength) const -> float4 {
-        return metal::exp2(settings->camera.stops) * safe_div(negative.sensitivity(wavelength), basis->metering[0].gray);
-    }
+    auto layer_response(const float wavelength) const -> float4 { return metal::exp2(settings->camera.stops) * safe_div(negative.sensitivity(wavelength), basis->metering[0].gray); }
 
-    [[gnu::always_inline]] auto reflectance(const uint sample) const -> float4 {
+    auto reflectance(const uint sample) const -> float4 {
         const float at = Film_quadrature::wavelength(sample);
         const Film_metering meter = basis->metering[0];
         return layer_response(at) * scene()(at) * safe_div(meter.balanced, meter.scene) / gray_card;
     }
 
-    [[gnu::always_inline]] auto radiance(const uint sample) const -> float4 {
+    auto radiance(const uint sample) const -> float4 {
         return layer_response(Film_quadrature::wavelength(sample)) * shading_luminous_efficacy * basis->metering[0].balanced * metal::exp10(-negative.stock->middle_exposure);
     }
 
-    [[gnu::always_inline]] auto exposing() const -> metal::float3x4 {
+    auto exposing() const -> metal::float3x4 {
         const metal::float3x3 entering = gamut_conversion(working(), shading_color_gamut_rec709);
         return Film_quadrature::integrate(metal::float3x4(0.0F), [&](const uint sample) {
             const float3 share = primary_spectra(Wavelengths{Film_quadrature::wavelength(sample), 0.0F})[0] * entering;
@@ -308,12 +306,12 @@ struct Film_pipeline {
 
     // --- [PRINTING]
 
-    [[gnu::always_inline]] auto printer(const uint sample) const -> Film_response {
+    auto printer(const uint sample) const -> Film_response {
         const float at = Film_quadrature::wavelength(sample);
         return negative.response(at, positive.sensitivity(at) * (Film_quadrature::weight(sample) * bulb()(at)));
     }
 
-    [[gnu::always_inline]] static auto transmitted(const threadgroup Film_response* bands, const Film_curve film, const float3 dye) -> float4 {
+    static auto transmitted(const threadgroup Film_response* bands, const Film_curve film, const float3 dye) -> float4 {
         const float silver = film.silver(dye);
         const bool apart = film.stock->separate != 0U;
         return fold(Steps<imaging_film_wavelengths>(), float4(0.0F), [&](const uint sample, const float4 held) {
@@ -325,9 +323,9 @@ struct Film_pipeline {
         });
     }
 
-    [[gnu::always_inline]] auto printer_log_exposure(const float3 dye) const -> float4 { return metal::log10(metal::max(transmitted(basis->printer, negative, dye), FLT_MIN)); }
+    auto printer_log_exposure(const float3 dye) const -> float4 { return metal::log10(metal::max(transmitted(basis->printer, negative, dye), FLT_MIN)); }
 
-    [[gnu::always_inline]] auto light_shares() const -> metal::float3x4 {
+    auto light_shares() const -> metal::float3x4 {
         const metal::float3x4 lit = Film_quadrature::integrate(metal::float3x4(0.0F), [&](const uint sample) {
             const float at = Film_quadrature::wavelength(sample);
             const float4 layers = positive.sensitivity(at) * bulb()(at);
@@ -361,19 +359,19 @@ struct Film_pipeline {
         };
     }
 
-    [[gnu::always_inline]] auto printing(const float3 dye) const -> float4 {
+    auto printing(const float3 dye) const -> float4 {
         const Film_calibration held = basis->calibration[0];
         return held.grade * (printer_log_exposure(dye) - held.pivot) + held.values.aim + held.lights;
     }
 
     // --- [PROJECTION]
 
-    [[gnu::always_inline]] auto projector(const uint sample) const -> Film_response {
+    auto projector(const uint sample) const -> Film_response {
         const float at = Film_quadrature::wavelength(sample);
         return shown().response(at, float4(Film_quadrature::observer(at) * (Film_quadrature::weight(sample) * lamp()(at)), 0.0F));
     }
 
-    [[gnu::always_inline]] auto projected_xyz(const float3 dye) const -> float3 {
+    auto projected_xyz(const float3 dye) const -> float3 {
         const Film_curve film = shown();
         return fold(Steps<imaging_film_wavelengths>(), float3(0.0F), [&, silver = film.silver(dye)](const uint sample, const float3 held) {
             const Film_response band = basis->projector[sample];
@@ -406,7 +404,7 @@ struct Film_pipeline {
 
     // --- [DEVELOPMENT]
 
-    [[gnu::always_inline]] auto tracked(const Film_curve film, const float4 exposure) const -> float4 {
+    auto tracked(const Film_curve film, const float4 exposure) const -> float4 {
         const auto gray = [&](const int layer) {
             const float4 image = film.compensated(float4(exposure[layer]));
             return metal::mix(image, film.recording() * film.mean(image), settings->printing.tracking)[layer];
@@ -420,7 +418,7 @@ struct Film_pipeline {
         return {.inhibition = film.released(), .dyes = film.forming(), .flash = flash, .fullest = film.dyes(film.ceiling()), .span = film.span() - unit};
     }
 
-    [[gnu::always_inline]] auto value(const uint at) const -> float4 {
+    auto value(const uint at) const -> float4 {
         constexpr uint shared = Film_texels<Film_process_values>::count;
         constexpr uint own = Film_texels<Film_stage_values>::count;
         const auto process = [&] {
@@ -432,18 +430,18 @@ struct Film_pipeline {
         return at < shared ? process() : at < shared + own ? camera() : at < shared + 2U * own ? print() : float4(0.0F);
     }
 
-    [[gnu::always_inline]] auto curve(const uint2 at) const -> float4 {
+    auto curve(const uint2 at) const -> float4 {
         const Film_curve film = at.y / film_curve_row_count == imaging_film_stage_kind_camera ? negative : positive;
         const float2 span = film.span();
         const float4 exposure = float4(metal::mix(span.x, span.y, float(at.x) / float(film_curve_width - 1U)));
         return at.y % film_curve_row_count == film_curve_row_image ? tracked(film, exposure) : film.developed(exposure);
     }
 
-    [[gnu::always_inline]] auto response(const uint at) const -> float4 {
+    auto response(const uint at) const -> float4 {
         return at < uint(imaging_film_wavelengths) ? basis->reflectance[at] : at < 2U * uint(imaging_film_wavelengths) ? basis->radiance[at - uint(imaging_film_wavelengths)] : float4(0.0F);
     }
 
-    [[gnu::always_inline]] auto seen(const float3 dye) const -> float3 {
+    auto seen(const float3 dye) const -> float3 {
         const auto printed = [&] {
             const float4 light = metal::log10(metal::exp10(printing(dye)) + settings->print.flash * metal::exp10(positive.pivot));
             return positive.dyes(tracked(positive, light - positive.released() * positive.developed(light)));
@@ -453,13 +451,13 @@ struct Film_pipeline {
         return metal::copysign(metal::powr(metal::abs(light), 1.0F / 3.0F), light);
     }
 
-    [[gnu::always_inline]] auto lattice(const uint kind, const float3 filled) const -> float4 {
+    auto lattice(const uint kind, const float3 filled) const -> float4 {
         const auto shown_log = [&] { return metal::log10(metal::max(projected_xyz(shown().dyes(shown().ceiling()) * filled), FLT_MIN)); };
         const float3 dye = negative.dyes(negative.ceiling()) * filled;
         return kind == 0U ? printing(dye) : kind == 1U ? float4(shown_log(), 0.0F) : float4(seen(dye), 0.0F);
     }
 
-    [[gnu::always_inline]] auto operator()(const uint2 at) const -> float4 {
+    auto operator()(const uint2 at) const -> float4 {
         const uint points = uint(imaging_film_lattice_points);
         const uint row = at.y - uint(imaging_film_table_rows);
         const float3 place = float3(float(at.x % points), float(row % points), float(at.x / points)) / float(points - 1U);
@@ -527,7 +525,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     threadgroup Film_basis basis;
     const Worker worker{lane, lanes.x * lanes.y};
     const Film_pipeline chain = Film_pipeline::of(settings, &basis);
-    fill_threadgroup_table(basis.metering, worker, [&](const uint) __attribute__((always_inline)) { return chain.metered(); });
+    fill_threadgroup_table(basis.metering, worker, [&](const uint) { return chain.metered(); });
     each_share<imaging_film_wavelengths>(imaging_film_wavelengths, worker, [&](const uint sample) {
         basis.reflectance[sample] = chain.reflectance(sample);
         basis.radiance[sample] = chain.radiance(sample);

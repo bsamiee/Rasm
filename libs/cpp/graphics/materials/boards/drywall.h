@@ -66,7 +66,7 @@ static_assert(sizeof(material_joint_coat) == 16U && alignof(material_joint_coat)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_drywall::operator()(const Surface_state substrate) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_drywall::operator()(const Surface_state substrate) const -> Surface_state {
     enum Stream : uint { straying = 1U, loosening = 2U, lifting = 3U };
 
     constexpr float thinnest = 0x1p-4F;
@@ -121,7 +121,7 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
     const Layer_remains remains = dry.left(loss, blisters, papered, depth, {.thickness = thicker}, {}, INFINITY, branch(seed, lifting));
     const bool taken = remains.height.value < depth.value;
     const Dual<2> cover = laid * (taken ? Layer_section::remaining(remains.height).area : Dual<2>(1.0F)) * (1.0F - loss.bared(remains.gone, depth));
-    const auto filled = [&] {
+    const auto filled = [&]() __attribute__((always_inline)) {
         const Dual<2> top = (taken ? level + (remains.height - depth) : level) + dry.lifted(remains);
         const Surface_state filler = compound(hung.with<&Surface_state::height, &Surface_state::coat>(top, top));
         const Application_sample pad = sanding.laid(dry.crack.stock, 0.0F, 0.0F, hung.period);

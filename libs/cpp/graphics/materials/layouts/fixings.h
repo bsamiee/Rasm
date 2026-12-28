@@ -34,7 +34,7 @@ typedef struct SUBJECT(pattern) material_fixings {
         parameter_unit_one, 0U, 1U, "1 where they follow lines that run on behind the units, as studs, battens, joists or ribs, 0 where each unit is set out from its own middle");
     uint32_t seed SEED("Draw of the fixings");
 #ifdef __METAL_VERSION__
-    [[gnu::always_inline]] auto stated(const Surface_state held) const -> bool { return spacing.x > 0.0F && (spacing.y > 0.0F || present(float3(held.unit.half_extent).xy)); }
+    auto stated(const Surface_state& held) const -> bool { return spacing.x > 0.0F && (spacing.y > 0.0F || present(float3(held.unit.half_extent).xy)); }
 
     auto cycled(const float2 change) const -> float2 {
         const auto apart = [&](const float rows) { return metal::abs(stagger * rows - metal::rint(stagger * rows)) > 0x1p-10F || metal::fmod(rows, change.y) > 0.0F; };
@@ -137,12 +137,14 @@ struct Fixing_rows {
     }
 
     [[gnu::always_inline]] auto nearest() const -> Fixing {
-        const auto level = [&] {
+        const auto level = [&]() __attribute__((always_inline)) {
             const float2 local = safe_div(place.value() - origin, pitch);
             const float row = limited(metal::rint(local.y), 1);
             return at(float2(limited(metal::rint(local.x), 0), row));
         };
-        const auto closest = [&] { return near(Fixing{}, [](const Fixing before, const Fixing next) { return next.distance().value < before.distance().value ? next : before; }); };
+        const auto closest = [&] {
+            return near(Fixing{}, [](const Fixing before, const Fixing next) __attribute__((always_inline)) { return next.distance().value < before.distance().value ? next : before; });
+        };
         return stagger > 0.0F || 8.0F * stray > metal::min(pitch.x, pitch.y) ? closest() : level();
     }
 
@@ -213,7 +215,7 @@ struct Fixing_rows {
             level ? metal::copysign(rise, facing) : 0.0F
         };
     };
-    const auto set_out = [&]() -> Fixing_rows {
+    const auto set_out = [&]() __attribute__((always_inline)) -> Fixing_rows {
         const bool2 running(supported != 0U, false);
         const Supports held_by = running.x ? behind() : Supports{};
         const float2 inside = metal::max(half_extent - float2(margin), 0.0F);

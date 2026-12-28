@@ -144,7 +144,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     const float tallest = peak * (drawn ? metal::max(carving.length, 1.0F) : 1.0F);
     const float2 center = held.stock.point.xy;
 
-    const auto planed = [](const Surface_location there, const Dual<2> field) __attribute__((always_inline)) { return with<&Dual<2>::variance>(plane_field(there, field), field.variance); };
+    const auto planed = [](const Surface_location& there, const Dual<2> field) { return with<&Dual<2>::variance>(plane_field(there, field), field.variance); };
     const Dual<2> abraded = planed(held.stock, held.surroundings.worn);
     const bool rubbed = worn.stated() || abraded.value > 0.0F;
 
@@ -165,7 +165,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
         const auto carved = [&]() -> Cut {
             const Dual<2> edge = carving.figure(there);
             const Dual<2> inside = plane_field(there, shape_coverage(edge));
-            const auto grooved = [&] {
+            const auto grooved = [&]() __attribute__((always_inline)) {
                 const float reach = 0.5F * metal::max(carving.groove, width);
                 const Dual<2> away = abs(plane_field(there, edge)) * (1.0F / reach);
                 return 1.0F - (carving.depth * carving.groove / (2.0F * reach)) * (1.0F - smoothstep(0.0F, 1.0F, away));
@@ -179,7 +179,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     const auto ridging = [&](const float2 at, const float width) { return ridge(Dual<2>(at.x, float2(width, 0.0F)), Dual<2>(at.y, float2(0.0F, width)), ridge.corners.first) * (1.0F / nap.length); };
     const auto cut_at = [&](const float2 at, const float width) -> Cut {
         const Cut worked = worked_at(at, width);
-        const auto lowered = [&] {
+        const auto lowered = [&]() __attribute__((always_inline)) {
             const Dual<2> shears = worked.length.pulled_back(metal::float2x2(width));
             return max(shears - positive_part(shears - ridging(at, width)), 0.0F).pulled_back(metal::float2x2(1.0F / width));
         };
@@ -215,7 +215,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     };
 
     const float2 knotted = 0.5F * float2(grid.pitch.x, metal::max(grid.pitch.y - knot.gap, 0.25F * grid.pitch.y));
-    const auto tied = [&](const float2 at, const float width, const float depth) __attribute__((always_inline)) -> Cloth_sample {
+    const auto tied = [&](const float2 at, const float width, const float depth) -> Cloth_sample {
         const Tuft own = trod.over(at, grid, seed);
         const float2 away = (at - trod.middle(own.place) * grid.pitch) / knotted;
         const bool second = away.x > knot.sunk;
@@ -253,7 +253,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
             const Tuft_growth whole = combed.rooted(ground_at(at, pixel), key, longest * tallest, looped(cut));
             return with<&Tuft_growth::cut>(whole, cut.length.value < tallest ? longest * cut.length.value : INFINITY);
         };
-        const auto shorn = [&](const Tuft tuft, const Tuft_strand strand) __attribute__((always_inline)) -> Tuft_strand {
+        const auto shorn = [&](const Tuft& tuft, const Tuft_strand strand) -> Tuft_strand {
             const float level = metal::min(tuft.growth.cut, walled ? longest * ridging(strand.planted(tuft), pixel).value : INFINITY);
             return level < strand.length ? strand.shortened(metal::max(level, 0.0F) / strand.length) : strand;
         };
@@ -269,7 +269,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
             grown,
             layers,
             Cloth_sample{},
-            [&](const Cloth_sample above, const Found_strand found) __attribute__((always_inline)) -> Cloth_sample {
+            [&](const Cloth_sample above, const Found_strand& found) -> Cloth_sample {
                 const Tuft_strand strand = found.strand;
                 const auto at = found.course;
                 const float diameter = 2.0F * strand.radius;
@@ -333,7 +333,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
         const float3 color = blended(cut, center, width) * metal::exp(tone);
         const float strand = trod.width(yarn.diameter);
         const float rounding = yarn_rounding(with<&material_yarn::diameter>(yarn, strand), 1.0F - tufts.compression, 1.0F);
-        const auto raised = [&](const float part) __attribute__((always_inline)) -> Cloth_sample {
+        const auto raised = [&](const float part) -> Cloth_sample {
             const Dual<2> top = crown * part;
             const Tuft_canopy dense = trod.canopy(center, metal::float2x2(held.stock.dx.xy, held.stock.dy.xy), grid, growth, top, spun);
             const Tuft_canopy canopy = with<&Tuft_canopy::layers>(dense, dense.layers * safe_div(grown, reached));
