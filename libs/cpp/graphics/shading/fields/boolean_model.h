@@ -69,10 +69,11 @@ struct Boolean_level {
 
     auto hidden() const -> float { return 1.0F - seen * seen; }
 
-    MEANING("Share the elements leave bare, area being the part of its disc each covers") auto bare(const float area = 1.0F) const -> float {
-        const float laid = area * share * (1.0F + 0.5F * area * strayed);
-        return crossing > 0.0F ? metal::powr(metal::fdim(1.0F, laid / crossing), crossing) : metal::exp(-laid);
+    MEANING("Number to work out cover from, the mean of which then holds, area being the part of its disc each element covers") auto laid(const float area = 1.0F) const -> float {
+        return area * share * (1.0F + 0.5F * area * strayed);
     }
+
+    auto bare(const float area = 1.0F) const -> float { return crossing > 0.0F ? metal::powr(metal::fdim(1.0F, laid(area) / crossing), crossing) : metal::exp(-laid(area)); }
 
     auto covered(const float part = 1.0F) const -> Dual<2> {
         const float open = bare(part);
