@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <concepts>
 #include <expected>
 #include <functional>
@@ -61,9 +60,14 @@ constexpr auto decode_optional(const std::optional<Given>& given, Decode decode)
 
 // --- [PARTS]
 
-template <typename Error, typename... Values>
-constexpr auto all(const std::expected<Values, Error>&... parts) noexcept(std::is_nothrow_copy_constructible_v<Error>) -> std::expected<void, Error> {
-    return each(std::array<std::expected<void, Error>, sizeof...(Values)>{parts.transform([](const auto&...) static noexcept {})...}, std::identity{});
+template <typename Error>
+constexpr auto all() noexcept -> std::expected<void, Error> {
+    return {};
+}
+
+template <typename Error, typename First, typename... Rest>
+constexpr auto all(const std::expected<First, Error>& first, const std::expected<Rest, Error>&... rest) noexcept(std::is_nothrow_copy_constructible_v<Error>) -> std::expected<void, Error> {
+    return first ? all<Error>(rest...) : std::expected<void, Error>{std::unexpect, first.error()};
 }
 
 template <typename Error, typename Build, typename... Values>

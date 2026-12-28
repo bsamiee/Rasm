@@ -119,15 +119,11 @@ VECTOR_TYPES(double, double)
     typedef struct simd_##name##4##x##rows { simd_##name##rows columns[4]; } \
     simd_##name##4##x##rows;
 
-MATRIX_TYPES(half, 2)
-MATRIX_TYPES(half, 3)
-MATRIX_TYPES(half, 4)
-MATRIX_TYPES(float, 2)
-MATRIX_TYPES(float, 3)
-MATRIX_TYPES(float, 4)
-MATRIX_TYPES(double, 2)
-MATRIX_TYPES(double, 3)
-MATRIX_TYPES(double, 4)
+#define VECTOR_WIDTHS(operation, ...) operation(__VA_ARGS__, 2) operation(__VA_ARGS__, 3) operation(__VA_ARGS__, 4)
+
+VECTOR_WIDTHS(MATRIX_TYPES, half)
+VECTOR_WIDTHS(MATRIX_TYPES, float)
+VECTOR_WIDTHS(MATRIX_TYPES, double)
 
 #undef MATRIX_TYPES
 
@@ -186,45 +182,31 @@ VECTOR_MAKERS(double, double)
     VECTOR_FUNCTION simd_uint##count simd_uint(simd_##from##count held) { return __builtin_convertvector(held, simd_uint##count); } \
     VECTOR_FUNCTION simd_double##count simd_double(simd_##from##count held) { return __builtin_convertvector(held, simd_double##count); }
 
-VECTOR_CONVERSIONS(int, 2)
-VECTOR_CONVERSIONS(int, 3)
-VECTOR_CONVERSIONS(int, 4)
-VECTOR_CONVERSIONS(uint, 2)
-VECTOR_CONVERSIONS(uint, 3)
-VECTOR_CONVERSIONS(uint, 4)
-VECTOR_CONVERSIONS(float, 2)
-VECTOR_CONVERSIONS(float, 3)
-VECTOR_CONVERSIONS(float, 4)
-VECTOR_CONVERSIONS(double, 2)
-VECTOR_CONVERSIONS(double, 3)
-VECTOR_CONVERSIONS(double, 4)
+VECTOR_WIDTHS(VECTOR_CONVERSIONS, int)
+VECTOR_WIDTHS(VECTOR_CONVERSIONS, uint)
+VECTOR_WIDTHS(VECTOR_CONVERSIONS, float)
+VECTOR_WIDTHS(VECTOR_CONVERSIONS, double)
 
 #undef VECTOR_CONVERSIONS
 
 // --- [LANES]
 
-#define VECTOR_LANES(element, type, lesser, greater) \
-    VECTOR_FUNCTION type simd_min(type left, type right) { return lesser(left, right); } \
-    VECTOR_FUNCTION type simd_max(type left, type right) { return greater(left, right); } \
-    VECTOR_FUNCTION type simd_clamp(type held, type least, type most) { return simd_min(simd_max(held, least), most); } \
-    VECTOR_FUNCTION element simd_reduce_min(type held) { return __builtin_reduce_min(held); } \
-    VECTOR_FUNCTION element simd_reduce_max(type held) { return __builtin_reduce_max(held); }
+#define VECTOR_LANES(element, name, lesser, greater, width) \
+    VECTOR_FUNCTION simd_##name##width simd_min(simd_##name##width left, simd_##name##width right) { return lesser(left, right); } \
+    VECTOR_FUNCTION simd_##name##width simd_max(simd_##name##width left, simd_##name##width right) { return greater(left, right); } \
+    VECTOR_FUNCTION simd_##name##width simd_clamp(simd_##name##width held, simd_##name##width least, simd_##name##width most) { return simd_min(simd_max(held, least), most); } \
+    VECTOR_FUNCTION element simd_reduce_min(simd_##name##width held) { return __builtin_reduce_min(held); } \
+    VECTOR_FUNCTION element simd_reduce_max(simd_##name##width held) { return __builtin_reduce_max(held); }
 
-VECTOR_LANES(int, simd_int2, __builtin_elementwise_min, __builtin_elementwise_max)
-VECTOR_LANES(int, simd_int3, __builtin_elementwise_min, __builtin_elementwise_max)
-VECTOR_LANES(int, simd_int4, __builtin_elementwise_min, __builtin_elementwise_max)
-VECTOR_LANES(unsigned int, simd_uint2, __builtin_elementwise_min, __builtin_elementwise_max)
-VECTOR_LANES(unsigned int, simd_uint3, __builtin_elementwise_min, __builtin_elementwise_max)
-VECTOR_LANES(unsigned int, simd_uint4, __builtin_elementwise_min, __builtin_elementwise_max)
-VECTOR_LANES(float, simd_float2, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
-VECTOR_LANES(float, simd_float3, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
-VECTOR_LANES(float, simd_float4, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
-VECTOR_LANES(float, simd_float8, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
-VECTOR_LANES(double, simd_double2, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
-VECTOR_LANES(double, simd_double3, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
-VECTOR_LANES(double, simd_double4, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
+VECTOR_WIDTHS(VECTOR_LANES, int, int, __builtin_elementwise_min, __builtin_elementwise_max)
+VECTOR_WIDTHS(VECTOR_LANES, unsigned int, uint, __builtin_elementwise_min, __builtin_elementwise_max)
+VECTOR_WIDTHS(VECTOR_LANES, float, float, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
+VECTOR_WIDTHS(VECTOR_LANES, double, double, __builtin_elementwise_minnum, __builtin_elementwise_maxnum)
+VECTOR_LANES(float, float, __builtin_elementwise_minnum, __builtin_elementwise_maxnum, 8)
+VECTOR_LANES(double, double, __builtin_elementwise_minnum, __builtin_elementwise_maxnum, 8)
 
 #undef VECTOR_LANES
+#undef VECTOR_WIDTHS
 
 #define VECTOR_TESTS(type) \
     VECTOR_FUNCTION bool simd_all(type held) { return __builtin_reduce_and(held) < 0; } \
