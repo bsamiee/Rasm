@@ -126,15 +126,13 @@ internal sealed class ComponentHost {
             ? Some(known) : None;
 
     private static DropDown<int> CaseRow(AbstractParameter input, IParameter<int> typed) {
-        DropDown<int> choice = new(input.Nomen, chosen => ignore(Session.Run(Optional(input.Document)
+        DropDown<int> choice = Port.Listed(input.Nomen, typed.Presets.AllPresets, toSeq(typed.PersistentData.NonNullItems).Head);
+        choice.ValueChanged += (_, chosen) => ignore(Session.Run(Optional(input.Document)
             .Filter(_ => Editable(typed))
             .Match(
                 Some: document => document.Edit((nameof(Choose), input.Nomen.Name), DocumentEdit.SetData(input,
                     typed.PersistentData.WithPear(typed.PersistentData.FirstSite(Access.Item), Garden.Pear(chosen), preserve: true), Some<ITree>(typed.PersistentData))).Map(unit),
-                None: static () => unitIO))));
-        _ = toSeq(typed.Presets.AllPresets).Iter(preset => choice.AddOption(preset.Value,
-            new Nomen(Conversions.Present(preset.Info).IfNone(preset.Name), input.Nomen.Info)));
-        _ = toSeq(typed.PersistentData.NonNullItems).Head.Iter(value => ignore(choice.SetValue(value)));
+                None: static () => unitIO)));
         return choice;
     }
 
