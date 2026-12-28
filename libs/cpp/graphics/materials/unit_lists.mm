@@ -512,7 +512,7 @@ auto reason_of(material_unit_listing listing) -> std::string_view {
     case material_unit_listing_undivided:
         return "the stage lays one undivided piece";
     case material_unit_listing_enclosed:
-        return "a closed ring with units inside it is not listed yet. One that opens the wall is";
+        return "a closed ring or a panel with units inside it is not listed yet. One that opens the wall is";
     }
     __builtin_verbose_trap("material_unit_listing", "the listing is no enumerator");
 }

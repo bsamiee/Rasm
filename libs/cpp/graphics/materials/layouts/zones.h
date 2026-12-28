@@ -40,6 +40,8 @@ typedef struct SUBJECT(pattern) material_zone {
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the zone on the wall");
     float jamb PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height of the opening below the springing line, 0 for an arch inlaid in its wall. Any height opens a curve that closes");
     uint32_t closed PARAMETER(parameter_unit_one, 0, 1, "1 where the last corner joins the first");
+    uint32_t panel PARAMETER(parameter_unit_one, 0, 1, "1 to lay the courses of the wall afresh inside a curve that closes, turned with it, from its first corner on, as brick tumbled in to a rake");
+    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto sides() const -> uint { return curve.count - metal::min(curve.count, closed != 0U ? 0U : 1U); }
 
