@@ -396,6 +396,17 @@
                 { "stage": "material_foaming", "base": "flexible_slab" }
             ]
         },
+        "cut_seat_foam": {
+            "synonyms": ["cut foam cushion", "car seat foam"],
+            "source": "Knife 30 mm into a molded cushion, its left part whole. Depth and place of the cut assumed",
+            "width": 0.2,
+            "fields": { "opened": { "stage": "field_ramp", "start": [0.0985, 0.0, 0.0], "end": [0.1015, 0.0003, 0.0] } },
+            "stages": [
+                { "stage": "material_compound", "base": "polyurethane" },
+                { "stage": "material_foaming", "base": "molded_seat" },
+                { "stage": "material_abrasion", "passes": [{ "tool": { "share": 1.0, "removal": 0.03 }, "roughness": 0.8 }], "load": { "field": "opened" }, "seed": 23 }
+            ]
+        },
         "reticulated_foam": {
             "synonyms": ["filter foam"],
             "width": 0.1,
