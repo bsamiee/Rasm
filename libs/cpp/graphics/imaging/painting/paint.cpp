@@ -185,12 +185,16 @@ auto running(Plan& plan, const Studio& studio, const imaging_paint_water& water,
     const auto stride = std::max({lane / rows_across, pixel, length / most});
     const auto thick = std::max(water.run_depth, 1.0F) * hanging;
     const auto speed = 1000.0F * shading_standard_gravity * std::sin(water.tilt) * thick * thick / (3.0F * water.viscosity);
+    const auto dries = drying_time(water, depth);
+    const auto lasting = std::min(seconds, dries);
     const imaging_paint_lanes lanes{
         .first = {std::min(along * width, 0.0F) + std::min(down * height, 0.0F), std::min(-down * width, 0.0F) + std::min(along * height, 0.0F)},
         .lane = lane,
         .stride = stride,
         .hanging = hanging,
-        .farthest = std::max(speed * std::min(seconds, drying_time(water, depth)), pixel)
+        .farthest = std::max(speed * lasting, pixel),
+        .width = std::clamp(water.run_width, pixel, lane),
+        .leaving = lasting / dries
     };
     const auto films = (studio.paint.extent[2] - 1U) / 2U;
     const auto counted = [&](float size, float cell) { return static_cast<std::uint32_t>(std::clamp(std::ceil(size / cell), 1.0F, most)); };

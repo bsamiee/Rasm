@@ -29,6 +29,7 @@ constexpr constant float water_weight = 1000.0F * shading_standard_gravity;
 constexpr constant float water_viscosity = 1.0e-3F;
 constexpr constant float driest = 1.0F;
 constexpr constant float most_exchange = 0.2F;
+constexpr constant float film_end MEANING("Share of the hanging film under which a wet film has ended") = 0.25F;
 constexpr constant float wash_surroundings = 1.0e-3F;
 constexpr constant float grain_surroundings = 4.0e-4F;
 constexpr constant float crowding MEANING("Depth of paint whose grains lie too close to move on, over that of its dry film. Fitted to washes that grain by 15 to 25 % in scans") = 1.5F;
@@ -228,6 +229,12 @@ inline auto paint_ground(const metal::texture2d_array<float, metal::access::read
 inline auto write_ground(const metal::texture2d_array<float, metal::access::write> output, const Band_spectrum seen, const uint2 at) -> void {
     output.write(seen.shorter, at, 0U);
     output.write(seen.longer, at, 1U);
+}
+
+// --- [RUNS]
+
+MEANING("Meters across the sheet to the middle of the run of a lane") inline auto run_middle(const constant imaging_paint_lanes& lanes, const int lane, const uint seed) -> float {
+    return lanes.first.y + (float(lane) + 0.5F + 0.3F * signed_draws(hashed(int2(lane, 0), seed)).x) * lanes.lane;
 }
 
 // --- [COLOR]
@@ -548,6 +555,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         Paint_film pigment MEANING("Cubic meters of each pigment in it");
         float since MEANING("Meters since it left the film, below 0 within it");
         float depth;
+        float breadth MEANING("Width of the wet film it leaves, meters");
     };
 
     struct Strip {
@@ -558,14 +566,13 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
 
     constexpr uint taps = 8U;
     constexpr uint longest = 4096U;
-    constexpr float thinnest MEANING("Share of the hanging film under which the wet film has ended") = 0.25F;
     const uint lane = grid_position().x;
     const uint planes = paint_planes(painting);
     const float2 downhill = bearing(liquid.fall);
     const float2 across(-downhill.y, downhill.x);
-    const float middle = lanes.first.y + (float(lane) + 0.5F + 0.3F * signed_draws(hashed(int2(int(lane), 0), liquid.seed)).x) * lanes.lane;
+    const float middle = run_middle(lanes, int(lane), liquid.seed);
     const float hanging = micrometers * lanes.hanging;
-    const float wide = metal::max(liquid.run_width, sheet.pixel);
+    const float wide = lanes.width;
     const float thick = metal::max(liquid.run_depth, 0x1p-6F) * lanes.hanging;
     const auto strip = [&](const float below, const float center, const float width) {
         return fold(Steps<taps>(), Strip{0.0F, 0.0F, {}}, [&](const uint tap, const Strip held) {
@@ -580,11 +587,13 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
             return inside ? read() : held;
         });
     };
-    const float stock = lanes.lane * lanes.stride / micrometers;
-    fold(Steps<longest>(output.get_height()), Gathered{0.0F, {}, -1.0F, 0.0F}, [&](const uint row, const Gathered held) {
+    const float stock = lanes.leaving * lanes.lane * lanes.stride / micrometers;
+    fold(Steps<longest>(output.get_height()), Gathered{0.0F, {}, -1.0F, 0.0F, lanes.lane}, [&](const uint row, const Gathered held) {
         const float below = lanes.first.x + (float(row) + 0.5F) * lanes.stride;
         const Strip whole = strip(below, lanes.first.y + (float(lane) + 0.5F) * lanes.lane, lanes.lane);
-        const bool wet = strip(below, middle, wide).water >= thinnest * hanging;
+        const Strip center = strip(below, middle, wide);
+        const bool wet = center.water >= film_end * hanging;
+        const float breadth = wet ? metal::clamp(lanes.lane * whole.water / center.water, wide, lanes.lane) : held.breadth;
         const float volume = held.volume + whole.excess * stock;
         const Paint_film pigment = held.pigment + whole.pigment * stock;
         const bool runs = !wet && volume > 0.0F;
@@ -593,9 +602,9 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         const float depth = leaves ? metal::max(thick, volume / (wide * lanes.farthest)) : held.depth;
         const float left = runs ? metal::max(volume - wide * depth * lanes.stride, 0.0F) : volume;
         const uint2 at(lane, row);
-        output.write(float4(since, runs ? since + volume / (wide * depth) : 0.0F, micrometers * depth, middle), at, 0U);
+        output.write(float4(since, runs ? since + volume / (wide * depth) : 0.0F, micrometers * depth, breadth), at, 0U);
         each(Steps<imaging_paint_limit_planes>(planes), [&](const uint plane) { output.write(safe_div(pigment[plane], float4(volume)), at, 1U + plane); });
-        return Gathered{left, pigment * safe_div(left, volume), since, depth};
+        return Gathered{left, pigment * safe_div(left, volume), since, depth, breadth};
     });
 }
 
@@ -617,12 +626,13 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const float2 downhill = bearing(liquid.fall);
     const float below = metal::dot(point, downhill) - lanes.first.x;
     const float aside = wedge(downhill, point);
-    const float wide = metal::max(liquid.run_width, sheet.pixel);
+    const float wide = lanes.width;
     const auto labeled = same_chart(labels, at);
     const auto numbered = same_chart(numbers, at);
     const float hanging = micrometers * lanes.hanging;
     const Painted held = Painted::of(painting, at);
-    const float kept = metal::min(1.0F, safe_div(hanging, held.water, 1.0F));
+    const float kept = 1.0F - lanes.leaving * (1.0F - metal::min(1.0F, safe_div(hanging, held.water, 1.0F)));
+    const float earliest = held.water < film_end * hanging ? -lanes.stride : 0.0F;
     const int own = int(metal::floor((aside - lanes.first.y) / lanes.lane));
     const float rows = below / lanes.stride - 0.5F;
     const Wet_paint arrived = fold(Steps<3U>(), Wet_paint{{}, 0.0F}, [&](const uint beside, const Wet_paint sum) {
@@ -632,15 +642,15 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
             const float4 run = gathered.read(cell, 0U);
             const float since = run.x + (rows - float(row)) * lanes.stride;
             const float left = run.y - since;
-            const int2 source = metal::clamp(int2(metal::floor((point - since * downhill) / sheet.pixel)), int2(0), last);
-            const bool flows = run.x >= 0.0F && since >= 0.0F && left > 0.0F && labeled(uint2(source)) && numbered(uint2(source));
+            const int2 source = metal::clamp(int2(metal::floor((point - metal::max(since, 0.0F) * downhill) / sheet.pixel)), int2(0), last);
+            const bool flows = run.x >= 0.0F && since >= earliest && left > 0.0F && labeled(uint2(source)) && numbered(uint2(source));
             const auto laid = [&] {
-                const float root = metal::mix(metal::max(lanes.lane, wide), wide, metal::smoothstep(0.0F, narrowing * wide, since));
+                const float root = metal::mix(run.w, wide, metal::smoothstep(0.0F, narrowing * wide, since));
                 const float swollen = metal::mix(head * wide, root, metal::smoothstep(0.0F, 2.0F * wide, left));
                 const float closing = metal::saturate(1.0F - 2.0F * left / (head * wide));
                 const float half_width = 0.5F * swollen * metal::sqrt(1.0F - closing * closing);
                 const float strayed = bending * wide * metal::smoothstep(0.0F, narrowing * wide, since) * gradient_noise(float2(below / (6.0F * wide), float(lane)), liquid.seed);
-                const float place = safe_div(aside - run.w - strayed, half_width, 1.0F);
+                const float place = safe_div(aside - run_middle(lanes, lane, liquid.seed) - strayed, half_width, 1.0F);
                 const float depth = run.z * (wide / root) * 1.5F * metal::max(1.0F - place * place, 0.0F);
                 return Wet_paint{Paint_film::of(gathered, cell, 1U, planes) * depth, depth};
             };

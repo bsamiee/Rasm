@@ -88,7 +88,9 @@ typedef struct imaging_paint_lanes {
     float lane MEANING("Width of a lane, meters");
     float stride MEANING("Meters downhill from row to row");
     float hanging MEANING("Depth of the film that hangs still, meters");
-    float farthest MEANING("Longest way a run goes before it dries, meters");
+    float farthest MEANING("Longest way a run goes in this time or before it dries, meters");
+    float width MEANING("Width of a run below its root, meters, no wider than a lane");
+    float leaving MEANING("Share of the paint too deep to hang that leaves the film in this time");
 } imaging_paint_lanes;
 
 typedef struct SUBJECT(color) imaging_paint_medium {
@@ -233,7 +235,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
 static_assert(sizeof(imaging_paint_pigment) == sizeof(shading_pigment) + 16U && sizeof(imaging_paint_palette) == imaging_paint_limit_pigments * sizeof(imaging_paint_pigment) + 16U
               && alignof(imaging_paint_palette) == 4U);
 static_assert(imaging_paint_limit_pigments == 4U * imaging_paint_limit_planes && imaging_paint_table_rows == imaging_paint_limit_pigments + imaging_paint_limit_planes + 1U);
-static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(shading_paper_tooth) && sizeof(imaging_paint_water) == 48U && sizeof(imaging_paint_lanes) == 24U && sizeof(imaging_paint_round) == 20U
+static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(shading_paper_tooth) && sizeof(imaging_paint_water) == 48U && sizeof(imaging_paint_lanes) == 32U && sizeof(imaging_paint_round) == 20U
               && sizeof(imaging_paint_wash) == 36U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_brush) == 124U + 8U * imaging_paint_limit_pigments);
 static_assert(sizeof(imaging_paint_medium) == sizeof(imaging_paint_palette) + sizeof(imaging_paint_water)
               && sizeof(imaging_paint_step) == 16U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) + sizeof(imaging_paint_spray)
