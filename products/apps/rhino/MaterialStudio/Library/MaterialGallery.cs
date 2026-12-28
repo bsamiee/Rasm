@@ -142,6 +142,11 @@ internal static class MaterialGallery {
         static state => Query(state).Photo, static (state, region) => Asked(state, query => query with { Photo = Some(region) })).Member;
 
     private static readonly Seq<Row<StudioState>> s_asked = [
+        Row.Of<StudioState, bool>("Photo was cropped", static state => Query(state).Photo.Map(static photo => photo.Cropped),
+            static (state, cropped) => Marked(state, photo => photo with { Cropped = cropped, LeftOut = [] })) with {
+            Shown = static state => Query(state).Photo.Exists(region => state.Gallery.Photo.Exists(photo => photo.File == region.File && photo.FocalLength.IsSome)),
+            Help = "Turn on if the photo was cropped before you opened it. The camera’s focal length applies to the full frame.",
+        },
         Row.Of<StudioState, string>("Length of the line",
             static state => Query(state).Photo.Bind(static photo => photo.Known).Bind(static known => known.Length).Map(length => state.Units.Format(length)),
             static (state, text) => Conversions.Present(text.Trim()).Traverse(given => UnitText.ParseLength(given, state.Units.Length).RunSafe()).As()

@@ -40,6 +40,7 @@ internal sealed record PhotoRegion(FilePath File) {
         .Add(End(static line => line.To, static (line, at) => line with { To = at }))) with { Placed = None };
 
     public Seq<UnitPoint> Corners { get; init; } = [UnitPoint.Start, UnitPoint.TopTrailing, UnitPoint.BottomTrailing, UnitPoint.BottomLeading];
+    public bool Cropped { get; init; }
     public Option<KnownLine> Known { get; init; }
     public Seq<PaletteColor> LeftOut { get; init; }
 
@@ -48,10 +49,10 @@ internal sealed record PhotoRegion(FilePath File) {
             region => region.Known.Map(known => read(known.Line).Vector).IfNone(Vector2.Zero),
             to => region => region with { Known = region.Known.Map(known => known with { Line = write(known.Line, UnitPoint.Clamped(to)) }) });
 
-    internal Fin<PictureRegion> Within(PixelExtent photo) {
+    internal Fin<PictureRegion> Within(PixelExtent photo, Option<float> focalLength) {
         Vector2 scale = new(photo.Width, photo.Height);
         return from corners in FrameQuad.Validated(Corners[0].Vector * scale, Corners[1].Vector * scale, Corners[2].Vector * scale, Corners[3].Vector * scale)
-               let wall = PictureRegion.Straightened(corners, photo)
+               let wall = PictureRegion.Straightened(corners, photo, Cropped ? None : focalLength)
                from sized in Known.Bind(known => known.Length.Map(length => wall.Sized(known.Line.From.Vector * scale, known.Line.To.Vector * scale, length)))
                    .IfNone(() => wall)
                select sized;
@@ -77,17 +78,21 @@ internal sealed record PhotoRegion(FilePath File) {
             }) { Align = UnitPoint.Center }).Grown();
 }
 
-internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Picture) {
+internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Picture, Option<float> FocalLength) {
     private const double LongSide = 2000d;
 
-    private readonly Atom<Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<PictureAppearance> Look)>> _measured =
-        Atom(Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<PictureAppearance> Look)>.None);
+    private readonly Atom<Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, bool Cropped, Fin<PictureAppearance> Look)>> _measured =
+        Atom(Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, bool Cropped, Fin<PictureAppearance> Look)>.None);
 
     internal static IO<Photo> Open(FilePath file)
-        => (from pixels in PictureFile.Open(file.To(), static image => image.Pixels(new())
-                .Bind(static stored => IO.lift(stored.Rebased().Bind(Small))).Bind(static small => small.Cut()))
+        => PictureFile.Open(file.To(), image =>
+            from stored in image.Pixels(new())
+            from whole in IO.lift(stored.Rebased())
+            from small in IO.lift(Small(whole))
+            from pixels in small.Cut()
             from picture in IO.lift(MaterialSampling.Shown(pixels))
-            select new Photo(file, pixels, new ImageSource.Still(picture))).OffMainThread;
+            let focal = stored.Window.Location.IsEmpty && stored.Extent == whole.Extent ? image.Metadata.FocalLength(pixels.Size) : None
+            select new Photo(file, pixels, new ImageSource.Still(picture), focal)).OffMainThread;
 
     private static Fin<PixelReader> Small(PixelReader whole) {
         double share = double.Min(1d, LongSide / int.Max(whole.Extent.Width, whole.Extent.Height));
@@ -96,8 +101,8 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Pictu
     }
 
     internal Fin<PictureAppearance> Whole(PhotoRegion region)
-        => _measured.Swap(held => held.Filter(last => last.Corners == region.Corners && last.Known == region.Known)
-                || Some((region.Corners, region.Known, Look: region.Within(Pixels.Size).Bind(part => PictureAppearance.Measured(Pixels, part)))))
+        => _measured.Swap(held => held.Filter(last => last.Corners == region.Corners && last.Known == region.Known && last.Cropped == region.Cropped)
+                || Some((region.Corners, region.Known, region.Cropped, Look: region.Within(Pixels.Size, FocalLength).Bind(part => PictureAppearance.Measured(Pixels, part)))))
             .Map(static last => last.Look).IfNone(() => Fault.Of(RhinoReason.Missing, region.File));
 
     internal Fin<PictureAppearance> Look(PhotoRegion region)
