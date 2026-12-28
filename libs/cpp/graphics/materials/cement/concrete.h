@@ -215,7 +215,7 @@ inline auto material_cement::set(const material_matrix matrix, const float ratio
         const float standard = (lined.standard + (layered ? lift.standard : 0.0F)) * metal::rsqrt(shares);
         const auto trapped = with<&material_packing::volume, &material_packing::seed>(air, metal::min(air.volume * left * lognormal(voids_spread, standard), 0.9F), branch(air.seed, lined.draw));
         const Aggregate_sample hole = trapped.pores(held.stock);
-        const Dual<2> near = saturate(1.0F - worn / (0.5F * air.grading.sieves[0].opening));
+        const Dual<2> near = saturate(1.0F - worn / (0.5F * air.grading.coarsest()));
         const Dual<2> area = hole.occupied_share() * near;
         const Dual<2> pores = mix(wall.pores, 1.0F, area);
         const Dual<2> deep = safe_div(wall.pore_depth * wall.pores * (1.0F - area) + hole.hollow * area, pores);
