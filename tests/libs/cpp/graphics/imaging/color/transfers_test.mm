@@ -148,14 +148,16 @@ TEST_CASE("HLG follows the luminance of the scene by the gamma BT.2100 gives the
     CHECK_THAT(transform_row("imaging_transfer", step(1U), signals) | std::views::join, Catch::Matchers::RangeEquals(display | std::views::join, within));
 }
 
-TEST_CASE("Codes past either end of a display signal show its black and its peak", "[gpu][color]") {
+TEST_CASE("A code past either end of a display signal shows black or the peak in its own channel alone", "[gpu][color]") {
     constexpr float beyond = std::numeric_limits<float>::infinity();
     constexpr shading_transfer hlg{.law = shading_transfer_law_hlg, .range = {.white = 200, .peak = 1000}, .luminance = {.x = 0.2627F, .y = 0.6780F, .z = 0.0593F}};
     const auto shown = [](const shading_transfer& curve, const std::array<float, 4>& code) static {
         return transform_row("imaging_transfer", Imaging_transfer{.curve = curve, .inverted = 1U}, std::views::single(code)).front();
     };
     CHECK_THAT(shown(pq(200), {-0.1F, 2.5F, beyond, 1}), Catch::Matchers::RangeEquals(std::array{0.0F, 50.0F, 50.0F, 1.0F}, test::Tolerance{1e-9, 2e-4}));
-    CHECK_THAT(shown(hlg, {-0.25F, -0.25F, -0.25F, 1}), Catch::Matchers::RangeEquals(std::array{0.0F, 0.0F, 0.0F, 1.0F}, test::Tolerance{1e-9}));
+    constexpr double scene = 0.5 * 0.5 / 3;
+    const double level = scene * std::pow((0.6780 + 0.0593) * scene, 0.2) * 1000 / 200;
+    CHECK_THAT(shown(hlg, {-0.25F, 0.5F, 0.5F, 1}), Catch::Matchers::RangeEquals(std::array{0.0, level, level, 1.0}, test::Tolerance{2e-6, 2e-5}));
 }
 
 }
