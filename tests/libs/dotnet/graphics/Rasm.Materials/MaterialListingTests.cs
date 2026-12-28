@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Rasm.Imaging.Analysis;
 using Xunit;
 
 namespace Rasm.Materials.Tests;
@@ -52,6 +53,32 @@ public sealed class MaterialListingTests {
         Assert.Equal([("map", "metal_table_texture", true), ("cover", "field_picture_slot", false), ("objects", "sky_rows", true), ("count", "uint32_t", false)],
             listing.Records[0].Parameters.Map(static member => (member.Name, member.Type, member.Supplied)));
         Assert.Equal((Some("stops"), Some(new MaterialCondition("form", "stops"))), (listing.Records[0].Parameters[3].Counts, listing.Records[0].Parameters[3].When));
+    }
+
+    [Fact]
+    public void AFileOfLooksGivesPresetsAndChainsTheirColorsTheirPatternAndAPictureOfARealSize() {
+        MaterialListing listing = MaterialListing.Read("""
+            { "records": [{ "name": "wall", "title": "Wall", "size": 4, "presets": [{ "name": "flemish", "title": "Flemish" }, { "name": "running", "title": "Running" }] }],
+              "chains": { "patina": { "title": "Patina", "role": "substance", "stages": [] } } }
+            """u8, """
+            { "stages": {
+                "wall": { "flemish": {
+                    "appearance": { "colors": [0.5, 0.125, 0.0625, 0.75, 0.875, 0, 0, 0.25], "octaves": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], "finest": 0.0625, "width": 0.92 },
+                    "picture": "wall.flemish.webp", "extent": [0.92, 0.6] } },
+                "gone": {} },
+              "chains": { "patina": {
+                    "appearance": { "colors": [0.625, 0, 0, 1], "octaves": [], "finest": 1, "width": 0.2 }, "picture": "patina.webp", "extent": [0.2, 0.2] } } }
+            """u8);
+
+        MaterialPreset flemish = listing.Records[0].Presets[0];
+        Appearance look = flemish.Appearance.IfNone(static () => throw new InvalidOperationException());
+        TextureStatistics pattern = look.Texture.IfNone(static () => throw new InvalidOperationException());
+
+        Assert.Equal([(0.5f, 0.75f), (0.875f, 0.25f)], look.Palette.Colors.Map(static color => (color.Oklab.X, color.Share)));
+        Assert.Equal((1, 0.1f, 1f), (pattern.Octaves.Count, pattern.Octaves[0].contrast, pattern.Octaves[0].regularity));
+        Assert.Equal(Some(new MaterialPicture("wall.flemish.webp", UnitsNet.Length.FromMeters(0.92), UnitsNet.Length.FromMeters(0.6))), flemish.Picture);
+        Assert.Equal((true, true), (listing.Records[0].Presets[1].Appearance.IsNone, listing.Records[0].Presets[1].Picture.IsNone));
+        Assert.Equal((Some("patina.webp"), true), (listing.Chains["patina"].Picture.Map(static picture => picture.File), listing.Chains["patina"].Appearance.IsSome));
     }
 
     [Fact]

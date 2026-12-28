@@ -5,6 +5,7 @@ using System.Drawing;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -115,6 +116,14 @@ internal sealed class CommandScope {
            from freed in IO.lift(prior.Free)
            select next;
 
+    internal IO<Seq<MPSImage>> Slices(MPSImage image)
+        => image.FeatureChannels is 4
+            ? IO.pure(Seq(image))
+            : Range(0, (int)image.FeatureChannels / 4).MapM(slice =>
+                use(IO.lift(() => Optional(image.Texture.CreateTextureView(image.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
+                    .ToFin(Fault.Of(MetalReason.Refused, (image.FeatureChannels, slice)))))
+                   .Bind(Wrap));
+
     internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => Stream.Resources.Buffer(length));
 
     internal IO<IMTLTexture> Rented(Func<MTLTextureDescriptor> shape)
@@ -157,8 +166,25 @@ internal sealed class CommandScope {
             .Bind(frame => frame.Step(key, _ => create()))
             .Map(found => (State: Stream.Resources.Hold(found.State).Value, found.Continues)));
 
+    [Description("What a step keeps from frame to frame, empty where it doesn't continue")]
+    internal IO<GraphicsStream> Kept<TKey>(TKey key) where TKey : notnull
+        => from held in Step(key, GraphicsStream.Create)
+           from cleared in when(!held.Continues, IO.lift(held.State.Cleared)).As()
+           select held.State;
+
     internal IO<HashMap<(int Operation, uint Role), IMTLResource>> Record(Seq<PlannedOperation> operations, object subject)
         => IO.lift(() => GraphicsSession.Of(Renderer).Bind(session => session.Record(Stream, operations, subject)));
+
+    [Description("Records one operation over pictures a pass holds, into one of them. The size is that of the picture the operation is about")]
+    internal unsafe IO<Unit> Record<T>(
+        string planner, Func<PinnedMemory, T> record, PixelExtent size, (uint Role, MPSImage Image) written, Seq<(uint Role, Option<MPSImage> Image)> read,
+        Option<GraphicsStream> stream = default) where T : unmanaged
+        => Record([
+            new PlannedOperation(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), size, [
+                .. read.Choose(static held => held.Image.Map(image => new PlannedResource(held.Role, Some<IMTLResource>(image.Texture), Filled: true))),
+                new PlannedResource(written.Role, Some<IMTLResource>(written.Image.Texture), Filled: false),
+            ]) { Wanted = 1UL << (int)written.Role, Stream = stream },
+        ], planner).Map(static _ => unit);
 
     private Unit Ended(bool completed) => Optional(Interlocked.Exchange(ref _temporal, value: null)).Iter(frame => frame.Ended(completed));
 
@@ -222,7 +248,7 @@ internal sealed class CommandScope {
             Work.Kernel kernel =>
                 (from reads in kernel.Reads.MapM(Handle)
                  from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Sized(reads.Head.Map(static read => read.Texture)))
-                 from image in Produced(node, new TensorImage(extent, 4), destination => Handles(kernel.Record, kernel.Record.Buffers).Bind(handles =>
+                 from image in Produced(node, extent, destination => Handles(kernel.Record, kernel.Record.Buffers).Bind(handles =>
                      kernel.Record.Encode(Stream, Some(destination.Texture).Cons(reads.Map(static read => Some(read.Texture))), Bound(handles))))
                  select new Made(image)).Bracket(),
             Work.Run run => Ran(node, run).Bracket(),
@@ -239,7 +265,7 @@ internal sealed class CommandScope {
         Option<Picture> first = run.Stated.Kernel.Reads.Choose(static read => read is Picture pass ? Some(pass) : None).Head;
         return run.Stated.Outputs is [KernelOutput.Picture only]
             ? from extent in Shaped(only)
-              from image in Produced(node, new TensorImage(extent, only.Channels), destination => Issued([new KernelArgument(Some(destination.Texture))]))
+              from image in Produced(node, extent, destination => Issued([new KernelArgument(Some(destination.Texture))]), only.Channels)
               select new Made(image)
             : from outputs in run.Stated.Outputs.MapM(Stored)
               from issued in Issued(outputs.Map(static output => output switch {
@@ -365,21 +391,21 @@ internal sealed class CommandScope {
 
     private IO<Unit> Deferred(IO<Unit> work) => IO.lift(() => ignore(_publishing = Some(work)));
 
-    internal IO<MPSImage> Produced(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode)
-        => _given.Filter(given => given.Digest == node.Digest && (given.Image.Width, given.Image.Height) == ((nuint)shape.Extent.Width, (nuint)shape.Extent.Height)).Match(
+    internal IO<MPSImage> Produced(Node node, PixelExtent extent, Func<MPSImage, IO<Unit>> encode, int channels = 4)
+        => _given.Filter(given => given.Digest == node.Digest && (given.Image.Width, given.Image.Height) == ((nuint)extent.Width, (nuint)extent.Height)).Match(
             Some: static given => IO.pure(given.Image),
             None: () => node.Key.Match(
-                Some: key => IO.lift(() => Renderer.Textures.Leased(shape.Extent, shape.Channels, node.Work.Target).Map(texture => Stream.Resources.Made(key, texture, node.Ancestors, node.Stamps))).Bind(Wrap),
+                Some: key => IO.lift(() => Renderer.Textures.Leased(extent, channels, node.Work.Target).Map(texture => Stream.Resources.Made(key, texture, node.Ancestors, node.Stamps))).Bind(Wrap),
                 None: () => node.Readers > 0
-                    ? Temporary(shape.Extent, node.Readers, shape.Channels).Map<MPSImage>(static image => image)
-                    : IO.lift(() => Stream.Resources.Texture(shape.Extent, shape.Channels, node.Work.Target)).Bind(Wrap)))
+                    ? Temporary(extent, node.Readers, channels).Map<MPSImage>(static image => image)
+                    : IO.lift(() => Stream.Resources.Texture(extent, channels, node.Work.Target)).Bind(Wrap)))
             .Bind(destination => encode(destination).Map(_ => destination));
 
     internal IO<MPSImage> Transform(Node node, Picture input, Func<PixelExtent, Fin<PixelExtent>> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
         => from source in Image(input)
            from extent in IO.lift(source.Dimensions)
            from size in IO.lift(sized(extent))
-           from image in Produced(node, new TensorImage(size, 4), destination => encode(source, destination))
+           from image in Produced(node, size, destination => encode(source, destination))
            select image;
 
     private Unit Recorded(UInt128 digest, Made made, int stage) {

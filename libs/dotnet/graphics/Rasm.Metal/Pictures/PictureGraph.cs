@@ -44,9 +44,9 @@ internal closed record Work {
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 
     internal static Work Draw<T>(
-        T state, TensorImage output, Func<CommandScope, T, MPSImage, IO<Unit>> encode)
-        => new Render(hash => hash.Appended((new XxHash128(), []), (state, output)),
-            (scope, node) => scope.Produced(node, output, destination => encode(scope, state, destination)));
+        T state, PixelExtent extent, Func<CommandScope, T, MPSImage, IO<Unit>> encode, int channels = 4)
+        => new Render(hash => hash.Appended((new XxHash128(), []), (state, extent, channels)),
+            (scope, node) => scope.Produced(node, extent, destination => encode(scope, state, destination), channels));
 
     internal static Work Transform<T>(
         Picture input, T state, Func<CommandScope, T, MPSImage, MPSImage, IO<Unit>> encode,
@@ -401,7 +401,7 @@ internal sealed class PictureGraph {
             Picture.Convolved convolved => Optical(convolved).Match(
                 Some: optical => Scattered(optical).Bind(work => Lower(convolved, work)),
                 None: () => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
-                    scope.Image(pass.Spread).Bind(spread => Fourier.Convolved(scope, source, spread, pass, destination))))),
+                    scope.Image(pass.Spread).Bind(spread => Filtering.Convolved(scope, spread, pass.Border, source, destination))))),
             Picture.Composited composited => Fault.Unless(composited.Space is { White: > 0f and < float.PositiveInfinity } and (BlendingSpace.Display or BlendingSpace.Signal
                         or BlendingSpace.SceneLinear { Grey: > 0f and < float.PositiveInfinity } or BlendingSpace.Logarithmic { Grey: > 0f and < float.PositiveInfinity, Latitude: > 1f }),
                 ImagingReason.Range, composited.Space)
@@ -417,7 +417,7 @@ internal sealed class PictureGraph {
                 QuantizationScheme.Jpeg { Generations: 1, Coded.IsNone: true, Encoding: Transfer.Linear } jpeg => Lower(owner, Jpeg(jpeg, owner.Input)),
                 QuantizationScheme.Jpeg jpeg => Digest(Compressed(owner.Input, jpeg)),
             },
-            Picture.Sorted sorted => Lower(sorted, Work.Transform(sorted.Input, sorted.Order, Sorting.Sorted)),
+            Picture.Sorted sorted => Lower(sorted, Filtering.Plan(sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
                 retain: denoised.Filter is DenoiseFilter<Picture>.Beauty or DenoiseFilter<Picture>.Lightmap)),
             Picture.Reconstructed view => Lower(view, Work.Transform(view.Input, view, ReconstructedPicture.Encode, static (pass, _) => pass.Extent, stable: false)),
@@ -444,7 +444,7 @@ internal sealed class PictureGraph {
     private static Option<(Picture Input, PixelExtent Frame, PointSpread Function, WrapMode Border)> Optical(Picture pass)
         => pass is Picture.Convolved {
             Spread: Picture.Generated { Extent: var extent, Field: ProceduralField.Spread { Function: PointSpread.Veiling or PointSpread.Diffraction } field },
-        } convolved && extent.ShortSide >= PixelExtent.Reference.ShortSide
+        } convolved && (extent.ShortSide >= PixelExtent.Reference.ShortSide || int.Max(extent.Width, extent.Height) > TexturePool.MaximumExtent)
             ? Some((convolved.Input, extent, field.Function, convolved.Border))
             : None;
 
@@ -463,6 +463,6 @@ internal sealed class PictureGraph {
         return from size in PixelExtent.Validated(columns, rows)
                from kernel in PixelExtent.Validated(2 * int.Min(columns, support) - 1, 2 * int.Min(rows, support) - 1)
                from spread in scaled
-               select Work.Transform(optical.Input, (Spread: new Picture.Generated(kernel, new ProceduralField.Spread(spread)), Size: size, optical.Border), Fourier.Optical);
+               select Work.Transform(optical.Input, (Spread: new Picture.Generated(kernel, new ProceduralField.Spread(spread)), Size: size, optical.Border), Filtering.Scattered);
     }
 }

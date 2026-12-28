@@ -10,6 +10,7 @@ using Rasm.Imaging.Film;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 
@@ -176,6 +177,11 @@ public closed record ImageFilter {
         [Description("Linear reflectance of the unpainted paper")] public Vector3 PaperWhite { get; init; } = Vector3.One;
         [Description("Pigment scattering at unit absorption density")][Range(0f, 8f)] public float Scattering { get; init; }
         public uint Seed { get; init; }
+    }
+    [Description("Measures the relief a picture holds, such as its normals, its open sky or the way water runs off it")]
+    public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFilter {
+        public ReliefSource Source { get; init; } = new ReliefSource.Heights();
+        public Option<ReliefMesh> Mesh { get; init; }
     }
     public sealed record Outlines(Picture Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
     public sealed record Guided(Picture Guide, int Radius, float Tolerance, Gamut Working) : ImageFilter {

@@ -60,7 +60,7 @@ internal static class CoreImageRendering {
     internal static IO<Unit> Palettized(CommandScope scope, Palettized palette, Option<KernelRecord> dither, MPSImage input, MPSImage destination)
         => (from extent in input.Colored
             from entries in palette.Source switch {
-                PaletteSource.Reduced reduced => Reduce(scope, input, extent, reduced.Count),
+                PaletteSource.Reduced reduced => Reduced(scope, input, extent, reduced.Count),
                 PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
             }
             let colors = (long)entries.Width * (long)entries.Height
@@ -97,17 +97,16 @@ internal static class CoreImageRendering {
                    : Cluster(scope, colors, extent, seeds, count, means)
            select (colors, extent, (MPSImage)means);
 
-    private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) {
-        long samples = count * (long)Palette_limit.cluster_samples;
-        long pixels = (long)extent.Width * extent.Height;
-        return from strip in IO.lift(PixelExtent.Validated(count, 1))
-               from coarse in IO.lift(() => pixels <= samples ? extent : Sampled(extent, (int)samples))
-               from sampled in Resampling.Bilinear(scope, input, coarse)
-               from clustered in ClusterMeans(scope, sampled, coarse, Statistics.Region(coarse), count, stored: true)
-               from entries in scope.Scratch(strip)
-               from occupied in scope.Execute(new OccupiedMeans(count), [clustered.Means], [entries])
-               select (MPSImage)entries;
-    }
+    private static unsafe IO<MPSImage> Reduced(CommandScope scope, MPSImage input, PixelExtent extent, int count)
+        => from strip in IO.lift(PixelExtent.Validated(count, 1))
+           from entries in scope.Scratch(strip)
+           from found in scope.Record(nameof(Planners.imaging_measurement_plan), pins => new imaging_measurement {
+               rows = pins.Of<Imaging_measured>(new[] { Statistics.Colors(Statistics.Whole(extent), None, stored: true) with { coverage = 1u } }), row_count = 1,
+               palette = pins.Of<imaging_palette>(new[] {
+                   new imaging_palette { count = (uint)count, turns = ClusterPasses, samples = uint.CreateSaturating(count * (long)Palette_limit.cluster_samples) },
+               }),
+           }, extent, ((uint)imaging_measurement_role.entries, entries), [((uint)imaging_measurement_role.picture, Some(input))])
+           select (MPSImage)entries;
 
     private static Fin<PixelExtent> Sampled(PixelExtent extent, int samples) {
         double across = double.Sqrt(samples * ((double)extent.Width / extent.Height));

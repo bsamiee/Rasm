@@ -5,6 +5,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
@@ -82,12 +83,14 @@ internal static class Filtering {
             ImageFilter.Scale scale => Pass(target => Resample(target, scale), _ => scale.Extent),
             ImageFilter.Transpose => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageTranspose(device), target.Source, target.Destination),
                 static source => source.Transposed),
-            ImageFilter.CumulativeSum sum => Pass(target => Sorting.Accumulate(target.Scope, sum, target.Extent, target.Source, target.Destination)),
+            ImageFilter.CumulativeSum sum => Pass(target => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)).Bind(_ =>
+                Answered(target, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag }))),
             ImageFilter.RowMinimum => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageReduceRowMin(device), target.Source, target.Destination),
                 static source => PixelExtent.Validated(2, source.Height)),
             ImageFilter.Film film => Pass(target => Films.Photographed(target, film)),
             ImageFilter.FilmGate gate => Pass(target => Films.Gated(target, gate)),
-            ImageFilter.NormalScores scores => Pass(target => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination)),
+            ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
+            ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Bloom bloom => Pass(target => {
                 return IO.lift(Fault.Unless(
                     bloom.Levels >= 0 && bloom.Core is >= 0f and < float.PositiveInfinity && bloom.Falloff is >= 0f and < float.PositiveInfinity
@@ -156,6 +159,7 @@ internal static class Filtering {
             ImageFilter.Hatched hatched => Pass(target => Painting.Hatch(target, hatched)),
             ImageFilter.Stippled stippled => Pass(target => Painting.Stipple(target, stippled)),
             ImageFilter.Watercolor wash => Pass(target => Painting.Wash(target, wash)),
+            ImageFilter.ReliefMap relief => Pass(target => Reliefs.Measured(target, relief), source => Reliefs.Halved(source, relief.Measure.Halved)),
             ImageFilter.Outlines outlines => Pass(target => Contours.Outline(target, outlines), lights: outlines.Strokes.Map(static stroke => stroke.Color).Add(outlines.Paper)),
             ImageFilter.Guided guided => Pass(target => Guide(target, guided)),
         };
@@ -233,6 +237,26 @@ internal static class Filtering {
                 KernelRecord.Of(Window(kernel)).Called(ShaderFunction.ImagingCorrelation) with { Buffers = [KernelRecord.Rows(kernel.Weights.AsSpan())] },
                 target.Destination, [target.Source]));
 
+    internal static IO<Unit> Convolved(CommandScope scope, MPSImage spread, WrapMode border, MPSImage source, MPSImage destination)
+        => from extent in source.Colored
+           from taps in spread.Colored
+           from convolved in scope.Record(nameof(Planners.imaging_convolution_plan), _ => new imaging_convolution {
+               width = (uint)taps.Width, height = (uint)taps.Height, across = border.Code, down = border.Code, share = 1f, lanes = convolution_lanes.all,
+           }, extent, ((uint)imaging_convolution_role.picture, destination),
+               [((uint)imaging_convolution_role.scene, Some(source)), ((uint)imaging_convolution_role.spread, Some(spread))])
+           select convolved;
+
+    internal static IO<Unit> Scattered(
+        CommandScope scope, (Picture.Generated Spread, PixelExtent Size, WrapMode Border) optical, MPSImage source, MPSImage destination)
+        => (from spread in scope.Image(optical.Spread)
+            from coarse in Resampling.Bilinear(scope, source, optical.Size)
+            from blurred in scope.Scratch(optical.Size)
+            from convolved in Convolved(scope, spread, optical.Border, coarse, blurred)
+            from stats in scope.Scratch(Statistics.Bounds)
+            from averaged in scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageStatisticsMeanAndVariance(device), spread, stats)
+            from resolved in scope.Dispatch(new KernelRecord(ShaderFunction.SpreadResolve), destination, [source, coarse, blurred, spread, stats])
+            select resolved).Bracket();
+
     private static Fin<(int Width, int Height, float[] Values)> Odd(ImageFilter.Dilate dilation)
         => from counted in Fault.Unless(
                dilation.Width > 0 && dilation.Height > 0 && (long)dilation.Width * dilation.Height == dilation.Probe.Length,
@@ -241,6 +265,68 @@ internal static class Filtering {
            let height = dilation.Height | 1
            select (width, height, Range(0, checked(width * height))
                .Select(at => at / width < dilation.Height && at % width < dilation.Width ? dilation.Probe[at / width * dilation.Width + at % width] : float.MaxValue).ToArray());
+
+    // --- [ORDER]
+
+    internal static Work Plan(Picture.Sorted pass)
+        => Work.Transform(pass.Input, pass.Order, static (scope, order, source, destination) => source.Colored.Bind(extent => order switch {
+            SortOrder.Keyed keyed => scope.Record(
+                nameof(Planners.imaging_row_sort_plan), _ => new imaging_row_sort { channel = keyed.Descending ? -1 - keyed.Channel : 1 + keyed.Channel }, extent,
+                ((uint)imaging_row_sort_role.sorted, destination), [((uint)imaging_row_sort_role.table, Some(source))]),
+            SortOrder.Spans spans => Spanned(scope, spans, extent, source, destination),
+        }), stable: !Remembers(pass.Order));
+
+    private static bool Remembers(SortOrder order) => order is SortOrder.Spans and ({ Margin: > 0f } or { Hold.IsSome: true });
+
+    private static unsafe IO<Unit> Spanned(CommandScope scope, SortOrder.Spans spans, PixelExtent extent, MPSImage source, MPSImage destination)
+        => from runs in IO.lift(Runs(spans))
+           from mask in spans.Within.Traverse(scope.Image).As()
+           from share in spans.Weight.Traverse(scope.Image).As()
+           from vectors in spans.Motion.Traverse(motion => scope.Image(motion.Vectors)).As()
+           from stream in Remembers(spans) ? scope.Kept(typeof(SortOrder)).Map(Some) : IO.pure(Option<GraphicsStream>.None)
+           from sorted in scope.Record(nameof(Planners.imaging_sort_plan), pins => new imaging_sort {
+               spans = runs,
+               motion = pins.Of(spans.Motion.Map(static motion => new ReadOnlyMemory<motion_field>([motion.Field])).IfNone(default(ReadOnlyMemory<motion_field>))),
+               hold = spans.Hold.Map(static hold => (float)hold.Time.TotalSeconds).IfNone(0f), interval = spans.Hold.Map(static hold => (float)hold.Interval.TotalSeconds).IfNone(0f),
+           }, extent, ((uint)imaging_sort_role.picture, destination), [
+               ((uint)imaging_sort_role.scene, Some(source)), ((uint)imaging_sort_role.mask, mask), ((uint)imaging_sort_role.share, share), ((uint)imaging_sort_role.motion, vectors),
+           ], stream)
+           select sorted;
+
+    private static Fin<Spans_parameters> Runs(SortOrder.Spans spans)
+        => Read(spans.Measure).Map(read => new Spans_parameters {
+            measure = read.Measure, stops = read.Stops.Flag, encoding = Stored(spans.Encoding), light = new Light_weights { rgb = spans.Encoding.Gamut.Luminance },
+            low = spans.Low, high = spans.High, margin = spans.Margin, descending = spans.Descending.Flag, jitter = spans.Jitter, length = (uint)spans.Length,
+            raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = new metal_seed_parameters { seed = spans.Seed },
+        });
+
+    private static Fin<(imaging_measure Measure, bool Stops)> Read(MaskMeasure measure)
+        => measure.Map<Option<(imaging_measure Measure, bool Stops)>>(
+            coverage: (imaging_measure.coverage, false), value: (imaging_measure.red, false), level: (imaging_measure.light, false), coveringLevel: None,
+            light: (imaging_measure.light, true), meanLight: (imaging_measure.power, true), peakLight: (imaging_measure.peak, true), channels: None,
+            hue: (imaging_measure.hue, false), saturation: (imaging_measure.saturation, false), colorfulness: (imaging_measure.colorfulness, false),
+            relativeColorfulness: (imaging_measure.relative_colorfulness, false), perceivedHue: (imaging_measure.perceived_hue, false),
+            perceivedChroma: (imaging_measure.perceived_chroma, false), perceivedLightness: (imaging_measure.perceived_lightness, false),
+            distance: (imaging_measure.distance, false), height: None, facing: None).ToFin(Fault.Of(ImagingReason.Unsupported, measure));
+
+    private static shading_color_encoding Stored(ColorEncoding encoding)
+        => new() {
+            primaries = encoding.Gamut == Gamut.DisplayP3 ? shading_color_primaries.display_p3
+                : encoding.Gamut == Gamut.Rec2020 ? shading_color_primaries.rec2020 : shading_color_primaries.rec709,
+            transfer = encoding.Transfer is Transfer.Linear ? shading_color_transfer.linear : shading_color_transfer.srgb,
+        };
+
+    private static unsafe IO<Unit> Answered(Target target, imaging_measurement_role role, Option<imaging_running_sum> sum = default)
+        => target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => new imaging_measurement {
+            rows = pins.Of<Imaging_measured>(new[] {
+                Statistics.Colors(Statistics.Whole(target.Extent), None, stored: true) with {
+                    alpha = metal_pixel_alpha.opaque, light = new Light_weights { rgb = new Vector3(1f / 3f) },
+                    measures = new imaging_measures { x = imaging_measure.red, y = imaging_measure.green, z = imaging_measure.blue, w = imaging_measure.light },
+                },
+            }),
+            row_count = 1,
+            sum = pins.Of(sum.Map(static lines => new ReadOnlyMemory<imaging_running_sum>([lines])).IfNone(default(ReadOnlyMemory<imaging_running_sum>))),
+        }, target.Extent, ((uint)role, target.Destination), [((uint)imaging_measurement_role.picture, Some(target.Source))]);
 
     // --- [RESAMPLING]
 

@@ -11,7 +11,7 @@ namespace Rasm.Metal.Benchmarks.Passes;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Convolution")]
-public class FourierBenchmarks : FramePassBenchmarks {
+public class ConvolutionBenchmarks : FramePassBenchmarks {
     [Params(15, 33)]
     public int Side { get; init; }
 

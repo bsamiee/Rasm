@@ -5,6 +5,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
@@ -22,6 +23,9 @@ public sealed class TableTests(RasterFixture ui) {
     internal sealed record Sample(string Name, double Count, Option<LocalDate> Taken);
 
     private sealed record TableRow(Key Key, string Name, string Group);
+
+    private static CollectionView<T> Tabled<T>(Seq<T> rows, Func<T, Key> identity, params Seq<Column<T>> columns) where T : notnull
+        => new(Bound.ReadOnly(Pane, "Rows", rows), Item.Of, identity) { Arrangement = new Arrangement.Table(), Columns = columns };
 
     private static bool Shows(AccessibilityNode node, Key key)
         => node.Key is Key.Path { Segments: var path }
@@ -41,7 +45,7 @@ public sealed class TableTests(RasterFixture ui) {
             new(nameCol, nameof(TableRow.Name)) { Text = Some<Func<TableRow, string>>(static row => row.Name) },
             new(groupCol, nameof(TableRow.Group)) { Text = Some<Func<TableRow, string>>(static row => row.Group) },
         ];
-        Table<TableRow> table = new(new Content<Seq<TableRow>>.Ready(items), static row => row.Key, columns) {
+        CollectionView<TableRow> table = Tabled<TableRow>(items, static row => row.Key, columns) with {
             Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort",
                 Some(Seq((groupCol, ListSortDirection.Ascending), (nameCol, ListSortDirection.Ascending))), static _ => unitIO),
         };
@@ -57,7 +61,7 @@ public sealed class TableTests(RasterFixture ui) {
     public void AFieldColumnSortsByItsValueAndKeepsBlanksLast(ListSortDirection direction, string counts, string dates) {
         Seq<Sample> samples = [new("a", 0.5d, new LocalDate(2025, 12, 3)), new("b", 0.25d, new LocalDate(2026, 2, 13)), new("c", 1200d, None)];
         string Sorted<T>(Field<Sample, T> field) where T : notnull {
-            Table<Sample> table = new(new Content<Seq<Sample>>.Ready(samples), static sample => new Key.Named(sample.Name), [new Column<Sample>(field)]) {
+            CollectionView<Sample> table = Tabled<Sample>(samples, static sample => new Key.Named(sample.Name), [new Column<Sample>(field)]) with {
                 Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort", Some(Seq((field.Property.Key, direction))), static _ => unitIO),
             };
             return string.Join(',', Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys.Map(static key => key.Identifier));
@@ -73,8 +77,8 @@ public sealed class TableTests(RasterFixture ui) {
         Atom<int> read = Atom(0);
         Atom<int> drawn = Atom(0);
         Key column = new Key.Named("name");
-        Table<Key> table = new(new Content<Seq<Key>>.Ready(keys), key => Counted(read, key),
-            [new Column<Key>(column, "Name") { Width = Fixed(120f), Cell = Some<Func<Key, View>>(key => new View.Text(Counted(drawn, key).Identifier)) }]) {
+        CollectionView<Key> table = Tabled<Key>(keys, key => Counted(read, key),
+            [new Column<Key>(column, "Name") { Width = Fixed(120f), Cell = Some<Func<Key, View>>(key => new View.Text(Counted(drawn, key).Identifier)) }]) with {
             Sized = Some(new Bound<HashMap<Key, float>>(new Key.Named("sizes"), "Sizes", Some(HashMap((column, 120f))), static _ => unitIO) { Settable = true }),
         };
 
@@ -97,7 +101,7 @@ public sealed class TableTests(RasterFixture ui) {
     [InlineData("brick", 1)]
     public void ATableWithASearchFieldKeepsItsHeaderAndSaysWhenNothingMatches(string words, int found) {
         Column<Key> column = new(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) };
-        Table<Key> table = new(new Content<Seq<Key>>.Ready([new Key.Named("brick"), new Key.Named("slate")]), identity, [column]) {
+        CollectionView<Key> table = Tabled<Key>([new Key.Named("brick"), new Key.Named("slate")], identity, [column]) with {
             Query = Some(new Bound<string>(new Key.Named("query"), "Search", Some(words), static _ => unitIO) { Settable = true }),
         };
 
@@ -113,8 +117,8 @@ public sealed class TableTests(RasterFixture ui) {
         Key colA = new Key.Named("a");
         const string Title = "Alpha";
         Atom<Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>> sorts = Atom(Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>());
-        Func<View> draw = () => new Table<TableRow>(new Content<Seq<TableRow>>.Ready([new(new Key.Ordinal(0u), "one", "g")]), static row => row.Key,
-            [new Column<TableRow>(colA, Title) { Width = new Sizing.Fixed(new StyleLength(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) {
+        Func<View> draw = () => Tabled<TableRow>([new(new Key.Ordinal(0u), "one", "g")], static row => row.Key,
+            [new Column<TableRow>(colA, Title) { Width = new Sizing.Fixed(new StyleLength(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) with {
             Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
         };
 

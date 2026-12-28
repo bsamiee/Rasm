@@ -40,11 +40,6 @@ internal sealed record Executable(
     public void Dispose() => Compiled.Dispose();
 }
 
-internal sealed record Margins(int Left, int Top, int Right, int Bottom) {
-    internal int[] Before => [0, Top, Left, 0];
-    internal int[] After => [0, Bottom, Right, 0];
-}
-
 internal sealed class GraphCache(IMTLDevice device) : IDisposable {
     private readonly MPSGraphDevice _target = MPSGraphDevice.Create(device);
     private readonly IScopedCache<GraphPass, Executable> _cache = new ConcurrentLruBuilder<GraphPass, Executable>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().Build();

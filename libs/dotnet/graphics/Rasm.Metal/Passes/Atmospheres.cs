@@ -36,7 +36,7 @@ internal static class Atmospheres {
                 camera = sky.Camera.Parameters(), sun = sky.Air.sun, solar_radiance = sky.Air.irradiance / area, exposure = 1f,
                 solar_radius = sky.Air.solar_radius, limb_darkening = sky.Limb, observer_radius = sky.Air.medium.planet_radius + sky.Air.altitude, output_limit = float.MaxValue,
             }).Called(ShaderFunction.ClearSky) with { Buffers = [KernelRecord.Rows(sky.Air.medium)] };
-            return Work.Draw((radiance, depths, Drawn: drawn), new TensorImage(extent), static (scope, state, destination) =>
+            return Work.Draw((radiance, depths, Drawn: drawn), extent, static (scope, state, destination) =>
                 from light in scope.Image(state.radiance)
                 from depth in scope.Image(state.depths)
                 from written in scope.Dispatch(state.Drawn, destination, [Some(light), None, Some(depth)])
@@ -45,7 +45,7 @@ internal static class Atmospheres {
 
     internal static Fin<Work> Encode(ProceduralField.CloudDeck layer, PixelExtent extent)
         => (Table(layer.Air, AirTableKind.Depths), Table(layer.Air, AirTableKind.Scattering)).Apply((depths, scattered) => Work.Draw(
-            (layer, depths, scattered), new TensorImage(extent), static (scope, state, destination) =>
+            (layer, depths, scattered), extent, static (scope, state, destination) =>
                 from depth in scope.Image(state.depths)
                 from light in scope.Image(state.scattered)
                 from surfaces in scope.Image(state.layer.Depth)
@@ -56,19 +56,19 @@ internal static class Atmospheres {
 
     internal static Fin<Work> Encode(ProceduralField.AirLayer layer, PixelExtent extent)
         => (Table(layer.Air, AirTableKind.Depths), Table(layer.Air, AirTableKind.Scattering)).Apply((depths, scattered) => Work.Draw(
-            (layer, depths, scattered), new TensorImage(extent, 8), static (scope, state, destination) =>
+            (layer, depths, scattered), extent, static (scope, state, destination) =>
                 (from depth in scope.Image(state.depths)
                  from light in scope.Image(state.scattered)
                  from surfaces in scope.Image(state.layer.Depth)
-                 from slices in Fourier.Slices(scope, destination)
+                 from slices in scope.Slices(destination)
                  from shade in state.layer.Clouds.Traverse(clouds => Shaded(scope, clouds, state.layer.Air, state.layer.Cells)).As()
                  from drawn in (KernelRecord.Of(state.layer.Clouds.IfNone(default(metal_cloud_layer))).Called(ShaderFunction.AirLayer) with { Buffers = [KernelRecord.Rows(state.layer.Air), KernelRecord.Rows(state.layer.Camera.Metric())] })
                      .Encode(scope.Stream, [Some(slices[0].Texture), Some(slices[1].Texture), None, Some(surfaces.Texture), Some(depth.Texture), Some(light.Texture), shade])
-                 select drawn).Bracket())).As();
+                 select drawn).Bracket(), channels: 8)).As();
 
     internal static Work Encode(ProceduralField.Slice slice, PixelExtent extent)
-        => Work.Draw((slice.Table, slice.Index, extent), new TensorImage(extent), static (scope, state, destination) =>
-            scope.Image(state.Table).Bind(table => Fourier.Slices(scope, table)).Bind(slices => scope.Copy(slices[state.Index], destination, state.extent)).Bracket());
+        => Work.Draw((slice.Table, slice.Index, extent), extent, static (scope, state, destination) =>
+            scope.Image(state.Table).Bind(scope.Slices).Bind(slices => scope.Copy(slices[state.Index], destination, state.extent)).Bracket());
 
     // --- [SHADOWS]
 
