@@ -79,12 +79,21 @@ public static class CommandState {
 
     private static readonly Key.Path s_previewKey = new([Slots.Handle, new Key.Named(nameof(EditPhase.Preview))]);
 
+    internal static Snapshot<Unit> Stateless { get; } = new([unit], static (_, _) => unitIO);
+
     public static CommandState<TState> Resolve<TState>(Command<TState> command, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull {
         Seq<TState> targets = Targets(state);
         return targets.IsEmpty
             ? new CommandState<TState>.Refused(Fault.Of(SkiaReason.Missing, typeof(TState)))
             : command.Read(new Resolver<TState>(state, member, targets));
     }
+
+    internal static Seq<(Key Key, string Name, IO<Unit> Run)> Named(Seq<Command<Unit>> commands)
+        => commands.Map(static (command, index) => (Command: command, Key: command.Key.IfNone(() => new Key.Position((uint)index))))
+            .Filter(static held => held.Command.Shown(unit))
+            .Choose(static held => from name in held.Command.Name
+                                   from run in Resolve(held.Command, Stateless).Action
+                                   select (held.Key, name, run)).Strict();
 
     public static IO<Unit> CancelPreview<TState>(Snapshot<TState> state) where TState : notnull
         => state.Edited(Preview<TState>.s_property, new Edit<TState>(EditPhase.Cancel, static target => target));

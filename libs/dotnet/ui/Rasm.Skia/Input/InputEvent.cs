@@ -116,6 +116,8 @@ public closed record InputEvent {
 
     public sealed record Perform(InputAction Action, EventTarget Target) : InputEvent;
 
+    public sealed record Invoke(Key Element, Key Command) : InputEvent;
+
     public sealed record Pasted(Transfer Transfer, uint Request) : InputEvent;
 
     public sealed record Picked(Key Field, Option<string> Path) : InputEvent;
@@ -128,7 +130,7 @@ public closed record InputEvent {
             Hover hover => hover.At,
             Perform perform => perform.Target.Location,
             Keystroke or TextInput or Unfocused or FocusRequested
-                or SelectText or ScrollPosition or Assign or Pasted or Picked => None,
+                or SelectText or ScrollPosition or Assign or Invoke or Pasted or Picked => None,
         };
 
     public InputEvent Transformed(SKMatrix matrix) {
@@ -140,7 +142,7 @@ public closed record InputEvent {
                 Hover hover => hover with { At = hover.At.Map(at => InputCoordinates.Projected(Vector4.Transform((Vector2)at, transform))) },
                 Perform { Target: EventTarget.At } perform => perform with { Target = perform.Target.Transformed(matrix) },
                 Keystroke or TextInput or Unfocused or FocusRequested
-                    or SelectText or ScrollPosition or Assign or Perform or Pasted or Picked => this,
+                    or SelectText or ScrollPosition or Assign or Perform or Invoke or Pasted or Picked => this,
             };
 
         Positioned Reproject(Positioned positioned, Vector4 origin) {

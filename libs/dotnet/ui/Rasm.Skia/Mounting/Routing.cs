@@ -2,6 +2,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -87,6 +88,11 @@ internal static class Routing {
                     None: () => mount.Remodified(drop.Modifiers)),
                 InputEvent.Perform perform when perform.Action == InputAction.Cancel && mount.Pointers.Capture.IsSome && mount.Keys.Entering.IsNone => mount.Routed(mount.Pointers.Uncaptured),
                 InputEvent.Perform perform => mount.Performed(pane, perform),
+                InputEvent.Invoke invoke => (from node in mount.Semantic(pane, invoke.Element)
+                                             where node.NamedActions.Exists(action => action.Key == invoke.Command)
+                                             from command in node.Path.Inits.Rev().Choose(mount.Laid.Map.Node)
+                                                 .Bind(static layout => CommandState.Named(layout.View.Behavior.Menu)).Find(held => held.Key == invoke.Command)
+                                             select mount.Ran(Some(node.Path), [command.Run]).Handled).IfNone(mount),
                 InputEvent.Pasted pasted => mount.Pasted(pane, pasted),
                 InputEvent.Picked picked => (from path in mount.Laid.Resolved(picked.Field)
                                              from owner in mount.Laid.Map.PartAt(path)

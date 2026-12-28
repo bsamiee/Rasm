@@ -1,6 +1,7 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;
@@ -31,8 +32,6 @@ internal sealed record Completion(Seq<Key> Anchor, View.Opening Opening, string 
 internal sealed record Openings {
     internal static Openings Idle { get; } = new();
 
-    private static readonly Snapshot<Unit> s_commands = new([unit], static (_, _) => unitIO);
-
     internal HashMap<Seq<Key>, Option<SKPoint>> Open { get; init; }
     internal HashSet<Seq<Key>> Hovered { get; init; }
     internal HashMap<Seq<Key>, Focus> Returns { get; init; }
@@ -44,7 +43,7 @@ internal sealed record Openings {
         => map.Panes.Bind(static pane => pane.Tree.Layout.Bearing(NodeTrait.Opening)).Choose(static layout => layout.View switch {
             View.Opening opening => Some(new OpenedView(layout, opening)),
             { Behavior.Menu.IsEmpty: false } view => Some(new OpenedView(layout, new View.Opening(view,
-                new Lazy<View>(() => new Controls.Commands.Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), s_commands))) {
+                new Lazy<View>(() => new Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), CommandState.Stateless))) {
                 Trigger = new Trigger.Secondary(),
                 Tier = Tier.Menu,
             })),

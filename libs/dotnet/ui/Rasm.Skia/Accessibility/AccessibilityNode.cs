@@ -10,6 +10,8 @@ namespace Rasm.Skia.Accessibility;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public sealed record NamedAction(Key Key, string Name);
+
 public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spoken, Seq<InputAction> Actions, Phase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
     internal Seq<Key> Path {
         get;
@@ -22,6 +24,7 @@ public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spok
     public Key FullPath => Address ?? Key;
     internal Option<SKRect> Clip { get; init; }
     public Option<Key> NativeControl { get; init; }
+    public Seq<NamedAction> NamedActions { get; init; }
     public bool IsSecret { get; init; }
     public bool CanSelect { get; init; }
 
@@ -41,6 +44,9 @@ public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spok
     public bool Offers(InputAction act) => Enabled && Actions.Exists(act.Equals);
 
     public Option<InputEvent> Perform(InputAction act) => Offers(act) ? Some<InputEvent>(new InputEvent.Perform(act, new EventTarget.Element(FullPath))) : None;
+
+    public Option<InputEvent> Perform(NamedAction action)
+        => Enabled && NamedActions.Exists(action.Equals) ? Some<InputEvent>(new InputEvent.Invoke(FullPath, action.Key)) : None;
 
     // --- [VALUES]
 

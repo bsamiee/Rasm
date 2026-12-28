@@ -79,7 +79,7 @@ public closed record AccessibilityNotice {
             | Differing(static node => (node.Range(), node.Spoken.Orientation), AccessChangeKind.Range)
             | Differing(static node => node.Spoken.Expanded, AccessChangeKind.Expanded)
             | Differing(static node => node.Enabled, AccessChangeKind.Enabled)
-            | Differing(static node => (node.Actions, node.Spoken.Shortcut), AccessChangeKind.Actions)
+            | Differing(static node => (node.Actions, node.NamedActions, node.Spoken.Shortcut), AccessChangeKind.Actions)
             | Differing(static node => (node.Spoken.Relations, node.Spoken.LabelledBy), AccessChangeKind.Relations)
             | Differing(static node => (node.Spoken.Live, node.Spoken.StatusText), AccessChangeKind.Live, always: spoken)
             | Differing(static node => (node.Spoken.Collection, node.CanSelect), AccessChangeKind.Collection)

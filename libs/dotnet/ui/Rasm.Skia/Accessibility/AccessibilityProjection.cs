@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
@@ -17,7 +18,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     private sealed record References(HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> Nodes, HashMap<Seq<Key>, bool> Targets);
 
     private sealed record Scope(Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> Owner, Seq<HashSet<Seq<Key>>> SelectionTargets,
-        bool Absorbed, bool Secret, Accessible Inherited, Seq<InputAction> InheritedActs, HashSet<string> Superseded, HashMap<Seq<Key>, AccessGrid> Cells);
+        bool Absorbed, bool Secret, Accessible Inherited, Seq<InputAction> InheritedActs, Seq<NamedAction> InheritedNames, HashSet<string> Superseded, HashMap<Seq<Key>, AccessGrid> Cells);
 
     private static readonly Seq<InputAction> s_offered = toSeq(InputAction.Items).Filter(static act => act.Offered || act == InputAction.SelectAll).Strict();
     private static readonly Seq<InputAction> s_directions = toSeq(InputAction.Items).Filter(static act => act.Toward.IsSome).Strict();
@@ -25,7 +26,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     private References Refs => field ??= ReferencesIn(tree.Layout);
 
     internal Seq<AccessibilityNode> Project()
-        => Projected([tree.Layout], new Scope(None, [], Absorbed: false, Secret: false, Accessible.Derived, [], [], []), []).Run();
+        => Projected([tree.Layout], new Scope(None, [], Absorbed: false, Secret: false, Accessible.Derived, [], [], [], []), []).Run();
 
     // --- [REFERENCES]
 
@@ -127,6 +128,8 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         Seq<InputAction> ownActions = canAct ? control.Map(part => Offered(part, layout.Path, secret)).IfNone([]) + acts : [];
         Seq<InputAction> childActs = !canAct || (shown.IsSome && !ownActions.IsEmpty) ? [] : shown.IsSome ? scope.InheritedActs
             : scope.InheritedActs + (layout.Children.Count is 1 ? acts : acts.Filter(static act => act == InputAction.ShowMenu));
+        Seq<NamedAction> ownNames = canAct ? CommandState.Named(layout.View.Behavior.Menu).Map(static command => new NamedAction(command.Key, command.Name)).Strict() : [];
+        Seq<NamedAction> names = ownNames.IsEmpty ? scope.InheritedNames : ownNames;
         Accessible passed = shown.IsSome ? Accessible.Derived
             : layout.Children.Count is 1 ? merged
             : new Accessible { Label = merged.Label, Help = merged.Help, Shortcut = merged.Shortcut, LabelledBy = merged.LabelledBy, Live = merged.Live };
@@ -142,7 +145,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                         })) : [];
         Trampoline<Seq<AccessibilityNode>> nested = native.IsSome ? Trampoline.Pure(Seq<AccessibilityNode>())
             : Projected(collapsedFace.Map(static child => child.Children).IfNone(layout.Children),
-                new Scope(owning, selectionTargets, covered, protectedContent, passed, childActs, replaced, cells), []);
+                new Scope(owning, selectionTargets, covered, protectedContent, passed, childActs, !canAct || (shown.IsSome && !ownActions.IsEmpty) ? [] : names, replaced, cells), []);
 
         return from result in nested
                let combined = shown.IsSome ? merged : accessible
@@ -176,6 +179,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                        Path = layout.Path,
                        Clip = Some(tree.Visible(layout.Path).IfNone(SKRect.Empty)),
                        NativeControl = native,
+                       NamedActions = ownActions.IsEmpty ? [] : names,
                        IsSecret = secret,
                        CanSelect = canAct && item.Role.Selectable && selectionTargets.Exists(targets => targets.Contains(layout.Path)),
                    });

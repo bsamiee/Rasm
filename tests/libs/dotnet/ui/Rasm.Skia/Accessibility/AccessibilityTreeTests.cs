@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
@@ -87,6 +88,30 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         await action.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, activated.Value);
+    }
+
+    [Fact]
+    public async Task ACommandOfAMenuIsANamedActionAndRunsWithTheMenuClosed() {
+        Atom<int> removed = Atom(0);
+        Mount mount = raster.Open(new View.Layers(new View.Text("Brick bond")) {
+            Key = new Key.Named("row"),
+            Spoken = Accessible.Derived with { Role = AccessRole.ListItem },
+            Behavior = Behavior.None with {
+                Menu = [
+                    new Command<Unit>.Run(_ => Fin.Succ(removed.SwapIO(static count => count + 1).Map(static _ => unit))) { Name = "Remove" },
+                    new Command<Unit>.Run(static _ => Fin.Fail<IO<Unit>>(Errors.Closed)) { Name = "Restore" },
+                ],
+            },
+        }, new SKSize(300f, 100f));
+        AccessibilityNode spoken = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.ListItem);
+        NamedAction action = Assert.Single(spoken.NamedActions.AsEnumerable());
+
+        (Mount next, Dispatch answer) = mount.Receive(RasterFixture.Pane, Assert.Single(spoken.Perform(action).ToSeq()), NodaTime.Duration.Zero);
+        await answer.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("Remove", action.Name);
+        Assert.Equal(1, removed.Value);
+        Assert.Empty(next.Laid.Openings.Open);
     }
 
     // --- [SPEECH]
