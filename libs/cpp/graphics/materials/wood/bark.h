@@ -224,7 +224,7 @@ struct Bark_furrow {
         const Dual<2> torn = undulation(along, float3(2.0F * span), branch(network.seed, 3U));
         const Dual<2> breadth = parting.opening * uneven(torn, network.aperture_spread) * 0.5F;
         const Dual<2> opened = smoothstep(0.0F, 1.0F, parting.share * network.share * (1.0F + torn * network.turn));
-        return {.edge = border - breadth, .opening = breadth, .presence = opened, .stock = parted, .piece = plates.first.words.x, .deep = parting.depth.value};
+        return {.edge = border - breadth, .opening = breadth, .presence = opened, .stock = grown, .piece = plates.first.words.x, .deep = parting.depth.value};
     }
 
     [[gnu::noinline]] Bark_furrow(const material_bark& bark, const Surface_location& grown, const Split_bark& parting, const Dual<2>& sound, const float width) {
@@ -362,7 +362,11 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
             const Dual<2> window = smootherstep(saturate(2.0F - away * (2.0F / apart)));
             const Dual<2> parted = window * (flow * breadth * breadth) / (squared(away) + breadth * breadth);
             const float2 slant = bearing(droop);
-            const auto hanging = [&] { return outline_coverage(abs(across) * slant.x - below * slant.y, saturate(1.0F - below * (0.5F / (brow * breadth))) * (2.0F * narrow * breadth)) * window; };
+            const auto hanging = [&] {
+                const Dual<2> remaining = smootherstep(saturate(1.0F - away * (0.5F / (brow * breadth))));
+                const Dual<2> side = abs(across) * slant.x - below * slant.y * remaining;
+                return outline_coverage(side, remaining * (2.0F * narrow * breadth)) * remaining * window;
+            };
             const Dual<2> folds = brow > 0.0F && below.value > 0.0F ? hanging() : Dual<2>();
             const Dual<2> cork = max(max(found.cork * crust, found.open * (1.0F - bared)), folds);
             return {{{{before.point[0], before.point[1] - beside * parted, before.point[2]}}}, before.healing.joined({found.cover, cork, found.open * bared, found.rise * window})};
@@ -523,7 +527,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     const Dual<2> thickness = since * trunk.laid;
     const auto ridged = [&] {
         const float span = metal::max(furrows.length, furrows.spacing);
-        const Dual<2> thickening = undulation(groove.stock, float3(span, furrows.spacing, span), branch(seed, scarred));
+        const Dual<2> thickening = undulation(groove.stock, float3(2.0F * span, span, span), branch(seed, uneven_change));
         return thickness * (uneven(thickening, trunk.unevenness) - 1.0F) * (1.0F - groove.open);
     };
     const Dual<2> ridges = parting.share > 0.0F && furrows.spacing > 0.0F ? ridged() : Dual<2>();
@@ -538,7 +542,8 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     const auto point = seated.coordinates();
     const metal::float2x3 pixel(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
     const auto spread = [&](const Dual<2> at) __attribute__((always_inline)) { return at.pulled_back(metal::transpose(pixel)); };
-    const Strata_point upright{spread(point[1]), spread(point[2]), spread(point[0]), 0.0F, pixel};
+    const float across_grain = parting.share > 0.0F ? metal::sqrt(safe_div(furrows.spacing, metal::max(furrows.length, furrows.spacing), 1.0F)) : 1.0F;
+    const Strata_point upright{spread(point[1]), spread(point[2]), spread(point[0] * across_grain), 0.0F, pixel};
     const Dual<2> ring = rings.around(Strata_point::framed({.strike = -0.25F * math_tau}, seated), branch(seed, ringed));
     const Bark_strand string = Bark_strand::at(strings, seated, held.period);
     const Dual<2> swell = ridges + groove.rise + healing.rise + ring * rings.rise + string.height * (1.0F - groove.open);
