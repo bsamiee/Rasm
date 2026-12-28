@@ -49,7 +49,7 @@ typedef struct simulation_fluid_feed {
 } simulation_fluid_feed;
 
 typedef struct simulation_fluid_part {
-    uint32_t within[2] MEANING("Sum over the open cells of the share of each that lies in a shape, in whole numbers, so any order of adding gives the same");
+    uint32_t within MEANING("Sum over the open cells of the share of each that lies in a shape, in whole numbers, so any order of adding gives the same")[2];
 } simulation_fluid_part;
 
 typedef struct SUBJECT(motion) simulation_fluid_parameters {
