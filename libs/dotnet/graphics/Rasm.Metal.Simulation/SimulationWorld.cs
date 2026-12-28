@@ -28,8 +28,10 @@ public sealed unsafe class SimulationWorld : IDisposable {
     [Description("Time from one state to the next")]
     public NodaTime.Duration Interval { get; }
 
-    private SimulationWorld(MetalRenderer renderer, SimulationLibrary library, nint world, NodaTime.Duration interval)
-        => (_renderer, Interval, _library, _world) = (renderer, interval, library, library.Held(renderer, world, static address => NativeMethods.simulation_world_destroy((simulation_world*)address)));
+    private SimulationWorld(MetalRenderer renderer, SimulationLibrary library, nint world, NodaTime.Duration interval) {
+        (_renderer, Interval, _library) = (renderer, interval, library);
+        _world = library.Held(renderer, world, static address => NativeMethods.simulation_world_destroy((simulation_world*)address));
+    }
 
     internal static IO<SimulationWorld> Of(MetalRenderer renderer, NodaTime.Duration interval, ulong history, PipelineFiles pipelines, Seq<string> shaders)
         => (from own in use(renderer.With())
@@ -326,8 +328,8 @@ public sealed unsafe class SimulationFrame : IDisposable {
             static (solver, frame, found, error) => NativeMethods.simulation_foams_planes_read((simulation_foams*)solver, frame, found, error),
             static held => from flow in Lent(held.current, typeof(OceanFoam))
                            from emission in Lent(held.release, typeof(OceanFoam))
-                           from contacts in held.contacts == null ? Fin.Succ(Option<KernelVolume>.None) : Lent(held.contacts, typeof(OceanFoam)).Map(static given => Some(given))
-                           from particles in held.particles == null ? Fin.Succ(Option<KernelRows>.None) : Held<IMTLBuffer>((nint)held.particles, typeof(OceanFoam)).Map(static buffer =>
+                           from contacts in held.contacts is null ? Option<KernelVolume>.None : Lent(held.contacts, typeof(OceanFoam)).Map(static given => Some(given))
+                           from particles in held.particles is null ? Option<KernelRows>.None : Held<IMTLBuffer>((nint)held.particles, typeof(OceanFoam)).Map(static buffer =>
                                Some<KernelRows>(new KernelRows.Held(BufferLease.Lent(buffer), (int)(buffer.Length / (nuint)sizeof(simulation_particle)), sizeof(simulation_particle))))
                            select (flow, emission, contacts, particles));
 
