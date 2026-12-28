@@ -4,7 +4,7 @@
 
 #include "groups.h"
 
-namespace metal {
+namespace metal::emulation {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -252,9 +252,9 @@ struct Registered_kernel {
 template <typename T>
 auto is_function_constant_defined(const T& named) -> bool {
     bool stated = true;
-    metal::each_variable([&](const metal::Registered_variable& variable) {
-        const bool own = variable.kind == metal::Unit_kind::function_constant && variable.address() == static_cast<const void*>(&named);
-        stated = own && metal::bound.held != nullptr ? variable.stated(*metal::bound.held) : stated;
+    metal::emulation::each_variable([&](const metal::emulation::Registered_variable& variable) {
+        const bool own = variable.kind == metal::emulation::Unit_kind::function_constant && variable.address() == static_cast<const void*>(&named);
+        stated = own && metal::emulation::bound.held != nullptr ? variable.stated(*metal::emulation::bound.held) : stated;
     });
     return stated;
 }

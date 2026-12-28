@@ -70,61 +70,61 @@ using std::void_t;
 // --- [ELEMENTS]
 
 template <typename T>
-inline constexpr bool is_floating_point_v = std::is_floating_point_v<element_t<T>> || std::same_as<element_t<T>, half>;
+inline constexpr bool is_floating_point_v = std::is_floating_point_v<emulation::element_t<T>> || std::same_as<emulation::element_t<T>, half>;
 
 template <typename T>
 struct is_floating_point : bool_constant<is_floating_point_v<T>> {};
 
 template <typename T>
-inline constexpr bool is_integral_v = std::is_integral_v<element_t<T>>;
+inline constexpr bool is_integral_v = std::is_integral_v<emulation::element_t<T>>;
 
 template <typename T>
 struct is_integral : bool_constant<is_integral_v<T>> {};
 
 template <typename T>
-inline constexpr bool is_signed_v = std::is_signed_v<element_t<T>> || std::same_as<element_t<T>, half>;
+inline constexpr bool is_signed_v = std::is_signed_v<emulation::element_t<T>> || std::same_as<emulation::element_t<T>, half>;
 
 template <typename T>
 struct is_signed : bool_constant<is_signed_v<T>> {};
 
 template <typename T>
-inline constexpr bool is_unsigned_v = std::is_unsigned_v<element_t<T>>;
+inline constexpr bool is_unsigned_v = std::is_unsigned_v<emulation::element_t<T>>;
 
 template <typename T>
 struct is_unsigned : bool_constant<is_unsigned_v<T>> {};
 
 template <typename T>
-inline constexpr bool is_arithmetic_v = Scalar<element_t<T>>;
+inline constexpr bool is_arithmetic_v = emulation::Scalar<emulation::element_t<T>>;
 
 template <typename T>
 struct is_arithmetic : bool_constant<is_arithmetic_v<T>> {};
 
 template <typename T>
-inline constexpr bool is_scalar_v = lanes_v<T> == 1;
+inline constexpr bool is_scalar_v = emulation::lanes_v<T> == 1;
 
 template <typename T>
 struct is_scalar : bool_constant<is_scalar_v<T>> {};
 
 template <typename T>
-inline constexpr bool is_vector_v = Vector<T>;
+inline constexpr bool is_vector_v = emulation::Vector<T>;
 
 template <typename T>
 struct is_vector : bool_constant<is_vector_v<T>> {};
 
 template <typename T>
-inline constexpr std::size_t vec_elements_v = Vector<T> ? std::size_t(lanes_v<T>) : 0U;
+inline constexpr std::size_t vec_elements_v = emulation::Vector<T> ? std::size_t(emulation::lanes_v<T>) : 0U;
 
 template <typename T>
 struct vec_elements : integral_constant<std::size_t, vec_elements_v<T>> {};
 
 template <typename T>
-using make_scalar_t = element_t<T>;
+using make_scalar_t = emulation::element_t<T>;
 
 template <typename T>
-using make_signed_t = shaped_t<std::make_signed_t<element_t<T>>, lanes_v<T>>;
+using make_signed_t = emulation::shaped_t<std::make_signed_t<emulation::element_t<T>>, emulation::lanes_v<T>>;
 
 template <typename T>
-using make_unsigned_t = shaped_t<std::make_unsigned_t<element_t<T>>, lanes_v<T>>;
+using make_unsigned_t = emulation::shaped_t<std::make_unsigned_t<emulation::element_t<T>>, emulation::lanes_v<T>>;
 
 // --- [QUALIFIERS]
 

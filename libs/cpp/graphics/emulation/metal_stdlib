@@ -81,14 +81,16 @@ using std::true_type;
 
 // --- [VECTORS] -------------------------------------------------------------------------
 
-template <typename T>
-concept Scalar = std::is_arithmetic_v<T> || std::same_as<T, half>;
-
 template <typename T, int N>
 struct vec;
 
 template <typename T, int N>
 struct packed_vec;
+
+namespace emulation {
+
+template <typename T>
+concept Scalar = std::is_arithmetic_v<T> || std::same_as<T, half>;
 
 template <typename T>
 struct lanes_of {
@@ -126,6 +128,8 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
     }
 }
 
+}
+
 #define SWIZZLE_LANE(name, at)                                                                                                                                                                          \
     __declspec(property(get = get_##name, put = put_##name)) T name;                                                                                                                                    \
     constexpr auto get_##name() const -> T {                                                                                                                                                            \
@@ -148,7 +152,7 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
     SWIZZLE(a##b##X, 3, i, j, 0) SWIZZLE(a##b##Y, 3, i, j, 1) SWIZZLE(a##b##Z, 3, i, j, 2) SWIZZLE(a##b##W, 3, i, j, 3) SWIZZLE_4(a, i, b, j, X, 0, X, Y, Z, W) SWIZZLE_4(a, i, b, j, Y, 1, X, Y, Z, W) \
         SWIZZLE_4(a, i, b, j, Z, 2, X, Y, Z, W) SWIZZLE_4(a, i, b, j, W, 3, X, Y, Z, W)
 #define SWIZZLE_2(a, i, X, Y, Z, W)                                                                                                                                                                     \
-    SWIZZLE(a##X, 2, i, 0) SWIZZLE(a##Y, 2, i, 1) SWIZZLE(a##Z, 2, i, 2) SWIZZLE(a##W, 2, i, 3) SWIZZLE_3(a, i, X, 0, X, Y, Z, W) SWIZZLE_3(a, i, Y, 1, X, Y, Z, W) SWIZZLE_3(a, i, Z, 2, X, Y, Z, W)  \
+    SWIZZLE(a##X, 2, i, 0) SWIZZLE(a##Y, 2, i, 1) SWIZZLE(a##Z, 2, i, 2) SWIZZLE(a##W, 2, i, 3) SWIZZLE_3(a, i, X, 0, X, Y, Z, W) SWIZZLE_3(a, i, Y, 1, X, Y, Z, W) SWIZZLE_3(a, i, Z, 2, X, Y, Z, W)   \
         SWIZZLE_3(a, i, W, 3, X, Y, Z, W)
 #define SWIZZLES(X, Y, Z, W)                                                                                                                                                                            \
     SWIZZLE_LANE(X, 0) SWIZZLE_LANE(Y, 1) SWIZZLE_LANE(Z, 2) SWIZZLE_LANE(W, 3) SWIZZLE_2(X, 0, X, Y, Z, W) SWIZZLE_2(Y, 1, X, Y, Z, W) SWIZZLE_2(Z, 2, X, Y, Z, W) SWIZZLE_2(W, 3, X, Y, Z, W)
@@ -158,16 +162,16 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
     T lanes[N]{};                                                                                                                                                                                       \
     constexpr name() = default;                                                                                                                                                                         \
     template <typename U>                                                                                                                                                                               \
-        requires(lanes_v<U> == 1)                                                                                                                                                                       \
+        requires(emulation::lanes_v<U> == 1)                                                                                                                                                            \
     constexpr name(const U value) {                                                                                                                                                                     \
         for (T& held : lanes) held = static_cast<T>(value);                                                                                                                                             \
     }                                                                                                                                                                                                   \
     template <typename... Parts>                                                                                                                                                                        \
-        requires(sizeof...(Parts) > 1 && (Lanes<Parts> && ...) && (lanes_v<Parts> + ...) == N)                                                                                                          \
+        requires(sizeof...(Parts) > 1 && (emulation::Lanes<Parts> && ...) && (emulation::lanes_v<Parts> + ...) == N)                                                                                    \
     constexpr name(const Parts&... parts) {                                                                                                                                                             \
         int next = 0;                                                                                                                                                                                   \
         const auto append = [&](const auto& part) {                                                                                                                                                     \
-            for (int at = 0; at < lanes_v<decltype(part)>; ++at) lanes[next++] = static_cast<T>(lane(part, at));                                                                                        \
+            for (int at = 0; at < emulation::lanes_v<decltype(part)>; ++at) lanes[next++] = static_cast<T>(emulation::lane(part, at));                                                                  \
         };                                                                                                                                                                                              \
         (append(parts), ...);                                                                                                                                                                           \
     }                                                                                                                                                                                                   \
@@ -175,8 +179,8 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
         requires(sizeof...(Parts) > 1 && sizeof...(Parts) < N)                                                                                                                                          \
     constexpr name(const Parts... parts)                                                                                                                                                                \
         : lanes{parts...} {}                                                                                                                                                                            \
-    constexpr auto operator[](const std::convertible_to<int> auto at) -> T& { return lanes[at]; }                                                                                                                  \
-    constexpr auto operator[](const std::convertible_to<int> auto at) const -> const T& { return lanes[at]; }                                                                                                      \
+    constexpr auto operator[](const std::convertible_to<int> auto at) -> T& { return lanes[at]; }                                                                                                       \
+    constexpr auto operator[](const std::convertible_to<int> auto at) const -> const T& { return lanes[at]; }                                                                                           \
     template <std::size_t At>                                                                                                                                                                           \
     constexpr auto get() const -> T {                                                                                                                                                                   \
         return lanes[At];                                                                                                                                                                               \
@@ -240,6 +244,8 @@ struct packed_vec {
 
 // --- [LANEWISE]
 
+namespace emulation {
+
 template <int... Count>
 constexpr auto widest() -> int {
     int most = 0;
@@ -280,16 +286,18 @@ constexpr auto lanewise(const Operation operation, const T&... values) {
 template <typename... T>
 concept Vectors = (Lanes<T> && ...) && (Vector<T> || ...);
 
+}
+
 #define VECTOR_OPERATOR(symbol, result)                                                                                                                                                                 \
     template <typename A, typename B>                                                                                                                                                                   \
-        requires Vectors<A, B>                                                                                                                                                                          \
-    constexpr auto operator symbol(const A left, const B right) {                                                                                                                                     \
-        return lanewise([]<typename T>(const T a, const T b) { return static_cast<result>(a symbol b); }, left, right);                                                                                 \
+        requires emulation::Vectors<A, B>                                                                                                                                                               \
+    constexpr auto operator symbol(const A left, const B right) {                                                                                                                                       \
+        return emulation::lanewise([]<typename T>(const T a, const T b) { return static_cast<result>(a symbol b); }, left, right);                                                                      \
     }
 
 #define VECTOR_ASSIGNMENT(symbol)                                                                                                                                                                       \
-    template <Vector A, Lanes B>                                                                                                                                                                        \
-    constexpr auto operator symbol##=(A& left, const B right) -> A& {                                                                                                                                  \
+    template <emulation::Vector A, emulation::Lanes B>                                                                                                                                                  \
+    constexpr auto operator symbol##=(A& left, const B right) -> A& {                                                                                                                                   \
         return left = A(left symbol right);                                                                                                                                                             \
     }
 
@@ -325,24 +333,24 @@ VECTOR_ASSIGNMENT(>>)
 #undef VECTOR_ASSIGNMENT
 #undef VECTOR_OPERATOR
 
-template <Vector A>
+template <emulation::Vector A>
 constexpr auto operator-(const A value) {
-    return lanewise([]<typename T>(const T a) { return static_cast<T>(-a); }, value);
+    return emulation::lanewise([]<typename T>(const T a) { return static_cast<T>(-a); }, value);
 }
 
-template <Vector A>
+template <emulation::Vector A>
 constexpr auto operator+(const A value) {
-    return lanewise([](const auto a) { return a; }, value);
+    return emulation::lanewise([](const auto a) { return a; }, value);
 }
 
-template <Vector A>
+template <emulation::Vector A>
 constexpr auto operator~(const A value) {
-    return lanewise([]<typename T>(const T a) { return static_cast<T>(~a); }, value);
+    return emulation::lanewise([]<typename T>(const T a) { return static_cast<T>(~a); }, value);
 }
 
-template <Vector A>
+template <emulation::Vector A>
 constexpr auto operator!(const A value) {
-    return lanewise([](const auto a) { return !a; }, value);
+    return emulation::lanewise([](const auto a) { return !a; }, value);
 }
 
 // --- [MATRICES] ------------------------------------------------------------------------
@@ -353,13 +361,13 @@ struct matrix {
 
     constexpr matrix() = default;
 
-    template <Scalar U>
+    template <emulation::Scalar U>
     explicit constexpr matrix(const U diagonal) {
         for (int at = 0; at < (Columns < Rows ? Columns : Rows); ++at) columns[at].lanes[at] = static_cast<T>(diagonal);
     }
 
     template <typename... Values>
-        requires(sizeof...(Values) == Columns && Columns > 1 && ((lanes_v<Values> == Rows) && ...))
+        requires(sizeof...(Values) == Columns && Columns > 1 && ((emulation::lanes_v<Values> == Rows) && ...))
     constexpr matrix(const Values&... values)
         : columns{vec<T, Rows>(values)...} {}
 
@@ -368,7 +376,7 @@ struct matrix {
         for (const vec<T, Rows>& column : values) columns[next++] = column;
     }
 
-    template <Scalar... Values>
+    template <emulation::Scalar... Values>
         requires(sizeof...(Values) == Columns * Rows)
     constexpr matrix(const Values... values) {
         const T held[]{static_cast<T>(values)...};
@@ -392,19 +400,19 @@ struct matrix {
 };
 
 template <typename T, int C, int R, typename V>
-    requires(lanes_v<V> == C && C > 1)
+    requires(emulation::lanes_v<V> == C && C > 1)
 constexpr auto operator*(const matrix<T, C, R>& left, const V& right) -> vec<T, R> {
     vec<T, R> sum;
-    for (int at = 0; at < C; ++at) sum = sum + left.columns[at] * static_cast<T>(lane(right, at));
+    for (int at = 0; at < C; ++at) sum = sum + left.columns[at] * static_cast<T>(emulation::lane(right, at));
     return sum;
 }
 
 template <typename T, int C, int R, typename V>
-    requires(lanes_v<V> == R && R > 1)
+    requires(emulation::lanes_v<V> == R && R > 1)
 constexpr auto operator*(const V& left, const matrix<T, C, R>& right) -> vec<T, C> {
     vec<T, C> product;
     for (int column = 0; column < C; ++column)
-        for (int row = 0; row < R; ++row) product.lanes[column] += static_cast<T>(lane(left, row)) * right.columns[column].lanes[row];
+        for (int row = 0; row < R; ++row) product.lanes[column] += static_cast<T>(emulation::lane(left, row)) * right.columns[column].lanes[row];
     return product;
 }
 
@@ -415,14 +423,14 @@ constexpr auto operator*(const matrix<T, C, R>& left, const matrix<T, K, C>& rig
     return product;
 }
 
-template <typename T, int C, int R, Scalar S>
+template <typename T, int C, int R, emulation::Scalar S>
 constexpr auto operator*(const matrix<T, C, R>& left, const S scale) -> matrix<T, C, R> {
     matrix<T, C, R> product;
     for (int at = 0; at < C; ++at) product.columns[at] = left.columns[at] * static_cast<T>(scale);
     return product;
 }
 
-template <typename T, int C, int R, Scalar S>
+template <typename T, int C, int R, emulation::Scalar S>
 constexpr auto operator*(const S scale, const matrix<T, C, R>& right) -> matrix<T, C, R> {
     return right * scale;
 }
@@ -439,7 +447,7 @@ constexpr auto operator-(const matrix<T, C, R>& left, const matrix<T, C, R>& rig
     return left + right * T(-1);
 }
 
-template <typename T, int C, int R, Scalar S>
+template <typename T, int C, int R, emulation::Scalar S>
 constexpr auto operator/(const matrix<T, C, R>& left, const S scale) -> matrix<T, C, R> {
     matrix<T, C, R> quotient;
     for (int at = 0; at < C; ++at) quotient.columns[at] = left.columns[at] / static_cast<T>(scale);
@@ -456,12 +464,12 @@ constexpr auto operator-=(matrix<T, C, R>& left, const matrix<T, C, R>& right) -
     return left = left - right;
 }
 
-template <typename T, int C, int R, Scalar S>
+template <typename T, int C, int R, emulation::Scalar S>
 constexpr auto operator*=(matrix<T, C, R>& left, const S scale) -> matrix<T, C, R>& {
     return left = left * scale;
 }
 
-template <typename T, int C, int R, Scalar S>
+template <typename T, int C, int R, emulation::Scalar S>
 constexpr auto operator/=(matrix<T, C, R>& left, const S scale) -> matrix<T, C, R>& {
     return left = left / scale;
 }
@@ -543,23 +551,27 @@ array(First, Rest...) -> array<First, 1 + sizeof...(Rest)>;
 // --- [MATH] ----------------------------------------------------------------------------
 
 #define LANEWISE_1(name, ...)                                                                                                                                                                           \
-    template <Lanes A>                                                                                                                                                                                  \
-    constexpr auto name(const A value) {                                                                                                                                                               \
-        return lanewise([]<typename T>(const T a) { return __VA_ARGS__; }, value);                                                                                                                      \
+    template <emulation::Lanes A>                                                                                                                                                                       \
+    constexpr auto name(const A value) {                                                                                                                                                                \
+        return emulation::lanewise([]<typename T>(const T a) { return __VA_ARGS__; }, value);                                                                                                           \
     }
 #define LANEWISE_2(name, ...)                                                                                                                                                                           \
-    template <Lanes A, Lanes B>                                                                                                                                                                         \
-    constexpr auto name(const A first, const B second) {                                                                                                                                              \
-        return lanewise([]<typename T>(const T a, const T b) { return __VA_ARGS__; }, first, second);                                                                                                   \
+    template <emulation::Lanes A, emulation::Lanes B>                                                                                                                                                   \
+    constexpr auto name(const A first, const B second) {                                                                                                                                                \
+        return emulation::lanewise([]<typename T>(const T a, const T b) { return __VA_ARGS__; }, first, second);                                                                                        \
     }
 #define LANEWISE_3(name, ...)                                                                                                                                                                           \
-    template <Lanes A, Lanes B, Lanes C>                                                                                                                                                                \
-    constexpr auto name(const A first, const B second, const C third) {                                                                                                                              \
-        return lanewise([]<typename T>(const T a, const T b, const T c) { return __VA_ARGS__; }, first, second, third);                                                                                 \
+    template <emulation::Lanes A, emulation::Lanes B, emulation::Lanes C>                                                                                                                               \
+    constexpr auto name(const A first, const B second, const C third) {                                                                                                                                 \
+        return emulation::lanewise([]<typename T>(const T a, const T b, const T c) { return __VA_ARGS__; }, first, second, third);                                                                      \
     }
+
+namespace emulation {
 
 template <typename T>
 using wide_t = std::conditional_t<(sizeof(T) > 4U), std::conditional_t<std::is_signed_v<T>, __int128, unsigned __int128>, std::conditional_t<std::is_signed_v<T>, std::int64_t, std::uint64_t>>;
+
+}
 
 LANEWISE_1(acos, T(__builtin_acosf(float(a))))
 LANEWISE_1(acosh, T(__builtin_acoshf(float(a))))
@@ -617,17 +629,19 @@ LANEWISE_2(addsat, T(__builtin_elementwise_add_sat(a, b)))
 LANEWISE_2(subsat, T(__builtin_elementwise_sub_sat(a, b)))
 LANEWISE_2(hadd, T((a & b) + ((a ^ b) >> 1)))
 LANEWISE_2(rhadd, T((a | b) - ((a ^ b) >> 1)))
-LANEWISE_2(mulhi, T((wide_t<T>(a) * wide_t<T>(b)) >> (8U * sizeof(T))))
+LANEWISE_2(mulhi, T((emulation::wide_t<T>(a) * emulation::wide_t<T>(b)) >> (8U * sizeof(T))))
 LANEWISE_2(absdiff, std::make_unsigned_t<T>(a > b ? a - b : b - a))
 LANEWISE_2(rotate, T(std::rotl(std::make_unsigned_t<T>(a), int(b))))
 LANEWISE_2(mul24, T(a * b))
 LANEWISE_2(isordered, bool(!__builtin_isunordered(float(a), float(b))))
 LANEWISE_2(isunordered, bool(__builtin_isunordered(float(a), float(b))))
 LANEWISE_3(mad24, T(a * b + c))
-LANEWISE_3(madhi, T(T((wide_t<T>(a) * wide_t<T>(b)) >> (8U * sizeof(T))) + c))
+LANEWISE_3(madhi, T(T((emulation::wide_t<T>(a) * emulation::wide_t<T>(b)) >> (8U * sizeof(T))) + c))
 LANEWISE_3(fma, T(__builtin_fmaf(float(a), float(b), float(c))))
 LANEWISE_3(mix, T(a + (b - a) * c))
 LANEWISE_3(smoothstep, T([](const float t) { return t * t * (3.0F - 2.0F * t); }(__builtin_fminf(__builtin_fmaxf((float(c) - float(a)) / (float(b) - float(a)), 0.0F), 1.0F))))
+
+namespace emulation {
 
 template <typename T>
 constexpr auto absolute(const T a) -> T {
@@ -658,30 +672,32 @@ constexpr auto greatest(const T a, const T b) -> T {
     }
 }
 
-LANEWISE_1(abs, absolute(a))
-LANEWISE_1(fabs, absolute(a))
-LANEWISE_2(min, least(a, b))
-LANEWISE_2(max, greatest(a, b))
-LANEWISE_3(fmin3, least(least(a, b), c))
-LANEWISE_3(fmax3, greatest(greatest(a, b), c))
-LANEWISE_3(fmedian3, greatest(least(a, b), least(greatest(a, b), c)))
-LANEWISE_3(min3, least(least(a, b), c))
-LANEWISE_3(max3, greatest(greatest(a, b), c))
-LANEWISE_3(median3, greatest(least(a, b), least(greatest(a, b), c)))
-LANEWISE_3(clamp, least(greatest(a, b), c))
-
-template <Lanes A, Lanes B>
-constexpr auto ldexp(const A value, const B exponent) {
-    return lanewise([]<typename T>(const T a, const T b) { return T(__builtin_ldexpf(float(a), int(b))); }, value, exponent);
 }
 
-template <Lanes A>
+LANEWISE_1(abs, emulation::absolute(a))
+LANEWISE_1(fabs, emulation::absolute(a))
+LANEWISE_2(min, emulation::least(a, b))
+LANEWISE_2(max, emulation::greatest(a, b))
+LANEWISE_3(fmin3, emulation::least(emulation::least(a, b), c))
+LANEWISE_3(fmax3, emulation::greatest(emulation::greatest(a, b), c))
+LANEWISE_3(fmedian3, emulation::greatest(emulation::least(a, b), emulation::least(emulation::greatest(a, b), c)))
+LANEWISE_3(min3, emulation::least(emulation::least(a, b), c))
+LANEWISE_3(max3, emulation::greatest(emulation::greatest(a, b), c))
+LANEWISE_3(median3, emulation::greatest(emulation::least(a, b), emulation::least(emulation::greatest(a, b), c)))
+LANEWISE_3(clamp, emulation::least(emulation::greatest(a, b), c))
+
+template <emulation::Lanes A, emulation::Lanes B>
+constexpr auto ldexp(const A value, const B exponent) {
+    return emulation::lanewise([]<typename T>(const T a, const T b) { return T(__builtin_ldexpf(float(a), int(b))); }, value, exponent);
+}
+
+template <emulation::Lanes A>
 constexpr auto sincos(const A angle, A& cosine) -> A {
     cosine = cos(angle);
     return sin(angle);
 }
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto modf(const A value, A& whole) -> A {
     whole = trunc(value);
     return A(value - whole);
@@ -693,26 +709,26 @@ constexpr auto modf(const A value, A& whole) -> A {
 
 // --- [RELATIONS]
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto all(const A value) -> bool {
     bool held = true;
-    for (int at = 0; at < lanes_v<A>; ++at) held = held && bool(lane(value, at));
+    for (int at = 0; at < emulation::lanes_v<A>; ++at) held = held && bool(emulation::lane(value, at));
     return held;
 }
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto any(const A value) -> bool {
     bool held = false;
-    for (int at = 0; at < lanes_v<A>; ++at) held = held || bool(lane(value, at));
+    for (int at = 0; at < emulation::lanes_v<A>; ++at) held = held || bool(emulation::lane(value, at));
     return held;
 }
 
-template <Lanes A, Lanes B, Lanes C>
+template <emulation::Lanes A, emulation::Lanes B, emulation::Lanes C>
 constexpr auto select(const A otherwise, const B chosen, const C choice) {
-    using T = shared_t<A, B>;
-    constexpr int width = width_v<A, B, C>;
-    vec<T, widest<width, 2>()> result;
-    for (int at = 0; at < width; ++at) result.lanes[at] = bool(lane(choice, at)) ? static_cast<T>(lane(chosen, at)) : static_cast<T>(lane(otherwise, at));
+    using T = emulation::shared_t<A, B>;
+    constexpr int width = emulation::width_v<A, B, C>;
+    vec<T, emulation::widest<width, 2>()> result;
+    for (int at = 0; at < width; ++at) result.lanes[at] = bool(emulation::lane(choice, at)) ? static_cast<T>(emulation::lane(chosen, at)) : static_cast<T>(emulation::lane(otherwise, at));
     if constexpr (width == 1) {
         return result.lanes[0];
     } else {
@@ -727,72 +743,72 @@ constexpr auto select(const matrix<T, C, R>& otherwise, const matrix<T, C, R>& c
 
 // --- [GEOMETRY]
 
-template <Lanes A, Lanes B>
-constexpr auto dot(const A left, const B right) -> shared_t<A, B> {
-    shared_t<A, B> sum{};
-    for (int at = 0; at < width_v<A, B>; ++at) sum += static_cast<shared_t<A, B>>(lane(left, at)) * static_cast<shared_t<A, B>>(lane(right, at));
+template <emulation::Lanes A, emulation::Lanes B>
+constexpr auto dot(const A left, const B right) -> emulation::shared_t<A, B> {
+    emulation::shared_t<A, B> sum{};
+    for (int at = 0; at < emulation::width_v<A, B>; ++at) sum += static_cast<emulation::shared_t<A, B>>(emulation::lane(left, at)) * static_cast<emulation::shared_t<A, B>>(emulation::lane(right, at));
     return sum;
 }
 
-template <Lanes A, Lanes B>
+template <emulation::Lanes A, emulation::Lanes B>
 constexpr auto cross(const A left, const B right) {
-    const vec<element_t<A>, 3> a(left);
-    const vec<element_t<A>, 3> b(right);
-    return vec<element_t<A>, 3>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+    const vec<emulation::element_t<A>, 3> a(left);
+    const vec<emulation::element_t<A>, 3> b(right);
+    return vec<emulation::element_t<A>, 3>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 }
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto length_squared(const A value) {
     return dot(value, value);
 }
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto length(const A value) {
     return sqrt(length_squared(value));
 }
 
-template <Lanes A, Lanes B>
+template <emulation::Lanes A, emulation::Lanes B>
 constexpr auto distance(const A left, const B right) {
     return length(left - right);
 }
 
-template <Lanes A, Lanes B>
+template <emulation::Lanes A, emulation::Lanes B>
 constexpr auto distance_squared(const A left, const B right) {
     return length_squared(left - right);
 }
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto normalize(const A value) {
     return value * rsqrt(length_squared(value));
 }
 
-template <Lanes A, Lanes B>
+template <emulation::Lanes A, emulation::Lanes B>
 constexpr auto reflect(const A incident, const B normal) {
     return incident - normal * (2 * dot(normal, incident));
 }
 
-template <Lanes A, Lanes B>
-constexpr auto refract(const A incident, const B normal, const element_t<A> eta) {
+template <emulation::Lanes A, emulation::Lanes B>
+constexpr auto refract(const A incident, const B normal, const emulation::element_t<A> eta) {
     const auto cosine = dot(normal, incident);
-    const auto squared = element_t<A>(1) - eta * eta * (element_t<A>(1) - cosine * cosine);
-    return squared < element_t<A>(0) ? A(0) : A(incident * eta - normal * (eta * cosine + sqrt(squared)));
+    const auto squared = emulation::element_t<A>(1) - eta * eta * (emulation::element_t<A>(1) - cosine * cosine);
+    return squared < emulation::element_t<A>(0) ? A(0) : A(incident * eta - normal * (eta * cosine + sqrt(squared)));
 }
 
-template <Lanes A, Lanes B, Lanes C>
+template <emulation::Lanes A, emulation::Lanes B, emulation::Lanes C>
 constexpr auto faceforward(const A normal, const B incident, const C reference) {
     return dot(incident, reference) < 0 ? normal : A(-normal);
 }
 
 // --- [INTEGERS]
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto extract_bits(const A value, const uint offset, const uint bits) {
-    return lanewise([=]<typename T>(const T a) { return bits == 0U ? T(0) : T(T(std::make_unsigned_t<T>(a) << (sizeof(T) * 8U - offset - bits)) >> (sizeof(T) * 8U - bits)); }, value);
+    return emulation::lanewise([=]<typename T>(const T a) { return bits == 0U ? T(0) : T(T(std::make_unsigned_t<T>(a) << (sizeof(T) * 8U - offset - bits)) >> (sizeof(T) * 8U - bits)); }, value);
 }
 
-template <Lanes A, Lanes B>
+template <emulation::Lanes A, emulation::Lanes B>
 constexpr auto insert_bits(const A base, const B inserted, const uint offset, const uint bits) {
-    return lanewise(
+    return emulation::lanewise(
         [=]<typename T>(const T a, const T b) {
             const T mask = bits >= sizeof(T) * 8U ? T(~T(0)) : T(((T(1) << bits) - T(1)) << offset);
             return T((a & ~mask) | ((b << offset) & mask));
@@ -826,17 +842,17 @@ using namespace ::metal;
 
 // --- [DERIVATIVES] ---------------------------------------------------------------------
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto dfdx(const A) -> A {
     return A(0);
 }
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto dfdy(const A) -> A {
     return A(0);
 }
 
-template <Lanes A>
+template <emulation::Lanes A>
 constexpr auto fwidth(const A) -> A {
     return A(0);
 }
@@ -983,6 +999,8 @@ private:
 };
 
 // --- [IMAGES]
+
+namespace emulation {
 
 using graphics::emulation::Image;
 using graphics::emulation::Image_lane;
@@ -1165,8 +1183,10 @@ protected:
     }
 };
 
+}
+
 template <typename T, access Mode = access::sample, memory_coherence Coherence = memory_coherence_threadgroup>
-struct texture2d : Texture<T, 2> {
+struct texture2d : emulation::Texture<T, 2> {
     using Texel = vec<T, 4>;
 
     template <std::integral U>
@@ -1243,7 +1263,7 @@ struct texture2d : Texture<T, 2> {
 };
 
 template <typename T, access Mode = access::sample, memory_coherence Coherence = memory_coherence_threadgroup>
-struct texture2d_array : Texture<T, 2> {
+struct texture2d_array : emulation::Texture<T, 2> {
     using Texel = vec<T, 4>;
 
     template <std::integral U>
@@ -1270,7 +1290,7 @@ struct texture2d_array : Texture<T, 2> {
 };
 
 template <typename T, access Mode = access::sample, memory_coherence Coherence = memory_coherence_threadgroup>
-struct texture3d : Texture<T, 3> {
+struct texture3d : emulation::Texture<T, 3> {
     using Texel = vec<T, 4>;
 
     template <std::integral U>
@@ -1293,7 +1313,7 @@ struct texture3d : Texture<T, 3> {
 };
 
 template <typename T, access Mode = access::sample, memory_coherence Coherence = memory_coherence_threadgroup>
-struct depth2d : Texture<T, 2> {
+struct depth2d : emulation::Texture<T, 2> {
     template <std::integral U>
     auto read(const vec<U, 2> at, const uint chosen = 0U) const -> T {
         return this->held(int(at.x), int(at.y), 0, chosen).x;
@@ -1311,7 +1331,7 @@ struct depth2d : Texture<T, 2> {
 };
 
 template <typename T, int Dimensions>
-auto is_null_texture(const Texture<T, Dimensions>& texture) -> bool {
+auto is_null_texture(const emulation::Texture<T, Dimensions>& texture) -> bool {
     return texture.image == nullptr;
 }
 

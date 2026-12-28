@@ -26,7 +26,7 @@ function instantiated(text, form, called) {
 }
 
 function registered(form, called, name) {
-    return "template struct metal::Registered_kernel<[] { " called "(); }, " name ", " (reads[form] ? "true" : "false") ", " (sizes[form] != "" ? sizes[form] : "0") ">;"
+    return "template struct metal::emulation::Registered_kernel<[] { " called "(); }, " name ", " (reads[form] ? "true" : "false") ", " (sizes[form] != "" ? sizes[form] : "0") ">;"
 }
 
 function listed(row) {
@@ -59,7 +59,7 @@ function declared_constant(text, name, value) {
         if (name !~ /\[/ && follows_pass(substr(text, value + 3))) {
             stated[name] = 1
             sub(/constant_space /, "static thread_local ", text)
-            return substr(text, 1, index(text, " = ") - 1) "{}; static metal::Registered_value registered_" name "{[] { " substr(text, index(text, name " = ")) " }};"
+            return substr(text, 1, index(text, " = ") - 1) "{}; static metal::emulation::Registered_value registered_" name "{[] { " substr(text, index(text, name " = ")) " }};"
         }
     }
     if (text !~ /&/) {
