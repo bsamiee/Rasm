@@ -370,6 +370,7 @@
                     "name": "water",
                     "body": "water",
                     "level": "depth",
+                    "waves": { "base": "wind_waves", "amplitude": 0.0003, "wavelength": 0.06 },
                     "film": {
                         "field": "left",
                         "lane": "w",
