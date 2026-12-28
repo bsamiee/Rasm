@@ -1,6 +1,7 @@
 #include "gradients.h"
 
 #include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/outcome.hpp"
 #include "poisson.hpp"
 
 namespace {
@@ -12,11 +13,11 @@ using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::reported;
 using graphics::scheduling::Schedule;
+using graphics::scheduling::valid;
 using graphics::simulation::flatten_passes;
 using graphics::simulation::hierarchy;
 using graphics::simulation::Level;
 using graphics::simulation::Multigrid;
-using graphics::simulation::valid;
 using graphics::simulation::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -100,7 +101,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto simulation_potential_solve(simulation_library* library, const simulation_potential* potential, scheduling_pace pace, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {

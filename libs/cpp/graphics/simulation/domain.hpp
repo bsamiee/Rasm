@@ -66,7 +66,7 @@ inline auto extent(id<MTLTexture> _Nullable texture) -> MTLSize { return {.width
 
 constexpr auto dimensions(const simulation_domain& domain) -> std::array<float, 3> { return {domain.size.x, domain.size.y, domain.size.z}; }
 
-inline auto bounded(const simulation_domain& domain) -> Rule {
+inline auto bounded(const simulation_domain& domain) -> scheduling::Rule {
     const auto paired = [](const auto& ends) static {
         const auto& [lower, upper] = ends;
         return std::max(lower, upper) <= simulation_side_periodic && (lower == simulation_side_periodic) == (upper == simulation_side_periodic);
@@ -102,7 +102,9 @@ constexpr auto longest_of(MTLSize cells) -> std::size_t { return std::max({cells
 constexpr auto volume(MTLPixelFormat format, MTLSize cells) -> scheduling::Shape { return {.format = format, .extent = cells, .type = MTLTextureType3D}; }
 
 inline auto allocatable(MTLSize cells) -> std::expected<MTLSize, scheduling::Failure> {
-    return valid({{.holds = longest_of(cells) <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).transform([&] { return cells; });
+    return scheduling::valid({{.holds = longest_of(cells) <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).transform([&] {
+        return cells;
+    });
 }
 
 // --- [FIELDS]
@@ -152,7 +154,7 @@ struct Bodies {
 
     static auto of(std::span<const simulation_body> stated, std::shared_ptr<const Kept_fields> follows, std::size_t list) -> std::expected<Bodies, scheduling::Failure> {
         Bodies made{.held = stated | std::ranges::to<std::vector>(), .follows = std::move(follows), .list = list};
-        return valid({{.holds = stated.size() <= simulation_most_bodies, .reason = std::format("a scene takes at most {} bodies", +simulation_most_bodies)}})
+        return scheduling::valid({{.holds = stated.size() <= simulation_most_bodies, .reason = std::format("a scene takes at most {} bodies", +simulation_most_bodies)}})
             .and_then([&] { return made.rows({}); })
             .transform([&](const Bound_rows& rows) {
                 made.moving = rows.moving;

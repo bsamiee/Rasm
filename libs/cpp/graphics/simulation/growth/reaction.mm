@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/world.hpp"
 
@@ -87,10 +88,12 @@ using graphics::simulation::Reaction;
 
 namespace graphics::simulation {
 
-// --- [SCENE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SCENE]
 
 auto Reaction::open(const simulation_domain& domain, float cell) -> std::expected<Reaction, Failure> {
-    return valid({bounded(domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(domain, cell)); }).transform([&](MTLSize cells) {
+    return scheduling::valid({bounded(domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(domain, cell)); }).transform([&](MTLSize cells) {
         return Reaction{domain, cells};
     });
 }
@@ -108,7 +111,7 @@ auto Reaction::scene(const simulation_reaction_scene& stated, double frame) cons
         });
 }
 
-// --- [STEPS] ---------------------------------------------------------------------------
+// --- [STEPS]
 
 auto Reaction::called(const Scene& scene, double time, double interval) const -> Call {
     Call call{
@@ -139,7 +142,7 @@ auto Reaction::solved(Step& step, const Scene& scene, const State& before, doubl
     });
 }
 
-// --- [FIELDS] --------------------------------------------------------------------------
+// --- [FIELDS]
 
 auto Reaction::field(const State& state, simulation_reaction_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, Failure> {
     struct Row {
@@ -157,7 +160,7 @@ auto Reaction::field(const State& state, simulation_reaction_quantity quantity, 
         {.first = 2U, .unit = parameter_unit_second, .scale = -1.0F, .offset = static_cast<float>(time)},
         {.first = 3U, .unit = parameter_unit_meter},
     }};
-    return valid({{.holds = quantity < simulation_reaction_quantities, .reason = "a quantity is one simulation_reaction_quantity lists"}})
+    return scheduling::valid({{.holds = quantity < simulation_reaction_quantities, .reason = "a quantity is one simulation_reaction_quantity lists"}})
         .and_then([&] { return required(static_cast<id<MTLTexture>>(state.frames.resource(simulation_reaction_role_state)), nil, "nothing has grown yet", Cause::missing); })
         .transform([&](id<MTLTexture> held) {
             const auto& [first, unit, scale, offset] = rows[quantity];
@@ -172,7 +175,7 @@ auto Reaction::field(const State& state, simulation_reaction_quantity quantity, 
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto simulation_reaction_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_reaction_scene* scene, simulation_reaction** reaction, void** error) noexcept
     -> scheduling_status {

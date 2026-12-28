@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/scheduling/outcome.hpp"
 
 namespace {
 
@@ -26,6 +27,7 @@ using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
+using graphics::scheduling::valid;
 using graphics::simulation::along;
 using graphics::simulation::Bodies;
 using graphics::simulation::Bound_rows;
@@ -39,7 +41,6 @@ using graphics::simulation::follows_field;
 using graphics::simulation::Kept_fields;
 using graphics::simulation::Moment;
 using graphics::simulation::Multigrid;
-using graphics::simulation::valid;
 using graphics::simulation::volume;
 using graphics::simulation::within;
 
@@ -669,7 +670,7 @@ auto Fluid::open(const simulation_library& library, const simulation_domain& dom
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto simulation_fluid_create(
     simulation_world* world, const simulation_domain* domain, const simulation_resolution* resolution, const simulation_fluid_scene* scene, simulation_fluid** fluid, void** error) noexcept
