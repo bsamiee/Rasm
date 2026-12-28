@@ -87,8 +87,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     const constant material_unit_search& search,
     const Search_frame frame,
     const Unit_rows rows) -> void {
-    const Unit_module grid = laid.module(period);
-    const Set_out_wall set = laid.set_out(wall, grid.bond);
+    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), laid.joints, period));
     const float3 start(laid.start(wall), 0.0F);
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
     const auto cornered = [&](const float2 squares) {
@@ -106,7 +105,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
             const uint inward = 3U - search.across - search.up;
             const float2 face = whole.zw - whole.xy;
             const bool level = face.x >= face.y;
-            const Unit_draw drawn = laid.drawn(unit, set.choices, object, grid.tile);
+            const Unit_draw drawn = laid.drawn(unit, set.choices, object);
             rows.write(search,
                 laid.sides(unit.size),
                 {0.5F * (whole.xy + whole.zw),
