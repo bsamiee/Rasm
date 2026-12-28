@@ -222,7 +222,7 @@ public static class Details {
             from area in IO.lift(() => frame.IfRight(static boundary => boundary.GetBoundingBox(accurate: true)))
             from valid in IO.lift(Fault.Unless(area.IsValid && area.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, area))
             from detail in Calls.Of(() => page.AddDetailView(title, new Point2d(area.Min), new Point2d(area.Max), projection))
-            from fitted in fit.Traverse(camera => camera.Apply(doc, (ViewportTarget)detail.Id, new Redraw.Silent())).As()
+            from fitted in fit.Traverse(shown => CameraView.Fit(doc, (ViewportTarget)detail.Id, shown, new Redraw.Silent())).As()
             from configured in Written(doc, detail.Id, state.IfNone(static () => new DetailState()), frame.ToOption())
             select detail.Id, new Redraw.AllViews())).OnMainThread;
 

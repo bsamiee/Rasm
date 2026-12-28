@@ -112,7 +112,7 @@ internal sealed record Comparison(Subject Other) {
         => (from line in state.Value.Split
             where line.Viewport == Some(port.Id) && !state.Value.Bench.Original && !state.Value.Realtime
             from rival in state.Value.Rival
-            from camera in CameraSource.Viewed(state.Document, port.Viewport).ToOption()
+            from camera in CameraView.Of(port.Viewport, state.Document).ToOption()
             select camera.Sheet.Divider(state, state.Of(s_line), state.Value.Bench.Compared.Exists(static held => held.OtherLeads)
                 ? (state.Value.Title, rival.Title) : (rival.Title, state.Value.Title))).IfNone(Widget.Empty);
 

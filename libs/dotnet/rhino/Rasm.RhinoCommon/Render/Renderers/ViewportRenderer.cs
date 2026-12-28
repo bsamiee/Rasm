@@ -73,8 +73,8 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
         Option<Func<RenderProgress, IO<Unit>>> native)
         => Scopes.Replace(_loops,
             from held in lent
-            from shown in IO.lift(() => CameraSource.Viewed(held.View, doc))
-            from camera in IO.lift(() => CameraSource.Viewed(held.Viewport, size, shown.Unit, shown.Blur))
+            from shown in IO.lift(() => CameraView.Of(held.View, doc))
+            from camera in IO.lift(() => CameraView.Of(held.Viewport, size, shown.Unit, shown.Blur))
             from loop in RenderLoop.Started(new RenderOpening(s_engine, doc, target, window, held.View, camera) {
                 Limit = limit,
                 DrawsObjects = Some(native.IsSome),

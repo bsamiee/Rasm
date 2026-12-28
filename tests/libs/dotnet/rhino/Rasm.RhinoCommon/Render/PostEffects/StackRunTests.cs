@@ -74,7 +74,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
         PixelFrame light = Light(static at => new Vector4(at.X / 320f, at.Y / 200f, at is { X: > 150 and < 156, Y: > 90 and < 96 } ? 40f : 0.2f, 1f));
 
         _ = await RhinoHost.RunAsync(RhinoHost.Native(
-            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
+            from camera in CameraView.Read(doc, ViewportTarget.Active)
             from source in IO.lift(FrameSource.Of(light))
             let run = new StackRun(Some(doc), Chain(typeof(GlareScene))) { Camera = Some(camera) }
             from drawable in run.Drawable(s_large)
@@ -98,7 +98,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
 
         _ = await RhinoHost.RunAsync(RhinoHost.Native((
             from renderer in use(use(MetalRenderer.Default).Bind(held => held.With(_ => Fin.Succ<IDenoiser>(new CopyingDenoiser(asked)))))
-            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
+            from camera in CameraView.Read(doc, ViewportTarget.Active)
             from source in IO.lift(FrameSource.Of(light))
             let run = noisy with { Renderer = Some(renderer), Camera = Some(camera) }
             from drawable in run.Drawable(s_large)

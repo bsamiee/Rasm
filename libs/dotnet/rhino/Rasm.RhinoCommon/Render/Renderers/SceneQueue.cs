@@ -128,7 +128,7 @@ public sealed class SceneQueue : ChangeQueue {
     // --- [CHANGES]
 
     protected override void ApplyViewChange(ViewInfo viewInfo)
-        => Collect(IO.lift(() => _viewed.Traverse(viewed => CameraSource.Viewed(viewInfo, viewed.Document).Map(camera => (Camera: camera, Frame: _policy.Frame(viewInfo)))).As())
+        => Collect(IO.lift(() => _viewed.Traverse(viewed => CameraView.Of(viewInfo, viewed.Document).Map(camera => (Camera: camera, Frame: _policy.Frame(viewInfo)))).As())
             .Map(static shown => new SceneChanges { View = shown.Map(static view => view.Camera), Frame = shown.Map(static view => view.Frame) }));
 
     protected override void ApplyLinearWorkflowChanges(LinearWorkflow lw) => Collect(use(() => new LinearWorkflow(lw)).Map(static workflow => new SceneChanges { Workflow = Some(workflow) }));
