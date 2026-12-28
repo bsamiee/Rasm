@@ -10,7 +10,7 @@
 typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_corrugation {
     field_pressing flutes
         MEANING("Flutes in meters, their seams level with the sheet. A depth below 0 hangs it from the tips it is glued to: the whole flute for the medium between two liners, 0.01 to 0.1 mm "
-                "for a liner, whose fillet is half the width of its glue line");
+                "for a liner, whose fillet is the radius it bends to across its glue line");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of that depth from flute to flute over its mean") USUAL(0.0F, 0.3F);
     uint32_t seed SEED("Draw of the flutes");
 #ifdef __METAL_VERSION__

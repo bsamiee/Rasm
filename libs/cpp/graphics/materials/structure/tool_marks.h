@@ -46,17 +46,23 @@ typedef struct SUBJECT(relief) material_cut {
     uint32_t teeth PARAMETER(parameter_unit_one, 0, material_cutter_teeth, "Edges of the cutter, the runout repeating after as many cuts, 0 for cuts that differ at random");
     uint32_t interval PARAMETER(parameter_unit_one, 0, 4096, "Cuts from one score of the proud tooth to the next");
 #ifdef __METAL_VERSION__
-    auto edge(const Dual<2> side) const -> Dual<2> {
+    MEANING("Height its edge leaves beside the middle of a cut, round to the slope of the flanks and straight from there") auto edge(const Dual<2> side) const -> Dual<2> {
         const float past = metal::max(metal::abs(side.value) - 0.5F * flat, 0.0F);
-        const float nosed = metal::min(past, tip()) / tip();
-        return side.mapped(flank * (past - nosed * tip() * (1.0F - 0.5F * nosed)), metal::sign(side.value) * flank * nosed, past > 0.0F && past < tip() ? flank / tip() : 0.0F);
+        const float round = metal::min(past, tip());
+        const float sine = safe_div(round, nose);
+        const float upright = metal::sqrt(metal::max(1.0F - sine * sine, FLT_EPSILON));
+        const bool nosed = past > 0.0F && past < tip();
+        const float steep = nosed ? sine / upright : past > 0.0F ? flank : 0.0F;
+        return side.mapped(round * sine / (1.0F + upright) + flank * (past - round), metal::copysign(steep, side.value), nosed ? 1.0F / (nose * upright * upright * upright) : 0.0F);
     }
 
-    auto opened(const Dual<2> depth) const -> Dual<2> {
-        const float run = safe_div(metal::max(depth.value, 0.0F), flank);
-        const bool nosed = run < 0.5F * tip();
-        const float past = nosed ? metal::sqrt(2.0F * tip() * run) : run + 0.5F * tip();
-        return depth.mapped(0.5F * flat + past, safe_div(nosed ? safe_div(tip(), past) : 1.0F, flank));
+    MEANING("Half its width at a depth") auto opened(const Dual<2> depth) const -> Dual<2> {
+        const float sunk = metal::max(depth.value, 0.0F);
+        const float upright = metal::rsqrt(1.0F + flank * flank);
+        const float round = tip() * flank * upright / (1.0F + upright);
+        const bool nosed = sunk < round;
+        const float past = nosed ? metal::sqrt(sunk * (2.0F * nose - sunk)) : tip() + (sunk - round) / flank;
+        return depth.mapped(0.5F * flat + past, nosed ? safe_div(nose - sunk, past) : 1.0F / flank);
     }
 
     auto ridge() const -> float { return edge(0.5F * feed).value + (stroke > 0.0F ? lift : 0.0F); }
@@ -69,7 +75,7 @@ typedef struct SUBJECT(relief) material_cut {
     auto marks(const struct Tool_path path, const Dual<2> stock) const -> Marks;
 
 private:
-    auto tip() const -> float { return metal::max(nose * flank, FLT_MIN); }
+    MEANING("Way out from the middle at which its nose is as steep as its flanks") auto tip() const -> float { return nose * flank * metal::rsqrt(1.0F + flank * flank); }
 #endif
 } material_cut;
 
@@ -699,13 +705,14 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
     const auto averaged = [&] {
         const float room = metal::max(0.5F * (feed - flat), 0.0F);
         const float nosed = metal::min(tip(), room);
-        const float reach = 0.5F * nosed / feed;
-        const float place = 0.5F * flat / feed + reach;
-        const float crest = edge(0.5F * feed).value;
+        const float sine = safe_div(nosed, nose);
+        const float place = (0.5F * flat + nosed / (1.0F + metal::sqrt(metal::max(1.0F - sine * sine, 0.0F)))) / feed;
+        const float crest = edge(0.5F * feed).value / feed;
+        const float radius = nose / feed;
         const auto corners = [=](const uint index) {
-            return index == 0U ? field_section_corner{} : index == 2U ? field_section_corner{0.5F, crest, 0.0F} : field_section_corner{index == 1U ? place : 1.0F - place, 0.0F, reach};
+            return index == 0U ? field_section_corner{} : index == 2U ? field_section_corner{0.5F, crest, 0.0F} : field_section_corner{index == 1U ? place : 1.0F - place, 0.0F, radius};
         };
-        return repeated(drawn_section(corners, 4U)).whole();
+        return drawn_section(corners, 4U).laps().whole();
     };
     const auto rowed = [&](const uint set) -> Dual<2> {
         const Strand_guide guide = guide_of(set);
@@ -730,12 +737,12 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
         return (uneven + rippled) * (1.0F / float(sets)) - scored;
     };
     const Response<float> worn = averaged();
-    const float deeper = sets > 1U ? Normal_excess::of(0.0F, metal::sqrt(2.0F * worn.variance) + FLT_MIN).mean : 0.0F;
+    const float deeper = sets > 1U ? Normal_excess::of(0.0F, feed * metal::sqrt(2.0F * worn.variance) + FLT_MIN).mean : 0.0F;
     const float risen = stroking ? lift : 0.0F;
-    const float mean = worn.level - deeper + 0.5F * runout + risen / 3.0F;
-    const float variance = metal::fdim(worn.variance, deeper * deeper) + (toothing ? 0.0F : runout * runout / 12.0F) + 4.0F / 45.0F * risen * risen;
+    const float mean = feed * worn.level - deeper + 0.5F * runout + risen / 3.0F;
+    const float variance = metal::fdim(feed * feed * worn.variance, deeper * deeper) + (toothing ? 0.0F : runout * runout / 12.0F) + 4.0F / 45.0F * risen * risen;
     const float unseen = 1.0F - visible.value * visible.value;
-    const float power = worn.slope_variance / (feed * feed) * unseen;
+    const float power = worn.slope_variance * unseen;
     const float rising = safe_div(4.0F * risen, stroke);
     const Dual<2> slopes = hidden(guide_of(0U).across, 0.5F * power) + hidden(guide_of(sets - 1U).across, 0.5F * power) + hidden(path.guide.along, rising * rising / 3.0F * unseen);
     const Dual<2> hiding(0.0F, float2(0.0F), metal::float2x2(0.0F), variance * unseen, slopes.slope_covariance);

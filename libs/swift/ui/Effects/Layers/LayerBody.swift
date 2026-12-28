@@ -108,7 +108,7 @@ internal import ShadingLayout
         @unsafe func drawing(_ corners: [field_section_corner]) -> field_section_corner_rows { unsafe field_section_corner_rows(first: list(corners), count: UInt32(corners.count), offset: 0) }
         var body = unsafe stated.held
         unsafe (body.regions, body.styles, body.lines, body.light.lamps) = (UInt32(edge.regions.count), UInt32(rows.styles.count), UInt32(rows.lines.count), UInt32(lit.lamps.count))
-        unsafe (body.front.pressing.corners, body.back.pressing.corners, body.outline.corners) = (drawing(drawn.front.ribs.corners), drawing(drawn.back.ribs.corners), drawing(drawn.profile.drawn))
+        unsafe (body.front.pressing.corners, body.back.pressing.corners, body.outline.corners) = (drawing(drawn.front.ribs.corners), drawing(drawn.back.ribs.corners), drawing(drawn.profile.corners))
         let colors = rows.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) }
         let layer = unsafe effect_layer(
             body: body, regions: list(edge.regions), styles: list(rows.styles), lines: list(rows.lines), lamps: list(lit.lamps), knots: list(rows.knots), sides: list(edge.sides), colors: arena.list(colors),

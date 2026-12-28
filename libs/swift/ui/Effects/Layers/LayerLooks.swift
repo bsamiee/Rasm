@@ -57,7 +57,7 @@ extension SurfaceEffect where Self == LayerBody {
     }
 
     public static var flutedGlass: Self {
-        let front = LayerFace(ribs: LayerRibs(pitch: CGSize(width: 14, height: 0), depth: 8, corners: LayerRibs.shouldered(1)))
+        let front = LayerFace(ribs: LayerRibs(pitch: CGSize(width: 14, height: 0), depth: 11.9, corners: LayerRibs.shouldered(1)))
         return Self(surface: LayerSurface(front: front, material: .glass(dispersion: 0), backing: LayerBacking(thickness: 2, distance: 8, frost: 1.5, legibility: 0.7)))
     }
 

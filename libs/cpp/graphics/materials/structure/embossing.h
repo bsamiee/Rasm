@@ -3,9 +3,9 @@
 #include "constituents.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "section.h"
 #include "solids.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,7 +56,7 @@ typedef struct SUBJECT(pattern) material_shapes {
 
 typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_stamping {
     material_shapes shapes MEANING("What is stamped, punched, cast on or set, and where");
-    material_section section MEANING("Section across an outline, outside at its right, over the gauge");
+    field_section section MEANING("Section across an outline, outside at its right, over the gauge");
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Size that section is formed at: height of a lug or thickness of the sheet cut through, 0 for a plain sheet") USUAL(0.0005F, 0.006F);
     float open PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet removed inside a shape, 0 raising it and 1 cutting it through");
     float failing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shapes that wore or collapsed");
@@ -210,7 +210,7 @@ struct Nearest_shape {
     const auto stamped = [&] {
         const Nearest_shape shape = shapes.nearest(held);
         const float visible = shape.visible;
-        const Dual<2> formed = section(shape.outside, gauge).height * visible;
+        const Dual<2> formed = section(shape.outside, gauge) * visible;
         const float4 draw = unit_draws(shape.key, 1U);
         const auto creased = [&] {
             const float half_width = 0.5F * shapes.extent[1];

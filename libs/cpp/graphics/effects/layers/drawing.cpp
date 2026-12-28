@@ -201,10 +201,11 @@ auto steepened(const metal_octaves_parameters& octaves) -> float {
 }
 
 auto figure_of(const field_pressing& pressing) -> Figure {
-    constexpr auto even_round = 4.0F;
+    constexpr auto deepest_round = 0.4F;
     const auto corners = borrowed(pressing.corners.first, pressing.corners.count);
     const auto depth = pressing.pitch.x > 0.0F ? std::abs(pressing.depth) : 0.0F;
-    const auto steepness = pressing.corners.count < 2U ? even_round : corners.empty() ? unbounded : steepest_rib(corners);
+    const auto rise = std::min(depth / std::max(pressing.pitch.x, std::numeric_limits<float>::min()), deepest_round);
+    const auto steepness = pressing.corners.count < 2U ? 4.0F / (1.0F - (4.0F * rise * rise)) : corners.empty() ? unbounded : steepest_rib(corners);
     const auto heights = corners | std::views::transform([](const field_section_corner& corner) static { return std::abs(corner.height); });
     const auto tallest = depth * std::ranges::fold_left(heights, 1.0F, std::ranges::max);
     const auto crossed = pressing.pitch.y > 0.0F ? std::hypot(1.0F, pressing.pitch.x / pressing.pitch.y) * std::sqrt(1.0F + std::abs(std::sin(pressing.skew))) : 1.0F;

@@ -47,12 +47,15 @@ typedef struct ROLE(finish, 0.02F) SUBJECT(pattern) material_printing {
 // --- [COURSES]
 
 static inline auto coursed(const Dual<2> across, const float pitch, const float tread, const float fall, const float swell) -> Dual<2> {
-    const auto corners = [=](const uint index) {
-        return index == 0U   ? field_section_corner{}
-               : index == 1U ? field_section_corner{tread, -fall / pitch, 0.0F}
-                             : field_section_corner{0.5F * (1.0F + tread), (2.0F * swell - 0.5F * fall) / pitch, 0.5F * (1.0F - tread)};
+    constexpr float roundest = 0.9375F;
+    const float2 side(1.0F - tread, fall / pitch);
+    const float bulged = metal::min(2.0F * swell / (pitch * side.x), roundest);
+    const float beyond = metal::min(bulged / (1.0F - bulged * bulged), safe_div(0.5F * side.x, side.y, INFINITY));
+    const field_section_corner crown{
+        tread + 0.5F * side.x - side.y * beyond, side.x * beyond - 0.5F * side.y, safe_div(metal::length(side) * metal::sqrt(1.0F + 4.0F * beyond * beyond), 4.0F * beyond)
     };
-    return repeated(drawn_section(corners, 3U))(across / pitch) * pitch;
+    const auto corners = [=](const uint index) { return index == 0U ? field_section_corner{} : index == 1U ? field_section_corner{tread, -side.y, 0.0F} : crown; };
+    return drawn_section(corners, 3U)(across, pitch);
 }
 
 static inline auto terraced(const Dual<2> across, const float layer, const float incline, const float bulge) -> Dual<2> {
