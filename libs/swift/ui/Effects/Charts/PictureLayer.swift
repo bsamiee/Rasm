@@ -50,7 +50,7 @@ public struct PictureRing: Sendable {
 
     public func appending(_ column: ChartColumn) throws(RenderingError) -> (next: Self, pass: Pass) {
         try RenderingError.require(column.count.map { count in count >= texture.height } ?? true, .parameters)
-        let cells = chart_cells(values: column.measured(from: 0), columns: 1, left: UInt32(head), top: 0, reserved: 0)
+        let cells = chart_cells(values: column.measured(), columns: 1, left: UInt32(head), top: 0, reserved: 0)
         let read = column.buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
         let pass = EffectLibrary.pass("chart_cells_stored", textures: [texture], buffers: [.value(cells, accesses: read)], grid: .threads(MTLSize(width: 1, height: texture.height, depth: 1)))
         return (Self(texture: texture, head: (head + 1) % texture.width, count: min(count + 1, texture.width)), pass)
@@ -74,7 +74,7 @@ extension ChartPicture {
         switch lattice.cell(at: pointer.values, in: pointer.frame) {
         case let cell?:
             let place = SIMD2((cell.x + lattice.first) % UInt32(texture.width), cell.y)
-            return try await pointer.texel(at: place) { _, _ in texture }.map { held in (cell, lattice, held) }
+            return try await pointer.texel(at: place, of: texture).map { held in (cell, lattice, held) }
         case nil: return nil
         }
     }
@@ -86,8 +86,7 @@ extension PictureLayer {
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let shown = picture.columns ?? 0..<picture.texture.width
         try RenderingError.require(shown.lowerBound >= 0 && !shown.isEmpty && shown.count <= picture.texture.width, .parameters)
-        return page.isNumbered
-            ? [] : try page.scaled(picture.texture, over: picture.lattice(on: page.frame, shaped: shape), colors: colors, edge: edge, sizing: sizing, in: lane, covering: coverage, graph: &graph)
+        return try page.scaled(picture.texture, over: picture.lattice(on: page.frame, shaped: shape), colors: colors, edge: edge, sizing: sizing, in: lane, covering: coverage, graph: &graph)
     }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {

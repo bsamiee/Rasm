@@ -21,7 +21,6 @@ extern "C" {
 #include "graphics/charts/series.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/value_scale.h"
-#include "graphics/vector/ribbons.h"
 }
 
 namespace graphics::charts {
@@ -58,17 +57,13 @@ TEST_CASE("A cell holds the sum of its numbers, and a row without a number or a 
     const id<MTLBuffer> numbers = stage.buffer(rows);
     const chart_frame frame{.across = value_scale_between(0, 1), .up = value_scale_between(0, 1), .extent = {200, 100}, .sweep = 1};
     const auto lattice = chart_lattice_over(frame, 200, chart_cell_rectangular);
-    const chart_bins_drawing drawing{
-        .binning =
-            {.lattice = lattice,
-                .across = column(numbers, 0, 3),
-                .up = column(numbers, 1, 3),
-                .value = column(numbers, 2, 3),
-                .category = {.scalar = chart_scalar_constant},
-                .statistic = chart_statistic_sum},
-        .rows = static_cast<std::uint32_t>(rows.size())
+    const chart_binning binning{
+        .rows = {.across = column(numbers, 0, 3), .up = column(numbers, 1, 3), .count = static_cast<std::uint32_t>(rows.size())},
+        .value = column(numbers, 2, 3),
+        .lattice = lattice,
+        .statistic = chart_statistic_sum
     };
-    const auto bins = stage.items<chart_bin>(chart_bins_plan, drawing, chart_bins_role_bins, lattice.columns * lattice.rows, {}, {numbers});
+    const auto bins = stage.items<chart_bin>(chart_bins_plan, binning, chart_bins_role_bins, lattice.columns * lattice.rows, {}, {numbers});
     const auto filled = bins | std::views::filter([](const chart_bin& bin) static { return bin.count > 0U; }) | std::ranges::to<std::vector>();
     REQUIRE(filled.size() == 1U);
     CHECK(filled.front().count == 3U);
@@ -82,10 +77,9 @@ TEST_CASE("Each bucket holds the ends and extremes of its own samples", "[gpu][c
     const id<MTLBuffer> numbers = stage.buffer(samples);
     const chart_frame frame{.across = value_scale_between(700, 3300), .up = value_scale_between(-1, 1), .origin = {0, 64}, .extent = {128, -64}, .sweep = 1};
     const auto plan = chart_buckets_over(frame, 1, chart_most_buckets, 0);
-    const chart_series series{.across = {.scalar = chart_scalar_row}, .up = column(numbers), .rows = static_cast<std::uint32_t>(samples.size()), .anchored = 1};
-    const vector_ribbon line{};
-    const chart_series_drawing drawing{.frame = frame, .buckets = plan, .count = 1, .series = &series, .lines = &line};
-    const auto buckets = stage.items<chart_bucket>(chart_series_plan, drawing, chart_series_role_buckets, plan.count, {}, {numbers});
+    const std::array series{chart_rows{.across = {.scalar = chart_scalar_row}, .up = column(numbers), .count = static_cast<std::uint32_t>(samples.size()), .anchored = 1}};
+    const chart_series_drawing drawing{.frame = frame, .buckets = plan, .count = 1};
+    const auto buckets = stage.items<chart_bucket>(chart_series_plan, drawing, chart_series_role_buckets, plan.count, {{.role = chart_series_role_rows, .object = stage.buffer(series)}}, {numbers});
     std::ranges::for_each(std::views::indices(plan.count) | std::views::drop(1) | std::views::take(plan.count - 2U), [&](std::uint32_t at) {
         const auto& bucket = buckets[at];
         const float start = (plan.first + static_cast<float>(at)) * plan.size;

@@ -36,9 +36,10 @@ internal import SwiftUI
 extension ColorScale {
     public init(_ range: ClosedRange<Float>, colors: [SIMD4<Float>]) { self.init(range, colors: colors.map(EffectColor.light)) }
 
-    public init(_ range: ClosedRange<Float>, colors: [EffectColor]) {
+    public init(_ range: ClosedRange<Float>, colors: [EffectColor], blend: field_blend = .perceptual) {
         let last = Float(max(colors.count - 1, 1))
-        self.init(scale: value_scale(from: range.lowerBound, to: range.upperBound), stops: colors.enumerated().map { index, color in Stop(share: Float(index) / last, color: color) })
+        let stops = colors.enumerated().map { index, color in Stop(share: Float(index) / last, color: color) }
+        self.init(scale: value_scale(from: range.lowerBound, to: range.upperBound), stops: stops, blend: blend)
     }
 
     public func contoured(

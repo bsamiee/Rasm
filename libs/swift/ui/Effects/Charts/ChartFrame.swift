@@ -8,12 +8,23 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ChartAxis: Equatable, Sendable {
-    @Init(label: "from") public var lowest: Double
-    @Init(label: "to") public var highest: Double
-    public var transfer: value_transfer = .linear
-    public var strength: Float = 1
-    public var middle: Double? = nil
+public struct ChartAxis: Equatable, Sendable {
+    public let origin: Double
+    public var scale: value_scale
+
+    public init(from lowest: Double, to highest: Double, transfer: value_transfer = .linear) {
+        let span = abs(highest - lowest)
+        let step = exp2(log2(span).rounded(.up))
+        let isFar = max(abs(lowest), abs(highest)) > 0x1p10 * span
+        origin = transfer == .linear && span > 0 && isFar ? (min(lowest, highest) / step).rounded(.down) * step : 0
+        scale = value_scale(from: Float(lowest - origin), to: Float(highest - origin))
+        scale.transfer = transfer
+    }
+
+    public init(_ scale: value_scale) { (origin, self.scale) = (0, scale) }
+
+    public var lowest: Double { origin + Double(scale.lowest) }
+    public var highest: Double { origin + Double(scale.highest) }
 }
 
 @MemberwiseInit(.public) public struct ChartFrame: Equatable, Sendable {
@@ -29,30 +40,18 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ChartAxis {
-    var origin: Double {
-        let span = abs(highest - lowest)
-        let step = exp2(log2(span).rounded(.up))
-        let isFar = max(abs(lowest), abs(highest)) > 0x1p10 * span
-        return transfer == .linear && span > 0 && isFar ? (min(lowest, highest) / step).rounded(.down) * step : 0
-    }
-
-    var scale: value_scale {
-        var scale = value_scale(from: Float(lowest - origin), to: Float(highest - origin))
-        (scale.transfer, scale.strength, scale.middle) = (transfer, strength, middle.map { middle in Float(middle - origin) } ?? scale.middle)
-        return scale
-    }
-}
-
 extension ChartFrame {
+    var origin: SIMD2<Double> { SIMD2(across.origin, up.origin) }
+
     public func place(of values: SIMD2<Double>, in area: CGRect) -> CGPoint {
-        let point = record(in: area).place(across: Float(values.x - across.origin), up: Float(values.y - up.origin))
+        let measured = SIMD2<Float>(values - origin)
+        let point = record(in: area).place(across: measured.x, up: measured.y)
         return CGPoint(x: Double(point.x), y: Double(point.y))
     }
 
     public func values(at point: CGPoint, in area: CGRect) -> SIMD2<Double> {
         let values = record(in: area).values(right: Float(point.x), down: Float(point.y))
-        return SIMD2(Double(values.x) + across.origin, Double(values.y) + up.origin)
+        return SIMD2(Double(values.x), Double(values.y)) + origin
     }
 
     func record(in area: CGRect) -> chart_frame { stated(in: area).held }

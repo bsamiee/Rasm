@@ -19,7 +19,6 @@ public struct PlotArea: View {
         let size: CGSize
     }
 
-    @Environment(\.displayScale) private var displayScale
     @Environment(\.effectFailures) private var failures
     @State private var size = CGSize(width: 1, height: 1)
     @State private var pointed: CGPoint?
@@ -50,7 +49,7 @@ public struct PlotArea: View {
     private func answer(_ place: CGPoint?, to receive: ((Result<ChartHit?, RenderingError>) -> Void)?) async {
         let found = await Result { () async throws(RenderingError) -> ChartHit? in
             switch place {
-            case let place? where receive != nil: try await shown.frame.hit(at: place, of: shown.layers, size: size, scale: displayScale)
+            case let place? where receive != nil: try await shown.frame.hit(at: place, of: shown.layers, size: size)
             case nil, .some: nil
             }
         }
@@ -67,68 +66,30 @@ extension ChartFrame {
     public func encode(
         _ layers: [any ChartLayer], into target: any MTLTexture, size: CGSize, in context: EffectContext, session: ComputeEffectSession, load: MTLLoadAction = .clear, graph: inout PassGraph
     ) throws(RenderingError) {
-        try RenderingError.require([across, up].allSatisfy { axis in Float(axis.highest - axis.lowest).isFinite }, .parameters)
+        try RenderingError.require([across, up].allSatisfy { axis in (axis.scale.highest - axis.scale.lowest).isFinite }, .parameters)
         let page = ChartPage(self, size: size, into: target, in: context, session: session)
         let passes = try layers.enumerated().map { index, layer throws(RenderingError) in try layer.passes(on: page.instance(index), graph: &graph) }
         try graph.encode([Pass.render(into: target, load: load, label: "Chart.Ground")] + passes.flatMap(\.self), label: "Chart")
     }
 
-    @concurrent public func hit(
-        at place: CGPoint, of layers: [any ChartLayer], size: CGSize, scale: CGFloat = 1, reach: CGFloat = 4, on renderer: Renderer? = nil
-    ) async throws(RenderingError) -> ChartHit? {
-        let renderer =
-            switch renderer {
-            case let renderer?: renderer
-            case nil: try Renderer.shared
-            }
-        let session = ComputeEffectSession(device: renderer.device)
-        let side = 2 * Int((max(0, reach) * scale).rounded(.up)) + 1
-        func square(_ format: MTLPixelFormat, _ storage: MTLStorageMode) throws(RenderingError) -> any MTLTexture {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: side, height: side, mipmapped: false)
-            (descriptor.usage, descriptor.storageMode) = ([.renderTarget, .shaderRead, .shaderWrite], storage)
-            return try renderer.device.texture(descriptor, label: "Chart.Hit")
-        }
-        let color = try square(.rgba16Float, .private)
-        let pages = try layers.indices.map { index throws(RenderingError) in
-            ChartPage(self, size: size, around: place, pixel: 1 / Double(scale), into: color, numbering: try square(.r32Uint, .shared), session: session.instance(index))
-        }
-        let ticket = try await renderer.offscreen.submit(label: "Chart.Hit") { graph throws(RenderingError) in
-            let passes = try zip(layers, pages).map { layer, page throws(RenderingError) in try layer.passes(on: page, graph: &graph) }
-            let grounds = pages.compactMap { page in page.numbers.map { numbers in Pass.render(into: numbers, load: .clear, label: "Chart.Hit") } }
-            try graph.encode(grounds + passes.flatMap(\.self), label: "Chart.Hit")
-        }
-        _ = try await ticket.completion()
-        let area = CGRect(origin: .zero, size: size)
-        func read(_ index: Int) async throws(RenderingError) -> ChartHit? {
-            let drawn = pages[index].numbers.flatMap(Self.nearest).map { number in Int(number) - 1 }
-            return try await layers[index].hit(by: ChartPointer(frame: self, area: area, place: place, values: values(at: place, in: area), drawn: drawn, renderer: renderer)).map { found in
-                var hit = found
-                hit.layer = index
-                return hit
-            }
-        }
+    @concurrent public func hit(at place: CGPoint, of layers: [any ChartLayer], size: CGSize, reach: Double = 4, on renderer: Renderer? = nil) async throws(RenderingError) -> ChartHit? {
+        let pointer = ChartPointer(frame: self, area: CGRect(origin: .zero, size: size), place: place, reach: max(0, reach), renderer: try renderer.orShared())
         func highest(below count: Int) async throws(RenderingError) -> ChartHit? {
-            switch try await count == 0 ? nil : read(count - 1) {
-            case let hit?: hit
+            switch try await count == 0 ? nil : layers[count - 1].hit(by: pointer) {
+            case let hit?: ChartHit(layer: count - 1, item: hit.item, row: hit.row, rows: hit.rows, across: hit.across, up: hit.up, value: hit.value, turn: hit.turn)
             case nil: try await count == 0 ? nil : highest(below: count - 1)
             }
         }
         return try await highest(below: layers.count)
     }
+}
 
-    private static func nearest(in numbers: any MTLTexture) -> UInt32? {
-        let side = numbers.width
-        var held = [UInt32](repeating: 0, count: side * side)
-        _ = held.withUnsafeMutableBytes { bytes in
-            unsafe bytes.baseAddress.map { start in
-                unsafe numbers.getBytes(start, bytesPerRow: side * MemoryLayout<UInt32>.stride, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
-            }
+extension Renderer? {
+    func orShared() throws(RenderingError) -> Renderer {
+        switch self {
+        case let renderer?: renderer
+        case nil: try Renderer.shared
         }
-        func away(_ index: Int) -> Int {
-            let (down, across) = (index / side - side / 2, index % side - side / 2)
-            return down * down + across * across
-        }
-        return held.indices.lazy.filter { index in held[index] != 0 }.min { one, other in away(one) < away(other) }.map { index in held[index] }
     }
 }
 
