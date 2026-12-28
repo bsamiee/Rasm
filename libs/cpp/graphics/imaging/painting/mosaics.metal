@@ -71,10 +71,10 @@ template <typename Inside>
         const bool ahead = (index & 1U) != 0U;
         const int way = ahead ? 1 : -1;
         const int step = way * int(index / 2U + 1U);
-        const int height = (ahead ? held.open.y : held.open.x) ? last_height(step, heights[Edge_run::longest + step - way]) : Edge_run::absent;
+        const int height = (ahead ? held.open.y : held.open.x) ? last_height(step, heights[uint(Edge_run::longest + step - way)]) : Edge_run::absent;
         const bool traced = height != Edge_run::absent;
         const auto bounded = [&](const Edge_bound own, const Edge_bound other, const int sense) {
-            const auto against = [&](const int beside) { return int2(sense * way * (height - heights[Edge_run::longest + beside]) - 1, way * (step - beside)); };
+            const auto against = [&](const int beside) { return int2(sense * way * (height - heights[uint(Edge_run::longest + beside)]) - 1, way * (step - beside)); };
             const int2 ends = ahead ? int2(own.ends.x, other.ends.y) : int2(own.ends.y, other.ends.x);
             const int2 one = against(ends.x);
             const int2 two = against(ends.y);
@@ -86,7 +86,7 @@ template <typename Inside>
         };
         const Edge_bound flattest = traced ? bounded(held.flattest, held.steepest, 1) : held.flattest;
         const Edge_bound steepest = traced ? bounded(held.steepest, held.flattest, -1) : held.steepest;
-        heights[Edge_run::longest + step] = height;
+        heights[uint(Edge_run::longest + step)] = height;
         return traced && flattest.slope.x * steepest.slope.y + steepest.slope.x * flattest.slope.y <= 0
                    ? Edge_run{ahead ? held.first : step, ahead ? step : held.last, flattest, steepest, held.open}
                    : Edge_run{held.first, held.last, held.flattest, held.steepest, held.open && bool2(ahead, !ahead)};
@@ -104,7 +104,7 @@ template <typename Inside>
         const auto over = [&](const auto start, const auto step) {
             return fold(Steps<Edge_run::most>(run.count()), start, [&](const uint place, const auto kept) {
                 const int at = run.first + int(place);
-                return step(kept, float(at), float(heights[Edge_run::longest + at]) + 0.5F);
+                return step(kept, float(at), float(heights[uint(Edge_run::longest + at)]) + 0.5F);
             });
         };
         const float2 band = over(float2(-INFINITY, INFINITY), [&](const float2 kept, const float at, const float height) {
@@ -308,7 +308,7 @@ inline auto region_at(constant imaging_mosaic& mosaic, const metal::texture2d<ui
     const auto beyond = [&](const float texels) { return numbered(place - (metal::abs(line.way.x) + texels) * edge.slope); };
     const uint opposite = metal::any(line.across != 0.0F) ? beyond(1.0F) : own;
     const float lead = mosaic.leading.line * whole_side(mosaic);
-    const float away = metal::min(edge.distance, HALF_MAX);
+    const float away = metal::min(edge.distance, float(HALF_MAX));
     const auto leaded = [&] { return Mosaic_piece{away <= lead + 1.0F ? (opposite != 0U ? opposite : beyond(2.0F)) : 0U, -away, -edge.slope, lead}; };
     (own != 0U ? Mosaic_piece{own, away, edge.slope, opposite != 0U ? 0.0F : lead} : leaded()).write(pieces, edges, position);
 }
