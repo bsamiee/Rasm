@@ -24,7 +24,7 @@ import msgspec
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
 from rasm.cli.tasks import gathered
-from rasm.mahak.comparisons.comparison import Comparison, Role
+from rasm.mahak.comparisons import Comparison, Role
 from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Recognition, schema, Session, stated
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, GRADE_STEPS, SCALE, Severity
 from rasm.mahak.views.frames import Side
@@ -367,7 +367,7 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             {(session.about, side, rating.attribute): score for session, side, rating in rated if session.again is again and (score := rating.score) is not None} for again in (False, True)
         )
         lowest = {side: {item: min(held) for item, held in grouped((item, score) for (_, own, item), score in first.items() if own is side).items()} for side in Side}
-        originals = tuple(score for (_, side, _), score in first.items() if side is Side.REFERENCE and (comparison.anchor is not None or comparison.opposite.route.recorded))
+        originals = tuple(score for (_, side, _), score in first.items() if side is Side.REFERENCE and (comparison.anchor is not None or comparison.reference_provenance.route.recorded))
         blind = ((rating, session.traced(defect, comparison)) for session, side, rating in rated if side is Side.CANDIDATE and not session.again for defect in rating.defects)
         ranked = sorted(blind, key=lambda row: (row[1].severity.leaves, row[0].score or 0.0))
         marks = tuple(Difference(rating.attribute, defect, defect.loss, "", "", "", "") for rating, defect in ranked)

@@ -21,8 +21,7 @@ import structlog
 
 from rasm.cli.folders import Folders
 from rasm.cli.tasks import finished, gathered
-from rasm.mahak.comparisons.comparison import Comparison, named
-from rasm.mahak.comparisons.preparation import Prepared, prepared
+from rasm.mahak.comparisons import Comparison, content_digest, prepare_comparison, PreparedComparison
 from rasm.mahak.grades import Calibration, Decision, Grade, recorded, scales, standing
 from rasm.mahak.judging.judges import Client, consulted, Judge, Judgment, panel, Usage
 from rasm.mahak.judging.questions import questions, Session, stated
@@ -139,7 +138,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True):
 
     plan: Plan
     shown: Comparison
-    pending: Prepared | None = None
+    pending: PreparedComparison | None = None
 
 
 class Round(msgspec.Struct, frozen=True, kw_only=True):
@@ -167,7 +166,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             read = await gathered(*(to_thread.run_sync(catalog.resolve_all, word) for word in words))
 
             def foreseen(subject: Subject, /) -> Outcome[Step]:
-                return prepared(catalog, subject, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resumed)
+                return prepare_comparison(catalog, subject, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resumed)
 
             async def reached(word: str, found: Outcome[Subject], /) -> tuple[str, Outcome[Step]]:
                 step = await found.abind(lambda subject: _apart(subject.name, partial(to_thread.run_sync, foreseen, subject)))
@@ -180,7 +179,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         unread = {Side.CANDIDATE: "as this study showed it, its pictures not being on this machine"}
         return (*rows.values(), *(self.step(own, unread) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
 
-    def resumed(self, row: Prepared, /) -> Step:
+    def resumed(self, row: PreparedComparison, /) -> Step:
         """Resumes a comparison with the same evidence and color. Draws missing pictures again when a judge needs them and the study lacks a copy."""
 
         def holds(own: Comparison, /) -> bool:
@@ -193,10 +192,10 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             kept = all(path.is_file() for session in waiting for path in session.files(self.home).values())
             return not (waiting and gone) or (kept and not gone <= row.comparison.rasters.keys())
 
-        held = next(filter(holds, (row.resumed(own) for own in self.accounts if own.digest == row.comparison.digest)), None)
+        held = next(filter(holds, (row.resume_from(own) for own in self.accounts if own.digest == row.comparison.digest)), None)
         return self.step(held or row.comparison, row.described, captured=sum(len(own.frames) for own in row.captured.values()), pending=row if held is None else None)
 
-    def step(self, shown: Comparison, described: Mapping[Side, str], /, *, captured: int = 0, pending: Prepared | None = None) -> Step:
+    def step(self, shown: Comparison, described: Mapping[Side, str], /, *, captured: int = 0, pending: PreparedComparison | None = None) -> Step:
         """Says what is known of a comparison, what is left to draw of its sides and what is left to ask."""
         asked, independent, drawings = questions(shown), len({judge.model.casefold() for judge in self.judges}), {} if pending is None else pending.drawings
         left, unable = self.waiting(asked)
@@ -208,11 +207,11 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             reference=described.get(Side.REFERENCE, ""),
             captured=captured,
             drawn=sum(len(window.frames) for _, windows in drawings.values() for window in windows),
-            pairs=shown.beside,
+            pairs=shown.pair_labels,
             judges=left,
             each=Usage.of(asked),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
-            lacking=(*stated((few,)), *unable, *shown.lacking),
+            lacking=(*stated((few,)), *unable, *shown.missing_requirements),
         )
         return Step(plan=plan, shown=shown, pending=pending)
 
@@ -240,7 +239,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         async def judged(own: Comparison, /) -> Outcome[Grade]:
             return await to_thread.run_sync(self.settled, own, await consulted(own, self.judges))
 
-        ready = Ok(step.shown) if step.pending is None else await step.pending.drawn(self.machine)
+        ready = Ok(step.shown) if step.pending is None else await step.pending.render(self.machine)
         return await ready.abind(judged)
 
     def settled(self, comparison: Comparison, judges: Mapping[str, Judgment], /) -> Outcome[Grade]:
@@ -378,5 +377,5 @@ def _called(studies: Path, study: str | None, words: tuple[str, ...], reference:
         case None:
             first = Path(words[0].partition("#")[0])
             title = re.sub(r"[^\w+.]+", "-", first.parent.name if first.name == COMPARISON_LIST else first.stem).strip("-.")[:40]
-            name = "-".join(filter(None, (title, named(words, reference)[:6])))
+            name = "-".join(filter(None, (title, content_digest(words, reference)[:6])))
             return studies / name, name

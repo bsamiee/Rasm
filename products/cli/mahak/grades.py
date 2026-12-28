@@ -17,7 +17,7 @@ import msgspec
 import numpy
 from scipy import stats
 
-from rasm.mahak.comparisons.comparison import Compared, Comparison, Role
+from rasm.mahak.comparisons import Compared, Comparison, Role
 from rasm.mahak.judging.judges import Judgment
 from rasm.mahak.judging.questions import Defect, Difference, rubric, stated
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, HALF_STEP_LIMIT
@@ -324,12 +324,12 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def shares(self) -> tuple[Share, Mapping[Side, Share]]:
         """The specimens in which the candidate was not told from a real thing, and those in which either side was wanted, whatever the number of their pairs and judges."""
         total, wanted = self.told.total(), sum((Counter(judgment.wanted) for judgment in self.counted.values()), Counter[Side]())
-        specimens = self.comparison.independent if total else 0
+        specimens = self.comparison.independent_samples if total else 0
 
         def among(count: int, /) -> Share:
             return Share(specimens * count / max(total, 1), specimens)
 
-        return among(self.told[Discrimination.NOT_AT_ALL]) if self.comparison.opposite.route.recorded else Share(), {side: among(wanted[side]) for side in Side}
+        return among(self.told[Discrimination.NOT_AT_ALL]) if self.comparison.reference_provenance.route.recorded else Share(), {side: among(wanted[side]) for side in Side}
 
     @cached_property
     def caps(self) -> Mapping[str, float]:
@@ -350,7 +350,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             (soon >= _SHARE * total > 0, f"told at once in {soon} of {total} pairs", Discrimination.AT_ONCE.leaves),
             (late >= _SHARE * total > soon, f"told in {late} of {total} pairs", Discrimination.AFTER_A_LOOK.leaves),
         )
-        return {said: leaves for applies, said, leaves in rows if applies and self.comparison.opposite.route.recorded}
+        return {said: leaves for applies, said, leaves in rows if applies and self.comparison.reference_provenance.route.recorded}
 
     @cached_property
     def margin(self) -> float | None:
@@ -372,7 +372,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 (judge in self.aside, f"{judge} does not count: {self.aside.get(judge)}"),
                 (judgment.repeat > 1.0, f"{judge} moved {judgment.repeat:.1f} points on pictures seen twice"),
             ))
-        yield from comparison.lacking
+        yield from comparison.missing_requirements
         moved = ((name, comparison.motion.get(name, 0.0) / limit) for name, limit in (("drift", 0.03), ("flicker", 0.01)))
         yield from (f"{name} {times:.1f} times its limit" for name, times in moved if times > 1.0)
         yield from chain(self.claims(), self.memory()) if comparison.anchor is None else ()
@@ -381,7 +381,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def claims(self) -> Iterator[str]:
         """States what a claim about a thing under study takes beside them."""
         comparison, judges, least, controls = self.comparison, len(self.counted), self.comparison.medium.judges, sum(pair.role is Role.REFERENCE for pair in self.comparison.pairs)
-        real, settled, (untold, wanted) = comparison.opposite.route.recorded, comparison.coverage.settled, self.shares
+        real, settled, (untold, wanted) = comparison.reference_provenance.route.recorded, comparison.coverage.settled, self.shares
         few = tuple(item for item in settled if judges >= least > len(self.given.get(item, ())))
         unopposed = tuple(item for item in settled if judges >= least > sum(item in judgment.reference for judgment in self.counted.values()))
         apart = tuple(item for item, scores in self.given.items() if len(scores) == 2 and scores[1] - scores[0] > (0.5 if scores[1] < HALF_STEP_LIMIT else 0.0))
@@ -396,8 +396,8 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         ))
         yield from (f"{judge} {cause}" for judge in self.counted for cause in self.uncovered[judge])
 
-        own, (samples, _) = wanted[Side.CANDIDATE], comparison.claim
-        proves = judges and Side.REFERENCE in comparison.origins and (not comparison.pairs or comparison.independent >= samples)
+        own, (samples, _) = wanted[Side.CANDIDATE], comparison.sample_limits
+        proves = judges and Side.REFERENCE in comparison.origins and (not comparison.pairs or comparison.independent_samples >= samples)
         told = untold.least <= 0.5, f"not told from the real thing in {untold}, which does not show that most cannot be told"
         contest = f"wanted in {own.held:.3g} of {own.of}, {_contest(comparison, wanted)}. To stand beside a made thing takes {_SHARE * samples:.0f} of {samples}"
         applies, said = told if real else (own.held < _SHARE * max(own.of, samples), contest)
@@ -447,7 +447,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 gap = numpy.full((parts[0].rows, 16, 3), 128, numpy.uint8)
                 return numpy.hstack((numpy.where(ring[..., None], numpy.array((255, 0, 255), numpy.uint8), shown[0]), *chain.from_iterable((gap, codes) for codes in shown[1:])))
 
-            return completed(read_frame(part, comparison.source(part)) for part in parts).map(beside).bind(lambda codes: write_codes(target, codes))
+            return completed(read_frame(part, comparison.source_path(part)) for part in parts).map(beside).bind(lambda codes: write_codes(target, codes))
 
         def located(judge: str, held: Difference, /) -> Finding:
             frame, defect = comparison.pictures[held.defect.picture], held.defect
@@ -460,7 +460,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 foreseen=tuple(dict.fromkeys(other for other, mark in alike if mark.touches(defect, comparison.pictures))),
                 checked=self.counted[judge].looked,
                 millimeters=None if frame.pitch is None or Factor.WIDTH in frame.estimated else 1000.0 * frame.pitch * defect.across,
-                source=str(comparison.source(frame)),
+                source=str(comparison.source_path(frame)),
                 source_pixel=frame.source_pixel(defect.x, defect.y),
                 position=frame.position(defect.x + 0.5, defect.y + 0.5),
                 crop=crop.map(str).default_value(""),

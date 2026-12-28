@@ -13,7 +13,7 @@ from typing import Annotated, Final
 import msgspec
 import numpy
 
-from rasm.mahak.comparisons.comparison import Comparison, mixed, Pair, Position, Role
+from rasm.mahak.comparisons import Comparison, Pair, Position, Role, shuffled
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, Severity, GRADE_STEPS, rubric_tables
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import ImageCodes, visit_frames
@@ -235,7 +235,7 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
             first, moments = ordered[0][0], numpy.linspace(ordered[0][-1].time, ordered[-1][-1].time, CLIP_RUN)
             yield tuple(dict.fromkeys(min(ordered, key=lambda pair: abs(pair[-1].time - at)) for at in moments)), every
             starts = dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(ordered) - CLIP_RUN, CLIP_RUNS) if len(ordered) > CLIP_RUN)
-            spots = comparison.draw(f"crops of {first.match_label}").integers(first.size, size=(CLIP_RUNS, 2)).tolist()
+            spots = comparison.rng(f"crops of {first.match_label}").integers(first.size, size=(CLIP_RUNS, 2)).tolist()
             for start, (x, y) in zip(starts, spots, strict=False):
                 adjacent = tuple(tuple(frame.crop_around(x, y) for frame in pair) for pair in ordered[start : start + CLIP_RUN])
                 yield adjacent, frozenset((Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION))
@@ -248,9 +248,9 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
     neutral = min(stills, key=lambda pair: pair[0].view not in {None, View.ARM} or pair[0].light not in {"", Light.OVERCAST}, default=())
     held = tuple(conditions())
     shown = tuple(_rated(comparison, *condition) for condition in held)
-    twice = sorted(zip(shown, held, strict=True), key=lambda row: comparison.draw(f"again {row[0].about}").random())[:1]
+    twice = sorted(zip(shown, held, strict=True), key=lambda row: comparison.rng(f"again {row[0].about}").random())[:1]
     return (
-        *(Session(form=Recognition, question=named, pictures={"picture.webp": frame.fitted}) for frame in mixed(comparison.draw("recognition"), neutral)),
+        *(Session(form=Recognition, question=named, pictures={"picture.webp": frame.fitted}) for frame in shuffled(comparison.rng("recognition"), neutral)),
         *map(trial, comparison.pairs),
         *shown,
         *(_rated(comparison, *condition, again=True) for _, condition in twice),
@@ -276,7 +276,7 @@ def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: 
     lost = frozenset[Attribute]() if comparison.anchor is None else comparison.anchor.attributes
     shown = among & lost.union(*(pair[0].attributes for pair in pairs))
     attributes = tuple(item for item in Attribute if item in shown)
-    candidate = positions[(int(comparison.draw(about).integers(len(positions))) + again) % len(positions)]
+    candidate = positions[(int(comparison.rng(about).integers(len(positions))) + again) % len(positions)]
     captions = _numbered(comparison, (pair[0].fitted for pair in pairs))
     sides = "Left and right are two sources of one subject." if len(positions) > 1 else f"There is one source. Use {candidate} for every rating."
     return Session(
@@ -369,7 +369,7 @@ def drawn(comparison: Comparison, sessions: Iterable[Session], /) -> Outcome[tup
         down, across = (numpy.arange(count) // 6 * 6 for count in codes.shape[:2])
         return write_codes(path, codes[down][:, across] // 32 * 32 + 16 if spoiled else codes)
 
-    return visit_frames(((frame, comparison.source(frame)) for _, (frame, _) in rows), kept)
+    return visit_frames(((frame, comparison.source_path(frame)) for _, (frame, _) in rows), kept)
 
 
 def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
