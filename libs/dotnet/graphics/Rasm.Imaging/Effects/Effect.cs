@@ -34,7 +34,7 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
         get {
             Seq<(string Name, object? Value)> stated = toSeq(typeof(TSelf).GetProperties(BindingFlags.Public | BindingFlags.Static)).Map(static property => (property.Name, property.GetValue(null))).Strict();
             return stated.Choose(static row => row.Value is Seq<Preset<TSelf>> presets ? Some(presets) : None).Head.Match(
-                Some: static presets => presets.Map(static preset => new EffectLook<TSelf>(preset.Key, preset.Value) { Caption = preset.Title }),
+                Some: static presets => presets.Map<EffectLook<TSelf>>(static preset => preset),
                 None: () => stated.Choose(static row => row.Value switch {
                     EffectLook<TSelf> look => Some(look),
                     TSelf state when state != TSelf.Default => new EffectLook<TSelf>(row.Name, state),
@@ -75,6 +75,8 @@ public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect
     public Coverage Where { get; init; } = Coverage.Whole;
     public Varying<float> Mix { get; init; } = 1f;
     public Seq<Motion> Motions { get; init; }
+
+    public static implicit operator EffectLook<T>(Preset<T> preset) => new(preset.Key, preset.Value) { Caption = preset.Title };
 }
 
 public closed record EffectResult {
