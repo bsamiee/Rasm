@@ -28,6 +28,7 @@ using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::texels;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -116,9 +117,10 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
             const bool framed = plan.holds(imaging_defects_role_before) && plan.holds(imaging_defects_role_after);
             const auto before = framed ? plan.required(imaging_defects_role_before, any) : unspotted();
             const auto after = framed ? plan.required(imaging_defects_role_after, any) : before;
+            const Reach around{.across = texels(search.reach), .down = texels(search.reach)};
             const auto found = plan.run({.function = "imaging_defects_found", .weight = 96.0F},
                 settings.growth > 0.0F ? marks : as_role(imaging_defects_role_marks, marks),
-                {.resources = {picture, before, after}, .records = {Record{search}}});
+                {.resources = {picture, before, after}, .records = {Record{search}}, .reach = {around, around, around}});
             extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth}, as_role(imaging_defects_role_marks, marks));
             return plan;
         });
@@ -132,11 +134,13 @@ auto planned(const Antialias& edges, const scheduling_request& request) -> std::
         const auto picture = plan.supplied(imaging_antialiasing_role_picture);
         const auto kept = plan.supplied(imaging_antialiasing_role_kept, plane(scheduling_format_any, 0U, 0U));
         const Record record{edges};
-        const auto signal =
-            plan.run({.function = "imaging_antialias_signal", .cut = scheduling_axis_flags_all}, plan.picture(scheduling_format_rg16_float), {.resources = {picture}, .records = {record}});
+        constexpr Reach beside{.across = 1U, .down = 1U};
+        const auto walked = static_cast<std::uint16_t>(std::max(edges.search, 1U) + 1U);
+        const auto signal = plan.run(
+            {.function = "imaging_antialias_signal", .cut = scheduling_axis_flags_all}, plan.picture(scheduling_format_rg16_float), {.resources = {picture}, .records = {record}, .reach = {Reach{}}});
         plan.output({.function = "imaging_antialias", .cut = scheduling_axis_flags_all},
             as_role(imaging_antialiasing_role_smooth, plan.picture(scheduling_format_any)),
-            {.resources = {picture, signal, kept}, .records = {record}});
+            {.resources = {picture, signal, kept}, .records = {record}, .reach = {beside, Reach{.across = walked, .down = walked}, beside}});
         return plan;
     });
 }
