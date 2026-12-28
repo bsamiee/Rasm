@@ -269,6 +269,8 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
         def highlight(lobe: str, /) -> tuple[Plane, Plane]:
             width, moment = _HIGHLIGHTS[lobe](self)
+            if not moment.any():
+                return width, numpy.zeros((1, 1, 2), numpy.float32)
             strength = numpy.minimum(numpy.linalg.norm(moment, axis=-1, keepdims=True), 1.0 - 2.0**-12)
             narrowed = numpy.sqrt(1.0 - strength**2)
             stretch = 2.0 * strength / (1.0 + strength + narrowed)

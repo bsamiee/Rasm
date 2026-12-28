@@ -127,12 +127,13 @@ def test_shader_nodes_stay_in_their_material_and_are_baked_again_from_it(row: Ro
     assert baked(0.7) == first
 
 
-def test_a_tile_lies_at_its_real_size(scene: bpy.types.Scene, row: Row) -> None:
-    """Repeat half a meter of surface twice along each side of a square meter."""
+def test_a_tile_lies_at_its_real_size(scene: bpy.types.Scene, row: Row, tmp_path: Path) -> None:
+    """Repeat half a meter of surface twice along each side of a square meter, from memory and from a file."""
     receiver = row("Wall", (bpy.data.materials.new("Plaster"),))
     roughness = numpy.random.default_rng(4).uniform(0.2, 0.8, (8, 8, 1)).astype(numpy.float32)
     tile = MaterialMaps(settled(packaged_listing()), {"specular_roughness": roughness, "coverage": numpy.ones((1, 1, 1), numpy.float32)}, pitch=0.5 * scene.unit_settings.scale_length / 8)
-    settled(run_steps(install_maps(bpy.context, tile, receiver, name="Plaster")))
-    bake = settled(ObjectBake.of(bpy.context, receiver, settings=BakeSettings(texels=16)))
-    maps = settled(run_steps(bake.maps(channels=("specular_roughness",))))
-    numpy.testing.assert_allclose(maps["specular_roughness"], numpy.tile(roughness, (2, 2, 1)), atol=5e-3)
+    for shown in (tile, {1001: settled(tile.write(tmp_path / "Plaster.exr").bind(MaterialFile.read))}):
+        settled(run_steps(install_maps(bpy.context, shown, receiver, name="Plaster")))
+        bake = settled(ObjectBake.of(bpy.context, receiver, settings=BakeSettings(texels=16)))
+        maps = settled(run_steps(bake.maps(channels=("specular_roughness",))))
+        numpy.testing.assert_allclose(maps["specular_roughness"], numpy.tile(roughness, (2, 2, 1)), atol=5e-3)

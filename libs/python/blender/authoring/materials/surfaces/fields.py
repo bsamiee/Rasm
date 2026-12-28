@@ -183,10 +183,10 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         /,
         *,
         name: str,
-        grid: tuple[int, int] = (1, 1),
         uv_map: str = "",
         white_luminance: float = REFERENCE_WHITE,
-        mesh_height: Callable[[MaterialFile], Outcome[Plane]] | None = None,
+        mesh_height: Callable[[MaterialFile], Outcome[Plane]] | float | None = None,
+        repeat: tuple[float, float] = (1.0, 1.0),
         texels: int = 2**22,
     ) -> Generator[float, None, Outcome[tuple[Self, frozenset[Path]]]]:
         """Binds a bake held in files, one under each UDIM number, about `texels` texels of it in memory at once.
@@ -194,8 +194,9 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         Lanes that vary go to image files the material samples, `<name>.textures/<name>_<index>.<tile>.exr`
         in `folder`. One is written anew only where its tile, the lanes it holds or the scale of the whole
         surface changed. A tile where all its lanes are uniform takes an image of one texel. `mesh_height`
-        gives the height of a tile in meters left to the mesh. A `grid` of tiles can divide the unit square
-        of the UV map in place of UDIM tiles beside it.
+        gives the height in meters left to the mesh, one for all or that of each tile. A lone tile without a
+        UV layer lies `repeat` times over the unit square of the UV map, as `from_maps` lays it. UDIM tiles
+        lie beside that square, or as many of them within it along each side.
 
         Returns:
             Surface terms as `from_maps` gives them and the files written, or the fault of a tile that could not be read or stored.
@@ -206,8 +207,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         surveyed = completed(file.surveyed(texels=texels).map(lambda held, tile=tile: (tile, held)) for tile, file in files.items())
         if isinstance(surveyed, Error):
             return surveyed
-        tiles = _Tiles.of(dict(surveyed.ok), white_luminance, mesh_height)
-        packs = _packs(tiles.limits, tiles.summary.listing)
+        tiles = _Tiles.of(dict(surveyed.ok), white_luminance, None if isinstance(mesh_height, float) else mesh_height)
+        packs, periodic = _packs(tiles.limits, tiles.summary.listing), tiles.summary.uv_map is None
         place = folder / f"{name}.textures"
         paths = {(tile, pack): place / f"{name}_{index}.{tile}.exr" for index, pack in enumerate(packs) for tile in tiles.files}
         states = {(tile, pack): tiles.identity(tile, pack) for tile, pack in paths}
@@ -219,8 +220,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             if isinstance(stored, Error):
                 return stored
         kept = frozenset(paths.values())
-        sources = {pack: place / f"{name}_{index}.<UDIM>.exr" for index, pack in enumerate(packs)}
-        surface = cls._sampled(tiles.summary.listing, tiles.limits, lambda pack, _: sources[pack], None, uv_map=uv_map or tiles.summary.uv_map or "", repeat=grid, extension="EXTEND")
+        sources = {pack: place / f"{name}_{index}.{next(iter(files)) if periodic else '<UDIM>'}.exr" for index, pack in enumerate(packs)}
+        surface = cls._sampled(tiles.summary.listing, tiles.limits, lambda pack, _: sources[pack], mesh_height if isinstance(mesh_height, float) else None, uv_map=uv_map or tiles.summary.uv_map or "", repeat=repeat, extension="REPEAT" if periodic else "EXTEND")
         cleared = accumulated(remove_file(path) for path in place.glob(f"{name}_*.*.exr") if path not in kept)
         return cleared.map(lambda _: (surface, frozenset(path for _, wanted in stale for path, _ in wanted.values())))
 
@@ -451,11 +452,13 @@ def _packs(limits: dict[str, Plane], listing: Listing, /) -> dict[tuple[str, ...
 class _Tiles(msgspec.Struct, frozen=True, eq=False):
     """Files of one bake restated on one scale, every tile stating the same properties.
 
+    - `summary`: What they share
     - `reaches`: Least and most of each property over all tiles
     - `limits`: Value of each term that is the same everywhere, and 0 to 1 for one that varies somewhere
     """
 
     files: Mapping[int, MaterialFile]
+    summary: MaterialMaps
     reaches: Mapping[str, Plane]
     limits: dict[str, Plane]
     white_luminance: float
@@ -469,13 +472,8 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
         held = dict.fromkeys(name for summary in summaries for name in (*summary.values, *summary.limits))
         names = (name for name in held if not channels[name].derived or all(name in summary.values or name in summary.limits for summary in summaries))
         reaches = {name: widest(summary.reach(_present(summary, name)) for summary in summaries) for name in names}
-        joined = cls(files, reaches, {}, white_luminance, mesh_height)
+        joined = cls(files, shared_summary(files), reaches, {}, white_luminance, mesh_height)
         return msgspec.structs.replace(joined, limits=joined.reached(reaches))
-
-    @property
-    def summary(self) -> MaterialMaps:
-        """What the first file states, whose listing and UV layer all of them share."""
-        return next(iter(self.files.values())).summary
 
     def identity(self, tile: int, pack: tuple[str, ...], /) -> str:
         """Tells an image of a tile from any other: the bake, the lanes it holds, the terms they are among and what scales them."""
@@ -532,6 +530,12 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
             )
             done = yield from in_bands((rows, columns), combined(opened.map(dict[tuple[str, ...], BandFile]), coarse).outcome, written, texels=texels)
             return done.bind(lambda held: completed(output.publish() for output in held[0].values())).map(lambda _: None)
+
+
+def shared_summary(files: Mapping[int, MaterialFile], /) -> MaterialMaps:
+    """States what the files of one bake share, as the first of them does. More than one lie on a chart, whether or not they name it."""
+    held = next(iter(files.values())).summary
+    return held if len(files) == 1 else msgspec.structs.replace(held, uv_map=held.uv_map or "")
 
 
 def _present(maps: MaterialMaps, name: str, /) -> str:
