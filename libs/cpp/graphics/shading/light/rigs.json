@@ -146,6 +146,7 @@
         "rembrandt": {
             "family": "portrait",
             "synonyms": ["rembrandt right"],
+            "source": "Estimated. A key 50 degrees aside and 45 up, 3.1 stops over its fill, with a rim behind. Its picture shows all three",
             "illuminance": 2145.7,
             "distance": 2.4,
             "lamps": [
@@ -154,12 +155,39 @@
                 { "name": "rim", "base": "softbox", "role": "rim", "azimuth": -2.268928, "elevation": 0.6981317, "size": 0.3490659, "stops": -0.3219, "temperature": 4800 }
             ]
         },
-        "loop": { "family": "portrait", "base": "rembrandt", "lamps": { "key": { "azimuth": 0.6632251, "elevation": 0.3490659, "size": 0.6108652, "temperature": 5200 }, "fill": { "stops": -1.737, "temperature": 5200 }, "rim": { "azimuth": -2.4783675, "stops": -0.5146, "temperature": 5200 } } },
-        "split": { "family": "portrait", "base": "rembrandt", "lamps": { "key": { "azimuth": 1.5707963, "elevation": 0, "size": 0.5235988, "temperature": 5600 }, "fill": { "stops": -3.6439, "temperature": 5600 }, "rim": null }, "vignette": 0.35 },
-        "butterfly": { "family": "portrait", "base": "rembrandt", "lamps": { "key": { "azimuth": 0, "size": 0.5235988, "temperature": 5600 }, "fill": { "azimuth": 0, "elevation": -0.3490659, "stops": -1.152, "temperature": 5600 }, "rim": { "azimuth": 3.1415926, "stops": -0.737, "temperature": 5600 } } },
-        "clamshell": { "family": "portrait", "base": "rembrandt", "lamps": { "key": { "azimuth": 0, "size": 0.8726646, "temperature": 5600 }, "fill": { "azimuth": 0, "elevation": -0.6981317, "stops": -0.5146, "temperature": 5600 }, "rim": null } },
+        "loop": {
+            "family": "portrait",
+            "source": "Estimated. A key 38 degrees aside and 20 up, 1.7 stops over its fill, with a rim behind. Its picture shows all three",
+            "base": "rembrandt",
+            "lamps": { "key": { "azimuth": 0.6632251, "elevation": 0.3490659, "size": 0.6108652, "temperature": 5200 }, "fill": { "stops": -1.737, "temperature": 5200 }, "rim": { "azimuth": -2.4783675, "stops": -0.5146, "temperature": 5200 } }
+        },
+        "split": {
+            "family": "portrait",
+            "source": "Estimated. A key straight from the side, 3.6 stops over its fill. Its picture shows both",
+            "base": "rembrandt",
+            "lamps": { "key": { "azimuth": 1.5707963, "elevation": 0, "size": 0.5235988, "temperature": 5600 }, "fill": { "stops": -3.6439, "temperature": 5600 }, "rim": null },
+            "vignette": 0.35
+        },
+        "butterfly": {
+            "family": "portrait",
+            "source": "Estimated. A key 45 degrees up in front, 1.2 stops over a fill from below, with a rim behind. Its picture shows all three",
+            "base": "rembrandt",
+            "lamps": { "key": { "azimuth": 0, "size": 0.5235988, "temperature": 5600 }, "fill": { "azimuth": 0, "elevation": -0.3490659, "stops": -1.152, "temperature": 5600 }, "rim": { "azimuth": 3.1415926, "stops": -0.737, "temperature": 5600 } }
+        },
+        "clamshell": {
+            "family": "portrait",
+            "source": "Estimated. A key 45 degrees up in front, half a stop over a fill 40 degrees below. Its picture shows both",
+            "base": "rembrandt",
+            "lamps": { "key": { "azimuth": 0, "size": 0.8726646, "temperature": 5600 }, "fill": { "azimuth": 0, "elevation": -0.6981317, "stops": -0.5146, "temperature": 5600 }, "rim": null }
+        },
         "backlight": { "family": "studio", "base": "rembrandt", "lamps": { "key": { "azimuth": 3.1415926, "elevation": 0.6108652, "size": 0.4363323, "temperature": 5600 }, "fill": { "azimuth": 0, "stops": -2, "temperature": 5600 }, "rim": null } },
-        "underlight": { "family": "portrait", "synonyms": ["under light"], "base": "rembrandt", "lamps": { "key": { "shape": "sphere", "azimuth": 0, "elevation": -0.7853982, "size": 0.1745329, "beam": 0.7853982 }, "fill": { "stops": -2.737 }, "rim": null } },
+        "underlight": {
+            "family": "portrait",
+            "synonyms": ["under light"],
+            "source": "Estimated. A ball 45 degrees below in a cone of 45 degrees, 2.7 stops over its fill. Its picture shows both",
+            "base": "rembrandt",
+            "lamps": { "key": { "shape": "sphere", "azimuth": 0, "elevation": -0.7853982, "size": 0.1745329, "beam": 0.7853982 }, "fill": { "stops": -2.737 }, "rim": null }
+        },
         "gloss": {
             "family": "studio",
             "illuminance": 2145.7,
@@ -181,8 +209,8 @@
             "lamps": [{ "base": "square_softbox", "role": "key", "azimuth": 3.1415926, "elevation": 0, "size": 1.7453293, "stops": 0, "temperature": 5600 }],
             "cards": [{ "base": "flag", "azimuth": 3.1415926, "elevation": 0, "size": 0.8726646 }]
         },
-        "outdoor": { "family": "sky", "distance": 2.5, "sky": { "base": "clear", "azimuth": 0.6981317, "elevation": 0.8726646 } },
-        "sunset": { "base": "outdoor", "family": "sky", "sky": { "azimuth": 1.0471976, "elevation": 0.0872665 }, "vignette": 0.3 },
+        "outdoor": { "family": "sky", "source": "Sun 50 degrees up in the measured days", "distance": 2.5, "sky": { "base": "clear", "azimuth": 0.6981317, "elevation": 0.8726646 } },
+        "sunset": { "base": "outdoor", "family": "sky", "source": "Sun 5 degrees up in the measured days", "sky": { "azimuth": 1.0471976, "elevation": 0.0872665 }, "vignette": 0.3 },
         "auto": {
             "title": "Automatic",
             "family": "studio",
@@ -218,19 +246,19 @@
             "family": "studio",
             "base": "auto",
             "distance": 2.8,
-            "sky": { "level": 0.7 },
-            "lamps": { "key": { "azimuth": 0, "elevation": 0.7854, "size": 0.7330383, "focus": -0.4001, "stops": -1.3219 }, "fill": { "azimuth": 0, "elevation": 0, "stops": -1.4739 }, "rim": null },
+            "sky": { "level": 0.7464 },
+            "lamps": { "key": { "azimuth": 0, "elevation": 0.7854, "size": 0.7330383, "focus": -0.031, "stops": -2.2699 }, "fill": { "azimuth": 0, "elevation": 0, "stops": -2.4219 }, "rim": null },
             "keeps_color": 0.45,
             "keeps_fill": 1
         },
         "low_key": {
             "family": "studio",
             "base": "auto",
-            "sky": { "level": 0.03 },
+            "sky": { "level": 0.01 },
             "lamps": {
-                "key": { "shape": "sphere", "azimuth": 0.7286, "elevation": 0.2877, "size": 0.1745329, "focus": 0.7852, "beam": 0.7853982, "stops": -0.0398, "gel": { "color": [1, 0.97, 0.92] } },
-                "fill": { "azimuth": -0.7286, "elevation": 0, "stops": -4.3617, "gel": { "color": [1, 0.97, 0.92] } },
-                "rim": { "azimuth": -2.413, "elevation": 0.2877, "size": 0.1745329, "stops": -0.7768, "gel": { "color": [1, 0.97, 0.92] } }
+                "key": { "shape": "sphere", "azimuth": 0.7286, "elevation": 0.2877, "size": 0.1745329, "focus": 0.9231, "beam": 0.7853982, "stops": -0.0713, "gel": { "color": [1, 0.97, 0.92] } },
+                "fill": { "azimuth": 0, "elevation": 0, "stops": -4.3932, "gel": { "color": [1, 0.97, 0.92] } },
+                "rim": { "azimuth": 3.1415926, "elevation": 0, "size": 0.1745329, "stops": -0.8083, "gel": { "color": [1, 0.97, 0.92] } }
             },
             "vignette": 0.5,
             "tint": [1, 0.97, 0.92],
@@ -241,8 +269,8 @@
             "family": "cinematic",
             "synonyms": ["noir"],
             "base": "auto",
-            "sky": { "level": 0.02 },
-            "lamps": { "key": { "shape": "sphere", "azimuth": -1.354, "elevation": 0.4038, "size": 0.122173, "focus": 0.9463, "beam": 0.7853982, "stops": 0.263 }, "fill": { "azimuth": 1.354, "elevation": 0, "stops": -4.7959 }, "rim": { "azimuth": 1.7876, "elevation": 0.4038, "size": 0.122173, "stops": 0.526 } },
+            "sky": { "level": 0.01 },
+            "lamps": { "key": { "shape": "sphere", "azimuth": -1.354, "elevation": 0.4038, "size": 0.122173, "focus": 1.2077, "beam": 0.7853982, "stops": 0.2012 }, "fill": { "azimuth": 0, "elevation": 0, "stops": -4.8577 }, "rim": { "azimuth": 3.1415926, "elevation": 0, "size": 0.122173, "stops": 0.4642 } },
             "vignette": 0.55,
             "blinds": { "base": "venetian", "slats": 6 },
             "tint": [0.98, 0.99, 1],
@@ -253,9 +281,9 @@
             "family": "sky",
             "base": "auto",
             "distance": 2.9,
-            "sky": { "level": 0.065, "gel": { "color": [0.7, 0.6, 1] } },
-            "lamps": { "key": { "azimuth": 0, "elevation": 1.2566, "size": 0.4712389, "focus": -0.1757, "stops": -2.3553, "gel": "magenta" }, "fill": { "azimuth": 0, "elevation": 0, "stops": -3.0923, "gel": { "color": [0.7, 0.6, 1] } }, "rim": null },
-            "gradient": [0, 0.3251],
+            "sky": { "level": 0.0244, "gel": { "color": [0.7, 0.6, 1] } },
+            "lamps": { "key": { "azimuth": 0, "elevation": 1.2566, "size": 0.4712389, "focus": -0.0547, "stops": -2.7936, "gel": "magenta" }, "fill": { "azimuth": 0, "elevation": 0, "stops": -3.5306, "gel": { "color": [0.7, 0.6, 1] } }, "rim": null },
+            "gradient": [0, 0.3831],
             "tint": [0.7, 0.8, 1.05],
             "keeps_color": 0.1,
             "keeps_fill": 1
@@ -264,8 +292,8 @@
             "family": "cinematic",
             "base": "auto",
             "distance": 2.4,
-            "sky": { "level": 0.05 },
-            "lamps": { "key": { "shape": "sphere", "azimuth": 0, "elevation": -0.1571, "size": 0.418879, "focus": 0.4699, "stops": -0.7743, "gel": "fire" }, "fill": { "azimuth": 0, "elevation": 0, "stops": -1.7743, "gel": "fire" }, "rim": null },
+            "sky": { "level": 0.0468 },
+            "lamps": { "key": { "shape": "sphere", "azimuth": 0, "elevation": -0.1571, "size": 0.418879, "focus": 0.8331, "stops": -1.3383, "gel": "fire" }, "fill": { "azimuth": 0, "elevation": 0, "stops": -2.3383, "gel": "fire" }, "rim": null },
             "vignette": 0.5,
             "tint": [1.12, 0.72, 0.42],
             "keeps_fill": 1,
@@ -275,8 +303,8 @@
             "family": "cinematic",
             "base": "auto",
             "distance": 3,
-            "sky": { "level": 0.05 },
-            "lamps": { "key": { "shape": "distant", "azimuth": -0.7781, "elevation": 0.7202, "size": 0.0092502, "focus": 0.1348, "stops": -1.1035, "gel": "sky" }, "fill": { "azimuth": 0.7781, "elevation": 0, "stops": -2.8405, "gel": "sky" }, "rim": null },
+            "sky": { "level": 0.0294 },
+            "lamps": { "key": { "shape": "distant", "azimuth": -0.7781, "elevation": 0.7202, "size": 0.0092502, "focus": 0.5106, "stops": -1.2882, "gel": "sky" }, "fill": { "azimuth": 0, "elevation": 0, "stops": -3.0252, "gel": "sky" }, "rim": null },
             "vignette": 0.3,
             "tint": [0.6, 0.72, 1.05],
             "keeps_color": 0.05,
