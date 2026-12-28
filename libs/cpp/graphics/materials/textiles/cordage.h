@@ -3,10 +3,21 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/fibers/interlacing.h"
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #include "yarn.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -198,12 +209,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(pattern) material_lashing {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/textures.h"
+// --- [COURSES]
 
 struct Cord_form {
     float radius;
@@ -785,16 +791,19 @@ inline auto material_course::met(const float2 place, const float3 scale, const f
     });
 }
 
-MEANING("Mean view of a box about its middle, that wide and high") template <typename Met>
-static inline auto course_mean(const float2 box, const Met met) -> Course_view {
-    constexpr uint places = 64U;
-    const Course_view sum = fold(Steps<places>(), Course_view{}, [&](const uint index, const Course_view held) -> Course_view {
+MEANING("Mean view of a box about its middle. Threads share the places where the course has the same dimensions across the group") template <uint Places, typename Met, typename... Dimensions>
+static inline auto course_mean(const float2 box, const Met met, const Dimensions... dimensions) -> Course_view {
+    const auto same = [](const auto size) { return metal::simd_all(metal::all(size == metal::simd_broadcast_first(size))); };
+    const bool together = same(box) && (same(dimensions) && ...);
+    const Worker worker = together ? Worker::active() : Worker{0U, 1U};
+    const float4 part = fold_share<Places>(Places, worker, float4(0.0F), [&](const uint index, const float4 held) {
         const float turn = float(index) + 0.5F;
-        const Course_view own = met(box * (float2(turn / float(places), metal::fract(0.61803399F * turn)) - 0.5F));
+        const Course_view own = met(box * (float2(turn / float(Places), metal::fract(0.61803399F * turn)) - 0.5F));
         const float2 doubled(own.way.x * own.way.x - own.way.y * own.way.y, 2.0F * own.way.x * own.way.y);
-        return {held.cover + own.cover, held.height + own.cover * own.height, held.way + own.cover * doubled};
+        return held + own.cover * float4(1.0F, own.height, doubled);
     });
-    return {sum.cover / float(places), safe_div(sum.height, sum.cover), safe_div(sum.way, float2(sum.cover))};
+    const float4 sum = together ? metal::simd_sum(part) : part;
+    return {sum.x / float(Places), safe_div(sum.y, sum.x), safe_div(sum.zw, float2(sum.x))};
 }
 
 inline auto material_course::crown(const float stride, const float thickness) const -> Strand_crown {
@@ -945,6 +954,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
     constexpr uint falls = 3U;
     constexpr float swing = 0.35F;
     constexpr float uncut = 0x1p20F;
+    constexpr float margin = 2.0F;
     const auto tied = [&]() __attribute__((always_inline)) {
         const Cord_form form = cords.first[0].formed();
         const float thickness = 2.0F * form.rise;
@@ -1025,28 +1035,41 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
                     return work.strung(
                         stack, 1U, course, placed, stride, {.along = 0.0F, .heading = turn[0], .key = pcg(uint3(own.key.x, index, 1U)).x, .crown = course.crown(stride, thickness)}, point, footprint);
                 };
-                return own.clear > 0.0F && metal::all(metal::abs(local) < (exit + 2.0F) * thickness + pixel) ? fold(Steps<field_rows_limit>(knot.count), below, followed) : below;
+                return own.clear > 0.0F && metal::all(metal::abs(local) < (exit + margin) * thickness + pixel) ? fold(Steps<field_rows_limit>(knot.count), below, followed) : below;
             };
             return knot.count > 0U ? fold(Steps<2U>(upright > 0.0F ? 2U : 1U), bars, tied_in) : bars;
         };
         const auto far = [&](const float) __attribute__((always_inline)) {
             const float2 knots = knot.count > 0U ? 2.0F * exit * thickness : float2(0.0F);
-            const auto tied_in = [&](const float2 place) {
-                return fold(Steps<field_rows_limit>(knot.count), Course_view{}, [&](const uint index, const Course_view before) {
-                    return knot.first[index].met(place, float3(thickness), form.mean, 0.0F, -0x1p20F, before);
-                });
-            };
-            const Course_view tying = knot.count > 0U ? course_mean(knots, tied_in) : Course_view{};
-            const float strands = metal::min(2.0F * form.mean * float(lanes), 2.0F * form.mean + float(lanes - 1U) * parting * thickness);
+            const float2 box = knots + 2.0F * margin * thickness;
             const float2 slanting = half_way.xy - knots;
             const float standing = metal::max(half_way.z - knots.y, 0.0F);
-            const float knotted_over = tying.cover * knots.x * knots.y * (upright > 0.0F ? 2.0F : 1.0F);
+            const float2 way = safe_normalize(slanting);
+            const float step = parting * thickness;
+            const float last = float(lanes - 1U);
+            const auto bar_cover = [&](const float2 at, const float2 axis, const float span) {
+                const float2 local = at * rotation(axis);
+                const float lane = metal::clamp(metal::rint(safe_div(local.y, step) + 0.5F * last), 0.0F, last);
+                const float across = local.y - step * (lane - 0.5F * last);
+                return local.x > 0.0F && local.x < 0.5F * span ? metal::smoothstep(-0.5F, 0.5F, 1.0F - metal::abs(across) / form.mean) : 0.0F;
+            };
+            const auto tied_in = [&](const float2 place) {
+                const Course_view tied_here = fold(Steps<field_rows_limit>(knot.count), Course_view{}, [&](const uint index, const Course_view before) {
+                    return knot.first[index].met(place, float3(thickness), form.mean, 0.0F, -uncut, before);
+                });
+                const float2 corner = metal::abs(place) - 0.5F * knots;
+                const float diagonal = bar_cover(corner, way, metal::length(slanting));
+                const float overlap = upright > 0.0F ? 0.5F * (diagonal + bar_cover(float2(place.x, corner.y), float2(0.0F, 1.0F), standing)) : diagonal;
+                return with<&Course_view::cover>(tied_here, tied_here.cover * (1.0F - overlap));
+            };
+            const Course_view tying = knot.count > 0U ? course_mean<128U>(box, tied_in, float4(half_way, last), float3(thickness, form.mean, step)) : Course_view{};
+            const float strands = metal::min(2.0F * form.mean * float(lanes), 2.0F * form.mean + last * step);
+            const float knotted_over = tying.cover * box.x * box.y * (upright > 0.0F ? 2.0F : 1.0F);
             const float covered = strands * (2.0F * metal::length(slanting) + standing) + knotted_over;
             const float shown = metal::min(1.0F / metal::abs(metal::determinant(mesh)), 1.0F / covered);
-            const auto mean = [&](const float2 way, const float length) {
-                return work.averaged(1U, {.along = 0.0F, .heading = turn * way, .key = seed}, bar, float(field_rows_limit) * bar) * (strands * length * shown);
+            const auto mean = [&](const float2 axis, const float length) {
+                return work.averaged(1U, {.along = 0.0F, .heading = turn * axis, .key = seed}, bar, float(field_rows_limit) * bar) * (strands * length * shown);
             };
-            const float2 way = safe_normalize(slanting);
             const Cloth_sample knotted_in = work.averaged(1U, {.along = 0.0F, .heading = turn[0], .lift = tying.height, .key = seed}, tying.way, bar, float(field_rows_limit) * bar);
             const Cloth_sample whole_net =
                 mean(way, metal::length(slanting)) + mean(float2(-way.x, way.y), metal::length(slanting)) + mean(float2(0.0F, 1.0F), standing) + knotted_in * (knotted_over * shown);

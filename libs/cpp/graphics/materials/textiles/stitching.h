@@ -127,8 +127,8 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_stitching {
     auto rows(Pattern_period period) const -> struct Stitch_rows;
 
 private:
-    auto drawn(Surface_location at, const thread struct Stitch_rows& rows) const -> struct Drawn_cloth;
-    auto sewn(Surface_state ground, const thread struct Stitch_rows& rows) const -> Surface_state;
+    auto drawn(Surface_location at, const struct Stitch_rows& rows) const -> struct Drawn_cloth;
+    auto sewn(Surface_state ground, const struct Stitch_rows& rows) const -> Surface_state;
 #endif
 } material_stitching;
 
@@ -303,7 +303,7 @@ struct Stitch_rows {
 
 private:
     auto straight(const uint way, const float2 point, const float number, const float offset, const uint stream) const -> Stitch_line;
-    auto followed(const thread Stitch_passes& passes, const uint index, const float2 point, const float offset) const -> Stitch_line;
+    auto followed(const Stitch_passes& passes, const uint index, const float2 point, const float offset) const -> Stitch_line;
     auto echoed(const Stitch_line line, const Stitch_pass pass, const float row) const -> Stitch_line;
     auto passes(const float2 point, const float reach) const -> Stitch_passes;
     auto holes(const Stitch_line& line, const float first) const -> metal::array<float4, 6>;
@@ -393,7 +393,7 @@ inline auto material_stitch_lines::spacings(const float step, const float cycle)
     return {own.number, along, own.across, own.draw, laid.axes[0], laid.step, way, laid.pitch, laid.lap.round, width};
 }
 
-[[gnu::always_inline]] inline auto Stitch_rows::followed(const thread Stitch_passes& passes, const uint index, const float2 point, const float offset) const -> Stitch_line {
+[[gnu::always_inline]] inline auto Stitch_rows::followed(const Stitch_passes& passes, const uint index, const float2 point, const float offset) const -> Stitch_line {
     return by_reference([&]() __attribute__((always_inline)) -> Stitch_line {
         const Stitch_pass pass = passes.found[index];
         const field_tree_leaf leaf = tree.leaves()[pass.leaf];
@@ -669,7 +669,7 @@ template <typename State, typename Step>
     return lines.laid(period, lines.stitch, seed, metal::max(Cordage::cycle(turns), 1.0F), width, thickness());
 }
 
-[[gnu::always_inline]] inline auto material_stitching::drawn(const Surface_location at, const thread Stitch_rows& rows) const -> Drawn_cloth {
+[[gnu::always_inline]] inline auto material_stitching::drawn(const Surface_location at, const Stitch_rows& rows) const -> Drawn_cloth {
     return by_reference([&]() __attribute__((always_inline)) -> Drawn_cloth {
         const metal::float2x2 steps(at.dx.xy, at.dy.xy);
         const float thick = thickness();
@@ -754,7 +754,7 @@ template <typename State, typename Step>
 
 // --- [THREADS]
 
-[[gnu::always_inline]] inline auto material_stitching::sewn(const Surface_state ground, const thread Stitch_rows& rows) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_stitching::sewn(const Surface_state ground, const Stitch_rows& rows) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float bowed = 0.15F;
         const float thick = thickness();
@@ -795,7 +795,7 @@ template <typename State, typename Step>
             const float side = spread() * width + thread_breadth;
             const float half_width = cords.first[0].formed().mean;
             const float2 box(lines.stitch, 2.0F * side + half_width);
-            const Course_view shown = course_mean(box, [&](const float2 place) { return stitch.met(place, scale, half_width, lines.stitch, 0.0F, Course_view{}); });
+            const Course_view shown = course_mean<64U>(box, [&](const float2 place) { return stitch.met(place, scale, half_width, lines.stitch, 0.0F, Course_view{}); }, float4(scale, half_width));
             const float share = metal::min(shown.cover * box.y / (2.0F * side), 1.0F);
             const auto averaged = [&](const Cloth_sample sum, const Stitch_line& line) {
                 const float band = 2.0F * (spread() * line.width + thread_breadth);
