@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.Geometry.Curves;
+using Rasm.Imaging;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
@@ -14,6 +16,7 @@ using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
+using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -31,6 +34,8 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
         internal bool Covers(Point3d at, Plane plane, double tolerance) => Rings.Count(ring => ring.IsClosed && ring.Contains(at, plane, tolerance) is PointContainment.Inside) % 2 is 1;
     }
 
+    private static readonly Unicolour s_ink = new(ColourSpace.Rgb, 0d, 0d, 0d);
+
     [Description("""
         Reads curves and hatches that lie in one plane. Each area their lines part is a piece of the smallest closed shape around it, so a shape inside another cuts its place out of it, and an open curve cuts the pieces it crosses.
         A piece has the words of its object's name, or of its layer's where the object has none, parted by commas
@@ -46,6 +51,33 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
             from regions in IO.lift(Conversions.Required(parted.Planar))
             from pieces in regions.Regions.MapM(region => Piece(tolerances, plane, region, shapes))
             select new Placed<PieceDrawing>(plane.Origin, plane.XAxis, plane.YAxis, plane.ZAxis, new PieceDrawing(pieces.Somes().Strict()))).Bracket().OnMainThread;
+
+    [Description("""
+        Reads curves and hatches that lie in one plane as lines a tool, a cut or a coat follows, at their size and as the active view sees them, from the upper left corner of all of them.
+        A line is as wide as what follows it, and a closed one can be cleared inside
+        """)]
+    public static IO<VectorDrawing> Lines(RhinoDoc doc, ObjectTarget target)
+        => (from tolerances in Tolerances.Read(doc)
+            from found in target.In(doc)
+            from shapes in found.MapM(held => Drawn(doc, tolerances, held))
+            from plane in IO.lift((shapes.Choose(static shape => shape.Plane) + shapes.Bind(static shape => shape.Rings)
+                .Choose(ring => Conversions.Present(ring.TryGetPlane(out Plane lying, tolerances.Absolute), lying))).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Plane))))
+            let seen = Seen(doc, plane)
+            from flat in IO.lift(Calls.Each(shapes.Bind(static shape => shape.Rings).Strict(), (ring, index) =>
+                Fault.Unless(ring.IsInPlane(seen, tolerances.Absolute), RhinoReason.Mismatched, seen, index)))
+            from paths in shapes.MapM(shape => shape.Rings.MapM(ring => ring.Subpath(tolerances, seen)).Map(static rings => new VectorPath(rings.Strict())))
+            from corner in IO.lift(new VectorPath(paths.Bind(static path => path.Subpaths).Strict()).Bounds
+                .Map(static box => new Complex(-box.Min.X, box.Max.Y)).ToFin(Fault.Of(RhinoReason.Missing, nameof(VectorPath))))
+            select (VectorDrawing)new VectorDrawing.Group(paths.Map(path => (VectorDrawing)new VectorDrawing.Shape(path.Transformed(Complex.One, -Complex.ImaginaryOne, corner), [
+                .. path.Subpaths.ForAll(static ring => ring.Closed) ? Seq<VectorInk>(s_ink) : [], new VectorStroke(s_ink, UnitsNet.Length.Zero),
+            ]) { Rule = vector_fill_rule.even_odd }).Strict()) { Unit = Some(Quantities.From(1d, doc.ModelUnits)) }).Bracket().OnMainThread;
+
+    private static Plane Seen(RhinoDoc doc, Plane plane) {
+        Vector3d outward = Optional(doc.Views.ActiveView).Exists(view => plane.Normal * view.ActiveViewport.CameraDirection > 0d) ? -plane.Normal : plane.Normal;
+        Vector3d across = Vector3d.CrossProduct(Vector3d.ZAxis, outward);
+        Vector3d along = across.Length > RhinoMath.SqrtEpsilon ? across : Vector3d.XAxis;
+        return new Plane(plane.Origin, along, Vector3d.CrossProduct(outward, along));
+    }
 
     private static IO<Shape> Drawn(RhinoDoc doc, Tolerances tolerances, RhinoObject held) {
         Seq<string> words = toSeq(Conversions.Present(held.Name).IfNone(() => doc.Layers[held.Attributes.LayerIndex].Name).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
