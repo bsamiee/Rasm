@@ -12,6 +12,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <string>
@@ -22,8 +23,12 @@
 #include "baking/bake.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "fields/types.hpp"
+#include "following.hpp"
 #include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/lowering.h"
 #include "interface.h"
 #include "weathering/exposure.h"
 
@@ -77,14 +82,27 @@ auto Library::found_losses() const -> std::map<std::string, Material_loss, std::
 auto library_of(const material_program& program) -> const Library& { return *program.state->library; }
 
 auto compile_program(const Library& library, Built made, id<NSObject> _Nullable backing) -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
-    const auto supported = [&](const Node& node) -> std::expected<void, Failure> {
-        const auto local = [](const field_control& control) static { return control.offset == offsetof(material_weathering, burnish) && control.lanes == 1U && control.rows == 0U; };
-        return node.stage == weathering_stage && !std::ranges::all_of(node.made.controls, local)
-                   ? failure(Cause::unsupported, node.place + " measures the whole surface with one set of process controls. Only burnish follows a field")
-                   : shows(library, node);
+    const auto measured = [](std::shared_ptr<const Program> program) static {
+        const auto& graph = program->surfaces.graph;
+        const auto fields = field_nodes(viewed(graph.fields, graph.field_count), surface_field_types);
+        const auto varies = [&](const field_control& control) {
+            const field_graph asked{
+                .fields = fields.data(), .field_count = fields.size(), .controls = &control, .control_count = 1U, .added = surface_field_types.data(), .added_count = surface_field_types.size()
+            };
+            const field_storage nothing{};
+            return control.offset != offsetof(material_weathering, burnish) && field_graph_lower(&asked, &nothing).bytes != 0U;
+        };
+        const auto even = [&](const Node& node) -> std::expected<void, Failure> {
+            return node.stage == weathering_stage && std::ranges::any_of(node.made.controls, varies)
+                       ? failure(Cause::unsupported, node.place + " follows a field that varies over the surface, and one storm meets all of it. Only burnish can. Shelter a part of it by its rain")
+                       : std::expected<void, Failure>{};
+        };
+        return each(program->surfaces.nodes, even).transform([&] {
+            return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::move(program)}};
+        });
     };
-    return each(std::views::concat(made.nodes, made.fields), supported).and_then([&] { return prepare(library, made.nodes); }).transform([&] {
-        return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::make_shared<const Program>(library, std::move(made), backing)}};
+    return each(std::views::concat(made.nodes, made.fields), std::bind_front(shows, std::cref(library))).and_then([&] { return prepare(library, made.nodes); }).and_then([&] {
+        return measured(std::make_shared<const Program>(library, std::move(made), backing));
     });
 }
 

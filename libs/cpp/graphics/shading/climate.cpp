@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <numbers>
@@ -31,29 +32,8 @@ struct Sums {
     double warming{};
     double cooling{};
     double frosts{};
+    double frosts_wet{};
     double wet{};
-    double rain{};
-    double snow{};
-
-    friend auto operator+(const Sums& a, const Sums& b) -> Sums {
-        return {
-            .beam = a.beam + b.beam,
-            .north = a.north + b.north,
-            .up = a.up + b.up,
-            .north_north = a.north_north + b.north_north,
-            .north_up = a.north_up + b.north_up,
-            .up_up = a.up_up + b.up_up,
-            .sky = a.sky + b.sky,
-            .level = a.level + b.level,
-            .drying = a.drying + b.drying,
-            .warming = a.warming + b.warming,
-            .cooling = a.cooling + b.cooling,
-            .frosts = a.frosts + b.frosts,
-            .wet = a.wet + b.wet,
-            .rain = a.rain + b.rain,
-            .snow = a.snow + b.snow
-        };
-    }
 
     auto light(double turned) const -> shading_climate_light {
         constexpr auto reflected = 0.2;
@@ -76,6 +56,13 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <std::same_as<Sums> Record>
+auto operator+(const Record& one, const Record& other) -> Record {
+    const auto& [... held] = one;
+    const auto& [... more] = other;
+    return {(held + more)...};
+}
+
 auto below(double level) -> double { return 0.5 * std::erfc(-level / std::numbers::sqrt2); }
 
 auto swing(std::size_t month, double warmest) -> double { return std::cos(2.0 * std::numbers::pi * (static_cast<double>(month) + 0.5 - warmest) / months); }
@@ -83,7 +70,8 @@ auto swing(std::size_t month, double warmest) -> double { return std::cos(2.0 * 
 auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
     constexpr auto hottest = 6.9;
     constexpr auto brightest = 6.5;
-    constexpr auto between_hours = 0.16;
+    constexpr auto damp_air = 1.15;
+    constexpr auto driest = 0.001;
     constexpr auto thawing = 4.0;
     constexpr auto freezing = 273.15;
     constexpr auto night_share = 0.6;
@@ -121,7 +109,7 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
     // --- [AIR]
 
     const auto temperature = double{climate.temperature} + double{climate.temperature_season} * warm;
-    const auto humidity = std::clamp(double{climate.humidity} + double{climate.humidity_season} * bright, 0.0, 1.0);
+    const auto humidity = std::clamp(double{climate.humidity} + double{climate.humidity_season} * bright, driest, 1.0 - driest);
     const auto range = double{climate.temperature_day} * std::max(1.0 + night_share * double{climate.sunshine_season} * bright, 0.0);
     const auto vapor = [](double kelvin) static { return double{shading_climate_vapor_pressure(static_cast<float>(kelvin))}; };
     const auto held = humidity * vapor(temperature);
@@ -138,7 +126,9 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
     // --- [DAYS]
 
     const auto frozen = [&](double furthest) { return below((freezing - temperature - furthest) / double{climate.temperature_spread}); };
-    const auto fallen = std::max(1.0 + double{climate.rain_season} * bright, 0.0);
+    const auto frosts = month_days * std::max(frozen(-range) - frozen(range), 0.0);
+    const auto damp = below(std::log(humidity / (1.0 - humidity)) - damp_air);
+    const auto rained = std::clamp(double{climate.rain_days} / (months * month_days) * (1.0 + double{climate.rain_season} * bright), 0.0, 1.0);
     return lit
            + Sums{
                .sky = scattered * level * month_days,
@@ -146,10 +136,9 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
                .drying = dried(std::max(deficit, 0.0), 0.0),
                .warming = dried(0.0, absorbed_share * level / day_seconds),
                .cooling = dried(0.0, radiated),
-               .frosts = month_days * std::max(frozen(-range) - frozen(range), 0.0),
-               .wet = (1.0 - below((0.8 - humidity) / between_hours)) * below((temperature - freezing) / thawing) / months,
-               .rain = fallen,
-               .snow = fallen * frozen(-1.0)
+               .frosts = frosts,
+               .frosts_wet = frosts * std::max(damp, rained),
+               .wet = damp * below((temperature - freezing) / thawing) / months
            };
 }
 
@@ -157,7 +146,7 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-shading_climate_year shading_climate_year_of(const shading_climate* const climate) {
+auto shading_climate_year_of(const shading_climate* const climate) noexcept -> shading_climate_year {
     constexpr auto midwinter = 0UZ;
     constexpr auto midsummer = months / 2U;
     const auto in = [climate](std::size_t month) { return month_of(*climate, month); };
@@ -172,7 +161,7 @@ shading_climate_year shading_climate_year_of(const shading_climate* const climat
         .drying_sky = held(sum.cooling),
         .drying_season = held(summer + winter > 0.0 ? (summer - winter) / (summer + winter) : 0.0),
         .frosts = held(sum.frosts),
-        .wet = held(sum.wet),
-        .snow = held(sum.rain > 0.0 ? sum.snow / sum.rain : 0.0)
+        .frosts_wet = held(sum.frosts_wet),
+        .wet = held(sum.wet)
     };
 }

@@ -28,15 +28,15 @@ constexpr shading_climate london{
     .temperature_season = 6.8F,
     .temperature_day = 3.9F,
     .temperature_spread = 3.8F,
-    .humidity = 0.73F,
+    .humidity = 0.76F,
     .humidity_season = -0.07F,
     .rain = 0.615F,
     .rain_season = -0.06F,
     .rain_days = 112,
-    .rain_rate = 1.5F,
-    .rain_wind = 3.8F,
-    .rain_bearing = 4.0143F,
-    .rain_constancy = 0.35F,
+    .rain_rate = 0.7F,
+    .rain_wind = 5,
+    .rain_bearing = 3.5954F,
+    .rain_constancy = 0.48F,
     .sunshine = 1675,
     .sunshine_season = 0.57F,
     .daylight = 1,
@@ -56,13 +56,13 @@ constexpr shading_climate rome{
     .rain_season = -0.41F,
     .rain_days = 74,
     .rain_rate = 1.5F,
-    .rain_wind = 3,
-    .rain_bearing = 3.1416F,
-    .rain_constancy = 0.3F,
+    .rain_wind = 4,
+    .rain_bearing = 2.6005F,
+    .rain_constancy = 0.52F,
     .sunshine = 2724,
     .sunshine_season = 0.38F,
     .daylight = 1,
-    .wind = 3,
+    .wind = 2.7F,
     .roughness = 0.03F
 };
 constexpr shading_climate isfahan{
@@ -77,8 +77,8 @@ constexpr shading_climate isfahan{
     .rain = 0.136F,
     .rain_season = -0.96F,
     .rain_days = 22,
-    .rain_rate = 1.5F,
-    .rain_wind = 1.7F,
+    .rain_rate = 1.8F,
+    .rain_wind = 4.7F,
     .sunshine = 3368,
     .sunshine_season = 0.28F,
     .daylight = 1,
@@ -132,6 +132,13 @@ TEST_CASE("A year holds as many days that freeze and thaw as stations count", "[
     CHECK(shading_climate_year_of(&cellar).frosts < 0.01F);
 }
 
+TEST_CASE("The air alone keeps a face wet for as many hours as airports report over 80% humidity and no frost, 2011 to 2020", "[shading][climate]") {
+    const auto hours = [](const shading_climate& place) static { return 8766.0 * double{shading_climate_year_of(&place).wet}; };
+    CHECK_THAT(hours(london), WithinRel(4427.0, 0.12));
+    CHECK_THAT(hours(rome), WithinRel(3354.0, 0.12));
+    CHECK_THAT(hours(isfahan), WithinRel(431.0, 0.12));
+}
+
 TEST_CASE("The sun favors the south in the north and the north in the south, and never the east over the west", "[shading][climate]") {
     const auto across = GENERATE(false, true);
     auto place = rome;
@@ -149,19 +156,62 @@ TEST_CASE("A room gets its share of the light and no rain", "[shading][climate]"
     gallery.daylight = 0.0017F;
     const auto open = shading_climate_light_on(shading_climate_year_of(&rome).light, south);
     CHECK_THAT(double{shading_climate_light_on(shading_climate_year_of(&gallery).light, south)}, WithinRel(0.0017 * double{open}, 1e-3));
-    CHECK(shading_climate_rain_on(cellar, south, 2) == 0.0F);
+    CHECK(shading_climate_rain_on(cellar, south, 2).depth == 0.0F);
     CHECK(shading_climate_light_on(shading_climate_year_of(&cellar).light, south) == 0.0F);
 }
 
 TEST_CASE("Rain on walls adds up to the driving rain of the standard, most on the wall that meets the wind", "[shading][climate]") {
     const auto place = GENERATE(london, rome);
-    const auto on = [&](const packed_float3& face) { return double{shading_climate_rain_on(place, face, 10)}; };
+    const auto on = [&](const packed_float3& face) { return double{shading_climate_rain_on(place, face, 10).depth}; };
     const auto driven = 2.0 / 9.0 * double{place.rain_wind} * std::pow(double{place.rain_rate}, -1.0 / 9.0) * double{place.rain};
     const packed_float3 meeting{.x = std::cos(place.rain_bearing), .y = 0, .z = std::sin(place.rain_bearing)};
     const packed_float3 sheltered{.x = -meeting.x, .y = 0, .z = -meeting.z};
     CHECK_THAT(mean_over_walls(on), WithinRel(driven / std::numbers::pi, 1e-3));
     CHECK_THAT(on(meeting) - on(sheltered), WithinRel(double{place.rain_constancy} * driven, 1e-3));
     CHECK_THAT(on(level), WithinRel(double{place.rain}, 1e-3));
+}
+
+TEST_CASE("Walls that look eight ways share the driven rain as the hourly reports of Heathrow and Ciampino do, 2011 to 2020", "[shading][climate]") {
+    struct Reported {
+        shading_climate place;
+        std::array<double, 8> shares;
+    };
+
+    const auto [place, shares] = GENERATE(Reported{london, {0.117, 0.138, 0.18, 0.341, 0.567, 0.614, 0.404, 0.181}}, Reported{rome, {0.155, 0.204, 0.398, 0.628, 0.61, 0.328, 0.117, 0.107}});
+    const auto driven = 2.0 / 9.0 * double{place.rain_wind} * std::pow(double{place.rain_rate}, -1.0 / 9.0) * double{place.rain};
+    std::ranges::for_each(std::views::enumerate(shares), [&](const auto& reported) {
+        const auto& [index, share] = reported;
+        const auto bearing = 0.25F * std::numbers::pi_v<float> * static_cast<float>(index);
+        CAPTURE(place.rain_bearing, index);
+        CHECK_THAT(double{shading_climate_rain_on(place, {.x = std::cos(bearing), .y = 0, .z = std::sin(bearing)}, 10).depth} / driven, WithinAbs(share, 0.08));
+    });
+}
+
+TEST_CASE("A face meets the rain and its way that a sum over every wind gives", "[shading][climate]") {
+    struct Met {
+        double depth{};
+        double north{};
+        double up{};
+        double east{};
+    };
+
+    constexpr auto winds = 7200UZ;
+    const auto face =
+        GENERATE(packed_float3{.x = 0.7071F, .y = 0, .z = 0.7071F}, packed_float3{.x = 0.4322F, .y = 0.6F, .z = 0.6732F}, packed_float3{.x = 0.5133F, .y = -0.3122F, .z = 0.7994F}, level);
+    const auto slant = 2.0 / 9.0 * double{rome.rain_wind} * std::pow(double{rome.rain_rate}, -1.0 / 9.0);
+    const auto sum = std::ranges::fold_left(std::views::indices(winds), Met{}, [&](const Met& held, std::size_t wind) {
+        const auto from = 2.0 * std::numbers::pi * (static_cast<double>(wind) + 0.5) / winds;
+        const auto often = (1.0 + 2.0 * double{rome.rain_constancy} * std::cos(from - double{rome.rain_bearing})) / winds;
+        const auto struck = often * std::max(double{face.y} + slant * (std::cos(from) * double{face.x} + std::sin(from) * double{face.z}), 0.0);
+        return Met{held.depth + struck, held.north - slant * std::cos(from) * struck, held.up - struck, held.east - slant * std::sin(from) * struck};
+    });
+    const auto closer = -(sum.north * double{face.x} + sum.up * double{face.y} + sum.east * double{face.z});
+    const auto rain = shading_climate_rain_on(rome, face, 10);
+    CAPTURE(face.x, face.y, face.z);
+    CHECK_THAT(double{rain.depth}, WithinRel(sum.depth * double{rome.rain}, 1e-3));
+    CHECK_THAT(double{rain.way.x}, WithinAbs(sum.north / closer, 5e-3));
+    CHECK_THAT(double{rain.way.y}, WithinRel(sum.up / closer, 5e-3));
+    CHECK_THAT(double{rain.way.z}, WithinAbs(sum.east / closer, 5e-3));
 }
 
 TEST_CASE("The storms of a year bring its rain, and lean as it is driven", "[shading][climate]") {

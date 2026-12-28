@@ -101,7 +101,7 @@
     AROUND(matter, 116U, 3, (0.0F, 0.0F, 0.0F), gathered, float3, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the loose matter when dry, linear Rec.709")) \
     SEEN(piece_depth, 119U, 1, (0.0F), front, piece.depth, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the walls around that piece reach below the face")) \
     SEEN(sky, 120U, 3, (0.0F, 0.0F, 1.0F), area, around.sky, TRANSFORM(direction_down) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction of the open sky, x to the right, y down and z outward")) \
-    SEEN(visibility, 123U, 1, (1.0F), area, around.visibility.value * held.local_visibility, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky the texel sees")) \
+    SEEN(visibility, 123U, 1, (1.0F), area, around.visibility.value * held.local_visibility, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky before its face the texel sees, 1 for a wall or a floor in the open")) \
     AROUND(facing, 124U, 3, (0.0F, 1.0F, 0.0F), area, float3, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit gravity to the right and down, and the outward normal against up")) \
     AROUND(splash, 127U, 1, (0.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the rain thrown back from the ground that arrives")) \
     SEEN(convexity, 128U, 2, (0.0F, 0.0F), area, around.shapes[0].convexity, PARAMETER(parameter_unit_per_meter, -__FLT_MAX__, __FLT_MAX__, "Largest and smallest curvature, positive on crests")) \

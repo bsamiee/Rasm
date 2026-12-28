@@ -18,6 +18,15 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_weathering {
     WEAR
 } material_weathering;
 
+typedef struct ROLE(wear, 3.0F) SUBJECT(age) material_eaves {
+    float overhang PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "How far a roof, a sill or a brow stands out over the drawn face below it. An object has its own") USUAL(0.02F, 1.5F);
+    float height PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Height of its edge over the origin of the material");
+    float slant PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Meters the rain comes down that face for each meter it comes closer, as the slant of a storm") USUAL(1.0F, 5.0F);
+    STAGE
+} material_eaves;
+
+static_assert(sizeof(material_eaves) == 12U);
+
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/numerics/dual.h"
@@ -48,6 +57,18 @@ inline auto material_weathering::operator()(const Surface_state held, const Dual
     const Dual<2> hidden = 1.0F - exp(lying * (-1.0F / opaque));
     return worn.replaced(dielectric_surface(held.surroundings.matter, loose_roughness), hidden, worn.constituent, loose_pores)
         .with<&Surface_state::coat, &Surface_state::surroundings>(worn.coat + lying, with<&Surface_surroundings::loose>(held.surroundings, lying));
+}
+
+inline auto material_eaves::operator()(const Surface_state held) const -> Surface_state {
+    const auto& around = held.surroundings;
+    const float3 gravity = surface_axes(held.site) * (around.facing * float3(1.0F, 1.0F, -1.0F));
+    const float beneath = height + metal::dot(held.site.point, gravity);
+    const auto sheltered = [&] {
+        const float reached = metal::exp(-overhang * slant / beneath);
+        return held.with<&Surface_state::surroundings, &Surface_state::local_visibility>(
+            with<&Surface_surroundings::rain>(around, around.rain * reached), held.local_visibility * beneath * metal::rsqrt(beneath * beneath + overhang * overhang));
+    };
+    return metal::min(beneath, overhang) > 0.0F ? sheltered() : held;
 }
 
 #endif

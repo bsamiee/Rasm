@@ -1,12 +1,12 @@
 {
     "shading_climate": {
         "of_its_place": {
-            "temperature": { "field": { "stage": "material_setting", "base": "temperature" } },
-            "humidity": { "field": { "stage": "material_setting", "base": "humidity" } },
-            "rain": { "field": { "stage": "material_setting", "base": "rain" } },
-            "sulfur": { "field": { "stage": "material_setting", "base": "sulfur" } },
-            "sulfide": { "field": { "stage": "material_setting", "base": "sulfide" } },
-            "chloride": { "field": { "stage": "material_setting", "base": "chloride" } }
+            "temperature": { "field": { "stage": "material_setting", "base": "air" }, "lane": "x" },
+            "humidity": { "field": { "stage": "material_setting", "base": "air" }, "lane": "y" },
+            "rain": { "field": { "stage": "material_setting", "base": "rain" }, "lane": "x" },
+            "sulfur": { "field": { "stage": "material_setting", "base": "fallout" }, "lane": "x" },
+            "sulfide": { "field": { "stage": "material_setting", "base": "fallout" }, "lane": "w" },
+            "chloride": { "field": { "stage": "material_setting", "base": "fallout" }, "lane": "y" }
         }
     },
     "material_corrodibility": {
