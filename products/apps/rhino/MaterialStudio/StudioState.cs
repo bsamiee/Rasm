@@ -4,6 +4,7 @@ using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -77,6 +78,7 @@ internal sealed record Workbench {
     public Option<SettingOut> SettingOut { get; init; }
     public bool Guided { get; init; }
     public Option<WallMeasure> Colored { get; init; }
+    public HashSet<Key> Locked { get; init; } = [];
     public DeliverySettings Delivery { get; init; } = new();
     internal int Revision { get; init; }
 
@@ -204,6 +206,11 @@ internal sealed record StudioState {
     internal bool HasMaps => Finish.IsSome || Physical.Exists(static held => !held.Textures.IsEmpty);
     internal HashSet<Guid> Wearing => toHashSet(Selected.Bind(static row => toSeq(row.Materials.Values)));
     internal Reach Reach => (Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
+
+    internal static StateScope<StudioState, MaterialDesign> Designed { get; } = new(static state => state.Finish.Map(static finish => finish.Design)) {
+        Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) =>
+            state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => state.With(finish with { Design = design }))),
+    };
 
     // --- [SESSIONS]
 
