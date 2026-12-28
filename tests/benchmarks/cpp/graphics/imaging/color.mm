@@ -145,18 +145,18 @@ auto grading(const Compute_harness& harness, const benchmark::State& state) -> s
                 .flags = channel_curve_flag_none,
                 .hue_adjust = 1U
             };
-            const Hue_range_parameters hue_range{
-                .within =
-                    {.center = {.x = 0.5F, .y = 0.5F, .z = 0.5F},
-                        .width = {.x = 0.25F, .y = 0.4F, .z = 0.4F},
-                        .softness = {.x = 0.1F, .y = 0.1F, .z = 0.1F},
-                        .style = default_style(),
-                        .luminance = rec709_luminance},
-                .shift = 0.04F,
-                .saturation = 1.15F,
-                .gain = 1.05F,
+            const Imaging_selective_grade selective{
                 .tint = {0.0F, 0.0F, 0.0F, 0.0F},
-                .isolated = 0U
+                .turn = 0.04F,
+                .chroma = 1.15F,
+                .density = 0.25F,
+                .stops = 0.07F,
+                .space = imaging_hue_space_perceived,
+                .shown = imaging_selective_view_graded,
+                .fields = 0U,
+                .canvas = {},
+                .light = {.rgb = rec709_luminance},
+                .style = default_style()
             };
             return stitched_of(harness,
                 extent_of(state),
@@ -168,7 +168,7 @@ auto grading(const Compute_harness& harness, const benchmark::State& state) -> s
                     step("channel_curve", channel_curve, {shaper}),
                     step("rgb_curve", Rgb_curve_parameters{.curves = table_handle(rgb_curves), .style = default_style(), .preserve_hue = 0.25F}, {rgb_curves}),
                     step("hue_curve", Hue_curve_parameters{.curves = table_handle(hue_curves), .style = default_style(), .luminance = rec709_luminance}, {hue_curves}),
-                    step("hue_range", hue_range),
+                    step("imaging_selective_grade", selective),
                     step("ramp",
                         Ramp_parameters{.luminance = rec709_luminance, .offset = 0.0F, .darkest = 0.0F, .lightest = 1.0F, .colors = table_handle(ramp_colors), .opacity = table_handle(ramp_opacity)},
                         {ramp_colors, ramp_opacity})
