@@ -46,6 +46,8 @@ s/\.GetRow\[([^]]*)\]/.GetRow(\1)/g
 s/^( +)([A-Za-z0-9_.@>-]+)\.GetElement\(([0-3])\) = (.*);$/\1\2 = \2.WithElement(\3, \4);/
 s/\.GetElement\(([0-3])\)/[\1]/g
 s/float\.PositiveInfinity\(\)/float.PositiveInfinity/g
+s/__builtin_strlen\((\w+)\)/System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)\1).Length/g
+s/ \? (\w+) : \(uint\)\((\w+\.\w+)\),$/ ? \1 : \2,/
 :hexadecimal
 s/(0x[0-9A-Fa-f]+)\.([0-9A-Fa-f])([0-9A-Fa-f]*p[-+0-9 ]+)F/\1\2.\3 - 4F/
 t hexadecimal
