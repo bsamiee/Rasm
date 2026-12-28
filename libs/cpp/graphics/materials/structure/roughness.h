@@ -20,8 +20,9 @@ typedef struct material_roughness {
     float finest PARAMETER(
         parameter_unit_meter, 0.0F, 1000.0F, "Shortest distance between rises, the longest for lumps of one size and 0 for detail down to 0.1 mm, where the roughness of the substance takes over")
         SUBJECT(pattern);
-    float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of the height between those distances, 0.8 for broken stone, 0.45 for sandstone and 1 for smooth swells") USUAL(0.4F, 1.0F)
-        SUBJECT(relief);
+    float hurst PARAMETER(
+        parameter_unit_one, 0.0F, 2.0F, "Hurst exponent of the height between those distances, 0.45 for sandstone, 0.8 for broken stone, 1 for smooth swells and 2 for a melt its own tension leveled")
+        USUAL(0.4F, 2.0F) SUBJECT(relief);
     float ductility PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Facets with sharp kinks at 0 and flowing bends at 1") SUBJECT(relief);
     float skew PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Skewness of the height, lumps standing up from a flat ground above 0 and pits sinking into one below it") USUAL(-2.0F, 2.0F) SUBJECT(relief);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction rises run in") SUBJECT(pattern) PER_PIECE;
@@ -86,6 +87,16 @@ inline auto material_roughness::operator()(const Surface_location at, const uint
 
 inline auto material_roughness::volume(const Surface_location at, const uint seed, const float3 origin) const -> Dual<3> {
     return active() ? skewed(fields(at, seed, 0.0F, origin).volume(0), skew).pulled_back(lay_axes(direction, stretch)) * amplitude : Dual<3>();
+}
+
+static inline auto local_relief(const Surface_state held, const float radius) -> Dual<2> {
+    const auto surveyed = [&] {
+        const float felt = metal::min(radius / held.surroundings.finest, 1.0F);
+        const Surface_shape shape = held.shape(radius);
+        const float2 broad = held.site.differential(surface_axes(held.site) * float3(shape.slope, 0.0F));
+        return Dual<2>(0.5F * radius * radius * (shape.convexity.x + shape.convexity.y), (held.coat.slope - broad) * (felt * felt), metal::float2x2(0.0F), held.height.variance);
+    };
+    return held.surroundings.finest > 0.0F ? surveyed() : held.height;
 }
 
 // --- [PATCHES]

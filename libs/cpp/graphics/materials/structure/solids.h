@@ -5,9 +5,9 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "layering.h"
+#include "roughness.h"
 
 #ifdef __METAL_VERSION__
-#include "embedded.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -28,10 +28,6 @@
 
 enum { material_solid_figures = 3, material_solid_inclusions = 2, material_solid_clefts = 2 };
 
-#ifdef __METAL_VERSION__
-constexpr constant float leveled_melt = 2.0F;
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum material_solid_constituent : uint32_t {
@@ -40,11 +36,6 @@ typedef enum material_solid_constituent : uint32_t {
     material_solid_constituent_crack,
     material_solid_constituent_count
 } material_solid_constituent;
-
-typedef struct material_swell {
-    float height PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of a wave, or the path it adds inside a body") USUAL(0.0F, 0.002F);
-    float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from wave to wave") USUAL(0.0F, 0.3F);
-} material_swell;
 
 typedef struct material_figure {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width and length of one cut, 0 wide for none and 0 long for one that runs on without end") USUAL(0.0F, 0.03F);
@@ -62,8 +53,7 @@ typedef struct material_figure {
 
 typedef struct ROLE(finish, 0.2F) material_face {
     material_figure figures MEANING("Cuts of a roller, a hammer, an acid or a blast, added to each other")[material_solid_figures];
-    material_swell swell MEANING("Waves left where the face set");
-    float draw PARAMETER(parameter_unit_one, 0.0F, 200.0F, "Further length of a wave down the face over its width, 0 for round ones");
+    material_roughness swell MEANING("Waves left where the face set, stretched the way it was drawn");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness between the cuts");
     uint32_t seed MEANING("Draw of the face");
     STAGE
@@ -124,13 +114,19 @@ typedef struct ROLE(finish, 0.2F) material_clefts {
     STAGE
 } material_clefts;
 
+typedef struct ROLE(finish, 0.5F) material_backing {
+    packed_float3 color COLOR("Color of what lies against the far face of a clear body, as water under ice or paint behind glass, linear Rec.709");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light through the body that lands on it, 0 leaving the body clear to see through");
+    STAGE
+} material_backing;
+
 typedef struct ROLE(substance, 0.2F) material_solid {
     material_constituent matrix;
     material_zoning zoning;
     material_inclusions inclusions MEANING("What hangs in it: bubbles, stones, matter it swallowed")[material_solid_inclusions];
     material_clefts clefts MEANING("Cracks seen through it")[material_solid_clefts];
     material_face faces MEANING("Near face and far face")[2];
-    material_swell cords MEANING("Streaks of unequal melt and the path they add through the body");
+    material_roughness cords MEANING("Streaks of unequal melt, their height the path they add through the body");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness between the faces") USUAL(0.002F, 0.1F);
 #ifdef __METAL_VERSION__
     auto formed(const Surface_state held, const Dual<2> relief = 0.0F) const -> Surface_state;
@@ -158,13 +154,6 @@ static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> S
 }
 
 // --- [SURFACE_TEXTURE]
-
-static inline auto swelled(const Surface_location at, const float draw, const material_swell swell, const float hurst, const uint seed) -> Dual<2> {
-    constexpr uint octaves = 6U;
-    const Surface_location drawn_out = at * (1.0F / float3(1.0F, 1.0F + draw, 1.0F));
-    const auto waved = [&] { return along(broken_face<octaves>({.amplitude = swell.height, .reach = swell.width, .hurst = hurst, .ductility = 1.0F}, drawn_out, seed), drawn_out); };
-    return swell.height > 0.0F && swell.width > 0.0F ? waved() : Dual<2>(0.0F);
-}
 
 inline auto material_figure::operator()(const Surface_location at, const uint field) const -> Dual<2> {
     constexpr float sharpest = 0x1p-6F;
@@ -201,8 +190,7 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
 }
 
 inline auto material_face::operator()(const Surface_location at, const uint field) const -> Dual<2> {
-    return fold(
-        Steps<material_solid_figures>(), swelled(at, draw, swell, leveled_melt, field), [&](const uint index, const Dual<2> held) { return held + figures[index](at, branch(field, index + 1U)); });
+    return fold(Steps<material_solid_figures>(), swell(at, field), [&](const uint index, const Dual<2> held) { return held + figures[index](at, branch(field, index + 1U)); });
 }
 
 inline auto material_face::operator()(const Surface_state held) const -> Surface_state {
@@ -212,20 +200,16 @@ inline auto material_face::operator()(const Surface_state held) const -> Surface
 // --- [INTERNAL_STRUCTURE]
 
 inline auto material_zoning::dispersed(const Surface_state held, const material_constituent first, const float thickness) const -> material_constituent {
-    constexpr uint slices = 4U;
     constexpr float finest = 0x1p-4F;
     const float side = metal::max(-held.edge.value, 0.0F);
-    const float reach = metal::min(thickness, safe_div(1.0F, metal::dot(first.extinction(), float3(1.0F / 3.0F)), thickness));
-    const float3 pole = -held.stock.normal();
-    const float broad = metal::max(1.0F, safe_div(finest * metal::min(reach, content.clouds.size), held.stock.footprint()));
-    const auto load = [&](const float depth) {
-        const Surface_location at = held.stock.widened(broad).shifted(depth * pole);
+    const Surface_location face = held.stock.widened(metal::max(1.0F, safe_div(finest * metal::min(thickness, content.clouds.size), held.stock.footprint())));
+    const auto laden = [&](const float3 step, const float depth) {
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;
-        return smootherstep(skin, skin + onset, front) * content.content(layers, layers.restored(at), held.strain.field(), seed).value;
+        const float load = smootherstep(skin, skin + onset, front) * content.content(layers, layers.restored(face.shifted(step)), held.strain.field(), seed).value;
+        return mixed<Mixing::intimate>(first, second, -expm1(-share * load));
     };
-    const float mean = fold(Steps<slices>(), 0.0F, [&](const uint index, const float sum) { return sum + load(reach * (float(index) + 0.5F) / float(slices)); }) / float(slices);
-    return mixed<Mixing::intimate>(first, second, -expm1(-share * mean));
+    return read_through(laden(0.0F, 0.0F), -held.stock.normal(), thickness, 0.0F, laden);
 }
 
 inline auto material_zoning::operator()(const Surface_state held) const -> Surface_state {
@@ -359,10 +343,22 @@ inline auto material_clefts::operator()(const Surface_state held) const -> Surfa
 
 // --- [LAYERING]
 
+[[gnu::always_inline]] inline auto material_backing::operator()(const Surface_state held) const -> Surface_state {
+    const auto laid = [&] {
+        const auto& body = held.surface;
+        const float landed = body.transmission.a * share;
+        const auto clear = with<&metal_surface_properties::transmission>(body, float4(body.transmission.rgb, safe_div(body.transmission.a - landed, 1.0F - landed)));
+        return held.with<&Surface_state::surface>(clear)
+            .replaced(immersed(body, float3(color), Clear_matter::of(body), body.thickness), landed, held.constituent)
+            .with<&Surface_state::height>(select(held.height, held.coat - body.thickness, landed > 0.5F));
+    };
+    return share * held.surface.transmission.a * held.surface.thickness > 0.0F ? laid() : held;
+}
+
 inline auto material_solid::formed(const Surface_state held, const Dual<2> relief) const -> Surface_state {
     const Dual<2> front = faces[0](held.stock, faces[0].seed);
     const Dual<2> back = faces[1](held.stock, branch(faces[1].seed, uint(material_solid_figures) + 1U));
-    const float streak = swelled(held.stock, faces[1].draw, cords, leveled_melt, branch(faces[1].seed, uint(material_solid_figures) + 2U)).value;
+    const float streak = cords(held.stock, branch(faces[1].seed, uint(material_solid_figures) + 2U)).value;
     const float whole = metal::max(thickness + relief.value + front.value + back.value + streak, 0.0F);
     const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, matrix, whole) : matrix.solved();
     const auto through = [&] {
