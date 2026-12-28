@@ -3,7 +3,6 @@
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "luminance.h"
 #include "transfers.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"

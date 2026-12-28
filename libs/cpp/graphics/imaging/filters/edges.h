@@ -1,7 +1,6 @@
 #pragma once
 
 #include "convolution.h"
-#include "graphics/imaging/color/luminance.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/keying.h"
 #include "graphics/shading/camera.h"

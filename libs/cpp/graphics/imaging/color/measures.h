@@ -2,16 +2,31 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
-#include "luminance.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/primitives.h"
 #include "luts.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Light_weights {
+    packed_float3 rgb MEANING("Shares of red, green and blue in light, which follow the primaries the picture is stored in");
+
+#ifdef __METAL_VERSION__
+    auto shares() const -> float3 { return float3(rgb); }
+
+    auto operator()(const float3 color) const -> float { return metal::dot(color, float3(rgb)); }
+
+    auto operator()(const float4 color) const -> float { return (*this)(unpremultiply(color).rgb); }
+
+    auto stops(float4 color) const -> float;
+#endif
+} Light_weights;
+
+static_assert(sizeof(Light_weights) == 12U && alignof(Light_weights) == 4U);
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_measure : uint32_t {
     imaging_measure_light MEANING("Light by the shares of its channels, or the place of a stored point along an axis given as those shares"),
@@ -46,6 +61,14 @@ static_assert(sizeof(imaging_measures) == 16U && alignof(imaging_measures) == 4U
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename T>
+static inline auto light_stops(const T light) -> T {
+    constexpr float least_half = 0x1p-24F;
+    return metal::log2(metal::max(light, least_half));
+}
+
+inline auto Light_weights::stops(const float4 color) const -> float { return light_stops((*this)(color)); }
 
 // --- [COLOR]
 
