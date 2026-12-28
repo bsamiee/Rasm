@@ -55,7 +55,7 @@
         "seersucker": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2 },
         "double_cloth_warp": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000223, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000294, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
         "double_cloth_weft": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000203, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000145, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
-        "darning_wool": { "yarn": { "base": "worsted", "color": [0.27, 0.016, 0.02], "diameter": 0.0006, "looseness": 0.5 }, "pitch": 0.0009, "count_spread": 0.12, "crimp": 0.5, "compression": 0.3 }
+        "darning_wool": { "yarn": { "base": "worsted", "color": [0.27, 0.016, 0.02], "diameter": 0.00036, "ply_twist": -90.0, "twist": 120.0, "looseness": 0.5 }, "pitch": 0.00045, "count_spread": 0.12, "crimp": 0.5, "compression": 0.3 }
     },
     "material_yarn_order": {
         "royal_stewart": {
@@ -227,7 +227,7 @@
             "seed": 1
         },
         "patola": {
-            "source": "Double ikat of Gujarat from the 1800s, silk, clevelandart.org/art/1926.30, CC0. Read from its scan: ends 0.525 mm and picks 0.45 mm apart, steps of 8 or 9 threads, single threads off by 0.5 to 1.5 mm, dye 0.3 to 0.8 mm under a tie, the colors of bare silk, yellow, red and indigo, leaves 52 mm wide in a drop repeat of 148 by 54 mm with outlines of 4 mm, flowers above and beside the leaves of every other column, and yellow flecks 7 to 12 mm wide, 6.3 mm to both sides in a leaf, 22.5 mm beside a flower and 16.5 mm below one. Its leaves are drawn as plain lozenges. Yarn diameters, twist and the strength of the indigo over red are estimates",
+            "source": "Double ikat of Gujarat from the 1800s, silk, clevelandart.org/art/1926.30, CC0. Read from its scan: ends 0.525 mm and picks 0.45 mm apart, steps of 8 or 9 threads, single threads off by 0.5 to 1.5 mm, dye 0.3 to 0.8 mm under a tie, the colors of bare silk, yellow, red and indigo, leaves 52 mm wide in a drop repeat of 148 by 54 mm with outlines of 4 mm, flowers above and beside the leaves of every other column, and yellow flecks 7 to 12 mm wide, 6.3 mm to both sides in a leaf, 22.5 mm beside a flower and 16.5 mm below one. Green is yellow under a second dip of indigo, in blocks of 8 by 9 mm in the ground and one of 4 by 5 mm on each leaf, read off that scan folded on its repeat. Its leaves are drawn as plain lozenges. Yarn diameters, twist and the strength of the indigo over red are estimates",
             "synonyms": ["double ikat", "patan patola"],
             "warp": { "yarn": "patola", "pitch": 0.000525, "crimp": 0.5, "compression": 0.35, "bloom": 0.2 },
             "weft": { "yarn": { "base": "patola", "diameter": 0.00038, "dyeing": { "bundle": 9 } }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.35, "bloom": 0.2 },
@@ -250,10 +250,11 @@
             "seed": 1
         },
         "denim": {
-            "source": "3/1 twill of 480 g/m2 with 81 and 82 tex ring yarn, its pitches, twist and crimp from the construction table at textileschool.com/6816. Indigo warp and undyed weft from the reflectances of face and back in PMC11127970, Table 4. Ring dye depths from yarn sections in Fibres and Textiles 2017/3, Table 3. How the dye thins inward is an estimate",
+            "source": "3/1 twill of 480 g/m2 with 81 and 82 tex ring yarn, its pitches at the loom, twist and crimp from the construction table at textileschool.com/6816. It reaches that weight once it shrank by the 11% in warp an indigo twill lost in US patent 5025537 and the 1.5% in weft of a cotton twill (Textiles 2026, 6(4):146). Indigo warp and undyed weft from the reflectances of face and back in PMC11127970, Table 4. Ring dye depths from yarn sections in Fibres and Textiles 2017/3, Table 3. How the dye thins inward is an estimate",
             "warp": { "yarn": { "base": "indigo", "diameter": 0.00041, "reach": 0.01, "dye_fade": 0.6 }, "pitch": 0.000368, "crimp": 0.66, "compression": 0.42, "squeeze": 0.12, "bloom": 0.4 },
             "weft": { "yarn": { "base": "fine_cotton", "color": [0.232, 0.267, 0.287], "diameter": 0.00041, "twist": 433.0, "unevenness": 0.13, "reach": 0.01, "looseness": 0.3, "shade": 0.08, "wander": 0.08 }, "pitch": 0.000508, "crimp": 0.34, "compression": 0.4, "squeeze": 0.1 },
             "ground": "warp_twill",
+            "shrinkage": [0.11, 0.015],
             "hairs": { "base": "cotton", "strands": { "length": 0.001, "width": 1.4e-5, "depth": 7e-6, "density": 0.006 }, "color": { "sections": [{ "color": [0.3, 0.32, 0.36] }] }, "paling": 0.12, "lift": 0.0001, "fuzz": 0.05, "lie": 0.6 },
             "rise": 0.04,
             "distortion": 0.0001,
@@ -266,7 +267,8 @@
             "synonyms": ["light denim"],
             "warp": { "yarn": { "diameter": 0.00034, "reach": 0.009, "drift": 3.0, "unevenness": 0.17 }, "pitch": 0.00031 },
             "weft": { "yarn": { "diameter": 0.00036 }, "pitch": 0.000585 },
-            "ground": "twill_2_1"
+            "ground": "twill_2_1",
+            "shrinkage": [0.0, 0.0]
         },
         "denim_back": { "base": "denim", "reverse": 1 },
         "denim_washed": { "base": "denim", "warp": { "yarn": { "abrasion": 6e-5, "core_share": 0.14 } }, "source": "Denim worn to 60 um on its crests, past the ring of dye" },
@@ -472,10 +474,10 @@
             "seed": 1
         },
         "darning": {
-            "source": "Plain weave run in by needle over a hole, warp first. Its wool, spacing and unevenness are estimates",
+            "source": "Plain weave run in by needle over a hole, warp first, one new thread for each lost one as on Rijksmuseum BK-1975-137-B-3, in wool finer than the cloth's own and barely twisted. Its thickness and unevenness are estimates",
             "synonyms": ["stocking darn", "web darn"],
             "warp": "darning_wool",
-            "weft": { "base": "darning_wool", "pitch": 0.00085 },
+            "weft": "darning_wool",
             "ground": "plain",
             "hairs": "wool",
             "distortion": 0.0002,

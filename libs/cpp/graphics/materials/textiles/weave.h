@@ -602,7 +602,6 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
 
     const auto near = [&](const float2 straight, const metal::float2x2 footprint) { return tapped(straight, footprint, false); };
     const auto far = [&](const float) {
-        constexpr uint taps = 24U;
         const auto repeated = [&](const uint side) {
             constexpr float fewest = 8.0F;
             const uint drafted = drawn ? yarn_repeat(ground.repeat()[side], pattern.repeat()[side]) : ground.repeat()[side];
